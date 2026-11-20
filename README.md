@@ -1,30 +1,32 @@
 # Momentum v6 — Codex Build Handoff
 
-**Milestone:** M0 includes the responsive workspace and a gallery for reviewing its example states. Captures stay in the open page across navigation and clear on reload. Use sample material when reviewing the demo.
+**M1-01** saves Library captures in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same Library.
 
-Momentum is a private, single-user, cozy-RPG-inspired workspace for tasks, projects, notes, saved resources, and agent delegation. The Hideout is a normal four-button navigation hub—not an illustrated clickable map.
+Hideout, Quests, Crew, and Workshop display labeled sample content. The **Demo** link opens the isolated fixture gallery.
 
-## Run the shell
+## Run locally
 
-Use Node 22.14 or newer and npm. Run `npm ci` followed by `npm run dev` for local development. For a production build, run `npm run build` followed by `npm start`. The default port is 3000. The application serves Hideout at `/`, with direct routes at `/quests`, `/crew`, and `/library`. The container health probe is `GET /health`.
+Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set `DATABASE_URL` in the shell to its connection string. Run `npm ci`, `npm run migrate`, then `npm run dev`. For a production build run `npm run build` followed by `npm start`. The default port is 3000. `GET /health` checks the process and `GET /ready` checks the database and schema.
+
+## Try a saved capture
+
+Open Capture, enter raw text or a URL, and optionally add context. After the save confirmation, open Library or Search from a second browser on the LAN. Opening the item gives it a shareable local detail URL. Undo on the saving page archives that capture and removes it from active results. Editing and general archive/restore controls are planned in M1-02.
 
 ## Review fixture states
 
-Select **Demo** or open `/fixtures`. Each example has its own link, screen picker, Search, Capture, and **Reset example**. Example changes are isolated from your ordinary demo workspace. Reset, reload, or open another example to start again.
+Select **Demo** or open `/fixtures`. Each example has its own link, screen picker, Search, Capture, and **Reset example**. Example changes are isolated from your saved Library. Reset, reload, or open another example to start again.
 
 Try **Offline capture** first. Enter text and context, attempt to save, reconnect using the example control, then retry. Open Library or Search to find the capture and choose Undo to remove it. In **Approval request**, inspect the proposed write and its target. **Output awaiting review** separately demonstrates accepting a finished draft. All of these interactions run in the browser.
 
 ## Check a change
 
-Run `npm run format:check`, `npm run lint`, `npm run typecheck`, and `npm run build`. Install the browser with `npx playwright install chromium`, then run `npm test`. Set `BASE_URL` to exercise an existing build or a private release.
-
-For a short walkthrough, open Workshop from Hideout and inspect a companion. Use Capture to add a thought with optional context. Navigate to the Library and find it with Search. Open its details, close with Escape, and use Undo. Repeat at phone width using the bottom navigation. Reloading starts a fresh demo.
+Point `DATABASE_URL` at a disposable development database, apply migrations, and run `npm run format:check`, `npm run lint`, `npm run typecheck`, and `npm run build`. With a local PostgreSQL role that can create disposable databases, set `TEST_DATABASE_URL` and run `npm run test:storage` after the build to check migrations, readiness, and restarting the web service. Install the browser with `npx playwright install chromium`, then run `npm test`. Browser tests exercise save, interrupted-response retry, cross-browser detail access, Undo, fixture isolation, keyboard access, and layout at five widths. Use sample content for a live acceptance walkthrough.
 
 ## Run on Unraid
 
-The multi-stage Dockerfile packages the standalone Next.js server. It listens on port 3000 as an unprivileged user. The M0 shell needs no runtime secrets, database, or application volume.
+The private operations repository owns the Compose definition, LAN binding, release pin, database password, and durable data directory for `momentum-stack`. PostgreSQL has no published port. Both the one-shot migrator and the web process use the same reviewed application image. Schema migrations must finish before web starts.
 
-The private `server_manager` repository owns the LAN bind address, Compose configuration, release pin, and rollback for `momentum-stack`. To release, merge the tested app into Gitea `main`, pin that commit in the stack catalog, and run the managed repo-stack deployer's plan and apply for Momentum. Verify the health response and browser flow on the private address after applying. Keep deployment credentials on the release workstation.
+Merge through private Gitea, pin the merged app commit in the operations catalog, then review and apply the managed release plan for this stack. Check readiness and open a saved item on the LAN. Use the operations repository’s Momentum PostgreSQL backup/restore drill to verify a dump against a disposable database. Source rollback preserves the database directory.
 
 ## Open these in order
 

@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useFixtureData } from "./fixture-data";
 import type { FixtureData } from "../lib/gallery-data";
 import {
@@ -74,15 +74,51 @@ function searchFixturesFor(data: FixtureData): SearchFixture[] {
   ];
 }
 
+function requestId() {
+  const bytes = new Uint8Array(16);
+  window.crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+async function readLibrary(query = "") {
+  const response = await fetch(
+    `/api/library${query ? `?q=${encodeURIComponent(query)}` : ""}`,
+    {
+      cache: "no-store",
+    },
+  );
+  if (!response.ok) throw new Error("Library could not be loaded.");
+  const { items } = (await response.json()) as {
+    items: Array<{ id: string; body: string; userComment: string | null }>;
+  };
+  return items.map(({ id, body, userComment }) => ({
+    id,
+    text: body,
+    context: userComment ?? undefined,
+  }));
+}
+
 type CampContextValue = {
   captures: Capture[];
+  gallery: boolean;
+  capturesLoading: boolean;
+  capturesError: string | null;
+  refreshCaptures: () => Promise<Capture[]>;
+  persistCapture: (
+    text: string,
+    context?: string,
+    requestId?: string,
+  ) => Promise<Capture>;
   openCapture: () => void;
   openSearch: () => void;
   showRecord: (kind: RecordKind, id: string) => void;
   openWorkshop: () => void;
-  addCapture: (text: string, context?: string, id?: string) => void;
-  undoCapture: (id: string) => void;
-  closeOverlay: () => void;
+  undoCapture: (id: string) => Promise<void>;
   offlineReconnected: boolean;
   reconnectOffline: () => void;
 };
@@ -129,9 +165,45 @@ export function CampProvider({
   const pathname = usePathname();
   const galleryRoute = pathname.startsWith("/fixtures");
   const [captures, setCaptures] = useState<Capture[]>([]);
+  const [capturesLoading, setCapturesLoading] = useState(!galleryRoute);
+  const [capturesError, setCapturesError] = useState<string | null>(null);
   const [offlineReconnected, setOfflineReconnected] = useState(!offlineDemo);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const refreshSequence = useRef(0);
+  const refreshCaptures = useCallback(async () => {
+    if (galleryRoute) return [];
+    const sequence = ++refreshSequence.current;
+    setCapturesLoading(true);
+    setCapturesError(null);
+    try {
+      const next = await readLibrary();
+      if (sequence === refreshSequence.current) setCaptures(next);
+      return next;
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Library could not be loaded.";
+      if (sequence === refreshSequence.current) setCapturesError(message);
+      throw error;
+    } finally {
+      if (sequence === refreshSequence.current) setCapturesLoading(false);
+    }
+  }, [galleryRoute]);
+  useEffect(() => {
+    if (pathname === "/library") {
+      void Promise.resolve().then(() =>
+        refreshCaptures().catch(() => undefined),
+      );
+    }
+  }, [galleryRoute, pathname, refreshCaptures]);
+  useEffect(() => {
+    if (pathname !== "/library") return;
+    const refresh = () => {
+      void refreshCaptures().catch(() => undefined);
+    };
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [pathname, refreshCaptures]);
   const openOverlay = useCallback(
     (next: Overlay) => {
       if (!overlay)
@@ -148,20 +220,89 @@ export function CampProvider({
   const value = useMemo<CampContextValue>(
     () => ({
       captures,
+      gallery: galleryRoute,
+      capturesLoading,
+      capturesError,
+      refreshCaptures,
+      persistCapture: async (text, context, idempotencyKey) => {
+        if (galleryRoute) {
+          const capture = { id: `capture-${Date.now()}`, text, context };
+          setCaptures((items) => [capture, ...items]);
+          return capture;
+        }
+        const response = await fetch("/api/library", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text,
+            context,
+            requestId: idempotencyKey ?? requestId(),
+          }),
+        });
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(
+            payload && typeof payload.error === "string"
+              ? payload.error
+              : "Capture could not be saved.",
+          );
+        }
+        const payload = (await response.json()) as {
+          item: { id: string; body: string; userComment?: string | null };
+        };
+        const record = payload.item;
+        const capture: Capture = {
+          id: record.id,
+          text: record.body,
+          context:
+            typeof record.userComment === "string"
+              ? record.userComment
+              : context,
+        };
+        refreshSequence.current += 1;
+        setCaptures((items) => [
+          capture,
+          ...items.filter((item) => item.id !== capture.id),
+        ]);
+        setCapturesError(null);
+        setCapturesLoading(false);
+        if (pathname === "/library")
+          void refreshCaptures().catch(() => undefined);
+        return capture;
+      },
       openCapture: () => openOverlay({ type: "capture" }),
       openSearch: () => openOverlay({ type: "search" }),
       showRecord: (kind, id) => openOverlay({ type: "record", kind, id }),
       openWorkshop: () => openOverlay({ type: "workshop" }),
-      addCapture: (text, context, id = `capture-${Date.now()}`) => {
-        setCaptures((items) => [{ id, text, context }, ...items]);
+      undoCapture: async (id) => {
+        if (!galleryRoute) {
+          const response = await fetch(
+            `/api/library/${encodeURIComponent(id)}`,
+            {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+          if (!response.ok) throw new Error("Capture could not be undone.");
+        }
+        refreshSequence.current += 1;
+        setCaptures((items) => items.filter((item) => item.id !== id));
+        if (pathname === "/library")
+          void refreshCaptures().catch(() => undefined);
       },
-      undoCapture: (id) =>
-        setCaptures((items) => items.filter((item) => item.id !== id)),
-      closeOverlay: () => setOverlay(null),
       offlineReconnected,
       reconnectOffline: () => setOfflineReconnected(true),
     }),
-    [captures, offlineReconnected, openOverlay],
+    [
+      pathname,
+      captures,
+      capturesError,
+      capturesLoading,
+      galleryRoute,
+      offlineReconnected,
+      openOverlay,
+      refreshCaptures,
+    ],
   );
 
   return (
@@ -195,11 +336,14 @@ function OverlayLayer({
 }) {
   const {
     captures,
-    addCapture,
+    gallery,
+    persistCapture,
     undoCapture,
     offlineReconnected,
     reconnectOffline,
   } = useCamp();
+  const router = useRouter();
+  const [undoError, setUndoError] = useState(false);
   const [toast, setToast] = useState(false);
   const [lastCapture, setLastCapture] = useState<Capture | null>(null);
   if (!overlay && !toast) return null;
@@ -212,9 +356,9 @@ function OverlayLayer({
           offlineDemo={offlineDemo}
           reconnected={offlineReconnected}
           onReconnect={reconnectOffline}
-          onSave={(text, context) => {
-            const capture = { id: `capture-${Date.now()}`, text, context };
-            addCapture(text, context, capture.id);
+          onSave={async (text, context, idempotencyKey) => {
+            const capture = await persistCapture(text, context, idempotencyKey);
+            setUndoError(false);
             setLastCapture(capture);
             setToast(true);
             onClose();
@@ -235,6 +379,7 @@ function OverlayLayer({
           captures.some((capture) => capture.id === overlay.id) ? (
             <CaptureRecord
               capture={captures.find((capture) => capture.id === overlay.id)!}
+              persistent={!gallery}
             />
           ) : (
             <RecordContent kind={overlay.kind} id={overlay.id} />
@@ -244,14 +389,23 @@ function OverlayLayer({
       {toast && lastCapture && (
         <div className="toast" role="status">
           <Check size={16} aria-hidden="true" />
-          <span>Added to demo Library. Clears on reload.</span>
+          <span>
+            {undoError
+              ? "Could not undo. Try again."
+              : gallery
+                ? "Added to demo Library. Clears on reload."
+                : "Saved to Library"}
+          </span>
           <button
             type="button"
             className="toast-undo"
             onClick={() => {
-              // Capture state is intentionally ephemeral in M0. Undo removes the newest item.
-              undoCapture(lastCapture.id);
-              setToast(false);
+              void undoCapture(lastCapture.id)
+                .then(() => {
+                  setToast(false);
+                  if (!gallery) router.refresh();
+                })
+                .catch(() => setUndoError(true));
             }}
           >
             Undo
@@ -370,7 +524,7 @@ function CaptureDialog({
   onReconnect,
 }: {
   onClose: () => void;
-  onSave: (text: string, context?: string) => void;
+  onSave: (text: string, context?: string, requestId?: string) => Promise<void>;
   opener: HTMLElement | null;
   offlineDemo?: boolean;
   reconnected?: boolean;
@@ -380,6 +534,11 @@ function CaptureDialog({
   const [context, setContext] = useState("");
   const [more, setMore] = useState(false);
   const [offlineError, setOfflineError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const idempotencyKey = useRef<string | null>(null);
+  const { gallery } = useCamp();
+  const failedDraft = useRef<string | null>(null);
   return (
     <Dialog
       title="Quick capture"
@@ -389,14 +548,35 @@ function CaptureDialog({
     >
       <form
         className="capture-form"
-        onSubmit={(event: FormEvent) => {
+        onSubmit={async (event: FormEvent) => {
           event.preventDefault();
-          if (!text.trim()) return;
+          if (!text.trim() || saving) return;
           if (offlineDemo && !reconnected) {
             setOfflineError(true);
             return;
           }
-          onSave(text, context || undefined);
+          const draftKey = `${text}\u0000${context}`;
+          if (
+            !idempotencyKey.current ||
+            (failedDraft.current && failedDraft.current !== draftKey)
+          ) {
+            idempotencyKey.current = requestId();
+          }
+          setSaving(true);
+          setSaveError(null);
+          try {
+            await onSave(text, context || undefined, idempotencyKey.current);
+            failedDraft.current = null;
+          } catch (error) {
+            failedDraft.current = draftKey;
+            setSaveError(
+              error instanceof Error
+                ? error.message
+                : "Capture could not be saved.",
+            );
+          } finally {
+            setSaving(false);
+          }
         }}
       >
         <label htmlFor="capture-input">What did you find?</label>
@@ -433,10 +613,14 @@ function CaptureDialog({
           <button
             className="button button-primary"
             type="submit"
-            disabled={!text.trim()}
+            disabled={!text.trim() || saving}
           >
             <Check size={16} />{" "}
-            {offlineError && reconnected ? "Retry save" : "Save"}
+            {saving
+              ? "Saving…"
+              : offlineError && reconnected
+                ? "Retry save"
+                : "Save"}
           </button>
           <button
             className="button button-ghost"
@@ -470,20 +654,34 @@ function CaptureDialog({
             Connection restored. Retry save to finish this capture.
           </p>
         )}
+        {saveError && (
+          <p className="form-note" role="alert">
+            {saveError} Your draft remains unchanged. Retry when the Library is
+            available.
+          </p>
+        )}
         <p className="form-note">
-          {offlineDemo
+          {gallery
             ? "Demo capture · changes are local to this walkthrough."
-            : "No category required. Saved to the demo library for this session only."}
+            : "No category required. Saved to your private Library on this network."}
         </p>
       </form>
     </Dialog>
   );
 }
 
-function CaptureRecord({ capture }: { capture: Capture }) {
+function CaptureRecord({
+  capture,
+  persistent = false,
+}: {
+  capture: Capture;
+  persistent?: boolean;
+}) {
   return (
     <div className="capture-record">
-      <span className="eyebrow">Captured this session</span>
+      <span className="eyebrow">
+        {persistent ? "Saved Library item" : "Captured this session"}
+      </span>
       <h2>Saved thought</h2>
       <p className="capture-raw">{capture.text}</p>
       {capture.context && (
@@ -493,7 +691,9 @@ function CaptureRecord({ capture }: { capture: Capture }) {
         </>
       )}
       <div className="demo-callout">
-        Demo fixture · this item clears when the page reloads.
+        {persistent
+          ? "Saved to your private Library on this network."
+          : "Demo fixture · this item clears when the page reloads."}
       </div>
     </div>
   );
@@ -508,25 +708,67 @@ function SearchDialog({
   captures: Capture[];
   opener: HTMLElement | null;
 }) {
-  const { showRecord } = useCamp();
+  const { showRecord, gallery } = useCamp();
   const fixtureData = useFixtureData();
   const [query, setQuery] = useState("");
-  const results = [
-    ...searchFixturesFor(fixtureData),
-    ...captures.map((capture) => ({
-      id: capture.id,
-      kind: "item" as const,
-      label: capture.text,
-      meta: "Library · Captured this session",
-      searchText: capture.context ?? "",
-    })),
-  ]
-    .filter((item) =>
-      `${item.label} ${item.meta} ${item.searchText ?? ""}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-    )
-    .slice(0, 10);
+  const term = query.trim();
+  const [resultPage, setResultPage] = useState<{
+    term: string;
+    items: Capture[];
+    error?: string;
+  } | null>(null);
+  useEffect(() => {
+    if (gallery || !term) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void readLibrary(term)
+        .then((items) => {
+          if (active) setResultPage({ term, items });
+        })
+        .catch(() => {
+          if (active)
+            setResultPage({
+              term,
+              items: [],
+              error: "Library search is unavailable.",
+            });
+        });
+    }, 120);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [gallery, term]);
+  const searching = !gallery && !!term && resultPage?.term !== term;
+  const matchedPage = resultPage?.term === term ? resultPage : null;
+  const searchError = matchedPage?.error;
+  const remoteResults = matchedPage?.items;
+  const fixtureResults = gallery ? searchFixturesFor(fixtureData) : [];
+  const localResults = captures.map((capture) => ({
+    id: capture.id,
+    kind: "item" as const,
+    label: capture.text,
+    meta: "Library · Captured this session",
+    searchText: capture.context ?? "",
+  }));
+  const remoteSearchResults = (remoteResults ?? []).map((capture) => ({
+    id: capture.id,
+    kind: "item" as const,
+    label: capture.text,
+    meta: "Library · Saved item",
+    searchText: capture.context ?? "",
+  }));
+  const results = query.trim()
+    ? gallery
+      ? [...fixtureResults, ...localResults]
+          .filter((item) =>
+            `${item.label} ${item.meta} ${item.searchText ?? ""}`
+              .toLowerCase()
+              .includes(query.toLowerCase()),
+          )
+          .slice(0, 10)
+      : remoteSearchResults
+    : [...fixtureResults, ...(gallery ? localResults : [])].slice(0, 10);
   return (
     <Dialog
       title="Search"
@@ -536,36 +778,65 @@ function SearchDialog({
     >
       <div className="search-form">
         <label className="sr-only" htmlFor="search-input">
-          Search projects, quests, crew and library
+          {gallery
+            ? "Search projects, quests, crew and library"
+            : "Search saved Library items"}
         </label>
         <div className="search-field">
           <Search size={18} aria-hidden="true" />
           <input
             id="search-input"
             autoComplete="off"
-            placeholder="Quests, crew, library…"
+            placeholder={
+              gallery ? "Quests, crew, library…" : "Search saved items…"
+            }
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
         <div className="search-results" aria-live="polite">
-          {results.length ? (
-            results.map((result) => (
-              <button
-                type="button"
-                className="search-result"
-                key={`${result.kind}-${result.id}`}
-                onClick={() => showRecord(result.kind, result.id)}
-              >
-                <span>
-                  <b>{result.label}</b>
-                  <small>{result.meta}</small>
-                </span>
-                <ChevronRight size={17} aria-hidden="true" />
-              </button>
-            ))
+          {!gallery && searching && query.trim() ? (
+            <p className="muted search-empty">Searching your Library…</p>
+          ) : !gallery && searchError && query.trim() ? (
+            <p className="form-note" role="alert">
+              {searchError}
+            </p>
+          ) : results.length ? (
+            results.map((result) =>
+              !gallery ? (
+                <Link
+                  href={`/library/${encodeURIComponent(result.id)}`}
+                  className="search-result"
+                  key={`${result.kind}-${result.id}`}
+                  onClick={onClose}
+                >
+                  <span>
+                    <b>{result.label}</b>
+                    <small>{result.meta}</small>
+                  </span>
+                  <ChevronRight size={17} aria-hidden="true" />
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  className="search-result"
+                  key={`${result.kind}-${result.id}`}
+                  onClick={() => showRecord(result.kind, result.id)}
+                >
+                  <span>
+                    <b>{result.label}</b>
+                    <small>{result.meta}</small>
+                  </span>
+                  <ChevronRight size={17} aria-hidden="true" />
+                </button>
+              ),
+            )
           ) : (
-            <p className="muted search-empty">Nothing matched.</p>
+            <p className="muted search-empty">
+              {!gallery && !query.trim()
+                ? "Enter a word or URL to search."
+                : "Nothing matched."}
+            </p>
           )}
         </div>
         <p className="form-note">Ctrl/Cmd + K · Escape to close</p>

@@ -4,11 +4,21 @@ import { LibraryScreen } from "../../components/screens";
 import { useCamp } from "../../components/camp";
 
 export default function LibraryPage() {
-  const { showRecord, captures } = useCamp();
+  const {
+    openCapture,
+    captures,
+    capturesLoading,
+    capturesError,
+    refreshCaptures,
+  } = useCamp();
   return (
     <LibraryScreen
       captures={captures}
-      onOpenItem={(item) => showRecord("item", item.id)}
+      capturesLoading={capturesLoading}
+      capturesError={capturesError}
+      onRetry={() => void refreshCaptures().catch(() => undefined)}
+      realOnly
+      onCapture={openCapture}
     />
   );
 }

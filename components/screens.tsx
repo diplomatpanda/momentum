@@ -73,7 +73,7 @@ export function HideoutScreen({
   return (
     <>
       <ScreenHeading
-        eyebrow="Home"
+        eyebrow="Sample camp"
         title="Hideout"
         description="Pick up where you left off."
       />
@@ -294,7 +294,7 @@ function LibrarySuggestion({ onOpen }: { onOpen: () => void }) {
       >
         <CampIcon name="library" />
         <strong>From the library</strong>
-        <span className="suggestion-count">1 suggestion</span>
+        <span className="suggestion-count">Sample suggestion</span>
         <span className="chevron">{open ? "⌃" : "⌄"}</span>
       </button>
       {open && (
@@ -405,7 +405,7 @@ export function QuestsScreen({
   return (
     <>
       <ScreenHeading
-        eyebrow="Projects & tasks"
+        eyebrow="Sample projects & tasks"
         title="Quest board"
         action={
           <div className="view-toggle" role="group" aria-label="Quest view">
@@ -519,7 +519,7 @@ export function CrewScreen({
   const { agents } = useFixtureData();
   return (
     <>
-      <ScreenHeading eyebrow="Companions" title="Crew camp" />
+      <ScreenHeading eyebrow="Sample companions" title="Crew camp" />
       <div className="crew-grid">
         {!agents.length && (
           <div className="empty-note">
@@ -567,20 +567,33 @@ export function LibraryScreen({
   onOpenItem,
   onCapture,
   captures = [],
+  capturesLoading = false,
+  capturesError = null,
+  onRetry,
+  realOnly = false,
 }: {
   onOpenItem?: (item: LibraryItem) => void;
   onCapture?: () => void;
   captures?: { id: string; text: string; context?: string }[];
+  capturesLoading?: boolean;
+  capturesError?: string | null;
+  onRetry?: () => void;
+  realOnly?: boolean;
 }) {
   const data = useFixtureData();
   const { libraryItems } = data;
   const [selectedTab, setTab] = useState<
     "Discover" | "Browse" | "Notes" | "Archived" | null
   >(null);
-  const tab = selectedTab ?? (captures.length ? "Browse" : "Discover");
-  const tabs = ["Discover", "Browse", "Notes", "Archived"] as const;
+  const tab =
+    selectedTab ??
+    (realOnly ? "Browse" : captures.length ? "Browse" : "Discover");
+  const tabs: readonly ("Discover" | "Browse" | "Notes" | "Archived")[] =
+    realOnly
+      ? ["Browse", "Notes"]
+      : ["Discover", "Browse", "Notes", "Archived"];
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const index = tabs.indexOf(tab);
+    const index = tabs.indexOf(tab as (typeof tabs)[number]);
     const next =
       event.key === "ArrowRight"
         ? (index + 1) % tabs.length
@@ -593,12 +606,13 @@ export function LibraryScreen({
               : -1;
     if (next >= 0) {
       event.preventDefault();
-      setTab(tabs[next]);
+      setTab(tabs[next] as "Discover" | "Browse" | "Notes" | "Archived");
       document.getElementById(`library-tab-${tabs[next]}`)?.focus();
     }
   };
-  const fixtureItems =
-    tab === "Archived"
+  const fixtureItems = realOnly
+    ? []
+    : tab === "Archived"
       ? libraryItems.filter((item) => item.status === "archived")
       : tab === "Notes"
         ? libraryItems.filter(
@@ -620,6 +634,22 @@ export function LibraryScreen({
         title="Library"
         description="Notes, links, and ideas kept within reach."
       />
+      {capturesLoading && (
+        <p className="form-note" role="status">
+          Loading your Library…
+        </p>
+      )}
+      {capturesError && !capturesLoading && (
+        <div className="demo-callout" role="alert">
+          <strong>Your Library is unavailable.</strong>
+          <span>{capturesError}</span>
+          {onRetry && (
+            <button className="secondary-button" onClick={onRetry}>
+              Retry Library load
+            </button>
+          )}
+        </div>
+      )}
       <div className="library-tabs" role="tablist" aria-label="Library views">
         {tabs.map((value) => (
           <button
@@ -710,53 +740,91 @@ export function LibraryScreen({
               </div>
             </button>
           ))}
-          {sessionCaptures.map((capture) => (
-            <button
-              className="library-card"
-              type="button"
-              key={capture.id}
-              onClick={() =>
-                onOpenItem?.({
-                  id: capture.id,
-                  title: capture.text,
-                  kind: /^https?:\/\//i.test(capture.text.trim())
-                    ? "Link"
-                    : "Note",
-                  source: "Captured this session",
-                  detail: capture.context ?? "Raw capture",
-                  status: "active",
-                })
-              }
-            >
+          {sessionCaptures.map((capture) => {
+            const card = (
               <div className="library-art library-art-note">
                 <CampIcon name="capture" />
               </div>
-              <div className="library-card-body">
-                <span className="item-kind">Captured this session</span>
-                <h2>{capture.text}</h2>
-                <p>{capture.context ?? "Raw capture"}</p>
-              </div>
-            </button>
-          ))}
+            );
+            const body = (
+              <>
+                {card}
+                <div className="library-card-body">
+                  <span className="item-kind">
+                    {realOnly
+                      ? /^https?:\/\//i.test(capture.text.trim())
+                        ? "Saved link"
+                        : "Saved note"
+                      : "Demo capture"}
+                  </span>
+                  <h2>{capture.text}</h2>
+                  <p>{capture.context ?? "Raw capture"}</p>
+                </div>
+              </>
+            );
+            return realOnly ? (
+              <Link
+                className="library-card"
+                href={`/library/${encodeURIComponent(capture.id)}`}
+                key={capture.id}
+              >
+                {body}
+              </Link>
+            ) : (
+              <button
+                className="library-card"
+                type="button"
+                key={capture.id}
+                onClick={() =>
+                  onOpenItem?.({
+                    id: capture.id,
+                    title: capture.text,
+                    kind: /^https?:\/\//i.test(capture.text.trim())
+                      ? "Link"
+                      : "Note",
+                    source: "Captured this session",
+                    detail: capture.context ?? "Raw capture",
+                    status: "active",
+                  })
+                }
+              >
+                {body}
+              </button>
+            );
+          })}
         </div>
       )}
-      <div className="empty-note">
-        <strong>
-          {fixtureItems.length || sessionCaptures.length
-            ? "Demo fixture library"
-            : "Library is empty"}
-        </strong>
-        <span>
-          {fixtureItems.length || sessionCaptures.length
-            ? "Demo captures clear on reload."
-            : "Capture a note or save a link to see it here."}
-        </span>
-        {!libraryItems.length && !captures.length && onCapture && (
-          <button className="secondary-button" onClick={onCapture}>
-            Capture a note or link
-          </button>
+      {!capturesLoading &&
+        !capturesError &&
+        (!realOnly || !sessionCaptures.length) && (
+          <div className="empty-note">
+            <strong>
+              {fixtureItems.length || sessionCaptures.length
+                ? realOnly
+                  ? "Saved Library"
+                  : "Demo fixture library"
+                : tab === "Notes" && captures.length
+                  ? "No saved notes"
+                  : "Library is empty"}
+            </strong>
+            <span>
+              {fixtureItems.length || sessionCaptures.length
+                ? realOnly
+                  ? "Saved on this private network."
+                  : "Demo captures clear on reload."
+                : "Capture a note or save a link to see it here."}
+            </span>
+            {!capturesLoading &&
+              (realOnly
+                ? !captures.length
+                : !libraryItems.length && !captures.length) &&
+              onCapture && (
+                <button className="secondary-button" onClick={onCapture}>
+                  Capture a note or link
+                </button>
+              )}
+          </div>
         )}
-      </div>
     </>
   );
 }
@@ -775,7 +843,7 @@ export function RecordContent({
     if (!project) return <p>Project unavailable.</p>;
     return (
       <>
-        <span className="eyebrow">Project · {project.status}</span>
+        <span className="eyebrow">Sample project · {project.status}</span>
         <h2>{project.name}</h2>
         <p>{project.description}</p>
         <h3>Quests</h3>
@@ -800,7 +868,7 @@ export function RecordContent({
     if (!q) return <p className="muted">That demo quest is unavailable.</p>;
     return (
       <>
-        <span className="eyebrow">{q.project}</span>
+        <span className="eyebrow">Sample quest · {q.project}</span>
         <h2>{q.title}</h2>
         <p>{q.description}</p>
         <div className="record-meta">
@@ -819,7 +887,7 @@ export function RecordContent({
         <div className="record-agent">
           <Avatar agent={a.id} size="lg" />
           <div>
-            <span className="eyebrow">COMPANION</span>
+            <span className="eyebrow">Sample companion</span>
             <h2>{a.name}</h2>
             <p>{a.role}</p>
           </div>

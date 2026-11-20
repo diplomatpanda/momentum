@@ -5,7 +5,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 ## Critical user journeys
 
 - **A01 — One-step capture:** Press Capture from any page; enter "idea for a recipe app" with no category or title; save; see the exact raw text in Library after reload.
-- **A02 — Cross-device persistence:** Capture a URL on phone; sign in on desktop; find it with universal search; opening item preserves original URL and comment.
+- **A02 — Cross-device persistence:** Capture a URL on phone; open the workspace on desktop over the private LAN; find it with universal search; opening item preserves original URL and comment.
 - **A03 — Idempotent linking:** Convert saved item into a quest; Library still contains one canonical item linked to exactly one new quest; repeated click doesn't create accidental duplicates.
 - **A04 — Archive/restore:** Archive item; it leaves active browse, remains in Archived, can be restored with same links and notes.
 - **A05 — Manual task:** Create a quest, move its status, complete it without an AI agent.
@@ -28,7 +28,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 
 ## Security / ops
 
-- **A19:** Anonymous HTTP requests cannot read or mutate private data; no public signup.
+- **A19:** Clients on the trusted LAN can use one workspace without signing in. The web service binds to the configured LAN address. PostgreSQL has no published port. Browser writes from another origin are rejected.
 - **A20:** Secrets are never sent to browser, logs, public traces or repository. Worker not exposed over public internet.
 - **A21:** Stored external/untrusted content cannot instruct worker to grant additional tools, execute arbitrary commands, or skip approval.
 - **A22:** Database and uploaded assets can be backed up and restored in a clean environment.

@@ -12,8 +12,8 @@ Scope the coding agent to one milestone and one focused commit/PR at a time. Inc
 
 ## M1 — Real saved information
 
-- **M1-01:** Single-owner auth and deployable PostgreSQL migrations, guarded APIs.
-- **M1-02:** Capture text/URL/notes with no required categories, list and detail views, edit and archive/restore, original URL and notes preserved.
+- **M1-01:** Trusted-LAN single workspace. Deploy PostgreSQL migrations and durable capture, active Library browse/detail, saved-item search, and reversible Undo.
+- **M1-02:** Edit saved items and add general archive/restore controls while preserving original URLs and notes.
 - **M1-03:** Unified search across Library, projects, and tasks. Tags and content links avoid duplicates.
 - **M1-04:** Deploy Docker Compose to a nonpublic test environment; automated backup/restore documented and exercised.
 
