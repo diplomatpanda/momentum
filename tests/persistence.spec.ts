@@ -56,6 +56,13 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
     await desktop.locator('main a[href="' + detailPath + '"]').click();
     await expect(desktop).toHaveURL(new RegExp(detailPath + "$"));
     await desktop.reload();
+    await expect(
+      desktop.getByRole("heading", { name: "Saved link", level: 1 }),
+    ).toBeVisible();
+    await expect(desktop.locator(".crumb")).toContainText(
+      "Library / Saved item",
+    );
+    await expect(desktop.locator(".demo-note")).toHaveCount(0);
     expect(await desktop.locator(".capture-raw").textContent()).toBe(text);
     for (const width of [320, 393, 768, 1024, 1440]) {
       await desktop.setViewportSize({ width, height: 900 });

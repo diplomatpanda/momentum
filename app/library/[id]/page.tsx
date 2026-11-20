@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ArrowLeft, ExternalLink } from "lucide-react";
 import { notFound } from "next/navigation";
 import { getContentItem } from "../../../lib/db/library";
 import { isItemId } from "../../../lib/db/http";
@@ -26,16 +27,21 @@ export default async function LibraryItemPage({
   if (!item) notFound();
   return (
     <article className="library-detail">
-      <Link className="link-button" href="/library">
-        Back to Library
+      <Link className="detail-link" href="/library">
+        <ArrowLeft size={16} aria-hidden="true" /> Back to Library
       </Link>
-      <p className="eyebrow">Saved {item.kind.toLowerCase()}</p>
-      <h1>Saved item</h1>
+      <p className="eyebrow">Library</p>
+      <h1>Saved {item.kind.toLowerCase()}</h1>
       <pre className="capture-raw">{item.body}</pre>
       {item.originalUrl && (
         <p>
-          <a href={item.originalUrl} rel="noreferrer" target="_blank">
-            Open original URL
+          <a
+            className="detail-link"
+            href={item.originalUrl}
+            rel="noreferrer"
+            target="_blank"
+          >
+            Open original URL <ExternalLink size={15} aria-hidden="true" />
           </a>
         </p>
       )}

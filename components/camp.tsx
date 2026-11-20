@@ -863,6 +863,7 @@ const navItems = [
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { openCapture, openSearch } = useCamp();
+  const inLibrary = pathname === "/library" || pathname.startsWith("/library/");
   const galleryRoute = pathname.startsWith("/fixtures");
   useSearchShortcut(openSearch, !galleryRoute);
   if (galleryRoute) return <>{children}</>;
@@ -903,11 +904,13 @@ export function AppChrome({ children }: { children: ReactNode }) {
             <Plus size={17} />
             Quick capture
           </button>
-          <p className="demo-note">
-            ✦ Camp log
-            <br />
-            <span>Fixture data · session only</span>
-          </p>
+          {!inLibrary && (
+            <p className="demo-note">
+              ✦ Camp log
+              <br />
+              <span>Sample projects and companions</span>
+            </p>
+          )}
         </div>
       </aside>
       <header className="topbar">
@@ -918,13 +921,15 @@ export function AppChrome({ children }: { children: ReactNode }) {
           <strong>
             {pathname === "/"
               ? "Hideout"
-              : pathname
-                  .slice(1)
-                  .replace(/\b\w/g, (letter) => letter.toUpperCase())}
+              : pathname.startsWith("/library/")
+                ? "Library / Saved item"
+                : pathname
+                    .slice(1)
+                    .replace(/\b\w/g, (letter) => letter.toUpperCase())}
           </strong>
         </div>
         <div className="top-actions">
-          <span className="starlight">✦ 120 starlight</span>
+          {!inLibrary && <span className="starlight">✦ 120 starlight</span>}
           <Link className="demo-chip" href="/fixtures">
             DEMO
           </Link>

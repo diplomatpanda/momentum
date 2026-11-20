@@ -5,7 +5,8 @@
   gap: 1rem;
   margin-bottom: 22px;
 }
-.screen-heading h1 {
+.screen-heading h1,
+.library-detail h1 {
   margin: 0;
   font: bold clamp(35px, 3.5vw, 48px)/1.05 var(--serif);
   letter-spacing: -0.035em;
@@ -114,7 +115,27 @@
 }
 
 .library-detail h2 {
-  margin-top: 28px;
+  margin: 24px 0 6px;
+  font: bold 1.4rem/1.2 var(--serif);
+}
+.library-detail .detail-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--plum);
+  font-weight: 700;
+}
+.library-detail > .detail-link {
+  margin-bottom: 12px;
+}
+.library-detail a:hover {
+  text-decoration: underline;
+}
+@media (max-width: 699px) {
+  .library-grid.saved-library-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .capture-raw {
