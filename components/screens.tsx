@@ -1,14 +1,9 @@
 "use client";
 
 import { Avatar, CampIcon } from "./art";
-import {
-  agents,
-  libraryItems,
-  projects,
-  quests,
-  statusTone,
-} from "../lib/fixtures";
+import { statusTone } from "../lib/fixtures";
 import type { Agent, LibraryItem, Quest } from "../lib/fixtures";
+import { useFixtureData } from "./fixture-data";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
@@ -49,11 +44,32 @@ export function ScreenHeading({
 export function HideoutScreen({
   onRecord,
   onOpenWorkshop,
+  onNavigate,
+  onCapture,
+  onEmptyProject,
+  onAttention,
 }: {
   onRecord: (kind: "quest" | "item", id: string) => void;
   onOpenWorkshop?: () => void;
+  onNavigate?: (screen: "quests" | "crew" | "library") => void;
+  onCapture?: () => void;
+  onEmptyProject?: () => void;
+  onAttention?: (item: import("../lib/gallery-data").FixtureAttention) => void;
 }) {
+  const data = useFixtureData();
   const router = useRouter();
+  const nextQuest = data.quests[0];
+  const [showAllAttention, setShowAllAttention] = useState(false);
+  const attention = showAllAttention
+    ? data.attention
+    : data.attention.slice(0, 3);
+  const needsAttention = data.attention.filter((item) =>
+    ["approval", "review", "blocked"].includes(item.priority),
+  ).length;
+  const navigate = (screen: "quests" | "crew" | "library") => {
+    if (onNavigate) onNavigate(screen);
+    else router.push(`/${screen}`);
+  };
   return (
     <>
       <ScreenHeading
@@ -65,7 +81,7 @@ export function HideoutScreen({
         <button
           className="camp-button"
           type="button"
-          onClick={() => router.push("/quests")}
+          onClick={() => navigate("quests")}
         >
           <CampIcon name="quests" />
           <span>
@@ -77,7 +93,7 @@ export function HideoutScreen({
         <button
           className="camp-button"
           type="button"
-          onClick={() => router.push("/crew")}
+          onClick={() => navigate("crew")}
         >
           <CampIcon name="crew" />
           <span>
@@ -89,7 +105,7 @@ export function HideoutScreen({
         <button
           className="camp-button"
           type="button"
-          onClick={() => router.push("/library")}
+          onClick={() => navigate("library")}
         >
           <CampIcon name="library" />
           <span>
@@ -114,55 +130,116 @@ export function HideoutScreen({
               <h2 id="next-quest-title">
                 <CampIcon name="flag" /> Next quest
               </h2>
-              <Link href="/quests">
-                All quests <span>›</span>
-              </Link>
+              {onNavigate ? (
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => onNavigate("quests")}
+                >
+                  All quests <span>›</span>
+                </button>
+              ) : (
+                <Link href="/quests">
+                  All quests <span>›</span>
+                </Link>
+              )}
             </div>
-            <article className="next-quest-card">
-              <div>
-                <div className="eyebrow">MOMENTUM · CHAPTER 3</div>
-                <h3>Design the Library review flow</h3>
-                <p>15 minutes · Ready to start</p>
-              </div>
-              <button
-                className="primary-button"
-                onClick={() => onRecord("quest", "library-review")}
-              >
-                ▷ Resume
-              </button>
-            </article>
+            {nextQuest ? (
+              <article className="next-quest-card">
+                <div>
+                  <div className="eyebrow">{nextQuest.project}</div>
+                  <h3>{nextQuest.title}</h3>
+                  <p>
+                    {nextQuest.estimate} · {nextQuest.status}
+                  </p>
+                </div>
+                <button
+                  className="primary-button"
+                  onClick={() => onRecord("quest", nextQuest.id)}
+                >
+                  ▷ Resume
+                </button>
+              </article>
+            ) : (
+              <article className="next-quest-card empty-state">
+                <div>
+                  <div className="eyebrow">EMPTY CAMP</div>
+                  <h3>No previous session yet</h3>
+                  <p>Capture an idea or create a project to begin.</p>
+                </div>
+                <div className="dialog-actions">
+                  {onCapture && (
+                    <button className="primary-button" onClick={onCapture}>
+                      ＋ Capture
+                    </button>
+                  )}
+                  {onEmptyProject && (
+                    <button
+                      className="secondary-button"
+                      onClick={onEmptyProject}
+                    >
+                      {data.projects.length
+                        ? "Resume example project"
+                        : "Create example project"}
+                    </button>
+                  )}
+                </div>
+              </article>
+            )}
           </section>
           <section className="section-block" aria-labelledby="at-camp-title">
             <div className="section-title">
               <h2 id="at-camp-title">
                 <CampIcon name="spark" /> At camp
               </h2>
-              <span className="attention-pill">1 needs you</span>
+              <span className="attention-pill">
+                {needsAttention
+                  ? `${needsAttention} ${needsAttention === 1 ? "needs" : "need"} you`
+                  : "All clear"}
+              </span>
             </div>
-            <div className="activity-grid">
-              <ActivityCard
-                agent="scout"
-                title="Scout is back"
-                detail="Video tool comparison"
-                status="Review"
-                onOpen={() => onRecord("quest", "video-compare")}
-              />
-              <ActivityCard
-                agent="patch"
-                title="Patch is building"
-                detail="Home prototype"
-                onOpen={() => onRecord("quest", "home-prototype")}
-                status="In progress"
-              />
-            </div>
+            {attention.length ? (
+              <div className="activity-grid">
+                {attention.map((item) => (
+                  <ActivityCard
+                    key={item.id}
+                    agent={item.agent}
+                    title={item.title}
+                    detail={item.detail}
+                    status={item.status}
+                    onOpen={() => {
+                      if (item.action === "quest" || item.action === "item")
+                        onRecord(item.action, item.id);
+                      else onAttention?.(item);
+                    }}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="empty-note">
+                <strong>No attention items</strong>
+                <span>There is nothing waiting for review.</span>
+              </div>
+            )}
+            {data.attention.length > 3 && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setShowAllAttention((value) => !value)}
+              >
+                {showAllAttention ? "Show less" : "Show all attention"}
+              </button>
+            )}
           </section>
-          <LibrarySuggestion
-            onOpen={() => onRecord("item", "capture-patterns")}
-          />
+          {data.libraryItems.length > 0 && (
+            <LibrarySuggestion
+              onOpen={() => onRecord("item", "capture-patterns")}
+            />
+          )}
         </div>
         <aside className="home-rail">
-          <CrewSummary />
-          <JourneyCard />
+          <CrewSummary onNavigate={onNavigate} />
+          {data.quests.length > 0 && <JourneyCard onNavigate={onNavigate} />}
         </aside>
       </div>
     </>
@@ -204,8 +281,10 @@ function ActivityCard({
 }
 
 function LibrarySuggestion({ onOpen }: { onOpen: () => void }) {
+  const { libraryItems } = useFixtureData();
   const [open, setOpen] = useState(false);
-  const item = libraryItems.find((value) => value.id === "capture-patterns")!;
+  const item = libraryItems.find((value) => value.id === "capture-patterns");
+  if (!item) return null;
   return (
     <section className="library-suggestion">
       <button
@@ -229,16 +308,29 @@ function LibrarySuggestion({ onOpen }: { onOpen: () => void }) {
     </section>
   );
 }
-export function CrewSummary() {
+export function CrewSummary({
+  onNavigate,
+}: { onNavigate?: (screen: "quests" | "crew" | "library") => void } = {}) {
+  const { agents } = useFixtureData();
   return (
     <section className="panel crew-summary">
       <div className="section-title">
         <h2>
           <CampIcon name="crew" /> Crew
         </h2>
-        <Link href="/crew">
-          Visit <span>›</span>
-        </Link>
+        {onNavigate ? (
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => onNavigate("crew")}
+          >
+            Visit <span>›</span>
+          </button>
+        ) : (
+          <Link href="/crew">
+            Visit <span>›</span>
+          </Link>
+        )}
       </div>
       {agents.map((a) => (
         <div className="crew-row" key={a.id}>
@@ -257,7 +349,9 @@ export function CrewSummary() {
     </section>
   );
 }
-export function JourneyCard() {
+export function JourneyCard({
+  onNavigate,
+}: { onNavigate?: (screen: "quests" | "crew" | "library") => void } = {}) {
   return (
     <section className="panel journey-card">
       <div className="journey-heading">
@@ -275,9 +369,19 @@ export function JourneyCard() {
       </div>
       <div className="journey-footer">
         <span>Two milestones cleared</span>
-        <Link href="/quests">
-          See path <span>›</span>
-        </Link>
+        {onNavigate ? (
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => onNavigate("quests")}
+          >
+            See path <span>›</span>
+          </button>
+        ) : (
+          <Link href="/quests">
+            See path <span>›</span>
+          </Link>
+        )}
       </div>
     </section>
   );
@@ -285,9 +389,13 @@ export function JourneyCard() {
 
 export function QuestsScreen({
   onOpenQuest,
+  onCapture,
 }: {
   onOpenQuest?: (quest: Quest) => void;
+  onCapture?: () => void;
 }) {
+  const data = useFixtureData();
+  const { projects, quests } = data;
   const [view, setView] = useState<"board" | "list">("board");
   const [projectId, setProjectId] = useState("");
   const project = projects.find((item) => item.id === projectId);
@@ -337,6 +445,17 @@ export function QuestsScreen({
         </label>
         {project && <Status value={project.status} />}
       </div>
+      {!visibleQuests.length && (
+        <div className="empty-note">
+          <strong>No quests yet</strong>
+          <span>No previous session yet.</span>
+          {onCapture && (
+            <button className="secondary-button" onClick={onCapture}>
+              Capture a task idea
+            </button>
+          )}
+        </div>
+      )}
       {view === "board" ? (
         <div className="quest-board" aria-label="Quest board">
           {(["Ready", "In progress", "Review", "Done"] as QuestStatus[]).map(
@@ -397,10 +516,17 @@ export function CrewScreen({
 }: {
   onSelectAgent?: (agent: Agent) => void;
 }) {
+  const { agents } = useFixtureData();
   return (
     <>
       <ScreenHeading eyebrow="Companions" title="Crew camp" />
       <div className="crew-grid">
+        {!agents.length && (
+          <div className="empty-note">
+            <strong>No companions recruited</strong>
+            <span>Enable a companion in a later milestone.</span>
+          </div>
+        )}
         {agents.map((agent) => (
           <button
             className="agent-card"
@@ -439,11 +565,15 @@ export function CrewScreen({
 
 export function LibraryScreen({
   onOpenItem,
+  onCapture,
   captures = [],
 }: {
   onOpenItem?: (item: LibraryItem) => void;
+  onCapture?: () => void;
   captures?: { id: string; text: string; context?: string }[];
 }) {
+  const data = useFixtureData();
+  const { libraryItems } = data;
   const [selectedTab, setTab] = useState<
     "Discover" | "Browse" | "Notes" | "Archived" | null
   >(null);
@@ -507,7 +637,16 @@ export function LibraryScreen({
           </button>
         ))}
       </div>
-      {tab === "Discover" && (
+      {tab === "Discover" && !fixtureItems[0] && (
+        <div
+          role="tabpanel"
+          id="library-panel"
+          aria-labelledby="library-tab-Discover"
+        >
+          No suggestions yet.
+        </div>
+      )}
+      {tab === "Discover" && fixtureItems[0] && (
         <section
           className="discover-card"
           id="library-panel"
@@ -516,15 +655,19 @@ export function LibraryScreen({
         >
           <div>
             <span className="eyebrow">SUGGESTION</span>
-            <h2>Capture patterns worth keeping</h2>
-            <p>A small note can become a quest when you are ready.</p>
+            <h2>{fixtureItems[0].title}</h2>
+            <p>
+              {fixtureItems[0].previewUnavailable
+                ? `Preview unavailable. The original source is still saved: ${fixtureItems[0].source}`
+                : fixtureItems[0].detail}
+            </p>
           </div>
           <button
             type="button"
             className="secondary-button"
-            onClick={() => onOpenItem?.(libraryItems[0])}
+            onClick={() => onOpenItem?.(fixtureItems[0])}
           >
-            Read note
+            {fixtureItems[0].kind === "Note" ? "Read note" : "Open saved item"}
           </button>
         </section>
       )}
@@ -598,8 +741,21 @@ export function LibraryScreen({
         </div>
       )}
       <div className="empty-note">
-        <strong>Demo fixture library</strong>
-        <span>Demo captures clear on reload.</span>
+        <strong>
+          {fixtureItems.length || sessionCaptures.length
+            ? "Demo fixture library"
+            : "Library is empty"}
+        </strong>
+        <span>
+          {fixtureItems.length || sessionCaptures.length
+            ? "Demo captures clear on reload."
+            : "Capture a note or save a link to see it here."}
+        </span>
+        {!libraryItems.length && !captures.length && onCapture && (
+          <button className="secondary-button" onClick={onCapture}>
+            Capture a note or link
+          </button>
+        )}
       </div>
     </>
   );
@@ -612,6 +768,8 @@ export function RecordContent({
   kind: "quest" | "agent" | "item" | "project";
   id: string;
 }) {
+  const data = useFixtureData();
+  const { projects, quests, agents, libraryItems } = data;
   if (kind === "project") {
     const project = projects.find((entry) => entry.id === id);
     if (!project) return <p>Project unavailable.</p>;
@@ -621,15 +779,19 @@ export function RecordContent({
         <h2>{project.name}</h2>
         <p>{project.description}</p>
         <h3>Quests</h3>
-        <ul>
-          {quests
-            .filter((q) => q.project === project.name)
-            .map((q) => (
-              <li key={q.id}>
-                {q.title} · {q.status}
-              </li>
-            ))}
-        </ul>
+        {quests.filter((q) => q.project === project.name).length === 0 ? (
+          <p className="muted">No previous session yet.</p>
+        ) : (
+          <ul>
+            {quests
+              .filter((q) => q.project === project.name)
+              .map((q) => (
+                <li key={q.id}>
+                  {q.title} · {q.status}
+                </li>
+              ))}
+          </ul>
+        )}
       </>
     );
   }
@@ -683,13 +845,21 @@ export function RecordContent({
       </span>
       <h2>{item.title}</h2>
       <p>{item.detail}</p>
+      {item.previewUnavailable && (
+        <p>Preview unavailable. The original source is still saved.</p>
+      )}
       {item.project && <span className="item-project">{item.project}</span>}
       <div className="demo-callout">Fixture data · available in this demo.</div>
     </>
   );
 }
 
-export function WorkshopContent() {
+export function WorkshopContent({
+  blockedTool,
+}: { blockedTool?: string } = {}) {
+  const data = useFixtureData();
+  const { agents } = data;
+  const blocked = blockedTool ?? data.blockedTool;
   const [selected, setSelected] = useState<string | null>(null);
   return (
     <>
@@ -697,6 +867,15 @@ export function WorkshopContent() {
       <p className="modal-lede">
         Choose a companion to inspect their requested tools.
       </p>
+      {blocked && (
+        <div className="panel" role="alert">
+          <strong>{blocked} unavailable</strong>
+          <p className="muted">
+            This demo run is blocked because the selected connector cannot
+            provide this capability.
+          </p>
+        </div>
+      )}
       <div className="workshop-list">
         {agents.map((a) => (
           <button

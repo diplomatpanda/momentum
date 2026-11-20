@@ -27,6 +27,7 @@ export type LibraryItem = {
   title: string;
   kind: LibraryKind;
   source: string;
+  previewUnavailable?: boolean;
   detail: string;
   status: "active" | "archived";
   project?: string;
@@ -157,6 +158,12 @@ export const statusTone: Record<string, string> = {
   "Back from a quest": "gold",
   "Away on a quest": "green",
   "At camp": "purple",
+  "Needs approval": "gold",
+  Blocked: "gold",
+  Failed: "gold",
+  Disconnected: "purple",
+  Active: "green",
+  Exploring: "purple",
 };
 
 export const projects = [
