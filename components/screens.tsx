@@ -703,7 +703,9 @@ export function LibraryScreen({
       )}
       {tab !== "Discover" && (
         <div
-          className="library-grid"
+          className={
+            realOnly ? "library-grid saved-library-grid" : "library-grid"
+          }
           id="library-panel"
           role="tabpanel"
           aria-labelledby={`library-tab-${tab}`}
