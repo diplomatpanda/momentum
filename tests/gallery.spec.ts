@@ -83,25 +83,16 @@ test.describe("M0-03 fixture gallery", () => {
   test("keeps gallery scenarios isolated from the normal workspace", async ({
     page,
   }) => {
-    await page.goto("/");
-    await page
-      .getByRole("button", { name: "Capture", exact: true })
-      .first()
-      .click();
+    const writes: string[] = [];
+    page.on("request", (request) => {
+      if (
+        new URL(request.url()).pathname.startsWith("/api/") &&
+        request.method() !== "GET"
+      )
+        writes.push(request.url());
+    });
+    await openGallery(page, "empty");
     const dialog = page.getByRole("dialog", { name: /quick capture/i });
-    await dialog
-      .getByLabel("What did you find?")
-      .fill("workspace-only capture");
-    await dialog.getByRole("button", { name: "Save", exact: true }).click();
-    await page.locator('a[href="/fixtures"]').click();
-    await page.locator('a[href="/fixtures/empty"]').click();
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await page
-      .getByRole("dialog")
-      .getByRole("textbox")
-      .fill("workspace-only capture");
-    await expect(page.getByText("Nothing matched.")).toBeVisible();
-    await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
     await page.getByRole("button", { name: "Create example project" }).click();
     await expect(page.getByRole("dialog")).toContainText(
@@ -114,20 +105,16 @@ test.describe("M0-03 fixture gallery", () => {
       .click();
     await dialog.getByLabel("What did you find?").fill("gallery-only capture");
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(
-      page.getByText("workspace-only capture", { exact: true }),
-    ).toHaveCount(0);
+    await expect(page.getByText(/Added to demo Library/)).toBeVisible();
+    expect(writes).toEqual([]);
     await page.getByRole("link", { name: /back to hideout/i }).click();
     await page
-      .getByRole("link", { name: "Library", exact: true })
+      .getByRole("button", { name: "Search", exact: true })
       .first()
       .click();
-    await expect(
-      page.getByText("workspace-only capture", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByText("gallery-only capture", { exact: true }),
-    ).toHaveCount(0);
+    const search = page.getByRole("dialog");
+    await search.getByRole("textbox").fill("gallery-only capture");
+    await expect(search.getByText("Nothing matched.")).toBeVisible();
   });
 
   test("walks through offline capture recovery", async ({ page }) => {

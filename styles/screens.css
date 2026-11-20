@@ -102,6 +102,37 @@
 .library-card-body {
   min-width: 0;
 }
+
+.library-detail {
+  max-width: 760px;
+  margin: 0 auto;
+  padding-bottom: 48px;
+}
+
+.library-detail h1 {
+  margin: 8px 0 24px;
+}
+
+.library-detail h2 {
+  margin-top: 28px;
+}
+
+.capture-raw {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+  background: rgba(8, 10, 25, 0.45);
+  font: inherit;
+  line-height: 1.65;
+}
+
+.capture-context {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .home-rail {
   display: grid;
   gap: 18px;

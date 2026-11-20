@@ -9,15 +9,19 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "migrate": "node scripts/migrate.mjs",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier . --write",
     "format:check": "prettier . --check",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "playwright test"
+    "test": "playwright test",
+    "test:storage": "node --test tests/storage-lifecycle.mjs"
   },
   "dependencies": {
+    "drizzle-orm": "^0.44.7",
     "lucide-react": "1.77.0",
     "next": "16.4.6",
+    "postgres": "^3.4.7",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

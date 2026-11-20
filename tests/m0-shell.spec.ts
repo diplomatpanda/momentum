@@ -59,55 +59,7 @@ test("camp navigation, history and sample records", async ({ page }) => {
   ).toBeVisible();
 });
 
-test("capture, search, undo and reload preserve their stated boundaries", async ({
-  page,
-}) => {
-  await page.goto("/crew");
-  const raw = "  https://example.test/" + "long-segment".repeat(38) + "  ";
-  const context = "Compare this with the existing demo";
-  const dialog = page.getByRole("dialog");
-  async function save(text: string) {
-    await page
-      .getByRole("button", { name: "Capture", exact: true })
-      .first()
-      .click();
-    await dialog.getByLabel("What did you find?").fill(text);
-    await dialog.getByRole("button", { name: /Add context/ }).click();
-    await dialog.getByLabel("Why it matters").fill(context);
-    await dialog.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Added to demo Library. Clears on reload.",
-    );
-  }
-  await save(raw);
-  await page
-    .getByRole("link", { name: "Library", exact: true })
-    .first()
-    .click();
-  await expect(
-    page.getByRole("main").getByText(raw.trim(), { exact: true }),
-  ).toBeVisible();
-  await expectFits(page);
-  await page.getByRole("button", { name: "Search", exact: true }).click();
-  await dialog.getByRole("textbox").fill(context);
-  await expectFits(page);
-  await dialog.getByRole("button", { name: /long-segment/ }).click();
-  expect(await dialog.locator(".capture-raw").textContent()).toBe(raw);
-  await expect(dialog.getByText(context, { exact: true })).toBeVisible();
-  await expectFits(page);
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(
-    page.getByRole("main").getByText(raw.trim(), { exact: true }),
-  ).toHaveCount(0);
-  await save("session reminder");
-  await page.reload();
-  await page.getByRole("button", { name: "Search", exact: true }).click();
-  await dialog.getByRole("textbox").fill("session reminder");
-  await expect(dialog.getByText("Nothing matched.")).toBeVisible();
-});
-
-test("board, list, project search and Library tabs", async ({ page }) => {
+test("sample board, project search and Library tabs", async ({ page }) => {
   await page.goto("/quests");
   await page.getByRole("button", { name: "List", exact: true }).click();
   await expect(
@@ -117,7 +69,11 @@ test("board, list, project search and Library tabs", async ({ page }) => {
   await expect(page.locator(".quest-list-row")).toHaveCount(1);
   await page.getByRole("button", { name: "Board", exact: true }).click();
   await expect(page.locator(".quest-lane")).toHaveCount(4);
-  await page.keyboard.press("Control+k");
+  await page.goto("/fixtures/full");
+  await page
+    .getByRole("button", { name: "Search", exact: true })
+    .first()
+    .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox").fill("home lab");
   await dialog.getByRole("button", { name: /Home lab Project/ }).click();
@@ -125,7 +81,10 @@ test("board, list, project search and Library tabs", async ({ page }) => {
     dialog.getByRole("heading", { name: "Home lab", exact: true }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.goto("/library");
+  await page
+    .getByRole("group", { name: "Preview screen" })
+    .getByRole("button", { name: "Library" })
+    .click();
   const tabs = page.getByRole("tablist");
   await tabs.getByRole("tab", { name: "Discover" }).focus();
   for (const tab of ["Browse", "Notes", "Archived"]) {
@@ -146,7 +105,10 @@ for (const width of widths) {
       await expectFits(page);
       if (width < 1100) {
         const nav = page.getByRole("navigation", { name: "Main navigation" });
-        const last = page.locator("main").getByRole("button").last();
+        const last = page
+          .locator("main")
+          .locator("button:visible, a[href]:visible, h1:visible")
+          .last();
         await page.evaluate(() =>
           window.scrollTo(0, document.documentElement.scrollHeight),
         );
