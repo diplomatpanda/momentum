@@ -7,7 +7,7 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 | `projects` | id, name, description, state, next_action, last_decision, paused_at | State ∈ idea/exploring/active/paused/done/archived; no invented AI recap |
 | `project_milestones` | id, project_id, title, rank, completed_at | Order fixed per project; completion tracked individually |
 | `quests` | id, project_id nullable, title, description, status, estimate_minutes, assigned_agent_id nullable, source_item_id nullable | Only accepted human or approved automation transitions to done |
-| `content_items` | id, kind, title, original_url nullable, body, user_comment, status, captured_at, normalized_url nullable | Preserve raw capture and source URL; archive does not delete |
+| `content_items` | id, kind, title, original_url nullable, body, user_comment, status, captured_at, normalized_url nullable, original_body nullable, original_user_comment nullable | Snapshot the submitted text and context on first edit. Preserve the source URL and record ID through archive and restore. |
 | `content_links` | item_id, target_type, target_id, relation | One item can appear in many projects; no duplicate source content |
 | `tags` / `content_tags` | tag, item_id | AI suggestions can be distinct from confirmed tags |
 | `agents` | id, name, role, template_id, enabled, connector, availability | Recruitment creates/enables config; doesn't create provider account |

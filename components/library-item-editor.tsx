@@ -1,0 +1,524 @@
+"use client";
+
+import { Archive, ArrowLeft, ExternalLink, RotateCcw } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+export type LibraryEditorItem = {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  originalUrl: string | null;
+  userComment: string | null;
+  status: "active" | "archived";
+  version: number;
+};
+
+type Fields = { title: string; body: string; context: string };
+type Draft = { fields: Fields; base: Fields; version: number };
+type Feedback =
+  | { state: "idle" | "saving" | "saved"; text?: string }
+  | { state: "error"; text: string }
+  | { state: "conflict"; current: LibraryEditorItem };
+
+function fieldsOf(item: LibraryEditorItem): Fields {
+  return {
+    title: item.title,
+    body: item.body,
+    context: item.userComment ?? "",
+  };
+}
+
+function sameFields(a: Fields, b: Fields) {
+  return a.title === b.title && a.body === b.body && a.context === b.context;
+}
+
+function isFields(value: unknown): value is Fields {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "title" in value &&
+    typeof value.title === "string" &&
+    "body" in value &&
+    typeof value.body === "string" &&
+    "context" in value &&
+    typeof value.context === "string"
+  );
+}
+
+function storeDraft(id: string, draft: Draft | null) {
+  try {
+    const key = "momentum:library-draft:" + id;
+    if (draft) window.sessionStorage.setItem(key, JSON.stringify(draft));
+    else window.sessionStorage.removeItem(key);
+  } catch {
+    // The editor also works where browser storage is unavailable.
+  }
+}
+
+function readDraft(id: string): Draft | null {
+  try {
+    const raw = window.sessionStorage.getItem("momentum:library-draft:" + id);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<Draft>;
+    return isFields(value.fields) &&
+      isFields(value.base) &&
+      Number.isSafeInteger(value.version)
+      ? (value as Draft)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function patchItem(id: string, changes: object) {
+  const response = await fetch("/api/library/" + encodeURIComponent(id), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(changes),
+  });
+  const result = (await response.json().catch(() => null)) as {
+    item?: LibraryEditorItem;
+    error?: string;
+  } | null;
+  if (response.status === 409 && result?.item)
+    return { item: result.item, conflict: true };
+  if (!response.ok || !result?.item)
+    throw new Error(result?.error ?? "The Library is temporarily unavailable.");
+  return { item: result.item, conflict: false };
+}
+
+export default function LibraryItemEditor({
+  initialItem,
+}: {
+  initialItem: LibraryEditorItem;
+}) {
+  const [item, setItem] = useState(initialItem);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [feedback, setFeedback] = useState<Feedback>({ state: "idle" });
+  const [recovered, setRecovered] = useState(false);
+  const draftRef = useRef<Draft | null>(null);
+  const writing = useRef(false);
+  const mounted = useRef(false);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const note = item.kind === "Note";
+  const archived = item.status === "archived";
+  const editing = draft !== null && !archived;
+  const dirty = draft !== null && !sameFields(draft.fields, draft.base);
+  const invalidTitle = editing && !draft.fields.title.trim();
+  const blocked = feedback.state === "conflict" || feedback.state === "saving";
+  const conflict = feedback.state === "conflict" ? feedback.current : null;
+
+  const updateDraft = useCallback(
+    (next: Draft | null) => {
+      draftRef.current = next;
+      setDraft(next);
+      storeDraft(
+        initialItem.id,
+        next && (writing.current || !sameFields(next.fields, next.base))
+          ? next
+          : null,
+      );
+    },
+    [initialItem.id],
+  );
+
+  useEffect(() => {
+    mounted.current = true;
+    const pending = window.setTimeout(() => {
+      const restored = readDraft(initialItem.id);
+      if (!restored) return;
+      if (
+        sameFields(fieldsOf(initialItem), {
+          ...restored.fields,
+          title: restored.fields.title.trim(),
+        })
+      ) {
+        storeDraft(initialItem.id, null);
+        return;
+      }
+      draftRef.current = restored;
+      setDraft(restored);
+      setRecovered(true);
+      if (
+        restored.version !== initialItem.version ||
+        initialItem.status === "archived"
+      )
+        setFeedback({ state: "conflict", current: initialItem });
+      else setFeedback({ state: "error", text: "Unsaved draft recovered." });
+    }, 0);
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(pending);
+    };
+  }, [initialItem]);
+
+  useEffect(() => {
+    if (editing) titleInput.current?.focus();
+  }, [editing]);
+
+  function beginEdit() {
+    const fields = fieldsOf(item);
+    updateDraft({ fields, base: fields, version: item.version });
+    setFeedback({ state: "idle" });
+  }
+
+  function changeField(field: keyof Fields, value: string) {
+    const current = draftRef.current;
+    if (!current) return;
+    updateDraft({ ...current, fields: { ...current.fields, [field]: value } });
+    if (feedback.state !== "conflict" && feedback.state !== "saving")
+      setFeedback({ state: "idle" });
+  }
+
+  const save = useCallback(
+    async (finish = false) => {
+      const submitted = draftRef.current;
+      if (
+        !submitted ||
+        writing.current ||
+        feedback.state === "conflict" ||
+        item.status !== "active"
+      )
+        return;
+      if (sameFields(submitted.fields, submitted.base)) {
+        if (finish) {
+          updateDraft(null);
+          setRecovered(false);
+          window.requestAnimationFrame(() => heading.current?.focus());
+        }
+        return;
+      }
+      const fields = {
+        ...submitted.fields,
+        title: submitted.fields.title.trim(),
+      };
+      if (!fields.title) return;
+      writing.current = true;
+      setFeedback({ state: "saving" });
+      try {
+        const result = await patchItem(item.id, {
+          version: submitted.version,
+          title: fields.title,
+          body: item.kind === "Note" ? fields.body : undefined,
+          context: fields.context || null,
+        });
+        if (!mounted.current) return;
+        const saved = fieldsOf(result.item);
+        if (
+          result.conflict &&
+          (result.item.status !== "active" || !sameFields(saved, fields))
+        ) {
+          setFeedback({ state: "conflict", current: result.item });
+          return;
+        }
+        const latest = draftRef.current;
+        const stillCurrent = latest === submitted;
+        setItem(result.item);
+        writing.current = false;
+        updateDraft(
+          finish && stillCurrent
+            ? null
+            : {
+                fields: stillCurrent ? saved : (latest?.fields ?? saved),
+                base: saved,
+                version: result.item.version,
+              },
+        );
+        setRecovered(false);
+        setFeedback({ state: stillCurrent ? "saved" : "idle" });
+        if (finish && stillCurrent)
+          window.requestAnimationFrame(() => heading.current?.focus());
+      } catch (error) {
+        if (!mounted.current) return;
+        setFeedback({
+          state: "error",
+          text: error instanceof Error ? error.message : "Try again.",
+        });
+      } finally {
+        writing.current = false;
+      }
+    },
+    [feedback.state, item.id, item.kind, item.status, updateDraft],
+  );
+
+  useEffect(() => {
+    if (!editing || !dirty || invalidTitle || feedback.state !== "idle") return;
+    const timer = window.setTimeout(() => void save(), 700);
+    return () => window.clearTimeout(timer);
+  }, [draft, editing, dirty, invalidTitle, feedback.state, save]);
+
+  function loadLatest(latest: LibraryEditorItem) {
+    setItem(latest);
+    updateDraft(null);
+    setRecovered(false);
+    setFeedback({ state: "idle" });
+    window.requestAnimationFrame(() => heading.current?.focus());
+  }
+
+  function reapply(latest: LibraryEditorItem) {
+    const pending = draftRef.current;
+    if (!pending || latest.status !== "active") return;
+    const base = fieldsOf(latest);
+    setItem(latest);
+    updateDraft({
+      base,
+      version: latest.version,
+      fields: {
+        title:
+          pending.fields.title === pending.base.title
+            ? base.title
+            : pending.fields.title,
+        body:
+          pending.fields.body === pending.base.body
+            ? base.body
+            : pending.fields.body,
+        context:
+          pending.fields.context === pending.base.context
+            ? base.context
+            : pending.fields.context,
+      },
+    });
+    setFeedback({ state: "idle" });
+  }
+
+  async function changeStatus(status: LibraryEditorItem["status"]) {
+    if (writing.current || conflict || draftRef.current) return;
+    writing.current = true;
+    setFeedback({ state: "saving" });
+    try {
+      const result = await patchItem(item.id, {
+        version: item.version,
+        status,
+      });
+      if (!mounted.current) return;
+      if (result.conflict && result.item.status !== status) {
+        setFeedback({ state: "conflict", current: result.item });
+        return;
+      }
+      setItem(result.item);
+      setFeedback({
+        state: "saved",
+        text:
+          status === "archived" ? "Moved to Archived." : "Restored to Library.",
+      });
+      window.requestAnimationFrame(() => heading.current?.focus());
+    } catch (error) {
+      if (!mounted.current) return;
+      setFeedback({
+        state: "error",
+        text: error instanceof Error ? error.message : "Try again.",
+      });
+    } finally {
+      writing.current = false;
+    }
+  }
+
+  return (
+    <article className="library-detail library-editor">
+      <Link
+        className="detail-link"
+        href={archived ? "/library?status=archived" : "/library"}
+      >
+        <ArrowLeft size={16} aria-hidden="true" /> Back to Library
+      </Link>
+      <div className="library-editor-heading">
+        <div>
+          <p className="eyebrow">
+            {archived ? "Archived" : note ? "Saved note" : "Saved link"}
+          </p>
+          <h1 ref={heading} tabIndex={-1}>
+            {editing ? "Edit saved item" : item.title}
+          </h1>
+        </div>
+      </div>
+
+      {conflict && (
+        <div className="editor-callout editor-conflict" role="alert">
+          <p>
+            {conflict.status === "archived"
+              ? "This item is archived. Restore it before editing."
+              : "This item changed in another tab. Review the latest saved version before applying your changes."}
+          </p>
+          <details>
+            <summary>Latest saved version</summary>
+            <p>
+              <strong>{conflict.title}</strong>
+            </p>
+            <pre className="capture-raw">
+              <span>{conflict.body}</span>
+            </pre>
+            {conflict.userComment && (
+              <p className="capture-context">{conflict.userComment}</p>
+            )}
+          </details>
+          <div className="editor-actions">
+            <button
+              type="button"
+              className="button button-ghost"
+              onClick={() => loadLatest(conflict)}
+            >
+              Load latest
+            </button>
+            {draft && conflict.status === "active" && (
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => reapply(conflict)}
+              >
+                Reapply my edits
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {editing ? (
+        <div className="editor-fields">
+          {recovered && (
+            <p className="form-note">Draft recovered from this tab.</p>
+          )}
+          <label htmlFor="library-item-title">Title</label>
+          <input
+            ref={titleInput}
+            id="library-item-title"
+            maxLength={200}
+            value={draft.fields.title}
+            onChange={(event) => changeField("title", event.target.value)}
+            aria-invalid={invalidTitle}
+            aria-describedby={
+              invalidTitle ? "library-item-title-error" : undefined
+            }
+          />
+          {invalidTitle && (
+            <p id="library-item-title-error" className="form-note">
+              Enter a title to save your edits.
+            </p>
+          )}
+          {note ? (
+            <>
+              <label htmlFor="library-item-body">Note text</label>
+              <textarea
+                id="library-item-body"
+                value={draft.fields.body}
+                onChange={(event) => changeField("body", event.target.value)}
+              />
+            </>
+          ) : (
+            <pre className="capture-raw">
+              <span>{item.body}</span>
+            </pre>
+          )}
+          <label htmlFor="library-item-context">Context</label>
+          <textarea
+            id="library-item-context"
+            className="editor-context"
+            value={draft.fields.context}
+            onChange={(event) => changeField("context", event.target.value)}
+          />
+          <div className="editor-toolbar">
+            <p className="editor-save-status" role="status">
+              {feedback.state === "saving" && "Saving…"}
+              {feedback.state === "saved" && "Saved"}
+              {feedback.state === "idle" && dirty && "Changes pending"}
+            </p>
+            <div className="editor-actions">
+              {feedback.state === "error" && (
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  disabled={invalidTitle}
+                  onClick={() => void save()}
+                >
+                  Retry
+                </button>
+              )}
+              {recovered && (
+                <button
+                  type="button"
+                  className="button button-ghost"
+                  disabled={feedback.state === "saving"}
+                  onClick={() => loadLatest(conflict ?? item)}
+                >
+                  Discard draft
+                </button>
+              )}
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={blocked || invalidTitle}
+                onClick={() => void save(true)}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <pre className="capture-raw">
+            <span>{item.body}</span>
+          </pre>
+          {item.originalUrl && (
+            <p>
+              <a
+                className="detail-link"
+                href={item.originalUrl}
+                rel="noreferrer"
+                target="_blank"
+              >
+                Open original URL <ExternalLink size={15} aria-hidden="true" />
+              </a>
+            </p>
+          )}
+          {item.userComment && (
+            <>
+              <h2>Context</h2>
+              <p className="capture-context">{item.userComment}</p>
+            </>
+          )}
+          <div className="editor-actions">
+            {!archived && (
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={blocked}
+                onClick={beginEdit}
+              >
+                Edit
+              </button>
+            )}
+            <button
+              type="button"
+              className="button button-ghost"
+              disabled={blocked}
+              onClick={() =>
+                void changeStatus(archived ? "active" : "archived")
+              }
+            >
+              {archived ? (
+                <RotateCcw size={16} aria-hidden="true" />
+              ) : (
+                <Archive size={16} aria-hidden="true" />
+              )}
+              {archived ? "Restore" : "Archive"}
+            </button>
+          </div>
+          {feedback.state === "saved" && feedback.text && (
+            <p className="form-note" role="status">
+              {feedback.text}
+            </p>
+          )}
+        </>
+      )}
+      {feedback.state === "error" && (
+        <p className="form-note" role="alert">
+          {editing ? "Couldn’t save. " : ""}
+          {feedback.text}
+        </p>
+      )}
+    </article>
+  );
+}

@@ -30,7 +30,34 @@ import {
 } from "react";
 import { RecordContent, WorkshopContent } from "./screens";
 
-export type Capture = { id: string; text: string; context?: string };
+export type Capture = {
+  id: string;
+  text: string;
+  context?: string;
+  title?: string;
+  kind?: "Note" | "Link";
+  version?: number;
+};
+
+type LibraryRow = {
+  id: string;
+  body: string;
+  userComment: string | null;
+  title: string;
+  kind: "Note" | "Link";
+  version: number;
+};
+
+function toCapture(row: LibraryRow): Capture {
+  return {
+    id: row.id,
+    text: row.body,
+    context: row.userComment ?? undefined,
+    title: row.title,
+    kind: row.kind,
+    version: row.version,
+  };
+}
 export type RecordKind = "quest" | "agent" | "item" | "project";
 
 export type SearchFixture = {
@@ -85,22 +112,21 @@ function requestId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-async function readLibrary(query = "") {
-  const response = await fetch(
-    `/api/library${query ? `?q=${encodeURIComponent(query)}` : ""}`,
-    {
-      cache: "no-store",
-    },
-  );
+export async function readLibrary(
+  query = "",
+  status: "active" | "archived" = "active",
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (status === "archived") params.set("status", status);
+  const response = await fetch(`/api/library?${params}`, {
+    cache: "no-store",
+    signal,
+  });
   if (!response.ok) throw new Error("Library could not be loaded.");
-  const { items } = (await response.json()) as {
-    items: Array<{ id: string; body: string; userComment: string | null }>;
-  };
-  return items.map(({ id, body, userComment }) => ({
-    id,
-    text: body,
-    context: userComment ?? undefined,
-  }));
+  const { items } = (await response.json()) as { items: LibraryRow[] };
+  return items.map(toCapture);
 }
 
 type CampContextValue = {
@@ -119,6 +145,7 @@ type CampContextValue = {
   showRecord: (kind: RecordKind, id: string) => void;
   openWorkshop: () => void;
   undoCapture: (id: string) => Promise<void>;
+  archiveRevision: number;
   offlineReconnected: boolean;
   reconnectOffline: () => void;
 };
@@ -171,6 +198,7 @@ export function CampProvider({
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const refreshSequence = useRef(0);
+  const [archiveRevision, setArchiveRevision] = useState(0);
   const refreshCaptures = useCallback(async () => {
     if (galleryRoute) return [];
     const sequence = ++refreshSequence.current;
@@ -224,6 +252,7 @@ export function CampProvider({
       capturesLoading,
       capturesError,
       refreshCaptures,
+      archiveRevision,
       persistCapture: async (text, context, idempotencyKey) => {
         if (galleryRoute) {
           const capture = { id: `capture-${Date.now()}`, text, context };
@@ -247,18 +276,8 @@ export function CampProvider({
               : "Capture could not be saved.",
           );
         }
-        const payload = (await response.json()) as {
-          item: { id: string; body: string; userComment?: string | null };
-        };
-        const record = payload.item;
-        const capture: Capture = {
-          id: record.id,
-          text: record.body,
-          context:
-            typeof record.userComment === "string"
-              ? record.userComment
-              : context,
-        };
+        const { item } = (await response.json()) as { item: LibraryRow };
+        const capture = toCapture(item);
         refreshSequence.current += 1;
         setCaptures((items) => [
           capture,
@@ -279,11 +298,18 @@ export function CampProvider({
           const response = await fetch(
             `/api/library/${encodeURIComponent(id)}`,
             {
-              method: "DELETE",
+              method: "PATCH",
               headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ version: 1, status: "archived" }),
             },
           );
-          if (!response.ok) throw new Error("Capture could not be undone.");
+          if (!response.ok) {
+            const current =
+              response.status === 409 ? (await response.json()).item : null;
+            if (current?.status !== "archived")
+              throw new Error("Capture could not be undone.");
+          }
+          setArchiveRevision((value) => value + 1);
         }
         refreshSequence.current += 1;
         setCaptures((items) => items.filter((item) => item.id !== id));
@@ -294,6 +320,7 @@ export function CampProvider({
       reconnectOffline: () => setOfflineReconnected(true),
     }),
     [
+      archiveRevision,
       pathname,
       captures,
       capturesError,
@@ -396,20 +423,22 @@ function OverlayLayer({
                 ? "Added to demo Library. Clears on reload."
                 : "Saved to Library"}
           </span>
-          <button
-            type="button"
-            className="toast-undo"
-            onClick={() => {
-              void undoCapture(lastCapture.id)
-                .then(() => {
-                  setToast(false);
-                  if (!gallery) router.refresh();
-                })
-                .catch(() => setUndoError(true));
-            }}
-          >
-            Undo
-          </button>
+          {(gallery || lastCapture.version === 1) && (
+            <button
+              type="button"
+              className="toast-undo"
+              onClick={() => {
+                void undoCapture(lastCapture.id)
+                  .then(() => {
+                    setToast(false);
+                    if (!gallery) router.refresh();
+                  })
+                  .catch(() => setUndoError(true));
+              }}
+            >
+              Undo
+            </button>
+          )}
           <button
             type="button"
             className="icon-button"
@@ -754,8 +783,9 @@ function SearchDialog({
   const remoteSearchResults = (remoteResults ?? []).map((capture) => ({
     id: capture.id,
     kind: "item" as const,
-    label: capture.text,
-    meta: "Library · Saved item",
+    label: capture.title ?? capture.text,
+    meta:
+      capture.kind === "Link" ? "Library · Saved link" : "Library · Saved note",
     searchText: capture.context ?? "",
   }));
   const results = query.trim()

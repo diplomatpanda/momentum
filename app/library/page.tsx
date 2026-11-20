@@ -1,24 +1,11 @@
-"use client";
+import { SavedLibrary } from "../../components/saved-library";
 
-import { LibraryScreen } from "../../components/screens";
-import { useCamp } from "../../components/camp";
-
-export default function LibraryPage() {
-  const {
-    openCapture,
-    captures,
-    capturesLoading,
-    capturesError,
-    refreshCaptures,
-  } = useCamp();
-  return (
-    <LibraryScreen
-      captures={captures}
-      capturesLoading={capturesLoading}
-      capturesError={capturesError}
-      onRetry={() => void refreshCaptures().catch(() => undefined)}
-      realOnly
-      onCapture={openCapture}
-    />
-  );
+export default async function LibraryPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ status?: string | string[] }>;
+}) {
+  const initialTab =
+    (await searchParams).status === "archived" ? "Archived" : "Browse";
+  return <SavedLibrary key={initialTab} initialTab={initialTab} />;
 }

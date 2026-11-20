@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
@@ -70,6 +71,26 @@ test(
       created = true;
       await startWeb(url.href);
       assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`;
+      await control.unsafe(
+        await readFile("migrations/0001_content_items.sql", "utf8"),
+      );
+      await control`INSERT INTO schema_migrations (id) VALUES ('0001_content_items')`;
+      const legacyActiveId = randomUUID();
+      const legacyArchivedId = randomUUID();
+      const legacyRequestId = randomUUID();
+      const legacyArchivedRequestId = randomUUID();
+      await control`
+        INSERT INTO content_items
+          (id, request_id, kind, title, body, original_url, user_comment, status,
+           captured_at, archived_at, created_at, updated_at, version)
+        VALUES
+          (${legacyActiveId}, ${legacyRequestId}, 'Note', 'Legacy note', 'Legacy body', NULL, NULL, 'active',
+           now(), NULL, now(), now(), 1),
+          (${legacyArchivedId}, ${legacyArchivedRequestId}, 'Link', 'Legacy link', 'https://legacy.example/item', 'https://legacy.example/item', NULL, 'archived',
+           now(), now(), now(), now(), 2)
+      `;
+      assert.equal((await fetch(base + "/ready")).status, 503);
       const migrate = () =>
         execute(process.execPath, ["scripts/migrate.mjs"], {
           env: { ...process.env, DATABASE_URL: url.href },
@@ -78,12 +99,20 @@ test(
       await Promise.all([migrate(), migrate()]);
       await migrate();
       assert.equal((await fetch(base + "/ready")).status, 200);
-      const list = await (await fetch(base + "/api/library")).json();
-      assert.deepEqual(list.items, []);
-      const [ledger] =
-        await control`DELETE FROM schema_migrations RETURNING id`;
+      const activeList = await (await fetch(base + "/api/library")).json();
+      assert.ok(activeList.items.some(({ id }) => id === legacyActiveId));
+      const archivedList = await (
+        await fetch(base + "/api/library?status=archived")
+      ).json();
+      assert.ok(archivedList.items.some(({ id }) => id === legacyArchivedId));
+      const ledgers = await control`DELETE FROM schema_migrations RETURNING id`;
+      assert.deepEqual(
+        ledgers.map(({ id }) => id).sort(),
+        ["0001_content_items", "0002_content_item_originals"].sort(),
+      );
       assert.equal((await fetch(base + "/ready")).status, 503);
-      await control`INSERT INTO schema_migrations (id) VALUES (${ledger.id})`;
+      for (const { id } of ledgers)
+        await control`INSERT INTO schema_migrations (id) VALUES (${id})`;
       const capture = await fetch(base + "/api/library", {
         method: "POST",
         headers: { "Content-Type": "application/json", Origin: base },

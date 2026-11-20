@@ -57,7 +57,7 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
     await expect(desktop).toHaveURL(new RegExp(detailPath + "$"));
     await desktop.reload();
     await expect(
-      desktop.getByRole("heading", { name: "Saved link", level: 1 }),
+      desktop.getByRole("heading", { name: item.title, exact: true, level: 1 }),
     ).toBeVisible();
     await expect(desktop.locator(".crumb")).toContainText(
       "Library / Saved item",
@@ -82,9 +82,7 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
     await desktop.keyboard.press("Control+k");
     const search = desktop.getByRole("dialog");
     await search.getByRole("textbox").fill(source);
-    await expect(
-      search.getByText(source, { exact: false }).first(),
-    ).toBeVisible();
+    await expect(search.locator('a[href="' + detailPath + '"]')).toBeVisible();
     await search
       .getByRole("textbox")
       .fill("Field Notes query with no match " + item.id);
@@ -104,6 +102,10 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
           ).items.length,
       )
       .toBe(0);
+    await desktop.goto("/library?status=archived");
+    await expect(
+      desktop.locator('main a[href="' + detailPath + '"]'),
+    ).toBeVisible();
   } finally {
     await other.close();
   }

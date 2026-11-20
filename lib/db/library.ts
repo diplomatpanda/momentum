@@ -1,6 +1,9 @@
 import { eq, or, and, desc, sql } from "drizzle-orm";
 import { getDb } from "./client";
-import { contentItems } from "./schema";
+import { contentItems, type ContentItem } from "./schema";
+
+export type ContentItemStatus = "active" | "archived";
+export type ContentItemStatusFilter = ContentItemStatus | "all";
 
 export type CreateContentInput = {
   text: string;
@@ -56,17 +59,23 @@ export async function createContentItem(input: CreateContentInput) {
     .limit(1);
   if (
     !previous ||
-    previous.body !== text ||
-    previous.userComment !== row.userComment ||
+    (previous.originalBody ?? previous.body) !== text ||
+    (previous.originalBody === null
+      ? previous.userComment
+      : previous.originalUserComment) !== row.userComment ||
     previous.status !== "active"
   )
     return null;
   return { item: previous, created: false };
 }
 
-export async function listContentItems(query?: string) {
+export async function listContentItems(
+  query?: string,
+  statusFilter: ContentItemStatusFilter = "active",
+) {
   const { db } = getDb();
-  const status = eq(contentItems.status, "active");
+  const status =
+    statusFilter === "all" ? undefined : eq(contentItems.status, statusFilter);
   const term = query?.trim();
   const escaped = term
     ?.replaceAll("\\", "\\\\")
@@ -89,19 +98,137 @@ export async function listContentItems(query?: string) {
     .orderBy(desc(contentItems.updatedAt));
 }
 
-export async function getContentItem(id: string, activeOnly = true) {
+export async function getContentItem(
+  id: string,
+  activeOnly: boolean | ContentItemStatusFilter = true,
+) {
   const { db } = getDb();
+  const statusFilter: ContentItemStatusFilter | undefined =
+    activeOnly === true ? "active" : activeOnly === false ? "all" : activeOnly;
   const rows = await db
     .select()
     .from(contentItems)
     .where(
       and(
         eq(contentItems.id, id),
-        activeOnly ? eq(contentItems.status, "active") : undefined,
+        statusFilter === "all" || !statusFilter
+          ? undefined
+          : eq(contentItems.status, statusFilter),
       ),
     )
     .limit(1);
   return rows[0] ?? null;
+}
+
+export type UpdateContentItemInput = {
+  version: number;
+  title: string;
+  body?: string;
+  context: string | null;
+};
+
+export type MutationResult = {
+  item: ContentItem;
+  conflict: boolean;
+  reason?: string;
+};
+
+export async function updateContentItem(
+  id: string,
+  input: UpdateContentItemInput,
+): Promise<MutationResult | null> {
+  const { db } = getDb();
+  const current = await getContentItem(id, "all");
+  if (!current) return null;
+  if (current.status !== "active")
+    return {
+      item: current,
+      conflict: true,
+      reason: "Restore this item before editing it.",
+    };
+  if (current.version !== input.version)
+    return {
+      item: current,
+      conflict: true,
+      reason: "This library item changed. Review the current version.",
+    };
+
+  const now = new Date();
+  const nextBody =
+    current.kind === "Link" ? current.body : (input.body ?? current.body);
+  const rows = await db
+    .update(contentItems)
+    .set({
+      title: input.title,
+      body: nextBody,
+      userComment: input.context,
+      originalBody: sql`CASE WHEN ${contentItems.originalBody} IS NULL THEN ${contentItems.body} ELSE ${contentItems.originalBody} END`,
+      originalUserComment: sql`CASE WHEN ${contentItems.originalBody} IS NULL THEN ${contentItems.userComment} ELSE ${contentItems.originalUserComment} END`,
+      updatedAt: now,
+      version: sql`${contentItems.version} + 1`,
+    })
+    .where(
+      and(
+        eq(contentItems.id, id),
+        eq(contentItems.status, "active"),
+        eq(contentItems.version, input.version),
+      ),
+    )
+    .returning();
+  if (rows[0]) return { item: rows[0], conflict: false };
+  const latest = await getContentItem(id, "all");
+  return latest
+    ? {
+        item: latest,
+        conflict: true,
+        reason: "This library item changed. Review the current version.",
+      }
+    : null;
+}
+
+export async function setContentItemStatus(
+  id: string,
+  version: number,
+  status: ContentItemStatus,
+): Promise<MutationResult | null> {
+  const { db } = getDb();
+  const current = await getContentItem(id, "all");
+  if (!current) return null;
+  if (current.status === status && current.version === version)
+    return { item: current, conflict: false };
+  if (current.version !== version)
+    return {
+      item: current,
+      conflict: true,
+      reason: "This library item changed. Review the current version.",
+    };
+
+  const now = new Date();
+  const rows = await db
+    .update(contentItems)
+    .set({
+      status,
+      archivedAt: status === "archived" ? now : null,
+      updatedAt: now,
+      version: sql`${contentItems.version} + 1`,
+    })
+    .where(
+      and(
+        eq(contentItems.id, id),
+        eq(contentItems.status, current.status),
+        eq(contentItems.version, version),
+      ),
+    )
+    .returning();
+  if (rows[0]) return { item: rows[0], conflict: false };
+  const latest = await getContentItem(id, "all");
+  return latest
+    ? {
+        item: latest,
+        conflict: true,
+        reason: "This library item changed. Review the current version.",
+      }
+    : null;
 }
 
 export async function archiveContentItem(id: string) {

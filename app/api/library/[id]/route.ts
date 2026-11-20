@@ -3,7 +3,12 @@ import {
   libraryUnavailable,
   rejectCrossOriginWrite,
 } from "../../../../lib/db/http";
-import { archiveContentItem, getContentItem } from "../../../../lib/db/library";
+import {
+  archiveContentItem,
+  getContentItem,
+  setContentItemStatus,
+  updateContentItem,
+} from "../../../../lib/db/library";
 
 export const dynamic = "force-dynamic";
 
@@ -17,10 +22,104 @@ export async function GET(_: Request, context: Context) {
         { error: "Library item not found" },
         { status: 404 },
       );
-    const item = await getContentItem(id);
+    const item = await getContentItem(id, "all");
     return item
       ? Response.json({ item })
       : Response.json({ error: "Library item not found" }, { status: 404 });
+  } catch {
+    return libraryUnavailable();
+  }
+}
+
+function invalid(message: string) {
+  return Response.json({ error: message }, { status: 400 });
+}
+
+function conflict(result: { item: unknown; reason?: string }) {
+  return Response.json(
+    { error: result.reason ?? "This library item changed.", item: result.item },
+    { status: 409 },
+  );
+}
+
+export async function PATCH(request: Request, context: Context) {
+  const denied = rejectCrossOriginWrite(request);
+  if (denied) return denied;
+  if (
+    request.headers.get("content-type")?.split(";")[0].trim() !==
+    "application/json"
+  )
+    return invalid("Send a JSON library update.");
+  const payload = await request.json().catch(() => null);
+  const id = (await context.params).id;
+  if (!isItemId(id))
+    return Response.json({ error: "Library item not found" }, { status: 404 });
+  if (!payload || !Number.isInteger(payload.version) || payload.version < 1)
+    return invalid("Provide the current integer item version.");
+
+  try {
+    if (payload.status !== undefined) {
+      if (
+        (payload.status !== "active" && payload.status !== "archived") ||
+        Object.keys(payload).some((key) => !["version", "status"].includes(key))
+      )
+        return invalid("Provide a valid status update.");
+      const result = await setContentItemStatus(
+        id,
+        payload.version,
+        payload.status,
+      );
+      if (!result)
+        return Response.json(
+          { error: "Library item not found" },
+          { status: 404 },
+        );
+      return result.conflict
+        ? conflict(result)
+        : Response.json({ item: result.item });
+    }
+
+    if (
+      typeof payload.title !== "string" ||
+      !payload.title.trim() ||
+      payload.title.length > 200 ||
+      !Object.prototype.hasOwnProperty.call(payload, "context") ||
+      (payload.context !== null && typeof payload.context !== "string") ||
+      (payload.body !== undefined && typeof payload.body !== "string")
+    )
+      return invalid(
+        "Provide a title, body when changing notes, and text context or null.",
+      );
+    if (
+      payload.title.includes("\0") ||
+      payload.body?.includes("\0") ||
+      payload.context?.includes("\0")
+    )
+      return invalid("Library fields cannot contain null bytes.");
+    if (payload.body !== undefined) {
+      const current = await getContentItem(id, "all");
+      if (!current)
+        return Response.json(
+          { error: "Library item not found" },
+          { status: 404 },
+        );
+      if (current.kind === "Link" && payload.body !== current.body)
+        return invalid("A captured link URL cannot be replaced.");
+    }
+    const result = await updateContentItem(id, {
+      version: payload.version,
+      title: payload.title.trim(),
+      body: payload.body,
+      context: payload.context,
+    });
+    if (!result)
+      return Response.json(
+        { error: "Library item not found" },
+        { status: 404 },
+      );
+    return result.conflict
+      ? conflict(result)
+      : Response.json({ item: result.item });
   } catch {
     return libraryUnavailable();
   }
@@ -36,6 +135,34 @@ export async function DELETE(request: Request, context: Context) {
         { error: "Library item not found" },
         { status: 404 },
       );
+    let version: unknown;
+    if (
+      request.headers.get("content-type")?.split(";")[0].trim() ===
+      "application/json"
+    ) {
+      const payload = await request.json().catch(() => null);
+      if (
+        payload === null ||
+        (payload.version !== undefined && !Number.isInteger(payload.version))
+      )
+        return invalid("Provide an optional integer item version.");
+      version = payload.version;
+    }
+    if (version !== undefined) {
+      const result = await setContentItemStatus(
+        id,
+        version as number,
+        "archived",
+      );
+      if (!result)
+        return Response.json(
+          { error: "Library item not found" },
+          { status: 404 },
+        );
+      return result.conflict
+        ? conflict(result)
+        : Response.json({ item: result.item });
+    }
     const item = await archiveContentItem(id);
     return item
       ? Response.json({ item })
