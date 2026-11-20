@@ -1,0 +1,40 @@
+# ACCEPTANCE — Executable product behaviors
+
+Each shipped milestone needs repeatable automated tests and a short human walkthrough.
+
+## Critical user journeys
+
+- **A01 — One-step capture:** Press Capture from any page; enter "idea for a recipe app" with no category or title; save; see the exact raw text in Library after reload.
+- **A02 — Cross-device persistence:** Capture a URL on phone; sign in on desktop; find it with universal search; opening item preserves original URL and comment.
+- **A03 — Idempotent linking:** Convert saved item into a quest; Library still contains one canonical item linked to exactly one new quest; repeated click doesn't create accidental duplicates.
+- **A04 — Archive/restore:** Archive item; it leaves active browse, remains in Archived, can be restored with same links and notes.
+- **A05 — Manual task:** Create a quest, move its status, complete it without an AI agent.
+- **A06 — Resume factuality:** Pause project, add last decision and next action, return after reload; recap uses stored activity. Unknown facts remain absent, not hallucinated.
+- **A07 — Recruitment:** Recruit Sage, refresh, and see Sage still enabled. No false claim that a provider is connected.
+- **A08 — Workshop enforcement:** Remove Field Glass from Scout; any worker tool request for web research is denied, even if client attempts manual API request.
+- **A09 — Mock execution:** Assign quest, queued state appears, worker starts, emits real stored events, and finishes with a reviewable mock artifact labeled simulated.
+- **A10 — Approval:** Completed run does not mark quest Done; only Accept does. Request changes creates a new attempt while preserving previous artifact.
+- **A11 — Recovery:** Worker crash + restart resumes safely or fails transparently, without double side effects or double starlight.
+- **A12 — Real agent:** When an adapter is configured, run produces a real result and records model/connector, relevant inputs and permissions. Disconnected or unavailable adapter never claims execution.
+
+## UX / accessibility
+
+- **A13:** Four clickable **standard buttons** on Hideout (Quests, Crew, Library, Workshop), no illustrated navigation map.
+- **A14:** Home displays at most three attention items before expansion.
+- **A15:** Keyboard can operate menus, dialogs, board/list, assign, review, and capture. `Esc` closes overlays, `Ctrl/Cmd+K` opens search.
+- **A16:** At 320, 393, 768, 1024 and 1440px viewports: no horizontal document overflow; controls do not overlap with bottom navigation.
+- **A17:** Reduced-motion support, visible focus, descriptive statuses without relying on color alone.
+- **A18:** Empty data, missing previews, offline, unavailable adapters, denied actions and failed runs have truthful states.
+
+## Security / ops
+
+- **A19:** Anonymous HTTP requests cannot read or mutate private data; no public signup.
+- **A20:** Secrets are never sent to browser, logs, public traces or repository. Worker not exposed over public internet.
+- **A21:** Stored external/untrusted content cannot instruct worker to grant additional tools, execute arbitrary commands, or skip approval.
+- **A22:** Database and uploaded assets can be backed up and restored in a clean environment.
+- **A23:** Destructive actions require explicit confirmation; high-impact agent proposals require owner approval before tool execution.
+- **A24:** User can distinguish queued, running, completed, awaiting review, accepted, blocked, and failed.
+
+## Definition of done
+
+For each task: automated tests pass, error/empty states covered, desktop and mobile verified, accessibility basics verified, persistent migrations included where appropriate, security implications reviewed, and documentation updated. Provide screenshots plus a note explaining what was tested.
