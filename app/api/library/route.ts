@@ -1,4 +1,8 @@
-import { createContentItem, listContentItems } from "../../../lib/db/library";
+import {
+  createContentItem,
+  listContentItems,
+  type ContentItemStatus,
+} from "../../../lib/db/library";
 import {
   isItemId,
   libraryUnavailable,
@@ -8,9 +12,21 @@ import {
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
-    const query = new URL(request.url).searchParams.get("q") ?? undefined;
+    const params = new URL(request.url).searchParams;
+    const query = params.get("q") ?? undefined;
+    const requestedStatus = params.get("status") ?? "active";
+    if (requestedStatus !== "active" && requestedStatus !== "archived")
+      return Response.json(
+        { error: "Status must be active or archived." },
+        { status: 400 },
+      );
     return Response.json(
-      { items: await listContentItems(query) },
+      {
+        items: await listContentItems(
+          query,
+          requestedStatus as ContentItemStatus,
+        ),
+      },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {

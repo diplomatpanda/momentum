@@ -3,6 +3,7 @@
 import { Avatar, CampIcon } from "./art";
 import { statusTone } from "../lib/fixtures";
 import type { Agent, LibraryItem, Quest } from "../lib/fixtures";
+import type { Capture } from "./camp";
 import { useFixtureData } from "./fixture-data";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -563,6 +564,8 @@ export function CrewScreen({
   );
 }
 
+type LibraryTab = "Discover" | "Browse" | "Notes" | "Archived";
+
 export function LibraryScreen({
   onOpenItem,
   onCapture,
@@ -570,11 +573,17 @@ export function LibraryScreen({
   capturesLoading = false,
   capturesError = null,
   onRetry,
+  archived = [],
+  savedTab,
+  onTabChange,
   realOnly = false,
 }: {
   onOpenItem?: (item: LibraryItem) => void;
   onCapture?: () => void;
-  captures?: { id: string; text: string; context?: string }[];
+  captures?: Capture[];
+  archived?: Capture[];
+  savedTab?: Exclude<LibraryTab, "Discover">;
+  onTabChange?: (value: Exclude<LibraryTab, "Discover">) => void;
   capturesLoading?: boolean;
   capturesError?: string | null;
   onRetry?: () => void;
@@ -582,18 +591,18 @@ export function LibraryScreen({
 }) {
   const data = useFixtureData();
   const { libraryItems } = data;
-  const [selectedTab, setTab] = useState<
-    "Discover" | "Browse" | "Notes" | "Archived" | null
-  >(null);
+  const [selectedTab, setTab] = useState<LibraryTab | null>(null);
   const tab =
-    selectedTab ??
-    (realOnly ? "Browse" : captures.length ? "Browse" : "Discover");
-  const tabs: readonly ("Discover" | "Browse" | "Notes" | "Archived")[] =
-    realOnly
-      ? ["Browse", "Notes"]
-      : ["Discover", "Browse", "Notes", "Archived"];
+    savedTab ?? selectedTab ?? (captures.length ? "Browse" : "Discover");
+  const tabs: readonly LibraryTab[] = realOnly
+    ? ["Browse", "Notes", "Archived"]
+    : ["Discover", "Browse", "Notes", "Archived"];
+  const selectTab = (value: LibraryTab) => {
+    if (onTabChange && value !== "Discover") onTabChange(value);
+    else setTab(value);
+  };
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const index = tabs.indexOf(tab as (typeof tabs)[number]);
+    const index = tabs.indexOf(tab);
     const next =
       event.key === "ArrowRight"
         ? (index + 1) % tabs.length
@@ -606,7 +615,7 @@ export function LibraryScreen({
               : -1;
     if (next >= 0) {
       event.preventDefault();
-      setTab(tabs[next] as "Discover" | "Browse" | "Notes" | "Archived");
+      selectTab(tabs[next]);
       document.getElementById(`library-tab-${tabs[next]}`)?.focus();
     }
   };
@@ -623,10 +632,14 @@ export function LibraryScreen({
     tab === "Browse"
       ? captures
       : tab === "Notes"
-        ? captures.filter(
-            (capture) => !/^https?:\/\//i.test(capture.text.trim()),
+        ? captures.filter((capture) =>
+            capture.kind
+              ? capture.kind === "Note"
+              : !/^https?:\/\//i.test(capture.text.trim()),
           )
-        : [];
+        : tab === "Archived"
+          ? archived
+          : [];
   return (
     <>
       <ScreenHeading
@@ -661,7 +674,7 @@ export function LibraryScreen({
             aria-selected={tab === value}
             aria-controls="library-panel"
             onKeyDown={onTabKeyDown}
-            onClick={() => setTab(value)}
+            onClick={() => selectTab(value)}
           >
             {value}
           </button>
@@ -754,13 +767,16 @@ export function LibraryScreen({
                 <div className="library-card-body">
                   <span className="item-kind">
                     {realOnly
-                      ? /^https?:\/\//i.test(capture.text.trim())
+                      ? capture.kind === "Link"
                         ? "Saved link"
                         : "Saved note"
                       : "Demo capture"}
                   </span>
-                  <h2>{capture.text}</h2>
-                  <p>{capture.context ?? "Raw capture"}</p>
+                  <h2>{capture.title ?? capture.text}</h2>
+                  <p>
+                    {capture.context ??
+                      (realOnly ? capture.text.trim() : "Raw capture")}
+                  </p>
                 </div>
               </>
             );
@@ -807,16 +823,21 @@ export function LibraryScreen({
                   : "Demo fixture library"
                 : tab === "Notes" && captures.length
                   ? "No saved notes"
-                  : "Library is empty"}
+                  : tab === "Archived"
+                    ? "Archive is empty"
+                    : "Library is empty"}
             </strong>
             <span>
               {fixtureItems.length || sessionCaptures.length
                 ? realOnly
                   ? "Saved on this private network."
                   : "Demo captures clear on reload."
-                : "Capture a note or save a link to see it here."}
+                : tab === "Archived"
+                  ? "Archived notes and links appear here."
+                  : "Capture a note or save a link to see it here."}
             </span>
-            {!capturesLoading &&
+            {tab !== "Archived" &&
+              !capturesLoading &&
               (realOnly
                 ? !captures.length
                 : !libraryItems.length && !captures.length) &&

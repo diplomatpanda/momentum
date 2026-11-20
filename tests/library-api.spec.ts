@@ -75,6 +75,132 @@ test.describe("persistent Library API", () => {
     await request.delete("/api/library/" + intentional.item.id);
   });
 
+  test("edits notes with optimistic versions and preserves the original replay", async ({
+    request,
+  }) => {
+    const requestId = crypto.randomUUID();
+    const original = {
+      text: "A note that can be refined",
+      context: "The first context",
+      requestId,
+    };
+    const created = await request.post("/api/library", { data: original });
+    const item = (await created.json()).item;
+    const updated = await request.patch(`/api/library/${item.id}`, {
+      data: {
+        version: item.version,
+        title: "Refined note",
+        body: "The refined note body",
+        context: "The refined context",
+      },
+    });
+    expect(updated.status()).toBe(200);
+    const edited = (await updated.json()).item;
+    expect(edited.version).toBe(2);
+    expect(edited.title).toBe("Refined note");
+    expect(edited.body).toBe("The refined note body");
+    expect(edited.userComment).toBe("The refined context");
+    expect(edited.originalBody).toBe(original.text);
+    expect(edited.originalUserComment).toBe(original.context);
+
+    const replay = await request.post("/api/library", { data: original });
+    expect(replay.status()).toBe(200);
+    expect((await replay.json()).item.id).toBe(item.id);
+    const stale = await request.patch(`/api/library/${item.id}`, {
+      data: {
+        version: item.version,
+        title: "Stale edit",
+        context: null,
+      },
+    });
+    expect(stale.status()).toBe(409);
+    expect((await stale.json()).item.version).toBe(2);
+  });
+
+  test("replays an original capture whose first context was empty", async ({
+    request,
+  }) => {
+    const original = {
+      text: "A note with no initial context " + crypto.randomUUID(),
+      requestId: crypto.randomUUID(),
+    };
+    const created = await request.post("/api/library", { data: original });
+    const item = (await created.json()).item;
+    const edited = await request.patch(`/api/library/${item.id}`, {
+      data: {
+        version: item.version,
+        title: "Context added later",
+        context: "Later context",
+      },
+    });
+    expect(edited.status()).toBe(200);
+    const replay = await request.post("/api/library", { data: original });
+    expect(replay.status()).toBe(200);
+    expect((await replay.json()).item.id).toBe(item.id);
+  });
+
+  test("keeps links immutable while archiving and restoring by version", async ({
+    request,
+  }) => {
+    const capture = {
+      text: "https://example.com/immutable?x=1",
+      context: "Link context",
+      requestId: crypto.randomUUID(),
+    };
+    const created = await request.post("/api/library", { data: capture });
+    const item = (await created.json()).item;
+    const rejectedLinkEdit = await request.patch(`/api/library/${item.id}`, {
+      data: {
+        version: item.version,
+        title: "Renamed link",
+        body: "https://example.com/should-not-replace",
+        context: null,
+      },
+    });
+    expect(rejectedLinkEdit.status()).toBe(400);
+    const edited = await request.patch(`/api/library/${item.id}`, {
+      data: {
+        version: item.version,
+        title: "Renamed link",
+        context: null,
+      },
+    });
+    expect(edited.status()).toBe(200);
+    const link = (await edited.json()).item;
+    expect(link.body).toBe(capture.text);
+    expect(link.originalUrl).toBe(capture.text);
+
+    const archivedResponse = await request.patch(`/api/library/${item.id}`, {
+      data: { version: link.version, status: "archived" },
+    });
+    expect(archivedResponse.status()).toBe(200);
+    const archived = (await archivedResponse.json()).item;
+    expect(archived.status).toBe("archived");
+    expect((await request.get(`/api/library/${item.id}`)).status()).toBe(200);
+    const activeItems = await (await request.get("/api/library")).json();
+    expect(
+      activeItems.items.some((entry: { id: string }) => entry.id === item.id),
+    ).toBe(false);
+    const archivedItems = await (
+      await request.get("/api/library", { params: { status: "archived" } })
+    ).json();
+    expect(
+      archivedItems.items.some((entry: { id: string }) => entry.id === item.id),
+    ).toBe(true);
+
+    const restoredResponse = await request.patch(`/api/library/${item.id}`, {
+      data: { version: archived.version, status: "active" },
+    });
+    expect(restoredResponse.status()).toBe(200);
+    const restored = (await restoredResponse.json()).item;
+    expect(restored.status).toBe("active");
+    const idempotent = await request.patch(`/api/library/${item.id}`, {
+      data: { version: restored.version, status: "active" },
+    });
+    expect(idempotent.status()).toBe(200);
+    expect((await idempotent.json()).item.version).toBe(restored.version);
+  });
+
   test("rejects malformed input and cross-origin browser writes", async ({
     request,
   }) => {

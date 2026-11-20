@@ -18,6 +18,8 @@ export const contentItems = pgTable(
     body: text("body").notNull(),
     originalUrl: text("original_url"),
     userComment: text("user_comment"),
+    originalBody: text("original_body"),
+    originalUserComment: text("original_user_comment"),
     status: text("status").notNull().default("active"),
     capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
     archivedAt: timestamp("archived_at", { withTimezone: true }),

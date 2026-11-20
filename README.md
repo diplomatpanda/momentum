@@ -10,7 +10,7 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 ## Try a saved capture
 
-Open Capture, enter raw text or a URL, and optionally add context. After the save confirmation, open Library or Search from a second browser on the LAN. Opening the item gives it a shareable local detail URL. Undo on the saving page archives that capture and removes it from active results. Editing and general archive/restore controls are planned in M1-02.
+Open Capture, enter raw text or a URL, and optionally add context. After the save confirmation, open Library or Search from a second browser on the LAN. Opening the item gives it a shareable local detail URL. Undo on the saving page archives that capture and removes it from active results. Open a saved item to edit its title, note text, or context. Edits save as you type. Use **Archive** to move the item to the **Archived** tab, where you can reopen and restore it.
 
 ## Review fixture states
 

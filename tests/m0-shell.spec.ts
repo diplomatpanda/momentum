@@ -105,20 +105,25 @@ for (const width of widths) {
       await expectFits(page);
       if (width < 1100) {
         const nav = page.getByRole("navigation", { name: "Main navigation" });
+        await expect(nav).toBeVisible();
         const last = page
           .locator("main")
           .locator("button:visible, a[href]:visible, h1:visible")
           .last();
-        await page.evaluate(() =>
-          window.scrollTo(0, document.documentElement.scrollHeight),
-        );
-        const buttonBounds = await last.boundingBox();
-        const navBounds = await nav.boundingBox();
-        expect(buttonBounds).toBeTruthy();
-        expect(navBounds).toBeTruthy();
-        expect(buttonBounds!.y + buttonBounds!.height).toBeLessThanOrEqual(
-          navBounds!.y + 1,
-        );
+        await expect
+          .poll(async () => {
+            await page.evaluate(() =>
+              window.scrollTo(0, document.documentElement.scrollHeight),
+            );
+            const buttonBounds = await last.boundingBox();
+            const navBounds = await nav.boundingBox();
+            return (
+              !!buttonBounds &&
+              !!navBounds &&
+              buttonBounds.y + buttonBounds.height <= navBounds.y + 1
+            );
+          })
+          .toBe(true);
       }
       for (const control of [
         /^Capture$/,
