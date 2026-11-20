@@ -15,7 +15,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { agents, libraryItems, projects, quests } from "../lib/fixtures";
+import { useFixtureData } from "./fixture-data";
+import type { FixtureData } from "../lib/gallery-data";
 import {
   createContext,
   FormEvent,
@@ -40,36 +41,38 @@ export type SearchFixture = {
   searchText?: string;
 };
 
-export const SEARCH_FIXTURES: SearchFixture[] = [
-  ...quests.map((quest) => ({
-    id: quest.id,
-    kind: "quest" as const,
-    label: quest.title,
-    meta: `Quest · ${quest.status}`,
-    searchText: `${quest.project} ${quest.description} ${quest.owner}`,
-  })),
-  ...projects.map((project) => ({
-    id: project.id,
-    kind: "project" as const,
-    label: project.name,
-    meta: "Project · " + project.status,
-    searchText: project.description,
-  })),
-  ...agents.map((agent) => ({
-    id: agent.id,
-    kind: "agent" as const,
-    label: agent.name,
-    meta: `Crew · ${agent.status}`,
-    searchText: `${agent.role} ${agent.purpose} ${agent.tools.join(" ")}`,
-  })),
-  ...libraryItems.map((item) => ({
-    id: item.id,
-    kind: "item" as const,
-    label: item.title,
-    meta: `Library · ${item.kind}`,
-    searchText: `${item.source} ${item.detail} ${item.project ?? ""}`,
-  })),
-];
+function searchFixturesFor(data: FixtureData): SearchFixture[] {
+  return [
+    ...data.quests.map((quest) => ({
+      id: quest.id,
+      kind: "quest" as const,
+      label: quest.title,
+      meta: `Quest · ${quest.status}`,
+      searchText: `${quest.project} ${quest.description} ${quest.owner}`,
+    })),
+    ...data.projects.map((project) => ({
+      id: project.id,
+      kind: "project" as const,
+      label: project.name,
+      meta: "Project · " + project.status,
+      searchText: project.description,
+    })),
+    ...data.agents.map((agent) => ({
+      id: agent.id,
+      kind: "agent" as const,
+      label: agent.name,
+      meta: `Crew · ${agent.status}`,
+      searchText: `${agent.role} ${agent.purpose} ${agent.tools.join(" ")}`,
+    })),
+    ...data.libraryItems.map((item) => ({
+      id: item.id,
+      kind: "item" as const,
+      label: item.title,
+      meta: `Library · ${item.kind}`,
+      searchText: `${item.source} ${item.detail} ${item.project ?? ""}`,
+    })),
+  ];
+}
 
 type CampContextValue = {
   captures: Capture[];
@@ -80,6 +83,8 @@ type CampContextValue = {
   addCapture: (text: string, context?: string, id?: string) => void;
   undoCapture: (id: string) => void;
   closeOverlay: () => void;
+  offlineReconnected: boolean;
+  reconnectOffline: () => void;
 };
 
 const CampContext = createContext<CampContextValue | null>(null);
@@ -90,14 +95,41 @@ export function useCamp() {
   return value;
 }
 
+export function useSearchShortcut(openSearch: () => void, enabled = true) {
+  useEffect(() => {
+    if (!enabled) return;
+    const handler = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        openSearch();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [enabled, openSearch]);
+}
+
 type Overlay =
   | { type: "capture" }
   | { type: "search" }
   | { type: "workshop" }
   | { type: "record"; kind: RecordKind; id: string };
 
-export function CampProvider({ children }: { children: ReactNode }) {
+export function CampProvider({
+  children,
+  offlineDemo = false,
+  blockedTool,
+  workspaceOnly = false,
+}: {
+  children: ReactNode;
+  offlineDemo?: boolean;
+  blockedTool?: string;
+  workspaceOnly?: boolean;
+}) {
+  const pathname = usePathname();
+  const galleryRoute = pathname.startsWith("/fixtures");
   const [captures, setCaptures] = useState<Capture[]>([]);
+  const [offlineReconnected, setOfflineReconnected] = useState(!offlineDemo);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const openOverlay = useCallback(
@@ -126,18 +158,24 @@ export function CampProvider({ children }: { children: ReactNode }) {
       undoCapture: (id) =>
         setCaptures((items) => items.filter((item) => item.id !== id)),
       closeOverlay: () => setOverlay(null),
+      offlineReconnected,
+      reconnectOffline: () => setOfflineReconnected(true),
     }),
-    [captures, openOverlay],
+    [captures, offlineReconnected, openOverlay],
   );
 
   return (
     <CampContext.Provider value={value}>
       {children}
-      <OverlayLayer
-        overlay={overlay}
-        onClose={() => setOverlay(null)}
-        opener={opener}
-      />
+      {!(workspaceOnly && galleryRoute) && (
+        <OverlayLayer
+          overlay={overlay}
+          onClose={() => setOverlay(null)}
+          opener={opener}
+          offlineDemo={offlineDemo}
+          blockedTool={blockedTool}
+        />
+      )}
     </CampContext.Provider>
   );
 }
@@ -146,12 +184,22 @@ function OverlayLayer({
   overlay,
   onClose,
   opener,
+  offlineDemo,
+  blockedTool,
 }: {
   overlay: Overlay | null;
   onClose: () => void;
   opener: HTMLElement | null;
+  offlineDemo: boolean;
+  blockedTool?: string;
 }) {
-  const { captures, addCapture, undoCapture } = useCamp();
+  const {
+    captures,
+    addCapture,
+    undoCapture,
+    offlineReconnected,
+    reconnectOffline,
+  } = useCamp();
   const [toast, setToast] = useState(false);
   const [lastCapture, setLastCapture] = useState<Capture | null>(null);
   if (!overlay && !toast) return null;
@@ -161,6 +209,9 @@ function OverlayLayer({
         <CaptureDialog
           opener={opener}
           onClose={onClose}
+          offlineDemo={offlineDemo}
+          reconnected={offlineReconnected}
+          onReconnect={reconnectOffline}
           onSave={(text, context) => {
             const capture = { id: `capture-${Date.now()}`, text, context };
             addCapture(text, context, capture.id);
@@ -175,7 +226,7 @@ function OverlayLayer({
       )}
       {overlay?.type === "workshop" && (
         <Dialog title="Workshop" opener={opener} onClose={onClose}>
-          <WorkshopContent />
+          <WorkshopContent blockedTool={blockedTool} />
         </Dialog>
       )}
       {overlay?.type === "record" && (
@@ -314,14 +365,21 @@ function CaptureDialog({
   onClose,
   onSave,
   opener,
+  offlineDemo = false,
+  reconnected = true,
+  onReconnect,
 }: {
   onClose: () => void;
   onSave: (text: string, context?: string) => void;
   opener: HTMLElement | null;
+  offlineDemo?: boolean;
+  reconnected?: boolean;
+  onReconnect?: () => void;
 }) {
   const [text, setText] = useState("");
   const [context, setContext] = useState("");
   const [more, setMore] = useState(false);
+  const [offlineError, setOfflineError] = useState(false);
   return (
     <Dialog
       title="Quick capture"
@@ -333,7 +391,12 @@ function CaptureDialog({
         className="capture-form"
         onSubmit={(event: FormEvent) => {
           event.preventDefault();
-          if (text.trim()) onSave(text, context || undefined);
+          if (!text.trim()) return;
+          if (offlineDemo && !reconnected) {
+            setOfflineError(true);
+            return;
+          }
+          onSave(text, context || undefined);
         }}
       >
         <label htmlFor="capture-input">What did you find?</label>
@@ -372,7 +435,8 @@ function CaptureDialog({
             type="submit"
             disabled={!text.trim()}
           >
-            <Check size={16} /> Save
+            <Check size={16} />{" "}
+            {offlineError && reconnected ? "Retry save" : "Save"}
           </button>
           <button
             className="button button-ghost"
@@ -382,8 +446,34 @@ function CaptureDialog({
             Cancel
           </button>
         </div>
+        {offlineDemo && !reconnected && (
+          <div className="offline-callout">
+            <strong>Offline</strong>
+            {offlineError ? (
+              <p role="alert">
+                Still offline. Your draft is here. Reconnect to retry.
+              </p>
+            ) : (
+              <p>Reconnect to save this draft to the demo Library.</p>
+            )}
+            <button
+              type="button"
+              className="button button-ghost"
+              onClick={onReconnect}
+            >
+              Simulate reconnection
+            </button>
+          </div>
+        )}
+        {reconnected && offlineError && (
+          <p className="form-note" role="status">
+            Connection restored. Retry save to finish this capture.
+          </p>
+        )}
         <p className="form-note">
-          No category required. Saved to the demo library for this session only.
+          {offlineDemo
+            ? "Demo capture · changes are local to this walkthrough."
+            : "No category required. Saved to the demo library for this session only."}
         </p>
       </form>
     </Dialog>
@@ -419,9 +509,10 @@ function SearchDialog({
   opener: HTMLElement | null;
 }) {
   const { showRecord } = useCamp();
+  const fixtureData = useFixtureData();
   const [query, setQuery] = useState("");
   const results = [
-    ...SEARCH_FIXTURES,
+    ...searchFixturesFor(fixtureData),
     ...captures.map((capture) => ({
       id: capture.id,
       kind: "item" as const,
@@ -501,16 +592,9 @@ const navItems = [
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { openCapture, openSearch } = useCamp();
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        openSearch();
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [openSearch]);
+  const galleryRoute = pathname.startsWith("/fixtures");
+  useSearchShortcut(openSearch, !galleryRoute);
+  if (galleryRoute) return <>{children}</>;
   return (
     <div className="app-shell">
       <aside className="sidebar" aria-label="Primary navigation">
@@ -570,7 +654,9 @@ export function AppChrome({ children }: { children: ReactNode }) {
         </div>
         <div className="top-actions">
           <span className="starlight">✦ 120 starlight</span>
-          <span className="demo-chip">DEMO</span>
+          <Link className="demo-chip" href="/fixtures">
+            DEMO
+          </Link>
           <button
             className="top-icon"
             type="button"

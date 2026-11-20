@@ -1,0 +1,228 @@
+.fixture-gallery {
+  max-width: 1120px;
+  margin: 0 auto;
+  min-height: 100dvh;
+  padding: 28px clamp(16px, 4vw, 54px) 100px;
+}
+.gallery-breadcrumb,
+.fixture-controls,
+.preview-tools,
+.preview-commands,
+.example-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gallery-breadcrumb,
+.preview-tools {
+  justify-content: space-between;
+}
+.fixture-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--plum);
+  min-height: 44px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.fixture-heading {
+  margin: 20px 0 28px;
+}
+.fixture-heading h1 {
+  font: bold clamp(32px, 4vw, 46px)/1.1 var(--serif);
+  letter-spacing: -0.035em;
+  margin: 0 0 10px;
+}
+.fixture-heading p,
+.fixture-card span,
+.example-panel p,
+.example-panel dd {
+  color: var(--muted);
+}
+.fixture-heading p {
+  max-width: 64ch;
+}
+.fixture-group {
+  margin-top: 28px;
+}
+.fixture-group h2 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font: 700 21px var(--serif);
+  margin: 0 0 12px;
+}
+.fixture-group h2 svg {
+  color: var(--plum);
+}
+.fixture-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.fixture-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  gap: 7px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px 18px;
+}
+.fixture-card strong {
+  font-size: 15px;
+}
+.fixture-card svg {
+  color: var(--plum);
+  margin-top: 2px;
+}
+.fixture-card span {
+  grid-column: 1/-1;
+  font-size: 13px;
+}
+.fixture-card:hover {
+  background: var(--surface-2);
+  border-color: var(--plum);
+}
+.fixture-controls {
+  justify-content: space-between;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 13px 16px;
+}
+.fixture-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-weight: 650;
+}
+.fixture-controls select {
+  max-width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  border-radius: 9px;
+  padding: 6px 9px;
+}
+.preview-tools {
+  padding: 12px 0 16px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 24px;
+}
+.preview-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.preview-pages button {
+  min-height: 44px;
+  padding: 7px 12px;
+  color: var(--muted);
+  font-weight: 700;
+  border-radius: 9px;
+}
+.preview-pages button[aria-pressed="true"] {
+  background: #403455;
+  color: #f3e2ff;
+}
+.preview-surface {
+  min-width: 0;
+}
+.example-panel {
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--plum);
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 20px;
+  margin-bottom: 20px;
+}
+.example-panel h2 {
+  font: 700 23px var(--serif);
+  margin: 5px 0 10px;
+}
+.example-panel h3 {
+  font-weight: 750;
+}
+.example-panel p {
+  margin: 5px 0;
+}
+.example-panel button {
+  margin-top: 10px;
+}
+.example-detail {
+  margin: 15px 0 0;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.example-detail dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 16px;
+}
+.example-detail dt,
+.attempt-list strong {
+  font-weight: 700;
+}
+.attempt-list {
+  padding: 0;
+  list-style: none;
+}
+.attempt-list li {
+  margin-top: 12px;
+}
+.example-panel button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+@media (max-width: 800px) {
+  .fixture-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .fixture-gallery {
+    padding-top: 12px;
+  }
+  .fixture-heading {
+    margin: 16px 0 20px;
+  }
+  .fixture-cards {
+    grid-template-columns: 1fr;
+  }
+  .fixture-controls {
+    align-items: end;
+  }
+  .fixture-controls label {
+    display: grid;
+    gap: 2px;
+  }
+  .fixture-controls select {
+    max-width: min(58vw, 220px);
+  }
+  .example-detail dl {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+  .example-detail dd {
+    margin-bottom: 6px;
+  }
+  .preview-pages button {
+    padding-inline: 10px;
+  }
+}
+
+.offline-callout {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+.offline-callout p {
+  margin: 0;
+}

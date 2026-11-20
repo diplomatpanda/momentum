@@ -1,12 +1,18 @@
 # Momentum v6 — Codex Build Handoff
 
-**Milestone:** M0-01 and M0-02 provide the responsive fixture shell. Captures stay in the open page across navigation and clear on reload. Use sample material when reviewing the demo.
+**Milestone:** M0 includes the responsive workspace and a gallery for reviewing its example states. Captures stay in the open page across navigation and clear on reload. Use sample material when reviewing the demo.
 
 Momentum is a private, single-user, cozy-RPG-inspired workspace for tasks, projects, notes, saved resources, and agent delegation. The Hideout is a normal four-button navigation hub—not an illustrated clickable map.
 
 ## Run the shell
 
 Use Node 22.14 or newer and npm. Run `npm ci` followed by `npm run dev` for local development. For a production build, run `npm run build` followed by `npm start`. The default port is 3000. The application serves Hideout at `/`, with direct routes at `/quests`, `/crew`, and `/library`. The container health probe is `GET /health`.
+
+## Review fixture states
+
+Select **Demo** or open `/fixtures`. Each example has its own link, screen picker, Search, Capture, and **Reset example**. Example changes are isolated from your ordinary demo workspace. Reset, reload, or open another example to start again.
+
+Try **Offline capture** first. Enter text and context, attempt to save, reconnect using the example control, then retry. Open Library or Search to find the capture and choose Undo to remove it. In **Approval request**, inspect the proposed write and its target. **Output awaiting review** separately demonstrates accepting a finished draft. All of these interactions run in the browser.
 
 ## Check a change
 
