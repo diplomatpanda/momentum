@@ -1,0 +1,10 @@
+.next
+node_modules
+assets
+*.md
+package-lock.json
+next-env.d.ts
+playwright-report
+test-results
+output
+*.tsbuildinfo
