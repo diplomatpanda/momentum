@@ -1,0 +1,12 @@
+.git
+.next
+node_modules
+*.md
+assets
+tests
+output
+playwright-report
+test-results
+.env*
+*.tsbuildinfo
+next-env.d.ts

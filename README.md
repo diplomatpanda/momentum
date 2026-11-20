@@ -1,8 +1,24 @@
 # Momentum v6 — Codex Build Handoff
 
-**Status:** Approved UX direction, production implementation not started.
+**Milestone:** M0-01 and M0-02 provide the responsive fixture shell. Captures stay in the open page across navigation and clear on reload. Use sample material when reviewing the demo.
 
 Momentum is a private, single-user, cozy-RPG-inspired workspace for tasks, projects, notes, saved resources, and agent delegation. The Hideout is a normal four-button navigation hub—not an illustrated clickable map.
+
+## Run the shell
+
+Use Node 22.14 or newer and npm. Run `npm ci` followed by `npm run dev` for local development. For a production build, run `npm run build` followed by `npm start`. The default port is 3000. The application serves Hideout at `/`, with direct routes at `/quests`, `/crew`, and `/library`. The container health probe is `GET /health`.
+
+## Check a change
+
+Run `npm run format:check`, `npm run lint`, `npm run typecheck`, and `npm run build`. Install the browser with `npx playwright install chromium`, then run `npm test`. Set `BASE_URL` to exercise an existing build or a private release.
+
+For a short walkthrough, open Workshop from Hideout and inspect a companion. Use Capture to add a thought with optional context. Navigate to the Library and find it with Search. Open its details, close with Escape, and use Undo. Repeat at phone width using the bottom navigation. Reloading starts a fresh demo.
+
+## Run on Unraid
+
+The multi-stage Dockerfile packages the standalone Next.js server. It listens on port 3000 as an unprivileged user. The M0 shell needs no runtime secrets, database, or application volume.
+
+The private `server_manager` repository owns the LAN bind address, Compose configuration, release pin, and rollback for `momentum-stack`. To release, merge the tested app into Gitea `main`, pin that commit in the stack catalog, and run the managed repo-stack deployer's plan and apply for Momentum. Verify the health response and browser flow on the private address after applying. Keep deployment credentials on the release workstation.
 
 ## Open these in order
 
