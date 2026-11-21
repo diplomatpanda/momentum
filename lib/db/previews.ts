@@ -22,7 +22,7 @@ function mapPreview(row: Record<string, unknown>): LibraryPreview {
     excerpt: row.excerpt ? String(row.excerpt) : null,
     status: String(row.status) as LibraryPreview["status"],
     contentSha256: row.content_sha256 ? String(row.content_sha256) : null,
-    fetchedAt: row.fetched_at instanceof Date ? row.fetched_at : null,
+    fetchedAt: row.fetched_at ? new Date(String(row.fetched_at)) : null,
     errorCode: row.error_code ? String(row.error_code) : null,
     updatedAt:
       row.updated_at instanceof Date

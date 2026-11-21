@@ -62,6 +62,7 @@ test("applying confirmed suggestions preserves tags and creates one canonical li
     expect((await suggestions.json()).suggestions[0]).toMatchObject({
       id: suggestionId,
       status: "completed",
+      generatedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
     });
     const endpoint = itemUrl + "/suggestion/" + suggestionId;
     const apply = {

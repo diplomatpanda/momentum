@@ -96,7 +96,9 @@ export async function GET(_: Request, context: Context) {
               contentSha256: preview.content_sha256
                 ? String(preview.content_sha256)
                 : null,
-              fetchedAt: preview.fetched_at?.toISOString?.() ?? null,
+              fetchedAt: preview.fetched_at
+                ? new Date(String(preview.fetched_at)).toISOString()
+                : null,
             }
           : null,
         candidates: candidates.map((candidate) => ({
@@ -162,8 +164,10 @@ export async function GET(_: Request, context: Context) {
           version: Number(suggestion.version),
           projectCandidates: suggestion.project_candidates,
           model: suggestion.model ? String(suggestion.model) : null,
-          generatedAt: suggestion.generated_at?.toISOString?.() ?? null,
-          createdAt: suggestion.created_at?.toISOString?.() ?? null,
+          generatedAt: suggestion.generated_at
+            ? new Date(String(suggestion.generated_at)).toISOString()
+            : null,
+          createdAt: new Date(String(suggestion.created_at)).toISOString(),
         })),
       },
       { headers: { "Cache-Control": "no-store" } },
