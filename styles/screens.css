@@ -232,6 +232,63 @@
   color: var(--muted);
   font-size: 0.82rem;
 }
+.tag-editor,
+.saved-tags {
+  display: grid;
+  gap: 8px;
+}
+.tag-editor > label,
+.saved-tags h2 {
+  margin-top: 8px;
+}
+.tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  border: 1px solid #79698c;
+  border-radius: 999px;
+  padding: 5px 9px;
+  color: var(--ink);
+  background: rgba(115, 92, 139, 0.2);
+  font-size: 0.82rem;
+}
+.tag-chip button {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: -3px -5px -3px 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--muted);
+  background: transparent;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+.tag-chip button:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.1);
+}
+.tag-input-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.tag-input-row input {
+  min-width: 0;
+  flex: 1;
+}
+.tag-editor .form-note {
+  margin: 0;
+}
 
 .home-rail {
   display: grid;

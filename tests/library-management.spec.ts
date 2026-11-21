@@ -64,7 +64,7 @@ test("autosaved title and context survive archive and restore on the original UR
       .first()
       .click();
     const search = desktop.getByRole("dialog");
-    await search.getByRole("textbox").fill(title);
+    await search.locator("#search-input").fill(title);
     await search.getByRole("link", { name: new RegExp(title) }).click();
     await expect(desktop).toHaveURL(new RegExp(path + "$"));
     await page.getByRole("button", { name: "Archive", exact: true }).click();
@@ -89,7 +89,7 @@ test("autosaved title and context survive archive and restore on the original UR
       .first()
       .click();
     const archiveSearch = page.getByRole("dialog");
-    await archiveSearch.getByRole("textbox").fill(title);
+    await archiveSearch.locator("#search-input").fill(title);
     await expect(archiveSearch.getByText("Nothing matched.")).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("tab", { name: "Archived" }).click();

@@ -1,6 +1,6 @@
 # Momentum v6 — Codex Build Handoff
 
-**M1-01** saves Library captures in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same Library.
+Momentum saves Library captures and tags in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same Library.
 
 Hideout, Quests, Crew, and Workshop display labeled sample content. The **Demo** link opens the isolated fixture gallery.
 
@@ -11,6 +11,12 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 ## Try a saved capture
 
 Open Capture, enter raw text or a URL, and optionally add context. After the save confirmation, open Library or Search from a second browser on the LAN. Opening the item gives it a shareable local detail URL. Undo on the saving page archives that capture and removes it from active results. Open a saved item to edit its title, note text, or context. Edits save as you type. Use **Archive** to move the item to the **Archived** tab, where you can reopen and restore it.
+
+## Search and tag saved items
+
+Open Search with the button or Ctrl/Cmd+K. Library results open the saved item. Sample projects and quests are labeled and open their sample details. Use filters for type and exact tag, or include archived items. You can search by tag with the main search field empty.
+
+On a saved item, select **Edit**, enter a tag, and press Enter or use **Add tag**. Tags save with your other edits. Browse shows active items and Archived shows items you can restore.
 
 ## Review fixture states
 

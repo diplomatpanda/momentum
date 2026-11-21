@@ -9,6 +9,7 @@ import {
   setContentItemStatus,
   updateContentItem,
 } from "../../../../lib/db/library";
+import { normalizeTags, TagValidationError } from "../../../../lib/tags";
 
 export const dynamic = "force-dynamic";
 
@@ -96,6 +97,15 @@ export async function PATCH(request: Request, context: Context) {
       payload.context?.includes("\0")
     )
       return invalid("Library fields cannot contain null bytes.");
+    let tags: string[] | undefined;
+    if (Object.prototype.hasOwnProperty.call(payload, "tags")) {
+      try {
+        tags = normalizeTags(payload.tags);
+      } catch (error) {
+        if (error instanceof TagValidationError) return invalid(error.message);
+        throw error;
+      }
+    }
     if (payload.body !== undefined) {
       const current = await getContentItem(id, "all");
       if (!current)
@@ -111,6 +121,7 @@ export async function PATCH(request: Request, context: Context) {
       title: payload.title.trim(),
       body: payload.body,
       context: payload.context,
+      tags,
     });
     if (!result)
       return Response.json(

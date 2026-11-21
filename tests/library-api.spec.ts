@@ -233,4 +233,125 @@ test.describe("persistent Library API", () => {
     expect(response.status()).toBe(200);
     expect((await response.json()).status).toBe("ok");
   });
+
+  test("normalizes tags, rejects stale mutations, and indexes each label separately", async ({
+    request,
+  }) => {
+    const title = "Tagged sample " + crypto.randomUUID();
+    const created = await request.post("/api/library", {
+      data: { text: title, requestId: crypto.randomUUID() },
+    });
+    expect(created.status()).toBe(201);
+    const item = (await created.json()).item;
+    expect(item.tags).toEqual([]);
+    const itemPath = "/api/library/" + item.id;
+    try {
+      const form = { version: item.version, title, context: null };
+      const invalid = await request.patch(itemPath, {
+        data: { ...form, tags: ["bad\u0001tag"] },
+      });
+      expect(invalid.status()).toBe(400);
+      const edited = await request.patch(itemPath, {
+        data: { ...form, tags: ["  Cozy   RPG ", "Research", "cozy rpg"] },
+      });
+      expect(edited.ok()).toBeTruthy();
+      const editedItem = (await edited.json()).item;
+      expect(editedItem.tags).toEqual(["cozy rpg", "research"]);
+      const legacyEdit = await request.patch(itemPath, {
+        data: {
+          ...form,
+          version: editedItem.version,
+          title: title + " updated",
+        },
+      });
+      expect((await legacyEdit.json()).item.tags).toEqual([
+        "cozy rpg",
+        "research",
+      ]);
+      const stale = await request.patch(itemPath, {
+        data: { ...form, tags: ["stale"] },
+      });
+      expect(stale.status()).toBe(409);
+      const tagOnly = await request.get("/api/search", {
+        params: { tag: "Cozy RPG", type: "note" },
+      });
+      expect(tagOnly.ok()).toBeTruthy();
+      const tagResult = (await tagOnly.json()).library;
+      expect(
+        tagResult.some((row: { id: string }) => row.id === item.id),
+      ).toBeTruthy();
+      const matchedTagText = (
+        await (
+          await request.get("/api/search", { params: { q: "COZY RPG" } })
+        ).json()
+      ).library;
+      expect(
+        matchedTagText.some((row: { id: string }) => row.id === item.id),
+      ).toBeTruthy();
+      const wrongTag = await (
+        await request.get("/api/search", {
+          params: { q: "home lab", tag: "cozy" },
+        })
+      ).json();
+      expect(wrongTag.library).toEqual([]);
+      expect(wrongTag.projects).toEqual([]);
+      expect(wrongTag.quests).toEqual([]);
+      const filtered = (
+        await (
+          await request.get("/api/search", {
+            params: { tag: "cozy rpg", type: "link" },
+          })
+        ).json()
+      ).library;
+      expect(
+        filtered.some((row: { id: string }) => row.id === item.id),
+      ).toBeFalsy();
+    } finally {
+      await request.delete(itemPath);
+    }
+  });
+
+  test("ranks literal title and URL matches ahead of newer body matches and caps results", async ({
+    request,
+  }) => {
+    const query = "hub_%20_" + crypto.randomUUID();
+    const ids: string[] = [];
+    async function add(text: string) {
+      const created = await request.post("/api/library", {
+        data: { text, requestId: crypto.randomUUID() },
+      });
+      expect(created.status()).toBe(201);
+      const { item } = await created.json();
+      ids.push(item.id);
+      return item.id as string;
+    }
+    try {
+      const exact = await add(query);
+      const partial = await add("Before " + query + " after");
+      for (let index = 0; index < 10; index++)
+        await add("Extra heading " + index + "\n" + query);
+      await add(query.replaceAll("_", "Z").replace("%20", " anywhere 20"));
+      const response = await request.get("/api/search", {
+        params: { q: query, type: "note" },
+      });
+      expect(response.ok()).toBeTruthy();
+      const groups = await response.json();
+      expect(groups.library).toHaveLength(10);
+      expect(
+        groups.library.slice(0, 2).map((row: { id: string }) => row.id),
+      ).toEqual([exact, partial]);
+      expect(groups.limited).toBe(true);
+
+      const url = "https://Example.test/" + query;
+      const exactLink = await add("  " + url + "  ");
+      await add("Link mentioned in a note\n" + url);
+      const match = (
+        await (await request.get("/api/search", { params: { q: url } })).json()
+      ).library;
+      expect(match[0].id).toBe(exactLink);
+      expect(match[0].source).toBe(url);
+    } finally {
+      await Promise.all(ids.map((id) => request.delete("/api/library/" + id)));
+    }
+  });
 });

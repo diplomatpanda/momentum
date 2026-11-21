@@ -113,7 +113,7 @@ test.describe("M0-03 fixture gallery", () => {
       .first()
       .click();
     const search = page.getByRole("dialog");
-    await search.getByRole("textbox").fill("gallery-only capture");
+    await search.locator("#search-input").fill("gallery-only capture");
     await expect(search.getByText("Nothing matched.")).toBeVisible();
   });
 
@@ -157,7 +157,7 @@ test.describe("M0-03 fixture gallery", () => {
       .first()
       .click();
     const search = page.getByRole("dialog", { name: /search/i });
-    await search.getByRole("textbox").fill("offline note from camp");
+    await search.locator("#search-input").fill("offline note from camp");
     await search
       .getByRole("button", { name: /offline note from camp/i })
       .click();

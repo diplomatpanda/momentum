@@ -3,6 +3,7 @@
 import { Archive, ArrowLeft, ExternalLink, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { normalizeTags } from "../lib/tags";
 
 export type LibraryEditorItem = {
   id: string;
@@ -11,11 +12,12 @@ export type LibraryEditorItem = {
   body: string;
   originalUrl: string | null;
   userComment: string | null;
+  tags?: string[];
   status: "active" | "archived";
   version: number;
 };
 
-type Fields = { title: string; body: string; context: string };
+type Fields = { title: string; body: string; context: string; tags: string[] };
 type Draft = { fields: Fields; base: Fields; version: number };
 type Feedback =
   | { state: "idle" | "saving" | "saved"; text?: string }
@@ -27,15 +29,26 @@ function fieldsOf(item: LibraryEditorItem): Fields {
     title: item.title,
     body: item.body,
     context: item.userComment ?? "",
+    tags: normalizeTags(item.tags ?? []),
   };
 }
 
 function sameFields(a: Fields, b: Fields) {
-  return a.title === b.title && a.body === b.body && a.context === b.context;
+  return (
+    a.title === b.title &&
+    a.body === b.body &&
+    a.context === b.context &&
+    a.tags.length === b.tags.length &&
+    a.tags.every((tag, index) => tag === b.tags[index])
+  );
 }
 
-function isFields(value: unknown): value is Fields {
-  return (
+function sameTags(a: readonly string[], b: readonly string[]) {
+  return a.length === b.length && a.every((tag, index) => tag === b[index]);
+}
+
+function parseFields(value: unknown, fallbackTags: string[]): Fields | null {
+  if (
     !!value &&
     typeof value === "object" &&
     "title" in value &&
@@ -44,7 +57,23 @@ function isFields(value: unknown): value is Fields {
     typeof value.body === "string" &&
     "context" in value &&
     typeof value.context === "string"
-  );
+  ) {
+    const tags =
+      "tags" in value
+        ? Array.isArray(value.tags) &&
+          value.tags.every((tag) => typeof tag === "string")
+          ? normalizeTags(value.tags)
+          : null
+        : fallbackTags;
+    if (!tags) return null;
+    return {
+      title: value.title,
+      body: value.body,
+      context: value.context,
+      tags,
+    };
+  }
+  return null;
 }
 
 function storeDraft(id: string, draft: Draft | null) {
@@ -57,15 +86,15 @@ function storeDraft(id: string, draft: Draft | null) {
   }
 }
 
-function readDraft(id: string): Draft | null {
+function readDraft(id: string, fallbackTags: string[]): Draft | null {
   try {
     const raw = window.sessionStorage.getItem("momentum:library-draft:" + id);
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<Draft>;
-    return isFields(value.fields) &&
-      isFields(value.base) &&
-      Number.isSafeInteger(value.version)
-      ? (value as Draft)
+    const fields = parseFields(value.fields, fallbackTags);
+    const base = parseFields(value.base, fallbackTags);
+    return fields && base && Number.isSafeInteger(value.version)
+      ? { fields, base, version: value.version as number }
       : null;
   } catch {
     return null;
@@ -98,10 +127,13 @@ export default function LibraryItemEditor({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [feedback, setFeedback] = useState<Feedback>({ state: "idle" });
   const [recovered, setRecovered] = useState(false);
+  const [tagInput, setTagInput] = useState("");
+  const [tagMessage, setTagMessage] = useState<string | null>(null);
   const draftRef = useRef<Draft | null>(null);
   const writing = useRef(false);
   const mounted = useRef(false);
   const titleInput = useRef<HTMLInputElement>(null);
+  const tagInputRef = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const note = item.kind === "Note";
   const archived = item.status === "archived";
@@ -128,7 +160,10 @@ export default function LibraryItemEditor({
   useEffect(() => {
     mounted.current = true;
     const pending = window.setTimeout(() => {
-      const restored = readDraft(initialItem.id);
+      const restored = readDraft(
+        initialItem.id,
+        normalizeTags(initialItem.tags ?? []),
+      );
       if (!restored) return;
       if (
         sameFields(fieldsOf(initialItem), {
@@ -162,6 +197,8 @@ export default function LibraryItemEditor({
   function beginEdit() {
     const fields = fieldsOf(item);
     updateDraft({ fields, base: fields, version: item.version });
+    setTagInput("");
+    setTagMessage(null);
     setFeedback({ state: "idle" });
   }
 
@@ -169,6 +206,66 @@ export default function LibraryItemEditor({
     const current = draftRef.current;
     if (!current) return;
     updateDraft({ ...current, fields: { ...current.fields, [field]: value } });
+    setTagMessage(null);
+    if (feedback.state !== "conflict" && feedback.state !== "saving")
+      setFeedback({ state: "idle" });
+  }
+
+  function addTagsFromInput() {
+    const current = draftRef.current;
+    if (!current) return;
+    let values: string[];
+    try {
+      values = normalizeTags(tagInput.split(","));
+    } catch (error) {
+      setTagMessage(
+        error instanceof Error ? error.message : "Enter a valid tag.",
+      );
+      return;
+    }
+    if (!values.length) {
+      setTagMessage("Enter a tag before adding it.");
+      return;
+    }
+    let combined: string[];
+    try {
+      combined = normalizeTags([...current.fields.tags, ...values]);
+    } catch (error) {
+      setTagMessage(
+        error instanceof Error ? error.message : "Enter valid tags.",
+      );
+      return;
+    }
+    if (combined.length === current.fields.tags.length) {
+      setTagMessage("That tag is already added.");
+      return;
+    }
+    updateDraft({
+      ...current,
+      fields: {
+        ...current.fields,
+        tags: combined,
+      },
+    });
+    setTagInput("");
+    setTagMessage("Tag added.");
+    tagInputRef.current?.focus();
+    if (feedback.state !== "conflict" && feedback.state !== "saving")
+      setFeedback({ state: "idle" });
+  }
+
+  function removeTag(tag: string) {
+    const current = draftRef.current;
+    if (!current) return;
+    updateDraft({
+      ...current,
+      fields: {
+        ...current.fields,
+        tags: current.fields.tags.filter((value) => value !== tag),
+      },
+    });
+    setTagMessage("Tag removed.");
+    tagInputRef.current?.focus();
     if (feedback.state !== "conflict" && feedback.state !== "saving")
       setFeedback({ state: "idle" });
   }
@@ -204,6 +301,7 @@ export default function LibraryItemEditor({
           title: fields.title,
           body: item.kind === "Note" ? fields.body : undefined,
           context: fields.context || null,
+          tags: fields.tags,
         });
         if (!mounted.current) return;
         const saved = fieldsOf(result.item);
@@ -279,6 +377,9 @@ export default function LibraryItemEditor({
           pending.fields.context === pending.base.context
             ? base.context
             : pending.fields.context,
+        tags: sameTags(pending.fields.tags, pending.base.tags)
+          ? base.tags
+          : pending.fields.tags,
       },
     });
     setFeedback({ state: "idle" });
@@ -353,6 +454,11 @@ export default function LibraryItemEditor({
             {conflict.userComment && (
               <p className="capture-context">{conflict.userComment}</p>
             )}
+            {conflict.tags && conflict.tags.length > 0 && (
+              <p className="capture-context">
+                Tags: {normalizeTags(conflict.tags).join(", ")}
+              </p>
+            )}
           </details>
           <div className="editor-actions">
             <button
@@ -418,6 +524,49 @@ export default function LibraryItemEditor({
             value={draft.fields.context}
             onChange={(event) => changeField("context", event.target.value)}
           />
+          <div className="tag-editor">
+            <label htmlFor="library-item-tag-input">Tags</label>
+            <div className="tag-chips" role="group" aria-label="Selected tags">
+              {draft.fields.tags.map((tag) => (
+                <span className="tag-chip" key={tag}>
+                  {tag}
+                  <button
+                    type="button"
+                    aria-label={`Remove tag ${tag}`}
+                    onClick={() => removeTag(tag)}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="tag-input-row">
+              <input
+                id="library-item-tag-input"
+                ref={tagInputRef}
+                value={tagInput}
+                placeholder="Add a tag"
+                onChange={(event) => setTagInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === ",") {
+                    event.preventDefault();
+                    addTagsFromInput();
+                  }
+                }}
+                aria-describedby="library-item-tags-help"
+              />
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={addTagsFromInput}
+              >
+                Add tag
+              </button>
+            </div>
+            <p id="library-item-tags-help" className="form-note" role="status">
+              {tagMessage ?? "Tags are lowercase, up to 40 characters each."}
+            </p>
+          </div>
           <div className="editor-toolbar">
             <p className="editor-save-status" role="status">
               {feedback.state === "saving" && "Saving…"}
@@ -478,6 +627,18 @@ export default function LibraryItemEditor({
               <h2>Context</h2>
               <p className="capture-context">{item.userComment}</p>
             </>
+          )}
+          {item.tags && item.tags.length > 0 && (
+            <section className="saved-tags">
+              <h2>Tags</h2>
+              <div className="tag-chips">
+                {normalizeTags(item.tags).map((tag) => (
+                  <span className="tag-chip" key={tag}>
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            </section>
           )}
           <div className="editor-actions">
             {!archived && (

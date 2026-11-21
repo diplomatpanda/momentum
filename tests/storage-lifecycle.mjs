@@ -72,10 +72,15 @@ test(
       await startWeb(url.href);
       assert.equal((await fetch(base + "/ready")).status, 503);
       await control`CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`;
-      await control.unsafe(
-        await readFile("migrations/0001_content_items.sql", "utf8"),
-      );
-      await control`INSERT INTO schema_migrations (id) VALUES ('0001_content_items')`;
+      for (const migration of [
+        "0001_content_items",
+        "0002_content_item_originals",
+      ]) {
+        await control.unsafe(
+          await readFile("migrations/" + migration + ".sql", "utf8"),
+        );
+        await control`INSERT INTO schema_migrations (id) VALUES (${migration})`;
+      }
       const legacyActiveId = randomUUID();
       const legacyArchivedId = randomUUID();
       const legacyRequestId = randomUUID();
@@ -90,6 +95,7 @@ test(
           (${legacyArchivedId}, ${legacyArchivedRequestId}, 'Link', 'Legacy link', 'https://legacy.example/item', 'https://legacy.example/item', NULL, 'archived',
            now(), now(), now(), now(), 2)
       `;
+      await control`UPDATE content_items SET title='Edited legacy note', original_body='Legacy body', body='Edited legacy body', version=2 WHERE id=${legacyActiveId}`;
       assert.equal((await fetch(base + "/ready")).status, 503);
       const migrate = () =>
         execute(process.execPath, ["scripts/migrate.mjs"], {
@@ -100,15 +106,29 @@ test(
       await migrate();
       assert.equal((await fetch(base + "/ready")).status, 200);
       const activeList = await (await fetch(base + "/api/library")).json();
-      assert.ok(activeList.items.some(({ id }) => id === legacyActiveId));
+      const upgradedItem = activeList.items.find(
+        ({ id }) => id === legacyActiveId,
+      );
+      assert.equal(upgradedItem.body, "Edited legacy body");
+      assert.equal(upgradedItem.originalBody, "Legacy body");
+      assert.equal(upgradedItem.version, 2);
+      assert.deepEqual(upgradedItem.tags, []);
       const archivedList = await (
         await fetch(base + "/api/library?status=archived")
       ).json();
       assert.ok(archivedList.items.some(({ id }) => id === legacyArchivedId));
+      assert.deepEqual(
+        archivedList.items.find(({ id }) => id === legacyArchivedId).tags,
+        [],
+      );
       const ledgers = await control`DELETE FROM schema_migrations RETURNING id`;
       assert.deepEqual(
         ledgers.map(({ id }) => id).sort(),
-        ["0001_content_items", "0002_content_item_originals"].sort(),
+        [
+          "0001_content_items",
+          "0002_content_item_originals",
+          "0003_content_item_tags",
+        ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);
       for (const { id } of ledgers)
@@ -123,6 +143,17 @@ test(
       });
       assert.equal(capture.status, 201);
       const { item } = await capture.json();
+      const tagged = await fetch(base + "/api/library/" + item.id, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Origin: base },
+        body: JSON.stringify({
+          version: item.version,
+          title: item.title,
+          context: null,
+          tags: ["restart test"],
+        }),
+      });
+      assert.equal(tagged.status, 200);
       await stopWeb();
       await startWeb(url.href);
       const reopened = await (
@@ -130,12 +161,19 @@ test(
       ).json();
       assert.equal(reopened.item.body, item.body);
       assert.equal(reopened.item.id, item.id);
+      assert.deepEqual(reopened.item.tags, ["restart test"]);
       await stopWeb();
       const unavailable = new URL(url);
       unavailable.pathname = "/" + dbName + "_absent";
       await startWeb(unavailable.href);
       assert.equal((await fetch(base + "/ready")).status, 503);
       assert.equal((await fetch(base + "/api/library")).status, 503);
+      const offline = await fetch(base + "/api/search?q=home%20lab");
+      assert.equal(offline.status, 200);
+      const results = await offline.json();
+      assert.equal(results.libraryUnavailable, true);
+      assert.deepEqual(results.library, []);
+      assert.ok(results.projects.some(({ id }) => id === "home-lab"));
     } finally {
       await stopWeb();
       await control.end();
