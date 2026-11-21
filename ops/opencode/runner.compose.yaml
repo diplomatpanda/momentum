@@ -1,0 +1,34 @@
+services:
+  worker:
+    networks: [database, runner]
+    stop_grace_period: 15s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "/app/worker-dist/worker/main.js",
+          "--health",
+          "--require-opencode",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 4
+
+  opencode:
+    build:
+      context: "${MOMENTUM_SOURCE_DIR:?set the reviewed Momentum source directory}/ops/opencode"
+    restart: unless-stopped
+    networks:
+      runner:
+        aliases: [momentum-opencode]
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777,noexec,nosuid,nodev
+    cpus: 1.0
+    mem_limit: 1g
+    pids_limit: 64
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: none

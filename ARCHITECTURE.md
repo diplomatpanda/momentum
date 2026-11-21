@@ -47,7 +47,7 @@ Start with persistent capture and reading on the trusted LAN. Add worker and **s
 
 ## M4 runner boundary
 
-The local runner is a separate service on a dedicated isolated Compose network. It receives a bounded prompt and explicitly selected content snapshots. It has no Docker socket, no unrelated filesystem mount, and no browser credentials. One model artifact may be mounted read-only to the inference service only. Programmatic use of a personal subscription is unsupported. Adapter health and capability checks fail closed.
+The runner is a separate service on a dedicated internal Compose network. It receives a bounded prompt and explicitly selected content snapshots. It has no Docker socket, unrelated filesystem mounts, or provider credentials. Local inference mounts the model only in the inference service. OpenCode Go uses a dedicated inference gateway that mounts the private API key and forwards text to a single documented model endpoint. Adapter health and capability checks fail closed.
 
 ## Allowed deviations
 

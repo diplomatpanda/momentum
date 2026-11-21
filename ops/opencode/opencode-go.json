@@ -1,0 +1,42 @@
+{
+  "enabled_providers": ["opencode-go"],
+  "model": "opencode-go/glm-5.3-flash",
+  "small_model": "opencode-go/glm-5.3-flash",
+  "default_agent": "momentum",
+  "autoupdate": false,
+  "share": "disabled",
+  "snapshot": false,
+  "formatter": false,
+  "lsp": false,
+  "compaction": { "auto": false },
+  "permission": { "*": "deny" },
+  "agent": {
+    "momentum": {
+      "mode": "primary",
+      "steps": 2,
+      "temperature": 0.1,
+      "permission": { "*": "deny" }
+    },
+    "build": { "disable": true },
+    "plan": { "disable": true },
+    "general": { "disable": true },
+    "explore": { "disable": true }
+  },
+  "provider": {
+    "opencode-go": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "OpenCode Go",
+      "options": {
+        "baseURL": "http://momentum-go:8080/v1",
+        "apiKey": "internal-gateway"
+      },
+      "models": {
+        "glm-5.3-flash": {
+          "name": "GLM-5.3 Flash",
+          "tool_call": false,
+          "limit": { "context": 8192, "output": 1024 }
+        }
+      }
+    }
+  }
+}

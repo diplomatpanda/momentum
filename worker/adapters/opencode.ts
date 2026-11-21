@@ -1,5 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { OPENCODE_HARNESS, type HarnessConnection } from "../../lib/harness";
+import {
+  OPENCODE_GO_HARNESS,
+  OPENCODE_GO_MODEL,
+  OPENCODE_HARNESS,
+  type HarnessConnection,
+} from "../../lib/harness";
 import type {
   ExecutionControl,
   ExecutionInput,
@@ -9,6 +14,7 @@ import type {
 
 const BASE_URL = "http://momentum-opencode:4096";
 const MODEL_URL = "http://momentum-model:8080";
+const GO_URL = "http://momentum-go:8080";
 const VERSION = "1.19.3";
 const DENY_TOOLS = { permission: "*", pattern: "*", action: "deny" };
 const AGENT = "momentum";
@@ -74,17 +80,24 @@ async function json(response: Response): Promise<unknown> {
 }
 
 export class OpenCodeAdapter implements HarnessAdapter {
-  readonly descriptor = OPENCODE_HARNESS;
+  readonly descriptor;
+  private readonly providerID: string;
   private readonly modelID: string;
+  private readonly modelUrl: string;
 
   constructor(
     private readonly model: string,
     private readonly baseUrl = BASE_URL,
     private readonly fetcher: typeof fetch = fetch,
   ) {
-    if (!/^momentum\/[A-Za-z0-9_.-]{1,80}$/.test(model))
-      throw new Error("A Momentum-local model ID is required.");
-    this.modelID = model.slice("momentum/".length);
+    const hosted = model === OPENCODE_GO_MODEL;
+    if (!hosted && !/^momentum\/[A-Za-z0-9_.-]{1,80}$/.test(model))
+      throw new Error("The OpenCode model is not supported.");
+    this.descriptor = hosted ? OPENCODE_GO_HARNESS : OPENCODE_HARNESS;
+    const divider = model.indexOf("/");
+    this.providerID = model.slice(0, divider);
+    this.modelID = model.slice(divider + 1);
+    this.modelUrl = hosted ? GO_URL : MODEL_URL;
   }
 
   private async request(
@@ -131,16 +144,16 @@ export class OpenCodeAdapter implements HarnessAdapter {
           ? object(providers[0])
           : {};
       if (
-        provider.id !== "momentum" ||
-        object(provider.options).baseURL !== MODEL_URL + "/v1" ||
+        provider.id !== this.providerID ||
+        object(provider.options).baseURL !== this.modelUrl + "/v1" ||
         !Object.hasOwn(object(provider.models), this.modelID)
       )
         return {
           available: false,
-          reason: "The isolated local model could not be verified.",
+          reason: "The isolated inference configuration could not be verified.",
         };
       if (this.baseUrl === BASE_URL) {
-        const model = await this.fetcher(MODEL_URL + "/health", {
+        const model = await this.fetcher(this.modelUrl + "/health", {
           signal,
           redirect: "error",
         });
@@ -148,7 +161,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
           await model.body?.cancel();
           return {
             available: false,
-            reason: "The local model is still loading or unreachable.",
+            reason: "The configured inference endpoint is unavailable.",
           };
         }
         await model.body?.cancel();
@@ -170,7 +183,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
       await this.request("/session", "POST", signal, {
         title: `Momentum ${input.runId}`,
         agent: AGENT,
-        model: { providerID: "momentum", id: this.modelID },
+        model: { providerID: this.providerID, id: this.modelID },
         permission: [DENY_TOOLS],
       }),
     );
@@ -220,7 +233,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
           control.signal,
           {
             agent: AGENT,
-            model: { providerID: "momentum", modelID: this.modelID },
+            model: { providerID: this.providerID, modelID: this.modelID },
             system: [
               `You are ${companion.name}, the Momentum ${companion.role}.`,
               companion.instructions,
@@ -240,7 +253,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
     if (
       info.role !== "assistant" ||
       info.sessionID !== nativeId ||
-      info.providerID !== "momentum" ||
+      info.providerID !== this.providerID ||
       info.modelID !== this.modelID ||
       info.error ||
       info.finish !== "stop" ||
