@@ -193,6 +193,7 @@ test("the Cursor subprocess delivers a draft after a verified exit and reports s
         assert.equal(command, "agent");
         assert.deepEqual(args, [
           "--print",
+          "--trust",
           "--output-format",
           "stream-json",
           "--mode",
@@ -369,6 +370,13 @@ test("Cursor readiness installs the drafting policy and requires the exact non-f
   };
   try {
     const diagnostics = [];
+    await assert.rejects(
+      runProvider("cursor", "Synthetic fixture prompt", {
+        ...options,
+        cwd: process.cwd(),
+      }),
+      /requires a fresh Momentum workspace/,
+    );
     await assert.rejects(
       runProvider("cursor", "Synthetic fixture prompt", {
         ...options,

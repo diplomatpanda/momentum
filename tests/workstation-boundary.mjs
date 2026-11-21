@@ -58,6 +58,10 @@ test("workstation compose keeps relay and providers separated", () => {
       3,
   );
   assert.equal((compose.match(/profiles: \[native\]/g) ?? []).length, 3);
+  assert.match(
+    compose,
+    /  cursor-executor:\r?\n[\s\S]*?    tmpfs:\r?\n      - \/tmp:[^\r\n]+\r?\n      - \/profiles\/cursor\/\.cursor\/projects:size=64m,noexec,nosuid,nodev,uid=1000,gid=1000,mode=0700/,
+  );
 });
 
 test("provider proxy denies unlisted network destinations", () => {

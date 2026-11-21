@@ -48,7 +48,10 @@ Keep the allowance settings at zero until you verify included subscription
 use in the account. Each provider has an independent allowance setting and
 version pin. Codex uses Luna 6 and checks the account's remaining included
 quota. Cursor uses the non-fast `grok-4.7-medium` CLI variant and relies on
-the operator's allowance check. Run the first synthetic draft in rehearsal
+the operator's allowance check. Cursor trusts the fresh workspace created by
+Momentum with its drafting policy installed. The runner keeps Cursor project
+session files in a temporary mount that clears when the container stops.
+Run the first synthetic draft in rehearsal
 before enabling the corresponding production adapter. The web and worker
 require the verified version and the enrolled machine ID. On Unraid, only
 the web process receives the machine bearer token.

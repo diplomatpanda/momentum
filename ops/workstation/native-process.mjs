@@ -164,6 +164,7 @@ function spawnProvider(provider, options, prompt = "") {
         ]
       : [
           "--print",
+          "--trust",
           "--output-format",
           "stream-json",
           "--mode",
@@ -577,6 +578,11 @@ function cursorAbortCategory(signal) {
 
 function cursorStderrCategory(chunks) {
   const text = Buffer.concat(chunks).toString("utf8");
+  if (/workspace trust required/i.test(text)) return "workspace_trust";
+  if (
+    /ENOENT[^\r\n]{0,130}mkdir[^\r\n]{0,130}\.cursor[\\/]projects/i.test(text)
+  )
+    return "workspace_state";
   if (
     /err_access_denied|proxy[^\r\n]{0,100}(?:403|407)|(?:403|407)[^\r\n]{0,100}proxy/i.test(
       text,
@@ -729,6 +735,8 @@ export async function runProvider(adapterId, input, options = {}) {
   const provider = providerFor(adapterId);
   verifiedVersion(provider, options);
   const prompt = requireInput(input);
+  if (adapterId === "cursor" && options.cwd != null)
+    throw new Error("Cursor requires a fresh Momentum workspace.");
   const profile =
     options.profile ??
     process.env[`MOMENTUM_${adapterId.toUpperCase()}_PROFILE`];
@@ -749,6 +757,7 @@ export async function runProvider(adapterId, input, options = {}) {
     ? AbortSignal.any([options.signal, readinessDeadline])
     : readinessDeadline;
   try {
+    if (provider.id === "cursor") await ensureCursorConfig(cwd);
     const ready = await probeProvider(adapterId, {
       ...options,
       signal: readinessSignal,
@@ -864,7 +873,7 @@ export async function probeProvider(adapterId, options = {}) {
       { ...options, cwd, environment },
       version,
     );
-    if (provider.id === "cursor") await ensureCursorConfig(cwd);
+    if (provider.id === "cursor" && !options.cwd) await ensureCursorConfig(cwd);
     result =
       provider.id === "codex"
         ? await probeCodex({
