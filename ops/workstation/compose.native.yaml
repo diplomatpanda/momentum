@@ -27,6 +27,8 @@ services:
       MOMENTUM_ENABLE_WORKSTATION_NATIVE: ${MOMENTUM_ENABLE_WORKSTATION_NATIVE:-0}
       MOMENTUM_CODEX_SOCKET: /run/momentum-codex/codex.sock
       MOMENTUM_CURSOR_SOCKET: /run/momentum-cursor/cursor.sock
+      MOMENTUM_CODEX_CLI_VERSION: ${MOMENTUM_CODEX_CLI_VERSION:-}
+      MOMENTUM_CURSOR_CLI_VERSION: ${MOMENTUM_CURSOR_CLI_VERSION:-}
     volumes:
       - codex-socket:/run/momentum-codex
       - cursor-socket:/run/momentum-cursor
@@ -64,8 +66,10 @@ services:
       MOMENTUM_NATIVE_EXECUTION: ${MOMENTUM_NATIVE_EXECUTION:-disabled}
       MOMENTUM_ENABLE_WORKSTATION_NATIVE: ${MOMENTUM_ENABLE_WORKSTATION_NATIVE:-0}
       MOMENTUM_CODEX_CLI_VERSION: ${MOMENTUM_CODEX_CLI_VERSION:?set the verified Codex CLI version}
+      MOMENTUM_NATIVE_ALLOWANCE_GATE: ${MOMENTUM_CODEX_ALLOWANCE_VERIFIED:-0}
       MOMENTUM_NATIVE_SOCKET: /run/momentum/codex.sock
       MOMENTUM_CODEX_PROFILE: /profiles/codex
+      MOMENTUM_CODEX_CONFIG_FILE: /app/ops/workstation/native-codex-config.toml
       MOMENTUM_CODEX_BIN: ${MOMENTUM_CODEX_BIN:-/opt/codex/node_modules/.bin/codex}
       HTTPS_PROXY: http://squid:3128
       HTTP_PROXY: http://squid:3128
@@ -81,7 +85,7 @@ services:
       socket-init:
         condition: service_completed_successfully
       squid:
-        condition: service_started
+        condition: service_healthy
     read_only: true
     tmpfs:
       - /tmp:size=256m,noexec,nosuid,nodev
@@ -104,8 +108,10 @@ services:
       MOMENTUM_NATIVE_EXECUTION: ${MOMENTUM_NATIVE_EXECUTION:-disabled}
       MOMENTUM_ENABLE_WORKSTATION_NATIVE: ${MOMENTUM_ENABLE_WORKSTATION_NATIVE:-0}
       MOMENTUM_CURSOR_CLI_VERSION: ${MOMENTUM_CURSOR_CLI_VERSION:?set the verified Cursor CLI version}
+      MOMENTUM_NATIVE_ALLOWANCE_GATE: ${MOMENTUM_CURSOR_ALLOWANCE_VERIFIED:-0}
       MOMENTUM_NATIVE_SOCKET: /run/momentum/cursor.sock
       MOMENTUM_CURSOR_PROFILE: /profiles/cursor
+      MOMENTUM_CURSOR_CONFIG_FILE: /app/ops/workstation/native-cursor-config.json
       MOMENTUM_CURSOR_BIN: ${MOMENTUM_CURSOR_BIN:-/opt/cursor/agent}
       HTTPS_PROXY: http://squid:3128
       HTTP_PROXY: http://squid:3128
@@ -121,7 +127,7 @@ services:
       socket-init:
         condition: service_completed_successfully
       squid:
-        condition: service_started
+        condition: service_healthy
     read_only: true
     tmpfs:
       - /tmp:size=256m,noexec,nosuid,nodev
@@ -153,6 +159,11 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "squid", "-k", "parse", "-f", "/etc/squid/squid.conf"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
     profiles: [native]
 
 networks:

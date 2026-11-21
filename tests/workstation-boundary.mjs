@@ -36,6 +36,22 @@ test("workstation compose keeps relay and providers separated", () => {
   );
   assert.match(compose, /MOMENTUM_RUNNER_CA_FILE/);
   assert.match(compose, /gateway_mode_ipv4: isolated/);
+  assert.match(
+    compose,
+    /MOMENTUM_CODEX_CLI_VERSION: \$\{MOMENTUM_CODEX_CLI_VERSION:-\}/,
+  );
+  assert.match(
+    compose,
+    /MOMENTUM_CURSOR_CLI_VERSION: \$\{MOMENTUM_CURSOR_CLI_VERSION:-\}/,
+  );
+  assert.match(
+    compose,
+    /MOMENTUM_NATIVE_ALLOWANCE_GATE: \$\{MOMENTUM_CODEX_ALLOWANCE_VERIFIED:-0\}/,
+  );
+  assert.match(
+    compose,
+    /MOMENTUM_NATIVE_ALLOWANCE_GATE: \$\{MOMENTUM_CURSOR_ALLOWANCE_VERIFIED:-0\}/,
+  );
   assert.ok((compose.match(/cap_drop: \[ALL\]/g) ?? []).length >= 3);
   assert.ok(
     (compose.match(/security_opt: \[no-new-privileges:true\]/g) ?? []).length >=
@@ -63,5 +79,8 @@ test("images run as non-root and require provider script", () => {
     nativeDockerfile,
     /COPY --chown=node:node scripts\/workstation-executor\.mjs/,
   );
+  assert.match(nativeDockerfile, /native-versions\.json/);
+  assert.match(nativeDockerfile, /native-codex-config\.toml/);
+  assert.match(nativeDockerfile, /native-cursor-config\.json/);
   assert.match(nativeDockerfile, /USER node/);
 });
