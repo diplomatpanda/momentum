@@ -1,5 +1,10 @@
 import { spawn as childSpawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
+import { once } from "node:events";
 
 import {
   codexEvents,
@@ -12,6 +17,11 @@ export const NATIVE_MAX_OUTPUT_BYTES = 65_536;
 export const NATIVE_DEFAULT_TIMEOUT_MS = 120_000;
 export const CODEX_MODEL = "gpt-6-luna";
 export const CURSOR_MODEL = "grok-4.7";
+export const PINNED_PROVIDER_VERSIONS = Object.freeze({
+  ...JSON.parse(
+    readFileSync(new URL("./native-versions.json", import.meta.url), "utf8"),
+  ),
+});
 
 const PROVIDERS = Object.freeze({
   codex: Object.freeze({
@@ -35,7 +45,13 @@ function providerFor(adapterId) {
 }
 
 function failClosed(options = {}) {
-  if (options.activation !== "verified")
+  const activation =
+    options.activation ??
+    (process.env.MOMENTUM_NATIVE_EXECUTION === "enabled" &&
+    process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE === "1"
+      ? "verified"
+      : "disabled");
+  if (activation !== "verified")
     throw new Error(
       "The native provider is unavailable until its runtime is verified.",
     );
@@ -57,7 +73,10 @@ function requireInput(input) {
 }
 
 function verifiedVersion(provider, options) {
-  const version = options.version ?? process.env[provider.versionEnv];
+  const version =
+    options.version ??
+    process.env[provider.versionEnv] ??
+    PINNED_PROVIDER_VERSIONS[provider.id];
   if (!version || version.length > 128)
     throw new Error("The native provider version is not pinned.");
   if (options.expectedVersion && version !== options.expectedVersion)
@@ -65,14 +84,61 @@ function verifiedVersion(provider, options) {
   return version;
 }
 
+export function providerVersion(adapterId) {
+  const provider = providerFor(adapterId);
+  return verifiedVersion(provider, {});
+}
+
+function sanitizedEnvironment(provider, options, profile) {
+  const source = options.env ?? {};
+  const environment = {
+    PATH: source.PATH ?? process.env.PATH ?? "",
+    HOME: profile,
+    TMPDIR: "/tmp",
+    TEMP: "/tmp",
+    TMP: "/tmp",
+    HTTPS_PROXY: source.HTTPS_PROXY ?? process.env.HTTPS_PROXY ?? "",
+    HTTP_PROXY: source.HTTP_PROXY ?? process.env.HTTP_PROXY ?? "",
+    ALL_PROXY: source.ALL_PROXY ?? process.env.ALL_PROXY ?? "",
+    NO_PROXY: "",
+  };
+  if (provider.id === "codex") {
+    environment.CODEX_HOME = profile;
+  } else {
+    environment.CURSOR_HOME = profile;
+  }
+  return environment;
+}
+
 function spawnProvider(provider, options, prompt = "") {
   const spawn = options.spawn ?? childSpawn;
-  const command = options.executable ?? provider.executable;
-  if (command !== provider.executable)
+  const command =
+    options.executable ??
+    process.env[`MOMENTUM_${provider.id.toUpperCase()}_BIN`] ??
+    provider.executable;
+  const commandName = command
+    .split(/[\\/]/)
+    .pop()
+    ?.replace(/\.cmd$/i, "");
+  if (commandName !== provider.executable)
     throw new Error("The native provider command is not allowlisted.");
   const args =
     provider.id === "codex"
-      ? ["app-server", "--stdio", "--strict-config", "--disable", "web_search"]
+      ? [
+          "app-server",
+          "--stdio",
+          "--strict-config",
+          "--disable",
+          "web_search",
+          "--config",
+          "shell_tool=false",
+          "--config",
+          'web_search="disabled"',
+          "--config",
+          'approval_policy="never"',
+          "--config",
+          'sandbox_mode="read-only"',
+        ]
       : [
           "--print",
           "--output-format",
@@ -85,9 +151,10 @@ function spawnProvider(provider, options, prompt = "") {
         ];
   return spawn(command, args, {
     cwd: options.cwd,
-    env: options.env,
+    env: options.environment,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
+    detached: process.platform !== "win32",
   });
 }
 
@@ -98,12 +165,44 @@ function writeJsonLine(process, value) {
   process.stdin.write(`${line}\n`);
 }
 
-function stopProcess(process) {
-  if (!process || process.exitCode !== null) return;
-  process.kill("SIGTERM");
-  setTimeout(() => {
-    if (process.exitCode === null) process.kill("SIGKILL");
-  }, 2000).unref();
+async function stopProcess(child) {
+  if (!child || child.exitCode !== null) return true;
+  const exited = once(child, "close").then(() => true);
+  let sent = false;
+  try {
+    if (globalThis.process.platform !== "win32" && child.pid) {
+      globalThis.process.kill(-child.pid, "SIGTERM");
+      sent = true;
+    } else {
+      child.kill("SIGTERM");
+      sent = true;
+    }
+  } catch {
+    return false;
+  }
+  const didExit = await waitForExit(exited, 2000);
+  if (!didExit && child.exitCode === null) {
+    try {
+      if (globalThis.process.platform !== "win32" && child.pid)
+        globalThis.process.kill(-child.pid, "SIGKILL");
+      else child.kill("SIGKILL");
+    } catch {
+      return false;
+    }
+    return await waitForExit(
+      once(child, "close").then(() => true),
+      2000,
+    );
+  }
+  return sent;
+}
+
+function waitForExit(exited, timeoutMs) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(false), timeoutMs);
+  });
+  return Promise.race([exited, timeout]).finally(() => clearTimeout(timer));
 }
 
 async function runCodex(process, prompt, options, onEvent) {
@@ -116,6 +215,7 @@ async function runCodex(process, prompt, options, onEvent) {
   let initialized = false;
   let closed = false;
   let stderrBytes = 0;
+  let pendingEvent = Promise.resolve();
   const output = createInterface({ input: process.stdout });
   const done = new Promise((resolve, reject) => {
     output.on("line", (line) => {
@@ -162,9 +262,19 @@ async function runCodex(process, prompt, options, onEvent) {
           });
           return;
         }
-        if (message.id === 3 && message.result?.turn?.id) {
-          turnId = message.result.turn.id;
+        if (
+          !parser &&
+          message.params?.threadId === threadId &&
+          (message.params?.turn?.id || message.params?.turnId)
+        ) {
+          turnId = message.params.turn?.id ?? message.params.turnId;
           parser = codexEvents(threadId, turnId);
+        }
+        if (message.id === 3 && message.result?.turn?.id) {
+          if (turnId && turnId !== message.result.turn.id)
+            throw new Error("Codex changed the turn identifier.");
+          turnId = message.result.turn.id;
+          parser ??= codexEvents(threadId, turnId);
           return;
         }
         if (message.id === 0 && message.result) {
@@ -175,11 +285,14 @@ async function runCodex(process, prompt, options, onEvent) {
           return;
         }
         const event = parser?.accept(message);
-        if (event) onEvent?.(event);
+        if (event) pendingEvent = pendingEvent.then(() => onEvent?.(event));
         if (event?.type === "harness_finished") {
           closed = true;
           process.stdin.end();
-          resolve({ ...parser.result(), nativeSessionId: threadId });
+          pendingEvent.then(
+            () => resolve({ ...parser.result(), nativeSessionId: threadId }),
+            reject,
+          );
         }
       } catch (error) {
         reject(error);
@@ -215,9 +328,155 @@ async function runCodex(process, prompt, options, onEvent) {
   return done.finally(() => output.close());
 }
 
+async function readProbeCommand(provider, args, options) {
+  const command =
+    options.executable ??
+    process.env[`MOMENTUM_${provider.id.toUpperCase()}_BIN`] ??
+    provider.executable;
+  const commandName = command
+    .split(/[\\/]/)
+    .pop()
+    ?.replace(/\.cmd$/i, "");
+  if (commandName !== provider.executable)
+    throw new Error("The native provider command is not allowlisted.");
+  const child = (options.spawn ?? childSpawn)(command, args, {
+    cwd: options.cwd,
+    env: options.environment,
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+    detached: globalThis.process.platform !== "win32",
+  });
+  let stdout = "";
+  let stderrBytes = 0;
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk.toString("utf8");
+    if (Buffer.byteLength(stdout, "utf8") > NATIVE_MAX_OUTPUT_BYTES)
+      void stopProcess(child);
+  });
+  child.stderr.on("data", (chunk) => {
+    stderrBytes += chunk.byteLength;
+    if (stderrBytes > NATIVE_MAX_OUTPUT_BYTES) void stopProcess(child);
+  });
+  const timeout = setTimeout(
+    () => void stopProcess(child),
+    options.timeoutMs ?? 10_000,
+  );
+  try {
+    const [code] = await once(child, "close");
+    if (code !== 0) throw new Error("The native provider probe failed.");
+    requireBoundedText(stdout, "probe output", NATIVE_MAX_OUTPUT_BYTES);
+    return stdout;
+  } finally {
+    clearTimeout(timeout);
+    await stopProcess(child);
+  }
+}
+
+async function probeCodex(options) {
+  const child = spawnProvider(PROVIDERS.codex, options);
+  const output = createInterface({ input: child.stdout });
+  const result = await new Promise((resolve, reject) => {
+    const values = new Map();
+    let initialized = false;
+    const finish = () => {
+      const account = values.get(1)?.account;
+      const models = values.get(3)?.data ?? values.get(3)?.models ?? [];
+      const limits = values.get(2)?.rateLimits;
+      const accountOk = account?.type === "chatgpt";
+      const modelOk =
+        Array.isArray(models) &&
+        models.some(
+          (item) => item?.id === CODEX_MODEL || item?.model === CODEX_MODEL,
+        );
+      const allowanceOk = Boolean(
+        limits &&
+        !limits.rateLimitReachedType &&
+        options.allowanceGate === true,
+      );
+      resolve({
+        available: accountOk && modelOk && allowanceOk,
+        accountOk,
+        modelOk,
+        allowanceOk,
+      });
+    };
+    output.on("line", (line) => {
+      if (Buffer.byteLength(line, "utf8") > NATIVE_MAX_OUTPUT_BYTES)
+        return reject(
+          new Error("The native probe event exceeds its size limit."),
+        );
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        return reject(new Error("The native probe event was not valid JSON."));
+      }
+      if (message.error)
+        return reject(
+          new Error("The native provider probe returned an error."),
+        );
+      if (message.id === 0 && message.result && !initialized) {
+        initialized = true;
+        writeJsonLine(child, { method: "initialized", params: {} });
+        writeJsonLine(child, {
+          method: "account/read",
+          id: 1,
+          params: { refreshToken: false },
+        });
+        writeJsonLine(child, { method: "account/rateLimits/read", id: 2 });
+        writeJsonLine(child, { method: "model/list", id: 3 });
+      } else if ([1, 2, 3].includes(message.id)) {
+        values.set(message.id, message.result);
+        if (values.size === 3) finish();
+      }
+    });
+    child.once("error", () =>
+      reject(new Error("The native provider probe could not start.")),
+    );
+    child.once("close", (code) => {
+      if (values.size !== 3)
+        reject(
+          new Error(
+            `The native provider probe exited before verification (${code ?? "unknown"}).`,
+          ),
+        );
+    });
+    writeJsonLine(child, {
+      method: "initialize",
+      id: 0,
+      params: {
+        clientInfo: { name: "momentum-workstation-probe", version: "1" },
+      },
+    });
+  }).finally(async () => {
+    output.close();
+    child.stdin.end();
+    await stopProcess(child);
+  });
+  return result;
+}
+
+async function probeCursor(options) {
+  const status = await readProbeCommand(PROVIDERS.cursor, ["status"], options);
+  const models = await readProbeCommand(PROVIDERS.cursor, ["models"], options);
+  const statusLower = status.toLowerCase();
+  const modelOk = models.toLowerCase().includes(CURSOR_MODEL);
+  const accountOk =
+    /logged[ -]?in|authenticated|account/.test(statusLower) &&
+    !/not logged|unauthenticated|error/.test(statusLower);
+  return {
+    available: accountOk && modelOk && options.allowanceGate === true,
+    accountOk,
+    modelOk,
+    allowanceOk: options.allowanceGate === true,
+  };
+}
+
 async function runCursor(process, prompt, options, onEvent) {
   const parser = cursorEvents();
   let stderrBytes = 0;
+  let pendingEvent = Promise.resolve();
+  let finished = false;
   const output = createInterface({ input: process.stdout });
   const done = new Promise((resolve, reject) => {
     output.on("line", (line) => {
@@ -236,10 +495,10 @@ async function runCursor(process, prompt, options, onEvent) {
       }
       try {
         const event = parser.accept(message);
-        if (event) onEvent?.(event);
+        if (event) pendingEvent = pendingEvent.then(() => onEvent?.(event));
         if (event?.type === "harness_finished") {
+          finished = true;
           process.stdin.end();
-          resolve({ ...parser.result(0) });
         }
       } catch (error) {
         reject(error);
@@ -263,6 +522,13 @@ async function runCursor(process, prompt, options, onEvent) {
         reject(
           new Error("The native provider exited without a verified result."),
         );
+      else if (!finished)
+        reject(new Error("The native provider exited before completion."));
+      else
+        pendingEvent.then(() => {
+          const result = parser.result(code);
+          resolve({ body: result.body, nativeSessionId: result.sessionId });
+        }, reject);
     });
   });
   return done.finally(() => output.close());
@@ -273,21 +539,54 @@ export async function runProvider(adapterId, input, options = {}) {
   const provider = providerFor(adapterId);
   verifiedVersion(provider, options);
   const prompt = requireInput(input);
-  const process = spawnProvider(provider, options, prompt);
-  const timeout = setTimeout(
-    () => stopProcess(process),
-    options.timeoutMs ?? NATIVE_DEFAULT_TIMEOUT_MS,
-  );
-  const abort = () => stopProcess(process);
-  options.signal?.addEventListener("abort", abort, { once: true });
+  const profile =
+    options.profile ??
+    process.env[`MOMENTUM_${adapterId.toUpperCase()}_PROFILE`];
+  if (!profile || !isAbsolute(profile))
+    throw new Error("The native provider profile is not configured.");
+  const cwd =
+    options.cwd ?? (await mkdtemp(join(tmpdir(), "momentum-native-")));
+  if (!isAbsolute(cwd))
+    throw new Error("The native provider working directory is not absolute.");
+  const ownedCwd = !options.cwd;
+  const environment = sanitizedEnvironment(provider, options, profile);
+  let child;
+  let timeout;
+  let abort;
   try {
+    const ready = await probeProvider(adapterId, {
+      ...options,
+      profile,
+      cwd,
+      environment,
+      allowanceGate:
+        options.allowanceGate ??
+        process.env.MOMENTUM_NATIVE_ALLOWANCE_GATE === "1",
+    });
+    if (!ready.available)
+      throw new Error("The native provider readiness gate is closed.");
+    child = spawnProvider(provider, { ...options, cwd, environment }, prompt);
+    timeout = setTimeout(
+      () => void stopProcess(child),
+      options.timeoutMs ?? NATIVE_DEFAULT_TIMEOUT_MS,
+    );
+    abort = () => void stopProcess(child);
+    options.signal?.addEventListener("abort", abort, { once: true });
     return provider.id === "codex"
-      ? await runCodex(process, prompt, options, options.onEvent)
-      : await runCursor(process, prompt, options, options.onEvent);
+      ? await runCodex(child, prompt, options, options.onEvent)
+      : await runCursor(child, prompt, options, options.onEvent);
   } finally {
-    clearTimeout(timeout);
-    options.signal?.removeEventListener("abort", abort);
-    stopProcess(process);
+    if (timeout) clearTimeout(timeout);
+    if (abort) options.signal?.removeEventListener("abort", abort);
+    const cleaned = child ? await stopProcess(child) : true;
+    if (child && !cleaned) {
+      const error = new Error(
+        "The native provider process did not confirm cleanup.",
+      );
+      error.cleanupUnconfirmed = true;
+      throw error;
+    }
+    if (ownedCwd) await rm(cwd, { recursive: true, force: true });
   }
 }
 
@@ -295,23 +594,67 @@ export async function probeProvider(adapterId, options = {}) {
   failClosed(options);
   const provider = providerFor(adapterId);
   const version = verifiedVersion(provider, options);
-  if (typeof options.probe !== "function")
-    throw new Error(
-      "A provider probe must be supplied by the verified runner.",
-    );
-  const result = await options.probe({
-    adapterId,
-    model: provider.model,
-    version,
-  });
+  if (typeof options.probe === "function") {
+    const result = await options.probe({
+      adapterId,
+      model: provider.model,
+      version,
+    });
+    if (
+      !result?.available ||
+      result.model !== provider.model ||
+      result.version !== version
+    )
+      throw new Error(
+        "The native provider probe did not verify the pinned runtime.",
+      );
+    return { available: true, adapterId, model: provider.model, version };
+  }
+  const profile =
+    options.profile ??
+    process.env[`MOMENTUM_${adapterId.toUpperCase()}_PROFILE`];
+  if (!profile || !isAbsolute(profile))
+    throw new Error("The native provider profile is not configured.");
+  const cwd =
+    options.cwd ?? (await mkdtemp(join(tmpdir(), "momentum-native-probe-")));
+  const environment =
+    options.environment ?? sanitizedEnvironment(provider, options, profile);
+  const allowanceGate =
+    options.allowanceGate ?? process.env.MOMENTUM_NATIVE_ALLOWANCE_GATE === "1";
+  let result;
+  try {
+    result =
+      provider.id === "codex"
+        ? await probeCodex({
+            ...options,
+            cwd,
+            profile,
+            environment,
+            allowanceGate,
+          })
+        : await probeCursor({
+            ...options,
+            cwd,
+            profile,
+            environment,
+            allowanceGate,
+          });
+  } finally {
+    if (!options.cwd) await rm(cwd, { recursive: true, force: true });
+  }
   if (
     !result?.available ||
-    result.model !== provider.model ||
-    result.version !== version
+    result.accountOk !== true ||
+    result.modelOk !== true ||
+    result.allowanceOk !== true
   )
-    throw new Error(
-      "The native provider probe did not verify the pinned runtime.",
-    );
+    return {
+      available: false,
+      adapterId,
+      model: provider.model,
+      version,
+      reason: "Native readiness checks are incomplete.",
+    };
   return { available: true, adapterId, model: provider.model, version };
 }
 

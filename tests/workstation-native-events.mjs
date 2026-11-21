@@ -152,6 +152,7 @@ test("native process activation fails closed until the verified runner opts in",
       activation: "verified",
       version: "fixture",
       expectedVersion: "fixture",
+      profile: "/profiles/cursor",
     }),
     /disabled|probe/,
   );
@@ -166,6 +167,7 @@ test("native probe binds provider, model, and pinned runtime without starting a 
       activation: "verified",
       version: "codex-fixture-1",
       expectedVersion: "codex-fixture-1",
+      profile: "/profiles/codex",
       probe: async (value) => {
         seen.push(value);
         return {
@@ -200,6 +202,7 @@ test("native input is bounded before a provider process can start", async () => 
         activation: "verified",
         version: "fixture",
         expectedVersion: "fixture",
+        profile: "/profiles/codex",
         spawn: () => {
           throw new Error("The process must not start for oversized input.");
         },
@@ -238,6 +241,7 @@ test("Codex process adapter uses the fixed read-only App Server flow", async () 
       on: (...args) => fakeEmitter.on(...args),
       emit: (...args) => fakeEmitter.emit(...args),
     };
+    stdin.on("end", () => fake.kill());
     const fakeEmitter = new (class extends EventTarget {
       #listeners = new Map();
       on(name, listener) {
@@ -289,14 +293,14 @@ test("Codex process adapter uses the fixed read-only App Server flow", async () 
         if (request.method === "turn/start") {
           stdout.write(
             JSON.stringify({
-              id: 3,
-              result: { turn: { id: "turn_process" } },
+              method: "turn/started",
+              params: { threadId: "thr_process", turn: { id: "turn_process" } },
             }) + "\n",
           );
           stdout.write(
             JSON.stringify({
-              method: "turn/started",
-              params: { threadId: "thr_process", turn: { id: "turn_process" } },
+              id: 3,
+              result: { turn: { id: "turn_process" } },
             }) + "\n",
           );
           stdout.write(
@@ -329,7 +333,14 @@ test("Codex process adapter uses the fixed read-only App Server flow", async () 
       activation: "verified",
       version: "codex-fixture-1",
       expectedVersion: "codex-fixture-1",
+      profile: "/profiles/codex",
       spawn,
+      allowanceGate: true,
+      probe: async () => ({
+        available: true,
+        model: CODEX_MODEL,
+        version: "codex-fixture-1",
+      }),
       onEvent: (event) => events.push(event.type),
     });
     assert.equal(result.body, "Verified draft");
@@ -346,6 +357,14 @@ test("Codex process adapter uses the fixed read-only App Server flow", async () 
       "--strict-config",
       "--disable",
       "web_search",
+      "--config",
+      "shell_tool=false",
+      "--config",
+      'web_search="disabled"',
+      "--config",
+      'approval_policy="never"',
+      "--config",
+      'sandbox_mode="read-only"',
     ]);
     assert.equal(calls[0].options.windowsHide, true);
   } finally {
