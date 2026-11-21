@@ -1,0 +1,32 @@
+export const AGENT_TEMPLATES = [
+  "scout",
+  "patch",
+  "muse",
+  "sage",
+  "pip",
+] as const;
+export type AgentTemplateId = (typeof AGENT_TEMPLATES)[number];
+
+export type AgentProfile = {
+  id: string;
+  ownerKey: string;
+  templateId: AgentTemplateId | string;
+  name: string;
+  role: string;
+  purpose: string;
+  enabled: boolean;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  connectionStatus: "disconnected";
+  connectionReason: string;
+  simulationAvailable: boolean;
+  simulationReason: string;
+};
+
+export const disconnectedAgentStatus = {
+  connectionStatus: "disconnected" as const,
+  connectionReason: "No provider is connected.",
+  simulationAvailable: false as const,
+  simulationReason: "Simulation is unavailable until the worker is connected.",
+};
