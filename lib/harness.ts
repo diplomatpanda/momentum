@@ -53,7 +53,7 @@ export const OPENCODE_GO_HARNESS: HarnessDescriptor = {
   name: "OpenCode Go",
 };
 
-export const OPENCODE_GO_MODEL = "opencode-go/glm-5.3-flash";
+export const OPENCODE_GO_MODEL = "opencode-go/deepseek-v4.1-flash";
 
 export function isHarnessId(value: unknown): value is string {
   return typeof value === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(value);
