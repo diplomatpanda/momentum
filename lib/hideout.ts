@@ -6,7 +6,11 @@ export type HideoutQuest = {
   estimateMinutes: number | null;
   projectId: string | null;
   projectName: string | null;
-  attentionRun?: { id: string; kind: "approval" | "review" };
+  attentionRun?: {
+    id: string;
+    kind: "approval" | "review" | "blocked";
+    reason?: string | null;
+  };
 };
 
 export type HideoutTrail = {

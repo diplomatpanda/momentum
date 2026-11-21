@@ -9,6 +9,7 @@ import {
   type CapabilityId,
 } from "../agent-policy";
 import { getDb } from "./client";
+import { getHarnessAvailability } from "./harnesses";
 
 export const SIMULATION_SCOPE: readonly CapabilityId[] = [
   "read_library",
@@ -25,6 +26,7 @@ export type AgentGrant = {
 };
 
 export type AgentGrantsResponse = {
+  liveHarness: string | null;
   agent: { id: string; version: number };
   requested: CapabilityId[];
   scoped: CapabilityId[];
@@ -59,6 +61,7 @@ type AgentRow = { id: string; version: number; enabled: boolean };
 function buildResponse(
   agent: AgentRow,
   rows: readonly GrantRow[],
+  liveHarness: string | null,
 ): AgentGrantsResponse {
   const requested = new Set(
     rows
@@ -69,6 +72,7 @@ function buildResponse(
     ? simulationCapabilities([...requested], SIMULATION_SCOPE)
     : [];
   return {
+    liveHarness,
     agent: { id: agent.id, version: agent.version },
     requested: CAPABILITY_IDS.filter((id) => requested.has(id)),
     scoped: [...SIMULATION_SCOPE],
@@ -90,6 +94,14 @@ function buildResponse(
   };
 }
 
+async function availableHarness(sql: ReturnType<typeof getDb>["sql"]) {
+  const { harnesses } = await getHarnessAvailability(sql);
+  return (
+    harnesses.find(({ simulated, available }) => !simulated && available)
+      ?.name ?? null
+  );
+}
+
 async function readWithin(
   sql: ReturnType<typeof getDb>["sql"],
   agentId: string,
@@ -106,7 +118,7 @@ async function readWithin(
     FROM agent_grants
     WHERE agent_id = ${agentId}::uuid
   `;
-  return buildResponse(agent, rows);
+  return buildResponse(agent, rows, await availableHarness(sql));
 }
 
 export async function getAgentGrants(agentId: string) {
@@ -179,6 +191,6 @@ export async function setAgentGrant({
       FROM agent_grants
       WHERE agent_id = ${agentId}::uuid
     `;
-    return buildResponse(agent, rows);
+    return buildResponse(agent, rows, await availableHarness(tx));
   });
 }

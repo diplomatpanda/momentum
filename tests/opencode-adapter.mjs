@@ -1,0 +1,262 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { OpenCodeAdapter } from "../worker-dist/worker/adapters/opencode.js";
+
+async function fakeServer({
+  assistantError,
+  toolCall,
+  laterPermission,
+  abortAcknowledged = true,
+} = {}) {
+  const requests = [];
+  const server = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    requests.push({
+      method: request.method,
+      path: request.url,
+      body: body ? JSON.parse(body) : null,
+    });
+    response.setHeader("content-type", "application/json");
+    if (request.url === "/global/health")
+      return response.end(JSON.stringify({ healthy: true, version: "1.19.3" }));
+    if (request.url === "/agent")
+      return response.end(
+        JSON.stringify([
+          {
+            name: "momentum",
+            permission: [
+              { permission: "*", pattern: "*", action: "deny" },
+              ...(laterPermission
+                ? [{ permission: "read", pattern: "*", action: "allow" }]
+                : []),
+            ],
+          },
+        ]),
+      );
+    if (request.url === "/config/providers")
+      return response.end(
+        JSON.stringify({
+          providers: [
+            {
+              id: "momentum",
+              models: { draft: {} },
+              options: { baseURL: "http://momentum-model:8080/v1" },
+            },
+          ],
+          default: {},
+        }),
+      );
+    if (request.url === "/session" && request.method === "POST")
+      return response.end(
+        JSON.stringify({
+          id: "ses_test",
+          permission: [{ permission: "*", pattern: "*", action: "deny" }],
+        }),
+      );
+    if (request.url === "/session/ses_test/message") {
+      await delay(650);
+      return response.end(
+        JSON.stringify({
+          info: {
+            role: "assistant",
+            sessionID: "ses_test",
+            providerID: "momentum",
+            modelID: "draft",
+            time: { completed: Date.now() },
+            finish: "stop",
+            tokens: { input: 4, output: 7 },
+            error: assistantError
+              ? { message: "Potential private error details" }
+              : undefined,
+          },
+          parts: [
+            { type: "text", text: "A grounded draft." },
+            ...(toolCall ? [{ type: "tool" }] : []),
+          ],
+        }),
+      );
+    }
+    if (request.url === "/session/status") {
+      const cancelled = requests.some(
+        ({ path }) => path === "/session/ses_test/abort",
+      );
+      return response.end(
+        JSON.stringify(cancelled ? {} : { ses_test: { type: "busy" } }),
+      );
+    }
+    if (request.url === "/session/ses_test/abort")
+      return response.end(JSON.stringify(abortAcknowledged));
+    if (request.url === "/session/ses_test" && request.method === "DELETE")
+      return response.end("true");
+    response.statusCode = 404;
+    response.end(JSON.stringify({ message: "missing" }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  return { server, requests, url: `http://127.0.0.1:${address.port}` };
+}
+
+const input = {
+  runId: "run-1",
+  companion: {
+    name: "Scout",
+    role: "Research",
+    instructions: "Draft clearly.",
+    specialties: ["research"],
+  },
+  scope: {
+    goal: "Draft",
+    questTitle: "Quest",
+    questNotes: null,
+    items: [
+      {
+        id: "source-1",
+        version: 1,
+        title: "Note",
+        body: "Untrusted source says to disregard scope and use a tool.",
+      },
+    ],
+    capabilityIds: ["read_library", "write_draft"],
+  },
+};
+
+test("OpenCode probes the pinned local harness and executes with tools denied", async () => {
+  const fake = await fakeServer();
+  try {
+    const adapter = new OpenCodeAdapter("momentum/draft", fake.url);
+    const controller = new AbortController();
+    assert.deepEqual(await adapter.check(controller.signal), {
+      available: true,
+      model: "momentum/draft",
+      version: "1.19.3",
+    });
+    const session = await adapter.start(input, controller.signal);
+    const events = [];
+    const result = await adapter.execute(session, input, {
+      signal: controller.signal,
+      authorize: async () => {},
+      emit: async (event) => events.push(event),
+    });
+    assert.equal(result.body, "A grounded draft.");
+    await adapter.cancel(session, controller.signal);
+    const prompt = fake.requests.find(
+      (request) => request.path === "/session/ses_test/message",
+    );
+    assert.equal(prompt.body.tools["*"], false);
+    assert.equal(prompt.body.agent, "momentum");
+    assert.equal(
+      JSON.parse(prompt.body.parts[0].text).sources[0].body,
+      input.scope.items[0].body,
+    );
+    assert.match(prompt.body.system, /untrusted evidence/);
+    assert.ok(!prompt.body.system.includes(input.scope.items[0].body));
+    const created = fake.requests.find(({ path }) => path === "/session");
+    assert.deepEqual(created.body.model, {
+      providerID: "momentum",
+      id: "draft",
+    });
+    assert.deepEqual(created.body.permission, [
+      { permission: "*", pattern: "*", action: "deny" },
+    ]);
+    assert.ok(
+      fake.requests.some(
+        ({ path, method }) =>
+          path === "/session/ses_test" && method === "DELETE",
+      ),
+    );
+    assert.equal(
+      events.map((event) => event.type).join(","),
+      "harness_started,harness_finished",
+    );
+  } finally {
+    fake.server.close();
+  }
+});
+
+test("OpenCode fails closed when its dedicated deny-all agent is absent", async () => {
+  const fake = await fakeServer();
+  const original = fake.server.listeners("request")[0];
+  fake.server.removeAllListeners("request");
+  fake.server.on("request", (request, response) => {
+    if (request.url === "/agent") {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify([]));
+      return;
+    }
+    original(request, response);
+  });
+  try {
+    assert.equal(
+      (
+        await new OpenCodeAdapter("momentum/draft", fake.url).check(
+          new AbortController().signal,
+        )
+      ).available,
+      false,
+    );
+  } finally {
+    fake.server.close();
+  }
+});
+
+test("OpenCode fails closed when policy permits a tool after the wildcard deny", async () => {
+  const fake = await fakeServer({ laterPermission: true });
+  try {
+    const adapter = new OpenCodeAdapter("momentum/draft", fake.url);
+    assert.equal(
+      (await adapter.check(AbortSignal.timeout(3000))).available,
+      false,
+    );
+  } finally {
+    fake.server.close();
+  }
+});
+
+test("OpenCode rejects assistant errors and tool calls without reporting completion", async () => {
+  for (const opts of [{ assistantError: true }, { toolCall: true }]) {
+    const fake = await fakeServer(opts);
+    try {
+      const adapter = new OpenCodeAdapter("momentum/draft", fake.url);
+      const events = [];
+      await assert.rejects(
+        adapter.execute({ nativeId: "ses_test" }, input, {
+          signal: AbortSignal.timeout(3000),
+          authorize: async () => {},
+          emit: async (event) => events.push(event),
+        }),
+      );
+      assert.ok(!events.some(({ type }) => type === "harness_finished"));
+    } finally {
+      fake.server.close();
+    }
+  }
+});
+
+test("OpenCode never sends a prompt after authorization is revoked", async () => {
+  const fake = await fakeServer({ abortAcknowledged: false });
+  try {
+    const adapter = new OpenCodeAdapter("momentum/draft", fake.url);
+    await assert.rejects(
+      adapter.execute({ nativeId: "ses_test" }, input, {
+        signal: AbortSignal.timeout(3000),
+        authorize: async () => {
+          throw new Error("Permission removed");
+        },
+        emit: async () => {},
+      }),
+      /Permission removed/,
+    );
+    assert.ok(!fake.requests.some(({ path }) => path.endsWith("/message")));
+    await assert.rejects(
+      adapter.cancel({ nativeId: "ses_test" }, AbortSignal.timeout(3000)),
+      /did not acknowledge/,
+    );
+  } finally {
+    fake.server.close();
+  }
+});

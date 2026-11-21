@@ -52,7 +52,9 @@ export default async function CrewProfilePage({
       <div className="record-meta crew-profile-meta">
         <span className="status-pill status-purple">
           <span className="status-dot" />
-          Disconnected
+          {agent.connectionStatus === "available"
+            ? "Local runner available"
+            : "Disconnected"}
         </span>
         <span className="status-pill status-purple">
           {agent.simulationAvailable
@@ -74,6 +76,10 @@ export default async function CrewProfilePage({
       <div className="panel crew-profile-panel">
         <span className="eyebrow">Purpose</span>
         <p>{agent.purpose}</p>
+        <h2>Specialties</h2>
+        <p>{agent.specialties.join(" · ")}</p>
+        <h2>Instructions</h2>
+        <p>{agent.instructions}</p>
         <h2>Availability</h2>
         <p>
           {agent.connectionReason} {agent.simulationReason}

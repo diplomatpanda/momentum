@@ -16,11 +16,13 @@ export type AgentProfile = {
   name: string;
   role: string;
   purpose: string;
+  instructions: string;
+  specialties: string[];
   enabled: boolean;
   version: number;
   createdAt: string;
   updatedAt: string;
-  connectionStatus: "disconnected";
+  connectionStatus: "disconnected" | "available";
   connectionReason: string;
   simulationAvailable: boolean;
   simulationReason: string;

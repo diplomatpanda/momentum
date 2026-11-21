@@ -1,0 +1,39 @@
+{
+  "enabled_providers": ["momentum"],
+  "model": "momentum/draft",
+  "small_model": "momentum/draft",
+  "default_agent": "momentum",
+  "autoupdate": false,
+  "share": "disabled",
+  "snapshot": false,
+  "formatter": false,
+  "lsp": false,
+  "compaction": { "auto": false },
+  "permission": { "*": "deny" },
+  "agent": {
+    "momentum": {
+      "mode": "primary",
+      "steps": 2,
+      "temperature": 0.1,
+      "permission": { "*": "deny" }
+    },
+    "build": { "disable": true },
+    "plan": { "disable": true },
+    "general": { "disable": true },
+    "explore": { "disable": true }
+  },
+  "provider": {
+    "momentum": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Momentum local inference",
+      "options": { "baseURL": "http://momentum-model:8080/v1" },
+      "models": {
+        "draft": {
+          "name": "Local draft model",
+          "tool_call": false,
+          "limit": { "context": 8192, "output": 1024 }
+        }
+      }
+    }
+  }
+}

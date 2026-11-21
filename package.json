@@ -17,7 +17,8 @@
     "format:check": "prettier . --check",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "playwright test",
-    "test:worker": "npm run worker:build && node --test tests/worker-lifecycle.mjs",
+    "test:worker": "npm run worker:build && node --test tests/worker-lifecycle.mjs tests/harness-worker.mjs",
+    "test:adapters": "npm run worker:build && node --test tests/opencode-adapter.mjs",
     "test:storage": "node --test tests/storage-lifecycle.mjs"
   },
   "dependencies": {

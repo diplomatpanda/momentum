@@ -1,70 +1,72 @@
-# AGENT EXECUTION — Quests, companions, gear and approvals
+# Agent execution
 
-## Experience map
+Open a ready quest or a recruited companion's profile. Choose an available
+harness, set a goal, and preview the notes and linked Library entries that
+the run may receive. The assignment saves the selected grant set, the
+companion instructions, and each source's ID, version, and approved text.
 
-1. User opens a ready quest.
-2. User selects a recruited, connected companion.
-3. UI displays **exact** task scope, input context, allowed tool grants, output expectation, and any approval gates.
-4. Assign & start creates a durable job with idempotency key; UI immediately shows **Queued**, not Running.
-5. Worker executes via adapter in a dedicated workspace, writes append-only events and artifacts.
-6. UI follows Queued → Running / Waiting for approval / Paused / Failed / Completed awaiting review.
-7. User reviews produced output, approves it or requests changes. Quest completion is distinct from run success.
+The worker claims a queued attempt. A successful run saves its output and
+moves the quest to Review. Accepting the output finishes the quest. Project
+activity links to the accepted artifact, and the quest retains its canonical
+Library reference. A revision or retry creates a linked attempt with its own
+review and artifact.
 
-## Proposed state transitions
+## Shared run lifecycle
 
-Run: `created → queued → running → {awaiting_approval, completed, failed, cancelled, paused}`. `awaiting_approval → running | cancelled`. `paused → queued | cancelled`. A finished successful run is `completed` but its quest is `review` until accepted. A user revision creates a **new run linked to the same quest**, not a silent restart that overwrites history.
+- **Queued** means the assignment is saved and awaiting the worker.
+- **Running** begins when the worker claims the attempt. OpenCode phase
+  events come from its native status and final assistant response.
+- **Awaiting approval** records a demo proposal in the local simulation.
+  Approve or Deny records an explicit decision. OpenCode has no available
+  tool approval workflow in M4.
+- **Completed awaiting review** means one artifact is stored. Acceptance,
+  request for revision, and discard are separate review decisions.
+- **Blocked** records an unavailable runner, denied scope, or an interruption
+  that the worker could not confirm.
+- **Failed** or **Cancelled** records the outcome and keeps the history
+  available for a manual retry.
 
-Quest: `ready → working → review → done`. Other permitted transitions: `working → ready` after cancellation, `review → working` after changes requested, explicit pause/unpause, and archived. Validate transitions on the server.
+## Adapter contract
 
-## Adapter interface
+The [typed worker contract](worker/adapters/contract.ts) defines connection
+checks, supported capabilities, native session creation, execution, event
+delivery, and cancellation. Adapters may also implement session continuation
+or tool approval responses. The registry checks that these methods and their
+feature declarations agree. The assignment API uses the worker's fresh
+availability snapshot and intersects equipped grants, selected quest scope,
+adapter capability declarations, and Momentum's execution policy.
 
-```ts
-interface AgentAdapter {
-  id: string;
-  validateConnection(): Promise<{ available: boolean; reason?: string }>;
-  capabilities(): Promise<string[]>;
-  start(input: {
-    runId: string;
-    workspaceId: string;
-    goal: string;
-    contextRefs: string[];
-    allowedTools: string[];
-    timeoutSeconds: number;
-  }): AsyncIterable<AgentEvent>;
-  cancel(runId: string): Promise<void>;
-}
-```
+The existing worker and PostgreSQL queue own the attempt. The native ID never
+replaces the Momentum run ID. The deterministic [MockAdapter](worker/adapters/mock.ts)
+keeps M3 checkpoints and demo approval available. The [OpenCode adapter](worker/adapters/opencode.ts)
+uses the pinned 1.19.3 structured serve API. The [runner guide](ops/opencode/README.md)
+covers configuration and diagnostics.
 
-The product should own run state and output normalization. Provider-specific agent transcripts may be stored as restricted artifacts; never treat provider text as trusted instructions for app state mutations.
+## Add a compatible adapter
 
-## Suggested adapters, in order
+Implement the contract in `worker/adapters` and register its descriptor and
+factory with the worker. Start by declaring only capabilities the runtime can
+enforce. Map native events to the shared types and keep only allowlisted metadata.
+Store the native session before any request that can start model execution.
+Make interruption verifiable and prove behavior with a fixture before adding
+the runner to a private deployment. Changes to companion identity, canonical
+run IDs, and artifact storage are unnecessary.
 
-- `MockAdapter` → deterministic, tested queue, run state, review UX (must be built before connecting a paid model).
-- `OpenCodeAdapter` → `opencode run` / supported machine-readable output, isolated workspace, allowlisted tool actions. Supported command workflow: https://opencode.ai/docs/cli/commands . Validate the installed CLI flags and subscription/provider terms before enabling automation.
-- `CodexAdapter` → `codex exec` in a trusted, sandboxed workspace. CLI docs: https://learn.chatgpt.com/docs/non-interactive-mode . Use supported authentication method for the actual host; do not copy a personal auth cache into the application or client.
+The Codex compatibility fixture reuses the same companion and run schema.
+The real Codex follow-up is scoped separately in the [roadmap](ROADMAP.md).
 
-## Permissions and safety
+## Execution boundary
 
-- Gear names: Field Glass / web research; Archive Key / read chosen notes and projects; Ink & Quill / write draft; Tinker Kit / code in isolated repo; Travel Map / browser navigation; Royal Seal / propose external write requiring approval.
-- Available gear is the intersection of requested grants, connected adapter capabilities, owner scopes, and task-level approval.
-- **Never** expose shell access, unrestricted filesystem read, API tokens, or browser credentials through the client.
-- Every agent gets the minimum data needed for the task. Employer/private materials must not be included just because they are in the same database.
-- Treat web pages, repository files, and model outputs as untrusted instructions. Prompt injection must not bypass the tool policy.
-- Tool requests with side effects are validated against a server policy and intercepted for approval before execution.
-- Sandbox code execution, set time/memory/disk limits, and isolate concurrent runs. If a capability cannot be safely enforced, disable it.
-- Log: who assigned, input scope, tools granted, adapter, start/stop, failures, tool proposals, approval decisions and artifacts. Redact secrets.
-- Enforce cost/run caps; at most one real agent job at a time for first release, adjustable later.
+M4 can read selected Library snapshots and return a text draft. OpenCode
+denies native tools at agent and session boundaries. The local model sees the
+explicit input, with source text separated from trusted instructions, and
+can return text only. External research, repository access, browser
+navigation, and consequential action proposals are unavailable. Runtime
+network and filesystem restrictions limit the data and services reachable
+even if source text attempts to request another action.
 
-## UI states / controls
-
-- Disconnected: **Connect runner** (do not show "Start").
-- Queued: pending, cancellable.
-- Running: elapsed time and event log, cancel; pause only if adapter truly supports pause or if cancellation/requeue semantics are explicitly explained.
-- Waiting approval: exact proposed action and target, Approve/Deny, no automatic expiration into approval.
-- Completed: inspect artifacts → Accept / Request changes.
-- Failed: readable reason, retry safely as a new attempt.
-- Cancelled: remains in history; quest returns to a usable state.
-
-## User-facing honesty
-
-Never show a fabricated percentage when the underlying runner cannot report progress. Prefer human-readable phases and real events. Never label a simulated agent as executing real work.
+The worker leases a single live attempt and checks the current grants before
+dispatch, during execution, and before saving the result. If the lease
+expires, a new worker invalidates the old claim, retires the native session,
+and records the interrupted attempt. The worker never resubmits an ambiguous
+request. Unconfirmed interruption holds the queue until native cleanup succeeds.

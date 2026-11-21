@@ -2,6 +2,7 @@ import { getDb } from "./client";
 import { WorkspaceError } from "../workspace";
 import type { AgentProfile } from "../crew";
 import { disconnectedAgentStatus } from "../crew";
+import { getHarnessAvailability } from "./harnesses";
 
 type Row = Record<string, unknown>;
 
@@ -17,6 +18,8 @@ export function mapAgentRow(row: Row): AgentProfile {
     name: String(row.name),
     role: String(row.role),
     purpose: String(row.purpose),
+    instructions: String(row.instructions),
+    specialties: row.specialties as string[],
     enabled: Boolean(row.enabled),
     version: Number(row.version),
     createdAt: date(row.created_at),
@@ -29,7 +32,9 @@ async function readCrew(
   sql: ReturnType<typeof getDb>["sql"],
   id: string | null = null,
 ) {
-  const rows = await sql`
+  const [{ harnesses }, rows] = await Promise.all([
+    getHarnessAvailability(sql),
+    sql`
     SELECT a.*,
       EXISTS(SELECT 1 FROM agent_grants g
         WHERE g.agent_id=a.id AND g.capability_id='write_draft' AND g.enabled) AS can_draft,
@@ -50,7 +55,11 @@ async function readCrew(
     WHERE a.owner_key='local' AND (${id}::uuid IS NULL OR a.id=${id}::uuid)
     ORDER BY CASE a.template_id WHEN 'scout' THEN 0 WHEN 'patch' THEN 1
       WHEN 'muse' THEN 2 WHEN 'sage' THEN 3 WHEN 'pip' THEN 4 ELSE 5 END,a.id
-  `;
+  `,
+  ]);
+  const live = harnesses.find(
+    ({ available, simulated }) => available && !simulated,
+  );
   return rows.map((row): AgentProfile => {
     const agent = mapAgentRow(row);
     const simulationAvailable =
@@ -64,6 +73,12 @@ async function readCrew(
           : "Available for local simulations.";
     return {
       ...agent,
+      ...(live
+        ? {
+            connectionStatus: "available" as const,
+            connectionReason: `${live.name} is available for scoped drafting.`,
+          }
+        : {}),
       simulationAvailable,
       simulationReason,
       ...(row.current_run_id
@@ -105,7 +120,7 @@ export async function updateAgentEnabled(
       return { conflict: false as const, agent: currentAgent };
     if (!input.enabled && currentAgent.currentRun)
       throw new WorkspaceError(
-        "Resolve this companion's open simulations before disabling them.",
+        "Resolve this companion's open runs before disabling them.",
         409,
       );
     const rows = await tx`

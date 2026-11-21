@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { CAPABILITIES, type CapabilityId } from "../lib/agent-policy";
 
 type AgentGrantsResponse = {
+  liveHarness?: string | null;
   agent: { id: string; version: number };
   grants: Array<{
     capabilityId: CapabilityId;
@@ -182,12 +183,14 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
       <span className="eyebrow">Tools & permissions</span>
       <p className="modal-lede">
         {activeAgentName
-          ? `Requested gear for ${activeAgentName}. The server decides what the simulation can use.`
+          ? `Requested gear for ${activeAgentName}. The server matches selected gear to each quest and runner.`
           : "Choose an enabled companion to inspect stored requested gear."}
       </p>
       <div className="live-workshop-meta">
         <span className="status-chip status-purple">
-          Provider: Disconnected
+          {data?.liveHarness
+            ? `${data.liveHarness}: available for scoped drafts`
+            : "Provider: Disconnected"}
         </span>
       </div>
 
@@ -316,8 +319,9 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
             })}
           </div>
           <p className="tiny-note">
-            Simulation scope: read Library and write draft artifacts only. No
-            provider is connected.
+            {data?.liveHarness
+              ? "The local runner can use selected Library context and return a draft. Native tools are disabled."
+              : "The simulation can read selected Library context and save drafts."}
           </p>
         </>
       )}

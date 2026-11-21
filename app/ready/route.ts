@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution')`,
     );
-    if (migration.length !== 9)
+    if (migration.length !== 10)
       throw new Error("Required migrations are not applied");
     await db.execute(
       sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version FROM content_items LIMIT 0`,
@@ -34,13 +34,15 @@ export async function GET() {
       sql`SELECT quest_id, item_id FROM quest_library_items LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT id, owner_key, template_id, name, role, purpose, enabled, version, created_at, updated_at FROM agents LIMIT 0`,
+      sql`SELECT id, owner_key, template_id, name, role, purpose, instructions, specialties, enabled, version, created_at, updated_at FROM agents LIMIT 0`,
     );
     await db.execute(
       sql`SELECT agent_id, capability_id, enabled FROM agent_grants LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT id, quest_id, agent_id, scope, status, review_state, next_step, version FROM agent_runs LIMIT 0`,
+      sql`SELECT id, quest_id, agent_id, scope, status, review_state, next_step, version, adapter_id,
+        native_session_id, model, harness_version, started_at, finished_at,
+        cancellation_requested_at, cleanup_pending, execution_key FROM agent_runs LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, run_id, sequence, type, payload FROM run_events LIMIT 0`,
@@ -52,7 +54,7 @@ export async function GET() {
       sql`SELECT id, run_id, action, target, status FROM run_approvals LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT id, checked_at, status FROM worker_heartbeat LIMIT 0`,
+      sql`SELECT id, checked_at, status, harnesses FROM worker_heartbeat LIMIT 0`,
     );
     return Response.json({ status: "ok" });
   } catch {

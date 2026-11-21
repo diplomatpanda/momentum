@@ -10,13 +10,14 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 | `content_items` | id, kind, title, original_url nullable, body, user_comment, status, tags, captured_at, normalized_url nullable, original_body nullable, original_user_comment nullable | Snapshot the submitted text and context on first edit. Preserve the source URL and record ID through archive and restore. |
 | `content_links` | item_id, target_type, target_id, relation | One item can appear in many projects; no duplicate source content |
 | Library tags | normalized labels in `content_items.tags` | Tags are user-authored. Save them with the item version. See ADR 0002 for shared tag records. |
-| `agents` | id, name, role, template_id, enabled, connector, availability | Recruitment creates/enables config; doesn't create provider account |
+| `agents` | id, name, role, template_id, purpose, instructions, specialties, enabled | Companion identity and instructions are independent of its run's harness |
 | `capabilities` | id, literal_name, visible_gear_name, risk_level | Gear is a visual alias, risk level enforced server-side |
-| `agent_grants` | agent_id, capability_id, enabled, scope | Grant restricts, never overrides approval policy |
-| `agent_runs` | id, quest_id, agent_id, connector, status, idempotency_key, started_at, ended_at, error_code | Immutable identity; one state machine; explicit transitions |
-| `run_events` | id, run_id, sequence, event_type, timestamp, payload | Append only, timestamps and sequence ordered |
-| `artifacts` | id, run_id, kind, storage_ref, summary, checksum, created_at | Provenance kept; durable storage, no blind trust |
-| `approvals` | id, run_id, action_type, proposal_json, status, decided_at, decision_note | Explicit owner decision, never silently auto-approve external effect |
+| `agent_grants` | agent_id, capability_id, enabled | Current grants intersect with the attempt's saved scope and adapter policy |
+| `agent_runs` | id, quest_id, agent_id, adapter_id, model, harness_version, native_session_id, previous_run_id, scope, status, review_state, request_id, started_at, finished_at, cancellation_requested_at, error_message | Canonical attempt and stable adapter metadata. Scope snapshots the selected permissions, source versions, and companion instructions |
+| `run_events` | id, run_id, sequence, type, created_at, payload | Append-only, with allowlisted execution metadata and owner decisions |
+| `run_artifacts` | id, run_id, body, checksum, created_at | One immutable text artifact per attempt |
+| `run_approvals` | id, run_id, action, target, status, decided_at | Explicit owner decision for the simulation approval scenario |
+| `worker_heartbeat` | id, status, checked_at, harnesses | Fresh adapter health and capability snapshot for assignment. No secrets |
 | `progress_events` | id, source_type, source_id, reward_type, awarded_at | Unique source ensures starlight cannot duplicate from retries |
 
 ## Semantic boundaries
@@ -27,6 +28,8 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 - An **output is not accepted work**. Run finished → review pending → approved/revised; quest only completes after owner acceptance.
 - A **Library item is canonical**. Creating a quest from a saved link adds an association; never copies the content into a second item.
 - **Source capture vs AI enrichment** must be distinguishable. Store source metadata, capture time, enrichment time/model, and confidence or reason.
+- **Companion identity vs harness identity** must remain separate. Harness selection belongs to an attempt and can change between quests.
+- **Native session IDs** are provider metadata, never canonical Momentum IDs. Store them for continuation and diagnostics only.
 
 ## Migration / seed notes
 

@@ -317,6 +317,11 @@
   overflow-wrap: anywhere;
 }
 
+.simulation-events li time {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
 .simulation-actions {
   display: flex;
   flex-wrap: wrap;

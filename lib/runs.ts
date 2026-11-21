@@ -1,4 +1,5 @@
 import type { CapabilityId } from "./agent-policy";
+import type { CompanionInstructions, HarnessOption } from "./harness";
 
 export const RUN_COMMANDS = [
   "approve",
@@ -18,7 +19,8 @@ export type RunStatus =
   | "awaiting_approval"
   | "completed"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "blocked";
 export type RunReviewState =
   "pending" | "accepted" | "changes_requested" | "discarded";
 export type ScopeItem = {
@@ -34,6 +36,7 @@ export type RunScope = {
   items: ScopeItem[];
   capabilityIds: CapabilityId[];
   revisionNote?: string;
+  companion?: CompanionInstructions;
 };
 
 export type RunSummary = {
@@ -43,6 +46,15 @@ export type RunSummary = {
   agentName: string;
   questTitle: string;
   previousRunId: string | null;
+  harnessId: string;
+  harnessName: string;
+  simulated: boolean;
+  model: string | null;
+  harnessVersion: string | null;
+  nativeSessionId: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  cancellationRequestedAt: string | null;
   scenario: RunScenario;
   status: RunStatus;
   reviewState: RunReviewState | null;
@@ -82,6 +94,7 @@ export type AssignmentOptions = {
     capabilityIds: CapabilityId[];
   }[];
   items: ScopeItem[];
+  harnesses: HarnessOption[];
   workerAvailable: boolean;
   unavailableReason?: string;
 };
@@ -93,6 +106,7 @@ export type Assignment = {
   questVersion: number;
   agentId: string;
   agentVersion: number;
+  harnessId: string;
   goal: string;
   includeQuestNotes: boolean;
   items: Pick<ScopeItem, "id" | "version">[];
@@ -107,6 +121,7 @@ const STATUS_LABELS: Record<RunStatus, string> = {
   completed: "Completed awaiting review",
   failed: "Failed",
   cancelled: "Cancelled",
+  blocked: "Blocked",
 };
 
 export function runStatusLabel(

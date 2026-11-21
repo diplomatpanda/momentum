@@ -9,15 +9,18 @@ This is an **opinionated starting point**, not a requirement to recreate the pre
 | App | Next.js (App Router), React, TypeScript | Integrated responsive web UI and server endpoints; can deploy as Node or Docker |
 | Styling | Tailwind CSS + small design-token layer | Build the approved visual system without a giant component framework |
 | Persistence | PostgreSQL, accessed through Drizzle or an equivalent typed ORM | Durable, cross-device, relational data and audit history |
-| Long-running work | Separate Node worker with `pg-boss` job queue | Recoverable asynchronous tasks; no Redis initially |
+| Long-running work | Separate Node worker and transactional PostgreSQL queue | Recoverable asynchronous tasks with one active job |
 | Delivery | Docker Compose (web, worker, db), on self-hosting hardware | Simple reproducible deployment |
 | Primary client | Responsive PWA | Full mobile browser access without separate native apps |
 | Access | One workspace on a trusted LAN | Any client that can reach the web service can use its Library. See ADR 0001. |
 | Files | Local object/filesystem storage with metadata and regular backups | Avoid introducing object-store service until required |
 | Search | PostgreSQL full-text + indexed tags/titles initially | Avoid a vector DB before real search needs emerge |
-| Agent execution | Adapter interface + controlled local worker | Avoid tying core task model to Codex, OpenCode, or any single provider |
+| Agent execution | Typed adapter registry + controlled local worker | Keep canonical Momentum lifecycle independent from any harness |
 
-This choice is consistent with official support for self-hosted Next.js, PostgreSQL-backed `pg-boss`, Codex noninteractive `exec`, and OpenCode noninteractive `run`. Confirm current CLI flags during adapter implementation. Sources: https://nextjs.org/docs/app/getting-started/deploying ; https://pgboss.io/introduction ; https://learn.chatgpt.com/docs/non-interactive-mode ; https://opencode.ai/docs/cli/commands
+The web and worker use one reviewed application image. The optional OpenCode
+runner uses a separate restricted container and the structured serve API.
+[Next.js self-hosting](https://nextjs.org/docs/app/getting-started/deploying) ·
+[OpenCode server](https://opencode.ai/docs/server/)
 
 ## Design boundaries
 
@@ -28,10 +31,12 @@ This choice is consistent with official support for self-hosted Next.js, Postgre
 - Agent results are immutable artifacts until reviewed; acceptance creates a reviewed link or controlled change.
 - A run may resume after worker restart without duplicate effects; use idempotency keys and state transitions.
 - Add stable structured events (run created, queued, started, tool requested, needs approval, finished, accepted, failed) for timeline and UI refresh.
+- Keep adapter metadata immutable per attempt. A companion can use different compatible harnesses across quests without changing its identity or history.
+- Calculate effective permissions as the intersection of owner grants, equipped capabilities, selected scope, adapter capabilities, and execution policy. Unsupported capabilities remain unavailable.
 
 ## Delivery approach
 
-Start with persistent capture and reading on the trusted LAN. Add worker and **simulated** run state machine next. Only then enable a real, tightly scoped OpenCode or Codex adapter. First real adapter should support a read-only research/draft task; code modification requires an isolated workspace and explicit review of diffs.
+Start with persistent capture and reading on the trusted LAN. Add worker and **simulated** run state machine next. Only then enable a real, tightly scoped OpenCode adapter. Its first task supports read-only research or draft output with tools denied. Code modification, browser access, external actions, and Codex execution remain deferred until their boundaries are verified.
 
 ## Local/self-hosting caveats
 
@@ -39,6 +44,10 @@ Start with persistent capture and reading on the trusted LAN. Add worker and **s
 - Keep auth tokens for Codex/OpenCode on the trusted runner, never in browser state, logs, or checked-in config. A ChatGPT subscription login is different from an API key and may have different automation rules; never assume credentials or model allowances are interchangeable.
 - For CI automation, official Codex guidance recommends scoped credentials and avoiding API secrets in environments running untrusted repository code: https://learn.chatgpt.com/docs/non-interactive-mode
 - Backup both database and file storage, document restore procedure, and test it before importing large amounts of personal data.
+
+## M4 runner boundary
+
+The local runner is a separate service on a dedicated isolated Compose network. It receives a bounded prompt and explicitly selected content snapshots. It has no Docker socket, no unrelated filesystem mount, and no browser credentials. One model artifact may be mounted read-only to the inference service only. Programmatic use of a personal subscription is unsupported. Adapter health and capability checks fail closed.
 
 ## Allowed deviations
 

@@ -24,12 +24,13 @@ type AgentOption = AssignmentOptions["agents"][number];
 type CapabilityId = Assignment["capabilityIds"][number];
 type AssignmentValues = Pick<
   Assignment,
-  "agentId" | "goal" | "includeQuestNotes" | "items" | "scenario"
+  "agentId" | "goal" | "includeQuestNotes" | "items" | "scenario" | "harnessId"
 >;
 
 export type QuestSimulationAssignmentProps = {
   questId: string;
   disabledReason?: string;
+  liveAvailable?: boolean;
 };
 
 export type CrewSimulationAssignmentProps = {
@@ -74,7 +75,7 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   } | null;
   if (!response.ok) {
     throw new ApiRequestError(
-      body?.error || "The simulation service could not respond.",
+      body?.error || "The run service could not respond.",
       response.status,
     );
   }
@@ -123,6 +124,9 @@ function AssignmentDialog({
   );
   const [scenario, setScenario] = useState<RunScenario>(
     initialAssignment?.scenario ?? "draft",
+  );
+  const [harnessId, setHarnessId] = useState(
+    initialAssignment?.harnessId ?? "mock",
   );
   const [feedback, setFeedback] = useState("");
   const [loadingOptions, setLoadingOptions] = useState(false);
@@ -192,16 +196,22 @@ function AssignmentDialog({
   }, [initialQuestId, loadOptions]);
 
   const selectedAgent = options?.agents.find((agent) => agent.id === agentId);
+  const selectedHarness = options?.harnesses.find(
+    (harness) => harness.id === harnessId,
+  );
   const selectedItems =
     options?.items.filter((item) => itemIds.includes(item.id)) ?? [];
-  const capabilityIds = selectedAgent
-    ? defaultCapabilities(selectedAgent, selectedItems.length)
-    : [];
-  const hasWriteDraft = Boolean(
-    selectedAgent?.capabilityIds.includes("write_draft"),
-  );
+  const capabilityIds =
+    selectedAgent && selectedHarness
+      ? defaultCapabilities(selectedAgent, selectedItems.length).filter((id) =>
+          selectedHarness.capabilities.includes(id),
+        )
+      : [];
+  const hasWriteDraft = capabilityIds.includes("write_draft");
   const hasLibraryAccess =
     !selectedItems.length || capabilityIds.includes("read_library");
+  const supportsScenario =
+    scenario !== "approval" || selectedHarness?.features.simulatedApproval;
   const canSubmit = Boolean(
     !loadingOptions &&
     options?.workerAvailable &&
@@ -209,6 +219,8 @@ function AssignmentDialog({
     selectedAgent &&
     hasWriteDraft &&
     hasLibraryAccess &&
+    selectedHarness?.available &&
+    supportsScenario &&
     goal.trim() &&
     (!requiredFeedback || feedback.trim()),
   );
@@ -250,6 +262,7 @@ function AssignmentDialog({
       items: selectedItemVersions,
       scenario,
       capabilityIds,
+      harnessId,
       ...(requiredFeedback ? { note: feedback.trim() } : {}),
     };
     const signature = JSON.stringify({
@@ -302,7 +315,7 @@ function AssignmentDialog({
       setError(
         failure instanceof Error
           ? failure.message
-          : "Could not assign the simulation.",
+          : "Could not assign the run.",
       );
     } finally {
       pendingRef.current = false;
@@ -312,7 +325,17 @@ function AssignmentDialog({
 
   return (
     <Dialog
-      title={requiredFeedback ? "Revise simulation" : "Assign simulation"}
+      title={
+        requiredFeedback
+          ? selectedHarness?.simulated === false
+            ? "Revise result"
+            : "Revise simulation"
+          : options?.harnesses.some(
+                (harness) => harness.available && !harness.simulated,
+              )
+            ? "Assign quest"
+            : "Assign simulation"
+      }
       opener={opener}
       onClose={onClose}
       wide
@@ -320,11 +343,22 @@ function AssignmentDialog({
     >
       <form className="simulation-form" onSubmit={submit}>
         <div className="simulation-form-intro">
-          <DemoBadge />
-          <p>
-            This is a simulated local run. No external tools or services will be
-            called.
-          </p>
+          {selectedHarness?.simulated === false ? (
+            <>
+              <span className="simulation-demo-badge">
+                {selectedHarness.name}
+              </span>
+              <p>
+                The local runner receives the goal and selected context. You
+                review its draft before accepting it.
+              </p>
+            </>
+          ) : (
+            <>
+              <DemoBadge />
+              <p>This is a simulated local run.</p>
+            </>
+          )}
         </div>
         {quests && (
           <label className="simulation-field">
@@ -361,9 +395,49 @@ function AssignmentDialog({
             {!options.workerAvailable && (
               <p className="simulation-notice" role="status">
                 Worker unavailable:{" "}
-                {options.unavailableReason || "simulation runs are paused"}.
+                {options.unavailableReason || "runs are paused"}.
               </p>
             )}
+            <label className="simulation-field">
+              Execution harness
+              <select
+                aria-label="Execution harness"
+                value={harnessId}
+                onChange={(event) => {
+                  const nextId = event.target.value;
+                  setHarnessId(nextId);
+                  const next = options.harnesses.find(
+                    (harness) => harness.id === nextId,
+                  );
+                  if (
+                    !next?.features.simulatedApproval &&
+                    scenario === "approval"
+                  ) {
+                    setScenario("draft");
+                  }
+                }}
+              >
+                {options.harnesses.map((harness) => (
+                  <option
+                    key={harness.id}
+                    value={harness.id}
+                    disabled={!harness.available}
+                  >
+                    {harness.name}
+                    {harness.available
+                      ? harness.model
+                        ? ` · ${harness.model}`
+                        : ""
+                      : " · unavailable"}
+                  </option>
+                ))}
+              </select>
+              {selectedHarness && !selectedHarness.available && (
+                <span className="simulation-muted" role="status">
+                  {selectedHarness.reason ?? "This harness is unavailable."}
+                </span>
+              )}
+            </label>
             <label className="simulation-field">
               Goal
               <textarea
@@ -456,9 +530,7 @@ function AssignmentDialog({
             </label>
             {selectedAgent && (
               <fieldset className="simulation-fieldset">
-                <legend>
-                  Literal capabilities <span>(simulated)</span>
-                </legend>
+                <legend>Capabilities for this run</legend>
                 {capabilityIds.length ? (
                   <ul>
                     {capabilityIds.map((id) => (
@@ -473,13 +545,16 @@ function AssignmentDialog({
             <label className="simulation-field">
               Scenario
               <select
+                aria-label="Scenario"
                 value={scenario}
                 onChange={(event) =>
                   setScenario(event.target.value as "draft" | "approval")
                 }
               >
                 <option value="draft">Draft only</option>
-                <option value="approval">Draft + simulated approval</option>
+                {selectedHarness?.features.simulatedApproval && (
+                  <option value="approval">Draft + simulated approval</option>
+                )}
               </select>
             </label>
             {!hasWriteDraft && (
@@ -492,6 +567,11 @@ function AssignmentDialog({
               <p className="simulation-notice" role="status">
                 Choose a companion with Library access or clear the selected
                 items.
+              </p>
+            )}
+            {!supportsScenario && (
+              <p className="simulation-notice" role="status">
+                This harness does not support the selected approval scenario.
               </p>
             )}
           </>
@@ -519,7 +599,9 @@ function AssignmentDialog({
               ? "Assigning…"
               : requiredFeedback
                 ? "Start revision"
-                : "Start simulated run"}
+                : selectedHarness?.simulated === false
+                  ? "Start execution"
+                  : "Start simulated run"}
           </button>
         </div>
       </form>
@@ -530,6 +612,7 @@ function AssignmentDialog({
 export function QuestSimulationAssignment({
   questId,
   disabledReason,
+  liveAvailable = false,
 }: QuestSimulationAssignmentProps) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   return (
@@ -540,7 +623,7 @@ export function QuestSimulationAssignment({
         disabled={Boolean(disabledReason)}
         onClick={(event) => setOpener(event.currentTarget)}
       >
-        Assign simulation
+        {liveAvailable ? "Assign quest" : "Assign simulation"}
       </button>
       {disabledReason && (
         <span className="simulation-disabled-note">{disabledReason}</span>
@@ -589,14 +672,13 @@ export function CrewSimulationAssignment({
 }
 
 function eventText(event: RunDetailPayload["events"][number]) {
-  if (typeof event.payload === "string") return event.payload;
-  if (event.payload && typeof event.payload === "object") {
-    const value =
-      (event.payload as Record<string, unknown>).message ??
-      (event.payload as Record<string, unknown>).detail;
-    if (typeof value === "string") return value;
+  const { message, detail, reason, inputTokens, outputTokens } = event.payload;
+  const description = message ?? detail ?? reason;
+  if (typeof description === "string") return description;
+  if (typeof inputTokens === "number" && typeof outputTokens === "number") {
+    return `${inputTokens} input tokens · ${outputTokens} output tokens`;
   }
-  return event.type.replaceAll("_", " ");
+  return null;
 }
 
 function ActionButton({
@@ -657,9 +739,7 @@ export function SimulationRun({ runId }: { runId: string }) {
       if (!mounted.current || detailRequest.current?.sequence !== sequence)
         return;
       setError(
-        failure instanceof Error
-          ? failure.message
-          : "Could not load the simulation run.",
+        failure instanceof Error ? failure.message : "Could not load the run.",
       );
     }
   }, [runId]);
@@ -711,7 +791,7 @@ export function SimulationRun({ runId }: { runId: string }) {
         setError(
           failure instanceof Error
             ? failure.message
-            : "The simulation command could not be completed.",
+            : "The run command could not be completed.",
         );
       } finally {
         commandPending.current = false;
@@ -730,6 +810,7 @@ export function SimulationRun({ runId }: { runId: string }) {
       includeQuestNotes: scope.questNotes !== null,
       items: scope.items.map(({ id, version }) => ({ id, version })),
       scenario: payload.run.scenario,
+      harnessId: payload.run.harnessId,
     };
   }, [payload]);
 
@@ -746,7 +827,7 @@ export function SimulationRun({ runId }: { runId: string }) {
     return (
       <section className="simulation-run-panel">
         <p className="simulation-muted" role="status">
-          Loading simulated run…
+          Loading run…
         </p>
       </section>
     );
@@ -771,15 +852,20 @@ export function SimulationRun({ runId }: { runId: string }) {
       </Link>
       <div className="simulation-run-heading">
         <div>
-          <DemoBadge />
-          <h1 id="simulation-run-title">
-            {run.questTitle || "Simulation run"}
-          </h1>
+          {run.simulated ? (
+            <DemoBadge />
+          ) : (
+            <span className="simulation-demo-badge">{run.harnessName}</span>
+          )}
+          <h1 id="simulation-run-title">{run.questTitle || "Agent run"}</h1>
           <p className="simulation-muted">
             {run.agentName
               ? `Assigned to ${run.agentName}`
               : "Companion assignment"}{" "}
-            · Run {run.id}
+            · {run.harnessName}
+            {run.model ? ` · ${run.model}` : ""}
+            {run.harnessVersion ? ` · v${run.harnessVersion}` : ""} · Run{" "}
+            {run.id}
           </p>
           {run.previousRunId && (
             <Link
@@ -798,7 +884,9 @@ export function SimulationRun({ runId }: { runId: string }) {
         </span>
       </div>
       <p className="simulation-disclaimer">
-        Simulated demo only. This run is inert and cannot call external tools.
+        {run.simulated
+          ? "Simulated demo only. This run is inert and cannot call external tools."
+          : "Harness execution is restricted to the approved scope and remains subject to review."}
       </p>
       {run.goal && (
         <div className="simulation-run-card">
@@ -808,8 +896,12 @@ export function SimulationRun({ runId }: { runId: string }) {
       )}
       {!payload.workerAvailable && isActive && (
         <p className="simulation-notice" role="status">
-          Worker unavailable. Status is being read only; no external execution
-          is attempted.
+          Worker unavailable. Showing the last saved status.
+        </p>
+      )}
+      {run.error && (
+        <p className="simulation-notice" role="status">
+          {run.error}
         </p>
       )}
       {approval && (
@@ -847,17 +939,28 @@ export function SimulationRun({ runId }: { runId: string }) {
         <h2>Run phases</h2>
         {events.length ? (
           <ol className="simulation-events" aria-live="polite">
-            {events.map((event) => (
-              <li key={`${event.sequence}-${event.createdAt}`}>
-                <span>{event.type.replaceAll("_", " ")}</span>
-                <p>{eventText(event)}</p>
-              </li>
-            ))}
+            {events.map((event) => {
+              const details = eventText(event);
+              return (
+                <li key={event.sequence}>
+                  <span>{event.type.replaceAll("_", " ")}</span>
+                  <time dateTime={event.createdAt}>
+                    {new Date(event.createdAt).toLocaleTimeString()}
+                  </time>
+                  {details && <p>{details}</p>}
+                </li>
+              );
+            })}
           </ol>
         ) : (
           <p className="simulation-muted">No events recorded yet.</p>
         )}
       </div>
+      {!run.simulated && run.nativeSessionId && (
+        <p className="simulation-muted">
+          Native session · <code>{run.nativeSessionId}</code>
+        </p>
+      )}
       <div className="simulation-run-card">
         <div className="simulation-card-heading">
           <h2>Saved assignment</h2>
@@ -883,7 +986,9 @@ export function SimulationRun({ runId }: { runId: string }) {
             <strong>Selected library context</strong>
             {scope.items.map((item) => (
               <div key={`${item.id}-${item.version}`}>
-                <span>{item.title}</span>
+                <Link href={`/library/${item.id}`}>
+                  {item.title} · saved version {item.version}
+                </Link>
                 <pre>{item.body}</pre>
               </div>
             ))}
@@ -910,9 +1015,13 @@ export function SimulationRun({ runId }: { runId: string }) {
       <div className="simulation-actions simulation-run-actions">
         {isActive && (
           <ActionButton
-            label="Cancel run"
+            label={
+              run.cancellationRequestedAt
+                ? "Cancellation requested"
+                : "Cancel run"
+            }
             onClick={() => void command("cancel")}
-            disabled={pending}
+            disabled={pending || Boolean(run.cancellationRequestedAt)}
           />
         )}
         {isReview && (
@@ -931,19 +1040,9 @@ export function SimulationRun({ runId }: { runId: string }) {
             />
           </>
         )}
-        {!isReview && run.status === "failed" && (
+        {["failed", "cancelled", "blocked"].includes(run.status) && (
           <ActionButton
-            label="Retry simulation"
-            onClick={() => {
-              retryButton.current = document.activeElement as HTMLElement;
-              setRetryOpener(retryButton.current);
-            }}
-            disabled={pending}
-          />
-        )}
-        {run.status === "cancelled" && (
-          <ActionButton
-            label="Retry simulation"
+            label={run.simulated ? "Retry simulation" : "Retry execution"}
             onClick={() => {
               retryButton.current = document.activeElement as HTMLElement;
               setRetryOpener(retryButton.current);

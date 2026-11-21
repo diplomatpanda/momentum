@@ -1,4 +1,5 @@
 import { isCapabilityId } from "./agent-policy";
+import { isHarnessId } from "./harness";
 import { isItemId } from "./db/http";
 import { RUN_COMMANDS, type Assignment, type RunCommand } from "./runs";
 import { WorkspaceError } from "./workspace";
@@ -26,6 +27,7 @@ export function readAssignment(value: unknown): Assignment {
   if (
     !isItemId(input.requestId) ||
     !isItemId(input.agentId) ||
+    (input.harnessId !== undefined && !isHarnessId(input.harnessId)) ||
     !positiveVersion(input.questVersion) ||
     !positiveVersion(input.agentVersion) ||
     typeof input.goal !== "string" ||
@@ -55,6 +57,7 @@ export function readAssignment(value: unknown): Assignment {
     questVersion: input.questVersion,
     agentId: input.agentId,
     agentVersion: input.agentVersion,
+    harnessId: String(input.harnessId ?? "mock"),
     goal: input.goal,
     includeQuestNotes: input.includeQuestNotes,
     items,
