@@ -1,6 +1,6 @@
 import {
   searchLibrary,
-  searchSampleContent,
+  searchWorkspace,
   type SearchType,
 } from "../../../lib/search";
 import { normalizeTags, TagValidationError } from "../../../lib/tags";
@@ -11,7 +11,7 @@ const types = new Set<SearchType>(["all", "note", "link", "project", "quest"]);
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
-  const query = params.get("q") ?? "";
+  const query = (params.get("q") ?? "").trim();
   const type = (params.get("type") ?? "all").toLowerCase() as SearchType;
   if (!types.has(type))
     return Response.json(
@@ -34,47 +34,26 @@ export async function GET(request: Request) {
       );
   }
   const includeArchived = params.get("includeArchived") === "true";
-  const samples = tag
-    ? { projects: [], quests: [] }
-    : searchSampleContent({ query, type });
-  if (!query.trim() && !tag) {
-    return Response.json(
-      {
-        library: [],
-        ...samples,
-        libraryUnavailable: false,
-        limited: false,
-      },
-      { headers: { "Cache-Control": "no-store" } },
-    );
-  }
-  try {
-    const result =
-      type === "project" || type === "quest"
-        ? { library: [], limited: false }
-        : await searchLibrary({
-            query,
-            type,
-            tag,
-            includeArchived,
-          });
-    return Response.json(
-      {
-        ...result,
-        ...samples,
-        libraryUnavailable: false,
-      },
-      { headers: { "Cache-Control": "no-store" } },
-    );
-  } catch {
-    return Response.json(
-      {
-        library: [],
-        ...samples,
-        libraryUnavailable: true,
-        limited: false,
-      },
-      { headers: { "Cache-Control": "no-store" } },
-    );
-  }
+  const workspaceType = type === "project" || type === "quest";
+  const [library, workspace] = await Promise.allSettled([
+    !workspaceType && (query || tag)
+      ? searchLibrary({ query, type, tag, includeArchived })
+      : { library: [], limited: false },
+    (workspaceType || type === "all") && query && !tag
+      ? searchWorkspace({ query, type, includeArchived })
+      : { projects: [], quests: [] },
+  ]);
+  return Response.json(
+    {
+      ...(library.status === "fulfilled"
+        ? library.value
+        : { library: [], limited: false }),
+      ...(workspace.status === "fulfilled"
+        ? workspace.value
+        : { projects: [], quests: [] }),
+      libraryUnavailable: library.status === "rejected",
+      workspaceUnavailable: workspace.status === "rejected",
+    },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }

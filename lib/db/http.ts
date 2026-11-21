@@ -27,3 +27,17 @@ export function libraryUnavailable() {
     { status: 503, headers: { "Cache-Control": "no-store" } },
   );
 }
+import { WorkspaceError } from "../workspace";
+
+export function workspaceUnavailable() {
+  return Response.json(
+    { error: "Workspace unavailable. Try again in a moment." },
+    { status: 503, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+export function workspaceMutationError(error: unknown) {
+  if (error instanceof WorkspaceError)
+    return Response.json({ error: error.message }, { status: error.status });
+  return workspaceUnavailable();
+}

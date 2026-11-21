@@ -5,6 +5,7 @@ import {
   uuid,
   integer,
   index,
+  jsonb,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -41,3 +42,54 @@ export const contentItems = pgTable(
 );
 
 export type ContentItem = typeof contentItems.$inferSelect;
+
+export const projects = pgTable("projects", {
+  id: uuid("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("local"),
+  requestId: uuid("request_id").notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  state: text("state").notNull().default("idea"),
+  archivedFromState: text("archived_from_state"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  version: integer("version").notNull().default(1),
+});
+
+export const quests = pgTable("quests", {
+  id: uuid("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("local"),
+  requestId: uuid("request_id").notNull().unique(),
+  projectId: uuid("project_id"),
+  title: text("title").notNull(),
+  notes: text("notes").notNull().default(""),
+  estimateMinutes: integer("estimate_minutes"),
+  status: text("status").notNull().default("ready"),
+  blockedReason: text("blocked_reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  version: integer("version").notNull().default(1),
+});
+
+export const projectMilestones = pgTable("project_milestones", {
+  id: uuid("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("local"),
+  requestId: uuid("request_id").notNull().unique(),
+  projectId: uuid("project_id").notNull(),
+  title: text("title").notNull(),
+  position: integer("position").notNull(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  version: integer("version").notNull().default(1),
+});
+
+export const projectEvents = pgTable("project_events", {
+  id: uuid("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("local"),
+  projectId: uuid("project_id").notNull(),
+  eventType: text("event_type").notNull(),
+  payload: jsonb("payload")
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+});

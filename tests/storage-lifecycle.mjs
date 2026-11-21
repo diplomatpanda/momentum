@@ -128,6 +128,7 @@ test(
           "0001_content_items",
           "0002_content_item_originals",
           "0003_content_item_tags",
+          "0004_workspace",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);
@@ -154,6 +155,29 @@ test(
         }),
       });
       assert.equal(tagged.status, 200);
+      async function create(path, fields) {
+        const response = await fetch(base + path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: base },
+          body: JSON.stringify({ ...fields, requestId: randomUUID() }),
+        });
+        assert.equal(response.status, 201);
+        return response.json();
+      }
+      const { project } = await create("/api/projects", {
+        name: "Restart check project",
+      });
+      const { quest } = await create("/api/quests", {
+        title: "Restart check quest",
+        projectId: project.id,
+        estimateMinutes: 15,
+      });
+      const { milestone } = await create(
+        `/api/projects/${project.id}/milestones`,
+        {
+          title: "First milestone",
+        },
+      );
       await stopWeb();
       await startWeb(url.href);
       const reopened = await (
@@ -162,6 +186,21 @@ test(
       assert.equal(reopened.item.body, item.body);
       assert.equal(reopened.item.id, item.id);
       assert.deepEqual(reopened.item.tags, ["restart test"]);
+      const projectView = await (
+        await fetch(base + `/api/projects/${project.id}`)
+      ).json();
+      assert.equal(projectView.project.name, project.name);
+      assert.deepEqual(
+        projectView.quests.map(({ id }) => id),
+        [quest.id],
+      );
+      assert.deepEqual(
+        projectView.milestones.map(({ id }) => id),
+        [milestone.id],
+      );
+      assert.ok(
+        projectView.events.some(({ type }) => type === "quest_created"),
+      );
       await stopWeb();
       const unavailable = new URL(url);
       unavailable.pathname = "/" + dbName + "_absent";
@@ -173,7 +212,9 @@ test(
       const results = await offline.json();
       assert.equal(results.libraryUnavailable, true);
       assert.deepEqual(results.library, []);
-      assert.ok(results.projects.some(({ id }) => id === "home-lab"));
+      assert.equal(results.workspaceUnavailable, true);
+      assert.deepEqual(results.projects, []);
+      assert.deepEqual(results.quests, []);
     } finally {
       await stopWeb();
       await control.end();
