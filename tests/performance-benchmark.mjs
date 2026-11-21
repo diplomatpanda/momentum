@@ -5,6 +5,11 @@ import {
   percentile,
   summarize,
 } from "../scripts/perf/benchmark.mjs";
+import {
+  aggregateReports,
+  compareReports,
+  median,
+} from "../scripts/perf/compare.mjs";
 
 test("performance summaries use deterministic percentile interpolation", () => {
   assert.equal(percentile([1, 2, 3, 4], 0.5), 2.5);
@@ -58,4 +63,51 @@ test("benchmark database guard only accepts loopback admin URLs", () => {
       }),
     /disposable/,
   );
+});
+
+test("repeat comparisons aggregate run-level p95 and p99 by median", () => {
+  const report = (p95Ms, p99Ms) => ({
+    datasets: [
+      {
+        size: 10_000,
+        endpoints: [{ label: "capture", count: 100, errors: 0, p95Ms, p99Ms }],
+        worker: { completed: 8, remaining: 0, idlePickupMs: 100 },
+      },
+    ],
+  });
+  assert.equal(median([10, 40, 20, 30, 50]), 30);
+  const baseline = aggregateReports([
+    report(100, 120),
+    report(110, 130),
+    report(90, 110),
+  ]);
+  const candidate = aggregateReports([
+    report(105, 125),
+    report(115, 135),
+    report(95, 115),
+  ]);
+  const result = compareReports(baseline, candidate);
+  assert.equal(baseline.aggregation.runs, 3);
+  assert.equal(result.passed, true);
+  assert.equal(result.checks[0].within15Percent, true);
+  assert.equal(result.checks[0].budgetP95Passed, true);
+  assert.equal(result.checks[0].budgetP99Passed, true);
+});
+
+test("repeat comparisons retain strict p99 regression failures", () => {
+  const report = (p95Ms, p99Ms) => ({
+    datasets: [
+      {
+        size: 10_000,
+        endpoints: [{ label: "capture", count: 100, errors: 0, p95Ms, p99Ms }],
+        worker: { completed: 8, remaining: 0, idlePickupMs: 100 },
+      },
+    ],
+  });
+  const result = compareReports(
+    aggregateReports([report(100, 100), report(100, 100)]),
+    aggregateReports([report(100, 116), report(100, 116)]),
+  );
+  assert.equal(result.passed, false);
+  assert.equal(result.checks[0].p99Within15Percent, false);
 });

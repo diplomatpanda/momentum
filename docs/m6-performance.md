@@ -99,10 +99,26 @@ From the workstation, use the trusted rehearsal CA with
 `node scripts/perf/browser.mjs <loopback-https-url> <source-commit> <report>`.
 It measures time to first byte and first contentful paint for the same three
 pages at desktop and phone viewports in fresh and reused browser contexts.
+The default is 30 samples for each route and cache state. Set
+`MOMENTUM_BROWSER_SAMPLES` only for a bounded diagnostic run.
 
 Compare two reports with
 `node scripts/perf/compare.mjs <baseline-report> <candidate-report>`.
 The comparison checks the latency budgets and 15% p95 regression threshold.
 Record the image commit, browser version, host CPU allocation, and PostgreSQL
 version for each accepted reference. Run comparable samples when the
-rehearsal is otherwise idle.
+rehearsal is otherwise idle. It checks both p95 and p99 against the absolute
+budgets and the 15% per-metric limit.
+
+For a release comparison, place five baseline reports in `baseline/1.json`
+through `baseline/5.json` and five candidate reports in `candidate/1.json`
+through `candidate/5.json`. Keep the same seeded fixture and alternate the
+order of each pair. Then run:
+
+```powershell
+node scripts/perf/compare.mjs --repeat 5 baseline candidate
+```
+
+The command compares the median of the five run-level p95 and p99 values. It
+fails on any request error, incomplete worker drain, absolute budget breach, or
+15% regression. The report records the aggregation count and statistic.

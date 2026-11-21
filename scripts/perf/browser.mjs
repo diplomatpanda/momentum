@@ -7,6 +7,11 @@ import { chromium, devices } from "@playwright/test";
 import { summarize } from "./benchmark.mjs";
 
 const [address, revision, destination] = process.argv.slice(2);
+const sampleCount = Number(process.env.MOMENTUM_BROWSER_SAMPLES ?? 30);
+if (!Number.isInteger(sampleCount) || sampleCount < 2 || sampleCount > 100)
+  throw new Error(
+    "MOMENTUM_BROWSER_SAMPLES must be an integer from 2 through 100.",
+  );
 const base = new URL(address ?? "http://invalid");
 if (
   process.env.MOMENTUM_BENCHMARK_REHEARSAL !== "1" ||
@@ -87,7 +92,7 @@ try {
       ["library", "/library"],
     ]) {
       const samples = { cold: [], warm: [] };
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < sampleCount; i++) {
         const context = await browser.newContext(contextOptions);
         try {
           const page = await context.newPage();
@@ -115,7 +120,12 @@ try {
   await writeFile(
     path,
     JSON.stringify(
-      { revision, chromium: browser.version(), measurements },
+      {
+        revision,
+        chromium: browser.version(),
+        sampleCount,
+        measurements,
+      },
       null,
       2,
     ) + "\n",
