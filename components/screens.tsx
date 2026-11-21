@@ -5,7 +5,7 @@ import { statusTone } from "../lib/fixtures";
 import type { Agent, LibraryItem, Quest } from "../lib/fixtures";
 import type { Capture } from "./camp";
 import { useFixtureData } from "./fixture-data";
-import { useRouter } from "next/navigation";
+import { CampNavigation } from "./camp-navigation";
 import { useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import Link from "next/link";
@@ -58,7 +58,6 @@ export function HideoutScreen({
   onAttention?: (item: import("../lib/gallery-data").FixtureAttention) => void;
 }) {
   const data = useFixtureData();
-  const router = useRouter();
   const nextQuest = data.quests[0];
   const [showAllAttention, setShowAllAttention] = useState(false);
   const attention = showAllAttention
@@ -67,10 +66,6 @@ export function HideoutScreen({
   const needsAttention = data.attention.filter((item) =>
     ["approval", "review", "blocked"].includes(item.priority),
   ).length;
-  const navigate = (screen: "quests" | "crew" | "library") => {
-    if (onNavigate) onNavigate(screen);
-    else router.push(`/${screen}`);
-  };
   return (
     <>
       <ScreenHeading
@@ -78,52 +73,7 @@ export function HideoutScreen({
         title="Hideout"
         description="Pick up where you left off."
       />
-      <section className="camp-actions" aria-label="Camp navigation">
-        <button
-          className="camp-button"
-          type="button"
-          onClick={() => navigate("quests")}
-        >
-          <CampIcon name="quests" />
-          <span>
-            <strong>Quests</strong>
-            <small>Projects & tasks</small>
-          </span>
-          <span className="chevron">›</span>
-        </button>
-        <button
-          className="camp-button"
-          type="button"
-          onClick={() => navigate("crew")}
-        >
-          <CampIcon name="crew" />
-          <span>
-            <strong>Crew</strong>
-            <small>Recruit & assign</small>
-          </span>
-          <span className="chevron">›</span>
-        </button>
-        <button
-          className="camp-button"
-          type="button"
-          onClick={() => navigate("library")}
-        >
-          <CampIcon name="library" />
-          <span>
-            <strong>Library</strong>
-            <small>Notes & saved links</small>
-          </span>
-          <span className="chevron">›</span>
-        </button>
-        <button className="camp-button" type="button" onClick={onOpenWorkshop}>
-          <CampIcon name="workshop" />
-          <span>
-            <strong>Workshop</strong>
-            <small>Tools & permissions</small>
-          </span>
-          <span className="chevron">›</span>
-        </button>
-      </section>
+      <CampNavigation onNavigate={onNavigate} onOpenWorkshop={onOpenWorkshop} />
       <div className="home-grid">
         <div className="home-main">
           <section className="section-block" aria-labelledby="next-quest-title">

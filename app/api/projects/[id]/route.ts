@@ -1,0 +1,66 @@
+import { getProjectView, updateProject } from "../../../../lib/db/workspace";
+import {
+  isItemId,
+  workspaceMutationError,
+  workspaceUnavailable,
+  rejectCrossOriginWrite,
+} from "../../../../lib/db/http";
+import { PROJECT_STATES } from "../../../../lib/workspace";
+export const dynamic = "force-dynamic";
+export async function GET(
+  _: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const { id } = await context.params;
+  if (!isItemId(id))
+    return Response.json({ error: "Project not found." }, { status: 404 });
+  try {
+    const view = await getProjectView(id);
+    return view
+      ? Response.json(view, { headers: { "Cache-Control": "no-store" } })
+      : Response.json({ error: "Project not found." }, { status: 404 });
+  } catch {
+    return workspaceUnavailable();
+  }
+}
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const denied = rejectCrossOriginWrite(request);
+  if (denied) return denied;
+  const { id } = await context.params;
+  const payload = await request.json().catch(() => null);
+  if (
+    !isItemId(id) ||
+    !payload ||
+    !Number.isInteger(payload.version) ||
+    payload.version < 1 ||
+    (payload.name !== undefined &&
+      (typeof payload.name !== "string" || !payload.name.trim())) ||
+    (payload.description !== undefined &&
+      typeof payload.description !== "string") ||
+    (payload.state !== undefined && !PROJECT_STATES.includes(payload.state)) ||
+    (payload.action !== undefined && payload.action !== "restore")
+  )
+    return Response.json(
+      { error: "Provide a valid project update and version." },
+      { status: 400 },
+    );
+  try {
+    const result = await updateProject(id, payload);
+    if (!result)
+      return Response.json({ error: "Project not found." }, { status: 404 });
+    if (result.conflict)
+      return Response.json(
+        {
+          error: "This project changed. Review the current version.",
+          project: result.project,
+        },
+        { status: 409 },
+      );
+    return Response.json({ project: result.project });
+  } catch (error) {
+    return workspaceMutationError(error);
+  }
+}

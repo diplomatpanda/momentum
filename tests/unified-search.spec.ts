@@ -22,6 +22,24 @@ async function createItem(request: APIRequestContext, text: string) {
   return (await response.json()).item;
 }
 
+async function createProject(request: APIRequestContext, name: string) {
+  const response = await request.post("/api/projects", {
+    data: { name, requestId: randomUUID() },
+  });
+  expect(response.status()).toBe(201);
+  return (await response.json()).project as { id: string; version: number };
+}
+
+async function archiveProject(
+  request: APIRequestContext,
+  project: { id: string; version: number },
+) {
+  const response = await request.patch("/api/projects/" + project.id, {
+    data: { version: project.version, state: "archived" },
+  });
+  expect(response.ok()).toBeTruthy();
+}
+
 async function openSearch(page: Page) {
   await page
     .getByRole("button", { name: "Search", exact: true })
@@ -30,12 +48,21 @@ async function openSearch(page: Page) {
   return page.getByRole("dialog", { name: "Search" });
 }
 
-test("unified search opens real Library and sample results and combines filters", async ({
+test("unified search opens saved Library, project and quest results and combines filters", async ({
   page,
   request,
 }) => {
   const key = randomUUID().slice(0, 8);
   const title = "Home lab " + key;
+  const projectName = title;
+  const project = await createProject(request, projectName);
+  const projectPath = "/quests/projects/" + project.id;
+  const questTitle = "Video tool comparison " + key;
+  const quest = await request.post("/api/quests", {
+    data: { title: questTitle, projectId: project.id, requestId: randomUUID() },
+  });
+  expect(quest.status()).toBe(201);
+  const questPath = "/quests/" + (await quest.json()).quest.id;
   const tag = "test " + key;
   const item = await createItem(request, title);
   const path = "/library/" + item.id;
@@ -54,38 +81,24 @@ test("unified search opens real Library and sample results and combines filters"
     const search = await openSearch(page);
     const box = search.locator("#search-input");
     await expect(box).toBeFocused();
-    await box.fill("home lab");
+    await box.fill(projectName);
     await expect(search.locator('a[href="' + path + '"]')).toBeVisible();
-    const project = search.getByRole("button", {
-      name: /Home lab.*Sample project/i,
-    });
-    await expect(project).toBeVisible();
+    await expect(search.locator('a[href="' + questPath + '"]')).toBeVisible();
+    await search.locator('a[href="' + projectPath + '"]').click();
+    await expect(page).toHaveURL(new RegExp(projectPath + "$"));
     await expect(
-      search.getByRole("button", {
-        name: /Video tool comparison.*Sample quest/i,
-      }),
+      page.getByRole("heading", { name: projectName, level: 1 }),
     ).toBeVisible();
-    await project.click();
-    await expect(
-      page
-        .getByRole("dialog", { name: "Details" })
-        .getByRole("heading", { name: "Home lab", exact: true }),
-    ).toBeVisible();
-    await page.keyboard.press("Escape");
 
     await openSearch(page);
-    await box.fill("home lab");
+    await box.fill(projectName);
     const type = search.getByLabel("Type", { exact: true });
     await type.selectOption("quest");
-    await search
-      .getByRole("button", { name: /Video tool comparison.*Sample quest/i })
-      .click();
+    await search.locator('a[href="' + questPath + '"]').click();
+    await expect(page).toHaveURL(new RegExp(questPath + "$"));
     await expect(
-      page
-        .getByRole("dialog", { name: "Details" })
-        .getByRole("heading", { name: "Video tool comparison" }),
+      page.getByRole("heading", { name: questTitle, level: 1 }),
     ).toBeVisible();
-    await page.keyboard.press("Escape");
 
     await openSearch(page);
     await type.selectOption("note");
@@ -117,45 +130,56 @@ test("unified search opens real Library and sample results and combines filters"
       page.getByRole("button", { name: "Restore", exact: true }),
     ).toBeVisible();
   } finally {
+    await archiveProject(request, project);
     await request.delete("/api/library/" + item.id);
   }
 });
 
-test("search keeps sample results on a Library failure and retries", async ({
+test("search keeps project results on a Library failure and retries", async ({
   page,
+  request,
 }) => {
-  let unavailable = true;
-  await page.route("**/api/search?**", async (route) => {
-    if (!unavailable) return route.continue();
-    const response = await route.fetch();
-    const results = await response.json();
-    await route.fulfill({
-      response,
-      json: { ...results, library: [], libraryUnavailable: true },
+  const title = "Outage check " + randomUUID();
+  const project = await createProject(request, title);
+  try {
+    let unavailable = true;
+    await page.route("**/api/search?**", async (route) => {
+      if (!unavailable) return route.continue();
+      const response = await route.fetch();
+      const results = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...results, library: [], libraryUnavailable: true },
+      });
     });
-  });
-  await page.goto("/");
-  const opener = page
-    .getByRole("button", { name: "Search", exact: true })
-    .first();
-  const search = await openSearch(page);
-  await search.locator("#search-input").fill("home lab");
-  await expect(search.getByRole("alert")).toContainText(
-    /Library.*unavailable/i,
-  );
-  await expect(
-    search.getByRole("button", { name: /Home lab.*Sample project/i }),
-  ).toBeVisible();
-  unavailable = false;
-  await search.getByRole("button", { name: /retry/i }).click();
-  await expect(search.getByRole("alert")).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(opener).toBeFocused();
+    await page.goto("/");
+    const opener = page
+      .getByRole("button", { name: "Search", exact: true })
+      .first();
+    const search = await openSearch(page);
+    await search.locator("#search-input").fill(title);
+    await expect(search.getByRole("alert")).toContainText(
+      /Library.*unavailable/i,
+    );
+    await expect(
+      search.getByRole("link", { name: new RegExp(title + ".*Project") }),
+    ).toBeVisible();
+    unavailable = false;
+    await search.getByRole("button", { name: /retry/i }).click();
+    await expect(search.getByRole("alert")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+  } finally {
+    await archiveProject(request, project);
+  }
 });
 
 test("a slow response cannot replace results for the current search", async ({
   page,
+  request,
 }) => {
+  const title = "Slow search " + randomUUID();
+  const project = await createProject(request, title);
   let releaseFirst = () => {};
   let firstRequested = () => {};
   let firstCompleted = () => {};
@@ -170,7 +194,7 @@ test("a slow response cannot replace results for the current search", async ({
   });
   await page.route("**/api/search?**", async (route) => {
     const term = new URL(route.request().url()).searchParams.get("q");
-    if (term !== "home lab") return route.continue();
+    if (term !== title) return route.continue();
     try {
       const response = await route.fetch();
       firstRequested();
@@ -186,7 +210,7 @@ test("a slow response cannot replace results for the current search", async ({
     await page.goto("/");
     const search = await openSearch(page);
     const input = search.locator("#search-input");
-    await input.fill("home lab");
+    await input.fill(title);
     await requested;
     await input.fill("no matching source " + randomUUID());
     await expect(
@@ -195,10 +219,11 @@ test("a slow response cannot replace results for the current search", async ({
     releaseFirst();
     await completed;
     await expect(
-      search.getByRole("button", { name: /Home lab.*Sample project/i }),
+      search.getByRole("link", { name: new RegExp(title) }),
     ).toHaveCount(0);
   } finally {
     releaseFirst();
+    await archiveProject(request, project);
   }
 });
 
@@ -292,26 +317,32 @@ test("tag edits survive reload, older drafts and a concurrent edit", async ({
 });
 
 for (const width of [320, 393, 768, 1024, 1440]) {
-  test("search controls fit at " + width + "px", async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await page.goto("/");
-    const search = await openSearch(page);
-    await search.locator("#search-input").fill("home lab");
-    await expect(
-      search.getByRole("button", { name: /Home lab.*Sample project/i }),
-    ).toBeVisible();
-    expect(
-      await search.evaluate(
-        (el) =>
-          el.scrollWidth <= el.clientWidth + 1 &&
-          document.documentElement.scrollWidth <= innerWidth,
-      ),
-    ).toBe(true);
-    if (width === 393 || width === 1440) {
-      const scan = await new AxeBuilder({ page })
-        .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-        .analyze();
-      expect(scan.violations.map(({ id }) => id)).toEqual([]);
+  test("search controls fit at " + width + "px", async ({ page, request }) => {
+    const title = "Width check " + randomUUID();
+    const project = await createProject(request, title);
+    try {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/");
+      const search = await openSearch(page);
+      await search.locator("#search-input").fill(title);
+      await expect(
+        search.getByRole("link", { name: new RegExp(title) }),
+      ).toBeVisible();
+      expect(
+        await search.evaluate(
+          (el) =>
+            el.scrollWidth <= el.clientWidth + 1 &&
+            document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      if (width === 393 || width === 1440) {
+        const scan = await new AxeBuilder({ page })
+          .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+          .analyze();
+        expect(scan.violations.map(({ id }) => id)).toEqual([]);
+      }
+    } finally {
+      await archiveProject(request, project);
     }
   });
 }

@@ -21,7 +21,7 @@ async function expectFits(page: Page) {
   expect(bounds).toEqual({ documentFits: true, dialogFits: true });
 }
 
-test("camp navigation, history and sample records", async ({ page }) => {
+test("camp navigation, history and disconnected Workshop", async ({ page }) => {
   await page.goto("/");
   const hub = page.getByRole("region", { name: "Camp navigation" });
   await expect(hub.getByRole("button")).toHaveCount(4);
@@ -41,31 +41,24 @@ test("camp navigation, history and sample records", async ({ page }) => {
     dialog.getByText("Disconnected", { exact: true }).first(),
   ).toBeVisible();
   await page.keyboard.press("Escape");
-  for (const [button, heading] of [
-    [/Resume/, "Design the Library review flow"],
-    [/Scout is back/, "Video tool comparison"],
-    [/Patch is building/, "Home prototype"],
-  ] as const) {
-    await page.getByRole("button", { name: button }).click();
-    await expect(dialog.getByRole("heading", { name: heading })).toBeVisible();
-    await page.keyboard.press("Escape");
-  }
-  await page.getByRole("button", { name: /From the library/ }).click();
-  await page
-    .getByRole("button", { name: /Capture patterns worth keeping/ })
-    .click();
   await expect(
-    dialog.getByRole("heading", { name: "Capture patterns worth keeping" }),
+    page.getByRole("link", { name: "Create project" }),
   ).toBeVisible();
 });
 
 test("sample board, project search and Library tabs", async ({ page }) => {
-  await page.goto("/quests");
+  await page.goto("/fixtures/full");
+  await page
+    .getByRole("group", { name: "Preview screen" })
+    .getByRole("button", { name: "Quests" })
+    .click();
   await page.getByRole("button", { name: "List", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "List", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("combobox").selectOption("home-lab");
+  await page
+    .getByRole("combobox", { name: "Project", exact: true })
+    .selectOption("home-lab");
   await expect(page.locator(".quest-list-row")).toHaveCount(1);
   await page.getByRole("button", { name: "Board", exact: true }).click();
   await expect(page.locator(".quest-lane")).toHaveCount(4);
@@ -128,7 +121,7 @@ for (const width of widths) {
       for (const control of [
         /^Capture$/,
         /^Search$/,
-        ...(route === "/" ? [/^Workshop/, /Resume/] : []),
+        ...(route === "/" ? [/^Workshop/] : []),
       ]) {
         await page.getByRole("button", { name: control }).first().click();
         await expect(page.getByRole("dialog")).toBeVisible();

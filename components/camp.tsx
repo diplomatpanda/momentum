@@ -102,7 +102,7 @@ function searchFixturesFor(data: FixtureData): SearchFixture[] {
   ];
 }
 
-function requestId() {
+export function requestId() {
   const bytes = new Uint8Array(16);
   window.crypto.getRandomValues(bytes);
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -504,7 +504,7 @@ function useDialogFocus(
   return ref;
 }
 
-function Dialog({
+export function Dialog({
   title,
   children,
   onClose,
@@ -739,6 +739,10 @@ type SearchResult = {
   updatedAt?: string;
   tags?: string[];
 };
+function workspaceStatus(value: string) {
+  return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
+}
+
 function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
   const library = payload.library.map((row) => ({
     id: row.id,
@@ -753,13 +757,13 @@ function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
     id: row.id,
     kind: "project" as const,
     label: row.title,
-    meta: `Sample project · ${row.status}`,
+    meta: `Project · ${workspaceStatus(row.status)}`,
   }));
   const quests = payload.quests.map((row) => ({
     id: row.id,
     kind: "quest" as const,
     label: row.title,
-    meta: `Sample quest · ${row.status}`,
+    meta: `Quest · ${workspaceStatus(row.status)}`,
   }));
   return [...library, ...projects, ...quests];
 }
@@ -767,11 +771,9 @@ function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
 function SearchResultRow({
   result,
   onClose,
-  onSample,
 }: {
   result: SearchResult;
   onClose: () => void;
-  onSample: (kind: RecordKind, id: string) => void;
 }) {
   const content = (
     <>
@@ -792,20 +794,15 @@ function SearchResultRow({
       <ChevronRight size={17} aria-hidden="true" />
     </>
   );
-  if (result.kind === "project" || result.kind === "quest") {
-    return (
-      <button
-        type="button"
-        className="search-result"
-        onClick={() => onSample(result.kind as RecordKind, result.id)}
-      >
-        {content}
-      </button>
-    );
-  }
+  const prefix =
+    result.kind === "project"
+      ? "/quests/projects"
+      : result.kind === "quest"
+        ? "/quests"
+        : "/library";
   return (
     <Link
-      href={`/library/${encodeURIComponent(result.id)}`}
+      href={`${prefix}/${encodeURIComponent(result.id)}`}
       className="search-result"
       onClick={onClose}
     >
@@ -905,12 +902,13 @@ function SearchDialog({
     results: SearchResult[];
     limited?: boolean;
     error?: string;
-    unavailable?: boolean;
+    libraryUnavailable?: boolean;
+    workspaceUnavailable?: boolean;
   } | null>(null);
   const [retry, setRetry] = useState(0);
   const term = query.trim();
   const tagFilter = tag.trim();
-  const sampleOnly = filter === "project" || filter === "quest";
+  const workspaceOnly = filter === "project" || filter === "quest";
   const hasCriteria = Boolean(term || tagFilter);
   const searchKey = JSON.stringify([
     term,
@@ -950,7 +948,8 @@ function SearchDialog({
             key: searchKey,
             results: rows,
             limited: payload.limited,
-            unavailable: payload.libraryUnavailable,
+            libraryUnavailable: payload.libraryUnavailable,
+            workspaceUnavailable: payload.workspaceUnavailable,
           });
         })
         .catch((error: unknown) => {
@@ -990,18 +989,24 @@ function SearchDialog({
     },
     {
       kind: "project",
-      label: "Sample projects",
+      label: "Projects",
       results: normalResults.filter((result) => result.kind === "project"),
     },
     {
       kind: "quest",
-      label: "Sample quests",
+      label: "Quests",
       results: normalResults.filter((result) => result.kind === "quest"),
     },
   ].filter((group) => group.results.length);
   const searchError =
     page?.error ??
-    (page?.unavailable ? "Library search is temporarily unavailable." : null);
+    (page?.libraryUnavailable && page.workspaceUnavailable
+      ? "Search is temporarily unavailable."
+      : page?.libraryUnavailable
+        ? "Library search is temporarily unavailable."
+        : page?.workspaceUnavailable
+          ? "Project and quest search is temporarily unavailable."
+          : null);
   const retrySearch = () => setRetry((value) => value + 1);
 
   return (
@@ -1054,7 +1059,6 @@ function SearchDialog({
                     setFilter(next);
                     if (next === "project" || next === "quest") {
                       setTag("");
-                      setIncludeArchived(false);
                     }
                   }}
                 >
@@ -1069,7 +1073,7 @@ function SearchDialog({
                 Tag
                 <input
                   value={tag}
-                  disabled={sampleOnly}
+                  disabled={workspaceOnly}
                   placeholder="Any tag"
                   onChange={(event) => {
                     if (event.target.value.trim() !== tagFilter)
@@ -1082,7 +1086,6 @@ function SearchDialog({
                 <input
                   type="checkbox"
                   checked={includeArchived}
-                  disabled={sampleOnly}
                   onChange={(event) => {
                     setResultPage(null);
                     setIncludeArchived(event.target.checked);
@@ -1120,7 +1123,6 @@ function SearchDialog({
                           key={`${result.kind}-${result.id}`}
                           result={result}
                           onClose={onClose}
-                          onSample={showRecord}
                         />
                       ))}
                     </section>
@@ -1166,7 +1168,17 @@ const navItems = [
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { openCapture, openSearch } = useCamp();
-  const inLibrary = pathname === "/library" || pathname.startsWith("/library/");
+  const section = navItems.find(
+    ({ href }) =>
+      href !== "/" && (pathname === href || pathname.startsWith(href + "/")),
+  );
+  const breadcrumb = pathname.startsWith("/quests/projects/")
+    ? "Quests / Project"
+    : pathname.startsWith("/quests/")
+      ? "Quests / Quest"
+      : pathname.startsWith("/library/")
+        ? "Library / Saved item"
+        : (section?.label ?? "Hideout");
   const galleryRoute = pathname.startsWith("/fixtures");
   useSearchShortcut(openSearch, !galleryRoute);
   if (galleryRoute) return <>{children}</>;
@@ -1207,13 +1219,6 @@ export function AppChrome({ children }: { children: ReactNode }) {
             <Plus size={17} />
             Quick capture
           </button>
-          {!inLibrary && (
-            <p className="demo-note">
-              ✦ Camp log
-              <br />
-              <span>Sample projects and companions</span>
-            </p>
-          )}
         </div>
       </aside>
       <header className="topbar">
@@ -1221,18 +1226,9 @@ export function AppChrome({ children }: { children: ReactNode }) {
           <Moon size={16} aria-hidden="true" />
           <span>Your camp</span>
           <b>/</b>
-          <strong>
-            {pathname === "/"
-              ? "Hideout"
-              : pathname.startsWith("/library/")
-                ? "Library / Saved item"
-                : pathname
-                    .slice(1)
-                    .replace(/\b\w/g, (letter) => letter.toUpperCase())}
-          </strong>
+          <strong>{breadcrumb}</strong>
         </div>
         <div className="top-actions">
-          {!inLibrary && <span className="starlight">✦ 120 starlight</span>}
           <Link className="demo-chip" href="/fixtures">
             DEMO
           </Link>

@@ -1,5 +1,5 @@
 import { searchContentItems } from "./db/library";
-import { projects, quests } from "./fixtures";
+import { getDb } from "./db/client";
 
 export type SearchType = "all" | "note" | "link" | "project" | "quest";
 
@@ -15,89 +15,56 @@ export type LibrarySearchResult = {
 
 export type UnifiedSearchResponse = {
   library: LibrarySearchResult[];
-  projects: SearchSampleResult[];
-  quests: SearchSampleResult[];
+  projects: WorkspaceSearchResult[];
+  quests: WorkspaceSearchResult[];
   libraryUnavailable: boolean;
+  workspaceUnavailable: boolean;
   limited: boolean;
 };
 
-export type SearchSampleResult = {
+export type WorkspaceSearchResult = {
   id: string;
   title: string;
-  kind: "project" | "quest";
   status: string;
-  source: "Demo fixture";
-  sample: true;
 };
 
-function sampleRank(title: string, query: string) {
-  const value = title.toLocaleLowerCase();
-  const needle = query.toLocaleLowerCase();
-  if (value === needle) return 0;
-  if (value.includes(needle)) return 1;
-  return 2;
-}
-
-export function searchSampleContent(options: {
+export async function searchWorkspace({
+  query,
+  type,
+  includeArchived,
+}: {
   query: string;
   type: SearchType;
-  limit?: number;
-}): { projects: SearchSampleResult[]; quests: SearchSampleResult[] } {
-  const query = options.query.trim();
-  if (!query) return { projects: [], quests: [] };
-  const limit = options.limit ?? 10;
-  const needle = query.toLocaleLowerCase();
-  const projectResults = projects
-    .filter(
-      (project) =>
-        project.name.toLocaleLowerCase().includes(needle) ||
-        project.description.toLocaleLowerCase().includes(needle) ||
-        project.status.toLocaleLowerCase().includes(needle),
-    )
-    .sort(
-      (a, b) =>
-        sampleRank(a.name, query) - sampleRank(b.name, query) ||
-        a.id.localeCompare(b.id),
-    )
-    .slice(0, limit)
-    .map((project) => ({
-      id: project.id,
-      title: project.name,
-      kind: "project" as const,
-      status: project.status,
-      source: "Demo fixture" as const,
-      sample: true as const,
-    }));
-  const questResults = quests
-    .filter(
-      (quest) =>
-        quest.title.toLocaleLowerCase().includes(needle) ||
-        quest.description.toLocaleLowerCase().includes(needle) ||
-        quest.project.toLocaleLowerCase().includes(needle) ||
-        quest.status.toLocaleLowerCase().includes(needle),
-    )
-    .sort(
-      (a, b) =>
-        sampleRank(a.title, query) - sampleRank(b.title, query) ||
-        a.id.localeCompare(b.id),
-    )
-    .slice(0, limit)
-    .map((quest) => ({
-      id: quest.id,
-      title: quest.title,
-      kind: "quest" as const,
-      status: quest.status,
-      source: "Demo fixture" as const,
-      sample: true as const,
-    }));
-  return {
-    projects:
-      options.type === "all" || options.type === "project"
-        ? projectResults
-        : [],
-    quests:
-      options.type === "all" || options.type === "quest" ? questResults : [],
-  };
+  includeArchived: boolean;
+}): Promise<Pick<UnifiedSearchResponse, "projects" | "quests">> {
+  const { sql } = getDb();
+  const term = query.toLowerCase();
+  const [projects, quests] = await Promise.all([
+    type === "quest"
+      ? []
+      : sql<WorkspaceSearchResult[]>`
+      SELECT id, name AS title, state AS status
+      FROM projects
+      WHERE (${includeArchived} OR state != 'archived')
+        AND (strpos(lower(name), ${term}) > 0 OR strpos(lower(description), ${term}) > 0)
+      ORDER BY CASE WHEN lower(name) = ${term} THEN 0
+                    WHEN strpos(lower(name), ${term}) > 0 THEN 1 ELSE 2 END, id
+      LIMIT 10
+    `,
+    type === "project"
+      ? []
+      : sql<WorkspaceSearchResult[]>`
+      SELECT q.id, q.title, CASE WHEN p.state = 'archived' THEN 'archived' ELSE q.status END AS status
+      FROM quests q LEFT JOIN projects p ON p.id = q.project_id
+      WHERE (${includeArchived} OR p.state IS DISTINCT FROM 'archived')
+        AND (strpos(lower(q.title), ${term}) > 0 OR strpos(lower(q.notes), ${term}) > 0
+             OR strpos(lower(p.name), ${term}) > 0)
+      ORDER BY CASE WHEN lower(q.title) = ${term} THEN 0
+                    WHEN strpos(lower(q.title), ${term}) > 0 THEN 1 ELSE 2 END, q.id
+      LIMIT 10
+    `,
+  ]);
+  return { projects, quests };
 }
 
 export async function searchLibrary(options: {

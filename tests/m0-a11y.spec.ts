@@ -20,7 +20,7 @@ test("pages and open dialogs pass automated accessibility checks", async ({
     await page.goto(route);
     await checkAccessibility(page);
   }
-  for (const control of [/^Workshop/, /^Capture$/, /^Search$/, /Resume/]) {
+  for (const control of [/^Workshop/, /^Capture$/, /^Search$/]) {
     await page.getByRole("button", { name: control }).first().click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await checkAccessibility(page);

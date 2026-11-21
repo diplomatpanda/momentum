@@ -1,0 +1,723 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useState, type ReactNode } from "react";
+import {
+  PROJECT_STATES,
+  QUEST_STATUSES,
+  type Milestone,
+  type Project,
+  type ProjectView,
+  type Quest,
+  type QuestView,
+  type Workspace,
+} from "../lib/workspace";
+import {
+  field,
+  WorkspaceForm,
+  workspaceWrite,
+  useWorkspaceWrite,
+} from "./workspace-form";
+
+export function workspaceLabel(value: string) {
+  return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
+}
+
+type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
+
+export function WorkspaceUnavailable() {
+  return (
+    <section className="workspace-shell">
+      <h1>Workspace unavailable</h1>
+      <p>Reload to try again.</p>
+      <Link href="/quests">Back to quests</Link>
+    </section>
+  );
+}
+
+export function QuestsWorkspace({
+  workspace,
+  initialNewProject,
+}: {
+  workspace: Workspace;
+  initialNewProject: boolean;
+}) {
+  const [form, setForm] = useState<OpenForm | null>(
+    initialNewProject ? { kind: "project", opener: null } : null,
+  );
+  const close = useCallback(() => setForm(null), []);
+  const [selected, setSelected] = useState("");
+  const router = useRouter();
+  const active = workspace.projects.filter(
+    (project) => project.state !== "archived",
+  );
+  const archived = workspace.projects.filter(
+    (project) => project.state === "archived",
+  );
+  const archivedIds = new Set(archived.map((project) => project.id));
+  const shown = workspace.quests.filter(
+    (quest) =>
+      (!quest.projectId || !archivedIds.has(quest.projectId)) &&
+      (!selected ||
+        (selected === "standalone"
+          ? !quest.projectId
+          : quest.projectId === selected)),
+  );
+  const selectedProject = active.find((project) => project.id === selected);
+  return (
+    <div className="workspace-shell">
+      <header className="workspace-heading">
+        <div>
+          <p className="eyebrow">Projects & tasks</p>
+          <h1>Quest board</h1>
+        </div>
+        <div className="workspace-actions">
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={(event) =>
+              setForm({ kind: "project", opener: event.currentTarget })
+            }
+          >
+            New project
+          </button>
+          <button
+            className="primary-button"
+            type="button"
+            onClick={(event) =>
+              setForm({ kind: "quest", opener: event.currentTarget })
+            }
+          >
+            New quest
+          </button>
+        </div>
+      </header>
+      <div className="workspace-toolbar">
+        <label>
+          Project filter
+          <select
+            value={selected}
+            onChange={(event) => setSelected(event.target.value)}
+          >
+            <option value="">All projects</option>
+            <option value="standalone">No project</option>
+            {active.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {selectedProject && (
+          <Link
+            className="secondary-button"
+            href={`/quests/projects/${selectedProject.id}`}
+          >
+            Open project
+          </Link>
+        )}
+      </div>
+      <QuestViews quests={shown} projects={active} />
+      {active.length > 0 && (
+        <section className="workspace-panel">
+          <h2>Projects</h2>
+          <ProjectLinks projects={active} />
+        </section>
+      )}
+      {archived.length > 0 && (
+        <details className="workspace-panel">
+          <summary>Archived projects</summary>
+          <ProjectLinks projects={archived} />
+        </details>
+      )}
+      {form?.kind === "project" && (
+        <WorkspaceForm
+          title="New project"
+          onClose={close}
+          opener={form.opener}
+          submitLabel="Create project"
+          onSubmit={async (values, requestId) => {
+            const { project } = await workspaceWrite("/api/projects", "POST", {
+              ...projectFields(values),
+              requestId,
+            });
+            router.push(`/quests/projects/${project.id}`);
+          }}
+        >
+          <ProjectFields />
+        </WorkspaceForm>
+      )}
+      {form?.kind === "quest" && (
+        <QuestForm
+          projects={active}
+          defaultProjectId={selectedProject?.id}
+          opener={form.opener}
+          onClose={close}
+        />
+      )}
+    </div>
+  );
+}
+
+function ProjectLinks({ projects }: { projects: Project[] }) {
+  return (
+    <ul className="workspace-record-links">
+      {projects.map((project) => (
+        <li key={project.id}>
+          <Link href={`/quests/projects/${project.id}`}>{project.name}</Link>
+          <span>{workspaceLabel(project.state)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function QuestViews({
+  quests,
+  projects = [],
+}: {
+  quests: Quest[];
+  projects?: Project[];
+}) {
+  const [view, setView] = useState<"board" | "list">("board");
+  return (
+    <>
+      <div className="workspace-toolbar">
+        <div className="view-toggle" role="group" aria-label="Quest view">
+          <button
+            type="button"
+            className={view === "board" ? "active" : ""}
+            aria-pressed={view === "board"}
+            onClick={() => setView("board")}
+          >
+            Board
+          </button>
+          <button
+            type="button"
+            className={view === "list" ? "active" : ""}
+            aria-pressed={view === "list"}
+            onClick={() => setView("list")}
+          >
+            List
+          </button>
+        </div>
+      </div>
+      {!quests.length ? (
+        <div className="workspace-empty">
+          <h2>No quests yet</h2>
+          <p>Create a quest when you’re ready.</p>
+        </div>
+      ) : view === "list" ? (
+        <ul className="workspace-list">
+          {quests.map((quest) => (
+            <li key={quest.id}>
+              <QuestCard quest={quest} projects={projects} showStatus />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="workspace-board">
+          {QUEST_STATUSES.map((status) => {
+            const lane = quests.filter((quest) => quest.status === status);
+            return (
+              <section className="workspace-lane" key={status}>
+                <div className="workspace-lane-title">
+                  <h2>{workspaceLabel(status)}</h2>
+                  <span>{lane.length}</span>
+                </div>
+                <ul>
+                  {lane.map((quest) => (
+                    <li key={quest.id}>
+                      <QuestCard quest={quest} projects={projects} />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+function QuestCard({
+  quest,
+  projects,
+  showStatus,
+}: {
+  quest: Quest;
+  projects: Project[];
+  showStatus?: boolean;
+}) {
+  const project = projects.find(({ id }) => id === quest.projectId);
+  return (
+    <Link className="workspace-quest-card" href={`/quests/${quest.id}`}>
+      <strong>{quest.title}</strong>
+      {project && <span>{project.name}</span>}
+      {showStatus && <span>{workspaceLabel(quest.status)}</span>}
+      {quest.estimateMinutes !== null && (
+        <span>{quest.estimateMinutes} min</span>
+      )}
+      {quest.blockedReason && (
+        <span className="workspace-blocker">
+          Blocked · {quest.blockedReason}
+        </span>
+      )}
+    </Link>
+  );
+}
+
+function ProjectFields({ project }: { project?: Project }) {
+  return (
+    <>
+      <label>
+        Name
+        <input
+          name="name"
+          defaultValue={project?.name}
+          required
+          maxLength={200}
+        />
+      </label>
+      <label>
+        Description
+        <textarea
+          name="description"
+          defaultValue={project?.description}
+          rows={4}
+        />
+      </label>
+      {project && (
+        <label>
+          Project state
+          <select name="state" defaultValue={project.state}>
+            {PROJECT_STATES.filter((state) => state !== "archived").map(
+              (state) => (
+                <option key={state} value={state}>
+                  {workspaceLabel(state)}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+      )}
+    </>
+  );
+}
+
+function projectFields(values: FormData) {
+  return {
+    name: field(values, "name"),
+    description: field(values, "description"),
+  };
+}
+
+function changedFields(original: object, draft: object) {
+  const before = new Map(Object.entries(original));
+  return Object.fromEntries(
+    Object.entries(draft).filter(([key, value]) => before.get(key) !== value),
+  );
+}
+
+function QuestForm({
+  quest,
+  defaultProjectId,
+  projects,
+  opener,
+  onClose,
+}: {
+  quest?: Quest;
+  defaultProjectId?: string;
+  projects: Project[];
+  opener: HTMLElement | null;
+  onClose: () => void;
+}) {
+  const router = useRouter();
+  const [initial] = useState(quest);
+  return (
+    <WorkspaceForm
+      title={quest ? "Edit quest" : "New quest"}
+      opener={opener}
+      onClose={onClose}
+      submitLabel={quest ? "Save quest" : "Create quest"}
+      onSubmit={async (values, requestId) => {
+        const estimate = field(values, "estimateMinutes");
+        const fields = {
+          title: field(values, "title"),
+          projectId: field(values, "projectId") || null,
+          notes: field(values, "notes"),
+          estimateMinutes: estimate ? Number(estimate) : null,
+          blockedReason: field(values, "blockedReason").trim() || null,
+        };
+        if (quest && initial) {
+          await workspaceWrite(`/api/quests/${quest.id}`, "PATCH", {
+            ...changedFields(initial, {
+              ...fields,
+              status: field(values, "status"),
+            }),
+            version: quest.version,
+          });
+          router.refresh();
+        } else {
+          const { quest: created } = await workspaceWrite(
+            "/api/quests",
+            "POST",
+            { ...fields, requestId },
+          );
+          router.push(`/quests/${created.id}`);
+        }
+      }}
+    >
+      <label>
+        Title
+        <input
+          name="title"
+          defaultValue={initial?.title}
+          required
+          maxLength={200}
+        />
+      </label>
+      <label>
+        Project
+        <select
+          name="projectId"
+          defaultValue={initial?.projectId ?? defaultProjectId ?? ""}
+        >
+          <option value="">No project</option>
+          {projects
+            .filter(({ state }) => state !== "archived")
+            .map((project) => (
+              <option value={project.id} key={project.id}>
+                {project.name}
+              </option>
+            ))}
+        </select>
+      </label>
+      {quest && (
+        <label>
+          Status
+          <select name="status" defaultValue={initial?.status}>
+            {QUEST_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {workspaceLabel(status)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        Notes
+        <textarea name="notes" defaultValue={initial?.notes} rows={4} />
+      </label>
+      <label>
+        Estimate (minutes)
+        <input
+          name="estimateMinutes"
+          type="number"
+          min="1"
+          max="2147483647"
+          step="1"
+          defaultValue={initial?.estimateMinutes ?? ""}
+        />
+      </label>
+      <label>
+        Blocker reason
+        <input
+          name="blockedReason"
+          defaultValue={initial?.blockedReason ?? ""}
+        />
+      </label>
+    </WorkspaceForm>
+  );
+}
+
+export function ProjectPage({
+  view,
+  children,
+}: {
+  view: ProjectView;
+  children?: ReactNode;
+}) {
+  const { project, milestones, quests } = view;
+  const endpoint = `/api/projects/${project.id}`;
+  const archived = project.state === "archived";
+  const router = useRouter();
+  const [edit, setEdit] = useState<{
+    opener: HTMLElement;
+    project: Project;
+  } | null>(null);
+  const [quest, setQuest] = useState<HTMLElement | null>(null);
+  const closeProject = useCallback(() => setEdit(null), []);
+  const closeQuest = useCallback(() => setQuest(null), []);
+  const mutation = useWorkspaceWrite();
+  return (
+    <div className="workspace-shell">
+      <Link href="/quests">All quests</Link>
+      <header className="workspace-heading">
+        <div>
+          <p className="eyebrow">Project</p>
+          <h1>{project.name}</h1>
+          <p className="workspace-project-meta">
+            <span className="workspace-state">
+              {workspaceLabel(project.state)}
+            </span>
+          </p>
+        </div>
+        <div className="workspace-actions">
+          {!archived && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={(event) =>
+                setEdit({ opener: event.currentTarget, project })
+              }
+            >
+              Edit project
+            </button>
+          )}
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={mutation.pending}
+            onClick={() =>
+              void mutation.save(async () => {
+                await workspaceWrite(endpoint, "PATCH", {
+                  version: project.version,
+                  ...(archived ? { action: "restore" } : { state: "archived" }),
+                });
+                router.refresh();
+              })
+            }
+          >
+            {archived ? "Restore project" : "Archive project"}
+          </button>
+        </div>
+      </header>
+      {mutation.error && (
+        <p className="workspace-notice" role="alert">
+          {mutation.error}
+        </p>
+      )}
+      {project.description && (
+        <p className="workspace-subtitle">{project.description}</p>
+      )}
+      <MilestonePanel project={project} milestones={milestones} />
+      {children}
+      <section className="workspace-panel">
+        <div className="workspace-heading">
+          <h2>Quests</h2>
+          {!archived && (
+            <button
+              type="button"
+              className="primary-button"
+              onClick={(event) => setQuest(event.currentTarget)}
+            >
+              New quest
+            </button>
+          )}
+        </div>
+        <QuestViews quests={quests} />
+      </section>
+      {edit && (
+        <WorkspaceForm
+          title="Edit project"
+          opener={edit.opener}
+          onClose={closeProject}
+          submitLabel="Save project"
+          onSubmit={async (values) => {
+            await workspaceWrite(endpoint, "PATCH", {
+              ...changedFields(edit.project, {
+                ...projectFields(values),
+                state: field(values, "state"),
+              }),
+              version: project.version,
+            });
+            router.refresh();
+          }}
+        >
+          <ProjectFields project={edit.project} />
+        </WorkspaceForm>
+      )}
+      {quest && !archived && (
+        <QuestForm
+          projects={[project]}
+          defaultProjectId={project.id}
+          opener={quest}
+          onClose={closeQuest}
+        />
+      )}
+    </div>
+  );
+}
+
+function MilestonePanel({
+  project,
+  milestones,
+}: {
+  project: Project;
+  milestones: Milestone[];
+}) {
+  const router = useRouter();
+  const mutation = useWorkspaceWrite();
+  const [edit, setEdit] = useState<{
+    milestone?: Milestone;
+    opener: HTMLElement;
+  } | null>(null);
+  const close = useCallback(() => setEdit(null), []);
+  const endpoint = `/api/projects/${project.id}/milestones`;
+  const archived = project.state === "archived";
+  const current = milestones.find(
+    (milestone) => milestone.id === edit?.milestone?.id,
+  );
+  return (
+    <section className="workspace-panel">
+      <div className="workspace-heading">
+        <h2>Milestones</h2>
+        {!archived && (
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={(event) => setEdit({ opener: event.currentTarget })}
+          >
+            Add milestone
+          </button>
+        )}
+      </div>
+      {!milestones.length && <p>No milestones yet.</p>}
+      <ol className="workspace-milestone-list">
+        {milestones.map((milestone) => (
+          <li className="workspace-milestone" key={milestone.id}>
+            <label>
+              <input
+                type="checkbox"
+                checked={Boolean(milestone.completedAt)}
+                disabled={archived || mutation.pending}
+                onChange={(event) => {
+                  const completed = event.currentTarget.checked;
+                  void mutation.save(async () => {
+                    await workspaceWrite(
+                      `${endpoint}/${milestone.id}`,
+                      "PATCH",
+                      { version: milestone.version, completed },
+                    );
+                    router.refresh();
+                  });
+                }}
+              />
+              <span>{milestone.title}</span>
+            </label>
+            {!archived && (
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={(event) =>
+                  setEdit({ milestone, opener: event.currentTarget })
+                }
+              >
+                Edit<span className="sr-only"> {milestone.title}</span>
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+      {mutation.error && (
+        <p className="workspace-notice" role="alert">
+          {mutation.error}
+        </p>
+      )}
+      {edit && (
+        <WorkspaceForm
+          title={current ? "Edit milestone" : "Add milestone"}
+          opener={edit.opener}
+          onClose={close}
+          submitLabel={current ? "Save milestone" : "Add milestone"}
+          onSubmit={async (values, requestId) => {
+            const title = field(values, "title");
+            if (current) {
+              await workspaceWrite(`${endpoint}/${current.id}`, "PATCH", {
+                title,
+                version: current.version,
+              });
+            } else {
+              await workspaceWrite(endpoint, "POST", { title, requestId });
+            }
+            router.refresh();
+          }}
+        >
+          <label>
+            Milestone title
+            <input
+              name="title"
+              defaultValue={current?.title}
+              required
+              maxLength={200}
+            />
+          </label>
+        </WorkspaceForm>
+      )}
+    </section>
+  );
+}
+
+export function QuestPage({
+  view,
+  children,
+}: {
+  view: QuestView;
+  children?: ReactNode;
+}) {
+  const { quest, projects } = view;
+  const project = projects.find(({ id }) => id === quest.projectId);
+  const [edit, setEdit] = useState<HTMLElement | null>(null);
+  const close = useCallback(() => setEdit(null), []);
+  return (
+    <div className="workspace-shell">
+      <Link href="/quests">All quests</Link>
+      <header className="workspace-heading">
+        <div>
+          <p className="eyebrow">Quest</p>
+          <h1>{quest.title}</h1>
+        </div>
+        {project?.state !== "archived" && (
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={(event) => setEdit(event.currentTarget)}
+          >
+            Edit quest
+          </button>
+        )}
+      </header>
+      <div className="workspace-project-meta">
+        <span className="workspace-state">{workspaceLabel(quest.status)}</span>
+        {quest.estimateMinutes !== null && (
+          <span>{quest.estimateMinutes} minutes</span>
+        )}
+        {project ? (
+          <Link href={`/quests/projects/${project.id}`}>{project.name}</Link>
+        ) : (
+          <span>No project</span>
+        )}
+        {project?.state === "archived" && <span>Archived project</span>}
+      </div>
+      <section className="workspace-panel">
+        <h2>Notes</h2>
+        <p className="workspace-subtitle">{quest.notes || "No notes yet."}</p>
+        {quest.blockedReason && (
+          <p className="workspace-blocker">Blocked · {quest.blockedReason}</p>
+        )}
+      </section>
+      {children}
+      {edit && (
+        <QuestForm
+          quest={quest}
+          projects={projects}
+          opener={edit}
+          onClose={close}
+        />
+      )}
+    </div>
+  );
+}

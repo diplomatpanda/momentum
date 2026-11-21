@@ -1,8 +1,8 @@
 # Momentum v6 — Codex Build Handoff
 
-Momentum saves Library captures and tags in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same Library.
+Momentum saves Library captures, projects, milestones, and quests in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same workspace.
 
-Hideout, Quests, Crew, and Workshop display labeled sample content. The **Demo** link opens the isolated fixture gallery.
+Crew and Workshop show example companions and their disconnected tools. The **Demo** link opens the isolated fixture gallery.
 
 ## Run locally
 
@@ -14,9 +14,13 @@ Open Capture, enter raw text or a URL, and optionally add context. After the sav
 
 ## Search and tag saved items
 
-Open Search with the button or Ctrl/Cmd+K. Library results open the saved item. Sample projects and quests are labeled and open their sample details. Use filters for type and exact tag, or include archived items. You can search by tag with the main search field empty.
+Open Search with the button or Ctrl/Cmd+K. Library results open the saved item. Project and quest results open their saved details. Use filters for type and exact tag, or include archived items. You can search by tag with the main search field empty.
 
 On a saved item, select **Edit**, enter a tag, and press Enter or use **Add tag**. Tags save with your other edits. Browse shows active items and Archived shows items you can restore.
+
+## Work on projects and quests
+
+Open **Quests** to create a project or a quest. A quest can also stand on its own. Set the project state and append milestones from the project detail. Move a quest through Ready, In progress, Review, and Done. Use a blocker reason to flag what is holding it up. Archive a project to hide it and its quests. The project detail can restore the previous state and all its quests.
 
 ## Review fixture states
 

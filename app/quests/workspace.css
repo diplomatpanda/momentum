@@ -1,0 +1,304 @@
+.workspace-shell {
+  width: min(1160px, 100%);
+  margin: 0 auto;
+  padding: 10px 0 72px;
+}
+
+.workspace-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 18px;
+}
+
+.workspace-heading h1,
+.workspace-shell > h1 {
+  margin: 0.2rem 0 0.5rem;
+  font: 700 clamp(2rem, 4vw, 3rem) var(--serif);
+}
+
+.workspace-subtitle {
+  max-width: 60ch;
+  color: var(--muted);
+}
+
+.workspace-actions,
+.workspace-project-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-toolbar {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 25px 0 16px;
+}
+
+.workspace-toolbar label {
+  display: grid;
+  gap: 4px;
+  min-width: 220px;
+}
+
+.workspace-toolbar select,
+.workspace-form input,
+.workspace-form textarea,
+.workspace-form select {
+  min-height: 44px;
+  padding: 10px 12px;
+  color: var(--ink);
+  font: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.workspace-toolbar select {
+  width: 100%;
+}
+
+.workspace-board {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.workspace-lane,
+.workspace-panel,
+.workspace-empty {
+  min-width: 0;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.workspace-lane {
+  min-height: 240px;
+}
+
+.workspace-lane-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.workspace-lane-title h2,
+.workspace-panel h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.workspace-lane-title span {
+  color: var(--muted);
+}
+
+.workspace-quest-card {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  margin-bottom: 8px;
+  padding: 13px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  text-decoration: none;
+  background: #191a2e;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.workspace-quest-card:hover,
+.workspace-quest-card:focus-visible {
+  border-color: var(--plum);
+}
+
+.workspace-quest-card strong {
+  font-size: 1rem;
+}
+
+.workspace-quest-card > span:not(.eyebrow) {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.workspace-list {
+  display: grid;
+  gap: 8px;
+}
+
+.workspace-list .workspace-quest-card {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.workspace-state {
+  padding: 5px 10px;
+  color: #ddc6ed;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: #322940;
+  border: 1px solid #514563;
+  border-radius: 99px;
+}
+
+.workspace-blocker {
+  color: #f3ce90 !important;
+}
+
+.workspace-empty {
+  padding: 42px 18px;
+  text-align: center;
+}
+
+.workspace-empty h2 {
+  margin: 0 0 8px;
+  font: 700 1.5rem var(--serif);
+}
+
+.workspace-empty p,
+.workspace-notice {
+  color: var(--muted);
+}
+
+.workspace-notice {
+  padding: 10px 12px;
+  background: #321f2b;
+  border: 1px solid #754a4a;
+  border-radius: 8px;
+}
+
+.workspace-panel {
+  margin-top: 16px;
+}
+
+.workspace-milestone {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+}
+
+.workspace-milestone label,
+.workspace-record-links li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+
+.workspace-record-links li {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+
+.workspace-milestone input {
+  accent-color: var(--plum);
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+}
+
+.workspace-shell :is(h1, h2, p, a, summary) {
+  overflow-wrap: anywhere;
+}
+
+.workspace-heading > *,
+.workspace-toolbar label,
+.workspace-form :is(label, input, select, textarea) {
+  min-width: 0;
+}
+
+.workspace-form :is(input, select, textarea) {
+  max-width: 100%;
+}
+
+.workspace-subtitle {
+  white-space: pre-wrap;
+}
+
+.workspace-form {
+  display: grid;
+  gap: 14px;
+}
+
+.workspace-form label {
+  display: grid;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.workspace-form .primary-button {
+  justify-self: start;
+}
+
+.workspace-shell button:focus-visible,
+.workspace-shell a:focus-visible,
+.workspace-shell select:focus-visible,
+.workspace-shell input:focus-visible,
+.workspace-shell textarea:focus-visible {
+  outline: 3px solid var(--plum);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1099px) {
+  .workspace-board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 699px) {
+  .workspace-shell {
+    padding-inline: 0;
+  }
+
+  .workspace-heading {
+    display: grid;
+  }
+
+  .workspace-toolbar {
+    display: grid;
+    align-items: stretch;
+  }
+
+  .workspace-toolbar label {
+    min-width: 0;
+  }
+
+  .workspace-board {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-actions {
+    width: 100%;
+  }
+
+  .workspace-actions button {
+    flex: 1 1 140px;
+  }
+
+  .workspace-list .workspace-quest-card {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 380px) {
+  .workspace-shell {
+    padding-inline: 0;
+  }
+
+  .workspace-lane,
+  .workspace-panel,
+  .workspace-empty {
+    padding: 12px;
+  }
+}
