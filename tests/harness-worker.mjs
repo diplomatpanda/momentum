@@ -82,9 +82,9 @@ async function seed(
     VALUES(${projectId},${randomUUID()},${`Harness test ${suffix}`},'active',now(),now())`;
   await sql`INSERT INTO quests(id,request_id,project_id,title,status,created_at,updated_at)
     VALUES(${questId},${randomUUID()},${projectId},${`Harness quest ${suffix}`},'in_progress',now(),now())`;
-  await sql`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,scenario,status,scope,adapter_id,model,harness_version,native_session_id,execution_key,cleanup_pending,next_step_at)
+  await sql`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,scenario,status,scope,adapter_id,model,harness_version,native_session_id,execution_key,cleanup_pending)
     VALUES(${runId},${questId},${agentId},${randomUUID()},'draft',${status},${JSON.stringify(scope())}::text::jsonb,
-      ${adapterId},${`fixture/${adapterId}`},'fixture-1',${options.nativeSessionId ?? null},${options.executionKey ?? null},${options.cleanupPending ?? false},${options.nextStepAt ?? new Date()})`;
+      ${adapterId},${`fixture/${adapterId}`},'fixture-1',${options.nativeSessionId ?? null},${options.executionKey ?? null},${options.cleanupPending ?? false})`;
   return { projectId, questId, runId };
 }
 
@@ -416,7 +416,6 @@ test(
           nativeSessionId: "ses-stale",
           executionKey,
           cleanupPending: true,
-          nextStepAt: new Date(Date.now() - 1_000),
         },
       );
       await worker.runOnce();
@@ -576,7 +575,6 @@ test(
           nativeSessionId: "ses-unconfirmed",
           executionKey: randomUUID(),
           cleanupPending: true,
-          nextStepAt: new Date(Date.now() - 1_000),
         },
       );
       await worker.runOnce();
