@@ -1,3 +1,5 @@
+import type { CompanionInstructions } from "../lib/harness";
+
 export type RunScenario = "draft" | "approval";
 export type RunStatus =
   | "queued"
@@ -5,7 +7,8 @@ export type RunStatus =
   | "awaiting_approval"
   | "completed"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "blocked";
 
 export type RunScopeItem = {
   id: string;
@@ -21,6 +24,7 @@ export type RunScope = {
   items: RunScopeItem[];
   capabilityIds: string[];
   revisionNote?: string;
+  companion?: CompanionInstructions;
 };
 
 export type WorkerResult = {

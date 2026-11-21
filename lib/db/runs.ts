@@ -1,4 +1,5 @@
-import { allowsSimulationCapability, type CapabilityId } from "../agent-policy";
+import { allowsHarnessCapability, type CapabilityId } from "../agent-policy";
+import { MOCK_HARNESS, OPENCODE_HARNESS, type HarnessOption } from "../harness";
 import type { readRunCommand } from "../run-input";
 import type {
   Assignment,
@@ -11,6 +12,7 @@ import type {
 } from "../runs";
 import { WorkspaceError } from "../workspace";
 import { getDb } from "./client";
+import { getHarnessAvailability } from "./harnesses";
 import { recordProjectEvent } from "./workspace";
 
 type Tx = ReturnType<typeof getDb>["sql"];
@@ -22,6 +24,9 @@ const openRun = (sql: Tx) => sql`
 `;
 const date = (value: unknown) =>
   value instanceof Date ? value.toISOString() : String(value);
+const optionalString = (value: unknown) =>
+  value == null ? null : String(value);
+const optionalDate = (value: unknown) => (value == null ? null : date(value));
 const conflict = (message: string): never => {
   throw new WorkspaceError(message, 409);
 };
@@ -31,6 +36,10 @@ const missing = (message: string): never => {
 
 function summary(row: Row): RunSummary {
   const scope = row.scope as RunScope;
+  const harnessId = String(row.adapter_id);
+  const harness = [MOCK_HARNESS, OPENCODE_HARNESS].find(
+    ({ id }) => id === harnessId,
+  );
   return {
     id: String(row.id),
     questId: String(row.quest_id),
@@ -38,6 +47,15 @@ function summary(row: Row): RunSummary {
     agentName: String(row.agent_name),
     questTitle: scope.questTitle,
     previousRunId: row.previous_run_id ? String(row.previous_run_id) : null,
+    harnessId,
+    harnessName: harness?.name ?? harnessId,
+    simulated: harnessId === MOCK_HARNESS.id,
+    model: optionalString(row.model),
+    harnessVersion: optionalString(row.harness_version),
+    nativeSessionId: optionalString(row.native_session_id),
+    startedAt: optionalDate(row.started_at),
+    finishedAt: optionalDate(row.finished_at),
+    cancellationRequestedAt: optionalDate(row.cancellation_requested_at),
     scenario: row.scenario as RunSummary["scenario"],
     status: row.status as RunSummary["status"],
     reviewState: row.review_state as RunSummary["reviewState"],
@@ -89,7 +107,7 @@ async function assignmentOptions(
   sql: Tx,
   quest: Row,
 ): Promise<AssignmentOptions> {
-  const [agents, items, workerAvailable] = await Promise.all([
+  const [agents, items, { workerAvailable, harnesses }] = await Promise.all([
     sql`SELECT a.id,a.name,a.version,
       ARRAY(SELECT g.capability_id FROM agent_grants g WHERE g.agent_id=a.id AND g.enabled
         AND g.capability_id IN ('read_library','write_draft') ORDER BY g.capability_id) AS capabilities
@@ -99,7 +117,7 @@ async function assignmentOptions(
       String(quest.id),
       quest.project_id ? String(quest.project_id) : null,
     ),
-    workerIsAvailable(sql),
+    getHarnessAvailability(sql),
   ]);
   return {
     quest: {
@@ -115,6 +133,7 @@ async function assignmentOptions(
       capabilityIds: agent.capabilities as CapabilityId[],
     })),
     items,
+    harnesses,
     workerAvailable,
     ...(!workerAvailable
       ? { unavailableReason: "The simulation worker is unavailable." }
@@ -251,7 +270,7 @@ async function validateScope(
   assignment: Assignment,
   allowedLane: "ready" | "review",
   revisionNote?: string,
-): Promise<RunScope> {
+): Promise<{ scope: RunScope; harness: HarnessOption }> {
   const { quest, projectId, state } = locked;
   if (quest.version !== assignment.questVersion)
     conflict("The quest changed. Refresh the preview before assigning.");
@@ -259,12 +278,14 @@ async function validateScope(
     conflict("The quest must be unblocked and in the expected lane.");
   if (projectId && (!state || !["idea", "exploring", "active"].includes(state)))
     conflict("Resume the project before starting a new simulation.");
-  if (!(await workerIsAvailable(tx)))
-    conflict(
-      "The simulation worker is unavailable. Try again when it returns.",
-    );
+  const { harnesses } = await getHarnessAvailability(tx);
+  const harness = harnesses.find(({ id }) => id === assignment.harnessId);
+  if (!harness?.available)
+    return conflict("The selected runner is unavailable.");
+  if (assignment.scenario === "approval" && !harness.features.simulatedApproval)
+    conflict("This runner does not support the demo approval scenario.");
   const [agent] =
-    await tx`SELECT id,version,enabled FROM agents WHERE id=${assignment.agentId}
+    await tx`SELECT id,version,enabled,name,role,instructions,specialties FROM agents WHERE id=${assignment.agentId}
     AND owner_key='local' FOR UPDATE`;
   if (!agent?.enabled)
     conflict("Enable the companion before assigning a simulation.");
@@ -274,13 +295,12 @@ async function validateScope(
     await tx`SELECT capability_id FROM agent_grants WHERE agent_id=${assignment.agentId} AND enabled`
   ).map((grant) => String(grant.capability_id));
   const selected = assignment.capabilityIds;
+  const allowed = (id: string) =>
+    allowsHarnessCapability(id, grants, selected, harness.capabilities);
   if (
-    !allowsSimulationCapability("write_draft", grants, selected) ||
-    (assignment.items.length > 0 &&
-      !allowsSimulationCapability("read_library", grants, selected)) ||
-    selected.some(
-      (capability) => !allowsSimulationCapability(capability, grants, selected),
-    ) ||
+    !allowed("write_draft") ||
+    (assignment.items.length > 0 && !allowed("read_library")) ||
+    selected.some((capability) => !allowed(capability)) ||
     (assignment.items.length === 0 && selected.includes("read_library"))
   )
     conflict(
@@ -308,6 +328,12 @@ async function validateScope(
     questNotes: assignment.includeQuestNotes ? String(quest.notes) : null,
     items,
     capabilityIds: selected,
+    companion: {
+      name: String(agent.name),
+      role: String(agent.role),
+      instructions: String(agent.instructions),
+      specialties: agent.specialties as string[],
+    },
     ...(revisionNote ? { revisionNote } : {}),
   };
   if (Buffer.byteLength(JSON.stringify(scope), "utf8") > 32768)
@@ -315,22 +341,31 @@ async function validateScope(
       "Select a smaller set of inputs. A simulation can include up to 32 KiB of approved content.",
       400,
     );
-  return scope;
+  return { scope, harness };
 }
 
 async function enqueue(
   tx: Tx,
   locked: Awaited<ReturnType<typeof lockQuest>>,
   assignment: Assignment,
-  scope: RunScope,
+  { scope, harness }: { scope: RunScope; harness: HarnessOption },
   previous: string | null,
 ) {
   const id = crypto.randomUUID();
-  await tx`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,previous_run_id,scenario,scope,status)
+  await tx`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,previous_run_id,scenario,scope,status,adapter_id,model,harness_version)
     VALUES(${id},${locked.quest.id},${assignment.agentId},${assignment.requestId},${previous},
-      ${assignment.scenario},${JSON.stringify(scope)}::text::jsonb,'queued')`;
-  await recordEvent(tx, id, "queued", { previousRunId: previous });
-  await changeLane(tx, locked, "in_progress", "simulation_queued", id);
+      ${assignment.scenario},${JSON.stringify(scope)}::text::jsonb,'queued',${harness.id},${harness.model ?? null},${harness.version ?? null})`;
+  await recordEvent(tx, id, "queued", {
+    previousRunId: previous,
+    harnessId: harness.id,
+  });
+  await changeLane(
+    tx,
+    locked,
+    "in_progress",
+    harness.simulated ? "simulation_queued" : "run_queued",
+    id,
+  );
   return { id };
 }
 
@@ -343,11 +378,12 @@ export async function assignSimulation(
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${assignment.requestId},131))`;
     const locked = await lockQuest(tx, questId);
     const [replay] =
-      await tx`SELECT id,quest_id,agent_id,previous_run_id FROM agent_runs WHERE request_id=${assignment.requestId}`;
+      await tx`SELECT id,quest_id,agent_id,previous_run_id,adapter_id FROM agent_runs WHERE request_id=${assignment.requestId}`;
     if (replay) {
       if (
         replay.quest_id !== questId ||
         replay.agent_id !== assignment.agentId ||
+        replay.adapter_id !== assignment.harnessId ||
         replay.previous_run_id
       )
         conflict("This request ID belongs to another assignment.");
@@ -396,6 +432,7 @@ export async function commandSimulation(id: string, input: Command) {
     const executing = ["queued", "running", "awaiting_approval"].includes(
       String(run.status),
     );
+    const prefix = run.adapter_id === MOCK_HARNESS.id ? "simulation" : "run";
     const data = {
       command: input.action,
       ...(input.note ? { note: input.note } : {}),
@@ -406,7 +443,7 @@ export async function commandSimulation(id: string, input: Command) {
       if (
         revision
           ? !pending
-          : !["failed", "cancelled"].includes(String(run.status))
+          : !["failed", "cancelled", "blocked"].includes(String(run.status))
       )
         conflict(
           "This simulation is outside the state required for that action.",
@@ -464,9 +501,22 @@ export async function commandSimulation(id: string, input: Command) {
 
     if (input.action === "cancel") {
       if (!executing) conflict("Only an open simulation can be cancelled.");
+      if (run.adapter_id !== MOCK_HARNESS.id && run.status === "running") {
+        if (run.cancellation_requested_at)
+          conflict("Cancellation is already pending.");
+        await tx`UPDATE agent_runs SET cancellation_requested_at=now(),updated_at=now(),version=version+1 WHERE id=${id}`;
+        await recordEvent(
+          tx,
+          id,
+          "cancellation_requested",
+          data,
+          input.requestId,
+        );
+        return { id };
+      }
       await tx`UPDATE run_approvals SET status='cancelled',decided_at=now() WHERE run_id=${id} AND status='pending'`;
-      await tx`UPDATE agent_runs SET status='cancelled',updated_at=now(),version=version+1 WHERE id=${id}`;
-      await changeLane(tx, locked, "ready", "simulation_cancelled", id);
+      await tx`UPDATE agent_runs SET status='cancelled',finished_at=now(),updated_at=now(),version=version+1 WHERE id=${id}`;
+      await changeLane(tx, locked, "ready", prefix + "_cancelled", id);
       await recordEvent(tx, id, "cancelled", data, input.requestId);
       return { id };
     }
@@ -484,7 +534,7 @@ export async function commandSimulation(id: string, input: Command) {
       tx,
       locked,
       accepted ? "done" : "ready",
-      accepted ? "simulation_accepted" : "simulation_discarded",
+      prefix + (accepted ? "_accepted" : "_discarded"),
       id,
     );
     await recordEvent(

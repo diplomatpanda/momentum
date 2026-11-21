@@ -24,15 +24,15 @@ async function run() {
   if (healthOnly) return health();
   if (!databaseUrl) throw new Error("DATABASE_URL is required for the worker");
   const worker = createWorker(databaseUrl);
-  let stopping = false;
+  const stopping = new AbortController();
   const stop = () => {
-    stopping = true;
+    stopping.abort();
   };
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
   try {
-    while (!stopping) {
-      await worker.runOnce();
+    while (!stopping.signal.aborted) {
+      await worker.runOnce(stopping.signal);
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   } finally {

@@ -1190,7 +1190,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
       (navigationPath === href || navigationPath.startsWith(href + "/")),
   );
   const breadcrumb = pathname.startsWith("/runs/")
-    ? "Quests / Simulation"
+    ? "Quests / Run"
     : pathname.startsWith("/quests/projects/")
       ? "Quests / Project"
       : pathname.startsWith("/quests/")

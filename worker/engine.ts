@@ -1,11 +1,14 @@
 import crypto from "node:crypto";
 import postgres, { type Sql } from "postgres";
-import { allowsSimulationCapability } from "../lib/agent-policy";
-import { simulatedArtifact } from "./simulation";
-import type { RunScope, WorkerResult } from "./types";
+import type { HarnessAdapter } from "./adapters/contract";
+import { configuredHarnesses, type HarnessRegistry } from "./adapters/registry";
+import { appendEvent, heartbeat } from "./journal";
+import { claimLive, executeClaim, type LiveAction } from "./live-execution";
+import { parseScope, scopedPermissions } from "./scope";
+import type { WorkerResult } from "./types";
 
+// Keep the deployment's existing advisory lock across the migration.
 const WORKER_LOCK = "momentum:simulation-worker";
-const WORKER_ID = process.env.MOMENTUM_WORKER_ID?.trim() || "simulation-worker";
 
 type Candidate = { id: string };
 type RunRow = {
@@ -19,79 +22,10 @@ type RunRow = {
   scope: unknown;
 };
 
-function parseScope(value: unknown): RunScope | null {
-  if (!value || typeof value !== "object") return null;
-  const record = value as Record<string, unknown>;
-  if (
-    typeof record.goal !== "string" ||
-    typeof record.questTitle !== "string" ||
-    !(record.questNotes === null || typeof record.questNotes === "string") ||
-    !Array.isArray(record.items) ||
-    !Array.isArray(record.capabilityIds) ||
-    !record.capabilityIds.every((id) => typeof id === "string")
-  ) {
-    return null;
-  }
-  const items = Array.isArray(record.items) ? record.items : [];
-  if (
-    !items.every((item) => {
-      if (!item || typeof item !== "object") return false;
-      const row = item as Record<string, unknown>;
-      return (
-        typeof row.id === "string" &&
-        typeof row.version === "number" &&
-        typeof row.title === "string" &&
-        typeof row.body === "string"
-      );
-    })
-  ) {
-    return null;
-  }
-  return {
-    goal: record.goal,
-    questTitle: record.questTitle,
-    questNotes: record.questNotes,
-    items: items as RunScope["items"],
-    capabilityIds: record.capabilityIds,
-    revisionNote:
-      typeof record.revisionNote === "string" ? record.revisionNote : undefined,
-  };
-}
-
-async function heartbeat(tx: Sql, status: "idle" | "working" | "error") {
-  await tx`
-    INSERT INTO worker_heartbeat (id, checked_at, worker_id, status)
-    VALUES (1, now(), ${WORKER_ID}, ${status})
-    ON CONFLICT (id) DO UPDATE SET
-      checked_at = EXCLUDED.checked_at,
-      worker_id = EXCLUDED.worker_id,
-      status = EXCLUDED.status
-  `;
-}
-
-async function appendEvent(
-  tx: Sql,
-  runId: string,
-  type: string,
-  payload: Record<string, unknown>,
-) {
-  const sequenceRows = await tx<{ sequence: number }[]>`
-    SELECT COALESCE(MAX(sequence), 0) + 1 AS sequence
-    FROM run_events
-    WHERE run_id = ${runId}
-  `;
-  await tx`
-    INSERT INTO run_events (id, run_id, sequence, type, payload, created_at)
-    VALUES (
-      ${crypto.randomUUID()}, ${runId}, ${sequenceRows[0].sequence}, ${type},
-      ${JSON.stringify(payload)}::text::jsonb, now()
-    )
-  `;
-}
-
 async function processCandidate(
   sql: Sql,
   candidate: Candidate,
+  adapter: HarnessAdapter,
 ): Promise<WorkerResult> {
   const tx = sql;
   const questRows = await tx<
@@ -123,43 +57,16 @@ async function processCandidate(
   const run = runs[0];
   if (!run) return { processed: false, status: "idle" };
 
-  const agentRows = await tx<{ enabled: boolean }[]>`
-      SELECT enabled FROM agents WHERE id = ${run.agent_id} AND owner_key='local' FOR UPDATE
-    `;
   const scope = parseScope(run.scope);
-  const grantedRows = await tx<{ capability_id: string }[]>`
-      SELECT capability_id FROM agent_grants
-      WHERE agent_id = ${run.agent_id} AND enabled = TRUE
-    `;
-  const granted = grantedRows.map((row) => row.capability_id);
-  const required = scope?.capabilityIds ?? [];
-  const missingRequired = !required.includes("write_draft")
-    ? "write_draft"
-    : scope && scope.items.length && !required.includes("read_library")
-      ? "read_library"
-      : undefined;
-  const denied =
-    scope?.capabilityIds.find(
-      (id) => !allowsSimulationCapability(id, granted, required),
-    ) ?? missingRequired;
-  let missingReference = false;
-  if (scope) {
-    for (const item of scope.items) {
-      const refs = await tx<{ id: string }[]>`
-          SELECT ci.id
-          FROM content_items ci
-          WHERE ci.id = ${item.id} AND ci.owner_key='local' AND ci.status = 'active'
-            AND (
-              EXISTS (SELECT 1 FROM quests q WHERE q.id=${run.quest_id} AND q.source_item_id=ci.id)
-              OR EXISTS (SELECT 1 FROM quest_library_items qli
-                WHERE qli.quest_id = ${run.quest_id} AND qli.item_id = ci.id)
-              OR EXISTS (SELECT 1 FROM project_library_items pli
-                WHERE pli.project_id = ${quest.project_id} AND pli.item_id = ci.id)
-            )
-        `;
-      if (!refs.length) missingReference = true;
-    }
-  }
+  const denied = scope
+    ? await scopedPermissions(
+        tx,
+        run,
+        scope,
+        quest.project_id,
+        adapter.descriptor.capabilities,
+      )
+    : null;
   const validStep = run.next_step <= (run.scenario === "approval" ? 2 : 1);
   const needsApprovedProposal =
     run.scenario === "approval" && run.next_step === 2;
@@ -173,27 +80,16 @@ async function processCandidate(
     quest.status !== "in_progress" ||
     Boolean(quest.blocked_reason?.trim()) ||
     closedProject;
-  if (
-    !agentRows[0]?.enabled ||
-    !scope ||
-    denied ||
-    missingReference ||
-    missingApproval ||
-    unavailableQuest ||
-    !validStep
-  ) {
+  if (!scope || denied || missingApproval || unavailableQuest || !validStep) {
     let reason = "Simulation capability is not granted.";
-    if (!agentRows[0]?.enabled) reason = "The companion is unavailable.";
-    else if (!scope || !validStep)
-      reason = "The saved simulation scope is invalid.";
-    else if (missingReference)
-      reason = "A selected Library reference is no longer available.";
+    if (!scope || !validStep) reason = "The saved simulation scope is invalid.";
+    else if (denied) reason = denied;
     else if (missingApproval) reason = "The saved proposal needs approval.";
     else if (unavailableQuest)
       reason = "The quest is no longer available for this simulation.";
     await tx`
         UPDATE agent_runs
-        SET status = 'failed', error_message = ${reason}, updated_at = now(), version = version + 1
+        SET status = 'failed', error_message = ${reason}, finished_at = now(), updated_at = now(), version = version + 1
         WHERE id = ${run.id} AND status = ${run.status} AND version = ${run.version}
       `;
     if (!closedProject)
@@ -212,7 +108,6 @@ async function processCandidate(
         VALUES (${crypto.randomUUID()}, ${quest.project_id}, 'simulation_failed',
         ${JSON.stringify({ title: quest.title, questId: run.quest_id, runId: run.id })}::text::jsonb, now())`;
     }
-    await heartbeat(tx, "working");
     return {
       processed: true,
       runId: run.id,
@@ -228,12 +123,11 @@ async function processCandidate(
     });
     await tx`
         UPDATE agent_runs
-        SET status = 'running', next_step = 1, next_step_at = now() + interval '2 seconds',
+        SET status = 'running', next_step = 1, started_at = COALESCE(started_at, now()), next_step_at = now() + interval '2 seconds',
             updated_at = now(), version = version + 1
         WHERE id = ${run.id} AND status IN ('queued', 'running') AND version = ${run.version}
       `;
     await appendEvent(tx, run.id, "checkpoint", { nextStep: 1 });
-    await heartbeat(tx, "working");
     return { processed: true, runId: run.id, status: "running", nextStep: 1 };
   }
 
@@ -249,7 +143,6 @@ async function processCandidate(
             updated_at = now(), version = version + 1
         WHERE id = ${run.id} AND status IN ('queued', 'running') AND version = ${run.version}
       `;
-    await heartbeat(tx, "working");
     return {
       processed: true,
       runId: run.id,
@@ -258,10 +151,30 @@ async function processCandidate(
     };
   }
 
-  const artifact = simulatedArtifact(scope);
+  const signal = AbortSignal.timeout(1000);
+  const input = {
+    runId: run.id,
+    scope,
+    companion: scope.companion ?? {
+      name: "",
+      role: "",
+      instructions: "",
+      specialties: [],
+    },
+  };
+  const session = await adapter.start(input, signal);
+  const artifact = await adapter.execute(session, input, {
+    signal,
+    authorize: async () => {},
+    emit: async () => {},
+  });
+  const checksum = crypto
+    .createHash("sha256")
+    .update(artifact.body)
+    .digest("hex");
   await tx`
       INSERT INTO run_artifacts (id, run_id, body, checksum, created_at)
-      VALUES (${crypto.randomUUID()}, ${run.id}, ${artifact.body}, ${artifact.checksum}, now())
+      VALUES (${crypto.randomUUID()}, ${run.id}, ${artifact.body}, ${checksum}, now())
     `;
   await appendEvent(tx, run.id, "simulation_completed", {
     title: quest.title,
@@ -270,7 +183,7 @@ async function processCandidate(
   });
   await tx`
       UPDATE agent_runs
-      SET status = 'completed', review_state = 'pending', next_step_at = now(),
+      SET status = 'completed', review_state = 'pending', next_step_at = now(), finished_at = now(),
           updated_at = now(), version = version + 1
       WHERE id = ${run.id} AND status IN ('queued', 'running') AND version = ${run.version}
     `;
@@ -285,7 +198,6 @@ async function processCandidate(
           ${JSON.stringify({ title: quest.title, questId: run.quest_id, runId: run.id })}::text::jsonb, now())
       `;
   }
-  await heartbeat(tx, "working");
   return {
     processed: true,
     runId: run.id,
@@ -294,44 +206,57 @@ async function processCandidate(
   };
 }
 
-export async function runOnce(sql: Sql): Promise<WorkerResult> {
-  let result: WorkerResult = { processed: false, status: "idle" };
+async function runOnce(
+  sql: Sql,
+  registry: HarnessRegistry,
+  stopping: AbortSignal,
+): Promise<WorkerResult> {
   try {
-    await sql.begin(async (tx) => {
-      const lock = await tx<{ locked: boolean }[]>`
+    const result = await sql.begin(
+      async (tx): Promise<WorkerResult | LiveAction> => {
+        const [lock] = await tx<{ locked: boolean }[]>`
         SELECT pg_try_advisory_xact_lock(hashtext(${WORKER_LOCK})) AS locked
       `;
-      if (!lock[0]?.locked) return;
-      await heartbeat(tx, "idle");
-      const running = await tx<Candidate[]>`
-        SELECT id FROM agent_runs
-        WHERE status = 'running' AND owner_key='local'
-        ORDER BY next_step_at ASC, created_at ASC, id ASC
+        if (!lock?.locked) return { processed: false, status: "idle" };
+        await heartbeat(tx, "idle", registry.connections());
+        const [active] = await tx<(Candidate & { adapter_id: string })[]>`
+        SELECT id,adapter_id FROM agent_runs
+        WHERE owner_key='local' AND (status='running' OR cleanup_pending)
+        ORDER BY CASE WHEN status='running' THEN 0 ELSE 1 END,next_step_at,created_at,id
         LIMIT 1
       `;
-      const queued = running.length
-        ? []
-        : await tx<Candidate[]>`
-            SELECT r.id FROM agent_runs r
-            WHERE r.status = 'queued' AND r.owner_key='local' AND r.next_step_at <= now()
-            ORDER BY r.next_step_at ASC, r.created_at ASC, r.id ASC
-            LIMIT 1
-          `;
-      const candidate = running[0] ?? queued[0];
-      if (!candidate) return;
-      result = await processCandidate(tx, candidate);
-    });
-    return result;
+        const [candidate] = active
+          ? [active]
+          : await tx<(Candidate & { adapter_id: string })[]>`
+        SELECT id,adapter_id FROM agent_runs
+        WHERE status='queued' AND owner_key='local' AND next_step_at<=now()
+        ORDER BY next_step_at,created_at,id LIMIT 1
+      `;
+        if (!candidate || stopping.aborted)
+          return { processed: false, status: "idle" };
+        if (candidate.adapter_id !== "mock")
+          return claimLive(tx, candidate.id, registry);
+        const mock = registry.get("mock");
+        if (!mock) return { processed: false, status: "idle" };
+        return processCandidate(tx, candidate, mock);
+      },
+    );
+    return "kind" in result
+      ? await executeClaim(sql, result, registry.connections(), stopping)
+      : result;
   } catch (error) {
     console.error(
-      "Simulation worker transaction rolled back.",
+      "Worker operation rolled back.",
       error instanceof Error ? error.name : "unknown",
     );
     return { processed: false, status: "idle" };
   }
 }
 
-export function createWorker(databaseUrl: string) {
+export function createWorker(
+  databaseUrl: string,
+  registry = configuredHarnesses(),
+) {
   const sql = postgres(databaseUrl, {
     max: 1,
     idle_timeout: 20,
@@ -339,5 +264,23 @@ export function createWorker(databaseUrl: string) {
     prepare: false,
     onnotice: () => undefined,
   });
-  return { sql, runOnce: () => runOnce(sql) };
+  let checkedAt = 0;
+  let current: Promise<WorkerResult> | undefined;
+  return {
+    sql,
+    runOnce(stopping = new AbortController().signal): Promise<WorkerResult> {
+      if (!current) {
+        current = (async () => {
+          if (Date.now() - checkedAt > 6000) {
+            await registry.refresh();
+            checkedAt = Date.now();
+          }
+          return runOnce(sql, registry, stopping);
+        })().finally(() => {
+          current = undefined;
+        });
+      }
+      return current;
+    },
+  };
 }

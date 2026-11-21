@@ -80,7 +80,11 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
               className="live-agent-status"
               aria-label={`${agent.name} availability`}
             >
-              <span>Disconnected</span>
+              <span>
+                {agent.connectionStatus === "available"
+                  ? "Local runner available"
+                  : "Disconnected"}
+              </span>
               <span>
                 {agent.simulationAvailable
                   ? "Simulation available"
@@ -117,10 +121,7 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
       </div>
       <section className="panel rules-panel">
         <h2>Camp rules</h2>
-        <p>
-          Recruitment is saved locally. Enabled companions can run local
-          simulations with permissions set in Workshop.
-        </p>
+        <p>Enabled companions use the permissions set in Workshop.</p>
       </section>
     </>
   );

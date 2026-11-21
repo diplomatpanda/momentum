@@ -99,11 +99,25 @@ export function allowsSimulationCapability(
   granted: readonly string[],
   scoped: readonly string[],
 ): boolean {
+  return allowsHarnessCapability(capability, granted, scoped, [
+    "read_library",
+    "write_draft",
+  ]);
+}
+
+export function allowsHarnessCapability(
+  capability: unknown,
+  granted: readonly string[],
+  scoped: readonly string[],
+  supported: readonly string[],
+): boolean {
   if (!isCapabilityId(capability)) return false;
-  if (!granted.includes(capability) || !scoped.includes(capability)) {
-    return false;
-  }
-  return capabilityDefinition(capability)?.simulationAvailable === true;
+  return (
+    (capability === "read_library" || capability === "write_draft") &&
+    granted.includes(capability) &&
+    scoped.includes(capability) &&
+    supported.includes(capability)
+  );
 }
 
 export function simulationCapabilities(

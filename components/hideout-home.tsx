@@ -149,7 +149,7 @@ function AttentionItems({ items }: { items: HideoutQuest[] }) {
                 {item.attentionRun?.kind === "approval"
                   ? "Demo approval"
                   : item.attentionRun?.kind === "review"
-                    ? "Review simulation"
+                    ? "Review run"
                     : item.status === "review"
                       ? "Review"
                       : item.blockedReason
@@ -181,7 +181,7 @@ function CrewSummary({ crew }: { crew: AgentProfile[] | null }) {
       )}
       {crew
         ?.filter((agent) => agent.enabled)
-        .map(({ id, templateId, name, role, currentRun }) => (
+        .map(({ id, templateId, name, role, currentRun, connectionStatus }) => (
           <div className="crew-row" key={id}>
             <Avatar agent={templateId} size="sm" />
             <div>
@@ -195,7 +195,11 @@ function CrewSummary({ crew }: { crew: AgentProfile[] | null }) {
                 {runStatusLabel(currentRun.status)}
               </Link>
             ) : (
-              <span className="status-pill">Disconnected</span>
+              <span className="status-pill">
+                {connectionStatus === "available"
+                  ? "Runner available"
+                  : "Disconnected"}
+              </span>
             )}
           </div>
         ))}

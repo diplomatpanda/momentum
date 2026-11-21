@@ -75,6 +75,20 @@ function eventText({ type, payload }: ProjectEvent) {
       return `Accepted the simulated result for “${title}”.`;
     case "simulation_discarded":
       return `Discarded the simulated result for “${title}”.`;
+    case "run_queued":
+      return `Queued an agent run for “${title}”.`;
+    case "run_completed":
+      return `The result for “${title}” is ready to review.`;
+    case "run_failed":
+      return `The agent run for “${title}” failed.`;
+    case "run_blocked":
+      return `The agent run for “${title}” is blocked.`;
+    case "run_cancelled":
+      return `Cancelled the agent run for “${title}”.`;
+    case "run_accepted":
+      return `Accepted the result for “${title}”.`;
+    case "run_discarded":
+      return `Discarded the result for “${title}”.`;
     case "checkpoint_saved":
       return "Saved a checkpoint.";
     default:
@@ -169,7 +183,15 @@ export function ProjectResume({ view }: { view: ProjectView }) {
           <ol className="resume-events">
             {events.map((event) => (
               <li key={event.id}>
-                <span>{eventText(event)}</span>
+                <span>
+                  {eventText(event)}{" "}
+                  {event.type === "run_accepted" &&
+                    typeof event.payload.runId === "string" && (
+                      <Link href={`/runs/${event.payload.runId}`}>
+                        Open accepted result
+                      </Link>
+                    )}
+                </span>
                 <time dateTime={event.createdAt}>
                   {eventDate.format(new Date(event.createdAt))}
                 </time>
