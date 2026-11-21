@@ -1,0 +1,76 @@
+# Opt in by adding this file to the existing Momentum Compose stack.
+services:
+  worker:
+    environment:
+      MOMENTUM_OPENCODE_MODEL: momentum/draft
+    networks: [database, runner]
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "node", "/app/worker-dist/worker/main.js", "--health"]
+      interval: 20s
+      timeout: 5s
+      retries: 4
+
+  opencode:
+    build:
+      context: "${MOMENTUM_SOURCE_DIR:?set the reviewed Momentum source directory}/ops/opencode"
+    restart: unless-stopped
+    networks:
+      runner:
+        aliases: [momentum-opencode]
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777,noexec,nosuid,nodev
+    cpus: 1.0
+    mem_limit: 1g
+    pids_limit: 64
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: none
+
+  local-model:
+    image: "${MOMENTUM_MODEL_IMAGE:?set a digest-pinned llama.cpp server image}"
+    user: "65532:65532"
+    command:
+      [
+        "--model",
+        "/models/draft.gguf",
+        "--alias",
+        "draft",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080",
+        "--ctx-size",
+        "8192",
+        "--parallel",
+        "1",
+        "--n-predict",
+        "1024",
+      ]
+    networks:
+      runner:
+        aliases: [momentum-model]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    volumes:
+      - type: bind
+        source: "${MOMENTUM_MODEL_FILE:?set an absolute path to the reviewed GGUF file}"
+        target: /models/draft.gguf
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    cpus: 4.0
+    mem_limit: 8g
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: none
+
+networks:
+  runner:
+    internal: true
