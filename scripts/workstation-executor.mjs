@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { chmod, lstat, unlink } from "node:fs/promises";
 import { createServer } from "node:net";
+import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import {
   isRequestId,
@@ -12,6 +14,9 @@ import {
 
 const LOCAL_LEASE_MS = 6000;
 const EXECUTION_TIMEOUT_MS = 95_000;
+const READINESS_TIMEOUT_MS = 25_000;
+const READINESS_REFRESH_MS = 15_000;
+const READINESS_WAIT_MS = 1_000;
 const EVENT_TYPES = new Set([
   "harness_started",
   "harness_step",
@@ -58,6 +63,30 @@ export function createExecutor({
   if (!provider || !version) throw new Error("Unknown workstation executor.");
   let activeRequestId = null;
   let cleanupUncertain = false;
+  let readiness;
+  let pendingProbe;
+
+  async function isReady() {
+    if (readiness && performance.now() < readiness.expiresAt)
+      return readiness.available;
+    pendingProbe ??= Promise.resolve()
+      .then(() => probe(AbortSignal.timeout(READINESS_TIMEOUT_MS)))
+      .catch(() => false)
+      .then((available) => {
+        readiness = {
+          available: available === true,
+          expiresAt: performance.now() + READINESS_REFRESH_MS,
+        };
+        return readiness.available;
+      })
+      .finally(() => {
+        pendingProbe = undefined;
+      });
+    return Promise.race([
+      pendingProbe,
+      delay(READINESS_WAIT_MS, false, { ref: false }),
+    ]);
+  }
 
   async function handle(socket) {
     socket.on("error", () => {});
@@ -75,10 +104,8 @@ export function createExecutor({
       return;
     }
     if (request.action === "probe") {
-      let available = false;
-      if (!cleanupUncertain && !activeRequestId) {
-        available = await probe(AbortSignal.timeout(3000)).catch(() => false);
-      }
+      const available =
+        !cleanupUncertain && !activeRequestId && (await isReady());
       await writeMessage(socket, {
         id: providerId,
         model: provider.model,

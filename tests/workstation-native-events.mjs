@@ -3,6 +3,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import {
   codexEvents,
+  CURSOR_CLI_MODEL,
   cursorEvents,
   verifyCodexThread,
 } from "../ops/workstation/native-events.mjs";
@@ -103,6 +104,18 @@ test("Cursor requires login provenance, Grok 4.7, and a matching successful exit
   assert.throws(
     () => cursorEvents().accept({ ...cursorStart, model: "Grok 4.6" }),
     /Grok 4.7/,
+  );
+  assert.throws(
+    () =>
+      cursorEvents().accept({
+        ...cursorStart,
+        model: `${CURSOR_CLI_MODEL}-fast`,
+      }),
+    /Grok 4.7/,
+  );
+  assert.equal(
+    cursorEvents().accept({ ...cursorStart, model: CURSOR_CLI_MODEL }).type,
+    "harness_started",
   );
   const read = cursorEvents();
   assert.equal(read.accept(cursorStart).type, "harness_started");
@@ -291,6 +304,14 @@ test("Codex process adapter uses the fixed read-only App Server flow", async () 
             }) + "\n",
           );
         if (request.method === "turn/start") {
+          assert.deepEqual(request.params.input, [
+            {
+              type: "text",
+              text: "Read the selected source.",
+              text_elements: [],
+            },
+          ]);
+          assert.equal(request.params.serviceTierForTurn, "default");
           stdout.write(
             JSON.stringify({
               method: "turn/started",

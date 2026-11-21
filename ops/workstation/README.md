@@ -45,11 +45,13 @@ docker compose -f ops/workstation/compose.native.yaml --profile native run --rm 
 ```
 
 Keep the allowance settings at zero until you verify included subscription
-use in the account. Each
-provider has an independent allowance setting and version pin. Run the first
-synthetic draft in rehearsal before enabling the corresponding production
-adapter. The web and worker require the verified version and the enrolled
-machine ID. On Unraid, only the web process receives the machine bearer token.
+use in the account. Each provider has an independent allowance setting and
+version pin. Codex uses Luna 6 and checks the account's remaining included
+quota. Cursor uses the non-fast `grok-4.7-medium` CLI variant and relies on
+the operator's allowance check. Run the first synthetic draft in rehearsal
+before enabling the corresponding production adapter. The web and worker
+require the verified version and the enrolled machine ID. On Unraid, only
+the web process receives the machine bearer token.
 
 The relay mounts both provider sockets under separate paths. Each provider
 mounts only its own socket and profile. The relay state volume contains only

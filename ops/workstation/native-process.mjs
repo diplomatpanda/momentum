@@ -7,6 +7,7 @@ import { once } from "node:events";
 
 import {
   codexEvents,
+  CURSOR_CLI_MODEL,
   cursorEvents,
   verifyCodexThread,
 } from "./native-events.mjs";
@@ -169,7 +170,7 @@ function spawnProvider(provider, options, prompt = "") {
           "--sandbox",
           "enabled",
           "--model",
-          CURSOR_MODEL,
+          CURSOR_CLI_MODEL,
           prompt,
         ];
   return spawn(command, args, {
@@ -190,35 +191,30 @@ function writeJsonLine(process, value) {
 
 async function stopProcess(child) {
   if (!child) return true;
-  if (child.exitCode !== null) return processGroupGone(child.pid);
+  if (child.exitCode !== null || child.signalCode != null)
+    return processGroupGone(child.pid);
   const exited = once(child, "close").then(() => true);
-  let sent = false;
   try {
     if (globalThis.process.platform !== "win32" && child.pid) {
       globalThis.process.kill(-child.pid, "SIGTERM");
-      sent = true;
     } else {
       child.kill("SIGTERM");
-      sent = true;
     }
-  } catch {
-    return false;
+  } catch (error) {
+    return error?.code === "ESRCH" && processGroupGone(child.pid);
   }
   const didExit = await waitForExit(exited, 2000);
-  if (!didExit && child.exitCode === null) {
+  if (!didExit || !processGroupGone(child.pid)) {
     try {
       if (globalThis.process.platform !== "win32" && child.pid)
         globalThis.process.kill(-child.pid, "SIGKILL");
       else child.kill("SIGKILL");
-    } catch {
-      return false;
+    } catch (error) {
+      return error?.code === "ESRCH" && processGroupGone(child.pid);
     }
-    return await waitForExit(
-      once(child, "close").then(() => true),
-      2000,
-    );
+    return (await waitForExit(exited, 2000)) && processGroupGone(child.pid);
   }
-  return sent;
+  return true;
 }
 
 function processGroupGone(pid) {
@@ -286,10 +282,12 @@ async function runCodex(process, prompt, options, onEvent) {
           }
           if (message.id === 2 && message.result?.thread) {
             threadId = verifyCodexThread(account, message.result);
+            options.signal?.throwIfAborted();
             request("turn/start", 3, {
               threadId,
-              input: [{ type: "text", text: prompt }],
+              input: [{ type: "text", text: prompt, text_elements: [] }],
               model: CODEX_MODEL,
+              serviceTierForTurn: "default",
               approvalPolicy: "never",
               sandboxPolicy: { type: "readOnly", networkAccess: false },
             });
@@ -367,6 +365,7 @@ async function runCodex(process, prompt, options, onEvent) {
 }
 
 async function readProbeCommand(provider, args, options) {
+  options.signal?.throwIfAborted();
   const command =
     options.executable ??
     process.env[`MOMENTUM_${provider.id.toUpperCase()}_BIN`] ??
@@ -431,7 +430,12 @@ async function ensureCursorConfig(cwd) {
   await writeFile(join(directory, "cli.json"), config, { mode: 0o600 });
 }
 
+function hasRemainingAllowance(bucket) {
+  return typeof bucket?.usedPercent === "number" && bucket.usedPercent < 100;
+}
+
 async function probeCodex(options) {
+  options.signal?.throwIfAborted();
   const child = spawnProvider(PROVIDERS.codex, options);
   let closeOutput = () => {};
   const timeout = setTimeout(
@@ -456,6 +460,8 @@ async function probeCodex(options) {
       const allowanceOk = Boolean(
         limits &&
         !limits.rateLimitReachedType &&
+        hasRemainingAllowance(limits.primary) &&
+        (!limits.secondary || hasRemainingAllowance(limits.secondary)) &&
         options.allowanceGate === true,
       );
       resolve({
@@ -476,7 +482,7 @@ async function probeCodex(options) {
             new Error("The native probe event was not valid JSON."),
           );
         }
-        if (message.error)
+        if (message.error && [0, 1, 2, 3].includes(message.id))
           return reject(
             new Error("The native provider probe returned an error."),
           );
@@ -488,8 +494,12 @@ async function probeCodex(options) {
             id: 1,
             params: { refreshToken: false },
           });
-          writeJsonLine(child, { method: "account/rateLimits/read", id: 2 });
-          writeJsonLine(child, { method: "model/list", id: 3 });
+          writeJsonLine(child, {
+            method: "account/rateLimits/read",
+            id: 2,
+            params: {},
+          });
+          writeJsonLine(child, { method: "model/list", id: 3, params: {} });
         } else if ([1, 2, 3].includes(message.id)) {
           values.set(message.id, message.result);
           if (values.size === 3) finish();
@@ -529,7 +539,7 @@ async function probeCursor(options) {
   const status = await readProbeCommand(PROVIDERS.cursor, ["status"], options);
   const models = await readProbeCommand(PROVIDERS.cursor, ["models"], options);
   const statusLower = status.toLowerCase();
-  const modelOk = /(?:^|[^\w.-])grok-4\.7(?:$|[^\w.-])/i.test(models);
+  const modelOk = models.split(/[^\w.-]+/).includes(CURSOR_CLI_MODEL);
   const accountOk =
     /\b(logged[ -]in|signed[ -]in|authenticated)\b/.test(statusLower) &&
     !/not (logged|signed|authenticated)|unauthenticated|api[ -]?key|auth[ -]?token|error/.test(
@@ -608,6 +618,7 @@ async function runCursor(process, prompt, options, onEvent) {
 }
 
 export async function runProvider(adapterId, input, options = {}) {
+  options.signal?.throwIfAborted();
   failClosed(options);
   const provider = providerFor(adapterId);
   verifiedVersion(provider, options);
@@ -629,6 +640,10 @@ export async function runProvider(adapterId, input, options = {}) {
   try {
     const ready = await probeProvider(adapterId, {
       ...options,
+      signal: options.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(25_000)])
+        : AbortSignal.timeout(25_000),
+      timeoutMs: 25_000,
       profile,
       cwd,
       environment,
@@ -638,6 +653,7 @@ export async function runProvider(adapterId, input, options = {}) {
     });
     if (!ready.available)
       throw new Error("The native provider readiness gate is closed.");
+    options.signal?.throwIfAborted();
     child = spawnProvider(provider, { ...options, cwd, environment }, prompt);
     timeout = setTimeout(
       () => void stopProcess(child),
@@ -664,6 +680,7 @@ export async function runProvider(adapterId, input, options = {}) {
 }
 
 export async function probeProvider(adapterId, options = {}) {
+  options.signal?.throwIfAborted();
   failClosed(options);
   const provider = providerFor(adapterId);
   const version = verifiedVersion(provider, options);

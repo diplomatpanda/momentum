@@ -1,6 +1,11 @@
 const MAX_BYTES = 65_536;
 const CODEX_MODEL = "gpt-6-luna";
-const CURSOR_MODEL_LABELS = new Set(["grok-4.7", "Grok 4.7"]);
+export const CURSOR_CLI_MODEL = "grok-4.7-medium";
+const CURSOR_MODEL_LABELS = new Set([
+  CURSOR_CLI_MODEL,
+  "Grok 4.7 Medium",
+  "Grok 4.7",
+]);
 
 function requireDraft(body) {
   if (

@@ -10,8 +10,43 @@ import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { createExecutor } from "../scripts/workstation-executor.mjs";
+import { executorStatus } from "../scripts/workstation-local.mjs";
 
 const execute = promisify(execFile);
+
+test("a slow provider probe stays unavailable and shares its eventual result", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "momentum-probe-"));
+  const socketPath =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\momentum-${randomUUID()}`
+      : join(directory, "executor.sock");
+  const readiness = Promise.withResolvers();
+  let probes = 0;
+  const executor = createExecutor({
+    providerId: "cursor",
+    version: "fixture",
+    probe: () => {
+      probes++;
+      return readiness.promise;
+    },
+  });
+  const probe = () =>
+    executorStatus(socketPath, "probe", AbortSignal.timeout(3000));
+  try {
+    executor.listen(socketPath);
+    await once(executor, "listening");
+    const answers = await Promise.all([probe(), probe()]);
+    assert.ok(answers.every(({ available }) => available === false));
+    assert.equal(probes, 1);
+    readiness.resolve(true);
+    assert.equal((await probe()).available, true);
+    assert.equal(probes, 1);
+  } finally {
+    readiness.resolve(false);
+    await new Promise((resolve) => executor.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 async function exerciseExecutor(rejectRenewal) {
   const directory = await mkdtemp(join(tmpdir(), "momentum-relay-"));
