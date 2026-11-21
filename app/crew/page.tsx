@@ -6,6 +6,9 @@ import { useCamp } from "../../components/camp";
 export default function CrewPage() {
   const { showRecord } = useCamp();
   return (
-    <CrewScreen onSelectAgent={(agent) => showRecord("agent", agent.id)} />
+    <CrewScreen
+      disconnected
+      onSelectAgent={(agent) => showRecord("agent", agent.id)}
+    />
   );
 }

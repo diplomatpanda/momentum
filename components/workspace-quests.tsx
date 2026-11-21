@@ -505,9 +505,12 @@ export function ProjectPage({
       <ProjectResume view={view} />
       <MilestonePanel project={project} milestones={milestones} />
       {children}
-      <section className="workspace-panel">
+      <section
+        className="workspace-panel"
+        aria-labelledby="project-quests-heading"
+      >
         <div className="workspace-heading">
-          <h2>Quests</h2>
+          <h2 id="project-quests-heading">Quests</h2>
           {!archived && (
             <button
               type="button"

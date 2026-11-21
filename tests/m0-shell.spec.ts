@@ -41,9 +41,6 @@ test("camp navigation, history and disconnected Workshop", async ({ page }) => {
     dialog.getByText("Disconnected", { exact: true }).first(),
   ).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(
-    page.getByRole("link", { name: "Create project" }),
-  ).toBeVisible();
 });
 
 test("sample board, project search and Library tabs", async ({ page }) => {

@@ -223,6 +223,121 @@ test(
       assert.ok(
         projectView.events.some(({ type }) => type === "quest_created"),
       );
+
+      async function patch(path, fields) {
+        const response = await fetch(base + path, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Origin: base },
+          body: JSON.stringify(fields),
+        });
+        assert.equal(response.status, 200);
+        return response.json();
+      }
+      async function homeSection(label) {
+        const response = await fetch(base);
+        assert.ok(response.ok);
+        const html = await response.text();
+        const section = html
+          .split(`aria-labelledby="${label}"`)[1]
+          ?.split("</section>")[0];
+        assert.ok(section, `Hideout must show ${label}`);
+        return section;
+      }
+      await patch(`/api/quests/${quest.id}`, {
+        version: quest.version,
+        status: "in_progress",
+      });
+      const { quest: review } = await create("/api/quests", {
+        title: "A quest in review",
+        projectId: project.id,
+      });
+      await patch(`/api/quests/${review.id}`, {
+        version: review.version,
+        status: "review",
+      });
+      const { quest: blocked } = await create("/api/quests", {
+        title: "A blocked quest",
+        projectId: project.id,
+        blockedReason: "Waiting for a source",
+      });
+      const { quest: ready } = await create("/api/quests", {
+        title: "Another ready quest",
+        projectId: project.id,
+      });
+      const { quest: standalone } = await create("/api/quests", {
+        title: "Standalone ready quest",
+      });
+      const { quest: finalReady } = await create("/api/quests", {
+        title: "Final ready quest",
+        projectId: project.id,
+      });
+      await control`UPDATE quests SET updated_at = '2001-01-01T00:00:00Z' WHERE id = ${ready.id}`;
+      const { project: other } = await create("/api/projects", {
+        name: "Archived workspace",
+      });
+      const { quest: hidden } = await create("/api/quests", {
+        title: "Archived workspace quest",
+        projectId: other.id,
+      });
+      await patch(`/api/quests/${hidden.id}`, {
+        version: hidden.version,
+        status: "in_progress",
+      });
+      await patch(`/api/projects/${other.id}`, {
+        version: other.version,
+        state: "archived",
+      });
+      const { quest: converted } = await create(
+        `/api/library/${item.id}/quest`,
+        { title: "Converted Library source", projectId: project.id },
+      );
+      await patch(`/api/quests/${converted.id}`, {
+        version: converted.version,
+        status: "done",
+      });
+      const { item: recent } = await create("/api/library", {
+        text: "A newer unlinked item",
+      });
+
+      const next = await homeSection("next-quest-title");
+      assert.ok(next.includes(`/quests/${quest.id}`));
+      const attention = await homeSection("at-camp-title");
+      assert.equal((attention.match(/class="activity-card"/g) ?? []).length, 3);
+      assert.ok(
+        attention.indexOf(`/quests/${review.id}`) <
+          attention.indexOf(`/quests/${blocked.id}`),
+      );
+      assert.ok(
+        attention.includes(`/quests/${review.id}`) &&
+          attention.includes(`/quests/${blocked.id}`),
+      );
+      assert.ok(attention.includes(`/quests/${finalReady.id}`));
+      assert.ok(
+        !attention.includes(`/quests/${quest.id}`) &&
+          !attention.includes(`/quests/${ready.id}`),
+      );
+      const hideout = await (await fetch(base)).text();
+      assert.ok(hideout.includes("Linked to this project"));
+      assert.ok(hideout.includes(`/library/${item.id}`));
+      assert.ok(
+        hideout.includes('class="journey-count"') &&
+          hideout.includes("All milestones complete"),
+      );
+
+      await patch(`/api/projects/${project.id}`, {
+        version: projectView.project.version,
+        state: "paused",
+      });
+      assert.ok(
+        (await homeSection("next-quest-title")).includes(
+          `/quests/${standalone.id}`,
+        ),
+      );
+      const pausedHideout = await (await fetch(base)).text();
+      assert.ok(!pausedHideout.includes(quest.title));
+      assert.ok(pausedHideout.includes("Recently captured"));
+      assert.ok(pausedHideout.includes(`/library/${recent.id}`));
+
       await stopWeb();
       const unavailable = new URL(url);
       unavailable.pathname = "/" + dbName + "_absent";

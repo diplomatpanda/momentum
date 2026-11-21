@@ -464,8 +464,10 @@ export function QuestsScreen({
 
 export function CrewScreen({
   onSelectAgent,
+  disconnected = false,
 }: {
   onSelectAgent?: (agent: Agent) => void;
+  disconnected?: boolean;
 }) {
   const { agents } = useFixtureData();
   return (
@@ -487,7 +489,7 @@ export function CrewScreen({
           >
             <div className="agent-card-top">
               <Avatar agent={agent.id} size="lg" />
-              <Status value={agent.status} />
+              <Status value={disconnected ? "Disconnected" : agent.status} />
             </div>
             <h2>{agent.name}</h2>
             <p>{agent.role}</p>
@@ -498,7 +500,9 @@ export function CrewScreen({
               ))}
             </div>
             <span className="agent-availability">
-              Demo profile · connector unavailable
+              {disconnected
+                ? "Example profile"
+                : "Demo profile · connector unavailable"}
             </span>
           </button>
         ))}
@@ -506,8 +510,9 @@ export function CrewScreen({
       <section className="panel rules-panel">
         <h2>Camp rules</h2>
         <p>
-          Fixture companions show the shape of future assignments. No provider
-          is connected in this demo.
+          {disconnected
+            ? "Companion tools are disconnected."
+            : "Fixture companions show the shape of future assignments. No provider is connected in this demo."}
         </p>
       </section>
     </>
@@ -804,8 +809,10 @@ export function LibraryScreen({
 
 export function RecordContent({
   kind,
+  disconnected = false,
   id,
 }: {
+  disconnected?: boolean;
   kind: "quest" | "agent" | "item" | "project";
   id: string;
 }) {
@@ -865,7 +872,7 @@ export function RecordContent({
             <p>{a.role}</p>
           </div>
         </div>
-        <Status value={a.status} />
+        <Status value={disconnected ? "Disconnected" : a.status} />
         <p>{a.purpose}</p>
         <h3>Gear</h3>
         <div className="tool-list">
@@ -873,7 +880,9 @@ export function RecordContent({
             <span key={t}>{t}</span>
           ))}
         </div>
-        <p className="tiny-note">Connector unavailable in this fixture.</p>
+        {!disconnected && (
+          <p className="tiny-note">Connector unavailable in this fixture.</p>
+        )}
       </>
     );
   }

@@ -1,0 +1,248 @@
+"use client";
+
+import Link from "next/link";
+import { useCamp } from "./camp";
+import { CampNavigation } from "./camp-navigation";
+import { Avatar, CampIcon } from "./art";
+import { ScreenHeading } from "./screens";
+import type { HideoutQuest, HideoutView } from "../lib/hideout";
+import { agents } from "../lib/fixtures";
+import { workspaceLabel } from "../lib/workspace";
+
+export function HideoutHome({ view }: { view: HideoutView | null }) {
+  const { openCapture, openWorkshop } = useCamp();
+  return (
+    <>
+      <ScreenHeading title="Hideout" />
+      <CampNavigation onOpenWorkshop={openWorkshop} />
+      {!view ? (
+        <section
+          className="section-block"
+          aria-labelledby="hideout-unavailable"
+        >
+          <div className="empty-note" role="status">
+            <strong id="hideout-unavailable">Workspace unavailable</strong>
+            <span>Reload to try again.</span>
+          </div>
+        </section>
+      ) : (
+        <div className="home-grid">
+          <div className="home-main">
+            <NextQuest quest={view.next} onCapture={openCapture} />
+            <AttentionItems items={view.attention} />
+            {view.suggestion && (
+              <LibrarySuggestion suggestion={view.suggestion} />
+            )}
+          </div>
+          <aside className="home-rail">
+            <CrewSummary />
+            {view.trail && <MilestoneTrail trail={view.trail} />}
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}
+
+function NextQuest({
+  quest,
+  onCapture,
+}: {
+  quest: HideoutQuest | null;
+  onCapture: () => void;
+}) {
+  return (
+    <section className="section-block" aria-labelledby="next-quest-title">
+      <div className="section-title">
+        <h2 id="next-quest-title">
+          <CampIcon name="flag" /> Next quest
+        </h2>
+        <Link href="/quests">
+          All quests <span aria-hidden="true">›</span>
+        </Link>
+      </div>
+      {quest ? (
+        <article className="next-quest-card">
+          <div>
+            <div className="eyebrow">
+              {quest.projectName ?? "Standalone quest"}
+            </div>
+            <h3>{quest.title}</h3>
+            <p>
+              {quest.estimateMinutes
+                ? quest.estimateMinutes + " minutes · "
+                : ""}
+              {workspaceLabel(quest.status)}
+            </p>
+          </div>
+          <Link className="primary-button" href={"/quests/" + quest.id}>
+            Resume
+          </Link>
+        </article>
+      ) : (
+        <article className="next-quest-card empty-state">
+          <div>
+            <h3>No quest to resume</h3>
+            <p>Capture an idea or create a project to begin.</p>
+          </div>
+          <div className="dialog-actions">
+            <button
+              className="primary-button"
+              type="button"
+              onClick={onCapture}
+            >
+              Capture an idea
+            </button>
+            <Link className="secondary-button" href="/quests?new=project">
+              Create project
+            </Link>
+          </div>
+        </article>
+      )}
+    </section>
+  );
+}
+
+function AttentionItems({ items }: { items: HideoutQuest[] }) {
+  return (
+    <section className="section-block" aria-labelledby="at-camp-title">
+      <div className="section-title">
+        <h2 id="at-camp-title">
+          <CampIcon name="spark" /> At camp
+        </h2>
+        <span className="attention-pill">
+          {items.length > 0
+            ? `${items.length} ${items.length === 1 ? "item" : "items"}`
+            : "All clear"}
+        </span>
+      </div>
+      {items.length ? (
+        <div className="activity-grid">
+          {items.map((item) => (
+            <Link
+              className="activity-card"
+              href={"/quests/" + item.id}
+              key={item.id}
+            >
+              <div className="activity-top">
+                <div>
+                  <h3>{item.title}</h3>
+                  <p>
+                    {item.blockedReason ??
+                      item.projectName ??
+                      "Standalone quest"}
+                  </p>
+                </div>
+              </div>
+              <span className="status-pill">
+                {item.status === "review"
+                  ? "Review"
+                  : item.blockedReason
+                    ? "Blocked"
+                    : workspaceLabel(item.status)}
+              </span>
+            </Link>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function CrewSummary() {
+  return (
+    <section className="panel crew-summary">
+      <div className="section-title">
+        <h2>
+          <CampIcon name="crew" /> Crew
+        </h2>
+        <Link href="/crew">
+          Visit <span aria-hidden="true">›</span>
+        </Link>
+      </div>
+      {agents.map(({ id, name, role }) => (
+        <div className="crew-row" key={id}>
+          <Avatar agent={id} size="sm" />
+          <div>
+            <strong>{name}</strong>
+            <span>{role}</span>
+          </div>
+          <span className="status-pill">Disconnected</span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function MilestoneTrail({
+  trail,
+}: {
+  trail: NonNullable<HideoutView["trail"]>;
+}) {
+  const completed = trail.milestones.filter(
+    (milestone) => milestone.completed,
+  ).length;
+  const next = trail.milestones.find((milestone) => !milestone.completed);
+  return (
+    <section className="panel journey-card">
+      <div className="journey-heading">
+        <h2>
+          <CampIcon name="journey" /> Milestones
+        </h2>
+        <span className="journey-count">
+          {completed} / {trail.milestones.length}
+        </span>
+      </div>
+      <Link
+        className="journey-project"
+        href={`/quests/projects/${trail.projectId}`}
+      >
+        {trail.projectName}
+      </Link>
+      {trail.milestones.length > 0 && (
+        <div className="journey-bars hideout-progress" aria-hidden="true">
+          {trail.milestones.map((milestone) => (
+            <span
+              data-completed={milestone.completed ? "true" : undefined}
+              data-next={milestone.id === next?.id ? "true" : undefined}
+              key={milestone.id}
+            />
+          ))}
+        </div>
+      )}
+      <p>
+        {next
+          ? `Next: ${next.title}`
+          : trail.milestones.length
+            ? "All milestones complete"
+            : "No milestones yet"}
+      </p>
+    </section>
+  );
+}
+
+function LibrarySuggestion({
+  suggestion,
+}: {
+  suggestion: NonNullable<HideoutView["suggestion"]>;
+}) {
+  return (
+    <details className="library-suggestion">
+      <summary>
+        <CampIcon name="library" />
+        <strong>From the Library</strong>
+        <span className="suggestion-count">
+          {suggestion.reason === "linked"
+            ? "Linked to this project"
+            : "Recently captured"}
+        </span>
+      </summary>
+      <Link className="suggestion-detail" href={"/library/" + suggestion.id}>
+        {suggestion.title}
+        <span>
+          Open <span aria-hidden="true">›</span>
+        </span>
+      </Link>
+    </details>
+  );
+}
