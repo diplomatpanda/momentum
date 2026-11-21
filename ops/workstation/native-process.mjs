@@ -9,6 +9,7 @@ import {
   codexEvents,
   CURSOR_CLI_MODEL,
   cursorEvents,
+  CursorStreamError,
   verifyCodexThread,
 } from "./native-events.mjs";
 
@@ -176,7 +177,7 @@ function spawnProvider(provider, options, prompt = "") {
   return spawn(command, args, {
     cwd: options.cwd,
     env: options.environment,
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: [provider.id === "codex" ? "pipe" : "ignore", "pipe", "pipe"],
     windowsHide: true,
     detached: process.platform !== "win32",
   });
@@ -384,6 +385,7 @@ async function readProbeCommand(provider, args, options) {
     detached: globalThis.process.platform !== "win32",
   });
   let stdout = "";
+  const stderr = [];
   let stderrBytes = 0;
   child.stdout.on("data", (chunk) => {
     stdout += chunk.toString("utf8");
@@ -393,6 +395,7 @@ async function readProbeCommand(provider, args, options) {
   child.stderr.on("data", (chunk) => {
     stderrBytes += chunk.byteLength;
     if (stderrBytes > NATIVE_MAX_OUTPUT_BYTES) void stopProcess(child);
+    else if (provider.id === "cursor") stderr.push(chunk);
   });
   const timeout = setTimeout(
     () => void stopProcess(child),
@@ -401,8 +404,19 @@ async function readProbeCommand(provider, args, options) {
   const abort = () => void stopProcess(child);
   options.signal?.addEventListener("abort", abort, { once: true });
   try {
-    const [code] = await once(child, "close");
-    if (code !== 0) throw new Error("The native provider probe failed.");
+    const [code, signal] = await once(child, "close");
+    if (code !== 0) {
+      if (provider.id === "cursor")
+        throw new CursorRunError(
+          "readiness",
+          cursorAbortCategory(options.signal) ??
+            cursorStderrCategory(stderr) ??
+            "nonzero_exit",
+          code,
+          signal,
+        );
+      throw new Error("The native provider probe failed.");
+    }
     requireBoundedText(stdout, "probe output", NATIVE_MAX_OUTPUT_BYTES);
     return stdout;
   } finally {
@@ -537,14 +551,17 @@ async function probeCodex(options) {
 
 async function probeCursor(options) {
   const status = await readProbeCommand(PROVIDERS.cursor, ["status"], options);
-  const models = await readProbeCommand(PROVIDERS.cursor, ["models"], options);
   const statusLower = status.toLowerCase();
-  const modelOk = models.split(/[^\w.-]+/).includes(CURSOR_CLI_MODEL);
   const accountOk =
     /\b(logged[ -]in|signed[ -]in|authenticated)\b/.test(statusLower) &&
     !/not (logged|signed|authenticated)|unauthenticated|api[ -]?key|auth[ -]?token|error/.test(
       statusLower,
     );
+  if (!accountOk) throw new CursorRunError("readiness", "signin", 0, null);
+  const models = await readProbeCommand(PROVIDERS.cursor, ["models"], options);
+  const modelOk = models.split(/[^\w.-]+/).includes(CURSOR_CLI_MODEL);
+  if (!modelOk)
+    throw new CursorRunError("readiness", "model_mismatch", 0, null);
   return {
     available: accountOk && modelOk && options.allowanceGate === true,
     accountOk,
@@ -553,68 +570,157 @@ async function probeCursor(options) {
   };
 }
 
-async function runCursor(process, prompt, options, onEvent) {
+function cursorAbortCategory(signal) {
+  if (signal?.aborted)
+    return signal.reason?.name === "TimeoutError" ? "timeout" : "cancelled";
+}
+
+function cursorStderrCategory(chunks) {
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (
+    /err_access_denied|proxy[^\r\n]{0,100}(?:403|407)|(?:403|407)[^\r\n]{0,100}proxy/i.test(
+      text,
+    )
+  )
+    return "proxy_denied";
+  if (
+    /err_cannot_forward|econnrefused|econnreset|enotfound|eai_again|etimedout|tls handshake|connection (?:refused|reset|timed out)|failed to (?:connect|reach)/i.test(
+      text,
+    )
+  )
+    return "connectivity";
+  if (
+    /not authenticated|unauthenticated|unauthorized|please log in|invalid (?:access|auth) token|\b401\b/i.test(
+      text,
+    )
+  )
+    return "signin";
+  if (
+    /quota|rate limit|usage limit|insufficient credit|billing|\b429\b/i.test(
+      text,
+    )
+  )
+    return "quota";
+  if (
+    /unknown model|invalid model|model[^\r\n]{0,100}not (?:found|available|supported)/i.test(
+      text,
+    )
+  )
+    return "model_mismatch";
+  if (
+    /sandbox[^\r\n]{0,100}(?:failed|error|unavailable|unsupported)|(?:failed|error)[^\r\n]{0,100}sandbox|bwrap:|bubblewrap:/i.test(
+      text,
+    )
+  )
+    return "sandbox";
+}
+
+class CursorRunError extends Error {
+  constructor(phase, category, exitCode, signal) {
+    super("Cursor stopped without a verified draft.");
+    this.diagnostic = { phase, category, exitCode, signal };
+  }
+}
+
+async function runCursor(child, options) {
   const parser = cursorEvents();
+  const stderr = [];
   let stderrBytes = 0;
   let pendingEvent = Promise.resolve();
-  let finished = false;
-  let closeOutput = () => {};
-  const done = new Promise((resolve, reject) => {
-    closeOutput = boundedLines(
-      process.stdout,
-      (line) => {
-        let message;
-        try {
-          message = JSON.parse(line);
-        } catch {
-          reject(new Error("The native event was not valid JSON."));
-          stopProcess(process);
-          return;
-        }
-        try {
-          const event = parser.accept(message);
-          if (event) pendingEvent = pendingEvent.then(() => onEvent?.(event));
-          if (event?.type === "harness_finished") {
-            finished = true;
-            process.stdin.end();
-          }
-        } catch (error) {
-          reject(error);
-          stopProcess(process);
-        }
-      },
-      () => {
-        reject(new Error("The native event exceeds its size limit."));
-        void stopProcess(process);
-      },
-    );
-    process.stderr.on("data", (chunk) => {
-      stderrBytes += chunk.byteLength;
-      if (stderrBytes > NATIVE_MAX_OUTPUT_BYTES) {
-        reject(
-          new Error("The native diagnostic output exceeds its size limit."),
-        );
-        stopProcess(process);
-      }
+  let phase = "startup";
+  let failure;
+  let finished;
+  let closed = false;
+  const fail = (category) => {
+    if (failure) return;
+    failure = category;
+    if (!closed) void stopProcess(child).catch(() => undefined);
+  };
+  const onStderr = (chunk) => {
+    stderrBytes += chunk.byteLength;
+    if (stderrBytes > NATIVE_MAX_OUTPUT_BYTES) fail("output_limit");
+    else stderr.push(chunk);
+  };
+  const done = new Promise((resolve) => {
+    child.once("error", () => {
+      failure ??= "spawn";
     });
-    process.once("error", () =>
-      reject(new Error("The native provider could not start.")),
-    );
-    process.once("close", (code) => {
-      if (code !== 0)
-        reject(
-          new Error("The native provider exited without a verified result."),
-        );
-      else if (!finished)
-        reject(new Error("The native provider exited before completion."));
-      else
-        pendingEvent.then(() => {
-          const result = parser.result(code);
-          resolve({ body: result.body, nativeSessionId: result.sessionId });
-        }, reject);
+    child.once("close", (code, signal) => {
+      closed = true;
+      resolve({ code, signal });
     });
   });
-  return done.finally(() => closeOutput());
+  const closeOutput = boundedLines(
+    child.stdout,
+    (line) => {
+      if (failure) return;
+      try {
+        const message = JSON.parse(line);
+        if (!message || typeof message.type !== "string")
+          return fail("stream_protocol");
+        const event = parser.accept(message);
+        if (event?.type === "harness_finished") {
+          phase = "exit";
+          finished = event;
+        } else if (event) {
+          phase = "stream";
+          pendingEvent = pendingEvent
+            .then(() => options.onEvent?.(event))
+            .catch(() =>
+              fail(cursorAbortCategory(options.signal) ?? "event_delivery"),
+            );
+        }
+      } catch (error) {
+        fail(
+          error instanceof CursorStreamError
+            ? error.category
+            : "stream_protocol",
+        );
+      }
+    },
+    () => fail("output_limit"),
+  );
+  child.stderr.on("data", onStderr);
+  const abort = () => fail(cursorAbortCategory(options.signal));
+  options.signal?.addEventListener("abort", abort, { once: true });
+  if (options.signal?.aborted) abort();
+  const timeout = setTimeout(
+    () => fail("timeout"),
+    options.timeoutMs ?? NATIVE_DEFAULT_TIMEOUT_MS,
+  );
+  try {
+    const { code, signal } = await done;
+    await pendingEvent;
+    const cancelled = cursorAbortCategory(options.signal);
+    if (failure || cancelled || code !== 0 || !finished) {
+      throw new CursorRunError(
+        phase,
+        failure ??
+          cancelled ??
+          cursorStderrCategory(stderr) ??
+          (code === 0 ? "missing_result" : "nonzero_exit"),
+        code,
+        signal,
+      );
+    }
+    const result = parser.result(code);
+    try {
+      await options.onEvent?.(finished);
+    } catch {
+      throw new CursorRunError(
+        phase,
+        cursorAbortCategory(options.signal) ?? "event_delivery",
+        code,
+        signal,
+      );
+    }
+    return { body: result.body, nativeSessionId: result.sessionId };
+  } finally {
+    clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", abort);
+    closeOutput();
+    child.stderr.off("data", onStderr);
+  }
 }
 
 export async function runProvider(adapterId, input, options = {}) {
@@ -637,12 +743,15 @@ export async function runProvider(adapterId, input, options = {}) {
   let child;
   let timeout;
   let abort;
+  let diagnosticPhase = "readiness";
+  const readinessDeadline = AbortSignal.timeout(25_000);
+  const readinessSignal = options.signal
+    ? AbortSignal.any([options.signal, readinessDeadline])
+    : readinessDeadline;
   try {
     const ready = await probeProvider(adapterId, {
       ...options,
-      signal: options.signal
-        ? AbortSignal.any([options.signal, AbortSignal.timeout(25_000)])
-        : AbortSignal.timeout(25_000),
+      signal: readinessSignal,
       timeoutMs: 25_000,
       profile,
       cwd,
@@ -654,21 +763,48 @@ export async function runProvider(adapterId, input, options = {}) {
     if (!ready.available)
       throw new Error("The native provider readiness gate is closed.");
     options.signal?.throwIfAborted();
+    diagnosticPhase = "startup";
     child = spawnProvider(provider, { ...options, cwd, environment }, prompt);
+    if (provider.id === "cursor") return await runCursor(child, options);
     timeout = setTimeout(
       () => void stopProcess(child),
       options.timeoutMs ?? NATIVE_DEFAULT_TIMEOUT_MS,
     );
     abort = () => void stopProcess(child);
     options.signal?.addEventListener("abort", abort, { once: true });
-    return provider.id === "codex"
-      ? await runCodex(child, prompt, options, options.onEvent)
-      : await runCursor(child, prompt, options, options.onEvent);
+    return await runCodex(child, prompt, options, options.onEvent);
+  } catch (error) {
+    if (provider.id === "cursor") {
+      const phaseSignal =
+        diagnosticPhase === "readiness" ? readinessSignal : options.signal;
+      options.onDiagnostic?.(
+        error instanceof CursorRunError
+          ? error.diagnostic
+          : {
+              phase: diagnosticPhase,
+              category:
+                cursorAbortCategory(phaseSignal) ??
+                (diagnosticPhase === "readiness"
+                  ? "readiness_failed"
+                  : "spawn"),
+              exitCode: null,
+              signal: null,
+            },
+      );
+    }
+    throw error;
   } finally {
     if (timeout) clearTimeout(timeout);
     if (abort) options.signal?.removeEventListener("abort", abort);
     const cleaned = child ? await stopProcess(child) : true;
     if (child && !cleaned) {
+      if (provider.id === "cursor")
+        options.onDiagnostic?.({
+          phase: "cleanup",
+          category: "cleanup_unconfirmed",
+          exitCode: child.exitCode,
+          signal: child.signalCode,
+        });
       const error = new Error(
         "The native provider process did not confirm cleanup.",
       );

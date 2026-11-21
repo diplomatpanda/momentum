@@ -48,7 +48,7 @@ test("a slow provider probe stays unavailable and shares its eventual result", a
   }
 });
 
-async function exerciseExecutor(rejectRenewal) {
+async function exerciseExecutor(rejectRenewal, providerId = "codex") {
   const directory = await mkdtemp(join(tmpdir(), "momentum-relay-"));
   const socketPath =
     process.platform === "win32"
@@ -60,14 +60,14 @@ async function exerciseExecutor(rejectRenewal) {
     runId: randomUUID(),
     executionKey: randomUUID(),
     leaseToken: randomUUID(),
-    adapterId: "codex",
-    model: "gpt-6-luna",
+    adapterId: providerId,
+    model: providerId === "cursor" ? "grok-4.7" : "gpt-6-luna",
     runtimeVersion: version,
     input: { goal: "Prepare a sample draft." },
   };
   const trace = [];
   const executor = createExecutor({
-    providerId: "codex",
+    providerId,
     version,
     probe: async () => true,
     async run(input, { signal, onEvent }) {
@@ -113,8 +113,8 @@ async function exerciseExecutor(rejectRenewal) {
           MOMENTUM_NATIVE_EXECUTION: "enabled",
           MOMENTUM_RELAY_EXECUTION_MODE: "native",
           MOMENTUM_RELAY_STATE_DIR: directory,
-          MOMENTUM_CODEX_SOCKET: socketPath,
-          MOMENTUM_CODEX_CLI_VERSION: version,
+          [`MOMENTUM_${providerId.toUpperCase()}_SOCKET`]: socketPath,
+          [`MOMENTUM_${providerId.toUpperCase()}_CLI_VERSION`]: version,
           MOMENTUM_RUNNER_URL: `http://127.0.0.1:${remote.address().port}/api/runner/v1`,
           MOMENTUM_RUNNER_TOKEN_FILE: "",
           MOMENTUM_WORKSTATION_RUNNER_TOKEN:
@@ -145,6 +145,19 @@ async function exerciseExecutor(rejectRenewal) {
 
 test("the native transport forwards fenced events and a single verified draft after executor exit", async () => {
   const { trace, received } = await exerciseExecutor(false);
+  assert.ok(trace.indexOf("local-exit") < trace.indexOf("result"));
+  const results = received.filter(({ action }) => action === "result");
+  assert.equal(results.length, 1);
+  assert.equal(results[0].artifactBody, "Synthetic draft");
+  assert.equal(results[0].nativeSessionId, "session-fixture");
+  assert.deepEqual(
+    received.filter(({ action }) => action === "event").map(({ type }) => type),
+    ["started", "finished"],
+  );
+});
+
+test("the Cursor transport preserves genuine events and one review artifact", async () => {
+  const { trace, received } = await exerciseExecutor(false, "cursor");
   assert.ok(trace.indexOf("local-exit") < trace.indexOf("result"));
   const results = received.filter(({ action }) => action === "result");
   assert.equal(results.length, 1);

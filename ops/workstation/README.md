@@ -53,6 +53,21 @@ before enabling the corresponding production adapter. The web and worker
 require the verified version and the enrolled machine ID. On Unraid, only
 the web process receives the machine bearer token.
 
+For a Cursor rehearsal, verify the pinned CLI with `--version`, `status`,
+and `models` in the isolated container. Check HTTPS tunneling through Squid
+to `api2.cursor.sh` and check DNS and tunnel status for the documented agent
+host `api5.cursor.sh`. These checks use no inference.
+Before submitting one synthetic draft, confirm the account has included
+usage and the owner has approved that attempt. Record the request ID before
+submission. Use it to look up the attempt if the response times out.
+
+Cursor failures write a local executor diagnostic with the execution phase,
+error category, exit code, and signal. Use `docker compose logs cursor-executor`
+with the same project and Compose files to read it. A `proxy_denied` or
+`connectivity` failure calls for a tunnel check. A `signin`, `quota`, or
+`model_mismatch` failure calls for a fresh account and model check. Raw CLI
+output and draft content are excluded from these diagnostics.
+
 The relay mounts both provider sockets under separate paths. Each provider
 mounts only its own socket and profile. The relay state volume contains only
 local fence and transport state. The root CA is mounted read-only and selected

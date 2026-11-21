@@ -63,13 +63,22 @@ test("workstation compose keeps relay and providers separated", () => {
 test("provider proxy denies unlisted network destinations", () => {
   assert.match(
     squid,
-    /acl momentum_vendor dstdomain chatgpt\.com auth\.openai\.com api\.openai\.com api2\.cursor\.sh cursor\.com cursor\.sh cursorapi\.com/,
+    /acl momentum_vendor dstdomain chatgpt\.com auth\.openai\.com api\.openai\.com api2\.cursor\.sh api5\.cursor\.sh cursor\.com cursor\.sh cursorapi\.com/,
   );
   assert.match(squid, /acl private_networks dst/);
   assert.match(squid, /http_access deny private_networks/);
   assert.match(squid, /http_access allow CONNECT momentum_vendor/);
   assert.match(squid, /http_access deny all/);
   assert.doesNotMatch(squid, /http_access allow all/);
+});
+
+test("Cursor agent API is explicitly allowlisted for CONNECT", () => {
+  const vendorLine = squid
+    .split("\n")
+    .find((line) => line.startsWith("acl momentum_vendor dstdomain"));
+  assert.ok(vendorLine);
+  assert.ok(vendorLine.split(/\s+/).includes("api5.cursor.sh"));
+  assert.doesNotMatch(vendorLine, /\*/);
 });
 
 test("images run as non-root and require provider script", () => {

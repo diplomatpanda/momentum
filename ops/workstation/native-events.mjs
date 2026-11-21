@@ -79,6 +79,13 @@ export function codexEvents(threadId, turnId) {
   };
 }
 
+export class CursorStreamError extends Error {
+  constructor(category, message) {
+    super(message);
+    this.category = category;
+  }
+}
+
 export function cursorEvents() {
   let sessionId;
   let result;
@@ -89,17 +96,29 @@ export function cursorEvents() {
           message.type,
         )
       )
-        throw new Error("Cursor requested an unsupported tool or permission.");
+        throw new CursorStreamError(
+          "unsupported_tool",
+          "Cursor requested an unsupported tool or permission.",
+        );
       if (message.type === "system" && message.subtype === "init") {
+        if (message.apiKeySource !== "login")
+          throw new CursorStreamError(
+            "signin",
+            "Cursor did not confirm subscription sign-in.",
+          );
+        if (!CURSOR_MODEL_LABELS.has(message.model))
+          throw new CursorStreamError(
+            "model_mismatch",
+            "Cursor did not confirm Grok 4.7.",
+          );
         if (
           sessionId ||
-          message.apiKeySource !== "login" ||
-          !CURSOR_MODEL_LABELS.has(message.model) ||
           typeof message.session_id !== "string" ||
           !message.session_id
         )
-          throw new Error(
-            "Cursor did not confirm subscription sign-in and Grok 4.7.",
+          throw new CursorStreamError(
+            "stream_protocol",
+            "Cursor did not confirm a new session.",
           );
         sessionId = message.session_id;
         return { type: "harness_started", phase: "step_started" };
@@ -119,7 +138,10 @@ export function cursorEvents() {
           message.subtype !== "success" ||
           message.is_error !== false
         )
-          throw new Error("Cursor did not confirm successful completion.");
+          throw new CursorStreamError(
+            "stream_protocol",
+            "Cursor did not confirm successful completion.",
+          );
         result = { body: requireDraft(message.result), sessionId };
         return { type: "harness_finished", phase: "completed", finish: "stop" };
       }

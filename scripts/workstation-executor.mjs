@@ -131,7 +131,16 @@ export function createExecutor({
     const abort = new AbortController();
     const stop = () => abort.abort();
     socket.once("close", stop);
-    const lifetime = setTimeout(stop, timeoutMs);
+    const lifetime = setTimeout(
+      () =>
+        abort.abort(
+          new DOMException(
+            "The workstation execution timed out.",
+            "TimeoutError",
+          ),
+        ),
+      timeoutMs,
+    );
     let lease;
     function renew() {
       clearTimeout(lease);
@@ -239,6 +248,16 @@ async function main() {
       runProvider(providerId, buildDraftPrompt(input), {
         ...options,
         activation,
+        onDiagnostic: ({ phase, category, exitCode, signal }) =>
+          console.error(
+            JSON.stringify({
+              provider: "cursor",
+              phase,
+              category,
+              exitCode,
+              signal,
+            }),
+          ),
       }),
   });
   await new Promise((resolve, reject) => {

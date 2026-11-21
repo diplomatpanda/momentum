@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import {
@@ -143,6 +146,251 @@ test("Cursor requires login provenance, Grok 4.7, and a matching successful exit
     body: "Fixture draft",
     sessionId: "fixture",
   });
+});
+
+test("the Cursor subprocess delivers a draft after a verified exit and reports safe failure details", async (t) => {
+  const previous = process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+  process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = "1";
+  t.after(() => {
+    if (previous === undefined)
+      delete process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+    else process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = previous;
+  });
+
+  const fixtureResult = {
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    session_id: "fixture",
+    result: "The fixture gate closes Tuesday.",
+  };
+  const fixtureSecret = "fixture-secret-for-redaction-test";
+  function simulate(events, { stderr = [], code = 0, ...options } = {}) {
+    const trace = [];
+    const diagnostics = [];
+    const controller = new AbortController();
+    const run = runProvider("cursor", "Synthetic fixture prompt", {
+      activation: "verified",
+      version: "fixture-cursor",
+      profile:
+        process.platform === "win32"
+          ? "C:/profiles/cursor"
+          : "/profiles/cursor",
+      allowanceGate: true,
+      env: { CURSOR_API_KEY: fixtureSecret },
+      executable: "agent",
+      signal: controller.signal,
+      probe: async () => ({
+        available: true,
+        model: CURSOR_MODEL,
+        version: "fixture-cursor",
+      }),
+      onEvent: ({ type }) => {
+        trace.push(type);
+      },
+      onDiagnostic: (detail) => diagnostics.push(detail),
+      spawn(command, args, settings) {
+        assert.equal(command, "agent");
+        assert.deepEqual(args, [
+          "--print",
+          "--output-format",
+          "stream-json",
+          "--mode",
+          "ask",
+          "--sandbox",
+          "enabled",
+          "--model",
+          CURSOR_CLI_MODEL,
+          "Synthetic fixture prompt",
+        ]);
+        assert.equal(settings.stdio[0], "ignore");
+        assert.equal(settings.env.CURSOR_API_KEY, undefined);
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new PassThrough(),
+          stderr: new PassThrough(),
+          exitCode: null,
+          signalCode: null,
+          kill(signal) {
+            if (child.signalCode || child.exitCode !== null) return;
+            child.signalCode = signal;
+            trace.push("exit");
+            child.emit("close", null, signal);
+          },
+        });
+        queueMicrotask(() => {
+          for (const chunk of stderr) child.stderr.write(chunk);
+          for (const event of events)
+            child.stdout.write(JSON.stringify(event) + "\n");
+          if (options.cancel) controller.abort();
+          if (options.waitForStop || child.signalCode) return;
+          child.exitCode = code;
+          trace.push("exit");
+          child.emit("close", code, null);
+        });
+        return child;
+      },
+      timeoutMs: options.waitForStop ? 30 : 500,
+    });
+    return { run, trace, diagnostics };
+  }
+
+  await t.test(
+    "forwards the genuine start, assistant step and successful finish",
+    async () => {
+      const { run, trace, diagnostics } = simulate([
+        { ...cursorStart, model: CURSOR_CLI_MODEL },
+        { type: "assistant", session_id: "fixture" },
+        fixtureResult,
+      ]);
+      assert.deepEqual(await run, {
+        body: fixtureResult.result,
+        nativeSessionId: "fixture",
+      });
+      assert.deepEqual(
+        trace.filter((event) => event !== "exit"),
+        ["harness_started", "harness_step", "harness_finished"],
+      );
+      assert.ok(trace.indexOf("exit") < trace.indexOf("harness_finished"));
+      assert.deepEqual(diagnostics, []);
+    },
+  );
+
+  for (const [name, events, options, expected] of [
+    [
+      "proxy denial with split stderr chunks",
+      [],
+      { code: 1, stderr: ["ERR_ACCESS_", `DENIED ${fixtureSecret}`] },
+      { phase: "startup", category: "proxy_denied", exitCode: 1, signal: null },
+    ],
+    [
+      "rejected init model",
+      [{ ...cursorStart, model: fixtureSecret }],
+      {},
+      {
+        phase: "startup",
+        category: "model_mismatch",
+        exitCode: null,
+        signal: "SIGTERM",
+      },
+    ],
+    [
+      "tool request in a verified session",
+      [cursorStart, { type: "tool_call", body: fixtureSecret }, fixtureResult],
+      {},
+      {
+        phase: "stream",
+        category: "unsupported_tool",
+        exitCode: null,
+        signal: "SIGTERM",
+      },
+    ],
+    [
+      "unsuccessful exit after a terminal result",
+      [cursorStart, fixtureResult],
+      { code: 1 },
+      { phase: "exit", category: "nonzero_exit", exitCode: 1, signal: null },
+    ],
+    [
+      "timed out",
+      [],
+      { waitForStop: true },
+      {
+        phase: "startup",
+        category: "timeout",
+        exitCode: null,
+        signal: "SIGTERM",
+      },
+    ],
+    [
+      "cancelled",
+      [],
+      { cancel: true, waitForStop: true },
+      {
+        phase: "startup",
+        category: "cancelled",
+        exitCode: null,
+        signal: "SIGTERM",
+      },
+    ],
+  ]) {
+    await t.test(name, async () => {
+      const { run, trace, diagnostics } = simulate(events, options);
+      await assert.rejects(run, /without a verified draft/);
+      assert.ok(!trace.includes("harness_finished"));
+      assert.deepEqual(diagnostics, [expected]);
+      assert.ok(!JSON.stringify(diagnostics).includes(fixtureSecret));
+    });
+  }
+});
+
+test("Cursor readiness installs the drafting policy and requires the exact non-fast model", async () => {
+  const previous = process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+  process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = "1";
+  const responses = {
+    "--version": "fixture-cursor",
+    status: "Logged in",
+    models: `${CURSOR_CLI_MODEL}-fast`,
+  };
+  const options = {
+    activation: "verified",
+    version: "fixture-cursor",
+    profile:
+      process.platform === "win32" ? "C:/profiles/cursor" : "/profiles/cursor",
+    executable: "agent",
+    allowanceGate: true,
+    spawn(_command, [action], { cwd }) {
+      assert.ok(Object.hasOwn(responses, action));
+      if (action === "status") {
+        const { permissions } = JSON.parse(
+          readFileSync(join(cwd, ".cursor", "cli.json"), "utf8"),
+        );
+        assert.deepEqual(permissions.allow, []);
+        for (const rule of [
+          "Shell(*)",
+          "Read(**)",
+          "Write(**)",
+          "WebFetch(*)",
+          "Mcp(*:*)",
+        ])
+          assert.ok(permissions.deny.includes(rule));
+      }
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        exitCode: null,
+      });
+      queueMicrotask(() => {
+        child.stdout.end(responses[action]);
+        child.exitCode = 0;
+        child.emit("close", 0, null);
+      });
+      return child;
+    },
+  };
+  try {
+    const diagnostics = [];
+    await assert.rejects(
+      runProvider("cursor", "Synthetic fixture prompt", {
+        ...options,
+        onDiagnostic: (diagnostic) => diagnostics.push(diagnostic),
+      }),
+      /without a verified draft/,
+    );
+    assert.deepEqual(diagnostics, [
+      {
+        phase: "readiness",
+        category: "model_mismatch",
+        exitCode: 0,
+        signal: null,
+      },
+    ]);
+    responses.models += "\n" + CURSOR_CLI_MODEL;
+    assert.equal((await probeProvider("cursor", options)).available, true);
+  } finally {
+    if (previous === undefined)
+      delete process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+    else process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = previous;
+  }
 });
 
 test("native process activation fails closed until the verified runner opts in", async () => {
