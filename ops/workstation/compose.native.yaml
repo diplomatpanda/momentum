@@ -7,10 +7,12 @@ services:
     command:
       - node
       - -e
-      - for(const p of ['/run/momentum-codex','/run/momentum-cursor']){require('fs').mkdirSync(p,{recursive:true});require('fs').chmodSync(p,0o770);require('fs').chownSync(p,1000,1000)}
+      - for(const [p,mode] of [['/run/momentum-codex',0o770],['/run/momentum-cursor',0o770],['/var/lib/momentum/relay',0o700]]){require('fs').mkdirSync(p,{recursive:true});require('fs').chmodSync(p,mode);require('fs').chownSync(p,1000,1000)}
     volumes:
       - codex-socket:/run/momentum-codex
       - cursor-socket:/run/momentum-cursor
+      - relay-state:/var/lib/momentum/relay
+    network_mode: none
     restart: "no"
 
   relay:
@@ -56,6 +58,7 @@ services:
     restart: unless-stopped
 
   codex-executor:
+    init: true
     build:
       context: ../..
       dockerfile: ops/workstation/native.Dockerfile
@@ -80,7 +83,12 @@ services:
       - type: bind
         source: ${MOMENTUM_CODEX_PROFILE_DIR:?set the private Codex profile directory}
         target: /profiles/codex
+      - type: bind
+        source: ./native-codex-config.toml
+        target: /profiles/codex/config.toml
+        read_only: true
     networks: [provider-egress]
+    dns: [127.0.0.1]
     depends_on:
       socket-init:
         condition: service_completed_successfully
@@ -98,6 +106,7 @@ services:
     profiles: [native]
 
   cursor-executor:
+    init: true
     build:
       context: ../..
       dockerfile: ops/workstation/native.Dockerfile
@@ -123,6 +132,7 @@ services:
         source: ${MOMENTUM_CURSOR_PROFILE_DIR:?set the private Cursor profile directory}
         target: /profiles/cursor
     networks: [provider-egress]
+    dns: [127.0.0.1]
     depends_on:
       socket-init:
         condition: service_completed_successfully
@@ -141,6 +151,8 @@ services:
 
   squid:
     image: ${MOMENTUM_PROXY_IMAGE:?set the digest-pinned Squid image}
+    user: "13:13"
+    entrypoint: ["/usr/sbin/squid", "-N", "-f", "/etc/squid/squid.conf"]
     volumes:
       - type: bind
         source: ./squid.conf
@@ -151,8 +163,7 @@ services:
       proxy-uplink: {}
     read_only: true
     tmpfs:
-      - /var/cache/squid:size=64m
-      - /run:size=8m
+      - /var/cache/squid:size=64m,uid=13,gid=13,mode=0700
     pids_limit: 64
     cpus: 0.50
     mem_limit: 256m
@@ -160,7 +171,7 @@ services:
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "squid", "-k", "parse", "-f", "/etc/squid/squid.conf"]
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/3128"]
       interval: 10s
       timeout: 5s
       retries: 3

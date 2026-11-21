@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import {
   appendWorkstationEvent,
+  beginWorkstationExecution,
   claimWorkstationRequest,
   confirmWorkstationCleanup,
   finishWorkstationRequest,
@@ -128,15 +129,22 @@ export async function POST(request: Request) {
     }
     if (action === "renew") {
       await renewWorkstationLease(getDb().sql, runnerId, validateFence(input));
+      await heartbeatWorkstation(getDb().sql, runnerId);
+      return Response.json({ ok: true });
+    }
+    if (action === "begin") {
+      await beginWorkstationExecution(
+        getDb().sql,
+        runnerId,
+        validateFence(input),
+      );
       return Response.json({ ok: true });
     }
     if (action === "cleanup") {
-      const { requestId, leaseToken } = validateFence(input);
       await confirmWorkstationCleanup(
         getDb().sql,
-        requestId,
         runnerId,
-        leaseToken,
+        validateFence(input),
       );
       return Response.json({ ok: true });
     }

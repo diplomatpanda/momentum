@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import postgres from "postgres";
 import {
   appendWorkstationEvent,
+  beginWorkstationExecution,
   claimWorkstationRequest,
   confirmWorkstationCleanup,
   enqueueWorkstationRequest,
@@ -194,6 +195,101 @@ test(
 );
 
 test(
+  "native dispatches fence startup, results, and a lost claim response",
+  { timeout: 30_000 },
+  () =>
+    withDatabase(async (sql) => {
+      process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = "1";
+      process.env.MOMENTUM_CODEX_CLI_VERSION = "native-fixture-1";
+      const native = {
+        id: "codex",
+        model: "gpt-6-luna",
+        version: "native-fixture-1",
+        available: true,
+        capabilities: ["read_library", "write_draft"],
+      };
+      await registerWorkstation(sql, runnerId, "Fixture PC", "1", [native]);
+      try {
+        const { runId } = await seed(sql);
+        const requestId = randomUUID();
+        const executionKey = randomUUID();
+        await sql`UPDATE agent_runs SET adapter_id=${native.id},model=${native.model},harness_version=${native.version},
+        status='running',native_session_id=${requestId},execution_key=${executionKey},next_step_at=now()+interval '20 seconds'
+        WHERE id=${runId}`;
+        await enqueueWorkstationRequest(sql, {
+          requestId,
+          runId,
+          executionKey,
+          runnerId,
+          adapterId: native.id,
+          model: native.model,
+          version: native.version,
+          input: { goal: "Synthetic draft" },
+        });
+        const lease = await waitForDispatch(sql);
+        await assert.rejects(
+          appendWorkstationEvent(sql, runnerId, {
+            ...lease,
+            sequence: 0,
+            type: "started",
+          }),
+          /not begun/,
+        );
+        await requestWorkstationCancellation(sql, requestId);
+        await assert.rejects(
+          beginWorkstationExecution(sql, runnerId, lease),
+          /lease/,
+        );
+        assert.equal(
+          (
+            await sql`SELECT state FROM workstation_requests WHERE request_id=${requestId}`
+          )[0].state,
+          "cancelled",
+        );
+
+        await sql`UPDATE workstation_requests SET state='queued' WHERE request_id=${requestId}`;
+        const started = await waitForDispatch(sql);
+        await beginWorkstationExecution(sql, runnerId, started);
+        await assert.rejects(
+          beginWorkstationExecution(sql, runnerId, started),
+          /already began/,
+        );
+        await assert.rejects(
+          finishWorkstationRequest(sql, runnerId, {
+            ...started,
+            status: "completed",
+            artifactBody: "Synthetic draft",
+          }),
+          /verified execution events/,
+        );
+        await registerWorkstation(sql, runnerId, "Fixture PC", "1", []);
+        await assert.rejects(
+          renewWorkstationLease(sql, runnerId, started),
+          /lease/,
+        );
+        await requestWorkstationCancellation(sql, requestId);
+        assert.equal(
+          (
+            await sql`SELECT state FROM workstation_requests WHERE request_id=${requestId}`
+          )[0].state,
+          "cancel_requested",
+        );
+        await assert.rejects(
+          confirmWorkstationCleanup(sql, runnerId, {
+            ...started,
+            runId: randomUUID(),
+          }),
+          /no longer valid/,
+        );
+        await confirmWorkstationCleanup(sql, runnerId, started);
+      } finally {
+        delete process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+        delete process.env.MOMENTUM_CODEX_CLI_VERSION;
+      }
+    }),
+);
+
+test(
   "recovers a durable finished draft after the worker stops before settlement",
   { timeout: 30_000 },
   () =>
@@ -288,18 +384,8 @@ test(
         /lease/,
       );
       await requestWorkstationCancellation(sql, requestId);
-      await confirmWorkstationCleanup(
-        sql,
-        requestId,
-        runnerId,
-        dispatch.leaseToken,
-      );
-      await confirmWorkstationCleanup(
-        sql,
-        requestId,
-        runnerId,
-        dispatch.leaseToken,
-      );
+      await confirmWorkstationCleanup(sql, runnerId, dispatch);
+      await confirmWorkstationCleanup(sql, runnerId, dispatch);
       const [row] =
         await sql`SELECT state,result FROM workstation_requests WHERE request_id=${requestId}`;
       assert.deepEqual(row, { state: "cancelled", result: null });

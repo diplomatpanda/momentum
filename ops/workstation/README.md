@@ -8,11 +8,17 @@ internal Docker network. Squid is the only service attached to both that
 network and the outbound network, and its allowlist contains only OpenAI,
 ChatGPT, and Cursor domains.
 
-Native services are disabled unless `MOMENTUM_NATIVE_EXECUTION=enabled` is set
-in the private workstation environment. The image, profile directories,
-token file, provider binaries, and Squid image must be selected by immutable
-local paths or digest-pinned images. No provider credential belongs in this
-repository or in the relay container.
+Native services default to disabled. Set `MOMENTUM_NATIVE_EXECUTION=enabled`
+and `MOMENTUM_ENABLE_WORKSTATION_NATIVE=1` after verifying the workstation
+boundary. Keep vendor sign-ins in separate private workstation directories.
+Build the pinned CLI image on the x64 Docker Desktop host:
+
+```powershell
+docker build -f ops/workstation/vendor.Dockerfile -t local/momentum-native-vendors:m6 .
+```
+
+Set `MOMENTUM_VENDOR_IMAGE` to the reviewed image and record its image ID in
+the local verification record. Reverify the boundary after any image change.
 
 Required private variables are `MOMENTUM_RUNNER_URL`,
 `MOMENTUM_WORKSTATION_RUNNER_ID`, `MOMENTUM_RUNNER_TOKEN_FILE`,
@@ -28,10 +34,14 @@ docker compose -f ops/workstation/compose.native.yaml --profile native config
 docker compose -f ops/workstation/compose.native.yaml --profile native up --build relay squid codex-executor
 ```
 
-The native executor must keep its default disabled state, use the provider
-specific socket, refuse a missing or changed model, and terminate its child
-process before reporting cleanup. The app does not advertise a provider until
-the executor heartbeat has proved those checks.
+Use fresh profile directories for enrollment. Sign in using the vendor's
+native login on the workstation. Run login with `CODEX_HOME=/profiles/codex`
+for Codex or `HOME=/profiles/cursor` for Cursor. Keep the allowance settings
+at zero until you verify included subscription use in the account. Each
+provider has an independent allowance setting and version pin. Run the first
+synthetic draft in rehearsal before enabling the corresponding production
+adapter. The web and worker require the verified version and the enrolled
+machine ID. On Unraid, only the web process receives the machine bearer token.
 
 The relay mounts both provider sockets under separate paths. Each provider
 mounts only its own socket and profile. The relay state volume contains only

@@ -7,11 +7,10 @@ The workstation keeps provider sign-ins in separate profiles.
 
 ## Runtime status
 
-The Docker image in `ops/workstation` supports relay diagnostics and simulated
-execution in a disposable environment. Its default handshake advertises zero
-active providers. The native event readers have fixture coverage. The launcher
-still needs native process integration and independently verified restricted
-profiles to run either provider.
+The [Docker Desktop workstation guide](../ops/workstation/README.md) covers
+the relay, native executors, and restricted provider egress. The default
+handshake advertises zero active providers. An enabled executor checks its
+profile, model, and version before accepting scoped draft work.
 
 The installed Windows Codex lists `gpt-6-luna` with ChatGPT sign-in. Cursor's
 installed CLI reports an authenticated account and returns an empty model
@@ -21,14 +20,21 @@ Use a synthetic draft for each smoke test.
 
 ## Relay lifecycle
 
-The worker saves its relay request ID before dispatch. The PC must renew the
-eight-second lease while working. Any native executor must terminate its
-process tree on lease loss and affirm cleanup using the original lease.
+The worker saves its relay request ID before dispatch. After claiming the
+lease, the relay writes the fence to its private state directory and sends
+`begin`. A lost claim response before `begin` can be cancelled without waiting
+for a subprocess. During execution the relay renews the eight-second lease
+every two seconds. The executor has an independent six-second watchdog and
+stops its process group on lease loss or socket disconnect. The relay confirms
+cleanup against the original fence after the executor reports it is idle.
 Momentum rejects results after revocation, cancellation, or fence change.
 Duplicate events are ignored and terminal results settle one canonical run.
 The relay clears the dispatched snapshot on claim. It retains the draft until
 the worker commits the canonical result and acknowledges it. The worker can
-recover an unacknowledged draft after a restart.
+recover an unacknowledged draft after a restart. The workstation journal
+contains the active fence and provider ID. It is cleared after settlement or
+confirmed cleanup. If the executor cannot confirm cleanup, the relay retains
+the fence and blocks further dispatch until recovery can confirm it.
 
 ## Isolated fixture setup
 

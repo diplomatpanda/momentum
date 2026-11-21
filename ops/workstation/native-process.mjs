@@ -694,6 +694,16 @@ export async function probeProvider(adapterId, options = {}) {
     options.allowanceGate ?? process.env.MOMENTUM_NATIVE_ALLOWANCE_GATE === "1";
   let result;
   try {
+    if (provider.id === "codex") {
+      const expectedPolicy = readFileSync(
+        new URL("./native-codex-config.toml", import.meta.url),
+      );
+      const mountedPolicy = readFileSync(join(profile, "config.toml"));
+      if (!mountedPolicy.equals(expectedPolicy))
+        throw new Error(
+          "The Codex profile policy is unavailable or has changed.",
+        );
+    }
     await verifyExecutableVersion(
       provider,
       { ...options, cwd, environment },

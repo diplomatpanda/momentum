@@ -147,19 +147,44 @@ async function withLease<T>(
   sql: Sql,
   runnerId: string,
   lease: Lease,
-  use: (tx: Sql, requestId: string) => Promise<T>,
+  use: (
+    tx: Sql,
+    requestId: string,
+    state: string,
+    adapterId: string,
+  ) => Promise<T>,
 ) {
   return sql.begin(async (tx) => {
     const [row] = await tx`
-      SELECT w.id FROM workstation_requests w JOIN agent_runs r ON r.id=w.run_id
+      SELECT w.id, w.state, w.adapter_id, w.model, w.runtime_version, wr.adapters
+      FROM workstation_requests w JOIN agent_runs r ON r.id=w.run_id
+      JOIN workstation_runners wr ON wr.runner_id=w.runner_id
       WHERE w.request_id=${lease.requestId} AND w.run_id=${lease.runId}
         AND w.runner_id=${runnerId} AND w.lease_token=${lease.leaseToken} AND w.execution_key=${lease.executionKey}
         AND w.state IN ('leased','running') AND w.lease_expires_at>now() AND r.execution_key=w.execution_key
         AND r.status='running' AND r.next_step_at>now() AND r.cancellation_requested_at IS NULL
       FOR UPDATE OF w FOR SHARE OF r`;
-    if (!row)
+    const adapter = row && findAdapter(row.adapters, row.adapter_id);
+    if (
+      !row ||
+      adapter?.model !== row.model ||
+      adapter?.version !== row.runtime_version
+    )
       throw new RelayConflict("The workstation lease is no longer valid.");
-    return use(tx, row.id);
+    return use(tx, row.id, row.state, row.adapter_id);
+  });
+}
+
+export async function beginWorkstationExecution(
+  sql: Sql,
+  runnerId: string,
+  lease: Lease,
+) {
+  await withLease(sql, runnerId, lease, async (tx, id, state) => {
+    if (state !== "leased")
+      throw new RelayConflict("The workstation dispatch already began.");
+    await tx`UPDATE workstation_requests SET state='running',
+      lease_expires_at=now()+interval '8 seconds',updated_at=now() WHERE id=${id}`;
   });
 }
 
@@ -178,7 +203,9 @@ export async function appendWorkstationEvent(
   runnerId: string,
   event: RelayEvent,
 ) {
-  return withLease(sql, runnerId, event, async (tx, id) => {
+  return withLease(sql, runnerId, event, async (tx, id, state, adapterId) => {
+    if (state !== "running" && adapterId !== "fixture")
+      throw new RelayConflict("The workstation dispatch has not begun.");
     const inserted =
       await tx`INSERT INTO workstation_events(request_id,sequence,event_type,native_session_id)
       VALUES(${id},${event.sequence},${event.type},${event.nativeSessionId ?? null})
@@ -193,7 +220,25 @@ export async function finishWorkstationRequest(
   runnerId: string,
   result: RelayTerminalResult,
 ) {
-  await withLease(sql, runnerId, result, async (tx, id) => {
+  await withLease(sql, runnerId, result, async (tx, id, state, adapterId) => {
+    if (result.status === "completed" && adapterId !== "fixture") {
+      const [events] = await tx`SELECT
+        count(*) FILTER (WHERE event_type='started')::int AS started,
+        count(*) FILTER (WHERE event_type='finished')::int AS finished,
+        min(sequence) FILTER (WHERE event_type='started') AS start_sequence,
+        max(sequence) FILTER (WHERE event_type='finished') AS finish_sequence
+        FROM workstation_events WHERE request_id=${id}`;
+      if (
+        state !== "running" ||
+        !result.nativeSessionId ||
+        events.started !== 1 ||
+        events.finished !== 1 ||
+        events.start_sequence >= events.finish_sequence
+      )
+        throw new RelayConflict(
+          "The workstation result lacks verified execution events.",
+        );
+    }
     await tx`UPDATE workstation_requests SET state=${result.status},native_session_id=${result.nativeSessionId ?? null},
       result=${JSON.stringify({ artifactBody: result.artifactBody })}::text::jsonb,finished_at=now(),updated_at=now()
       WHERE id=${id}`;
@@ -239,24 +284,27 @@ export async function requestWorkstationCancellation(
   sql: Sql,
   requestId: string,
 ) {
-  await sql`UPDATE workstation_requests SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'cancel_requested' END,
+  await sql`UPDATE workstation_requests SET state=CASE
+    WHEN state='queued' OR (state='leased' AND adapter_id<>'fixture') THEN 'cancelled' ELSE 'cancel_requested' END,
     payload='{}'::jsonb,updated_at=now() WHERE request_id=${requestId} AND state IN ('queued','leased','running')`;
 }
 
 export async function confirmWorkstationCleanup(
   sql: Sql,
-  requestId: string,
   runnerId: string,
-  leaseToken: string,
+  lease: Lease,
 ) {
   const changed =
     await sql`UPDATE workstation_requests SET state='cancelled',finished_at=now(),updated_at=now()
-    WHERE request_id=${requestId} AND runner_id=${runnerId} AND lease_token=${leaseToken}
+    WHERE request_id=${lease.requestId} AND runner_id=${runnerId} AND lease_token=${lease.leaseToken}
+      AND run_id=${lease.runId} AND execution_key=${lease.executionKey}
       AND state IN ('leased','running','cancel_requested')`;
   if (changed.count === 0) {
     const [old] =
-      await sql`SELECT id FROM workstation_requests WHERE request_id=${requestId}
-      AND runner_id=${runnerId} AND lease_token=${leaseToken} AND state='cancelled'`;
+      await sql`SELECT id FROM workstation_requests WHERE request_id=${lease.requestId}
+      AND runner_id=${runnerId} AND lease_token=${lease.leaseToken}
+      AND run_id=${lease.runId} AND execution_key=${lease.executionKey}
+      AND state IN ('completed','failed','cancelled','blocked')`;
     if (!old)
       throw new RelayConflict("The cleanup request is no longer valid.");
   }

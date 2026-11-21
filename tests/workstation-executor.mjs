@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
+import { test } from "node:test";
+import { createExecutor } from "../scripts/workstation-executor.mjs";
+
+const execute = promisify(execFile);
+
+async function exerciseExecutor(rejectRenewal) {
+  const directory = await mkdtemp(join(tmpdir(), "momentum-relay-"));
+  const socketPath =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\momentum-${randomUUID()}`
+      : join(directory, "relay.sock");
+  const version = "test-version";
+  const assignment = {
+    requestId: randomUUID(),
+    runId: randomUUID(),
+    executionKey: randomUUID(),
+    leaseToken: randomUUID(),
+    adapterId: "codex",
+    model: "gpt-6-luna",
+    runtimeVersion: version,
+    input: { goal: "Prepare a sample draft." },
+  };
+  const trace = [];
+  const executor = createExecutor({
+    providerId: "codex",
+    version,
+    probe: async () => true,
+    async run(input, { signal, onEvent }) {
+      assert.deepEqual(input, assignment.input);
+      trace.push("local-start");
+      try {
+        await onEvent({ type: "harness_started" });
+        await delay(rejectRenewal ? 5000 : 2180, undefined, { signal });
+        await onEvent({ type: "harness_finished" });
+        return { body: "Synthetic draft", nativeSessionId: "session-fixture" };
+      } finally {
+        // Keep the executor occupied long enough to check the relay waits for closure.
+        await delay(70);
+        trace.push("local-exit");
+      }
+    },
+  });
+  const received = [];
+  const remote = createServer(async (request, response) => {
+    const fragments = [];
+    for await (const chunk of request) fragments.push(chunk);
+    const message = JSON.parse(Buffer.concat(fragments));
+    trace.push(message.action);
+    received.push(message);
+    response.setHeader("content-type", "application/json");
+    if (message.action === "poll")
+      return response.end(JSON.stringify({ assignment }));
+    if (rejectRenewal && message.action === "renew") response.statusCode = 409;
+    response.end(JSON.stringify({ ok: response.statusCode === 200 }));
+  });
+  try {
+    executor.listen(socketPath);
+    remote.listen(0, "127.0.0.1");
+    await Promise.all([once(executor, "listening"), once(remote, "listening")]);
+    const job = execute(
+      process.execPath,
+      ["scripts/workstation-relay.mjs", "--once"],
+      {
+        env: {
+          ...process.env,
+          MOMENTUM_ALLOW_RELAY_FIXTURES: "1",
+          MOMENTUM_ENABLE_WORKSTATION_NATIVE: "1",
+          MOMENTUM_NATIVE_EXECUTION: "enabled",
+          MOMENTUM_RELAY_EXECUTION_MODE: "native",
+          MOMENTUM_RELAY_STATE_DIR: directory,
+          MOMENTUM_CODEX_SOCKET: socketPath,
+          MOMENTUM_CODEX_CLI_VERSION: version,
+          MOMENTUM_RUNNER_URL: `http://127.0.0.1:${remote.address().port}/api/runner/v1`,
+          MOMENTUM_RUNNER_TOKEN_FILE: "",
+          MOMENTUM_WORKSTATION_RUNNER_TOKEN:
+            "fixture-token-for-local-tests-only",
+          MOMENTUM_WORKSTATION_RUNNER_ID: "fixture",
+        },
+        timeout: 12_000,
+        windowsHide: true,
+      },
+    );
+    if (rejectRenewal) await assert.rejects(job, { code: 1 });
+    else await job;
+    assert.equal(
+      (await readdir(directory)).includes("active-lease.json"),
+      false,
+    );
+    assert.ok(trace.indexOf("begin") < trace.indexOf("local-start"));
+    assert.ok(trace.indexOf("renew") < trace.indexOf("local-exit"));
+    return { trace, received };
+  } finally {
+    await Promise.all([
+      new Promise((resolve) => executor.close(resolve)),
+      new Promise((resolve) => remote.close(resolve)),
+    ]);
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test("the native transport forwards fenced events and a single verified draft after executor exit", async () => {
+  const { trace, received } = await exerciseExecutor(false);
+  assert.ok(trace.indexOf("local-exit") < trace.indexOf("result"));
+  const results = received.filter(({ action }) => action === "result");
+  assert.equal(results.length, 1);
+  assert.equal(results[0].artifactBody, "Synthetic draft");
+  assert.equal(results[0].nativeSessionId, "session-fixture");
+  assert.deepEqual(
+    received.filter(({ action }) => action === "event").map(({ type }) => type),
+    ["started", "finished"],
+  );
+});
+
+test("a rejected renewal stops the executor before cleanup and clears the journal", async () => {
+  const { trace } = await exerciseExecutor(true);
+  assert.equal(trace.includes("result"), false);
+  assert.ok(trace.indexOf("local-exit") < trace.indexOf("cleanup"));
+});

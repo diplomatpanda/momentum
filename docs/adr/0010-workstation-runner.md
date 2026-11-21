@@ -9,9 +9,10 @@ artifacts, and reviews. Each adapter reads the documented native event
 stream and reports only the fields Momentum needs.
 
 The relay has its own machine credential. Browser access to the single-user
-workspace still uses the trusted LAN. Vendor sign-ins belong to isolated,
-provider-specific profiles on the workstation. Enroll each profile through
-the provider's native sign-in flow.
+workspace still uses the trusted LAN. Each provider executor has its own
+sign-in profile and private Unix socket to the relay. The executor's Docker
+network reaches verified vendor hosts through a restricted HTTPS proxy.
+Enroll each profile through the provider's native sign-in flow.
 
 ## Activation
 

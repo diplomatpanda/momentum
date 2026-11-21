@@ -84,20 +84,27 @@ export class WorkstationAdapter implements HarnessAdapter {
       );
     await control.authorize();
     control.signal.throwIfAborted();
+    const snapshot = {
+      companion,
+      goal: scope.goal,
+      title: scope.questTitle,
+      notes: scope.questNotes,
+      sources: scope.items.map(({ title, body }) => ({ title, body })),
+      revisionFeedback: scope.revisionNote,
+    };
+    if (Buffer.byteLength(JSON.stringify(snapshot)) > 48_000) {
+      throw new HarnessFailure(
+        "blocked",
+        "The selected context exceeds the workstation runner limit. Select less context and try again.",
+      );
+    }
     await enqueueWorkstationRequest(this.sql, {
       ...fence,
       runnerId: this.runnerId,
       adapterId: this.descriptor.id,
       model: this.model,
       version: this.version,
-      input: {
-        companion,
-        goal: scope.goal,
-        title: scope.questTitle,
-        notes: scope.questNotes,
-        sources: scope.items.map(({ title, body }) => ({ title, body })),
-        revisionFeedback: scope.revisionNote,
-      },
+      input: snapshot,
     });
     let sequence = -1;
     let started = false;

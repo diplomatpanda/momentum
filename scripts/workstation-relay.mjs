@@ -1,15 +1,197 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
+import { open, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import {
+  executorStatus,
+  isRequestId,
+  openExecutor,
+  readMessages,
+  workstationProviders,
+  writeMessage,
+} from "./workstation-local.mjs";
 
 const runnerId = process.env.MOMENTUM_WORKSTATION_RUNNER_ID?.trim();
 const fixture =
   process.env.MOMENTUM_RELAY_EXECUTION_MODE === "fixture" &&
   process.env.MOMENTUM_ALLOW_RELAY_FIXTURES === "1";
 const once = process.argv.includes("--once");
+const native =
+  process.env.MOMENTUM_NATIVE_EXECUTION === "enabled" &&
+  process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE === "1";
+const stateDirectory = process.env.MOMENTUM_RELAY_STATE_DIR;
 const stopping = new AbortController();
 for (const signal of ["SIGTERM", "SIGINT"])
   process.once(signal, () => stopping.abort());
+
+const capabilities = ["read_library", "write_draft"];
+const eventTypes = new Map([
+  ["harness_started", "started"],
+  ["harness_step", "step"],
+  ["harness_finished", "finished"],
+]);
+const socketPath = (id) =>
+  process.env[`${workstationProviders[id]?.envPrefix}_SOCKET`];
+
+function executionFence(assignment) {
+  const { requestId, runId, executionKey, leaseToken } = assignment;
+  const fence = { requestId, runId, executionKey, leaseToken };
+  if (!Object.values(fence).every(isRequestId))
+    throw new Error("The workstation assignment fence was invalid.");
+  return fence;
+}
+
+async function saveFence(journal, adapterId, fence) {
+  const temporary = `${journal}.next`;
+  const file = await open(temporary, "wx", 0o600);
+  try {
+    await file.writeFile(JSON.stringify({ adapterId, ...fence }));
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+  await rename(temporary, journal);
+  if (process.platform === "win32") return;
+  const directory = await open(stateDirectory, "r");
+  try {
+    await directory.sync();
+  } finally {
+    await directory.close();
+  }
+}
+
+async function proveStopped(adapterId) {
+  const deadline = AbortSignal.timeout(4500);
+  for (;;) {
+    const status = await executorStatus(
+      socketPath(adapterId),
+      "status",
+      deadline,
+    );
+    if (status.providerId !== adapterId || status.cleanupUncertain !== false)
+      throw new Error("The workstation could not confirm cleanup.");
+    if (status.activeRequestId === null) return;
+    await delay(150, undefined, { signal: deadline });
+  }
+}
+
+async function finishCleanup(post, journal, adapterId, fence) {
+  await proveStopped(adapterId);
+  await post({ action: "cleanup", ...fence }, false);
+  await rm(journal, { force: true });
+}
+
+async function recover(post, journal) {
+  let saved;
+  try {
+    const raw = readFileSync(journal);
+    if (raw.length > 1024) throw new Error("Invalid workstation journal.");
+    saved = JSON.parse(raw.toString("utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      // An interrupted rename can precede begin, in which case no process started.
+      await rm(`${journal}.next`, { force: true });
+      return;
+    }
+    throw error;
+  }
+  if (
+    !Object.hasOwn(workstationProviders, saved.adapterId) ||
+    !socketPath(saved.adapterId)
+  )
+    throw new Error("The workstation executor for recovery is unavailable.");
+  await finishCleanup(post, journal, saved.adapterId, executionFence(saved));
+}
+
+async function nativeAdapters() {
+  const candidates = await Promise.all(
+    Object.entries(workstationProviders).map(async ([id, provider]) => {
+      const path = socketPath(id);
+      const version = process.env[`${provider.envPrefix}_CLI_VERSION`];
+      if (!path || !version) return null;
+      const status = await executorStatus(
+        path,
+        "probe",
+        AbortSignal.timeout(3200),
+      ).catch(() => null);
+      return status?.id === id &&
+        status.version === version &&
+        status.model === provider.model &&
+        status.available === true
+        ? { id, model: provider.model, version, available: true, capabilities }
+        : null;
+    }),
+  );
+  return candidates.filter(Boolean);
+}
+
+async function nativeExecution(post, assignment, journal) {
+  const fence = executionFence(assignment);
+  const { adapterId, model, runtimeVersion } = assignment;
+  await saveFence(journal, adapterId, fence);
+  const controller = new AbortController();
+  const signal = AbortSignal.any([stopping.signal, controller.signal]);
+  let renewing;
+  try {
+    await post({ action: "begin", ...fence });
+    const socket = openExecutor(socketPath(adapterId), signal);
+    try {
+      await writeMessage(socket, {
+        action: "run",
+        requestId: fence.requestId,
+        model,
+        version: runtimeVersion,
+        input: assignment.input,
+      });
+      renewing = (async () => {
+        while (!signal.aborted) {
+          await delay(2000, undefined, { signal });
+          await post({ action: "renew", ...fence });
+          await writeMessage(socket, { action: "renew" });
+        }
+      })().catch(() => controller.abort());
+
+      let sequence = 0;
+      let terminal;
+      for await (const message of readMessages(socket)) {
+        if (message.action === "event") {
+          const type = eventTypes.get(message.type);
+          if (!type || sequence > 255)
+            throw new Error("Invalid workstation event.");
+          await post({ action: "event", ...fence, sequence: sequence++, type });
+        } else if (message.action === "result") {
+          terminal = {
+            status: "completed",
+            artifactBody: message.body,
+            nativeSessionId: message.nativeSessionId,
+          };
+          break;
+        } else if (message.action === "failure") {
+          terminal = {
+            status: message.status === "blocked" ? "blocked" : "failed",
+          };
+          break;
+        } else throw new Error("Invalid workstation response.");
+      }
+      signal.throwIfAborted();
+      if (!terminal)
+        throw new Error("The workstation executor did not return an outcome.");
+      await proveStopped(adapterId);
+      await post({ action: "result", ...fence, ...terminal });
+      await rm(journal);
+    } finally {
+      socket.destroy();
+    }
+  } catch (error) {
+    controller.abort();
+    await finishCleanup(post, journal, adapterId, fence);
+    throw error;
+  } finally {
+    controller.abort();
+    await renewing;
+  }
+}
 
 async function main() {
   if (process.argv.includes("--help")) {
@@ -43,11 +225,14 @@ async function main() {
       "Configure the enrolled workstation, token file, and trusted HTTPS relay endpoint.",
     );
 
-  async function post(body) {
+  async function post(body, interruptible = true) {
+    const deadline = AbortSignal.timeout(3000);
     const response = await fetch(url, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.any([stopping.signal, AbortSignal.timeout(3000)]),
+      signal: interruptible
+        ? AbortSignal.any([stopping.signal, deadline])
+        : deadline,
       headers: {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
@@ -59,60 +244,84 @@ async function main() {
     return response.json();
   }
 
-  await post({
-    action: "heartbeat",
-    name: "Momentum workstation",
-    protocolVersion: "1",
-    adapters: fixture
-      ? [
-          {
-            id: "fixture",
-            model: "fixture/workstation",
-            version: "fixture-1",
-            available: true,
-            capabilities: ["read_library", "write_draft"],
-          },
-        ]
-      : [],
-  });
+  if (native && (!stateDirectory || fixture))
+    throw new Error("The native relay needs an isolated state directory.");
+  const journal = stateDirectory && join(stateDirectory, "active-lease.json");
+  if (journal) await recover(post, journal);
+  let adapters = [];
+  let nextHeartbeat = 0;
   do {
+    if (Date.now() >= nextHeartbeat) {
+      adapters = fixture
+        ? [
+            {
+              id: "fixture",
+              model: "fixture/workstation",
+              version: "fixture-1",
+              available: true,
+              capabilities,
+            },
+          ]
+        : native
+          ? await nativeAdapters()
+          : [];
+      await post({
+        action: "heartbeat",
+        name: "Momentum workstation",
+        protocolVersion: "1",
+        adapters,
+      });
+      nextHeartbeat = Date.now() + 3400;
+    }
     const { assignment } = await post({ action: "poll" });
     if (assignment) {
-      const { requestId, runId, executionKey, leaseToken } = assignment;
-      const fence = { requestId, runId, executionKey, leaseToken };
-      try {
-        if (
-          fixture &&
-          assignment.adapterId === "fixture" &&
-          assignment.model === "fixture/workstation" &&
-          assignment.runtimeVersion === "fixture-1"
-        ) {
-          await post({ action: "renew", ...fence });
-          await post({
-            action: "event",
-            ...fence,
-            sequence: 0,
-            type: "started",
-          });
-          await post({
-            action: "event",
-            ...fence,
-            sequence: 1,
-            type: "finished",
-          });
-          await post({
-            action: "result",
-            ...fence,
-            status: "completed",
-            artifactBody: "Simulated workstation draft.",
-          });
-        } else {
-          await post({ action: "result", ...fence, status: "blocked" });
+      const fence = executionFence(assignment);
+      if (
+        native &&
+        adapters.some(
+          ({ id, model, version }) =>
+            id === assignment.adapterId &&
+            model === assignment.model &&
+            version === assignment.runtimeVersion,
+        )
+      ) {
+        await nativeExecution(post, assignment, journal);
+        nextHeartbeat = 0;
+      } else {
+        try {
+          if (
+            fixture &&
+            assignment.adapterId === "fixture" &&
+            assignment.model === "fixture/workstation" &&
+            assignment.runtimeVersion === "fixture-1"
+          ) {
+            await post({ action: "renew", ...fence });
+            await post({
+              action: "event",
+              ...fence,
+              sequence: 0,
+              type: "started",
+            });
+            await post({
+              action: "event",
+              ...fence,
+              sequence: 1,
+              type: "finished",
+            });
+            await post({
+              action: "result",
+              ...fence,
+              status: "completed",
+              artifactBody: "Simulated workstation draft.",
+            });
+          } else {
+            await post({ action: "result", ...fence, status: "blocked" });
+          }
+        } catch {
+          // This client has no model subprocess. Cleanup confirms its local work has stopped.
+          await post({ action: "cleanup", ...fence }).catch(() => undefined);
+          throw new Error("The workstation did not complete the dispatch.");
         }
-      } catch {
-        // This client has no model subprocess. Cleanup confirms its local work has stopped.
-        await post({ action: "cleanup", ...fence }).catch(() => undefined);
-        throw new Error("The workstation did not complete the dispatch.");
       }
     }
     if (once) return;
