@@ -1,15 +1,27 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { once } from "node:events";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 
 const execute = promisify(execFile);
+
+test("the standalone build includes the worker's PostgreSQL runtime", () => {
+  const server = new URL("../.next/standalone/server.js", import.meta.url);
+  assert.ok(existsSync(server), "Run npm run build before test:storage.");
+  const requireFromRuntime = createRequire(server);
+  const driver = new URL("./node_modules/postgres/cjs/src/index.js", server);
+  assert.equal(requireFromRuntime.resolve("postgres"), fileURLToPath(driver));
+  assert.equal(typeof requireFromRuntime("postgres"), "function");
+});
 
 test(
   "migration, readiness and saved content survive a web restart",
