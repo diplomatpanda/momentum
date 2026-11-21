@@ -15,7 +15,7 @@ Scope the coding agent to one milestone and one focused commit/PR at a time. Inc
 - **M1-01:** Trusted-LAN single workspace. Deploy PostgreSQL migrations and durable capture, active Library browse/detail, saved-item search, and reversible Undo.
 - **M1-02:** Edit saved items and add general archive/restore controls while preserving original URLs and notes.
 - **M1-03:** Unified search across saved Library items and labeled sample projects and quests. Add editable Library tags and filters by type, tag, and archive status.
-- **M1-04:** Deploy Docker Compose to a nonpublic test environment; automated backup/restore documented and exercised.
+- **M1-04 (complete):** Deploy Docker Compose to the private LAN test environment and exercise the scripted backup and restore. See the [M1 closeout](docs/m1-closeout.md).
 
 **Exit:** Save from phone, refresh, open on desktop, search, edit, archive and restore. No data loss. No external agent yet.
 

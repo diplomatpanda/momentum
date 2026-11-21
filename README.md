@@ -32,7 +32,7 @@ Point `DATABASE_URL` at a disposable development database, apply migrations, and
 
 The private operations repository owns the Compose definition, LAN binding, release pin, database password, and durable data directory for `momentum-stack`. PostgreSQL has no published port. Both the one-shot migrator and the web process use the same reviewed application image. Schema migrations must finish before web starts.
 
-Merge through private Gitea, pin the merged app commit in the operations catalog, then review and apply the managed release plan for this stack. Check readiness and open a saved item on the LAN. Use the operations repository’s Momentum PostgreSQL backup/restore drill to verify a dump against a disposable database. Source rollback preserves the database directory.
+Merge through private Gitea, pin the merged app commit in the operations catalog, then review and apply the managed release plan for this stack. Check readiness and open a saved item on the LAN. Use the operations repository’s Momentum PostgreSQL backup/restore drill to verify a dump against a disposable database. Source rollback preserves the database directory. See the [M1 closeout](docs/m1-closeout.md) for the verified release and recovery evidence.
 
 ## Open these in order
 
