@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import {
   codexEvents,
   cursorEvents,
   verifyCodexThread,
 } from "../ops/workstation/native-events.mjs";
+import {
+  CODEX_MODEL,
+  CURSOR_MODEL,
+  NATIVE_MAX_INPUT_BYTES,
+  probeProvider,
+  providerDescriptor,
+  runProvider,
+} from "../ops/workstation/native-process.mjs";
 
 const codexAccount = { account: { type: "chatgpt" } };
 const started = {
@@ -121,4 +130,228 @@ test("Cursor requires login provenance, Grok 4.7, and a matching successful exit
     body: "Fixture draft",
     sessionId: "fixture",
   });
+});
+
+test("native process activation fails closed until the verified runner opts in", async () => {
+  assert.deepEqual(providerDescriptor("codex"), {
+    id: "codex",
+    model: CODEX_MODEL,
+    executable: "codex",
+  });
+  assert.deepEqual(providerDescriptor("cursor"), {
+    id: "cursor",
+    model: CURSOR_MODEL,
+    executable: "agent",
+  });
+  await assert.rejects(
+    runProvider("codex", "Synthetic prompt", { version: "fixture" }),
+    /unavailable|disabled/,
+  );
+  await assert.rejects(
+    probeProvider("cursor", {
+      activation: "verified",
+      version: "fixture",
+      expectedVersion: "fixture",
+    }),
+    /disabled|probe/,
+  );
+});
+
+test("native probe binds provider, model, and pinned runtime without starting a process", async () => {
+  const previous = process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+  process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = "1";
+  try {
+    const seen = [];
+    const result = await probeProvider("codex", {
+      activation: "verified",
+      version: "codex-fixture-1",
+      expectedVersion: "codex-fixture-1",
+      probe: async (value) => {
+        seen.push(value);
+        return {
+          available: true,
+          model: CODEX_MODEL,
+          version: "codex-fixture-1",
+        };
+      },
+    });
+    assert.deepEqual(result, {
+      available: true,
+      adapterId: "codex",
+      model: CODEX_MODEL,
+      version: "codex-fixture-1",
+    });
+    assert.deepEqual(seen, [
+      { adapterId: "codex", model: CODEX_MODEL, version: "codex-fixture-1" },
+    ]);
+  } finally {
+    if (previous === undefined)
+      delete process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+    else process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = previous;
+  }
+});
+
+test("native input is bounded before a provider process can start", async () => {
+  const previous = process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+  process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = "1";
+  try {
+    await assert.rejects(
+      runProvider("codex", "x".repeat(NATIVE_MAX_INPUT_BYTES + 1), {
+        activation: "verified",
+        version: "fixture",
+        expectedVersion: "fixture",
+        spawn: () => {
+          throw new Error("The process must not start for oversized input.");
+        },
+      }),
+      /size limit/,
+    );
+  } finally {
+    if (previous === undefined)
+      delete process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+    else process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = previous;
+  }
+});
+
+test("Codex process adapter uses the fixed read-only App Server flow", async () => {
+  const previous = process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+  process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = "1";
+  const calls = [];
+  let fake;
+  const spawn = (command, args, options) => {
+    calls.push({ command, args, options });
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    fake = {
+      stdin,
+      stdout,
+      stderr,
+      exitCode: null,
+      kill() {
+        if (fake.exitCode === null) {
+          fake.exitCode = 0;
+          fake.emit("close", 0);
+        }
+      },
+      once: (...args) => fakeEmitter.once(...args),
+      on: (...args) => fakeEmitter.on(...args),
+      emit: (...args) => fakeEmitter.emit(...args),
+    };
+    const fakeEmitter = new (class extends EventTarget {
+      #listeners = new Map();
+      on(name, listener) {
+        const list = this.#listeners.get(name) ?? [];
+        list.push(listener);
+        this.#listeners.set(name, list);
+        return this;
+      }
+      once(name, listener) {
+        const once = (...values) => {
+          this.remove(name, once);
+          listener(...values);
+        };
+        return this.on(name, once);
+      }
+      remove(name, listener) {
+        this.#listeners.set(
+          name,
+          (this.#listeners.get(name) ?? []).filter((item) => item !== listener),
+        );
+      }
+      emit(name, ...values) {
+        for (const listener of this.#listeners.get(name) ?? [])
+          listener(...values);
+      }
+    })();
+    stdin.on("data", (chunk) => {
+      for (const line of chunk.toString().trim().split("\n")) {
+        const request = JSON.parse(line);
+        if (request.method === "initialize")
+          stdout.write(JSON.stringify({ id: 0, result: {} }) + "\n");
+        if (request.method === "account/read")
+          stdout.write(
+            JSON.stringify({
+              id: 1,
+              result: { account: { type: "chatgpt" } },
+            }) + "\n",
+          );
+        if (request.method === "thread/start")
+          stdout.write(
+            JSON.stringify({
+              id: 2,
+              result: {
+                model: CODEX_MODEL,
+                thread: { id: "thr_process", ephemeral: true },
+              },
+            }) + "\n",
+          );
+        if (request.method === "turn/start") {
+          stdout.write(
+            JSON.stringify({
+              id: 3,
+              result: { turn: { id: "turn_process" } },
+            }) + "\n",
+          );
+          stdout.write(
+            JSON.stringify({
+              method: "turn/started",
+              params: { threadId: "thr_process", turn: { id: "turn_process" } },
+            }) + "\n",
+          );
+          stdout.write(
+            JSON.stringify({
+              method: "item/completed",
+              params: {
+                threadId: "thr_process",
+                turnId: "turn_process",
+                item: { type: "agentMessage", text: "Verified draft" },
+              },
+            }) + "\n",
+          );
+          stdout.write(
+            JSON.stringify({
+              method: "turn/completed",
+              params: {
+                threadId: "thr_process",
+                turn: { id: "turn_process", status: "completed" },
+              },
+            }) + "\n",
+          );
+        }
+      }
+    });
+    return fake;
+  };
+  try {
+    const events = [];
+    const result = await runProvider("codex", "Read the selected source.", {
+      activation: "verified",
+      version: "codex-fixture-1",
+      expectedVersion: "codex-fixture-1",
+      spawn,
+      onEvent: (event) => events.push(event.type),
+    });
+    assert.equal(result.body, "Verified draft");
+    assert.equal(result.nativeSessionId, "thr_process");
+    assert.deepEqual(events, [
+      "harness_started",
+      "harness_step",
+      "harness_finished",
+    ]);
+    assert.equal(calls[0].command, "codex");
+    assert.deepEqual(calls[0].args, [
+      "app-server",
+      "--stdio",
+      "--strict-config",
+      "--disable",
+      "web_search",
+    ]);
+    assert.equal(calls[0].options.windowsHide, true);
+  } finally {
+    if (previous === undefined)
+      delete process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+    else process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = previous;
+    fake?.kill();
+  }
 });
