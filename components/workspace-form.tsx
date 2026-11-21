@@ -74,6 +74,7 @@ export function WorkspaceForm({
   onClose,
   children,
   submitLabel,
+  submitDisabled = false,
   onSubmit,
 }: {
   title: string;
@@ -81,6 +82,7 @@ export function WorkspaceForm({
   onClose: () => void;
   children: ReactNode;
   submitLabel: string;
+  submitDisabled?: boolean;
   onSubmit: (fields: FormData, operationId: string) => Promise<void>;
 }) {
   const { save, pending, error } = useWorkspaceWrite();
@@ -100,6 +102,7 @@ export function WorkspaceForm({
         className="workspace-form"
         onSubmit={(event) => {
           event.preventDefault();
+          if (submitDisabled) return;
           const fields = new FormData(event.currentTarget);
           const input = JSON.stringify([...fields]);
           if (!operation.current || operation.current.input !== input) {
@@ -132,7 +135,11 @@ export function WorkspaceForm({
           >
             Cancel
           </button>
-          <button className="primary-button" type="submit" disabled={pending}>
+          <button
+            className="primary-button"
+            type="submit"
+            disabled={pending || submitDisabled}
+          >
             {pending ? "Saving…" : submitLabel}
           </button>
         </div>

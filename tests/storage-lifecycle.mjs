@@ -129,6 +129,7 @@ test(
           "0002_content_item_originals",
           "0003_content_item_tags",
           "0004_workspace",
+          "0005_workspace_library",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

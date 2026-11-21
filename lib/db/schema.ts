@@ -69,6 +69,7 @@ export const quests = pgTable("quests", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   version: integer("version").notNull().default(1),
+  sourceItemId: uuid("source_item_id"),
 });
 
 export const projectMilestones = pgTable("project_milestones", {
@@ -91,5 +92,17 @@ export const projectEvents = pgTable("project_events", {
     .$type<Record<string, unknown>>()
     .notNull()
     .default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+});
+
+export const projectLibraryItems = pgTable("project_library_items", {
+  projectId: uuid("project_id").notNull(),
+  itemId: uuid("item_id").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+});
+
+export const questLibraryItems = pgTable("quest_library_items", {
+  questId: uuid("quest_id").notNull(),
+  itemId: uuid("item_id").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 });

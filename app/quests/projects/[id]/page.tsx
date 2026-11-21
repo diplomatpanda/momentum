@@ -5,6 +5,9 @@ import {
 } from "../../../../components/workspace-quests";
 import { isItemId } from "../../../../lib/db/http";
 import { getProjectView } from "../../../../lib/db/workspace";
+import { WorkspaceLibraryLinks } from "../../../../components/workspace-library";
+
+import { getWorkspaceLibrary } from "../../../../lib/db/workspace-library";
 
 export const dynamic = "force-dynamic";
 
@@ -22,5 +25,15 @@ export default async function ProjectRoute({
     return <WorkspaceUnavailable />;
   }
   if (!view) notFound();
-  return <ProjectPage key={id} view={view} />;
+  const links = await getWorkspaceLibrary("project", id).catch(() => null);
+  return (
+    <ProjectPage key={id} view={view}>
+      <WorkspaceLibraryLinks
+        kind="project"
+        destinationId={id}
+        links={links}
+        archived={view.project.state === "archived"}
+      />
+    </ProjectPage>
+  );
 }

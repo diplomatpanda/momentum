@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library')`,
     );
-    if (migration.length !== 4)
+    if (migration.length !== 5)
       throw new Error("Required migrations are not applied");
     await db.execute(
       sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version FROM content_items LIMIT 0`,
@@ -25,6 +25,13 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT id, project_id, event_type, payload FROM project_events LIMIT 0`,
+    );
+    await db.execute(sql`SELECT source_item_id FROM quests LIMIT 0`);
+    await db.execute(
+      sql`SELECT project_id, item_id FROM project_library_items LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT quest_id, item_id FROM quest_library_items LIMIT 0`,
     );
     return Response.json({ status: "ok" });
   } catch {

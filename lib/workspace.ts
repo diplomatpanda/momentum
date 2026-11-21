@@ -29,6 +29,7 @@ export type Project = {
 export type Quest = {
   id: string;
   projectId: string | null;
+  sourceItemId: string | null;
   title: string;
   notes: string;
   estimateMinutes: number | null;
