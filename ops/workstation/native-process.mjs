@@ -529,10 +529,12 @@ async function probeCursor(options) {
   const status = await readProbeCommand(PROVIDERS.cursor, ["status"], options);
   const models = await readProbeCommand(PROVIDERS.cursor, ["models"], options);
   const statusLower = status.toLowerCase();
-  const modelOk = models.toLowerCase().includes(CURSOR_MODEL);
+  const modelOk = /(?:^|[^\w.-])grok-4\.7(?:$|[^\w.-])/i.test(models);
   const accountOk =
-    /logged[ -]?in|authenticated|account/.test(statusLower) &&
-    !/not logged|unauthenticated|error/.test(statusLower);
+    /\b(logged[ -]in|signed[ -]in|authenticated)\b/.test(statusLower) &&
+    !/not (logged|signed|authenticated)|unauthenticated|api[ -]?key|auth[ -]?token|error/.test(
+      statusLower,
+    );
   return {
     available: accountOk && modelOk && options.allowanceGate === true,
     accountOk,

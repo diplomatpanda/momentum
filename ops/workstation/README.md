@@ -30,14 +30,22 @@ binary paths default to the locations used by the reviewed vendor image.
 Review the merged configuration before starting a provider:
 
 ```powershell
-docker compose -f ops/workstation/compose.native.yaml --profile native config
+docker compose -f ops/workstation/compose.native.yaml --profile native config --quiet
 docker compose -f ops/workstation/compose.native.yaml --profile native up --build relay squid codex-executor
 ```
 
 Use fresh profile directories for enrollment. Sign in using the vendor's
-native login on the workstation. Run login with `CODEX_HOME=/profiles/codex`
-for Codex or `HOME=/profiles/cursor` for Cursor. Keep the allowance settings
-at zero until you verify included subscription use in the account. Each
+native login on the workstation. Start the proxy and enroll the selected
+profile while native execution stays disabled:
+
+```powershell
+docker compose -f ops/workstation/compose.native.yaml --profile native up -d squid
+docker compose -f ops/workstation/compose.native.yaml --profile native run --rm --no-deps -e CODEX_HOME=/profiles/codex --entrypoint /opt/codex/node_modules/.bin/codex codex-executor login --device-auth
+docker compose -f ops/workstation/compose.native.yaml --profile native run --rm --no-deps -e HOME=/profiles/cursor -e NO_OPEN_BROWSER=1 --entrypoint /opt/cursor/agent cursor-executor login
+```
+
+Keep the allowance settings at zero until you verify included subscription
+use in the account. Each
 provider has an independent allowance setting and version pin. Run the first
 synthetic draft in rehearsal before enabling the corresponding production
 adapter. The web and worker require the verified version and the enrolled
