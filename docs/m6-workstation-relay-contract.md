@@ -12,11 +12,12 @@ the relay, native executors, and restricted provider egress. The default
 handshake advertises zero active providers. An enabled executor checks its
 profile, model, and version before accepting scoped draft work.
 
-The installed Windows Codex lists `gpt-6-luna` with ChatGPT sign-in. Cursor's
-installed CLI reports an authenticated account and returns an empty model
-catalog. The pinned Linux CLIs passed isolated startup checks. Verify each
-model and its allowance in the isolated profile before a live smoke test.
-Use a synthetic draft for each smoke test.
+Cursor checks the sandbox helper supplied with its pinned Linux CLI before
+checking the subscription profile and model catalog. A healthy heartbeat
+expires, and the executor checks again when dispatching a draft. An unavailable
+sandbox keeps Cursor out of assignment choices. The
+[runtime decision](adr/0011-cursor-runtime-qualification.md) covers the proof
+required before enrolling a replacement executor.
 
 ## Relay lifecycle
 

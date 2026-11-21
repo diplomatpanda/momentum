@@ -12,6 +12,7 @@ import {
   confirmWorkstationCleanup,
   enqueueWorkstationRequest,
   finishWorkstationRequest,
+  readAvailability,
   registerWorkstation,
   renewWorkstationLease,
   requestWorkstationCancellation,
@@ -72,6 +73,63 @@ async function withDatabase(action) {
     await admin.end({ timeout: 5 });
   }
 }
+
+test(
+  "an unavailable provider keeps its diagnostic and cannot be selected",
+  { timeout: 30_000 },
+  () =>
+    withDatabase(async (sql) => {
+      process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = "1";
+      process.env.MOMENTUM_CURSOR_CLI_VERSION = "cursor-fixture-1";
+      try {
+        const cursor = {
+          id: "cursor",
+          model: "grok-4.7",
+          version: "cursor-fixture-1",
+          capabilities: ["read_library", "write_draft"],
+          available: true,
+        };
+        await registerWorkstation(sql, runnerId, "Fixture PC", "1", [cursor]);
+        const { runId } = await seed(sql);
+        const dispatch = {
+          runnerId,
+          runId,
+          adapterId: cursor.id,
+          version: cursor.version,
+          model: cursor.model,
+          requestId: randomUUID(),
+          executionKey: randomUUID(),
+          input: { goal: "Synthetic draft" },
+        };
+        await sql`UPDATE agent_runs SET status='running',adapter_id='cursor',model=${cursor.model},
+          harness_version=${cursor.version},execution_key=${dispatch.executionKey},native_session_id=${dispatch.requestId},
+          next_step_at=now()+interval '30 seconds' WHERE id=${runId}`;
+        await enqueueWorkstationRequest(sql, dispatch);
+        await registerWorkstation(sql, runnerId, "Fixture PC", "1", [
+          { ...cursor, available: false, reasonCode: "sandbox" },
+        ]);
+        const result = await readAvailability(sql, runnerId, "cursor");
+        assert.equal(result.available, false);
+        assert.equal(result.reasonCode, "sandbox");
+        assert.equal(await claimWorkstationRequest(sql, runnerId), null);
+        const [held] =
+          await sql`SELECT state,payload,lease_token,result FROM workstation_requests WHERE request_id=${dispatch.requestId}`;
+        assert.deepEqual(held, {
+          state: "blocked",
+          payload: {},
+          lease_token: null,
+          result: null,
+        });
+        await assert.rejects(
+          enqueueWorkstationRequest(sql, dispatch),
+          /model is unavailable/,
+        );
+      } finally {
+        delete process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+        delete process.env.MOMENTUM_CURSOR_CLI_VERSION;
+      }
+    }),
+);
 
 async function seed(sql) {
   const [{ id: agentId }] =

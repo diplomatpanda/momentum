@@ -42,7 +42,7 @@ Open a ready quest or a companion's profile to assign a run. Choose an available
 
 ## Configure OpenCode
 
-The [OpenCode runner guide](ops/opencode/README.md) covers local inference and the OpenCode Go overlay, model configuration, diagnostics, and loopback acceptance tests. OpenCode 1.19.3 supports scoped drafting and source summaries. The Go option sends the displayed assignment context through a dedicated inference gateway. Live Codex and Cursor integrations are planned for M6.
+The [OpenCode runner guide](ops/opencode/README.md) covers local inference and the OpenCode Go overlay, model configuration, diagnostics, and loopback acceptance tests. OpenCode 1.19.3 supports scoped drafting and source summaries. The Go option sends the displayed assignment context through a dedicated inference gateway. Codex and Cursor use the [on-demand workstation runner](ops/workstation/README.md). Cursor drafting requires a qualified sandbox, a verified subscription profile and a successful rehearsal before production enrollment.
 
 ## Review fixture states
 

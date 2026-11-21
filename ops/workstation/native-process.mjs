@@ -18,6 +18,7 @@ export const NATIVE_MAX_OUTPUT_BYTES = 65_536;
 export const NATIVE_DEFAULT_TIMEOUT_MS = 120_000;
 export const CODEX_MODEL = "gpt-6-luna";
 export const CURSOR_MODEL = "grok-4.7";
+export const CURSOR_SANDBOX_TIMEOUT_MS = 5_000;
 export const PINNED_PROVIDER_VERSIONS = Object.freeze({
   ...JSON.parse(
     readFileSync(new URL("./native-versions.json", import.meta.url), "utf8"),
@@ -424,6 +425,81 @@ async function readProbeCommand(provider, args, options) {
     clearTimeout(timeout);
     options.signal?.removeEventListener("abort", abort);
     await stopProcess(child);
+  }
+}
+
+async function verifyCursorSandbox(options, cwd) {
+  options.signal?.throwIfAborted();
+  const command = "/opt/cursor/cursorsandbox";
+  const policyPath = join(cwd, "momentum-sandbox-policy.json");
+  let child;
+  let timedOut = false;
+  let cancelled = false;
+  try {
+    await writeFile(
+      policyPath,
+      JSON.stringify({ sandbox: { type: "workspace_readonly", cwd } }),
+      { mode: 0o600 },
+    );
+    options.signal?.throwIfAborted();
+    const spawn = options.spawn ?? childSpawn;
+    child = spawn(
+      command,
+      ["--preflight-only", "--policy", policyPath, "--", "/bin/true"],
+      {
+        cwd,
+        env: {
+          HOME: cwd,
+          PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          TMPDIR: "/tmp",
+          TEMP: "/tmp",
+          TMP: "/tmp",
+        },
+        stdio: ["ignore", "ignore", "ignore"],
+        windowsHide: true,
+        detached: globalThis.process.platform !== "win32",
+      },
+    );
+  } catch {
+    await rm(policyPath, { force: true });
+    throw new CursorRunError(
+      "readiness",
+      cursorAbortCategory(options.signal) ?? "sandbox",
+      null,
+      null,
+    );
+  }
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    void stopProcess(child);
+  }, options.sandboxTimeoutMs ?? CURSOR_SANDBOX_TIMEOUT_MS);
+  const abort = () => {
+    cancelled = true;
+    void stopProcess(child);
+  };
+  options.signal?.addEventListener("abort", abort, { once: true });
+  try {
+    const [code, signal] = await once(child, "close");
+    if (timedOut || cancelled || code !== 0)
+      throw new CursorRunError(
+        "readiness",
+        timedOut ? "timeout" : cancelled ? "cancelled" : "sandbox",
+        code,
+        signal,
+      );
+  } catch (error) {
+    if (error instanceof CursorRunError) throw error;
+    throw new CursorRunError(
+      "readiness",
+      cursorAbortCategory(options.signal) ?? "sandbox",
+      child.exitCode,
+      child.signalCode,
+    );
+  } finally {
+    clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", abort);
+    await stopProcess(child);
+    await rm(policyPath, { force: true });
   }
 }
 
@@ -858,6 +934,20 @@ export async function probeProvider(adapterId, options = {}) {
     options.allowanceGate ?? process.env.MOMENTUM_NATIVE_ALLOWANCE_GATE === "1";
   let result;
   try {
+    if (provider.id === "cursor") {
+      try {
+        await verifyCursorSandbox(options, cwd);
+      } catch (error) {
+        if (
+          error instanceof CursorRunError &&
+          error.diagnostic.category !== "cancelled"
+        ) {
+          error.code = "cursor_sandbox_unavailable";
+          error.status = "blocked";
+        }
+        throw error;
+      }
+    }
     if (provider.id === "codex") {
       const expectedPolicy = readFileSync(
         new URL("./native-codex-config.toml", import.meta.url),

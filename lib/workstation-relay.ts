@@ -6,6 +6,7 @@ export type RelayAdapter = {
   model: string;
   version: string;
   available: boolean;
+  reasonCode?: "sandbox";
   capabilities: string[];
 };
 
@@ -73,6 +74,10 @@ export function validateAdapters(value: unknown): RelayAdapter[] {
       !isIdentifier(adapter.model) ||
       !isIdentifier(adapter.version) ||
       typeof adapter.available !== "boolean" ||
+      (adapter.reasonCode !== undefined &&
+        (adapter.reasonCode !== "sandbox" ||
+          adapter.id !== "cursor" ||
+          adapter.available)) ||
       !Array.isArray(adapter.capabilities) ||
       adapter.capabilities.length > 2 ||
       adapter.capabilities.some(
@@ -87,6 +92,9 @@ export function validateAdapters(value: unknown): RelayAdapter[] {
       model: adapter.model,
       version: adapter.version,
       available: adapter.available,
+      ...(adapter.reasonCode === "sandbox"
+        ? { reasonCode: "sandbox" as const }
+        : {}),
       capabilities: adapter.capabilities,
     };
   });

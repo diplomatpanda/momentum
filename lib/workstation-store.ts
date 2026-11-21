@@ -20,8 +20,7 @@ type Dispatch = Fence & {
 
 export class RelayConflict extends Error {}
 
-function enabled(adapter: RelayAdapter) {
-  if (!adapter.available) return false;
+function configured(adapter: RelayAdapter) {
   if (adapter.id === "fixture")
     return (
       process.env.MOMENTUM_ALLOW_RELAY_FIXTURES === "1" &&
@@ -42,7 +41,9 @@ function enabled(adapter: RelayAdapter) {
 }
 
 function findAdapter(adapters: RelayAdapter[], adapterId: string) {
-  return adapters.find((item) => item.id === adapterId && enabled(item));
+  return adapters.find(
+    (item) => item.id === adapterId && item.available && configured(item),
+  );
 }
 
 export async function registerWorkstation(
@@ -52,9 +53,8 @@ export async function registerWorkstation(
   protocolVersion: string,
   adapters: RelayAdapter[],
 ) {
-  const allowed = adapters.filter(enabled);
   await sql`INSERT INTO workstation_runners(runner_id,name,protocol_version,adapters,status,last_seen_at)
-    VALUES(${runnerId},${name},${protocolVersion},${JSON.stringify(allowed)}::text::jsonb,'online',now())
+    VALUES(${runnerId},${name},${protocolVersion},${JSON.stringify(adapters.filter(configured))}::text::jsonb,'online',now())
     ON CONFLICT(runner_id) DO UPDATE SET name=EXCLUDED.name,protocol_version=EXCLUDED.protocol_version,
       adapters=EXCLUDED.adapters,status='online',last_seen_at=now(),updated_at=now()`;
   return { ok: true as const, runnerId };
@@ -68,10 +68,11 @@ export async function readAvailability(
   const [runner] = await sql<{ adapters: RelayAdapter[] }[]>`
     SELECT adapters FROM workstation_runners WHERE runner_id=${runnerId}
       AND status='online' AND last_seen_at > now()-interval '8 seconds'`;
-  const adapter = runner && findAdapter(runner.adapters, adapterId);
-  return adapter
-    ? { available: true as const, adapter }
-    : { available: false as const };
+  const adapter = runner?.adapters.find(
+    (item) => item.id === adapterId && configured(item),
+  );
+  if (adapter?.available) return { available: true as const, adapter };
+  return { available: false as const, reasonCode: adapter?.reasonCode };
 }
 
 export async function enqueueWorkstationRequest(sql: Sql, input: Dispatch) {
@@ -120,6 +121,21 @@ export async function claimWorkstationRequest(
           AND a.state IN ('leased','running','cancel_requested'))
       ORDER BY w.created_at,w.request_id LIMIT 1 FOR UPDATE OF w FOR SHARE OF r`;
     if (!row) return null;
+    if (
+      runner.adapters.some(
+        (item) =>
+          item.id === row.adapter_id &&
+          item.model === row.model &&
+          item.version === row.runtime_version &&
+          !item.available &&
+          item.reasonCode === "sandbox" &&
+          configured(item),
+      )
+    ) {
+      await tx`UPDATE workstation_requests SET state='blocked',payload='{}'::jsonb,finished_at=now(),updated_at=now()
+        WHERE request_id=${row.request_id}`;
+      return null;
+    }
     const adapter = findAdapter(runner.adapters, row.adapter_id);
     if (
       adapter?.model !== row.model ||

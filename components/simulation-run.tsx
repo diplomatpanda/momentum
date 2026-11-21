@@ -200,6 +200,9 @@ function AssignmentDialog({
     };
   }, [initialQuestId, loadOptions]);
 
+  const cursorStatus = options?.harnesses.find(
+    (harness) => harness.id === CURSOR_HARNESS.id && !harness.available,
+  );
   const selectedAgent = options?.agents.find((agent) => agent.id === agentId);
   const selectedHarness = options?.harnesses.find(
     (harness) => harness.id === harnessId,
@@ -411,7 +414,7 @@ function AssignmentDialog({
               Execution harness
               <select
                 aria-label="Execution harness"
-                value={harnessId}
+                value={cursorStatus?.id === harnessId ? "" : harnessId}
                 onChange={(event) => {
                   const nextId = event.target.value;
                   setHarnessId(nextId);
@@ -426,27 +429,41 @@ function AssignmentDialog({
                   }
                 }}
               >
-                {options.harnesses.map((harness) => (
-                  <option
-                    key={harness.id}
-                    value={harness.id}
-                    disabled={!harness.available}
-                  >
-                    {harness.name}
-                    {harness.available
-                      ? harness.model
-                        ? ` · ${harness.model}`
-                        : ""
-                      : " · unavailable"}
+                {cursorStatus?.id === harnessId && (
+                  <option disabled value="">
+                    Choose an available harness
                   </option>
-                ))}
+                )}
+                {options.harnesses
+                  .filter((harness) => harness !== cursorStatus)
+                  .map((harness) => (
+                    <option
+                      key={harness.id}
+                      value={harness.id}
+                      disabled={!harness.available}
+                    >
+                      {harness.name}
+                      {harness.available
+                        ? harness.model
+                          ? ` · ${harness.model}`
+                          : ""
+                        : " · unavailable"}
+                    </option>
+                  ))}
               </select>
-              {selectedHarness && !selectedHarness.available && (
-                <span className="simulation-muted" role="status">
-                  {selectedHarness.reason ?? "This harness is unavailable."}
-                </span>
-              )}
+              {selectedHarness &&
+                selectedHarness !== cursorStatus &&
+                !selectedHarness.available && (
+                  <span className="simulation-muted" role="status">
+                    {selectedHarness.reason ?? "This harness is unavailable."}
+                  </span>
+                )}
             </label>
+            {cursorStatus?.reason && (
+              <p className="simulation-muted" role="status">
+                {cursorStatus.reason}
+              </p>
+            )}
             <label className="simulation-field">
               Goal
               <textarea

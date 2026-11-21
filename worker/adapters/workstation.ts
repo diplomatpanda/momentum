@@ -8,6 +8,7 @@ import {
   enqueueWorkstationRequest,
   readAvailability,
   readProgressOutcome,
+  RelayConflict,
   requestWorkstationCancellation,
 } from "../../lib/workstation-store";
 import {
@@ -36,13 +37,16 @@ export class WorkstationAdapter implements HarnessAdapter {
       this.descriptor.id,
     );
     signal.throwIfAborted();
-    const adapter = connection.adapter;
-    if (!connection.available || !adapter)
+    if (!connection.available)
       return {
         available: false,
         model: this.model,
-        reason: "Start the verified workstation runner to use this harness.",
+        reason:
+          connection.reasonCode === "sandbox"
+            ? "Cursor unavailable — sandbox check failed."
+            : "Start the verified workstation runner to use this harness.",
       };
+    const adapter = connection.adapter;
     if (
       adapter.model !== this.model ||
       adapter.version !== this.version ||
@@ -98,14 +102,20 @@ export class WorkstationAdapter implements HarnessAdapter {
         "The selected context exceeds the workstation runner limit. Select less context and try again.",
       );
     }
-    await enqueueWorkstationRequest(this.sql, {
-      ...fence,
-      runnerId: this.runnerId,
-      adapterId: this.descriptor.id,
-      model: this.model,
-      version: this.version,
-      input: snapshot,
-    });
+    try {
+      await enqueueWorkstationRequest(this.sql, {
+        ...fence,
+        runnerId: this.runnerId,
+        adapterId: this.descriptor.id,
+        model: this.model,
+        version: this.version,
+        input: snapshot,
+      });
+    } catch (error) {
+      if (error instanceof RelayConflict)
+        throw new HarnessFailure("blocked", error.message);
+      throw error;
+    }
     let sequence = -1;
     let started = false;
     let finished = false;

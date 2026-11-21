@@ -339,7 +339,38 @@ test("Cursor readiness installs the drafting policy and requires the exact non-f
       process.platform === "win32" ? "C:/profiles/cursor" : "/profiles/cursor",
     executable: "agent",
     allowanceGate: true,
-    spawn(_command, [action], { cwd }) {
+    spawn(command, args, { cwd, env, stdio }) {
+      if (
+        command.endsWith("cursorsandbox") ||
+        command.endsWith("cursorsandbox.exe")
+      ) {
+        assert.equal(command, "/opt/cursor/cursorsandbox");
+        assert.deepEqual(env, {
+          HOME: cwd,
+          PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+          TMPDIR: "/tmp",
+          TEMP: "/tmp",
+          TMP: "/tmp",
+        });
+        assert.deepEqual(stdio, ["ignore", "ignore", "ignore"]);
+        assert.deepEqual(args.slice(0, 3), [
+          "--preflight-only",
+          "--policy",
+          join(cwd, "momentum-sandbox-policy.json"),
+        ]);
+        const child = Object.assign(new EventEmitter(), {
+          stdout: new PassThrough(),
+          stderr: new PassThrough(),
+          exitCode: null,
+          signalCode: null,
+        });
+        queueMicrotask(() => {
+          child.exitCode = 0;
+          child.emit("close", 0, null);
+        });
+        return child;
+      }
+      const [action] = args;
       assert.ok(Object.hasOwn(responses, action));
       if (action === "status") {
         const { permissions } = JSON.parse(
@@ -394,6 +425,154 @@ test("Cursor readiness installs the drafting policy and requires the exact non-f
     ]);
     responses.models += "\n" + CURSOR_CLI_MODEL;
     assert.equal((await probeProvider("cursor", options)).available, true);
+  } finally {
+    if (previous === undefined)
+      delete process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+    else process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = previous;
+  }
+});
+
+test("Cursor sandbox preflight fails closed before account or model probes", async () => {
+  const previous = process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+  process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = "1";
+  const calls = [];
+  const diagnostics = [];
+  try {
+    await assert.rejects(
+      runProvider("cursor", "Synthetic fixture prompt", {
+        activation: "verified",
+        version: "fixture-cursor",
+        profile:
+          process.platform === "win32"
+            ? "C:/profiles/cursor"
+            : "/profiles/cursor",
+        executable: "agent",
+        allowanceGate: true,
+        onDiagnostic: (value) => diagnostics.push(value),
+        spawn(command, args) {
+          calls.push({ command, args });
+          const child = Object.assign(new EventEmitter(), {
+            stdout: new PassThrough(),
+            stderr: new PassThrough(),
+            exitCode: null,
+            signalCode: null,
+          });
+          queueMicrotask(() => {
+            child.exitCode = command.includes("cursorsandbox") ? 2 : 0;
+            child.emit("close", child.exitCode, null);
+          });
+          return child;
+        },
+      }),
+      { code: "cursor_sandbox_unavailable", status: "blocked" },
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].command, "/opt/cursor/cursorsandbox");
+    assert.deepEqual(diagnostics, [
+      { phase: "readiness", category: "sandbox", exitCode: 2, signal: null },
+    ]);
+  } finally {
+    if (previous === undefined)
+      delete process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+    else process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = previous;
+  }
+});
+
+test("Cursor sandbox preflight reports a missing helper without starting the provider", async () => {
+  const previous = process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+  process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = "1";
+  const calls = [];
+  const diagnostics = [];
+  try {
+    await assert.rejects(
+      runProvider("cursor", "Synthetic fixture prompt", {
+        activation: "verified",
+        version: "fixture-cursor",
+        profile:
+          process.platform === "win32"
+            ? "C:/profiles/cursor"
+            : "/profiles/cursor",
+        executable: "agent",
+        allowanceGate: true,
+        onDiagnostic: (value) => diagnostics.push(value),
+        spawn(command) {
+          calls.push(command);
+          throw Object.assign(new Error("missing helper"), { code: "ENOENT" });
+        },
+      }),
+      /without a verified draft/,
+    );
+    assert.deepEqual(calls, ["/opt/cursor/cursorsandbox"]);
+    assert.deepEqual(diagnostics, [
+      { phase: "readiness", category: "sandbox", exitCode: null, signal: null },
+    ]);
+  } finally {
+    if (previous === undefined)
+      delete process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+    else process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = previous;
+  }
+});
+
+test("Cursor sandbox preflight distinguishes timeout and cancellation before provider startup", async (t) => {
+  const previous = process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;
+  process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE = "1";
+  try {
+    for (const [name, mode, expected] of [
+      ["timeout", "timeout", "timeout"],
+      ["cancelled", "cancel", "cancelled"],
+    ]) {
+      await t.test(name, async () => {
+        const controller = new AbortController();
+        const calls = [];
+        const diagnostics = [];
+        const run = runProvider("cursor", "Synthetic fixture prompt", {
+          activation: "verified",
+          version: "fixture-cursor",
+          profile:
+            process.platform === "win32"
+              ? "C:/profiles/cursor"
+              : "/profiles/cursor",
+          executable: "agent",
+          allowanceGate: true,
+          signal: controller.signal,
+          sandboxTimeoutMs: mode === "timeout" ? 1 : 500,
+          onDiagnostic: (value) => diagnostics.push(value),
+          spawn(command) {
+            calls.push(command);
+            const child = Object.assign(new EventEmitter(), {
+              stdout: new PassThrough(),
+              stderr: new PassThrough(),
+              exitCode: null,
+              signalCode: null,
+              kill(signal) {
+                if (child.exitCode !== null || child.signalCode !== null)
+                  return;
+                child.signalCode = signal;
+                child.emit("close", null, signal);
+              },
+            });
+            if (mode === "cancel") setTimeout(() => controller.abort(), 5);
+            return child;
+          },
+        });
+        await assert.rejects(run, (error) => {
+          assert.equal(
+            error.code,
+            mode === "cancel" ? undefined : "cursor_sandbox_unavailable",
+          );
+          return true;
+        });
+        assert.deepEqual(calls, ["/opt/cursor/cursorsandbox"]);
+        assert.deepEqual(diagnostics, [
+          {
+            phase: "readiness",
+            category: expected,
+            exitCode: null,
+            signal: "SIGTERM",
+          },
+        ]);
+      });
+    }
   } finally {
     if (previous === undefined)
       delete process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE;

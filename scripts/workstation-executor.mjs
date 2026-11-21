@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { qualifyCursorSandbox } from "./cursor-sandbox-check.mjs";
 import {
   isRequestId,
   openExecutor,
@@ -65,26 +66,53 @@ export function createExecutor({
   let cleanupUncertain = false;
   let readiness;
   let pendingProbe;
+  let readinessGeneration = 0;
+
+  function normalizeReadiness(value) {
+    if (typeof value === "boolean") return { available: value };
+    if (!value || typeof value !== "object") return { available: false };
+    return {
+      available: value.available === true,
+      ...(value.reasonCode === "sandbox" ? { reasonCode: "sandbox" } : {}),
+    };
+  }
+
+  function invalidateReadiness(reasonCode) {
+    readinessGeneration += 1;
+    readiness = {
+      available: false,
+      expiresAt: performance.now() + READINESS_REFRESH_MS,
+      ...(reasonCode === "sandbox" ? { reasonCode } : {}),
+    };
+  }
 
   async function isReady() {
-    if (readiness && performance.now() < readiness.expiresAt)
-      return readiness.available;
-    pendingProbe ??= Promise.resolve()
-      .then(() => probe(AbortSignal.timeout(READINESS_TIMEOUT_MS)))
-      .catch(() => false)
-      .then((available) => {
-        readiness = {
-          available: available === true,
-          expiresAt: performance.now() + READINESS_REFRESH_MS,
-        };
-        return readiness.available;
-      })
-      .finally(() => {
-        pendingProbe = undefined;
-      });
+    if (readiness && performance.now() < readiness.expiresAt) return readiness;
+    if (!pendingProbe) {
+      const generation = readinessGeneration;
+      pendingProbe = Promise.resolve()
+        .then(() => probe(AbortSignal.timeout(READINESS_TIMEOUT_MS)))
+        .then(normalizeReadiness)
+        .catch((error) =>
+          error?.code === "cursor_sandbox_unavailable"
+            ? { available: false, reasonCode: "sandbox" }
+            : { available: false },
+        )
+        .then((result) => {
+          if (generation === readinessGeneration)
+            readiness = {
+              ...result,
+              expiresAt: performance.now() + READINESS_REFRESH_MS,
+            };
+          return readiness;
+        })
+        .finally(() => {
+          pendingProbe = undefined;
+        });
+    }
     return Promise.race([
       pendingProbe,
-      delay(READINESS_WAIT_MS, false, { ref: false }),
+      delay(READINESS_WAIT_MS, { available: false }, { ref: false }),
     ]);
   }
 
@@ -100,17 +128,23 @@ export function createExecutor({
         providerId,
         activeRequestId,
         cleanupUncertain,
+        ...(readiness?.reasonCode ? { reasonCode: readiness.reasonCode } : {}),
       });
       return;
     }
     if (request.action === "probe") {
+      const status =
+        activeRequestId || cleanupUncertain
+          ? { available: false }
+          : await isReady();
       const available =
-        !cleanupUncertain && !activeRequestId && (await isReady());
+        !cleanupUncertain && !activeRequestId && status.available;
       await writeMessage(socket, {
         id: providerId,
         model: provider.model,
         version,
-        available: available === true && !activeRequestId && !cleanupUncertain,
+        available,
+        ...(status.reasonCode ? { reasonCode: status.reasonCode } : {}),
       });
       return;
     }
@@ -176,6 +210,8 @@ export function createExecutor({
         });
       } catch (error) {
         if (error?.cleanupUnconfirmed === true) cleanupUncertain = true;
+        if (error?.code === "cursor_sandbox_unavailable")
+          invalidateReadiness("sandbox");
         if (!socket.destroyed)
           await writeMessage(socket, {
             action: "failure",
@@ -219,6 +255,14 @@ async function main() {
     process.env.MOMENTUM_NATIVE_EXECUTION === "enabled"
       ? "verified"
       : undefined;
+  const qualifyCursor =
+    providerId === "cursor" &&
+    activation === "verified" &&
+    process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE === "1";
+  // Each new executor must prove its filesystem boundary before enrollment.
+  // The native process also checks the helper on each probe and dispatch.
+  const sandboxUnavailable =
+    qualifyCursor && !(await qualifyCursorSandbox()).qualified;
   const path = `/run/momentum/${providerId}.sock`;
   const previous = await lstat(path).catch((error) => {
     if (error.code !== "ENOENT") throw error;
@@ -242,10 +286,17 @@ async function main() {
   const server = createExecutor({
     providerId,
     version,
-    probe: async (signal) =>
-      (await probeProvider(providerId, { signal, activation })).available,
-    run: (input, options) =>
-      runProvider(providerId, buildDraftPrompt(input), {
+    probe: (signal) =>
+      sandboxUnavailable
+        ? { available: false, reasonCode: "sandbox" }
+        : probeProvider(providerId, { signal, activation }),
+    run: (input, options) => {
+      if (sandboxUnavailable)
+        throw Object.assign(new Error("Cursor sandbox qualification failed."), {
+          code: "cursor_sandbox_unavailable",
+          status: "blocked",
+        });
+      return runProvider(providerId, buildDraftPrompt(input), {
         ...options,
         activation,
         onDiagnostic: ({ phase, category, exitCode, signal }) =>
@@ -258,7 +309,8 @@ async function main() {
               signal,
             }),
           ),
-      }),
+      });
+    },
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);

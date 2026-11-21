@@ -10,7 +10,12 @@ import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { createExecutor } from "../scripts/workstation-executor.mjs";
-import { executorStatus } from "../scripts/workstation-local.mjs";
+import {
+  executorStatus,
+  openExecutor,
+  readMessages,
+  writeMessage,
+} from "../scripts/workstation-local.mjs";
 
 const execute = promisify(execFile);
 
@@ -41,6 +46,121 @@ test("a slow provider probe stays unavailable and shares its eventual result", a
     readiness.resolve(true);
     assert.equal((await probe()).available, true);
     assert.equal(probes, 1);
+  } finally {
+    readiness.resolve(false);
+    await new Promise((resolve) => executor.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+async function runSocket(socketPath, assignment) {
+  const socket = openExecutor(socketPath, AbortSignal.timeout(3000));
+  const messages = [];
+  try {
+    await new Promise((resolve, reject) => {
+      socket.once("connect", resolve);
+      socket.once("error", reject);
+    });
+    await writeMessage(socket, { action: "run", ...assignment });
+    for await (const message of readMessages(socket)) messages.push(message);
+    return messages;
+  } finally {
+    socket.destroy();
+  }
+}
+
+function sandboxAssignment() {
+  return {
+    requestId: randomUUID(),
+    model: "grok-4.7",
+    version: "fixture",
+    input: { goal: "Prepare a sample draft." },
+  };
+}
+
+test("a stale Cursor sandbox failure withdraws cached readiness immediately", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "momentum-stale-sandbox-"));
+  const socketPath =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\momentum-${randomUUID()}`
+      : join(directory, "executor.sock");
+  let probes = 0;
+  const executor = createExecutor({
+    providerId: "cursor",
+    version: "fixture",
+    probe: async () => {
+      probes++;
+      return true;
+    },
+    run: async () => {
+      throw Object.assign(new Error("sandbox unavailable"), {
+        code: "cursor_sandbox_unavailable",
+        status: "blocked",
+      });
+    },
+  });
+  try {
+    executor.listen(socketPath);
+    await once(executor, "listening");
+    assert.equal(
+      (await executorStatus(socketPath, "probe", AbortSignal.timeout(3000)))
+        .available,
+      true,
+    );
+    const failure = await runSocket(socketPath, sandboxAssignment());
+    assert.deepEqual(failure, [{ action: "failure", status: "blocked" }]);
+    const status = await executorStatus(
+      socketPath,
+      "probe",
+      AbortSignal.timeout(3000),
+    );
+    assert.equal(status.available, false);
+    assert.equal(status.reasonCode, "sandbox");
+    assert.equal(probes, 1);
+  } finally {
+    await new Promise((resolve) => executor.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("an in-flight probe cannot restore readiness after a stale sandbox failure", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "momentum-inflight-sandbox-"));
+  const socketPath =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\momentum-${randomUUID()}`
+      : join(directory, "executor.sock");
+  const readiness = Promise.withResolvers();
+  const executor = createExecutor({
+    providerId: "cursor",
+    version: "fixture",
+    probe: () => readiness.promise,
+    run: async () => {
+      throw Object.assign(new Error("sandbox unavailable"), {
+        code: "cursor_sandbox_unavailable",
+        status: "blocked",
+      });
+    },
+  });
+  try {
+    executor.listen(socketPath);
+    await once(executor, "listening");
+    const probe = executorStatus(
+      socketPath,
+      "probe",
+      AbortSignal.timeout(3000),
+    );
+    await delay(30);
+    const failure = await runSocket(socketPath, sandboxAssignment());
+    assert.deepEqual(failure, [{ action: "failure", status: "blocked" }]);
+    readiness.resolve(true);
+    assert.equal((await probe).available, false);
+    const status = await executorStatus(
+      socketPath,
+      "probe",
+      AbortSignal.timeout(3000),
+    );
+    assert.equal(status.available, false);
+    assert.equal(status.reasonCode, "sandbox");
   } finally {
     readiness.resolve(false);
     await new Promise((resolve) => executor.close(resolve));

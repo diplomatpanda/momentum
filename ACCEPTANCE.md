@@ -24,6 +24,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A12f — Previews and Discover:** An approved URL produces a bounded, escaped text preview. Denied URLs and failed refreshes have a clear status. Discover shows one active item and a factual reason. Keep, Skip, Archive, and Make quest each take effect once.
 - **A12g — Android capture:** The installed Android Chrome share target opens a draft. Offline submission survives reload, syncs once across retries, and offers Undo after the desktop Library can see the saved item.
 - **A12h — Workstation execution:** Only a fresh enrolled runner offering the pinned model can receive a currently authorized attempt. Cancellation, lease loss, and duplicate delivery preserve one canonical outcome. Disabled adapters explain their availability.
+- Cursor must pass its pinned sandbox preflight before appearing as a drafting option and again at dispatch. A failed check blocks the attempt before inference, identifies the sandbox in runner status, and saves no draft.
 - **A12i — Run history:** Open pending quest and Library reviews from Runs. Filter and page through attempts, follow earlier revisions, and inspect their preserved artifacts.
 - **A12j — Queue capacity:** Eight waiting runs fit alongside the active run. A new assignment receives a clear busy response at capacity. Replays and cancellation still work.
 

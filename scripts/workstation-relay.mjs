@@ -115,12 +115,33 @@ async function nativeAdapters() {
         "probe",
         AbortSignal.timeout(3200),
       ).catch(() => null);
-      return status?.id === id &&
+      const pinned =
+        status?.id === id &&
         status.version === version &&
-        status.model === provider.model &&
-        status.available === true
-        ? { id, model: provider.model, version, available: true, capabilities }
-        : null;
+        status.model === provider.model;
+      if (!pinned) return null;
+      if (status.available === true)
+        return {
+          id,
+          model: provider.model,
+          version,
+          available: true,
+          capabilities,
+        };
+      if (
+        id === "cursor" &&
+        status.available === false &&
+        status.reasonCode === "sandbox"
+      )
+        return {
+          id,
+          model: provider.model,
+          version,
+          available: false,
+          reasonCode: "sandbox",
+          capabilities,
+        };
+      return null;
     }),
   );
   return candidates.filter(Boolean);
@@ -279,7 +300,8 @@ async function main() {
       if (
         native &&
         adapters.some(
-          ({ id, model, version }) =>
+          ({ id, model, version, available }) =>
+            available &&
             id === assignment.adapterId &&
             model === assignment.model &&
             version === assignment.runtimeVersion,

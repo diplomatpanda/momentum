@@ -56,13 +56,35 @@ before enabling the corresponding production adapter. The web and worker
 require the verified version and the enrolled machine ID. On Unraid, only
 the web process receives the machine bearer token.
 
-For a Cursor rehearsal, verify the pinned CLI with `--version`, `status`,
+### Qualify Cursor before sign-in
+
+Run the offline filesystem check in a disposable copy of the executor. Use the exact image built for enrollment. For example, in PowerShell with its image ID in `$cursorImage`, run
+
+```powershell
+docker run --rm --network none --read-only --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 64 --cpus 1 --memory 1g --tmpfs /tmp:size=256m,noexec,nosuid,nodev --entrypoint node $cursorImage /app/scripts/cursor-sandbox-check.mjs
+```
+
+An exit status of zero means the helper initialized and enforced the tested filesystem restrictions. For a guest executor, run the same Node command as its service identity under the actual service restrictions. Use a fresh synthetic profile for qualification. Record the build identity and outcome. Separately prove the executor's direct network access is denied, approved provider HTTPS works through the proxy, and cancellation terminates the process group.
+
+A sandbox check failure makes Cursor unavailable. Check the helper and the host's ability to create unprivileged user namespaces before retrying sign-in. The [runtime decision](../../docs/adr/0011-cursor-runtime-qualification.md) describes the on-demand Unraid guest fallback.
+
+### Enroll and operate
+
+For a qualified Cursor rehearsal, verify the pinned CLI with `--version`, `status`,
 and `models` in the isolated container. Check HTTPS tunneling through Squid
 to `api2.cursor.sh` and check DNS and tunnel status for the documented agent
 host `api5.cursor.sh`. These checks use no inference.
 Before submitting one synthetic draft, confirm the account has included
 usage and the owner has approved that attempt. Record the request ID before
 submission. Use it to look up the attempt if the response times out.
+
+After verifying the draft in Runs, start an enrolled Docker runner with
+`docker compose -f ops/workstation/compose.native.yaml --profile native up -d squid relay cursor-executor`
+using the reviewed private environment. To withdraw Cursor, stop
+`cursor-executor` with the same Compose project after its active run settles.
+Verify that Cursor becomes unavailable in a fresh assignment dialog. To renew
+an expired sign-in, stop the executor, repeat the Cursor login command above
+in its dedicated profile, then start it and verify the runner status again.
 
 Cursor failures write a local executor diagnostic with the execution phase,
 error category, exit code, and signal. Use `docker compose logs cursor-executor`
