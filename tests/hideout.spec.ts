@@ -33,7 +33,7 @@ test.describe("M2-04 live Hideout", () => {
     const dialog = page.getByRole("dialog", { name: "Workshop" });
     await expect(dialog).toBeVisible();
     await expect(
-      dialog.getByText("Disconnected", { exact: true }).first(),
+      dialog.getByText("Provider: Disconnected", { exact: true }).first(),
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();

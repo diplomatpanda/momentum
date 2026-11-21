@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Avatar } from "../../../components/art";
+import { WorkshopButton } from "../../../components/workshop-button";
 import { getAgent } from "../../../lib/db/crew";
 import { isItemId } from "../../../lib/db/http";
 
@@ -51,6 +52,9 @@ export default async function CrewProfilePage({
           {agent.enabled ? "Enabled" : "Not recruited"}
         </span>
       </div>
+      {agent.enabled && (
+        <WorkshopButton agentId={agent.id} agentName={agent.name} />
+      )}
       <div className="panel crew-profile-panel">
         <span className="eyebrow">Purpose</span>
         <p>{agent.purpose}</p>
