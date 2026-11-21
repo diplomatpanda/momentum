@@ -228,6 +228,7 @@ async function seed(sql, size) {
   await sql`UPDATE agents SET enabled=true, version=1 WHERE id=${agentId}`;
   await sql`INSERT INTO agent_grants(agent_id, capability_id, enabled) VALUES (${agentId},'write_draft',true),(${agentId},'read_library',true) ON CONFLICT (agent_id,capability_id) DO UPDATE SET enabled=true`;
   await sql`INSERT INTO worker_heartbeat(id,status,harnesses,checked_at) VALUES (1,'idle',${JSON.stringify([{ id: "mock", name: "Local simulation", simulated: true, available: true, capabilities: ["read_library", "write_draft"], features: { continuation: false, toolApprovals: false, simulatedApproval: true } }])}::text::jsonb,now()) ON CONFLICT (id) DO UPDATE SET status='idle',harnesses=EXCLUDED.harnesses,checked_at=now()`;
+  await sql`VACUUM (ANALYZE) content_items`;
   return agentId;
 }
 

@@ -4,6 +4,7 @@ import type { Sql } from "postgres";
 import type { HarnessDescriptor } from "../../lib/harness";
 import {
   acknowledgeWorkstationOutcome,
+  clearSettledWorkstationResults,
   enqueueWorkstationRequest,
   readAvailability,
   readProgressOutcome,
@@ -28,6 +29,7 @@ export class WorkstationAdapter implements HarnessAdapter {
 
   async check(signal: AbortSignal) {
     signal.throwIfAborted();
+    await clearSettledWorkstationResults(this.sql, this.runnerId);
     const connection = await readAvailability(
       this.sql,
       this.runnerId,
@@ -127,7 +129,6 @@ export class WorkstationAdapter implements HarnessAdapter {
           throw new Error(
             "The workstation result is missing its draft or event stream.",
           );
-        await acknowledgeWorkstationOutcome(this.sql, session.nativeId);
         return { body: result.artifactBody };
       }
       if (state === "failed" || state === "blocked" || state === "cancelled")
@@ -152,10 +153,31 @@ export class WorkstationAdapter implements HarnessAdapter {
           String(dispatch.state),
         )
       ) {
-        await acknowledgeWorkstationOutcome(this.sql, session.nativeId);
         return;
       }
       await delay(350, undefined, { signal });
     }
+  }
+
+  async recoverDraft(session: ExecutionSession) {
+    if (!session.nativeId) return null;
+    const [saved] = await this.sql`
+      SELECT w.result->>'artifactBody' AS body FROM workstation_requests w
+      WHERE w.request_id=${session.nativeId} AND w.runner_id=${this.runnerId}
+        AND w.adapter_id=${this.descriptor.id} AND w.model=${this.model}
+        AND w.runtime_version=${this.version} AND w.state='completed'
+        AND EXISTS (SELECT 1 FROM workstation_events e WHERE e.request_id=w.id AND e.event_type='started')
+        AND EXISTS (SELECT 1 FROM workstation_events e WHERE e.request_id=w.id AND e.event_type='finished')`;
+    const body = saved?.body;
+    return typeof body === "string" &&
+      body.trim() &&
+      Buffer.byteLength(body) <= 65_536
+      ? { body }
+      : null;
+  }
+
+  async release(session: ExecutionSession) {
+    if (session.nativeId)
+      await acknowledgeWorkstationOutcome(this.sql, session.nativeId);
   }
 }

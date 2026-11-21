@@ -51,6 +51,8 @@ export interface HarnessAdapter {
     control: ExecutionControl,
   ): Promise<{ body: string }>;
   cancel(session: ExecutionSession, signal: AbortSignal): Promise<void>;
+  recoverDraft?(session: ExecutionSession): Promise<{ body: string } | null>;
+  release?(session: ExecutionSession): Promise<void>;
   continueSession?(
     session: ExecutionSession,
     input: ExecutionInput,

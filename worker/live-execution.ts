@@ -404,6 +404,17 @@ async function cancelSession(
   }
 }
 
+async function releaseSession(
+  adapter: HarnessAdapter | undefined,
+  session: ExecutionSession,
+) {
+  try {
+    await adapter?.release?.(session);
+  } catch {
+    console.error("Could not release the settled runner snapshot.");
+  }
+}
+
 export async function executeClaim(
   sql: Sql,
   claim: LiveAction,
@@ -414,7 +425,11 @@ export async function executeClaim(
   const { id, key, adapter } = claim;
   if (claim.kind === "recover") {
     const cleared = await cancelSession(adapter, claim.session);
-    return sql.begin(async (tx) => {
+    const draft =
+      cleared && adapter?.recoverDraft
+        ? await adapter.recoverDraft(claim.session).catch(() => null)
+        : null;
+    const result = await sql.begin(async (tx): Promise<WorkerResult> => {
       const context = await lockRun(tx, id);
       if (context?.run.execution_key !== key)
         return { processed: false, status: "idle" };
@@ -424,6 +439,21 @@ export async function executeClaim(
           await appendEvent(tx, id, "harness_cleanup_confirmed", {});
         }
         return { processed: true, status: "idle" };
+      }
+      if (draft && adapter && !context.run.cancellation_requested_at) {
+        try {
+          await validate(tx, context, adapter);
+          await appendEvent(tx, id, "harness_result_recovered", {
+            harness: adapter.descriptor.id,
+          });
+          return settle(tx, context, { status: "completed", body: draft.body });
+        } catch (error) {
+          if (!(error instanceof ExecutionStopped)) throw error;
+          return settle(tx, context, {
+            status: error.status,
+            reason: error.message,
+          });
+        }
       }
       return settle(
         tx,
@@ -446,6 +476,9 @@ export async function executeClaim(
             },
       );
     });
+    if (cleared && result.processed)
+      await releaseSession(adapter, claim.session);
+    return result;
   }
 
   const controller = new AbortController();
@@ -606,5 +639,6 @@ export async function executeClaim(
         firstEventMs,
       }),
     );
+  if (result.processed) await releaseSession(claim.adapter, session);
   return result;
 }

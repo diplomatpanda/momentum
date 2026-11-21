@@ -74,17 +74,15 @@ function literalPattern(term: string) {
 }
 
 function matchesText(pattern: string) {
-  // A literal without the field separator cannot match across two saved fields.
-  if (!pattern.includes("\u001f"))
-    return sql`momentum_library_search_text(${contentItems.title},${contentItems.body},
-      ${contentItems.userComment},${contentItems.originalUrl},${contentItems.tags})
-      ILIKE ${pattern} ESCAPE '\\'`;
   return or(
     sql`${contentItems.title} ILIKE ${pattern} ESCAPE '\\'`,
     sql`${contentItems.body} ILIKE ${pattern} ESCAPE '\\'`,
     sql`${contentItems.userComment} ILIKE ${pattern} ESCAPE '\\'`,
     sql`${contentItems.originalUrl} ILIKE ${pattern} ESCAPE '\\'`,
-    sql`EXISTS (SELECT 1 FROM unnest(${contentItems.tags}) AS search_tag WHERE search_tag ILIKE ${pattern} ESCAPE '\\')`,
+    // A literal without the separator cannot match across two tags.
+    pattern.includes("\u001f")
+      ? sql`EXISTS (SELECT 1 FROM unnest(${contentItems.tags}) AS search_tag WHERE search_tag ILIKE ${pattern} ESCAPE '\\')`
+      : sql`momentum_library_search_tags(${contentItems.tags}) ILIKE ${pattern} ESCAPE '\\'`,
   );
 }
 

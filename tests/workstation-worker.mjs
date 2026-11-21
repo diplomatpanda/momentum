@@ -194,6 +194,66 @@ test(
 );
 
 test(
+  "recovers a durable finished draft after the worker stops before settlement",
+  { timeout: 30_000 },
+  () =>
+    withDatabase(async (sql, url) => {
+      const { runId } = await seed(sql);
+      const executionKey = randomUUID();
+      const requestId = randomUUID();
+      await sql`UPDATE agent_runs SET status='running',execution_key=${executionKey},native_session_id=${requestId},
+      cleanup_pending=true,next_step_at=now()+interval '15 seconds' WHERE id=${runId}`;
+      await enqueueWorkstationRequest(sql, {
+        requestId,
+        runId,
+        executionKey,
+        runnerId,
+        adapterId: descriptor.id,
+        model,
+        version,
+        input: { goal: "Fixture" },
+      });
+      const dispatch = await waitForDispatch(sql);
+      await appendWorkstationEvent(sql, runnerId, {
+        ...dispatch,
+        sequence: 0,
+        type: "started",
+      });
+      await appendWorkstationEvent(sql, runnerId, {
+        ...dispatch,
+        sequence: 1,
+        type: "finished",
+      });
+      await finishWorkstationRequest(sql, runnerId, {
+        ...dispatch,
+        status: "completed",
+        artifactBody: "Durable draft.",
+      });
+      await sql`UPDATE agent_runs SET next_step_at=now()-interval '1 second' WHERE id=${runId}`;
+      const adapter = new WorkstationAdapter(
+        descriptor,
+        sql,
+        runnerId,
+        model,
+        version,
+      );
+      const restarted = createWorker(url, new HarnessRegistry([adapter]));
+      try {
+        assert.equal((await restarted.runOnce()).status, "completed");
+        await restarted.runOnce();
+        const drafts =
+          await sql`SELECT body FROM run_artifacts WHERE run_id=${runId}`;
+        assert.deepEqual([...drafts], [{ body: "Durable draft." }]);
+        const [relay] =
+          await sql`SELECT result FROM workstation_requests WHERE run_id=${runId}`;
+        assert.equal(relay.result, null);
+      } finally {
+        await restarted.sql.end({ timeout: 5 });
+      }
+    }),
+);
+
+test(
   "a stale canonical fence rejects renewal and results but permits confirmed cleanup",
   { timeout: 30_000 },
   () =>

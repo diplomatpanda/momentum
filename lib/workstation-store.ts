@@ -215,8 +215,24 @@ export async function acknowledgeWorkstationOutcome(
   sql: Sql,
   requestId: string,
 ) {
-  await sql`UPDATE workstation_requests SET payload='{}'::jsonb,result=NULL WHERE request_id=${requestId}
-    AND state IN ('completed','failed','cancelled','blocked')`;
+  await sql`UPDATE workstation_requests w SET payload='{}'::jsonb,result=NULL FROM agent_runs r
+    WHERE w.request_id=${requestId} AND w.run_id=r.id AND NOT r.cleanup_pending
+    AND r.status IN ('completed','failed','cancelled','blocked')
+    AND w.state IN ('completed','failed','cancelled','blocked')`;
+}
+
+export async function clearSettledWorkstationResults(
+  sql: Sql,
+  runnerId: string,
+) {
+  await sql`UPDATE workstation_requests SET payload='{}'::jsonb,result=NULL
+    WHERE id IN (
+      SELECT w.id FROM workstation_requests w JOIN agent_runs r ON r.id=w.run_id
+      WHERE w.runner_id=${runnerId} AND (w.result IS NOT NULL OR w.payload <> '{}'::jsonb)
+        AND w.state IN ('completed','failed','cancelled','blocked') AND NOT r.cleanup_pending
+        AND r.status IN ('completed','failed','cancelled','blocked')
+      ORDER BY w.created_at LIMIT 25
+    )`;
 }
 
 export async function requestWorkstationCancellation(
