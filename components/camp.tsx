@@ -31,6 +31,14 @@ import {
 } from "react";
 import { RecordContent, WorkshopContent } from "./screens";
 import { LiveWorkshopContent } from "./live-workshop";
+import {
+  CaptureOutboxConflictError,
+  createCaptureRequestId,
+  enqueueCapture,
+  markCaptureConflict,
+  removeCaptureFromOutbox,
+  syncCaptureOutbox,
+} from "../lib/capture-outbox";
 
 export type Capture = {
   id: string;
@@ -235,6 +243,17 @@ export function CampProvider({
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, [pathname, refreshCaptures]);
+  useEffect(() => {
+    if (galleryRoute) return;
+    const drain = () => {
+      void syncCaptureOutbox().then((result) => {
+        if (result.sent > 0) void refreshCaptures().catch(() => undefined);
+      });
+    };
+    drain();
+    window.addEventListener("online", drain);
+    return () => window.removeEventListener("online", drain);
+  }, [galleryRoute, refreshCaptures]);
   const openOverlay = useCallback(
     (next: Overlay) => {
       if (!overlay)
@@ -262,17 +281,49 @@ export function CampProvider({
           setCaptures((items) => [capture, ...items]);
           return capture;
         }
-        const response = await fetch("/api/library", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const requestKey = idempotencyKey ?? createCaptureRequestId();
+        let durable = false;
+        try {
+          await enqueueCapture({
+            requestId: requestKey,
             text,
             context,
-            requestId: idempotencyKey ?? requestId(),
-          }),
-        });
+          });
+          durable = true;
+        } catch (error) {
+          if (error instanceof CaptureOutboxConflictError) throw error;
+          // Browsers without IndexedDB retain the existing online HTTP fallback.
+        }
+        let response: Response;
+        try {
+          response = await fetch("/api/library", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, context, requestId: requestKey }),
+          });
+        } catch (error) {
+          if (durable) {
+            throw new Error("Queued on this device. Will save when connected.");
+          }
+          throw error;
+        }
         if (!response.ok) {
           const payload = await response.json().catch(() => ({}));
+          if (durable && response.status === 409) {
+            await markCaptureConflict(
+              requestKey,
+              "The server already has a different capture for this request.",
+            ).catch(() => undefined);
+          } else if (
+            durable &&
+            (response.status >= 500 ||
+              response.status === 408 ||
+              response.status === 429)
+          ) {
+            throw new Error("Queued on this device. Will save when connected.");
+          } else if (durable) {
+            await removeCaptureFromOutbox(requestKey).catch(() => undefined);
+          }
           throw new Error(
             payload && typeof payload.error === "string"
               ? payload.error
@@ -280,6 +331,8 @@ export function CampProvider({
           );
         }
         const { item } = (await response.json()) as { item: LibraryRow };
+        if (durable)
+          await removeCaptureFromOutbox(requestKey).catch(() => undefined);
         const capture = toCapture(item);
         refreshSequence.current += 1;
         setCaptures((items) => [

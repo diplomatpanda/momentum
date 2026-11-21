@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover')`,
     );
-    if (migration.length !== 10)
+    if (migration.length !== 12)
       throw new Error("Required migrations are not applied");
     await db.execute(
       sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version FROM content_items LIMIT 0`,
@@ -42,7 +42,16 @@ export async function GET() {
     await db.execute(
       sql`SELECT id, quest_id, agent_id, scope, status, review_state, next_step, version, adapter_id,
         native_session_id, model, harness_version, started_at, finished_at,
-        cancellation_requested_at, cleanup_pending, execution_key FROM agent_runs LIMIT 0`,
+        cancellation_requested_at, cleanup_pending, execution_key, run_kind, content_item_id FROM agent_runs LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT content_item_id, run_id, item_version, status, generated_at, suggestion_json, version FROM library_suggestions LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT item_id, source_url, final_url, excerpt, status, content_sha256, fetched_at, request_id FROM library_item_previews LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT item_id, decision, skipped_until FROM library_discover_decisions LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, run_id, sequence, type, payload FROM run_events LIMIT 0`,

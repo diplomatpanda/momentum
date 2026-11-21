@@ -18,6 +18,14 @@ Open Search with the button or Ctrl/Cmd+K. Library results open the saved item. 
 
 On a saved item, select **Edit**, enter a tag, and press Enter or use **Add tag**. Tags save with your other edits. Browse shows active items and Archived shows items you can restore.
 
+Use **Fetch preview** on approved Library links to save a bounded text excerpt alongside the original. **Discover** shows one saved item at a time with a reason. Use Keep or Skip to move on, or turn the item into a quest.
+
+Use **Suggest tags and projects** to review the information sent to DeepSeek through OpenCode Go. Choose which suggestions to apply once the draft is ready.
+
+## Capture from Android
+
+Use the private HTTPS address from the Unraid runbook and trust the verified public CA certificate on your phone. Install Momentum in Android Chrome and choose it when sharing text or a link. Review the draft before saving. **Queued on this device** means the browser has saved the capture in its outbox. Reopen Momentum after reconnecting to sync it with the Library.
+
 ## Work on projects and quests
 
 Open **Quests** to create a project or a quest. A quest can also stand on its own. Set the project state and append milestones from the project detail. Move a quest through Ready, In progress, Review, and Done. Use a blocker reason to flag what is holding it up. Archive a project to hide it and its quests. The project detail can restore the previous state and all its quests.

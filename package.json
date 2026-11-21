@@ -19,6 +19,7 @@
     "test": "playwright test",
     "test:worker": "npm run worker:build && node --test tests/worker-lifecycle.mjs tests/harness-worker.mjs",
     "test:adapters": "npm run worker:build && node --test tests/opencode-adapter.mjs tests/opencode-go-gateway.mjs",
+    "test:previews": "node --test tests/source-preview.mjs",
     "test:storage": "node --test tests/storage-lifecycle.mjs"
   },
   "dependencies": {

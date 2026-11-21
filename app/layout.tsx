@@ -1,6 +1,7 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { AppChrome, CampProvider } from "../components/camp";
+import { ServiceWorkerRegistration } from "../components/service-worker-registration";
 import "./globals.css";
 import "../styles/screens.css";
 import "../styles/search.css";
@@ -8,11 +9,17 @@ import "./quests/workspace.css";
 import "../styles/workspace-library.css";
 import "../styles/hideout.css";
 import "../styles/simulation-run.css";
+import "../styles/library-preview.css";
 
 export const metadata: Metadata = {
   title: "Momentum · Hideout",
   description:
     "A calm personal workspace for projects, saved things, and quests.",
+  manifest: "/manifest.webmanifest",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0c0f20",
 };
 
 export default function RootLayout({
@@ -21,6 +28,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
+        <ServiceWorkerRegistration />
         <CampProvider workspaceOnly>
           <AppChrome>{children}</AppChrome>
         </CampProvider>

@@ -532,13 +532,17 @@ export function LibraryScreen({
   savedTab,
   onTabChange,
   realOnly = false,
+  includeDiscover = false,
+  discoverContent,
 }: {
   onOpenItem?: (item: LibraryItem) => void;
   onCapture?: () => void;
   captures?: Capture[];
   archived?: Capture[];
-  savedTab?: Exclude<LibraryTab, "Discover">;
-  onTabChange?: (value: Exclude<LibraryTab, "Discover">) => void;
+  savedTab?: LibraryTab;
+  onTabChange?: (value: LibraryTab) => void;
+  includeDiscover?: boolean;
+  discoverContent?: ReactNode;
   capturesLoading?: boolean;
   capturesError?: string | null;
   onRetry?: () => void;
@@ -549,11 +553,12 @@ export function LibraryScreen({
   const [selectedTab, setTab] = useState<LibraryTab | null>(null);
   const tab =
     savedTab ?? selectedTab ?? (captures.length ? "Browse" : "Discover");
-  const tabs: readonly LibraryTab[] = realOnly
-    ? ["Browse", "Notes", "Archived"]
-    : ["Discover", "Browse", "Notes", "Archived"];
+  const tabs: readonly LibraryTab[] =
+    realOnly && !includeDiscover
+      ? ["Browse", "Notes", "Archived"]
+      : ["Discover", "Browse", "Notes", "Archived"];
   const selectTab = (value: LibraryTab) => {
-    if (onTabChange && value !== "Discover") onTabChange(value);
+    if (onTabChange) onTabChange(value);
     else setTab(value);
   };
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -641,7 +646,7 @@ export function LibraryScreen({
           id="library-panel"
           aria-labelledby="library-tab-Discover"
         >
-          No suggestions yet.
+          {discoverContent ?? "No suggestions yet."}
         </div>
       )}
       {tab === "Discover" && fixtureItems[0] && (

@@ -10,10 +10,17 @@ import type { HarnessRegistry } from "./adapters/registry";
 import { appendEvent, heartbeat } from "./journal";
 import { parseScope, scopedPermissions } from "./scope";
 import type { WorkerResult } from "./types";
+import {
+  parseEnrichmentSuggestion,
+  SUGGESTION_BODY_LIMIT,
+  SUGGESTION_NOTE_LIMIT,
+} from "../lib/library-suggestion";
 
 type LiveRun = {
   id: string;
-  quest_id: string;
+  quest_id: string | null;
+  run_kind: string;
+  content_item_id: string | null;
   agent_id: string;
   adapter_id: string;
   status: string;
@@ -37,7 +44,38 @@ type Quest = {
   blocked_reason: string | null;
 };
 
+type LibraryItem = {
+  id: string;
+  version: number;
+  status: string;
+  title: string;
+  body: string;
+  user_comment: string | null;
+};
+
 async function lockRun(tx: Sql, id: string) {
+  const [pointer] = await tx<
+    {
+      run_kind: string;
+      quest_id: string | null;
+      content_item_id: string | null;
+    }[]
+  >`
+    SELECT run_kind,quest_id,content_item_id FROM agent_runs WHERE id=${id} AND owner_key='local'
+  `;
+  if (!pointer) return null;
+  if (pointer.run_kind === "library_enrichment") {
+    const [item] = await tx<LibraryItem[]>`
+      SELECT id,version,status,title,body,user_comment FROM content_items
+      WHERE id=${pointer.content_item_id} AND owner_key='local' FOR UPDATE
+    `;
+    const [run] = await tx<LiveRun[]>`
+      SELECT *,next_step_at<=now() AS due FROM agent_runs WHERE id=${id} AND owner_key='local' FOR UPDATE
+    `;
+    if (run)
+      await tx`SELECT id FROM library_suggestions WHERE run_id=${id} AND owner_key='local' FOR UPDATE`;
+    return run ? { run, quest: null, project: null, item: item ?? null } : null;
+  }
   const [quest] = await tx<Quest[]>`
     SELECT q.id,q.project_id,q.title,q.status,q.blocked_reason FROM quests q
     JOIN agent_runs r ON r.quest_id=q.id WHERE r.id=${id} AND q.owner_key='local'
@@ -52,7 +90,8 @@ async function lockRun(tx: Sql, id: string) {
   const [run] = await tx<LiveRun[]>`
     SELECT *,next_step_at<=now() AS due FROM agent_runs WHERE id=${id} AND owner_key='local' FOR UPDATE
   `;
-  return run ? { run, quest, project } : null;
+  if (!run) return null;
+  return { run, quest, project, item: null };
 }
 
 type Context = NonNullable<Awaited<ReturnType<typeof lockRun>>>;
@@ -74,9 +113,105 @@ type Outcome =
 
 async function validate(
   tx: Sql,
-  { run, quest, project }: Context,
+  { run, quest, project, item }: Context,
   adapter: HarnessAdapter,
 ) {
+  if (run.run_kind === "library_enrichment") {
+    const scope = parseScope(run.scope);
+    if (
+      !scope?.companion ||
+      scope.kind !== "library_enrichment" ||
+      !item ||
+      item.status !== "active" ||
+      item.version !== scope.items[0]?.version ||
+      item.id !== scope.items[0]?.id ||
+      item.title !== scope.items[0]?.title ||
+      scope.items.length !== 1 ||
+      item.body.slice(0, SUGGESTION_BODY_LIMIT) !== scope.items[0]?.body ||
+      (scope.questNotes !== null &&
+        scope.questNotes !== item.user_comment?.slice(0, SUGGESTION_NOTE_LIMIT))
+    )
+      throw new ExecutionStopped(
+        "blocked",
+        "The saved enrichment scope is invalid.",
+      );
+    if (scope.sourcePreview || scope.sourcePreviewIds?.length) {
+      if (
+        scope.sourcePreviewIds?.length !== 1 ||
+        scope.sourcePreviewIds[0] !== run.content_item_id ||
+        scope.sourcePreviewChecksums?.length !== 1
+      )
+        throw new ExecutionStopped(
+          "blocked",
+          "The approved source preview scope is invalid.",
+        );
+      const [preview] = await tx`
+        SELECT item_id,final_url,title,excerpt,content_sha256 FROM library_item_previews
+        WHERE item_id=${run.content_item_id} AND status='ready'
+          AND content_sha256=${scope.sourcePreviewChecksums[0]}
+      `;
+      if (!preview)
+        throw new ExecutionStopped(
+          "blocked",
+          "The approved source preview changed before execution.",
+        );
+      if (
+        !scope.sourcePreview ||
+        scope.sourcePreview.contentSha256 !== String(preview.content_sha256) ||
+        scope.sourcePreview.finalUrl !==
+          (preview.final_url ? String(preview.final_url) : null) ||
+        scope.sourcePreview.title !==
+          (preview.title ? String(preview.title) : null) ||
+        scope.sourcePreview.excerpt !==
+          (preview.excerpt ? String(preview.excerpt) : null)
+      )
+        throw new ExecutionStopped(
+          "blocked",
+          "The approved source preview snapshot is invalid.",
+        );
+    }
+    const candidates = scope.projectCandidates ?? [];
+    if (candidates.length > 25)
+      throw new ExecutionStopped(
+        "blocked",
+        "The confirmed project list is invalid.",
+      );
+    if (candidates.length) {
+      const rows =
+        await tx`SELECT id,name FROM projects WHERE owner_key='local' AND state='active'
+        AND id=ANY(${tx.array(
+          candidates.map(({ id }) => id),
+          2950,
+        )}::uuid[])`;
+      const names = new Map(
+        rows.map((row) => [String(row.id), String(row.name)]),
+      );
+      if (candidates.some(({ id, name }) => names.get(id) !== name))
+        throw new ExecutionStopped(
+          "blocked",
+          "A confirmed project changed before execution.",
+        );
+    }
+    const denied = await scopedPermissions(
+      tx,
+      run,
+      scope,
+      null,
+      adapter.descriptor.capabilities,
+    );
+    if (denied) throw new ExecutionStopped("blocked", denied);
+    return {
+      runId: run.id,
+      companion: scope.companion,
+      scope,
+      model: run.model ?? undefined,
+    };
+  }
+  if (!quest)
+    throw new ExecutionStopped(
+      "blocked",
+      "The quest is no longer available for execution.",
+    );
   if (
     quest.status !== "in_progress" ||
     quest.blocked_reason?.trim() ||
@@ -110,32 +245,59 @@ async function validate(
 }
 
 async function settle(tx: Sql, { run, quest }: Context, outcome: Outcome) {
-  const { status } = outcome;
+  let finalOutcome = outcome;
+  let structured: ReturnType<typeof parseEnrichmentSuggestion> = null;
+  if (run.run_kind === "library_enrichment" && outcome.status === "completed") {
+    const scope = parseScope(run.scope);
+    structured = scope
+      ? parseEnrichmentSuggestion(outcome.body, scope.projectCandidates ?? [])
+      : null;
+    if (!structured)
+      finalOutcome = {
+        status: "failed",
+        reason: "The runner returned a suggestion that failed validation.",
+      };
+  }
+  const { status } = finalOutcome;
   const complete = status === "completed";
-  if (outcome.status === "completed") {
-    const checksum = createHash("sha256").update(outcome.body).digest("hex");
+  if (finalOutcome.status === "completed") {
+    const checksum = createHash("sha256")
+      .update(finalOutcome.body)
+      .digest("hex");
     await tx`INSERT INTO run_artifacts(id,run_id,body,checksum)
-      VALUES(${randomUUID()},${run.id},${outcome.body},${checksum})`;
+      VALUES(${randomUUID()},${run.id},${finalOutcome.body},${checksum})`;
+  }
+  if (run.run_kind === "library_enrichment") {
+    await tx`
+      UPDATE library_suggestions
+      SET status=${finalOutcome.status === "completed" ? "pending" : "failed"},
+          body=${finalOutcome.status === "completed" ? finalOutcome.body : null},
+          suggestion_json=${structured ? JSON.stringify(structured) : null}::text::jsonb,
+          model=${run.model}, generated_at=${finalOutcome.status === "completed" ? new Date() : null},
+          updated_at=now()
+      WHERE run_id=${run.id}
+    `;
   }
   await tx`
     UPDATE agent_runs SET status=${status}, review_state=${complete ? "pending" : null},
-      error_message=${outcome.status === "completed" ? null : outcome.reason},
-      cleanup_pending=${outcome.status === "completed" ? false : (outcome.cleanupPending ?? false)},
+      error_message=${finalOutcome.status === "completed" ? null : finalOutcome.reason},
+      cleanup_pending=${finalOutcome.status === "completed" ? false : (finalOutcome.cleanupPending ?? false)},
       finished_at=now(), next_step_at=now()+interval '10 seconds',
       updated_at=now(), version=version+1 WHERE id=${run.id}
   `;
-  await tx`
-    UPDATE quests SET status=${complete ? "review" : "ready"},updated_at=now(),version=version+1
-    WHERE id=${quest.id} AND status='in_progress'
-  `;
+  if (quest)
+    await tx`
+      UPDATE quests SET status=${complete ? "review" : "ready"},updated_at=now(),version=version+1
+      WHERE id=${quest.id} AND status='in_progress'
+    `;
   const type = "run_" + status;
   await appendEvent(
     tx,
     run.id,
     type,
-    outcome.status === "completed" ? {} : { reason: outcome.reason },
+    finalOutcome.status === "completed" ? {} : { reason: finalOutcome.reason },
   );
-  if (quest.project_id)
+  if (quest?.project_id)
     await tx`INSERT INTO project_events(id,project_id,event_type,payload,created_at)
       VALUES(${randomUUID()},${quest.project_id},${type},
         ${JSON.stringify({ title: quest.title, questId: quest.id, runId: run.id })}::text::jsonb,now())`;
@@ -187,6 +349,11 @@ export async function claimLive(
     };
   }
   if (run.status !== "queued") return { processed: false, status: "idle" };
+  if (run.cancellation_requested_at)
+    return settle(tx, context, {
+      status: "cancelled",
+      reason: "The owner cancelled this run before execution started.",
+    });
   if (
     !adapter ||
     adapter.descriptor.simulated ||

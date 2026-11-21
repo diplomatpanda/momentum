@@ -150,9 +150,13 @@ const runTimestamp = (name: string) => timestamp(name, { withTimezone: true });
 export const agentRuns = pgTable("agent_runs", {
   id: uuid("id").primaryKey(),
   ownerKey: text("owner_key").notNull().default("local"),
-  questId: uuid("quest_id")
-    .notNull()
-    .references(() => quests.id, { onDelete: "cascade" }),
+  questId: uuid("quest_id").references(() => quests.id, {
+    onDelete: "cascade",
+  }),
+  runKind: text("run_kind").notNull().default("quest"),
+  contentItemId: uuid("content_item_id").references(() => contentItems.id, {
+    onDelete: "cascade",
+  }),
   agentId: uuid("agent_id")
     .notNull()
     .references(() => agents.id),
@@ -175,6 +179,34 @@ export const agentRuns = pgTable("agent_runs", {
   nextStepAt: runTimestamp("next_step_at").notNull().defaultNow(),
   version: integer("version").notNull().default(1),
   errorMessage: text("error_message"),
+  createdAt: runTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: runTimestamp("updated_at").notNull().defaultNow(),
+});
+
+export const librarySuggestions = pgTable("library_suggestions", {
+  id: uuid("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("local"),
+  contentItemId: uuid("content_item_id")
+    .notNull()
+    .references(() => contentItems.id, { onDelete: "cascade" }),
+  runId: uuid("run_id")
+    .notNull()
+    .unique()
+    .references(() => agentRuns.id, { onDelete: "cascade" }),
+  itemVersion: integer("item_version").notNull(),
+  status: text("status").notNull().default("pending"),
+  body: text("body"),
+  suggestionJson: jsonb("suggestion_json").$type<Record<
+    string,
+    unknown
+  > | null>(),
+  version: integer("version").notNull().default(1),
+  projectCandidates: jsonb("project_candidates")
+    .$type<Array<{ id: string; name: string; state: string }>>()
+    .notNull()
+    .default([]),
+  model: text("model"),
+  generatedAt: timestamp("generated_at", { withTimezone: true }),
   createdAt: runTimestamp("created_at").notNull().defaultNow(),
   updatedAt: runTimestamp("updated_at").notNull().defaultNow(),
 });

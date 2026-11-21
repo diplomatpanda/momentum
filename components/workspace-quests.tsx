@@ -591,7 +591,11 @@ function MilestonePanel({
       {!milestones.length && <p>No milestones yet.</p>}
       <ol className="workspace-milestone-list">
         {milestones.map((milestone) => (
-          <li className="workspace-milestone" key={milestone.id}>
+          <li
+            className="workspace-milestone"
+            data-completed={milestone.completedAt ? "true" : undefined}
+            key={milestone.id}
+          >
             <label>
               <input
                 type="checkbox"
@@ -611,6 +615,9 @@ function MilestonePanel({
               />
               <span>{milestone.title}</span>
             </label>
+            <span className="milestone-state">
+              {milestone.completedAt ? "Complete" : "Open"}
+            </span>
             {!archived && (
               <button
                 className="secondary-button"

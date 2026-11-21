@@ -1,0 +1,71 @@
+import { getDb } from "./client";
+
+export type DiscoverReason = "linked" | "recent";
+export type DiscoverItem = {
+  id: string;
+  title: string;
+  kind: string;
+  body: string;
+  originalUrl: string | null;
+  userComment: string | null;
+  previewExcerpt: string | null;
+  reason: DiscoverReason;
+};
+
+type SqlExecutor = ReturnType<typeof getDb>["sql"];
+
+function mapDiscover(
+  row: Record<string, unknown>,
+  reason: DiscoverReason,
+): DiscoverItem {
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    kind: String(row.kind),
+    body: String(row.body),
+    originalUrl: row.original_url ? String(row.original_url) : null,
+    userComment: row.user_comment ? String(row.user_comment) : null,
+    previewExcerpt: row.excerpt ? String(row.excerpt) : null,
+    reason,
+  };
+}
+
+async function selectDiscoverItem(tx: SqlExecutor, projectId: string | null) {
+  const linked = projectId
+    ? await tx`SELECT c.id, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
+      FROM content_items c LEFT JOIN library_item_previews v ON v.item_id=c.id
+      WHERE c.status = 'active'
+        AND (EXISTS (SELECT 1 FROM project_library_items pl WHERE pl.project_id = ${projectId} AND pl.item_id = c.id)
+          OR EXISTS (SELECT 1 FROM quest_library_items ql JOIN quests q ON q.id = ql.quest_id WHERE q.project_id = ${projectId} AND ql.item_id = c.id)
+          OR EXISTS (SELECT 1 FROM quests q WHERE q.project_id = ${projectId} AND q.source_item_id = c.id))
+        AND NOT EXISTS (SELECT 1 FROM library_discover_decisions d WHERE d.item_id = c.id AND (d.decision = 'kept' OR (d.decision = 'skipped' AND d.skipped_until > now())))
+      ORDER BY c.captured_at DESC, c.id DESC LIMIT 1`
+    : [];
+  if (linked[0]) return mapDiscover(linked[0], "linked");
+  const recent =
+    await tx`SELECT c.id, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
+    FROM content_items c LEFT JOIN library_item_previews v ON v.item_id=c.id
+    WHERE c.status = 'active'
+      AND NOT EXISTS (SELECT 1 FROM project_library_items pl WHERE pl.item_id = c.id)
+      AND NOT EXISTS (SELECT 1 FROM quest_library_items ql WHERE ql.item_id = c.id)
+      AND NOT EXISTS (SELECT 1 FROM quests q WHERE q.source_item_id = c.id)
+      AND NOT EXISTS (SELECT 1 FROM library_discover_decisions d WHERE d.item_id = c.id AND (d.decision = 'kept' OR (d.decision = 'skipped' AND d.skipped_until > now())))
+    ORDER BY c.captured_at DESC, c.id DESC LIMIT 1`;
+  return recent[0] ? mapDiscover(recent[0], "recent") : null;
+}
+
+export async function decideDiscoverItem(
+  itemId: string,
+  decision: "kept" | "skipped",
+) {
+  const { sql } = getDb();
+  await sql`INSERT INTO library_discover_decisions (item_id, decision, skipped_until, updated_at)
+    SELECT id,${decision},CASE WHEN ${decision}='skipped' THEN now()+interval '7 days' END,now()
+    FROM content_items WHERE id=${itemId} AND status='active'
+    ON CONFLICT (item_id) DO UPDATE SET decision = EXCLUDED.decision,
+      skipped_until=EXCLUDED.skipped_until,updated_at=now()
+    WHERE library_discover_decisions.decision <> 'kept'
+      AND (EXCLUDED.decision='kept' OR library_discover_decisions.skipped_until<=now())`;
+}
+
+export { selectDiscoverItem };

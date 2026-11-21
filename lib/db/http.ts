@@ -10,9 +10,18 @@ export function isItemId(value: unknown): value is string {
 export function rejectCrossOriginWrite(request: Request) {
   const origin = request.headers.get("origin");
   const host = request.headers.get("host");
+  const directOrigin = new URL(request.url).protocol + "//" + host;
+  const proxyOrigin = process.env.MOMENTUM_HTTPS_ORIGIN;
+  // Next can observe the HTTP connection from the TLS proxy. Accept its
+  // configured public origin only for the matching Host and HTTPS forwarding.
+  const fromHttpsProxy =
+    proxyOrigin?.startsWith("https://") &&
+    proxyOrigin === origin &&
+    proxyOrigin === "https://" + host &&
+    request.headers.get("x-forwarded-proto") === "https";
   if (
     request.headers.get("sec-fetch-site") === "cross-site" ||
-    (origin !== null && origin !== new URL(request.url).protocol + "//" + host)
+    (origin !== null && origin !== directOrigin && !fromHttpsProxy)
   ) {
     return Response.json(
       { error: "Cross-origin writes are not allowed." },
