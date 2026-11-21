@@ -36,7 +36,7 @@ runner uses a separate restricted container and the structured serve API.
 
 ## Delivery approach
 
-Start with persistent capture and reading on the trusted LAN. Add worker and **simulated** run state machine next. Only then enable a real, tightly scoped OpenCode adapter. Its first task supports read-only research or draft output with tools denied. Code modification, browser access, external actions, and Codex execution remain deferred until their boundaries are verified.
+Start with persistent capture and reading on the trusted LAN. Add worker and **simulated** run state machine next. Only then enable a real, tightly scoped OpenCode adapter. Its first task supports read-only research or draft output with tools denied. Code modification, browser access, and external actions require separately verified boundaries. Live Codex and Cursor integrations are planned for M6.
 
 ## Local/self-hosting caveats
 

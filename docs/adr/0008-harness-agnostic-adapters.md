@@ -19,9 +19,11 @@ denies tools, runs one job at a time, and fails closed when health, capability,
 lease, timeout, or cancellation checks do not hold.
 
 Live approval scenarios are disabled until a harness exposes a safe approval
-boundary. Codex receives a compatibility fixture and follow-up scope. Momentum
-does not implement a model router, generic harness, autonomous delegation, or
-provider-specific subagent loop.
+boundary. M4 adds a Codex compatibility fixture. Live Codex and Cursor
+integrations are deferred to M6, where their supported interfaces and
+execution boundaries will be verified.
+Momentum does not implement a model router, generic harness, autonomous
+delegation, or provider-specific subagent loop.
 
 ## Security boundary
 

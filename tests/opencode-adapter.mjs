@@ -14,7 +14,7 @@ async function fakeServer({
 } = {}) {
   const requests = [];
   const providerID = hosted ? "opencode-go" : "momentum";
-  const modelID = hosted ? "glm-5.3-flash" : "draft";
+  const modelID = hosted ? "deepseek-v4.1-flash" : "draft";
   const inference = hosted ? "momentum-go" : "momentum-model";
   const server = createServer(async (request, response) => {
     let body = "";
@@ -133,15 +133,19 @@ test("Hosted OpenCode is separately identified and rejects a local runner config
   const hosted = await fakeServer({ hosted: true });
   const local = await fakeServer();
   try {
-    const adapter = new OpenCodeAdapter("opencode-go/glm-5.3-flash", hosted.url);
+    const adapter = new OpenCodeAdapter(
+      "opencode-go/deepseek-v4.1-flash",
+      hosted.url,
+    );
     const signal = new AbortController().signal;
     assert.equal(adapter.descriptor.id, "opencode-go");
     assert.equal((await adapter.check(signal)).available, true);
     assert.equal(
       (
-        await new OpenCodeAdapter("opencode-go/glm-5.3-flash", local.url).check(
-          signal,
-        )
+        await new OpenCodeAdapter(
+          "opencode-go/deepseek-v4.1-flash",
+          local.url,
+        ).check(signal)
       ).available,
       false,
     );
@@ -157,7 +161,7 @@ test("Hosted OpenCode is separately identified and rejects a local runner config
     );
     assert.deepEqual(prompt.body.model, {
       providerID: "opencode-go",
-      modelID: "glm-5.3-flash",
+      modelID: "deepseek-v4.1-flash",
     });
     assert.deepEqual(prompt.body.tools, { "*": false });
   } finally {

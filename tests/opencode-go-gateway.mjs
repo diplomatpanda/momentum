@@ -14,7 +14,7 @@ async function fixture(t, fetcher) {
 }
 
 const draft = {
-  model: "glm-5.3-flash",
+  model: "deepseek-v4.1-flash",
   messages: [{ role: "user", content: "Synthetic notes." }],
 };
 

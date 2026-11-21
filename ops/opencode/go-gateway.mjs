@@ -5,7 +5,7 @@ import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 
 const BASE = "https://opencode.ai/inference/go";
-const MODEL = "glm-5.3-flash";
+const MODEL = "deepseek-v4.1-flash";
 const REQUEST_LIMIT = 128 * 1024;
 const RESPONSE_LIMIT = 512 * 1024;
 
