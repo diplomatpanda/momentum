@@ -30,7 +30,12 @@ function hideoutQuest(row: Row): HideoutQuest {
           attentionRun: {
             id: String(row.run_id),
             kind:
-              row.run_status === "awaiting_approval" ? "approval" : "review",
+              row.run_status === "awaiting_approval"
+                ? "approval"
+                : row.run_status === "blocked"
+                  ? "blocked"
+                  : "review",
+            ...(row.run_error ? { reason: String(row.run_error) } : {}),
           } as const,
         }
       : {}),
@@ -50,6 +55,11 @@ async function loadNext(tx: HideoutTransaction) {
         SELECT 1 FROM agent_runs r WHERE r.quest_id=q.id
           AND r.status IN ('queued','running','awaiting_approval')
       )
+      AND COALESCE((
+        SELECT r.status FROM agent_runs r WHERE r.quest_id=q.id
+        ORDER BY r.created_at DESC, r.id DESC
+        LIMIT 1
+      ), '') <> 'blocked'
     ORDER BY CASE q.status WHEN 'in_progress' THEN 0 ELSE 1 END,
              q.updated_at DESC, q.id
     LIMIT 1
@@ -60,15 +70,20 @@ async function loadNext(tx: HideoutTransaction) {
 async function loadAttention(tx: HideoutTransaction, nextId: string | null) {
   const rows = await tx`
     SELECT q.id, q.title, q.status, q.blocked_reason, q.estimate_minutes,
-           q.project_id, p.name AS project_name, r.id AS run_id, r.status AS run_status
+           q.project_id, p.name AS project_name, r.id AS run_id, r.status AS run_status,
+           r.error_message AS run_error
     FROM quests q
     LEFT JOIN projects p ON p.id = q.project_id
-    LEFT JOIN agent_runs r ON r.quest_id=q.id AND (
-      r.status='awaiting_approval'
+    LEFT JOIN LATERAL (
+      SELECT r.id, r.status, r.error_message, r.review_state
+      FROM agent_runs r
+      WHERE r.quest_id=q.id
+      ORDER BY r.created_at DESC, r.id DESC
+      LIMIT 1
+    ) r ON r.status IN ('blocked','awaiting_approval')
       OR (r.status='completed' AND r.review_state='pending')
-    )
     WHERE q.status IN ('review', 'in_progress', 'ready')
-      AND (r.id IS NOT NULL OR q.project_id IS NULL OR p.state IN ('idea', 'exploring', 'active'))
+      AND ((r.id IS NOT NULL AND r.status <> 'blocked') OR q.project_id IS NULL OR p.state IN ('idea', 'exploring', 'active'))
       AND (${nextId}::uuid IS NULL OR q.id <> ${nextId})
       AND (
         r.id IS NOT NULL OR
@@ -80,8 +95,9 @@ async function loadAttention(tx: HideoutTransaction, nextId: string | null) {
       WHEN r.status='awaiting_approval' THEN 0
       WHEN r.status='completed' THEN 1
       WHEN q.status = 'review' THEN 2
-      WHEN q.blocked_reason ~ '[^[:space:]]' THEN 3
-      ELSE 4
+      WHEN r.status = 'blocked' THEN 3
+      WHEN q.blocked_reason ~ '[^[:space:]]' THEN 4
+      ELSE 5
     END, q.updated_at DESC, q.id
     LIMIT 3
   `;

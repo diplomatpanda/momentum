@@ -2,6 +2,7 @@ import { createWorker } from "./engine";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() || "";
 const healthOnly = process.argv.includes("--health");
+const requireOpenCode = process.argv.includes("--require-opencode");
 
 async function health() {
   if (!databaseUrl) process.exitCode = 1;
@@ -11,6 +12,7 @@ async function health() {
     const rows = await worker.sql<{ checked_at: string }[]>`
       SELECT checked_at FROM worker_heartbeat
       WHERE id = 1 AND checked_at > now() - interval '12 seconds'
+        AND (NOT ${requireOpenCode} OR harnesses @> '[{"id":"opencode","available":true}]'::jsonb)
     `;
     process.exitCode = rows.length ? 0 : 1;
   } catch {

@@ -326,6 +326,17 @@ test(
         projectId: project.id,
         blockedReason: "Waiting for a source",
       });
+      const [{ id: blockedAgentId }] =
+        await control`SELECT id FROM agents WHERE template_id='scout'`;
+      const blockedOlderRun = randomUUID();
+      const blockedLatestRun = randomUUID();
+      await control`INSERT INTO agent_runs
+        (id, quest_id, agent_id, request_id, scenario, status, scope, error_message, created_at, updated_at)
+        VALUES
+        (${blockedOlderRun}, ${blocked.id}, ${blockedAgentId}, ${randomUUID()}, 'draft', 'blocked', '{}'::jsonb,
+          'Older runner interruption', now() - interval '2 minutes', now() - interval '2 minutes'),
+        (${blockedLatestRun}, ${blocked.id}, ${blockedAgentId}, ${randomUUID()}, 'draft', 'blocked', '{}'::jsonb,
+          'Latest runner interruption', now() - interval '1 minute', now() - interval '1 minute')`;
       const { quest: ready } = await create("/api/quests", {
         title: "Another ready quest",
         projectId: project.id,
@@ -371,11 +382,14 @@ test(
       assert.equal((attention.match(/class="activity-card"/g) ?? []).length, 3);
       assert.ok(
         attention.indexOf(`/quests/${review.id}`) <
-          attention.indexOf(`/quests/${blocked.id}`),
+          attention.indexOf(`/runs/${blockedLatestRun}`),
       );
       assert.ok(
         attention.includes(`/quests/${review.id}`) &&
-          attention.includes(`/quests/${blocked.id}`),
+          attention.includes(`/runs/${blockedLatestRun}`) &&
+          !attention.includes(`/runs/${blockedOlderRun}`) &&
+          attention.includes("Latest runner interruption") &&
+          !attention.includes("Older runner interruption"),
       );
       assert.ok(attention.includes(`/quests/${finalReady.id}`));
       assert.ok(
@@ -389,6 +403,14 @@ test(
         hideout.includes('class="journey-count"') &&
           hideout.includes("All milestones complete"),
       );
+
+      await control`INSERT INTO agent_runs
+        (id, quest_id, agent_id, request_id, scenario, status, scope)
+        VALUES (${randomUUID()}, ${blocked.id}, ${blockedAgentId}, ${randomUUID()},
+          'draft', 'cancelled', '{}'::jsonb)`;
+      const afterRetry = await homeSection("at-camp-title");
+      assert.ok(afterRetry.includes(`/quests/${blocked.id}`));
+      assert.ok(!afterRetry.includes(`/runs/${blockedLatestRun}`));
 
       await patch(`/api/projects/${project.id}`, {
         version: projectView.project.version,

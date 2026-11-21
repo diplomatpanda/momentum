@@ -6,7 +6,14 @@ services:
     networks: [database, runner]
     stop_grace_period: 15s
     healthcheck:
-      test: ["CMD", "node", "/app/worker-dist/worker/main.js", "--health"]
+      test:
+        [
+          "CMD",
+          "node",
+          "/app/worker-dist/worker/main.js",
+          "--health",
+          "--require-opencode",
+        ]
       interval: 20s
       timeout: 5s
       retries: 4

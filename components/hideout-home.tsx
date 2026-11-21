@@ -139,7 +139,8 @@ function AttentionItems({ items }: { items: HideoutQuest[] }) {
                 <div>
                   <h3>{item.title}</h3>
                   <p>
-                    {item.blockedReason ??
+                    {item.attentionRun?.reason ??
+                      item.blockedReason ??
                       item.projectName ??
                       "Standalone quest"}
                   </p>
@@ -150,11 +151,13 @@ function AttentionItems({ items }: { items: HideoutQuest[] }) {
                   ? "Demo approval"
                   : item.attentionRun?.kind === "review"
                     ? "Review run"
-                    : item.status === "review"
-                      ? "Review"
-                      : item.blockedReason
-                        ? "Blocked"
-                        : workspaceLabel(item.status)}
+                    : item.attentionRun?.kind === "blocked"
+                      ? "Blocked run"
+                      : item.status === "review"
+                        ? "Review"
+                        : item.blockedReason
+                          ? "Blocked"
+                          : workspaceLabel(item.status)}
               </span>
             </Link>
           ))}

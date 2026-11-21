@@ -3,7 +3,12 @@ import postgres, { type Sql } from "postgres";
 import type { HarnessAdapter } from "./adapters/contract";
 import { configuredHarnesses, type HarnessRegistry } from "./adapters/registry";
 import { appendEvent, heartbeat } from "./journal";
-import { claimLive, executeClaim, type LiveAction } from "./live-execution";
+import {
+  claimLive,
+  executeClaim,
+  type LiveAction,
+  type LiveExecutionOptions,
+} from "./live-execution";
 import { parseScope, scopedPermissions } from "./scope";
 import type { WorkerResult } from "./types";
 
@@ -210,6 +215,7 @@ async function runOnce(
   sql: Sql,
   registry: HarnessRegistry,
   stopping: AbortSignal,
+  liveOptions: LiveExecutionOptions,
 ): Promise<WorkerResult> {
   try {
     const result = await sql.begin(
@@ -242,7 +248,13 @@ async function runOnce(
       },
     );
     return "kind" in result
-      ? await executeClaim(sql, result, registry.connections(), stopping)
+      ? await executeClaim(
+          sql,
+          result,
+          registry.connections(),
+          stopping,
+          liveOptions,
+        )
       : result;
   } catch (error) {
     console.error(
@@ -256,6 +268,7 @@ async function runOnce(
 export function createWorker(
   databaseUrl: string,
   registry = configuredHarnesses(),
+  liveOptions: LiveExecutionOptions = {},
 ) {
   const sql = postgres(databaseUrl, {
     max: 1,
@@ -275,7 +288,7 @@ export function createWorker(
             await registry.refresh();
             checkedAt = Date.now();
           }
-          return runOnce(sql, registry, stopping);
+          return runOnce(sql, registry, stopping, liveOptions);
         })().finally(() => {
           current = undefined;
         });

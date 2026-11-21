@@ -99,6 +99,32 @@ async function waitFor(sql, runId, predicate) {
   assert.fail(`run did not settle: ${JSON.stringify(last)}`);
 }
 
+async function openHarnessDatabase(prefix) {
+  assert.ok(process.env.TEST_DATABASE_URL);
+  const adminUrl = new URL(process.env.TEST_DATABASE_URL);
+  const name = `${prefix}_${randomUUID().replaceAll("-", "")}`;
+  const database = new URL(adminUrl);
+  database.pathname = `/${name}`;
+  const admin = postgres(adminUrl.href, { max: 1, onnotice: () => {} });
+  const sql = postgres(database.href, { max: 2, prepare: false });
+  await admin.unsafe(`CREATE DATABASE ${name}`);
+  await execute(process.execPath, ["scripts/migrate.mjs"], {
+    env: { ...process.env, DATABASE_URL: database.href },
+    windowsHide: true,
+  });
+  const [{ id: agentId }] =
+    await sql`SELECT id FROM agents WHERE template_id='scout'`;
+  await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled) VALUES(${agentId},'write_draft',true)`;
+  return { admin, sql, database, agentId, name };
+}
+
+async function closeHarnessDatabase({ admin, sql, name, worker }) {
+  await worker?.sql.end({ timeout: 5 });
+  await sql.end({ timeout: 5 });
+  await admin.unsafe(`DROP DATABASE ${name} WITH (FORCE)`);
+  await admin.end({ timeout: 5 });
+}
+
 test(
   "harness worker completes one real adapter run and switches adapters without changing companion",
   { timeout: 45_000 },
@@ -149,10 +175,10 @@ test(
       );
       assert.equal(first.state.starts, 1);
       assert.equal(first.state.executes, 1);
-    await assert.rejects(
-      sql`UPDATE agent_runs SET next_step=1 WHERE id=${one.runId}`,
-      { code: "23514", constraint_name: "agent_runs_live_checkpoint_check" },
-    );
+      await assert.rejects(
+        sql`UPDATE agent_runs SET next_step=1 WHERE id=${one.runId}`,
+        { code: "23514", constraint_name: "agent_runs_live_checkpoint_check" },
+      );
 
       const two = await seed(sql, agentId, second.descriptor.id, "two");
       await worker.runOnce();
@@ -319,6 +345,160 @@ test(
       await sql.end({ timeout: 5 });
       if (created) await admin.unsafe(`DROP DATABASE ${name} WITH (FORCE)`);
       await admin.end({ timeout: 5 });
+    }
+  },
+);
+
+test(
+  "owner cancellation reaches the harness and never saves an artifact",
+  { timeout: 45_000 },
+  async () => {
+    const db = await openHarnessDatabase("momentum_owner_cancel");
+    const fixture = adapter("fixture-owner-cancel", "must not save");
+    const ready = Promise.withResolvers();
+    fixture.execute = async (_session, _input, control) => {
+      await control.authorize();
+      ready.resolve();
+      await new Promise((_, reject) =>
+        control.signal.addEventListener(
+          "abort",
+          () => reject(control.signal.reason),
+          { once: true },
+        ),
+      );
+    };
+    const worker = createWorker(
+      db.database.href,
+      new HarnessRegistry([fixture]),
+      { cancellationPollMs: 10, executionTimeoutMs: 5_000 },
+    );
+    try {
+      const run = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "owner-cancel",
+      );
+      const pending = worker.runOnce();
+      await ready.promise;
+      await db.sql`UPDATE agent_runs SET cancellation_requested_at=now() WHERE id=${run.runId}`;
+      await pending;
+      const cancelled = await waitFor(
+        db.sql,
+        run.runId,
+        (row) => row.status === "cancelled",
+      );
+      assert.equal(cancelled.cleanup_pending, false);
+      assert.equal(fixture.state.cancels, 1);
+      assert.equal(
+        (
+          await db.sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`
+        )[0].count,
+        "0",
+      );
+    } finally {
+      await closeHarnessDatabase({ ...db, worker });
+    }
+  },
+);
+
+test(
+  "bounded execution timeout cancels the harness and records a failed run",
+  { timeout: 45_000 },
+  async () => {
+    const db = await openHarnessDatabase("momentum_timeout");
+    const fixture = adapter("fixture-timeout", "must not save");
+    fixture.execute = async (_session, _input, control) =>
+      new Promise((_, reject) =>
+        control.signal.addEventListener(
+          "abort",
+          () => reject(control.signal.reason),
+          { once: true },
+        ),
+      );
+    const worker = createWorker(
+      db.database.href,
+      new HarnessRegistry([fixture]),
+      { cancellationPollMs: 10, executionTimeoutMs: 25 },
+    );
+    try {
+      const run = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "timeout",
+      );
+      await worker.runOnce();
+      const failed = await waitFor(
+        db.sql,
+        run.runId,
+        (row) => row.status === "failed",
+      );
+      assert.match(failed.error_message, /interrupted|timed out/i);
+      assert.equal(failed.cleanup_pending, false);
+      assert.equal(fixture.state.cancels, 1);
+      assert.equal(
+        (
+          await db.sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`
+        )[0].count,
+        "0",
+      );
+    } finally {
+      await closeHarnessDatabase({ ...db, worker });
+    }
+  },
+);
+
+test(
+  "unconfirmed cleanup blocks redispatch until a later cleanup confirmation",
+  { timeout: 45_000 },
+  async () => {
+    const db = await openHarnessDatabase("momentum_cleanup_hold");
+    const fixture = adapter("fixture-cleanup-hold", "must not dispatch");
+    fixture.cancel = async () => {
+      fixture.state.cancels += 1;
+      throw new Error("runner did not confirm abort");
+    };
+    const worker = createWorker(
+      db.database.href,
+      new HarnessRegistry([fixture]),
+    );
+    try {
+      const run = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "cleanup-hold",
+        "running",
+        {
+          nativeSessionId: "ses-unconfirmed",
+          executionKey: randomUUID(),
+          cleanupPending: true,
+          nextStepAt: new Date(Date.now() - 1_000),
+        },
+      );
+      await worker.runOnce();
+      const blocked = await waitFor(
+        db.sql,
+        run.runId,
+        (row) => row.status === "blocked",
+      );
+      assert.equal(blocked.cleanup_pending, true);
+      assert.equal(fixture.state.starts, 0);
+      assert.equal(fixture.state.executes, 0);
+      await db.sql`UPDATE agent_runs SET next_step_at=now() WHERE id=${run.runId}`;
+      await worker.runOnce();
+      const held = await waitFor(
+        db.sql,
+        run.runId,
+        (row) => row.status === "blocked" && row.cleanup_pending === true,
+      );
+      assert.equal(held.cleanup_pending, true);
+      assert.equal(fixture.state.starts, 0);
+      assert.equal(fixture.state.executes, 0);
+      assert.equal(fixture.state.cancels, 2);
+    } finally {
+      await closeHarnessDatabase({ ...db, worker });
     }
   },
 );

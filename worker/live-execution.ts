@@ -161,6 +161,11 @@ type Recover = {
 
 export type LiveAction = Execute | Recover;
 
+export type LiveExecutionOptions = {
+  executionTimeoutMs?: number;
+  cancellationPollMs?: number;
+};
+
 export async function claimLive(
   tx: Sql,
   id: string,
@@ -231,6 +236,7 @@ export async function executeClaim(
   claim: LiveAction,
   harnesses: readonly HarnessOption[],
   stopping: AbortSignal,
+  options: LiveExecutionOptions = {},
 ): Promise<WorkerResult> {
   const { id, key, adapter } = claim;
   if (claim.kind === "recover") {
@@ -273,7 +279,7 @@ export async function executeClaim(
   const signal = AbortSignal.any([
     controller.signal,
     stopping,
-    AbortSignal.timeout(120_000),
+    AbortSignal.timeout(options.executionTimeoutMs ?? 120_000),
   ]);
   const owned = async (tx: Sql) => {
     const context = await lockRun(tx, id);
@@ -309,7 +315,7 @@ export async function executeClaim(
       .finally(() => {
         inFlight = undefined;
       });
-  }, 1000);
+  }, options.cancellationPollMs ?? 1000);
   let session: ExecutionSession = { nativeId: null };
   let outcome: Outcome;
   try {
