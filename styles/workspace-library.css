@@ -1,0 +1,96 @@
+.workspace-library-links,
+.workspace-library-uses {
+  width: min(1160px, 100%);
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  margin-top: 16px;
+}
+
+.workspace-library-links .workspace-heading,
+.workspace-library-uses .workspace-heading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.workspace-library-links h2,
+.workspace-library-uses h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.workspace-library-source {
+  display: grid;
+  gap: 4px;
+  margin: 16px 0 0;
+}
+
+.workspace-library-list,
+.workspace-library-picker {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  border: 0;
+}
+
+.workspace-library-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+}
+
+.workspace-library-reference {
+  display: inline-grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace-form .workspace-library-picker label {
+  display: flex;
+  min-height: 44px;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.workspace-form .workspace-library-picker input[type="radio"] {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin-top: 2px;
+  padding: 0;
+  accent-color: var(--plum);
+}
+
+.workspace-library-picker small {
+  display: block;
+}
+
+.workspace-library-picker small,
+.workspace-archived-label {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.workspace-library-uses .workspace-heading {
+  flex-wrap: wrap;
+}
+@media (max-width: 480px) {
+  .workspace-library-list li {
+    align-items: start;
+    flex-direction: column;
+  }
+}

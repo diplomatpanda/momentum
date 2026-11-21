@@ -4,6 +4,8 @@ import { Archive, ArrowLeft, ExternalLink, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { normalizeTags } from "../lib/tags";
+import type { LibraryDestinations } from "../lib/workspace-library";
+import { LibraryItemLinks } from "./workspace-library";
 
 export type LibraryEditorItem = {
   id: string;
@@ -120,8 +122,12 @@ async function patchItem(id: string, changes: object) {
 
 export default function LibraryItemEditor({
   initialItem,
+  destinations,
+  projects,
 }: {
   initialItem: LibraryEditorItem;
+  destinations: LibraryDestinations | null;
+  projects: { id: string; title: string }[];
 }) {
   const [item, setItem] = useState(initialItem);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -680,6 +686,11 @@ export default function LibraryItemEditor({
           {feedback.text}
         </p>
       )}
+      <LibraryItemLinks
+        item={item}
+        destinations={destinations}
+        projects={projects}
+      />
     </article>
   );
 }

@@ -4,6 +4,8 @@ import { AppChrome, CampProvider } from "../components/camp";
 import "./globals.css";
 import "../styles/screens.css";
 import "../styles/search.css";
+import "./quests/workspace.css";
+import "../styles/workspace-library.css";
 
 export const metadata: Metadata = {
   title: "Momentum · Hideout",

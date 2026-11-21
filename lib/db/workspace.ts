@@ -32,10 +32,11 @@ function project(row: Row): Project {
     version: Number(row.version),
   };
 }
-function quest(row: Row): Quest {
+export function mapQuestRow(row: Row): Quest {
   return {
     id: String(row.id),
     projectId: row.project_id ? String(row.project_id) : null,
+    sourceItemId: row.source_item_id ? String(row.source_item_id) : null,
     title: String(row.title),
     notes: String(row.notes ?? ""),
     estimateMinutes:
@@ -71,7 +72,7 @@ function event(row: Row): ProjectEvent {
   };
 }
 
-async function recordEvent(
+export async function recordProjectEvent(
   tx: Tx,
   projectId: string,
   type: string,
@@ -86,7 +87,7 @@ export async function getWorkspace(): Promise<Workspace> {
     sql`SELECT * FROM projects ORDER BY updated_at DESC, id`,
     sql`SELECT * FROM quests ORDER BY updated_at DESC, id`,
   ]);
-  return { projects: projects.map(project), quests: quests.map(quest) };
+  return { projects: projects.map(project), quests: quests.map(mapQuestRow) };
 }
 
 export async function getProjectView(id: string): Promise<ProjectView | null> {
@@ -101,7 +102,7 @@ export async function getProjectView(id: string): Promise<ProjectView | null> {
   return {
     project: project(projects[0]),
     milestones: milestones.map(milestone),
-    quests: quests.map(quest),
+    quests: quests.map(mapQuestRow),
     events: events.map(event),
   };
 }
@@ -113,7 +114,7 @@ export async function getQuestView(id: string): Promise<QuestView | null> {
     sql`SELECT * FROM projects ORDER BY updated_at DESC, id`,
   ]);
   if (!quests[0]) return null;
-  return { quest: quest(quests[0]), projects: projects.map(project) };
+  return { quest: mapQuestRow(quests[0]), projects: projects.map(project) };
 }
 
 export type CreateProjectInput = {
@@ -129,7 +130,7 @@ export async function createProject(input: CreateProjectInput) {
     const inserted =
       await tx`INSERT INTO projects (id, request_id, name, description, created_at, updated_at) VALUES (${id}, ${input.requestId}, ${input.name}, ${input.description ?? ""}, ${now}, ${now}) ON CONFLICT (request_id) DO NOTHING RETURNING *`;
     if (inserted[0]) {
-      await recordEvent(tx, id, "project_created", { name: input.name });
+      await recordProjectEvent(tx, id, "project_created", { name: input.name });
       return project(inserted[0]);
     }
     const existing =
@@ -157,7 +158,7 @@ export async function createQuest(input: CreateQuestInput) {
   return sql.begin(async (tx) => {
     const existing =
       await tx`SELECT * FROM quests WHERE request_id = ${input.requestId}`;
-    if (existing[0]) return quest(existing[0]);
+    if (existing[0]) return mapQuestRow(existing[0]);
     if (input.projectId) {
       const p =
         await tx`SELECT state FROM projects WHERE id = ${input.projectId} FOR UPDATE`;
@@ -172,17 +173,17 @@ export async function createQuest(input: CreateQuestInput) {
       await tx`INSERT INTO quests (id, request_id, project_id, title, notes, estimate_minutes, blocked_reason, created_at, updated_at) VALUES (${id}, ${input.requestId}, ${input.projectId ?? null}, ${input.title}, ${input.notes ?? ""}, ${input.estimateMinutes ?? null}, ${input.blockedReason ?? null}, ${now}, ${now}) ON CONFLICT (request_id) DO NOTHING RETURNING *`;
     if (inserted[0]) {
       if (input.projectId)
-        await recordEvent(tx, input.projectId, "quest_created", {
+        await recordProjectEvent(tx, input.projectId, "quest_created", {
           questId: id,
           title: input.title,
         });
-      return quest(inserted[0]);
+      return mapQuestRow(inserted[0]);
     }
     const retry =
       await tx`SELECT * FROM quests WHERE request_id = ${input.requestId}`;
     if (!retry[0])
       throw new WorkspaceError("Quest request could not be completed.", 409);
-    return quest(retry[0]);
+    return mapQuestRow(retry[0]);
   });
 }
 
@@ -234,7 +235,7 @@ export async function updateProject(id: string, input: UpdateProjectInput) {
         : nextState !== current[0].state
           ? "project_state_changed"
           : "project_updated";
-    await recordEvent(tx, id, type, {
+    await recordProjectEvent(tx, id, type, {
       from: current[0].state,
       to: nextState,
       name: { from: current[0].name, to: nextName },
@@ -260,7 +261,7 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
       await tx`SELECT q.*, p.state AS project_state FROM quests q LEFT JOIN projects p ON p.id=q.project_id WHERE q.id=${id} FOR UPDATE OF q`;
     if (!current[0]) return null;
     if (Number(current[0].version) !== input.version)
-      return { conflict: true as const, quest: quest(current[0]) };
+      return { conflict: true as const, quest: mapQuestRow(current[0]) };
     const sourceProjectId = current[0].project_id
       ? String(current[0].project_id)
       : null;
@@ -318,23 +319,23 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
       nextStatus === current[0].status &&
       nextBlockedReason === current[0].blocked_reason
     )
-      return { conflict: false as const, quest: quest(current[0]) };
+      return { conflict: false as const, quest: mapQuestRow(current[0]) };
     const rows =
       await tx`UPDATE quests SET title=${nextTitle}, notes=${nextNotes}, project_id=${nextProjectId}, estimate_minutes=${nextEstimate}, status=${nextStatus}, blocked_reason=${nextBlockedReason}, updated_at=${new Date().toISOString()}, version=version+1 WHERE id=${id} AND version=${input.version} RETURNING *`;
     if (!rows[0])
       return {
         conflict: true as const,
-        quest: quest((await tx`SELECT * FROM quests WHERE id=${id}`)[0]),
+        quest: mapQuestRow((await tx`SELECT * FROM quests WHERE id=${id}`)[0]),
       };
     const projectId = rows[0].project_id ? String(rows[0].project_id) : null;
     if (projectId)
-      await recordEvent(tx, projectId, "quest_updated", {
+      await recordProjectEvent(tx, projectId, "quest_updated", {
         questId: id,
         title: { from: current[0].title, to: nextTitle },
         status: { from: current[0].status, to: nextStatus },
         projectId: { from: sourceProjectId, to: projectId },
       });
-    return { conflict: false as const, quest: quest(rows[0]) };
+    return { conflict: false as const, quest: mapQuestRow(rows[0]) };
   });
 }
 
@@ -362,7 +363,7 @@ export async function createMilestone(
       await tx`SELECT COALESCE(MAX(position), -1) + 1 AS position FROM project_milestones WHERE project_id=${projectId}`;
     const rows =
       await tx`INSERT INTO project_milestones (id, request_id, project_id, title, position) VALUES (${crypto.randomUUID()}, ${input.requestId}, ${projectId}, ${input.title}, ${Number(pos[0].position)}) RETURNING *`;
-    await recordEvent(tx, projectId, "milestone_created", {
+    await recordProjectEvent(tx, projectId, "milestone_created", {
       milestoneId: rows[0].id,
       title: input.title,
     });
@@ -410,7 +411,7 @@ export async function updateMilestone(
           )[0],
         ),
       };
-    await recordEvent(tx, projectId, "milestone_updated", {
+    await recordProjectEvent(tx, projectId, "milestone_updated", {
       milestoneId,
       title: { from: current[0].title, to: nextTitle },
       completed: {

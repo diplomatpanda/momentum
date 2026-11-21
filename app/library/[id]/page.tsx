@@ -5,6 +5,10 @@ import LibraryItemEditor, {
 } from "../../../components/library-item-editor";
 import { getContentItem } from "../../../lib/db/library";
 import { isItemId } from "../../../lib/db/http";
+import {
+  getLibraryDestinations,
+  getLibraryProjectOptions,
+} from "../../../lib/db/workspace-library";
 
 export const dynamic = "force-dynamic";
 export default async function LibraryItemPage({
@@ -41,5 +45,16 @@ export default async function LibraryItemPage({
     status: item.status === "archived" ? "archived" : "active",
     version: item.version,
   };
-  return <LibraryItemEditor key={id} initialItem={editorItem} />;
+  const [destinations, projects] = await Promise.all([
+    getLibraryDestinations(id).catch(() => null),
+    getLibraryProjectOptions().catch(() => null),
+  ]);
+  return (
+    <LibraryItemEditor
+      key={id}
+      initialItem={editorItem}
+      destinations={projects ? destinations : null}
+      projects={projects ?? []}
+    />
+  );
 }
