@@ -23,6 +23,18 @@ export async function GET(
     return workspaceUnavailable();
   }
 }
+function validCheckpoint(value: unknown) {
+  if (!value || typeof value !== "object") return false;
+  const { lastDecision, nextAction } = value as Record<string, unknown>;
+  return (
+    typeof lastDecision === "string" &&
+    lastDecision.length <= 10000 &&
+    typeof nextAction === "string" &&
+    nextAction.length <= 10000 &&
+    Boolean(lastDecision.trim() || nextAction.trim())
+  );
+}
+
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
@@ -41,7 +53,15 @@ export async function PATCH(
     (payload.description !== undefined &&
       typeof payload.description !== "string") ||
     (payload.state !== undefined && !PROJECT_STATES.includes(payload.state)) ||
-    (payload.action !== undefined && payload.action !== "restore")
+    (payload.action !== undefined &&
+      payload.action !== "restore" &&
+      payload.action !== "resume") ||
+    (payload.checkpoint !== undefined &&
+      (!validCheckpoint(payload.checkpoint) ||
+        payload.action !== undefined ||
+        payload.state !== undefined ||
+        payload.name !== undefined ||
+        payload.description !== undefined))
   )
     return Response.json(
       { error: "Provide a valid project update and version." },

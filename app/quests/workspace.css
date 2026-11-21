@@ -302,3 +302,59 @@
     padding: 12px;
   }
 }
+
+.workspace-resume h3 {
+  margin: 18px 0 8px;
+  font-size: 1rem;
+}
+
+.resume-checkpoint {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+
+.resume-checkpoint > div {
+  padding: 12px;
+  background: var(--surface-2);
+  border-radius: 8px;
+}
+
+.resume-checkpoint dt {
+  font-weight: 700;
+}
+
+.resume-checkpoint dd {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.resume-next a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-right: 8px;
+  overflow-wrap: anywhere;
+}
+
+.resume-events li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+}
+
+.resume-events time {
+  color: var(--muted);
+}
+
+@media (max-width: 699px) {
+  .resume-checkpoint {
+    grid-template-columns: 1fr;
+  }
+}

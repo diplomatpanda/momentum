@@ -130,6 +130,7 @@ test(
           "0003_content_item_tags",
           "0004_workspace",
           "0005_workspace_library",
+          "0006_project_checkpoints",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);
@@ -179,6 +180,25 @@ test(
           title: "First milestone",
         },
       );
+      const milestonePath = `/api/projects/${project.id}/milestones/${milestone.id}`;
+      async function saveMilestone(fields) {
+        const response = await fetch(base + milestonePath, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Origin: base },
+          body: JSON.stringify(fields),
+        });
+        assert.equal(response.status, 200);
+        return (await response.json()).milestone;
+      }
+      const completed = await saveMilestone({
+        version: milestone.version,
+        completed: true,
+      });
+      const renamed = await saveMilestone({
+        version: completed.version,
+        title: "Renamed milestone",
+      });
+      assert.equal(renamed.completedAt, completed.completedAt);
       await stopWeb();
       await startWeb(url.href);
       const reopened = await (
@@ -199,6 +219,7 @@ test(
         projectView.milestones.map(({ id }) => id),
         [milestone.id],
       );
+      assert.equal(projectView.milestones[0].title, "Renamed milestone");
       assert.ok(
         projectView.events.some(({ type }) => type === "quest_created"),
       );

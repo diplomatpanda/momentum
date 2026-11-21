@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useState, type ReactNode } from "react";
 import {
   PROJECT_STATES,
+  workspaceLabel,
   QUEST_STATUSES,
   type Milestone,
   type Project,
@@ -20,9 +21,7 @@ import {
   useWorkspaceWrite,
 } from "./workspace-form";
 
-export function workspaceLabel(value: string) {
-  return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
-}
+import { ProjectResume } from "./project-resume";
 
 type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
 
@@ -503,6 +502,7 @@ export function ProjectPage({
       {project.description && (
         <p className="workspace-subtitle">{project.description}</p>
       )}
+      <ProjectResume view={view} />
       <MilestonePanel project={project} milestones={milestones} />
       {children}
       <section className="workspace-panel">
