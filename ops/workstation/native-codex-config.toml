@@ -3,12 +3,10 @@
 approval_policy = "never"
 sandbox_mode = "read-only"
 web_search = "disabled"
-shell_tool = false
 allow_login_shell = false
 
 [features]
 shell_tool = false
-web_search = false
 browser_use_external = false
 
 [shell_environment_policy]

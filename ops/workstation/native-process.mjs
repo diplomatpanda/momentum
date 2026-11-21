@@ -1,9 +1,8 @@
 import { spawn as childSpawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, isAbsolute } from "node:path";
-import { createInterface } from "node:readline";
 import { once } from "node:events";
 
 import {
@@ -37,6 +36,30 @@ const PROVIDERS = Object.freeze({
     versionEnv: "MOMENTUM_CURSOR_CLI_VERSION",
   }),
 });
+
+function boundedLines(stream, onLine, onOverflow) {
+  let buffer = "";
+  const onData = (chunk) => {
+    buffer += chunk.toString("utf8");
+    for (;;) {
+      const index = buffer.indexOf("\n");
+      if (index < 0) {
+        if (Buffer.byteLength(buffer, "utf8") > NATIVE_MAX_OUTPUT_BYTES)
+          onOverflow();
+        return;
+      }
+      const line = buffer.slice(0, index).replace(/\r$/, "");
+      buffer = buffer.slice(index + 1);
+      if (Buffer.byteLength(line, "utf8") > NATIVE_MAX_OUTPUT_BYTES) {
+        onOverflow();
+        return;
+      }
+      onLine(line);
+    }
+  };
+  stream.on("data", onData);
+  return () => stream.off("data", onData);
+}
 
 function providerFor(adapterId) {
   const provider = PROVIDERS[adapterId];
@@ -128,10 +151,8 @@ function spawnProvider(provider, options, prompt = "") {
           "app-server",
           "--stdio",
           "--strict-config",
-          "--disable",
-          "web_search",
           "--config",
-          "shell_tool=false",
+          "features.shell_tool=false",
           "--config",
           'web_search="disabled"',
           "--config",
@@ -145,6 +166,8 @@ function spawnProvider(provider, options, prompt = "") {
           "stream-json",
           "--mode",
           "ask",
+          "--sandbox",
+          "enabled",
           "--model",
           CURSOR_MODEL,
           prompt,
@@ -166,7 +189,8 @@ function writeJsonLine(process, value) {
 }
 
 async function stopProcess(child) {
-  if (!child || child.exitCode !== null) return true;
+  if (!child) return true;
+  if (child.exitCode !== null) return processGroupGone(child.pid);
   const exited = once(child, "close").then(() => true);
   let sent = false;
   try {
@@ -197,6 +221,16 @@ async function stopProcess(child) {
   return sent;
 }
 
+function processGroupGone(pid) {
+  if (globalThis.process.platform === "win32" || !pid) return true;
+  try {
+    globalThis.process.kill(-pid, 0);
+    return false;
+  } catch (error) {
+    return error?.code === "ESRCH";
+  }
+}
+
 function waitForExit(exited, timeoutMs) {
   let timer;
   const timeout = new Promise((resolve) => {
@@ -216,89 +250,93 @@ async function runCodex(process, prompt, options, onEvent) {
   let closed = false;
   let stderrBytes = 0;
   let pendingEvent = Promise.resolve();
-  const output = createInterface({ input: process.stdout });
+  let closeOutput = () => {};
   const done = new Promise((resolve, reject) => {
-    output.on("line", (line) => {
-      if (Buffer.byteLength(line, "utf8") > NATIVE_MAX_OUTPUT_BYTES) {
-        reject(new Error("The native event exceeds its size limit."));
-        stopProcess(process);
-        return;
-      }
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        reject(new Error("The native event was not valid JSON."));
-        stopProcess(process);
-        return;
-      }
-      if (message.error) {
-        reject(new Error("The native provider returned an error."));
-        stopProcess(process);
-        return;
-      }
-      try {
-        if (message.id === 1) {
-          if (!message.result?.account) {
-            throw new Error("Codex did not confirm an authenticated account.");
+    closeOutput = boundedLines(
+      process.stdout,
+      (line) => {
+        let message;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          reject(new Error("The native event was not valid JSON."));
+          stopProcess(process);
+          return;
+        }
+        if (message.error) {
+          reject(new Error("The native provider returned an error."));
+          stopProcess(process);
+          return;
+        }
+        try {
+          if (message.id === 1) {
+            if (!message.result?.account) {
+              throw new Error(
+                "Codex did not confirm an authenticated account.",
+              );
+            }
+            account = message.result;
+            request("thread/start", 2, {
+              model: CODEX_MODEL,
+              ephemeral: true,
+              approvalPolicy: "never",
+              sandbox: "read-only",
+            });
+            return;
           }
-          account = message.result;
-          request("thread/start", 2, {
-            model: CODEX_MODEL,
-            ephemeral: true,
-            approvalPolicy: "never",
-            sandbox: "read-only",
-          });
-          return;
+          if (message.id === 2 && message.result?.thread) {
+            threadId = verifyCodexThread(account, message.result);
+            request("turn/start", 3, {
+              threadId,
+              input: [{ type: "text", text: prompt }],
+              model: CODEX_MODEL,
+              approvalPolicy: "never",
+              sandboxPolicy: { type: "readOnly", networkAccess: false },
+            });
+            return;
+          }
+          if (
+            !parser &&
+            message.params?.threadId === threadId &&
+            (message.params?.turn?.id || message.params?.turnId)
+          ) {
+            turnId = message.params.turn?.id ?? message.params.turnId;
+            parser = codexEvents(threadId, turnId);
+          }
+          if (message.id === 3 && message.result?.turn?.id) {
+            if (turnId && turnId !== message.result.turn.id)
+              throw new Error("Codex changed the turn identifier.");
+            turnId = message.result.turn.id;
+            parser ??= codexEvents(threadId, turnId);
+            return;
+          }
+          if (message.id === 0 && message.result) {
+            if (initialized) return;
+            initialized = true;
+            writeJsonLine(process, { method: "initialized", params: {} });
+            request("account/read", 1, { refreshToken: false });
+            return;
+          }
+          const event = parser?.accept(message);
+          if (event) pendingEvent = pendingEvent.then(() => onEvent?.(event));
+          if (event?.type === "harness_finished") {
+            closed = true;
+            process.stdin.end();
+            pendingEvent.then(
+              () => resolve({ ...parser.result(), nativeSessionId: threadId }),
+              reject,
+            );
+          }
+        } catch (error) {
+          reject(error);
+          stopProcess(process);
         }
-        if (message.id === 2 && message.result?.thread) {
-          threadId = verifyCodexThread(account, message.result);
-          request("turn/start", 3, {
-            threadId,
-            input: [{ type: "text", text: prompt }],
-            model: CODEX_MODEL,
-            approvalPolicy: "never",
-            sandboxPolicy: { type: "readOnly", networkAccess: false },
-          });
-          return;
-        }
-        if (
-          !parser &&
-          message.params?.threadId === threadId &&
-          (message.params?.turn?.id || message.params?.turnId)
-        ) {
-          turnId = message.params.turn?.id ?? message.params.turnId;
-          parser = codexEvents(threadId, turnId);
-        }
-        if (message.id === 3 && message.result?.turn?.id) {
-          if (turnId && turnId !== message.result.turn.id)
-            throw new Error("Codex changed the turn identifier.");
-          turnId = message.result.turn.id;
-          parser ??= codexEvents(threadId, turnId);
-          return;
-        }
-        if (message.id === 0 && message.result) {
-          if (initialized) return;
-          initialized = true;
-          writeJsonLine(process, { method: "initialized", params: {} });
-          request("account/read", 1, { refreshToken: false });
-          return;
-        }
-        const event = parser?.accept(message);
-        if (event) pendingEvent = pendingEvent.then(() => onEvent?.(event));
-        if (event?.type === "harness_finished") {
-          closed = true;
-          process.stdin.end();
-          pendingEvent.then(
-            () => resolve({ ...parser.result(), nativeSessionId: threadId }),
-            reject,
-          );
-        }
-      } catch (error) {
-        reject(error);
-        stopProcess(process);
-      }
-    });
+      },
+      () => {
+        reject(new Error("The native event exceeds its size limit."));
+        void stopProcess(process);
+      },
+    );
     process.stderr.on("data", (chunk) => {
       stderrBytes += chunk.byteLength;
       if (stderrBytes > NATIVE_MAX_OUTPUT_BYTES) {
@@ -325,7 +363,7 @@ async function runCodex(process, prompt, options, onEvent) {
     id: 0,
     params: { clientInfo: { name: "momentum-workstation", version: "1" } },
   });
-  return done.finally(() => output.close());
+  return done.finally(() => closeOutput());
 }
 
 async function readProbeCommand(provider, args, options) {
@@ -361,6 +399,8 @@ async function readProbeCommand(provider, args, options) {
     () => void stopProcess(child),
     options.timeoutMs ?? 10_000,
   );
+  const abort = () => void stopProcess(child);
+  options.signal?.addEventListener("abort", abort, { once: true });
   try {
     const [code] = await once(child, "close");
     if (code !== 0) throw new Error("The native provider probe failed.");
@@ -368,13 +408,38 @@ async function readProbeCommand(provider, args, options) {
     return stdout;
   } finally {
     clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", abort);
     await stopProcess(child);
   }
 }
 
+async function verifyExecutableVersion(provider, options, expected) {
+  const output = await readProbeCommand(provider, ["--version"], options);
+  const actual = output.trim().split(/\s+/).at(-1);
+  if (actual !== expected)
+    throw new Error("The native provider executable version is not pinned.");
+  return actual;
+}
+
+async function ensureCursorConfig(cwd) {
+  const config = readFileSync(
+    new URL("./native-cursor-config.json", import.meta.url),
+    "utf8",
+  );
+  const directory = join(cwd, ".cursor");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFile(join(directory, "cli.json"), config, { mode: 0o600 });
+}
+
 async function probeCodex(options) {
   const child = spawnProvider(PROVIDERS.codex, options);
-  const output = createInterface({ input: child.stdout });
+  let closeOutput = () => {};
+  const timeout = setTimeout(
+    () => void stopProcess(child),
+    options.timeoutMs ?? 10_000,
+  );
+  const abort = () => void stopProcess(child);
+  options.signal?.addEventListener("abort", abort, { once: true });
   const result = await new Promise((resolve, reject) => {
     const values = new Map();
     let initialized = false;
@@ -400,36 +465,38 @@ async function probeCodex(options) {
         allowanceOk,
       });
     };
-    output.on("line", (line) => {
-      if (Buffer.byteLength(line, "utf8") > NATIVE_MAX_OUTPUT_BYTES)
-        return reject(
-          new Error("The native probe event exceeds its size limit."),
-        );
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        return reject(new Error("The native probe event was not valid JSON."));
-      }
-      if (message.error)
-        return reject(
-          new Error("The native provider probe returned an error."),
-        );
-      if (message.id === 0 && message.result && !initialized) {
-        initialized = true;
-        writeJsonLine(child, { method: "initialized", params: {} });
-        writeJsonLine(child, {
-          method: "account/read",
-          id: 1,
-          params: { refreshToken: false },
-        });
-        writeJsonLine(child, { method: "account/rateLimits/read", id: 2 });
-        writeJsonLine(child, { method: "model/list", id: 3 });
-      } else if ([1, 2, 3].includes(message.id)) {
-        values.set(message.id, message.result);
-        if (values.size === 3) finish();
-      }
-    });
+    closeOutput = boundedLines(
+      child.stdout,
+      (line) => {
+        let message;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          return reject(
+            new Error("The native probe event was not valid JSON."),
+          );
+        }
+        if (message.error)
+          return reject(
+            new Error("The native provider probe returned an error."),
+          );
+        if (message.id === 0 && message.result && !initialized) {
+          initialized = true;
+          writeJsonLine(child, { method: "initialized", params: {} });
+          writeJsonLine(child, {
+            method: "account/read",
+            id: 1,
+            params: { refreshToken: false },
+          });
+          writeJsonLine(child, { method: "account/rateLimits/read", id: 2 });
+          writeJsonLine(child, { method: "model/list", id: 3 });
+        } else if ([1, 2, 3].includes(message.id)) {
+          values.set(message.id, message.result);
+          if (values.size === 3) finish();
+        }
+      },
+      () => reject(new Error("The native probe event exceeds its size limit.")),
+    );
     child.once("error", () =>
       reject(new Error("The native provider probe could not start.")),
     );
@@ -449,7 +516,9 @@ async function probeCodex(options) {
       },
     });
   }).finally(async () => {
-    output.close();
+    clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", abort);
+    closeOutput();
     child.stdin.end();
     await stopProcess(child);
   });
@@ -477,34 +546,36 @@ async function runCursor(process, prompt, options, onEvent) {
   let stderrBytes = 0;
   let pendingEvent = Promise.resolve();
   let finished = false;
-  const output = createInterface({ input: process.stdout });
+  let closeOutput = () => {};
   const done = new Promise((resolve, reject) => {
-    output.on("line", (line) => {
-      if (Buffer.byteLength(line, "utf8") > NATIVE_MAX_OUTPUT_BYTES) {
-        reject(new Error("The native event exceeds its size limit."));
-        stopProcess(process);
-        return;
-      }
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        reject(new Error("The native event was not valid JSON."));
-        stopProcess(process);
-        return;
-      }
-      try {
-        const event = parser.accept(message);
-        if (event) pendingEvent = pendingEvent.then(() => onEvent?.(event));
-        if (event?.type === "harness_finished") {
-          finished = true;
-          process.stdin.end();
+    closeOutput = boundedLines(
+      process.stdout,
+      (line) => {
+        let message;
+        try {
+          message = JSON.parse(line);
+        } catch {
+          reject(new Error("The native event was not valid JSON."));
+          stopProcess(process);
+          return;
         }
-      } catch (error) {
-        reject(error);
-        stopProcess(process);
-      }
-    });
+        try {
+          const event = parser.accept(message);
+          if (event) pendingEvent = pendingEvent.then(() => onEvent?.(event));
+          if (event?.type === "harness_finished") {
+            finished = true;
+            process.stdin.end();
+          }
+        } catch (error) {
+          reject(error);
+          stopProcess(process);
+        }
+      },
+      () => {
+        reject(new Error("The native event exceeds its size limit."));
+        void stopProcess(process);
+      },
+    );
     process.stderr.on("data", (chunk) => {
       stderrBytes += chunk.byteLength;
       if (stderrBytes > NATIVE_MAX_OUTPUT_BYTES) {
@@ -531,7 +602,7 @@ async function runCursor(process, prompt, options, onEvent) {
         }, reject);
     });
   });
-  return done.finally(() => output.close());
+  return done.finally(() => closeOutput());
 }
 
 export async function runProvider(adapterId, input, options = {}) {
@@ -623,6 +694,12 @@ export async function probeProvider(adapterId, options = {}) {
     options.allowanceGate ?? process.env.MOMENTUM_NATIVE_ALLOWANCE_GATE === "1";
   let result;
   try {
+    await verifyExecutableVersion(
+      provider,
+      { ...options, cwd, environment },
+      version,
+    );
+    if (provider.id === "cursor") await ensureCursorConfig(cwd);
     result =
       provider.id === "codex"
         ? await probeCodex({
