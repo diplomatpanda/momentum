@@ -1,0 +1,46 @@
+import { createWorker } from "./engine";
+
+const databaseUrl = process.env.DATABASE_URL?.trim() || "";
+const healthOnly = process.argv.includes("--health");
+
+async function health() {
+  if (!databaseUrl) process.exitCode = 1;
+  if (!databaseUrl) return;
+  const worker = createWorker(databaseUrl);
+  try {
+    const rows = await worker.sql<{ checked_at: string }[]>`
+      SELECT checked_at FROM worker_heartbeat
+      WHERE id = 1 AND checked_at > now() - interval '12 seconds'
+    `;
+    process.exitCode = rows.length ? 0 : 1;
+  } catch {
+    process.exitCode = 1;
+  } finally {
+    await worker.sql.end({ timeout: 2 }).catch(() => undefined);
+  }
+}
+
+async function run() {
+  if (healthOnly) return health();
+  if (!databaseUrl) throw new Error("DATABASE_URL is required for the worker");
+  const worker = createWorker(databaseUrl);
+  let stopping = false;
+  const stop = () => {
+    stopping = true;
+  };
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+  try {
+    while (!stopping) {
+      await worker.runOnce();
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  } finally {
+    await worker.sql.end({ timeout: 5 }).catch(() => undefined);
+  }
+}
+
+run().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});

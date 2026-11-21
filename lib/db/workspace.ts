@@ -67,9 +67,17 @@ function milestone(row: Row): Milestone {
   };
 }
 function event(row: Row): ProjectEvent {
+  let value: unknown = row.payload;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value) as unknown;
+    } catch {
+      value = null;
+    }
+  }
   const payload =
-    typeof row.payload === "object" && row.payload !== null
-      ? (row.payload as Record<string, unknown>)
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
       : {};
   return {
     id: String(row.id),
@@ -86,7 +94,7 @@ export async function recordProjectEvent(
   type: string,
   payload: Record<string, unknown>,
 ) {
-  await tx`INSERT INTO project_events (id, project_id, event_type, payload, created_at) VALUES (${crypto.randomUUID()}, ${projectId}, ${type}, ${JSON.stringify(payload)}::jsonb, ${new Date().toISOString()})`;
+  await tx`INSERT INTO project_events (id, project_id, event_type, payload, created_at) VALUES (${crypto.randomUUID()}, ${projectId}, ${type}, ${JSON.stringify(payload)}::text::jsonb, ${new Date().toISOString()})`;
 }
 
 export async function getWorkspace(): Promise<Workspace> {

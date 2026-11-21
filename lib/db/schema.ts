@@ -142,3 +142,74 @@ export const agentGrants = pgTable(
   },
   (table) => [primaryKey({ columns: [table.agentId, table.capabilityId] })],
 );
+
+const runTimestamp = (name: string) => timestamp(name, { withTimezone: true });
+
+export const agentRuns = pgTable("agent_runs", {
+  id: uuid("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("local"),
+  questId: uuid("quest_id")
+    .notNull()
+    .references(() => quests.id, { onDelete: "cascade" }),
+  agentId: uuid("agent_id")
+    .notNull()
+    .references(() => agents.id),
+  requestId: uuid("request_id").notNull().unique(),
+  previousRunId: uuid("previous_run_id"),
+  scenario: text("scenario").notNull(),
+  status: text("status").notNull(),
+  reviewState: text("review_state"),
+  scope: jsonb("scope").$type<Record<string, unknown>>().notNull().default({}),
+  nextStep: integer("next_step").notNull().default(0),
+  nextStepAt: runTimestamp("next_step_at").notNull().defaultNow(),
+  version: integer("version").notNull().default(1),
+  errorMessage: text("error_message"),
+  createdAt: runTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: runTimestamp("updated_at").notNull().defaultNow(),
+});
+
+export const runEvents = pgTable("run_events", {
+  id: uuid("id").primaryKey(),
+  runId: uuid("run_id")
+    .notNull()
+    .references(() => agentRuns.id, { onDelete: "cascade" }),
+  sequence: integer("sequence").notNull(),
+  type: text("type").notNull(),
+  payload: jsonb("payload")
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default({}),
+  requestId: uuid("request_id").unique(),
+  createdAt: runTimestamp("created_at").notNull().defaultNow(),
+});
+
+export const runArtifacts = pgTable("run_artifacts", {
+  id: uuid("id").primaryKey(),
+  runId: uuid("run_id")
+    .notNull()
+    .unique()
+    .references(() => agentRuns.id, { onDelete: "cascade" }),
+  body: text("body").notNull(),
+  checksum: text("checksum").notNull(),
+  createdAt: runTimestamp("created_at").notNull().defaultNow(),
+});
+
+export const runApprovals = pgTable("run_approvals", {
+  id: uuid("id").primaryKey(),
+  runId: uuid("run_id")
+    .notNull()
+    .unique()
+    .references(() => agentRuns.id, { onDelete: "cascade" }),
+  action: text("action").notNull(),
+  target: text("target").notNull(),
+  status: text("status").notNull(),
+  createdAt: runTimestamp("created_at").notNull().defaultNow(),
+  decidedAt: runTimestamp("decided_at"),
+});
+
+export const workerHeartbeat = pgTable("worker_heartbeat", {
+  id: integer("id").primaryKey(),
+  checkedAt: runTimestamp("checked_at").notNull().defaultNow(),
+  workerId: text("worker_id").notNull().default("simulation-worker"),
+  status: text("status").notNull().default("idle"),
+});

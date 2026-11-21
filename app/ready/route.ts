@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs')`,
     );
-    if (migration.length !== 8)
+    if (migration.length !== 9)
       throw new Error("Required migrations are not applied");
     await db.execute(
       sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version FROM content_items LIMIT 0`,
@@ -38,6 +38,21 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT agent_id, capability_id, enabled FROM agent_grants LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, quest_id, agent_id, scope, status, review_state, next_step, version FROM agent_runs LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, run_id, sequence, type, payload FROM run_events LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT run_id, body, checksum FROM run_artifacts LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, run_id, action, target, status FROM run_approvals LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, checked_at, status FROM worker_heartbeat LIMIT 0`,
     );
     return Response.json({ status: "ok" });
   } catch {
