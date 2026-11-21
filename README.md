@@ -32,9 +32,9 @@ With the web app and database running, start the worker in a second shell with t
 
 Open a ready quest or a companion's profile to assign a run. Choose an available harness, confirm the goal, and select the context it may use. The local simulation supports a demo approval checkpoint. A configured OpenCode harness currently supports read-only or draft work with tools denied. Review the finished artifact and accept it to finish the quest. Requesting changes creates a linked attempt. Hideout links directly to pending reviews. Unavailable harnesses cannot be started.
 
-## Configure a local harness
+## Configure OpenCode
 
-The [local OpenCode runner guide](ops/opencode/README.md) covers the optional Compose overlay, model configuration, diagnostics, and a loopback acceptance test. OpenCode 1.19.3 receives only the sources selected for each assignment and uses a private local inference service. It supports scoped drafting and source summaries. Codex compatibility uses a fixture.
+The [OpenCode runner guide](ops/opencode/README.md) covers local inference and the OpenCode Go overlay, model configuration, diagnostics, and loopback acceptance tests. OpenCode 1.19.3 supports scoped drafting and source summaries. The Go option sends the displayed assignment context through a dedicated inference gateway. Live Codex and Cursor integrations are planned for M6.
 
 ## Review fixture states
 

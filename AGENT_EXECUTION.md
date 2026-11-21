@@ -52,8 +52,10 @@ Make interruption verifiable and prove behavior with a fixture before adding
 the runner to a private deployment. Changes to companion identity, canonical
 run IDs, and artifact storage are unnecessary.
 
-The Codex compatibility fixture reuses the same companion and run schema.
-The real Codex follow-up is scoped separately in the [roadmap](ROADMAP.md).
+Compatibility fixtures reuse the same companion and run schema. Codex and
+Cursor execution are intentionally paused for M6. Their adapters must pass the
+same authorization, scope, cancellation, recovery, artifact, and review gates
+before they become available in the assignment UI.
 
 ## Execution boundary
 
