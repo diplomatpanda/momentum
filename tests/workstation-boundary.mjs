@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+
+const compose = await readFile("ops/workstation/compose.native.yaml", "utf8");
+const squid = await readFile("ops/workstation/squid.conf", "utf8");
+const relayDockerfile = await readFile("ops/workstation/Dockerfile", "utf8");
+const nativeDockerfile = await readFile(
+  "ops/workstation/native.Dockerfile",
+  "utf8",
+);
+
+test("workstation compose keeps relay and providers separated", () => {
+  assert.match(compose, /MOMENTUM_RUNNER_TOKEN_FILE/);
+  assert.match(
+    compose,
+    /target: \/run\/secrets\/momentum-runner-token[\s\S]*read_only: true/,
+  );
+  assert.match(compose, /provider-egress:\s*\n\s*internal: true/);
+  assert.match(compose, /proxy-uplink:/);
+  assert.equal(
+    (
+      compose.match(
+        /MOMENTUM_NATIVE_EXECUTION: \$\{MOMENTUM_NATIVE_EXECUTION:-disabled\}/g,
+      ) ?? []
+    ).length,
+    3,
+  );
+  assert.match(
+    compose,
+    /MOMENTUM_CODEX_SOCKET: \/run\/momentum-codex\/codex\.sock/,
+  );
+  assert.match(
+    compose,
+    /MOMENTUM_CURSOR_SOCKET: \/run\/momentum-cursor\/cursor\.sock/,
+  );
+  assert.match(compose, /MOMENTUM_RUNNER_CA_FILE/);
+  assert.match(compose, /gateway_mode_ipv4: isolated/);
+  assert.ok((compose.match(/cap_drop: \[ALL\]/g) ?? []).length >= 3);
+  assert.ok(
+    (compose.match(/security_opt: \[no-new-privileges:true\]/g) ?? []).length >=
+      3,
+  );
+  assert.equal((compose.match(/profiles: \[native\]/g) ?? []).length, 3);
+});
+
+test("provider proxy denies unlisted network destinations", () => {
+  assert.match(
+    squid,
+    /acl momentum_vendor dstdomain chatgpt\.com auth\.openai\.com api\.openai\.com api2\.cursor\.sh cursor\.com cursor\.sh cursorapi\.com/,
+  );
+  assert.match(squid, /acl private_networks dst/);
+  assert.match(squid, /http_access deny private_networks/);
+  assert.match(squid, /http_access allow CONNECT momentum_vendor/);
+  assert.match(squid, /http_access deny all/);
+  assert.doesNotMatch(squid, /http_access allow all/);
+});
+
+test("images run as non-root and require provider script", () => {
+  assert.match(relayDockerfile, /USER node/);
+  assert.match(nativeDockerfile, /ARG BASE_IMAGE/);
+  assert.match(
+    nativeDockerfile,
+    /COPY --chown=node:node scripts\/workstation-executor\.mjs/,
+  );
+  assert.match(nativeDockerfile, /USER node/);
+});
