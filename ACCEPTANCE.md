@@ -16,6 +16,9 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A10 — Approval:** Completed run does not mark quest Done; only Accept does. Request changes creates a new attempt while preserving previous artifact.
 - **A11 — Recovery:** Worker crash + restart resumes safely or fails transparently, without double side effects or double starlight.
 - **A12 — Real agent:** When an adapter is configured, run produces a real result and records model/connector, relevant inputs and permissions. Disconnected or unavailable adapter never claims execution.
+- **A12a — Harness compatibility:** The same recruited companion can use different compatible adapters on separate quests while retaining one identity and history.
+- **A12b — Real execution boundary:** A configured OpenCode run records genuine adapter events, model/version/session metadata, selected sources, and a durable artifact. Tools and unselected context are denied.
+- **A12c — Harness failure:** Disconnect, timeout, worker crash, duplicate delivery, and confirmed cancellation remain truthful and never create duplicate artifacts or hidden side effects. Retry creates a new attempt.
 
 ## UX / accessibility
 
@@ -34,6 +37,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A22:** Database and uploaded assets can be backed up and restored in a clean environment.
 - **A23:** Destructive actions require explicit confirmation; high-impact agent proposals require owner approval before tool execution.
 - **A24:** User can distinguish queued, running, completed, awaiting review, accepted, blocked, and failed.
+- **A25:** Unsupported live approvals and capabilities are unavailable in the assignment UI. The mock approval path remains clearly simulated.
 
 ## Definition of done
 

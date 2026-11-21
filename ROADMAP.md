@@ -37,13 +37,21 @@ Scope the coding agent to one milestone and one focused commit/PR at a time. Inc
 
 **Exit:** Kill/restart worker mid-run and verify no duplicate result; user approval required before quest done; all state transitions auditable.
 
-## M4 — First actual agent
+## M4 — Harness-agnostic agent execution
 
-- **M4-01:** Choose and implement a safe adapter supported by an authenticated local runner (OpenCode or Codex; validate current CLI and entitlement). Restrict first agent to read-only research or draft output.
-- **M4-02:** Per-run isolation, bounded workspace, connector status, tool authorization, secret isolation, limits, event logging.
-- **M4-03:** Real output artifact, review gate and request-revision flow, plus integration and failure tests.
+- **M4-01:** Add a typed adapter contract and registry over the existing PostgreSQL worker and canonical run records. Preserve MockAdapter as the deterministic default. Store adapter, model, version, native session, and truthful connection metadata per attempt.
+- **M4-02:** Integrate the pinned OpenCode 1.19.3 local serve API behind a dedicated isolated runner. Start with read-only research and drafting. Supply only explicitly selected notes and Library items, deny all tools, enforce one runner job, timeouts, leases, fences, and crash-safe cancellation.
+- **M4-03:** Extend assignment and review with harness compatibility, real event normalization, source references, immutable artifacts, revision attempts, and explicit human acceptance. Live approval scenarios remain unsupported until a harness exposes a safe approval boundary.
+- **M4-04:** Add Codex compatibility fixtures and registry contracts. Defer Codex execution until its supported local interface and security boundary are verified. Hermes and additional adapters remain future extensions.
 
-**Exit:** Assign a genuine research quest from phone → worker actually runs → view real artifact + provenance → accept/revise. Clearly no auto-publish or destructive commands.
+**Exit:** Assign a scoped research or draft quest from the phone. Verify the
+real adapter's events and provenance, then review and accept or revise its
+stored artifact.
+
+**Follow-up M4-F1 — Codex runner.** Verify the supported structured interface
+and programmatic authorization for the chosen host. Add a restricted local
+execution environment and prove cancellation, scope revocation, and genuine
+event and artifact recording through the existing registry and review flow.
 
 ## M5 — Enrichment and polish (only after real utility)
 

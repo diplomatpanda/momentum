@@ -2,7 +2,7 @@
 
 Momentum saves Library captures, projects, milestones, and quests in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same workspace.
 
-Crew saves companions and Workshop saves their permissions. A local worker runs deterministic simulations and saves their checkpoints, approvals, and output. The **Demo** link opens the isolated fixture gallery.
+Crew saves companions and Workshop saves their permissions. A local worker runs deterministic simulations by default and can use a configured harness through the adapter registry. The **Demo** link opens the isolated fixture gallery.
 
 ## Run locally
 
@@ -30,7 +30,11 @@ Use **Save checkpoint** on a project to keep your last decision and next action.
 
 With the web app and database running, start the worker in a second shell with the same `DATABASE_URL`. Run `npm run worker:build` and `npm run worker`. Enable a companion in Crew and request **Draft writing** in Workshop. Request **Read selected Library items** if the companion needs linked context.
 
-Open a ready quest or a companion's profile to assign a simulation. Confirm the goal and select the context it may use. The approval scenario pauses before writing a local artifact. Review that request before approving it, then review the finished artifact and accept it to finish the quest. You can also request changes or discard the result. Hideout links directly to pending approvals and reviews. The worker resumes from its last saved checkpoint after a restart. The simulation uses PostgreSQL and has no provider connection.
+Open a ready quest or a companion's profile to assign a run. Choose an available harness, confirm the goal, and select the context it may use. The local simulation supports a demo approval checkpoint. A configured OpenCode harness currently supports read-only or draft work with tools denied. Review the finished artifact and accept it to finish the quest. Requesting changes creates a linked attempt. Hideout links directly to pending reviews. Unavailable harnesses cannot be started.
+
+## Configure a local harness
+
+The [local OpenCode runner guide](ops/opencode/README.md) covers the optional Compose overlay, model configuration, diagnostics, and a loopback acceptance test. OpenCode 1.19.3 receives only the sources selected for each assignment and uses a private local inference service. It supports scoped drafting and source summaries. Codex compatibility uses a fixture.
 
 ## Review fixture states
 
@@ -46,7 +50,7 @@ Run `npm run test:worker` with `TEST_DATABASE_URL` to exercise worker restarts a
 
 ## Run on Unraid
 
-The private operations repository owns the Compose definition, LAN binding, release pin, database password, and durable data directory for `momentum-stack`. PostgreSQL and the simulation worker have no published ports. The one-shot migrator, web process, and worker use the same reviewed application image. Schema migrations must finish before web and worker start.
+The private operations repository owns the Compose definition, LAN binding, release pin, database password, and durable data directory for `momentum-stack`. PostgreSQL, the simulation worker, and the local runner have no published ports. The one-shot migrator, web process, worker, and runner use reviewed images on isolated networks. Schema migrations must finish before web and worker start.
 
 Merge through private Gitea, pin the merged app commit in the operations catalog, then review and apply the managed release plan for this stack. Check readiness and open a saved item on the LAN. Use the operations repository’s Momentum PostgreSQL backup/restore drill to verify a dump against a disposable database. Source rollback preserves the database directory. See the [M1 closeout](docs/m1-closeout.md) for the verified release and recovery evidence.
 
