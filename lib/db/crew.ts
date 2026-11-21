@@ -25,17 +25,68 @@ export function mapAgentRow(row: Row): AgentProfile {
   };
 }
 
+async function readCrew(
+  sql: ReturnType<typeof getDb>["sql"],
+  id: string | null = null,
+) {
+  const rows = await sql`
+    SELECT a.*,
+      EXISTS(SELECT 1 FROM agent_grants g
+        WHERE g.agent_id=a.id AND g.capability_id='write_draft' AND g.enabled) AS can_draft,
+      EXISTS(SELECT 1 FROM worker_heartbeat h
+        WHERE h.id=1 AND h.checked_at > now() - interval '12 seconds') AS worker_available,
+      current_run.id AS current_run_id, current_run.status AS current_run_status
+    FROM agents a
+    LEFT JOIN LATERAL (
+      SELECT r.id,r.status FROM agent_runs r
+      WHERE r.agent_id=a.id AND r.owner_key='local' AND (
+        r.status IN ('queued','running','awaiting_approval')
+        OR (r.status='completed' AND r.review_state='pending')
+      )
+      ORDER BY CASE r.status WHEN 'awaiting_approval' THEN 0 WHEN 'completed' THEN 1
+        WHEN 'running' THEN 2 ELSE 3 END, r.created_at DESC, r.id DESC
+      LIMIT 1
+    ) current_run ON true
+    WHERE a.owner_key='local' AND (${id}::uuid IS NULL OR a.id=${id}::uuid)
+    ORDER BY CASE a.template_id WHEN 'scout' THEN 0 WHEN 'patch' THEN 1
+      WHEN 'muse' THEN 2 WHEN 'sage' THEN 3 WHEN 'pip' THEN 4 ELSE 5 END,a.id
+  `;
+  return rows.map((row): AgentProfile => {
+    const agent = mapAgentRow(row);
+    const simulationAvailable =
+      agent.enabled && row.can_draft === true && row.worker_available === true;
+    const simulationReason = !agent.enabled
+      ? "Enable this companion first."
+      : !row.can_draft
+        ? "Request draft writing in Workshop."
+        : !row.worker_available
+          ? "The simulation worker is unavailable."
+          : "Available for local simulations.";
+    return {
+      ...agent,
+      simulationAvailable,
+      simulationReason,
+      ...(row.current_run_id
+        ? {
+            currentRun: {
+              id: String(row.current_run_id),
+              status: row.current_run_status as NonNullable<
+                AgentProfile["currentRun"]
+              >["status"],
+            },
+          }
+        : {}),
+    };
+  });
+}
+
 export async function getCrew() {
-  const { sql } = getDb();
-  const rows =
-    await sql`SELECT * FROM agents ORDER BY CASE template_id WHEN 'scout' THEN 0 WHEN 'patch' THEN 1 WHEN 'muse' THEN 2 WHEN 'sage' THEN 3 WHEN 'pip' THEN 4 ELSE 5 END, id`;
-  return rows.map(mapAgentRow);
+  return readCrew(getDb().sql);
 }
 
 export async function getAgent(id: string) {
-  const { sql } = getDb();
-  const rows = await sql`SELECT * FROM agents WHERE id = ${id}`;
-  return rows[0] ? mapAgentRow(rows[0]) : null;
+  const [agent] = await readCrew(getDb().sql, id);
+  return agent ?? null;
 }
 
 export async function updateAgentEnabled(
@@ -44,27 +95,27 @@ export async function updateAgentEnabled(
 ) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
-    const current = await tx`SELECT * FROM agents WHERE id = ${id} FOR UPDATE`;
+    const current =
+      await tx`SELECT id FROM agents WHERE id = ${id} AND owner_key='local' FOR UPDATE`;
     if (!current[0]) return null;
-    const currentAgent = mapAgentRow(current[0]);
+    const [currentAgent] = await readCrew(tx, id);
     if (currentAgent.version !== input.version)
       return { conflict: true as const, agent: currentAgent };
     if (currentAgent.enabled === input.enabled)
       return { conflict: false as const, agent: currentAgent };
+    if (!input.enabled && currentAgent.currentRun)
+      throw new WorkspaceError(
+        "Resolve this companion's open simulations before disabling them.",
+        409,
+      );
     const rows = await tx`
       UPDATE agents
       SET enabled = ${input.enabled}, updated_at = ${new Date().toISOString()}, version = version + 1
       WHERE id = ${id} AND version = ${input.version}
       RETURNING *
     `;
-    if (!rows[0]) {
-      const latest = await tx`SELECT * FROM agents WHERE id = ${id}`;
-      return {
-        conflict: true as const,
-        agent: mapAgentRow(latest[0]),
-      };
-    }
-    return { conflict: false as const, agent: mapAgentRow(rows[0]) };
+    const [agent] = await readCrew(tx, id);
+    return { conflict: !rows[0], agent };
   });
 }
 

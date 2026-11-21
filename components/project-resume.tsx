@@ -63,6 +63,18 @@ function eventText({ type, payload }: ProjectEvent) {
       return `Removed the reference to “${text(payload.itemTitle, "Saved item")}”${payload.destinationKind === "quest" ? " from a quest" : ""}.`;
     case "quest_converted_from_library":
       return `Made quest “${text(payload.questTitle, "Untitled")}” from “${text(payload.itemTitle, "Saved item")}”.`;
+    case "simulation_queued":
+      return `Queued a simulation for “${title}”.`;
+    case "simulation_completed":
+      return `Simulation for “${title}” is ready to review.`;
+    case "simulation_failed":
+      return `Simulation for “${title}” failed.`;
+    case "simulation_cancelled":
+      return `Cancelled the simulation for “${title}”.`;
+    case "simulation_accepted":
+      return `Accepted the simulated result for “${title}”.`;
+    case "simulation_discarded":
+      return `Discarded the simulated result for “${title}”.`;
     case "checkpoint_saved":
       return "Saved a checkpoint.";
     default:

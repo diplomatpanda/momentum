@@ -45,6 +45,7 @@ export function mapQuestRow(row: Row): Quest {
     id: String(row.id),
     projectId: row.project_id ? String(row.project_id) : null,
     sourceItemId: row.source_item_id ? String(row.source_item_id) : null,
+    ...(row.active_run_id ? { activeRunId: String(row.active_run_id) } : {}),
     title: String(row.title),
     notes: String(row.notes ?? ""),
     estimateMinutes:
@@ -111,7 +112,12 @@ export async function getProjectView(id: string): Promise<ProjectView | null> {
   const [projects, milestones, quests, events] = await Promise.all([
     sql`SELECT * FROM projects WHERE id = ${id}`,
     sql`SELECT * FROM project_milestones WHERE project_id = ${id} ORDER BY position, id`,
-    sql`SELECT * FROM quests WHERE project_id = ${id} ORDER BY updated_at DESC, id`,
+    sql`SELECT q.*,r.id AS active_run_id FROM quests q
+      LEFT JOIN agent_runs r ON r.quest_id=q.id AND (
+        r.status IN ('queued','running','awaiting_approval')
+        OR (r.status='completed' AND r.review_state='pending')
+      )
+      WHERE q.project_id = ${id} ORDER BY q.updated_at DESC,q.id`,
     sql`SELECT * FROM project_events WHERE project_id = ${id} AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
   ]);
   if (!projects[0]) return null;
@@ -248,6 +254,23 @@ export async function updateProject(id: string, input: UpdateProjectInput) {
       !checkpointChanged
     )
       return { conflict: false as const, project: previous };
+    if (
+      nextState !== previous.state &&
+      (nextState === "archived" || nextState === "done")
+    ) {
+      const [unresolved] = await tx`
+        SELECT 1 FROM agent_runs r JOIN quests q ON q.id=r.quest_id
+        WHERE q.project_id=${id} AND (
+          r.status IN ('queued','running','awaiting_approval')
+          OR (r.status='completed' AND r.review_state='pending')
+        ) LIMIT 1
+      `;
+      if (unresolved)
+        throw new WorkspaceError(
+          "Resolve this project’s simulations before closing it.",
+          409,
+        );
+    }
     const now = new Date().toISOString();
     const rows = await tx`
       UPDATE projects SET name = ${nextName}, description = ${nextDescription},
@@ -342,6 +365,20 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
         ? current[0].estimate_minutes
         : input.estimateMinutes;
     const nextStatus = input.status ?? String(current[0].status);
+    if (nextStatus !== current[0].status || nextProjectId !== sourceProjectId) {
+      const [unresolved] = await tx`
+        SELECT 1 FROM agent_runs
+        WHERE quest_id=${id} AND (
+          status IN ('queued','running','awaiting_approval')
+          OR (status='completed' AND review_state='pending')
+        ) LIMIT 1
+      `;
+      if (unresolved)
+        throw new WorkspaceError(
+          "Resolve the open simulation from its run page before moving this quest.",
+          409,
+        );
+    }
     const nextBlockedReason =
       input.blockedReason === undefined
         ? current[0].blocked_reason

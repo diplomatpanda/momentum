@@ -37,6 +37,7 @@ export type Quest = {
   id: string;
   projectId: string | null;
   sourceItemId: string | null;
+  activeRunId?: string;
   title: string;
   notes: string;
   estimateMinutes: number | null;
@@ -82,6 +83,7 @@ export function nextActionableQuest(quests: readonly Quest[]) {
   const actionable = quests.filter(
     (quest): quest is Quest & { status: keyof typeof laneOrder } =>
       !quest.blockedReason &&
+      !quest.activeRunId &&
       (quest.status === "in_progress" || quest.status === "ready"),
   );
   return (

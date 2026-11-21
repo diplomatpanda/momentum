@@ -1,0 +1,499 @@
+import { allowsSimulationCapability, type CapabilityId } from "../agent-policy";
+import type { readRunCommand } from "../run-input";
+import type {
+  Assignment,
+  AssignmentOptions,
+  QuestRuns,
+  RunDetail,
+  RunScope,
+  RunSummary,
+  ScopeItem,
+} from "../runs";
+import { WorkspaceError } from "../workspace";
+import { getDb } from "./client";
+import { recordProjectEvent } from "./workspace";
+
+type Tx = ReturnType<typeof getDb>["sql"];
+type Row = Record<string, unknown>;
+
+const openRun = (sql: Tx) => sql`
+  (status IN ('queued','running','awaiting_approval')
+    OR (status='completed' AND review_state='pending'))
+`;
+const date = (value: unknown) =>
+  value instanceof Date ? value.toISOString() : String(value);
+const conflict = (message: string): never => {
+  throw new WorkspaceError(message, 409);
+};
+const missing = (message: string): never => {
+  throw new WorkspaceError(message, 404);
+};
+
+function summary(row: Row): RunSummary {
+  const scope = row.scope as RunScope;
+  return {
+    id: String(row.id),
+    questId: String(row.quest_id),
+    agentId: String(row.agent_id),
+    agentName: String(row.agent_name),
+    questTitle: scope.questTitle,
+    previousRunId: row.previous_run_id ? String(row.previous_run_id) : null,
+    scenario: row.scenario as RunSummary["scenario"],
+    status: row.status as RunSummary["status"],
+    reviewState: row.review_state as RunSummary["reviewState"],
+    goal: scope.goal,
+    error: row.error_message ? String(row.error_message) : null,
+    version: Number(row.version),
+    createdAt: date(row.created_at),
+    updatedAt: date(row.updated_at),
+  };
+}
+
+export async function workerIsAvailable(sql: Tx = getDb().sql) {
+  const [row] = await sql`
+    SELECT EXISTS (
+      SELECT 1 FROM worker_heartbeat
+      WHERE id=1 AND checked_at > now() - interval '12 seconds'
+    ) AS available
+  `;
+  return row.available === true;
+}
+
+async function scopeItems(
+  sql: Tx,
+  questId: string,
+  projectId: string | null,
+  selected?: string[],
+): Promise<ScopeItem[]> {
+  const ids = selected
+    ? sql`AND c.id = ANY(${sql.array(selected, 2950)}::uuid[])`
+    : sql``;
+  const rows = await sql`
+    SELECT c.id,c.version,c.title,c.body FROM content_items c
+    WHERE c.owner_key='local' AND c.status='active' ${ids} AND (
+      EXISTS (SELECT 1 FROM quests q WHERE q.id=${questId} AND q.source_item_id=c.id)
+      OR EXISTS (SELECT 1 FROM quest_library_items l WHERE l.quest_id=${questId} AND l.item_id=c.id)
+      OR EXISTS (SELECT 1 FROM project_library_items l WHERE l.project_id=${projectId} AND l.item_id=c.id)
+    )
+    ORDER BY c.title,c.id
+  `;
+  return rows.map((row) => ({
+    id: String(row.id),
+    version: Number(row.version),
+    title: String(row.title),
+    body: String(row.body),
+  }));
+}
+
+async function assignmentOptions(
+  sql: Tx,
+  quest: Row,
+): Promise<AssignmentOptions> {
+  const [agents, items, workerAvailable] = await Promise.all([
+    sql`SELECT a.id,a.name,a.version,
+      ARRAY(SELECT g.capability_id FROM agent_grants g WHERE g.agent_id=a.id AND g.enabled
+        AND g.capability_id IN ('read_library','write_draft') ORDER BY g.capability_id) AS capabilities
+      FROM agents a WHERE a.owner_key='local' AND a.enabled ORDER BY a.name,a.id`,
+    scopeItems(
+      sql,
+      String(quest.id),
+      quest.project_id ? String(quest.project_id) : null,
+    ),
+    workerIsAvailable(sql),
+  ]);
+  return {
+    quest: {
+      id: String(quest.id),
+      title: String(quest.title),
+      version: Number(quest.version),
+      notes: String(quest.notes),
+    },
+    agents: agents.map((agent) => ({
+      id: String(agent.id),
+      name: String(agent.name),
+      version: Number(agent.version),
+      capabilityIds: agent.capabilities as CapabilityId[],
+    })),
+    items,
+    workerAvailable,
+    ...(!workerAvailable
+      ? { unavailableReason: "The simulation worker is unavailable." }
+      : {}),
+  };
+}
+
+export async function getQuestRuns(questId: string): Promise<QuestRuns | null> {
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const [quest] =
+      await tx`SELECT * FROM quests WHERE id=${questId} AND owner_key='local'`;
+    if (!quest) return null;
+    const [rows, options] = await Promise.all([
+      tx`SELECT r.*,a.name AS agent_name FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+        WHERE r.quest_id=${questId} AND r.owner_key='local' AND a.owner_key='local' ORDER BY r.created_at DESC,r.id DESC`,
+      assignmentOptions(tx, quest),
+    ]);
+    return { runs: rows.map(summary), options };
+  });
+}
+
+export async function getRunDetail(id: string): Promise<RunDetail | null> {
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const [run] = await tx`SELECT r.*,a.name AS agent_name FROM agent_runs r
+      JOIN agents a ON a.id=r.agent_id WHERE r.id=${id} AND a.owner_key='local' AND r.owner_key='local'`;
+    if (!run) return null;
+    const [events, [artifact], [approval], workerAvailable] = await Promise.all(
+      [
+        tx`SELECT sequence,type,payload,created_at FROM run_events WHERE run_id=${id} ORDER BY sequence`,
+        tx`SELECT body,checksum,created_at FROM run_artifacts WHERE run_id=${id}`,
+        tx`SELECT id,action,target,status,created_at,decided_at FROM run_approvals WHERE run_id=${id}`,
+        workerIsAvailable(tx),
+      ],
+    );
+    return {
+      run: { ...summary(run), scope: run.scope as RunScope },
+      events: events.map((event) => ({
+        sequence: Number(event.sequence),
+        type: String(event.type),
+        payload: event.payload as Record<string, unknown>,
+        createdAt: date(event.created_at),
+      })),
+      artifact: artifact
+        ? {
+            body: String(artifact.body),
+            checksum: String(artifact.checksum),
+            createdAt: date(artifact.created_at),
+          }
+        : null,
+      approval: approval
+        ? {
+            id: String(approval.id),
+            action: String(approval.action),
+            target: String(approval.target),
+            status: approval.status as NonNullable<
+              RunDetail["approval"]
+            >["status"],
+            createdAt: date(approval.created_at),
+            decidedAt: approval.decided_at ? date(approval.decided_at) : null,
+          }
+        : null,
+      workerAvailable,
+    };
+  });
+}
+
+export async function getCompanionRuns(agentId: string) {
+  const { sql } = getDb();
+  const rows =
+    await sql`SELECT r.*,a.name AS agent_name FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+    WHERE a.id=${agentId} AND a.owner_key='local' AND r.owner_key='local' ORDER BY r.created_at DESC,r.id DESC LIMIT 30`;
+  return rows.map(summary);
+}
+
+export async function getAssignmentQuests() {
+  const { sql } = getDb();
+  const rows =
+    await sql`SELECT q.id,q.title,q.version FROM quests q LEFT JOIN projects p ON p.id=q.project_id
+    WHERE q.owner_key='local' AND q.status='ready' AND q.blocked_reason IS NULL
+      AND (q.project_id IS NULL OR p.state IN ('idea','exploring','active'))
+      AND NOT EXISTS(SELECT 1 FROM agent_runs WHERE quest_id=q.id AND ${openRun(sql)})
+    ORDER BY q.title,q.id`;
+  return rows.map((row) => ({
+    id: String(row.id),
+    title: String(row.title),
+    version: Number(row.version),
+  }));
+}
+
+async function lockQuest(tx: Tx, id: string) {
+  const [quest] =
+    await tx`SELECT * FROM quests WHERE id=${id} AND owner_key='local' FOR UPDATE`;
+  if (!quest) missing("Quest not found.");
+  const projectId = quest.project_id ? String(quest.project_id) : null;
+  const [project] = projectId
+    ? await tx`SELECT id,state FROM projects WHERE id=${projectId} FOR UPDATE`
+    : [];
+  return { quest, projectId, state: project?.state as string | undefined };
+}
+
+async function recordEvent(
+  tx: Tx,
+  id: string,
+  type: string,
+  payload: object = {},
+  requestId: string | null = null,
+) {
+  await tx`INSERT INTO run_events (id,run_id,sequence,type,payload,request_id)
+    SELECT ${crypto.randomUUID()},${id},COALESCE(MAX(sequence),0)+1,${type},${JSON.stringify(payload)}::text::jsonb,${requestId}
+    FROM run_events WHERE run_id=${id}`;
+}
+
+async function changeLane(
+  tx: Tx,
+  locked: Awaited<ReturnType<typeof lockQuest>>,
+  status: "ready" | "in_progress" | "done",
+  event: string,
+  runId: string,
+) {
+  await tx`UPDATE quests SET status=${status},version=version+1,updated_at=now() WHERE id=${locked.quest.id}`;
+  if (locked.projectId)
+    await recordProjectEvent(tx, locked.projectId, event, {
+      questId: locked.quest.id,
+      title: locked.quest.title,
+      runId,
+    });
+}
+
+async function validateScope(
+  tx: Tx,
+  locked: Awaited<ReturnType<typeof lockQuest>>,
+  assignment: Assignment,
+  allowedLane: "ready" | "review",
+  revisionNote?: string,
+): Promise<RunScope> {
+  const { quest, projectId, state } = locked;
+  if (quest.version !== assignment.questVersion)
+    conflict("The quest changed. Refresh the preview before assigning.");
+  if (quest.status !== allowedLane || String(quest.blocked_reason ?? "").trim())
+    conflict("The quest must be unblocked and in the expected lane.");
+  if (projectId && (!state || !["idea", "exploring", "active"].includes(state)))
+    conflict("Resume the project before starting a new simulation.");
+  if (!(await workerIsAvailable(tx)))
+    conflict(
+      "The simulation worker is unavailable. Try again when it returns.",
+    );
+  const [agent] =
+    await tx`SELECT id,version,enabled FROM agents WHERE id=${assignment.agentId}
+    AND owner_key='local' FOR UPDATE`;
+  if (!agent?.enabled)
+    conflict("Enable the companion before assigning a simulation.");
+  if (agent.version !== assignment.agentVersion)
+    conflict("The companion or its permissions changed. Refresh the preview.");
+  const grants = (
+    await tx`SELECT capability_id FROM agent_grants WHERE agent_id=${assignment.agentId} AND enabled`
+  ).map((grant) => String(grant.capability_id));
+  const selected = assignment.capabilityIds;
+  if (
+    !allowsSimulationCapability("write_draft", grants, selected) ||
+    (assignment.items.length > 0 &&
+      !allowsSimulationCapability("read_library", grants, selected)) ||
+    selected.some(
+      (capability) => !allowsSimulationCapability(capability, grants, selected),
+    ) ||
+    (assignment.items.length === 0 && selected.includes("read_library"))
+  )
+    conflict(
+      "The selected permissions do not match this simulation’s approved inputs and granted tools.",
+    );
+  const candidates = assignment.items.length
+    ? await scopeItems(
+        tx,
+        String(quest.id),
+        projectId,
+        assignment.items.map(({ id }) => id),
+      )
+    : [];
+  const items = assignment.items.map(({ id, version }) => {
+    const item = candidates.find((candidate) => candidate.id === id);
+    if (!item || item.version !== version)
+      return conflict(
+        "A selected Library item changed or left this scope. Refresh the preview.",
+      );
+    return item;
+  });
+  const scope = {
+    goal: assignment.goal,
+    questTitle: String(quest.title),
+    questNotes: assignment.includeQuestNotes ? String(quest.notes) : null,
+    items,
+    capabilityIds: selected,
+    ...(revisionNote ? { revisionNote } : {}),
+  };
+  if (Buffer.byteLength(JSON.stringify(scope), "utf8") > 32768)
+    throw new WorkspaceError(
+      "Select a smaller set of inputs. A simulation can include up to 32 KiB of approved content.",
+      400,
+    );
+  return scope;
+}
+
+async function enqueue(
+  tx: Tx,
+  locked: Awaited<ReturnType<typeof lockQuest>>,
+  assignment: Assignment,
+  scope: RunScope,
+  previous: string | null,
+) {
+  const id = crypto.randomUUID();
+  await tx`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,previous_run_id,scenario,scope,status)
+    VALUES(${id},${locked.quest.id},${assignment.agentId},${assignment.requestId},${previous},
+      ${assignment.scenario},${JSON.stringify(scope)}::text::jsonb,'queued')`;
+  await recordEvent(tx, id, "queued", { previousRunId: previous });
+  await changeLane(tx, locked, "in_progress", "simulation_queued", id);
+  return { id };
+}
+
+export async function assignSimulation(
+  questId: string,
+  assignment: Assignment,
+) {
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${assignment.requestId},131))`;
+    const locked = await lockQuest(tx, questId);
+    const [replay] =
+      await tx`SELECT id,quest_id,agent_id,previous_run_id FROM agent_runs WHERE request_id=${assignment.requestId}`;
+    if (replay) {
+      if (
+        replay.quest_id !== questId ||
+        replay.agent_id !== assignment.agentId ||
+        replay.previous_run_id
+      )
+        conflict("This request ID belongs to another assignment.");
+      return { run: { id: String(replay.id) }, created: false };
+    }
+    const [open] =
+      await tx`SELECT id FROM agent_runs WHERE quest_id=${questId} AND ${openRun(tx)}`;
+    if (open)
+      conflict("Resolve the current simulation before assigning another.");
+    const scope = await validateScope(tx, locked, assignment, "ready");
+    return {
+      run: await enqueue(tx, locked, assignment, scope, null),
+      created: true,
+    };
+  });
+}
+
+type Command = ReturnType<typeof readRunCommand>;
+
+export async function commandSimulation(id: string, input: Command) {
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${input.requestId},131))`;
+    const [pointer] =
+      await tx`SELECT quest_id FROM agent_runs WHERE id=${id} AND owner_key='local'`;
+    if (!pointer) missing("Simulation not found.");
+    const locked = await lockQuest(tx, String(pointer.quest_id));
+    const [run] = await tx`SELECT * FROM agent_runs WHERE id=${id} FOR UPDATE`;
+    const [replay] =
+      await tx`SELECT run_id,payload FROM run_events WHERE request_id=${input.requestId}`;
+    if (replay) {
+      const payload = replay.payload as {
+        command?: string;
+        resultRunId?: string;
+      };
+      if (replay.run_id !== id || payload.command !== input.action)
+        conflict("This request ID belongs to a different decision.");
+      return { id: payload.resultRunId ?? id };
+    }
+    if (run.version !== input.version)
+      conflict(
+        "The simulation advanced. Review its current state and try again.",
+      );
+    const pending =
+      run.status === "completed" && run.review_state === "pending";
+    const executing = ["queued", "running", "awaiting_approval"].includes(
+      String(run.status),
+    );
+    const data = {
+      command: input.action,
+      ...(input.note ? { note: input.note } : {}),
+    };
+
+    if (input.action === "revise" || input.action === "retry") {
+      const revision = input.action === "revise";
+      if (
+        revision
+          ? !pending
+          : !["failed", "cancelled"].includes(String(run.status))
+      )
+        conflict(
+          "This simulation is outside the state required for that action.",
+        );
+      if (!revision) {
+        const [latest] =
+          await tx`SELECT id FROM agent_runs WHERE quest_id=${locked.quest.id} ORDER BY created_at DESC,id DESC LIMIT 1`;
+        if (latest?.id !== id) conflict("Retry from the latest attempt.");
+      }
+      const assignment = input.assignment!;
+      const scope = await validateScope(
+        tx,
+        locked,
+        assignment,
+        revision ? "review" : "ready",
+        input.note,
+      );
+      if (revision)
+        await tx`UPDATE agent_runs SET review_state='changes_requested',updated_at=now(),version=version+1 WHERE id=${id}`;
+      else
+        await tx`UPDATE agent_runs SET updated_at=now(),version=version+1 WHERE id=${id}`;
+      const result = await enqueue(tx, locked, assignment, scope, id);
+      await recordEvent(
+        tx,
+        id,
+        revision ? "changes_requested" : "retry_requested",
+        { ...data, resultRunId: result.id },
+        input.requestId,
+      );
+      return result;
+    }
+
+    if (input.action === "approve" || input.action === "deny") {
+      if (run.status !== "awaiting_approval")
+        conflict("This simulation no longer has a pending approval.");
+      const [approval] =
+        await tx`SELECT id FROM run_approvals WHERE run_id=${id} AND id=${input.approvalId!} AND status='pending'`;
+      if (!approval) conflict("This approval has already been resolved.");
+      const approved = input.action === "approve";
+      await tx`UPDATE run_approvals SET status=${approved ? "approved" : "denied"},decided_at=now()
+        WHERE id=${approval.id}`;
+      await tx`UPDATE agent_runs SET status=${approved ? "queued" : "cancelled"},updated_at=now(),
+        next_step_at=now(),version=version+1 WHERE id=${id}`;
+      if (!approved)
+        await changeLane(tx, locked, "ready", "simulation_cancelled", id);
+      await recordEvent(
+        tx,
+        id,
+        approved ? "approval_approved" : "approval_denied",
+        { ...data, approvalId: input.approvalId },
+        input.requestId,
+      );
+      return { id };
+    }
+
+    if (input.action === "cancel") {
+      if (!executing) conflict("Only an open simulation can be cancelled.");
+      await tx`UPDATE run_approvals SET status='cancelled',decided_at=now() WHERE run_id=${id} AND status='pending'`;
+      await tx`UPDATE agent_runs SET status='cancelled',updated_at=now(),version=version+1 WHERE id=${id}`;
+      await changeLane(tx, locked, "ready", "simulation_cancelled", id);
+      await recordEvent(tx, id, "cancelled", data, input.requestId);
+      return { id };
+    }
+
+    if (!pending || locked.quest.status !== "review")
+      conflict("Only a completed simulation awaiting review can be decided.");
+    if (input.action === "accept") {
+      const [artifact] =
+        await tx`SELECT run_id FROM run_artifacts WHERE run_id=${id}`;
+      if (!artifact) conflict("This simulation has no saved result to accept.");
+    }
+    const accepted = input.action === "accept";
+    await tx`UPDATE agent_runs SET review_state=${accepted ? "accepted" : "discarded"},updated_at=now(),version=version+1 WHERE id=${id}`;
+    await changeLane(
+      tx,
+      locked,
+      accepted ? "done" : "ready",
+      accepted ? "simulation_accepted" : "simulation_discarded",
+      id,
+    );
+    await recordEvent(
+      tx,
+      id,
+      accepted ? "accepted" : "discarded",
+      data,
+      input.requestId,
+    );
+    return { id };
+  });
+}

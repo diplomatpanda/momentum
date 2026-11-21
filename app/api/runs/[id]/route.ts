@@ -1,0 +1,21 @@
+import { getRunDetail } from "../../../../lib/db/runs";
+import { isItemId, workspaceUnavailable } from "../../../../lib/db/http";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(
+  _: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const { id } = await context.params;
+  if (!isItemId(id))
+    return Response.json({ error: "Simulation not found." }, { status: 404 });
+  try {
+    const detail = await getRunDetail(id);
+    return detail
+      ? Response.json(detail, { headers: { "Cache-Control": "no-store" } })
+      : Response.json({ error: "Simulation not found." }, { status: 404 });
+  } catch {
+    return workspaceUnavailable();
+  }
+}

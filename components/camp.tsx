@@ -1182,18 +1182,22 @@ const navItems = [
 
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const navigationPath = pathname.startsWith("/runs/") ? "/quests" : pathname;
   const { openCapture, openSearch } = useCamp();
   const section = navItems.find(
     ({ href }) =>
-      href !== "/" && (pathname === href || pathname.startsWith(href + "/")),
+      href !== "/" &&
+      (navigationPath === href || navigationPath.startsWith(href + "/")),
   );
-  const breadcrumb = pathname.startsWith("/quests/projects/")
-    ? "Quests / Project"
-    : pathname.startsWith("/quests/")
-      ? "Quests / Quest"
-      : pathname.startsWith("/library/")
-        ? "Library / Saved item"
-        : (section?.label ?? "Hideout");
+  const breadcrumb = pathname.startsWith("/runs/")
+    ? "Quests / Simulation"
+    : pathname.startsWith("/quests/projects/")
+      ? "Quests / Project"
+      : pathname.startsWith("/quests/")
+        ? "Quests / Quest"
+        : pathname.startsWith("/library/")
+          ? "Library / Saved item"
+          : (section?.label ?? "Hideout");
   const galleryRoute = pathname.startsWith("/fixtures");
   useSearchShortcut(openSearch, !galleryRoute);
   if (galleryRoute) return <>{children}</>;
@@ -1211,7 +1215,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
             const active =
               item.href === "/"
                 ? pathname === "/"
-                : pathname.startsWith(item.href);
+                : navigationPath.startsWith(item.href);
             return (
               <Link
                 key={item.href}
@@ -1272,7 +1276,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
           const active =
             item.href === "/"
               ? pathname === "/"
-              : pathname.startsWith(item.href);
+              : navigationPath.startsWith(item.href);
           return (
             <Link
               key={item.href}

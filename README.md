@@ -2,7 +2,7 @@
 
 Momentum saves Library captures, projects, milestones, and quests in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same workspace.
 
-Crew and Workshop show example companions and their disconnected tools. The **Demo** link opens the isolated fixture gallery.
+Crew saves companions and Workshop saves their permissions. A local worker runs deterministic simulations and saves their checkpoints, approvals, and output. The **Demo** link opens the isolated fixture gallery.
 
 ## Run locally
 
@@ -26,6 +26,12 @@ Open a project or quest to link active Library items. A saved item lists the rec
 
 Use **Save checkpoint** on a project to keep your last decision and next action. The Resume section shows those notes, recent project events, and a ready or in-progress quest you can act on. Use **Resume project** to return a paused project to Active. Hideout suggests one next quest, shows up to three attention items, and offers a Library item when one is available.
 
+## Run a local simulation
+
+With the web app and database running, start the worker in a second shell with the same `DATABASE_URL`. Run `npm run worker:build` and `npm run worker`. Enable a companion in Crew and request **Draft writing** in Workshop. Request **Read selected Library items** if the companion needs linked context.
+
+Open a ready quest or a companion's profile to assign a simulation. Confirm the goal and select the context it may use. The approval scenario pauses before writing a local artifact. Review that request before approving it, then review the finished artifact and accept it to finish the quest. You can also request changes or discard the result. Hideout links directly to pending approvals and reviews. The worker resumes from its last saved checkpoint after a restart. The simulation uses PostgreSQL and has no provider connection.
+
 ## Review fixture states
 
 Select **Demo** or open `/fixtures`. Each example has its own link, screen picker, Search, Capture, and **Reset example**. Example changes are isolated from your saved Library. Reset, reload, or open another example to start again.
@@ -36,9 +42,11 @@ Try **Offline capture** first. Enter text and context, attempt to save, reconnec
 
 Point `DATABASE_URL` at a disposable development database, apply migrations, and run `npm run format:check`, `npm run lint`, `npm run typecheck`, and `npm run build`. With a local PostgreSQL role that can create disposable databases, set `TEST_DATABASE_URL` and run `npm run test:storage` after the build to check migrations, readiness, and restarting the web service. Install the browser with `npx playwright install chromium`, then run `npm test`. Browser tests exercise save, interrupted-response retry, cross-browser detail access, Undo, fixture isolation, keyboard access, and layout at five widths. Use sample content for a live acceptance walkthrough.
 
+Run `npm run test:worker` with `TEST_DATABASE_URL` to exercise worker restarts and durable checkpoints. To enable the simulation browser tests, start the worker against the disposable browser-test database, enable an agent with **Draft writing**, and set `MOMENTUM_WORKER_TEST=1`.
+
 ## Run on Unraid
 
-The private operations repository owns the Compose definition, LAN binding, release pin, database password, and durable data directory for `momentum-stack`. PostgreSQL has no published port. Both the one-shot migrator and the web process use the same reviewed application image. Schema migrations must finish before web starts.
+The private operations repository owns the Compose definition, LAN binding, release pin, database password, and durable data directory for `momentum-stack`. PostgreSQL and the simulation worker have no published ports. The one-shot migrator, web process, and worker use the same reviewed application image. Schema migrations must finish before web and worker start.
 
 Merge through private Gitea, pin the merged app commit in the operations catalog, then review and apply the managed release plan for this stack. Check readiness and open a saved item on the LAN. Use the operations repository’s Momentum PostgreSQL backup/restore drill to verify a dump against a disposable database. Source rollback preserves the database directory. See the [M1 closeout](docs/m1-closeout.md) for the verified release and recovery evidence.
 
