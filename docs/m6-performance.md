@@ -49,6 +49,8 @@ rows carrying the deterministic `M6BENCH` prefix. It never creates or drops
 the database. The existing scratch Mock worker drains assignment fixtures;
 the report records its observed queue wait. Use `--skip-browser` for the
 API timing and run the browser timing separately from a desktop or phone hop.
+API requests consume the complete response before the next sample. The
+timings include response transfer, and the driver can reuse its connections.
 
 For API-only measurements, forward the scratch web port over SSH:
 
