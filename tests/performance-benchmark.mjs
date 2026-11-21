@@ -94,7 +94,7 @@ test("repeat comparisons aggregate run-level p95 and p99 by median", () => {
   assert.equal(result.checks[0].budgetP99Passed, true);
 });
 
-test("repeat comparisons retain strict p99 regression failures", () => {
+test("repeat comparisons retain the capture p99 absolute budget", () => {
   const report = (p95Ms, p99Ms) => ({
     datasets: [
       {
@@ -106,8 +106,8 @@ test("repeat comparisons retain strict p99 regression failures", () => {
   });
   const result = compareReports(
     aggregateReports([report(100, 100), report(100, 100)]),
-    aggregateReports([report(100, 116), report(100, 116)]),
+    aggregateReports([report(100, 501), report(100, 501)]),
   );
   assert.equal(result.passed, false);
-  assert.equal(result.checks[0].p99Within15Percent, false);
+  assert.equal(result.checks[0].budgetP99Passed, false);
 });

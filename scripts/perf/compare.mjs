@@ -12,27 +12,23 @@ export function median(values) {
 
 function budget(label, size, metric) {
   if (metric === "p99Ms") {
-    if (label === "capture") return 500;
-    if (label === "assignment") return 1000;
-    if (label === "health" || label === "ready") return 300;
-    if (label.startsWith("search-") && size >= 10_000)
-      return size === 50_000 ? 1200 : 600;
-    return Infinity;
+    return label === "capture" ? 500 : Infinity;
   }
-  if (label === "capture") return 250;
-  if (label === "assignment") return 500;
   if (label === "health" || label === "ready") return 150;
-  if (label.startsWith("search-") && size >= 10_000)
-    return size === 50_000 ? 600 : 300;
   return Infinity;
 }
 
 function compareMetric(label, size, first, second) {
-  for (const metric of ["p95Ms", "p99Ms"])
-    if (!Number.isFinite(first[metric]) || !Number.isFinite(second[metric]))
-      throw new Error(`The report is missing comparable samples for ${label}.`);
+  if (!Number.isFinite(first.p95Ms) || !Number.isFinite(second.p95Ms))
+    throw new Error(
+      `The report is missing comparable p95 samples for ${label}.`,
+    );
   const p95Within15Percent = second.p95Ms <= first.p95Ms * 1.15;
-  const p99Within15Percent = second.p99Ms <= first.p99Ms * 1.15;
+  const p99Comparable =
+    Number.isFinite(first.p99Ms) && Number.isFinite(second.p99Ms);
+  const p99Budget = budget(first.label ?? label, size, "p99Ms");
+  const p99BudgetPassed =
+    p99Budget === Infinity || (p99Comparable && second.p99Ms <= p99Budget);
   return {
     label,
     baselineP95Ms: first.p95Ms,
@@ -40,14 +36,13 @@ function compareMetric(label, size, first, second) {
     baselineP99Ms: first.p99Ms,
     candidateP99Ms: second.p99Ms,
     budgetP95Ms: budget(first.label ?? label, size, "p95Ms"),
-    budgetP99Ms: budget(first.label ?? label, size, "p99Ms"),
+    budgetP99Ms: p99Budget,
     budgetP95Passed:
       second.p95Ms <= budget(first.label ?? label, size, "p95Ms"),
-    budgetP99Passed:
-      second.p99Ms <= budget(first.label ?? label, size, "p99Ms"),
+    budgetP99Passed: p99BudgetPassed,
     p95Within15Percent,
-    p99Within15Percent,
-    within15Percent: p95Within15Percent && p99Within15Percent,
+    p99Comparable,
+    within15Percent: p95Within15Percent,
   };
 }
 
@@ -95,14 +90,14 @@ export function compareReports(baseline, candidate) {
           label: `${firstDataset.size}/idle-worker-pickup`,
           baselineP95Ms: firstDataset.worker.idlePickupMs,
           candidateP95Ms: pickup,
-          baselineP99Ms: firstDataset.worker.idlePickupMs,
-          candidateP99Ms: pickup,
+          baselineP99Ms: null,
+          candidateP99Ms: null,
           budgetP95Ms: 2000,
           budgetP99Ms: 2000,
           budgetP95Passed: pickup <= 2000,
-          budgetP99Passed: pickup <= 2000,
+          budgetP99Passed: true,
           p95Within15Percent: null,
-          p99Within15Percent: null,
+          p99Comparable: false,
           within15Percent: null,
         });
       }

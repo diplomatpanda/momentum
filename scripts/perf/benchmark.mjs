@@ -26,6 +26,7 @@ import postgres from "postgres";
 const execute = promisify(execFile);
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const PREFIX = "M6BENCH";
+const FIXTURE_EPOCH = "2026-01-01T00:00:00.000Z";
 
 export function percentile(values, fraction) {
   if (!values.length) return null;
@@ -198,7 +199,7 @@ async function seed(sql, size) {
   await sql`DELETE FROM content_items WHERE title LIKE ${PREFIX + "%"}`;
   await sql`DELETE FROM quests WHERE title LIKE ${PREFIX + "%"}`;
   await sql`DELETE FROM projects WHERE name LIKE ${PREFIX + "%"}`;
-  const now = new Date().toISOString();
+  const now = FIXTURE_EPOCH;
   for (let start = 0; start < size; start += 1000) {
     const rows = [];
     for (
@@ -234,7 +235,7 @@ async function seed(sql, size) {
 
 async function createAssignmentFixtures(sql, count, agentId) {
   const fixtures = [];
-  const now = new Date().toISOString();
+  const now = FIXTURE_EPOCH;
   for (let i = 0; i < count; i += 1) {
     const projectId = uuid();
     const questId = uuid();
@@ -602,6 +603,12 @@ async function main() {
         ? "loopback"
         : "private-rehearsal",
       datasets,
+      fixture: {
+        prefix: PREFIX,
+        epoch: FIXTURE_EPOCH,
+        order: "offset ascending",
+        shapeVersion: 1,
+      },
       privacy: {
         rawInputsStored: false,
         credentialsStored: false,

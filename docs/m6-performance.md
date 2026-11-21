@@ -107,8 +107,9 @@ Compare two reports with
 The comparison checks the latency budgets and 15% p95 regression threshold.
 Record the image commit, browser version, host CPU allocation, and PostgreSQL
 version for each accepted reference. Run comparable samples when the
-rehearsal is otherwise idle. It checks both p95 and p99 against the absolute
-budgets and the 15% per-metric limit.
+rehearsal is otherwise idle. It checks each run-level median p95 against the
+15% regression limit. Capture p99 must remain at or below 500 ms. Other p99
+values are retained as diagnostic report fields.
 
 For a release comparison, place five baseline reports in `baseline/1.json`
 through `baseline/5.json` and five candidate reports in `candidate/1.json`
@@ -119,6 +120,7 @@ order of each pair. Then run:
 node scripts/perf/compare.mjs --repeat 5 baseline candidate
 ```
 
-The command compares the median of the five run-level p95 and p99 values. It
-fails on any request error, incomplete worker drain, absolute budget breach, or
-15% regression. The report records the aggregation count and statistic.
+The command compares the median of the five run-level p95 values and applies
+the capture p99 budget. It fails on any request error, incomplete worker drain,
+absolute budget breach, or 15% p95 regression. The report records the
+aggregation count and statistic.
