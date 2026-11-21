@@ -47,6 +47,14 @@ export const OPENCODE_HARNESS: HarnessDescriptor = {
   },
 };
 
+export const OPENCODE_GO_HARNESS: HarnessDescriptor = {
+  ...OPENCODE_HARNESS,
+  id: "opencode-go",
+  name: "OpenCode Go",
+};
+
+export const OPENCODE_GO_MODEL = "opencode-go/glm-5.2";
+
 export function isHarnessId(value: unknown): value is string {
   return typeof value === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(value);
 }

@@ -65,6 +65,13 @@ navigation, and consequential action proposals are unavailable. Runtime
 network and filesystem restrictions limit the data and services reachable
 even if source text attempts to request another action.
 
+OpenCode Go uses the same execution contract with a distinct registry entry.
+Selecting it authorizes sending the displayed execution context to the hosted
+model through the inference gateway. The gateway forwards native session IDs,
+denies tools and non-text inputs, and keeps the subscription API key out of
+OpenCode. Cancellation closes the upstream request. The provider may already
+have processed or billed for the data it received.
+
 The worker leases a single live attempt and checks the current grants before
 dispatch, during execution, and before saving the result. If the lease
 expires, a new worker invalidates the old claim, retires the native session,

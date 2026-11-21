@@ -1,0 +1,51 @@
+# Use with the base stack in place of the local-model overlay.
+services:
+  worker:
+    extends:
+      file: "${MOMENTUM_SOURCE_DIR:?set the reviewed Momentum source directory}/ops/opencode/runner.compose.yaml"
+      service: worker
+    environment:
+      MOMENTUM_OPENCODE_MODEL: opencode-go/glm-5.2
+
+  opencode:
+    extends:
+      file: "${MOMENTUM_SOURCE_DIR:?set the reviewed Momentum source directory}/ops/opencode/runner.compose.yaml"
+      service: opencode
+    environment:
+      OPENCODE_CONFIG: /etc/momentum/opencode-go.json
+
+  go-gateway:
+    image: node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
+    user: node
+    command: ["node", "/run/gateway/go-gateway.mjs"]
+    restart: unless-stopped
+    read_only: true
+    networks:
+      runner:
+        aliases: [momentum-go]
+      inference-egress:
+        gw_priority: 1
+    volumes:
+      - type: bind
+        source: "${MOMENTUM_SOURCE_DIR:?set the reviewed Momentum source directory}/ops/opencode/go-gateway.mjs"
+        target: /run/gateway/go-gateway.mjs
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets: [opencode_go]
+    cpus: 0.5
+    mem_limit: 128m
+    pids_limit: 32
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: none
+
+networks:
+  runner:
+    internal: true
+  inference-egress:
+
+secrets:
+  opencode_go:
+    file: "${MOMENTUM_OPENCODE_GO_KEY_FILE:?set the private credential file path}"

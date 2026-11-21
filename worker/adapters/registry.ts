@@ -1,4 +1,5 @@
 import {
+  OPENCODE_GO_MODEL,
   OPENCODE_HARNESS,
   isHarnessId,
   type HarnessOption,
@@ -67,7 +68,11 @@ export class HarnessRegistry {
 export function configuredHarnesses() {
   const model = process.env.MOMENTUM_OPENCODE_MODEL?.trim();
   const adapters: HarnessAdapter[] = [new MockAdapter()];
-  if (model && /^momentum\/[A-Za-z0-9_.-]{1,80}$/.test(model))
+  if (
+    model &&
+    (model === OPENCODE_GO_MODEL ||
+      /^momentum\/[A-Za-z0-9_.-]{1,80}$/.test(model))
+  )
     adapters.push(new OpenCodeAdapter(model));
   return new HarnessRegistry(adapters);
 }

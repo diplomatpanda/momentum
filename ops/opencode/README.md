@@ -4,6 +4,29 @@ Add this Compose overlay to the reviewed Momentum stack to enable OpenCode.
 Without the overlay the worker still supports local simulation, and assignment
 reports that OpenCode is disconnected.
 
+## OpenCode Go option
+
+Use `go.compose.yaml` in place of `compose.yaml` when you want hosted
+inference with OpenCode Go and GLM-5.2. The app remains on the private LAN.
+Choosing **OpenCode Go** sends the companion instructions, quest title, goal,
+selected context, and revision feedback to the provider. Existing local
+attempts keep their original runner identity.
+
+Set `MOMENTUM_OPENCODE_GO_KEY_FILE` to an absolute, private file on the
+Docker host containing the OpenCode Go key. Give the runner's `node` user
+(UID 1000) read access to that file, and keep it out of the source tree and
+backups containing application data. Only the gateway mounts the key.
+The gateway accepts text-only inference for a single model and forwards the
+native session header to the documented Go endpoint. It has no generic
+proxy route. The local runner remains on the internal network with all tools
+denied.
+
+The connection check verifies the model catalog and transport. A subscription
+or quota error during a run fails that attempt. Validate with a synthetic
+quest in a disposable stack before changing a managed release.
+See the [OpenCode Go guide](https://opencode.ai/docs/console/go/) for quotas
+and provider handling of requests.
+
 ## Configuration
 
 Set these values in the private operations environment.

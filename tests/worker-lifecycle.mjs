@@ -113,14 +113,31 @@ test(
         await sql`SELECT id FROM run_approvals WHERE run_id=${runId}`;
       await stop("SIGKILL");
       const healthArgs = [workerPath, "--health", "--require-opencode"];
-      const healthEnv = { env, windowsHide: true };
+      const healthEnv = {
+        env: { ...env, MOMENTUM_OPENCODE_MODEL: "momentum/draft" },
+        windowsHide: true,
+      };
+      const hostedHealthEnv = {
+        ...healthEnv,
+        env: { ...env, MOMENTUM_OPENCODE_MODEL: "opencode-go/glm-5.2" },
+      };
       await assert.rejects(execute(process.execPath, healthArgs, healthEnv));
       await sql`UPDATE worker_heartbeat
         SET checked_at=now(),harnesses='[{"id":"opencode","available":true}]'::jsonb
         WHERE id=1`;
       await execute(process.execPath, healthArgs, healthEnv);
-      await sql`UPDATE worker_heartbeat SET checked_at=now()-interval '13 seconds' WHERE id=1`;
+      await assert.rejects(
+        execute(process.execPath, healthArgs, hostedHealthEnv),
+      );
+      await sql`UPDATE worker_heartbeat
+        SET checked_at=now(),harnesses='[{"id":"opencode-go","available":true}]'::jsonb
+        WHERE id=1`;
+      await execute(process.execPath, healthArgs, hostedHealthEnv);
       await assert.rejects(execute(process.execPath, healthArgs, healthEnv));
+      await sql`UPDATE worker_heartbeat SET checked_at=now()-interval '13 seconds' WHERE id=1`;
+      await assert.rejects(
+        execute(process.execPath, healthArgs, hostedHealthEnv),
+      );
       await sql`UPDATE worker_heartbeat SET checked_at=now(),harnesses='[]'::jsonb WHERE id=1`;
       start();
       await execute(process.execPath, [workerPath, "--health"], {

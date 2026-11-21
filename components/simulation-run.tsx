@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { Dialog, requestId } from "./camp";
+import { OPENCODE_GO_HARNESS } from "../lib/harness";
 import {
   runStatusLabel,
   type Assignment,
@@ -349,8 +350,9 @@ function AssignmentDialog({
                 {selectedHarness.name}
               </span>
               <p>
-                The local runner receives the goal and selected context. You
-                review its draft before accepting it.
+                {selectedHarness.id === OPENCODE_GO_HARNESS.id
+                  ? "OpenCode Go receives the companion instructions, quest title, goal, selected context, and any revision feedback. Review the draft before accepting it."
+                  : "The local runner receives the goal and selected context. You review its draft before accepting it."}
               </p>
             </>
           ) : (

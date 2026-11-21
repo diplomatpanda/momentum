@@ -1,8 +1,17 @@
 import { createWorker } from "./engine";
+import {
+  OPENCODE_GO_HARNESS,
+  OPENCODE_GO_MODEL,
+  OPENCODE_HARNESS,
+} from "../lib/harness";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() || "";
 const healthOnly = process.argv.includes("--health");
 const requireOpenCode = process.argv.includes("--require-opencode");
+const requiredRunner =
+  process.env.MOMENTUM_OPENCODE_MODEL?.trim() === OPENCODE_GO_MODEL
+    ? OPENCODE_GO_HARNESS.id
+    : OPENCODE_HARNESS.id;
 
 async function health() {
   if (!databaseUrl) process.exitCode = 1;
@@ -12,7 +21,7 @@ async function health() {
     const rows = await worker.sql<{ checked_at: string }[]>`
       SELECT checked_at FROM worker_heartbeat
       WHERE id = 1 AND checked_at > now() - interval '12 seconds'
-        AND (NOT ${requireOpenCode} OR harnesses @> '[{"id":"opencode","available":true}]'::jsonb)
+        AND (NOT ${requireOpenCode} OR harnesses @> ${worker.sql.json([{ id: requiredRunner, available: true }])})
     `;
     process.exitCode = rows.length ? 0 : 1;
   } catch {

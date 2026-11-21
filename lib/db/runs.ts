@@ -1,5 +1,10 @@
 import { allowsHarnessCapability, type CapabilityId } from "../agent-policy";
-import { MOCK_HARNESS, OPENCODE_HARNESS, type HarnessOption } from "../harness";
+import {
+  MOCK_HARNESS,
+  OPENCODE_GO_HARNESS,
+  OPENCODE_HARNESS,
+  type HarnessOption,
+} from "../harness";
 import type { readRunCommand } from "../run-input";
 import type {
   Assignment,
@@ -37,7 +42,7 @@ const missing = (message: string): never => {
 function summary(row: Row): RunSummary {
   const scope = row.scope as RunScope;
   const harnessId = String(row.adapter_id);
-  const harness = [MOCK_HARNESS, OPENCODE_HARNESS].find(
+  const harness = [MOCK_HARNESS, OPENCODE_HARNESS, OPENCODE_GO_HARNESS].find(
     ({ id }) => id === harnessId,
   );
   return {

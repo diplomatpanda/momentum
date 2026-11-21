@@ -10,8 +10,12 @@ async function fakeServer({
   toolCall,
   laterPermission,
   abortAcknowledged = true,
+  hosted = false,
 } = {}) {
   const requests = [];
+  const providerID = hosted ? "opencode-go" : "momentum";
+  const modelID = hosted ? "glm-5.2" : "draft";
+  const inference = hosted ? "momentum-go" : "momentum-model";
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
@@ -42,9 +46,9 @@ async function fakeServer({
         JSON.stringify({
           providers: [
             {
-              id: "momentum",
-              models: { draft: {} },
-              options: { baseURL: "http://momentum-model:8080/v1" },
+              id: providerID,
+              models: { [modelID]: {} },
+              options: { baseURL: `http://${inference}:8080/v1` },
             },
           ],
           default: {},
@@ -64,8 +68,8 @@ async function fakeServer({
           info: {
             role: "assistant",
             sessionID: "ses_test",
-            providerID: "momentum",
-            modelID: "draft",
+            providerID,
+            modelID,
             time: { completed: Date.now() },
             finish: "stop",
             tokens: { input: 4, output: 7 },
@@ -124,6 +128,43 @@ const input = {
     capabilityIds: ["read_library", "write_draft"],
   },
 };
+
+test("Hosted OpenCode is separately identified and rejects a local runner configuration", async () => {
+  const hosted = await fakeServer({ hosted: true });
+  const local = await fakeServer();
+  try {
+    const adapter = new OpenCodeAdapter("opencode-go/glm-5.2", hosted.url);
+    const signal = new AbortController().signal;
+    assert.equal(adapter.descriptor.id, "opencode-go");
+    assert.equal((await adapter.check(signal)).available, true);
+    assert.equal(
+      (
+        await new OpenCodeAdapter("opencode-go/glm-5.2", local.url).check(
+          signal,
+        )
+      ).available,
+      false,
+    );
+    const session = await adapter.start(input, signal);
+    const result = await adapter.execute(session, input, {
+      signal,
+      authorize: async () => {},
+      emit: async () => {},
+    });
+    assert.match(result.body, /grounded draft/);
+    const prompt = hosted.requests.find(({ path }) =>
+      path.endsWith("/message"),
+    );
+    assert.deepEqual(prompt.body.model, {
+      providerID: "opencode-go",
+      modelID: "glm-5.2",
+    });
+    assert.deepEqual(prompt.body.tools, { "*": false });
+  } finally {
+    hosted.server.close();
+    local.server.close();
+  }
+});
 
 test("OpenCode probes the pinned local harness and executes with tools denied", async () => {
   const fake = await fakeServer();

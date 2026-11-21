@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { test } from "node:test";
+import { createGoGateway } from "../ops/opencode/go-gateway.mjs";
+
+const fakeKey = "oc_sk_fixture_not_a_secret";
+
+async function fixture(t, fetcher) {
+  const gateway = createGoGateway(fakeKey, fetcher);
+  gateway.listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  t.after(() => gateway.close());
+  return "http://127.0.0.1:" + gateway.address().port;
+}
+
+const draft = {
+  model: "glm-5.2",
+  messages: [{ role: "user", content: "Synthetic notes." }],
+};
+
+function submit(base, body, session = "ses_fixture") {
+  return fetch(base + "/v1/chat/completions", {
+    method: "POST",
+    headers: { "x-opencode-session": session },
+    body: JSON.stringify(body),
+  });
+}
+
+test("Go gateway forwards a bounded inference request to the documented endpoint", async (t) => {
+  const base = await fixture(t, async (url, options) => {
+    assert.equal(
+      url,
+      "https://opencode.ai/inference/go/openai/v1/chat/completions",
+    );
+    assert.equal(options.redirect, "error");
+    assert.equal(options.headers.authorization, "Bearer " + fakeKey);
+    assert.equal(options.headers["x-opencode-session"], "ses_fixture");
+    assert.deepEqual(JSON.parse(options.body), {
+      ...draft,
+      max_tokens: 1024,
+      temperature: 0.1,
+      stream: true,
+      stream_options: { include_usage: true },
+    });
+    return new Response("data: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+  const response = await submit(base, {
+    ...draft,
+    max_tokens: 99999,
+    upstream: "https://example.invalid",
+  });
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "data: [DONE]\n\n");
+});
+
+test("Go gateway rejects tools, other models, invalid sessions and proxy routes", async (t) => {
+  let calls = 0;
+  const base = await fixture(t, async () => {
+    calls++;
+    return new Response("Unexpected call", { status: 500 });
+  });
+  assert.equal((await fetch(base + "/v1/models")).status, 404);
+  assert.equal(
+    (await submit(base, { ...draft, model: "another-model" })).status,
+    400,
+  );
+  assert.equal(
+    (await submit(base, { ...draft, tools: [{ name: "write" }] })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await submit(base, {
+        ...draft,
+        messages: [{ role: "user", content: [{ type: "image_url" }] }],
+      })
+    ).status,
+    400,
+  );
+  assert.equal((await submit(base, draft, "unrelated-id")).status, 400);
+  assert.equal(calls, 0);
+});
+
+test("Go gateway stops on missing secrets, unhealthy catalog or upstream errors", async (t) => {
+  assert.throws(() => createGoGateway(""), /usable credential/);
+  const base = await fixture(
+    t,
+    async () => new Response("Provider details", { status: 403 }),
+  );
+  assert.equal((await fetch(base + "/health")).status, 503);
+  const response = await submit(base, draft);
+  assert.equal(response.status, 502);
+  assert.equal(await response.text(), "");
+});

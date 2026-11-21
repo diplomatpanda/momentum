@@ -19,6 +19,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A12a — Harness compatibility:** The same recruited companion can use different compatible adapters on separate quests while retaining one identity and history.
 - **A12b — Real execution boundary:** A configured OpenCode run records genuine adapter events, model/version/session metadata, selected sources, and a durable artifact. Tools and unselected context are denied.
 - **A12c — Harness failure:** Disconnect, timeout, worker crash, duplicate delivery, and confirmed cancellation remain truthful and never create duplicate artifacts or hidden side effects. Retry creates a new attempt.
+- **A12d — Hosted inference:** Selecting OpenCode Go discloses the external data transfer. The internal runner can reach only the constrained inference gateway. A synthetic fixture proves session forwarding and denial of tools, non-text inputs, and other models without subscription usage.
 
 ## UX / accessibility
 
