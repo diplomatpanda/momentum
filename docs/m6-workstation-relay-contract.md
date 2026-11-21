@@ -9,14 +9,15 @@ The workstation keeps provider sign-ins in separate profiles.
 
 The Docker image in `ops/workstation` supports relay diagnostics and simulated
 execution in a disposable environment. Its default handshake advertises zero
-active providers. The native event readers have fixture coverage. Native
-provider execution still requires an independently verified restricted profile.
+active providers. The native event readers have fixture coverage. The launcher
+still needs native process integration and independently verified restricted
+profiles to run either provider.
 
 The installed Windows Codex lists `gpt-6-luna` with ChatGPT sign-in. Cursor's
 installed CLI reports an authenticated account and returns an empty model
-catalog. Verify a pinned current isolated CLI with `grok-4.7` before a Cursor
-smoke test. Each test uses a synthetic draft and the included subscription
-allowance.
+catalog. The pinned Linux CLIs passed isolated startup checks. Verify each
+model and its allowance in the isolated profile before a live smoke test.
+Use a synthetic draft for each smoke test.
 
 ## Relay lifecycle
 
@@ -25,8 +26,9 @@ eight-second lease while working. Any native executor must terminate its
 process tree on lease loss and affirm cleanup using the original lease.
 Momentum rejects results after revocation, cancellation, or fence change.
 Duplicate events are ignored and terminal results settle one canonical run.
-The relay clears the dispatched snapshot on claim and the draft after the
-worker reads it.
+The relay clears the dispatched snapshot on claim. It retains the draft until
+the worker commits the canonical result and acknowledges it. The worker can
+recover an unacknowledged draft after a restart.
 
 ## Isolated fixture setup
 

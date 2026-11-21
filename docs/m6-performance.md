@@ -27,10 +27,11 @@ For a quick check, use `--sizes 1000` with `npm run perf:benchmark`.
 
 ## Isolated Unraid rehearsal
 
-Run the scratch Compose stack first. The benchmark can run inside its web
-image, where the Compose database service is named `database` and the scratch
-database is `momentum_perf` (never point this at the production Momentum
-database):
+Run the scratch Compose stack first. Use its web image to provide Node and
+the database client. For release comparisons, run the driver in a separate
+container with the scratch web service's network namespace and independent
+CPU resources. Use the scratch database service named `database` and the
+`momentum_perf` database:
 
 ```bash
 MOMENTUM_BENCHMARK_REHEARSAL=1 \
@@ -46,13 +47,10 @@ MOMENTUM_BENCHMARK_REHEARSAL=1 \
 only the `database` service and `momentum_perf` database, and deletes only
 rows carrying the deterministic `M6BENCH` prefix. It never creates or drops
 the database. The existing scratch Mock worker drains assignment fixtures;
-the report records its observed queue wait. `--skip-browser` is appropriate
-inside the web image; run the browser timing separately from a desktop or
-phone hop.
+the report records its observed queue wait. Use `--skip-browser` for the
+API timing and run the browser timing separately from a desktop or phone hop.
 
-For a loopback SSH tunnel to a scratch stack, the same guard can be used with
-`TEST_DATABASE_URL=postgres://...@127.0.0.1:<db-forward>/momentum_perf` and a
-forwarded `--base-url`:
+For API-only measurements, forward the scratch web port over SSH:
 
 ```bash
 ssh -N -L 3147:127.0.0.1:<scratch-port> <unraid-host>
