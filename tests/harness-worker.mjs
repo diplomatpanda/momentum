@@ -509,14 +509,16 @@ test(
   async () => {
     const db = await openHarnessDatabase("momentum_timeout");
     const fixture = adapter("fixture-timeout", "must not save");
-    fixture.execute = async (_session, _input, control) =>
-      new Promise((_, reject) =>
+    fixture.execute = async (_session, _input, control) => {
+      control.signal.throwIfAborted();
+      return new Promise((_, reject) =>
         control.signal.addEventListener(
           "abort",
           () => reject(control.signal.reason),
           { once: true },
         ),
       );
+    };
     const worker = createWorker(
       db.database.href,
       new HarnessRegistry([fixture]),
