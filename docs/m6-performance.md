@@ -124,3 +124,8 @@ The command compares the median of the five run-level p95 values and applies
 the capture p99 budget. It fails on any request error, incomplete worker drain,
 absolute budget breach, or 15% p95 regression. The report records the
 aggregation count and statistic.
+
+Run a same-revision control first with
+`node scripts/perf/compare.mjs --control <first-report> <second-report>`
+for both API and browser reports. It checks the relative threshold in both
+directions. Hold the release if the identical revision exceeds that limit.

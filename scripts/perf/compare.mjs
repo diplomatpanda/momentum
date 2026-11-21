@@ -53,6 +53,11 @@ function compareMetric(label, size, first, second) {
 export function compareReports(baseline, candidate) {
   const checks = [];
   if (baseline.datasets && candidate.datasets) {
+    if (
+      baseline.node !== candidate.node ||
+      JSON.stringify(baseline.fixture) !== JSON.stringify(candidate.fixture)
+    )
+      throw new Error("API runtimes or fixtures differ.");
     if (baseline.datasets.length !== candidate.datasets.length)
       throw new Error("Dataset sizes differ.");
     for (const [index, firstDataset] of baseline.datasets.entries()) {
@@ -147,6 +152,12 @@ export function compareReports(baseline, candidate) {
 export function aggregateReports(reports) {
   if (!reports.length) throw new Error("At least one report is required.");
   const first = reports[0];
+  for (const report of reports) {
+    if (first.commit !== report.commit || first.revision !== report.revision)
+      throw new Error("A repeat set must use one source revision.");
+    // Validate every run before copying the first run's counts and metadata.
+    compareReports(first, report);
+  }
   if (first.datasets)
     return {
       ...first,
@@ -232,6 +243,34 @@ async function load(path) {
 }
 
 async function main(argv) {
+  if (argv[0] === "--control" && argv.length === 3) {
+    const before = await load(argv[1]);
+    const after = await load(argv[2]);
+    const revision = before.commit ?? before.revision;
+    if (
+      !/^[a-f0-9]{40}$/.test(revision ?? "") ||
+      revision !== (after.commit ?? after.revision)
+    )
+      throw new Error(
+        "A repeatability control must use the same exact revision.",
+      );
+    const forward = compareReports(before, after).checks;
+    const reverse = compareReports(after, before).checks;
+    const unstable = forward.filter(
+      (check, index) =>
+        check.within15Percent === false ||
+        reverse[index].within15Percent === false,
+    );
+    console.log(
+      JSON.stringify(
+        { revision, stable: unstable.length === 0, unstable },
+        null,
+        2,
+      ),
+    );
+    if (unstable.length) process.exitCode = 1;
+    return;
+  }
   const repeatIndex = argv.indexOf("--repeat");
   if (repeatIndex >= 0) {
     const count = Number(argv[repeatIndex + 1]);

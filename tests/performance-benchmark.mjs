@@ -111,3 +111,25 @@ test("repeat comparisons retain the capture p99 absolute budget", () => {
   assert.equal(result.passed, false);
   assert.equal(result.checks[0].budgetP99Passed, false);
 });
+
+test("repeat comparisons reject failed requests and undrained workers from later runs", () => {
+  const report = (errors = 0, remaining = 0) => ({
+    datasets: [
+      {
+        size: 1000,
+        endpoints: [
+          { label: "capture", errors, count: 100, p95Ms: 50, p99Ms: 75 },
+        ],
+        worker: { completed: 8 - remaining, remaining, idlePickupMs: 100 },
+      },
+    ],
+  });
+  assert.throws(
+    () => aggregateReports([report(), report(1)]),
+    /requests failed/,
+  );
+  assert.throws(
+    () => aggregateReports([report(), report(0, 1)]),
+    /Worker completion differs/,
+  );
+});
