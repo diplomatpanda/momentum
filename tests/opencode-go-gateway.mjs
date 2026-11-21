@@ -94,3 +94,32 @@ test("Go gateway stops on missing secrets, unhealthy catalog or upstream errors"
   assert.equal(response.status, 502);
   assert.equal(await response.text(), "");
 });
+
+test(
+  "A disconnected OpenCode client aborts its upstream inference request",
+  { timeout: 5000 },
+  async (t) => {
+    const started = Promise.withResolvers();
+    const aborted = Promise.withResolvers();
+    const base = await fixture(t, async (_url, { signal }) => {
+      signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+      started.resolve();
+      return new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    });
+    const client = new AbortController();
+    const result = fetch(base + "/v1/chat/completions", {
+      method: "POST",
+      headers: { "x-opencode-session": "ses_cancelled" },
+      body: JSON.stringify(draft),
+      signal: client.signal,
+    });
+    await started.promise;
+    client.abort();
+    await assert.rejects(result, { name: "AbortError" });
+    await aborted.promise;
+  },
+);
