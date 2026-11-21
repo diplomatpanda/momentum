@@ -10,6 +10,9 @@ test.describe("Runs history", () => {
     await expect(
       page.getByRole("heading", { name: "Runs", exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getByRole("banner").getByText("Runs", { exact: true }),
+    ).toBeVisible();
     const views = page.getByRole("navigation", { name: "Run views" });
     await expect(
       views.getByRole("link", { name: "Needs review" }),

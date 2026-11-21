@@ -1242,15 +1242,18 @@ export function AppChrome({ children }: { children: ReactNode }) {
       href !== "/" &&
       (navigationPath === href || navigationPath.startsWith(href + "/")),
   );
-  const breadcrumb = pathname.startsWith("/runs/")
-    ? "Quests / Run"
-    : pathname.startsWith("/quests/projects/")
-      ? "Quests / Project"
-      : pathname.startsWith("/quests/")
-        ? "Quests / Quest"
-        : pathname.startsWith("/library/")
-          ? "Library / Saved item"
-          : (section?.label ?? "Hideout");
+  const breadcrumb =
+    pathname === "/runs"
+      ? "Runs"
+      : pathname.startsWith("/runs/")
+        ? "Quests / Run"
+        : pathname.startsWith("/quests/projects/")
+          ? "Quests / Project"
+          : pathname.startsWith("/quests/")
+            ? "Quests / Quest"
+            : pathname.startsWith("/library/")
+              ? "Library / Saved item"
+              : (section?.label ?? "Hideout");
   const galleryRoute = pathname.startsWith("/fixtures");
   useSearchShortcut(openSearch, !galleryRoute);
   if (galleryRoute) return <>{children}</>;
