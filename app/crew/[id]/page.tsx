@@ -84,7 +84,12 @@ export default async function CrewProfilePage({
         <p>
           {agent.connectionReason} {agent.simulationReason}
         </p>
-        <h2>Runs</h2>
+        <div className="section-title">
+          <h2>Runs</h2>
+          <Link href={`/runs?agentId=${encodeURIComponent(agent.id)}`}>
+            View all <span aria-hidden="true">›</span>
+          </Link>
+        </div>
         <SimulationHistory runs={runs} />
       </div>
     </section>

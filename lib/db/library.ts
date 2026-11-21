@@ -74,6 +74,11 @@ function literalPattern(term: string) {
 }
 
 function matchesText(pattern: string) {
+  // A literal without the field separator cannot match across two saved fields.
+  if (!pattern.includes("\u001f"))
+    return sql`momentum_library_search_text(${contentItems.title},${contentItems.body},
+      ${contentItems.userComment},${contentItems.originalUrl},${contentItems.tags})
+      ILIKE ${pattern} ESCAPE '\\'`;
   return or(
     sql`${contentItems.title} ILIKE ${pattern} ESCAPE '\\'`,
     sql`${contentItems.body} ILIKE ${pattern} ESCAPE '\\'`,

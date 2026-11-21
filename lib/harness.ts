@@ -55,6 +55,21 @@ export const OPENCODE_GO_HARNESS: HarnessDescriptor = {
 
 export const OPENCODE_GO_MODEL = "opencode-go/deepseek-v4.1-flash";
 
+export const CODEX_HARNESS: HarnessDescriptor = {
+  ...OPENCODE_HARNESS,
+  id: "codex",
+  name: "Codex",
+};
+
+export const CURSOR_HARNESS: HarnessDescriptor = {
+  ...OPENCODE_HARNESS,
+  id: "cursor",
+  name: "Cursor",
+};
+
+export const CODEX_WORKSTATION_MODEL = "gpt-6-luna";
+export const CURSOR_WORKSTATION_MODEL = "grok-4.7";
+
 export function isHarnessId(value: unknown): value is string {
   return typeof value === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(value);
 }

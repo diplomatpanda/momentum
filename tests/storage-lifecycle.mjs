@@ -158,6 +158,8 @@ test(
           "0010_harness_execution",
           "0011_library_enrichment",
           "0012_library_previews_discover",
+          "0013_workstation_relay",
+          "0014_library_search_trigrams",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

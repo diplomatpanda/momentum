@@ -36,6 +36,11 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 
 ## Migration / seed notes
 
+Migration `0013_workstation_relay` adds workstation presence and delivery
+records. A delivery references the canonical run and its current execution
+fence. The worker takes verified events and the draft into the existing run
+history. The relay clears the transferred snapshot and draft after delivery.
+
 Seed Scout, Patch, Muse as agent templates with no live provider enabled; Sage and Pip may be recruited. Seed gear definitions in a migration or settings fixture. Do **not** seed real personal projects or agent credentials into production. Example fixture data is test-only and clearly labeled demo.
 
 ## Search contract

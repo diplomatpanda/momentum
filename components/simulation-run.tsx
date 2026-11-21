@@ -11,7 +11,11 @@ import {
   useState,
 } from "react";
 import { Dialog, requestId } from "./camp";
-import { OPENCODE_GO_HARNESS } from "../lib/harness";
+import {
+  CODEX_HARNESS,
+  CURSOR_HARNESS,
+  OPENCODE_GO_HARNESS,
+} from "../lib/harness";
 import {
   runStatusLabel,
   type Assignment,
@@ -352,7 +356,10 @@ function AssignmentDialog({
               <p>
                 {selectedHarness.id === OPENCODE_GO_HARNESS.id
                   ? "OpenCode Go receives the companion instructions, quest title, goal, selected context, and any revision feedback. Review the draft before accepting it."
-                  : "The local runner receives the goal and selected context. You review its draft before accepting it."}
+                  : selectedHarness.id === CODEX_HARNESS.id ||
+                      selectedHarness.id === CURSOR_HARNESS.id
+                    ? `${selectedHarness.name} uses its hosted service through the PC runner. It receives the companion instructions, quest title, goal, selected context, and revision feedback. Review the draft before accepting it.`
+                    : "The local runner receives the goal and selected context. You review its draft before accepting it."}
               </p>
             </>
           ) : (

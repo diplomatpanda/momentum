@@ -1,0 +1,255 @@
+import { randomUUID } from "node:crypto";
+import type { Sql } from "postgres";
+import { CODEX_WORKSTATION_MODEL, CURSOR_WORKSTATION_MODEL } from "./harness";
+import type {
+  RelayAdapter,
+  RelayAssignment,
+  RelayEvent,
+  RelayTerminalResult,
+} from "./workstation-relay";
+
+type Fence = { requestId: string; runId: string; executionKey: string };
+type Lease = Fence & { leaseToken: string };
+type Dispatch = Fence & {
+  runnerId: string;
+  adapterId: string;
+  model: string;
+  version: string;
+  input: Record<string, unknown>;
+};
+
+export class RelayConflict extends Error {}
+
+function enabled(adapter: RelayAdapter) {
+  if (!adapter.available) return false;
+  if (adapter.id === "fixture")
+    return (
+      process.env.MOMENTUM_ALLOW_RELAY_FIXTURES === "1" &&
+      adapter.model === "fixture/workstation" &&
+      adapter.version === "fixture-1"
+    );
+  if (process.env.MOMENTUM_ENABLE_WORKSTATION_NATIVE !== "1") return false;
+  if (adapter.id === "codex")
+    return (
+      adapter.model === CODEX_WORKSTATION_MODEL &&
+      adapter.version === process.env.MOMENTUM_CODEX_CLI_VERSION
+    );
+  return (
+    adapter.id === "cursor" &&
+    adapter.model === CURSOR_WORKSTATION_MODEL &&
+    adapter.version === process.env.MOMENTUM_CURSOR_CLI_VERSION
+  );
+}
+
+function findAdapter(adapters: RelayAdapter[], adapterId: string) {
+  return adapters.find((item) => item.id === adapterId && enabled(item));
+}
+
+export async function registerWorkstation(
+  sql: Sql,
+  runnerId: string,
+  name: string,
+  protocolVersion: string,
+  adapters: RelayAdapter[],
+) {
+  const allowed = adapters.filter(enabled);
+  await sql`INSERT INTO workstation_runners(runner_id,name,protocol_version,adapters,status,last_seen_at)
+    VALUES(${runnerId},${name},${protocolVersion},${JSON.stringify(allowed)}::text::jsonb,'online',now())
+    ON CONFLICT(runner_id) DO UPDATE SET name=EXCLUDED.name,protocol_version=EXCLUDED.protocol_version,
+      adapters=EXCLUDED.adapters,status='online',last_seen_at=now(),updated_at=now()`;
+  return { ok: true as const, runnerId };
+}
+
+export async function readAvailability(
+  sql: Sql,
+  runnerId: string,
+  adapterId: string,
+) {
+  const [runner] = await sql<{ adapters: RelayAdapter[] }[]>`
+    SELECT adapters FROM workstation_runners WHERE runner_id=${runnerId}
+      AND status='online' AND last_seen_at > now()-interval '8 seconds'`;
+  const adapter = runner && findAdapter(runner.adapters, adapterId);
+  return adapter
+    ? { available: true as const, adapter }
+    : { available: false as const };
+}
+
+export async function enqueueWorkstationRequest(sql: Sql, input: Dispatch) {
+  const connection = await readAvailability(
+    sql,
+    input.runnerId,
+    input.adapterId,
+  );
+  if (
+    !connection.available ||
+    connection.adapter.model !== input.model ||
+    connection.adapter.version !== input.version
+  )
+    throw new RelayConflict("The workstation model is unavailable.");
+  const inserted = await sql`INSERT INTO workstation_requests
+    (request_id,run_id,execution_key,runner_id,adapter_id,model,runtime_version,payload,state)
+    SELECT ${input.requestId},id,execution_key,${input.runnerId},adapter_id,model,harness_version,${JSON.stringify(input.input)}::text::jsonb,'queued'
+    FROM agent_runs
+    WHERE id=${input.runId} AND execution_key=${input.executionKey} AND native_session_id=${input.requestId}
+      AND adapter_id=${input.adapterId} AND model=${input.model} AND harness_version=${input.version}
+      AND status='running' AND cancellation_requested_at IS NULL AND next_step_at>now()
+    ON CONFLICT(request_id) DO NOTHING`;
+  if (inserted.count === 0) {
+    const [existing] =
+      await sql`SELECT request_id FROM workstation_requests WHERE request_id=${input.requestId}
+      AND run_id=${input.runId} AND execution_key=${input.executionKey} AND runner_id=${input.runnerId}`;
+    if (!existing) throw new RelayConflict("The run execution fence expired.");
+  }
+}
+
+export async function claimWorkstationRequest(
+  sql: Sql,
+  runnerId: string,
+): Promise<RelayAssignment | null> {
+  return sql.begin(async (tx) => {
+    const [runner] = await tx<{ adapters: RelayAdapter[] }[]>`
+      SELECT adapters FROM workstation_runners WHERE runner_id=${runnerId} AND status='online'
+        AND last_seen_at > now()-interval '8 seconds' FOR UPDATE`;
+    if (!runner) return null;
+    const [row] = await tx`
+      SELECT w.request_id,w.run_id,w.execution_key,w.adapter_id,w.model,w.runtime_version,w.payload
+      FROM workstation_requests w JOIN agent_runs r ON r.id=w.run_id
+      WHERE w.runner_id=${runnerId} AND w.state='queued' AND r.status='running'
+        AND r.execution_key=w.execution_key AND r.next_step_at>now() AND r.cancellation_requested_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM workstation_requests a WHERE a.runner_id=w.runner_id
+          AND a.state IN ('leased','running','cancel_requested'))
+      ORDER BY w.created_at,w.request_id LIMIT 1 FOR UPDATE OF w FOR SHARE OF r`;
+    if (!row) return null;
+    const adapter = findAdapter(runner.adapters, row.adapter_id);
+    if (
+      adapter?.model !== row.model ||
+      adapter?.version !== row.runtime_version
+    )
+      return null;
+    const leaseToken = randomUUID();
+    await tx`UPDATE workstation_requests SET state='leased',lease_token=${leaseToken},
+      lease_expires_at=now()+interval '8 seconds',updated_at=now(),payload='{}'::jsonb
+      WHERE request_id=${row.request_id}`;
+    return {
+      requestId: row.request_id,
+      runId: row.run_id,
+      executionKey: row.execution_key,
+      adapterId: row.adapter_id,
+      model: row.model,
+      runtimeVersion: row.runtime_version,
+      leaseToken,
+      input: row.payload,
+    };
+  });
+}
+
+async function withLease<T>(
+  sql: Sql,
+  runnerId: string,
+  lease: Lease,
+  use: (tx: Sql, requestId: string) => Promise<T>,
+) {
+  return sql.begin(async (tx) => {
+    const [row] = await tx`
+      SELECT w.id FROM workstation_requests w JOIN agent_runs r ON r.id=w.run_id
+      WHERE w.request_id=${lease.requestId} AND w.run_id=${lease.runId}
+        AND w.runner_id=${runnerId} AND w.lease_token=${lease.leaseToken} AND w.execution_key=${lease.executionKey}
+        AND w.state IN ('leased','running') AND w.lease_expires_at>now() AND r.execution_key=w.execution_key
+        AND r.status='running' AND r.next_step_at>now() AND r.cancellation_requested_at IS NULL
+      FOR UPDATE OF w FOR SHARE OF r`;
+    if (!row)
+      throw new RelayConflict("The workstation lease is no longer valid.");
+    return use(tx, row.id);
+  });
+}
+
+export async function renewWorkstationLease(
+  sql: Sql,
+  runnerId: string,
+  lease: Lease,
+) {
+  await withLease(sql, runnerId, lease, async (tx, id) => {
+    await tx`UPDATE workstation_requests SET lease_expires_at=now()+interval '8 seconds',updated_at=now() WHERE id=${id}`;
+  });
+}
+
+export async function appendWorkstationEvent(
+  sql: Sql,
+  runnerId: string,
+  event: RelayEvent,
+) {
+  return withLease(sql, runnerId, event, async (tx, id) => {
+    const inserted =
+      await tx`INSERT INTO workstation_events(request_id,sequence,event_type,native_session_id)
+      VALUES(${id},${event.sequence},${event.type},${event.nativeSessionId ?? null})
+      ON CONFLICT(request_id,sequence) DO NOTHING`;
+    await tx`UPDATE workstation_requests SET state='running',updated_at=now() WHERE id=${id}`;
+    return { ok: true as const, duplicate: inserted.count === 0 };
+  });
+}
+
+export async function finishWorkstationRequest(
+  sql: Sql,
+  runnerId: string,
+  result: RelayTerminalResult,
+) {
+  await withLease(sql, runnerId, result, async (tx, id) => {
+    await tx`UPDATE workstation_requests SET state=${result.status},native_session_id=${result.nativeSessionId ?? null},
+      result=${JSON.stringify({ artifactBody: result.artifactBody })}::text::jsonb,finished_at=now(),updated_at=now()
+      WHERE id=${id}`;
+  });
+  return { ok: true as const };
+}
+
+export async function readProgressOutcome(sql: Sql, fence: Fence) {
+  const [request] =
+    await sql`SELECT id,state,result FROM workstation_requests WHERE request_id=${fence.requestId}
+    AND run_id=${fence.runId} AND execution_key=${fence.executionKey}`;
+  if (!request) return null;
+  const events =
+    await sql`SELECT sequence,event_type AS type FROM workstation_events WHERE request_id=${request.id} ORDER BY sequence`;
+  return { request, events };
+}
+
+export async function acknowledgeWorkstationOutcome(
+  sql: Sql,
+  requestId: string,
+) {
+  await sql`UPDATE workstation_requests SET payload='{}'::jsonb,result=NULL WHERE request_id=${requestId}
+    AND state IN ('completed','failed','cancelled','blocked')`;
+}
+
+export async function requestWorkstationCancellation(
+  sql: Sql,
+  requestId: string,
+) {
+  await sql`UPDATE workstation_requests SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'cancel_requested' END,
+    payload='{}'::jsonb,updated_at=now() WHERE request_id=${requestId} AND state IN ('queued','leased','running')`;
+}
+
+export async function confirmWorkstationCleanup(
+  sql: Sql,
+  requestId: string,
+  runnerId: string,
+  leaseToken: string,
+) {
+  const changed =
+    await sql`UPDATE workstation_requests SET state='cancelled',finished_at=now(),updated_at=now()
+    WHERE request_id=${requestId} AND runner_id=${runnerId} AND lease_token=${leaseToken}
+      AND state IN ('leased','running','cancel_requested')`;
+  if (changed.count === 0) {
+    const [old] =
+      await sql`SELECT id FROM workstation_requests WHERE request_id=${requestId}
+      AND runner_id=${runnerId} AND lease_token=${leaseToken} AND state='cancelled'`;
+    if (!old)
+      throw new RelayConflict("The cleanup request is no longer valid.");
+  }
+}
+
+export async function heartbeatWorkstation(sql: Sql, runnerId: string) {
+  await sql`UPDATE workstation_runners SET last_seen_at=now() WHERE runner_id=${runnerId} AND status='online'`;
+  const [cancel] =
+    await sql`SELECT request_id FROM workstation_requests WHERE runner_id=${runnerId}
+    AND state='cancel_requested' ORDER BY updated_at LIMIT 1`;
+  return cancel?.request_id as string | undefined;
+}

@@ -1,0 +1,161 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Sql } from "postgres";
+import type { HarnessDescriptor } from "../../lib/harness";
+import {
+  acknowledgeWorkstationOutcome,
+  enqueueWorkstationRequest,
+  readAvailability,
+  readProgressOutcome,
+  requestWorkstationCancellation,
+} from "../../lib/workstation-store";
+import {
+  HarnessFailure,
+  type ExecutionControl,
+  type ExecutionInput,
+  type ExecutionSession,
+  type HarnessAdapter,
+} from "./contract";
+
+export class WorkstationAdapter implements HarnessAdapter {
+  constructor(
+    readonly descriptor: HarnessDescriptor,
+    private readonly sql: Sql,
+    private readonly runnerId: string,
+    private readonly model: string,
+    private readonly version: string,
+  ) {}
+
+  async check(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const connection = await readAvailability(
+      this.sql,
+      this.runnerId,
+      this.descriptor.id,
+    );
+    signal.throwIfAborted();
+    const adapter = connection.adapter;
+    if (!connection.available || !adapter)
+      return {
+        available: false,
+        model: this.model,
+        reason: "Start the verified workstation runner to use this harness.",
+      };
+    if (
+      adapter.model !== this.model ||
+      adapter.version !== this.version ||
+      this.descriptor.capabilities.some(
+        (id) => !adapter.capabilities.includes(id),
+      )
+    )
+      return {
+        available: false,
+        model: this.model,
+        reason: "The workstation model or runtime needs verification.",
+      };
+    return { available: true, model: this.model, version: this.version };
+  }
+
+  async start(_: ExecutionInput, signal: AbortSignal) {
+    signal.throwIfAborted();
+    // The worker saves this handle before the relay receives any dispatch.
+    return { nativeId: randomUUID() };
+  }
+
+  async execute(
+    session: ExecutionSession,
+    input: ExecutionInput,
+    control: ExecutionControl,
+  ) {
+    if (!session.nativeId || !control.executionKey)
+      throw new Error("The workstation session or execution fence is missing.");
+    const fence = {
+      requestId: session.nativeId,
+      runId: input.runId,
+      executionKey: control.executionKey,
+    };
+    const { scope, companion } = input;
+    if (scope.kind === "library_enrichment")
+      throw new HarnessFailure(
+        "blocked",
+        "Library enrichment uses OpenCode Go.",
+      );
+    await control.authorize();
+    control.signal.throwIfAborted();
+    await enqueueWorkstationRequest(this.sql, {
+      ...fence,
+      runnerId: this.runnerId,
+      adapterId: this.descriptor.id,
+      model: this.model,
+      version: this.version,
+      input: {
+        companion,
+        goal: scope.goal,
+        title: scope.questTitle,
+        notes: scope.questNotes,
+        sources: scope.items.map(({ title, body }) => ({ title, body })),
+        revisionFeedback: scope.revisionNote,
+      },
+    });
+    let sequence = -1;
+    let started = false;
+    let finished = false;
+    for (;;) {
+      control.signal.throwIfAborted();
+      const progress = await readProgressOutcome(this.sql, fence);
+      if (!progress) throw new Error("The workstation dispatch is missing.");
+      for (const event of progress.events) {
+        if (event.sequence <= sequence) continue;
+        if (event.type === "started") {
+          started = true;
+          await control.emit({
+            type: "harness_started",
+            phase: "step_started",
+          });
+        } else if (event.type === "step")
+          await control.emit({ type: "harness_step", phase: "assistant" });
+        else if (event.type === "finished") {
+          finished = true;
+          await control.emit({ type: "harness_finished", phase: "completed" });
+        }
+        sequence = event.sequence;
+      }
+      const { state, result } = progress.request;
+      if (state === "completed") {
+        await control.authorize();
+        if (typeof result?.artifactBody !== "string" || !started || !finished)
+          throw new Error(
+            "The workstation result is missing its draft or event stream.",
+          );
+        await acknowledgeWorkstationOutcome(this.sql, session.nativeId);
+        return { body: result.artifactBody };
+      }
+      if (state === "failed" || state === "blocked" || state === "cancelled")
+        throw new HarnessFailure(
+          state,
+          "The workstation stopped without a verified draft.",
+        );
+      await delay(500, undefined, { signal: control.signal });
+    }
+  }
+
+  async cancel(session: ExecutionSession, signal: AbortSignal) {
+    if (!session.nativeId) return;
+    await requestWorkstationCancellation(this.sql, session.nativeId);
+    for (;;) {
+      signal.throwIfAborted();
+      const [dispatch] = await this
+        .sql`SELECT state FROM workstation_requests WHERE request_id=${session.nativeId}`;
+      if (
+        !dispatch ||
+        ["completed", "failed", "cancelled", "blocked"].includes(
+          String(dispatch.state),
+        )
+      ) {
+        await acknowledgeWorkstationOutcome(this.sql, session.nativeId);
+        return;
+      }
+      await delay(350, undefined, { signal });
+    }
+  }
+}

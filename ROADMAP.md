@@ -59,8 +59,8 @@ stored artifact.
 
 ## M6 — Performance and expansion
 
-M6 owns the next harness integrations after the OpenCode release has proven
-useful in daily work. Codex and Cursor remain paused until this milestone.
+M6 measures the private LAN deployment and introduces on-demand workstation
+runners with the existing Codex and Cursor subscription accounts.
 
 - **M6-01:** Establish performance baselines for page loads, search, capture,
   assignment, worker throughput, database queries, and hosted inference
@@ -68,24 +68,31 @@ useful in daily work. Codex and Cursor remain paused until this milestone.
 - **M6-02:** Improve responsiveness and resource use across mobile and desktop,
   including queue backpressure, bounded concurrency, caching, and database
   indexing where measurements justify each change.
-- **M6-03:** Verify and integrate a restricted Codex adapter behind the shared
-  registry. Prove programmatic authorization, scope revocation, cancellation,
-  duplicate delivery handling, and artifact review in an isolated fixture and
-  disposable deployment.
-- **M6-04:** Verify and integrate a restricted Cursor adapter only after its
-  supported interface, authorization model, and execution boundary are
-  documented. Preserve companion identity, canonical Momentum runs, and
-  review history across harnesses.
-- **M6-05:** Expand useful work surfaces and integrations selected from real
-  usage, with explicit permissions, reviewable effects, and responsive
-  accessibility coverage.
+- **M6-03:** Verify a restricted Codex adapter through the workstation relay
+  with GPT-6 Luna and the existing ChatGPT sign-in. Prove authorization,
+  scope revocation, cancellation, recovery, and artifact review.
+- **M6-04:** Verify the Cursor headless interface with Grok 4.7 and the existing
+  Cursor subscription. Enable the adapter after its model, allowance,
+  and runtime restrictions are verified.
+- **M6-05:** Add a Runs view for pending reviews and past attempts across
+  quest assignments and Library suggestions.
 
 **M6 exit:** Measured performance budgets hold on the private LAN, and any
 new harness has passed the same adapter, permission, cancellation, recovery,
 artifact, and accessibility gates as OpenCode.
 
+## M7 — Always-on Unraid runners
+
+- **M7-01:** Verify vendor-supported sign-in and reauthentication for dedicated
+  services. Verify model access and subscription usage controls on Unraid.
+- **M7-02:** Deploy isolated runners with service health, restart supervision,
+  and auditable cancellation. Keep each provider's credentials in its own
+  private runtime storage.
+- **M7-03:** Rehearse reboot, lease loss, expired sign-in, exhausted allowances,
+  backup, and rollback. Verify the adapters remain safe when operated unattended.
+
 ## Priority rule
 
 The MVP is M0–M2. The first real **agent-enabled** release adds M3–M4.
-Codex and Cursor are M6 work after performance baselines and expansion
-priorities are established.
+Codex and Cursor start on the workstation in M6 and move to always-on
+services in M7 after provider and runtime checks pass.

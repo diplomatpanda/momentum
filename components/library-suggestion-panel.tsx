@@ -231,6 +231,7 @@ export function LibrarySuggestionPanel({ itemId }: { itemId: string }) {
 
   return (
     <section
+      id="suggestions"
       aria-labelledby={`suggestion-title-${itemId}`}
       className="panel library-preview library-suggestion-panel"
     >

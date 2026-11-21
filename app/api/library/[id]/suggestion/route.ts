@@ -8,6 +8,7 @@ import {
 } from "../../../../../lib/db/http";
 import { getDb } from "../../../../../lib/db/client";
 import { getHarnessAvailability } from "../../../../../lib/db/harnesses";
+import { requireRunQueueSlot } from "../../../../../lib/db/run-admission";
 import { allowsHarnessCapability } from "../../../../../lib/agent-policy";
 import {
   SUGGESTION_BODY_LIMIT,
@@ -406,6 +407,7 @@ export async function POST(request: Request, context: Context) {
             }
           : {}),
       };
+      await requireRunQueueSlot(tx);
       await tx`INSERT INTO agent_runs(id,quest_id,run_kind,content_item_id,agent_id,request_id,scenario,scope,status,adapter_id,model,harness_version) VALUES(${runId},NULL,'library_enrichment',${id},${agentId},${String(payload.requestId)},'draft',${JSON.stringify(scope)}::text::jsonb,'queued','opencode-go',${OPENCODE_GO_MODEL},${harness.version ?? null})`;
       await tx`INSERT INTO library_suggestions(id,content_item_id,run_id,item_version,project_candidates,model) VALUES(${crypto.randomUUID()},${id},${runId},${Number(item.version)},${JSON.stringify(scope.projectCandidates)}::text::jsonb,${OPENCODE_GO_MODEL})`;
       await tx`INSERT INTO run_events(id,run_id,sequence,type,payload) VALUES(${crypto.randomUUID()},${runId},1,'queued',${JSON.stringify({ kind: "library_enrichment", harnessId: "opencode-go" })}::text::jsonb)`;

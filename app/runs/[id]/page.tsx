@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
+import { LibraryEnrichmentRun } from "../../../components/library-enrichment-run";
 import { SimulationRun } from "../../../components/simulation-run";
 import { isItemId } from "../../../lib/db/http";
+import { getRunKind } from "../../../lib/db/enrichment-runs";
 
 export const dynamic = "force-dynamic";
 
@@ -11,5 +13,13 @@ export default async function RunPage({
 }) {
   const { id } = await params;
   if (!isItemId(id)) notFound();
+  let kind: "quest" | "library_enrichment" | null = null;
+  try {
+    kind = await getRunKind(id);
+  } catch {
+    // Keep the existing client-side unavailable state when the database is down.
+  }
+  if (kind === "library_enrichment") return <LibraryEnrichmentRun runId={id} />;
+  if (kind === null) return <SimulationRun runId={id} />;
   return <SimulationRun runId={id} />;
 }

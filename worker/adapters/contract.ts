@@ -26,10 +26,20 @@ export type HarnessEvent = {
 };
 
 export type ExecutionControl = {
+  executionKey?: string;
   signal: AbortSignal;
   authorize: () => Promise<void>;
   emit: (event: HarnessEvent) => Promise<void>;
 };
+
+export class HarnessFailure extends Error {
+  constructor(
+    readonly status: "blocked" | "cancelled" | "failed",
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 export interface HarnessAdapter {
   readonly descriptor: HarnessDescriptor;

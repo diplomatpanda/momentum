@@ -52,10 +52,10 @@ Make interruption verifiable and prove behavior with a fixture before adding
 the runner to a private deployment. Changes to companion identity, canonical
 run IDs, and artifact storage are unnecessary.
 
-Compatibility fixtures reuse the same companion and run schema. Codex and
-Cursor execution are intentionally paused for M6. Their adapters must pass the
-same authorization, scope, cancellation, recovery, artifact, and review gates
-before they become available in the assignment UI.
+Compatibility fixtures reuse the same companion and run schema. M6 adds
+workstation relay adapters for Codex GPT-6 Luna and Cursor Grok 4.7. Each
+adapter requires verified sign-in, model access, restrictions, and cleanup
+before it can appear available. See the [workstation relay guide](docs/m6-workstation-relay-contract.md).
 
 ## Execution boundary
 

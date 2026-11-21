@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Sql } from "postgres";
 import type { HarnessOption } from "../lib/harness";
+import { HarnessFailure } from "./adapters/contract";
 import type {
   ExecutionInput,
   HarnessAdapter,
@@ -367,9 +368,14 @@ export async function claimLive(
     });
   try {
     const input = await validate(tx, context, adapter);
-    await tx`UPDATE agent_runs SET status='running',started_at=now(),updated_at=now(),
-      next_step_at=now()+interval '15 seconds',execution_key=${key},version=version+1 WHERE id=${id}`;
-    await appendEvent(tx, id, "execution_claimed", { harness: run.adapter_id });
+    const [timing] =
+      await tx`UPDATE agent_runs SET status='running',started_at=now(),updated_at=now(),
+      next_step_at=now()+interval '15 seconds',execution_key=${key},version=version+1 WHERE id=${id}
+      RETURNING ROUND(GREATEST(0, EXTRACT(EPOCH FROM started_at-created_at) * 1000))::float8 AS wait_ms`;
+    await appendEvent(tx, id, "execution_claimed", {
+      harness: run.adapter_id,
+      queueWaitMs: timing.wait_ms,
+    });
     return {
       kind: "execute",
       id,
@@ -485,6 +491,9 @@ export async function executeClaim(
   }, options.cancellationPollMs ?? 1000);
   let session: ExecutionSession = { nativeId: null };
   let outcome: Outcome;
+  const executionStarted = performance.now();
+  let dispatchStarted: number | undefined;
+  let firstEventMs: number | undefined;
   try {
     const connection = await claim.adapter.check(
       AbortSignal.any([signal, AbortSignal.timeout(3000)]),
@@ -513,14 +522,24 @@ export async function executeClaim(
       });
     });
     await authorize();
+    dispatchStarted = performance.now();
     const result = await claim.adapter.execute(session, claim.input, {
+      executionKey: key,
       signal,
       authorize,
       emit: (event) =>
         sql.begin(async (tx) => {
           await owned(tx);
           const { type, ...details } = event;
-          await appendEvent(tx, id, type, details);
+          const elapsed =
+            firstEventMs === undefined && dispatchStarted !== undefined
+              ? Math.round(performance.now() - dispatchStarted)
+              : undefined;
+          if (elapsed !== undefined) firstEventMs = elapsed;
+          await appendEvent(tx, id, type, {
+            ...details,
+            ...(elapsed === undefined ? {} : { firstEventMs: elapsed }),
+          });
         }),
     });
     if (!result.body.trim() || Buffer.byteLength(result.body) > 65_536)
@@ -534,12 +553,14 @@ export async function executeClaim(
     const stopped =
       reason instanceof ExecutionStopped
         ? reason
-        : new ExecutionStopped(
-            "failed",
-            signal.aborted
-              ? "Execution was interrupted or timed out."
-              : "The runner did not return a usable result.",
-          );
+        : reason instanceof HarnessFailure
+          ? new ExecutionStopped(reason.status, reason.message)
+          : new ExecutionStopped(
+              "failed",
+              signal.aborted
+                ? "Execution was interrupted or timed out."
+                : "The runner did not return a usable result.",
+            );
     const cleared = await cancelSession(claim.adapter, session);
     outcome = cleared
       ? { status: stopped.status, reason: stopped.message }
@@ -552,7 +573,7 @@ export async function executeClaim(
     clearInterval(poll);
     await inFlight;
   }
-  return sql.begin(async (tx) => {
+  const result = await sql.begin(async (tx): Promise<WorkerResult> => {
     const context = await lockRun(tx, id);
     if (
       context?.run.execution_key !== key ||
@@ -575,4 +596,15 @@ export async function executeClaim(
     }
     return settle(tx, context, outcome);
   });
+  if (process.env.MOMENTUM_PERF_LOG === "1" && result.processed)
+    console.info(
+      JSON.stringify({
+        event: "live_run_timing",
+        harness: claim.adapter.descriptor.id,
+        outcome: result.status,
+        durationMs: Math.round(performance.now() - executionStarted),
+        firstEventMs,
+      }),
+    );
+  return result;
 }

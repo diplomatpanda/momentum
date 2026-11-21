@@ -99,7 +99,7 @@ export function nextActionableQuest(quests: readonly Quest[]) {
 export class WorkspaceError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 404 | 409 = 409,
+    readonly status: 400 | 404 | 409 | 429 = 409,
   ) {
     super(message);
     this.name = "WorkspaceError";
