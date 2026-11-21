@@ -105,6 +105,15 @@ test(
       await Promise.all([migrate(), migrate()]);
       await migrate();
       assert.equal((await fetch(base + "/ready")).status, 200);
+      const seededCrew = await (await fetch(base + "/api/crew")).json();
+      assert.deepEqual(
+        seededCrew.agents.map(({ templateId }) => templateId),
+        ["scout", "patch", "muse", "sage", "pip"],
+      );
+      assert.deepEqual(
+        seededCrew.agents.map(({ enabled }) => enabled),
+        [true, true, true, false, false],
+      );
       const activeList = await (await fetch(base + "/api/library")).json();
       const upgradedItem = activeList.items.find(
         ({ id }) => id === legacyActiveId,
@@ -131,6 +140,7 @@ test(
           "0004_workspace",
           "0005_workspace_library",
           "0006_project_checkpoints",
+          "0007_agents",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);
@@ -222,6 +232,15 @@ test(
       assert.equal(projectView.milestones[0].title, "Renamed milestone");
       assert.ok(
         projectView.events.some(({ type }) => type === "quest_created"),
+      );
+      const crew = await (await fetch(base + "/api/crew")).json();
+      assert.deepEqual(
+        crew.agents.map(({ templateId }) => templateId),
+        ["scout", "patch", "muse", "sage", "pip"],
+      );
+      assert.equal(
+        crew.agents.find(({ templateId }) => templateId === "sage").enabled,
+        false,
       );
 
       async function patch(path, fields) {

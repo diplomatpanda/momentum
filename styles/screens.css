@@ -655,6 +655,73 @@
   flex-wrap: wrap;
   gap: 5px;
 }
+.live-crew-heading {
+  align-items: start;
+}
+.live-agent-card {
+  display: flex;
+  flex-direction: column;
+}
+.live-agent-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.live-agent-status span {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 8px;
+}
+.live-agent-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.live-agent-actions .secondary-button {
+  min-height: 38px;
+  padding-inline: 11px;
+}
+.text-button,
+.back-link {
+  color: var(--plum);
+  font-size: 13px;
+  font-weight: 750;
+}
+.inline-error {
+  margin: 0 0 16px;
+  color: #f3b7bc;
+}
+.crew-profile {
+  max-width: 760px;
+}
+.crew-profile-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 20px 0 16px;
+}
+.crew-profile-hero h1 {
+  margin: 3px 0 0;
+  font: bold clamp(35px, 3.5vw, 48px)/1.05 var(--serif);
+  letter-spacing: -0.035em;
+}
+.crew-profile-meta {
+  justify-content: start;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.crew-profile-panel h2 {
+  margin: 24px 0 6px;
+  font: bold 1.4rem/1.2 var(--serif);
+}
+.crew-profile-panel p {
+  color: var(--muted);
+}
 .rules-panel,
 .empty-note {
   margin-top: 18px;

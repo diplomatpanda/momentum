@@ -6,10 +6,16 @@ import { CampNavigation } from "./camp-navigation";
 import { Avatar, CampIcon } from "./art";
 import { ScreenHeading } from "./screens";
 import type { HideoutQuest, HideoutView } from "../lib/hideout";
-import { agents } from "../lib/fixtures";
+import type { AgentProfile } from "../lib/crew";
 import { workspaceLabel } from "../lib/workspace";
 
-export function HideoutHome({ view }: { view: HideoutView | null }) {
+export function HideoutHome({
+  view,
+  crew,
+}: {
+  view: HideoutView | null;
+  crew: AgentProfile[] | null;
+}) {
   const { openCapture, openWorkshop } = useCamp();
   return (
     <>
@@ -35,7 +41,7 @@ export function HideoutHome({ view }: { view: HideoutView | null }) {
             )}
           </div>
           <aside className="home-rail">
-            <CrewSummary />
+            <CrewSummary crew={crew} />
             {view.trail && <MilestoneTrail trail={view.trail} />}
           </aside>
         </div>
@@ -149,7 +155,7 @@ function AttentionItems({ items }: { items: HideoutQuest[] }) {
   );
 }
 
-function CrewSummary() {
+function CrewSummary({ crew }: { crew: AgentProfile[] | null }) {
   return (
     <section className="panel crew-summary">
       <div className="section-title">
@@ -160,16 +166,24 @@ function CrewSummary() {
           Visit <span aria-hidden="true">›</span>
         </Link>
       </div>
-      {agents.map(({ id, name, role }) => (
-        <div className="crew-row" key={id}>
-          <Avatar agent={id} size="sm" />
-          <div>
-            <strong>{name}</strong>
-            <span>{role}</span>
+      {!crew && <p>Crew unavailable.</p>}
+      {crew && !crew.some((agent) => agent.enabled) && (
+        <p>No companions enabled.</p>
+      )}
+      {crew
+        ?.filter((agent) => agent.enabled)
+        .map(({ id, templateId, name, role }) => (
+          <div className="crew-row" key={id}>
+            <Avatar agent={templateId} size="sm" />
+            <div>
+              <strong>
+                <Link href={`/crew/${id}`}>{name}</Link>
+              </strong>
+              <span>{role}</span>
+            </div>
+            <span className="status-pill">Disconnected</span>
           </div>
-          <span className="status-pill">Disconnected</span>
-        </div>
-      ))}
+        ))}
     </section>
   );
 }

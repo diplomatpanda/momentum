@@ -35,9 +35,11 @@ export function Avatar({
   agent?: string;
   size?: "sm" | "md" | "lg";
 }) {
+  const assetAgent =
+    agent === "sage" ? "scout" : agent === "pip" ? "muse" : agent;
   return (
     <Image
-      src={`/crew/${agent}.svg`}
+      src={`/crew/${assetAgent}.svg`}
       className={`avatar avatar-${size}`}
       width={46}
       height={50}

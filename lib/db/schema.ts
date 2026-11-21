@@ -6,6 +6,7 @@ import {
   integer,
   index,
   jsonb,
+  boolean,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -108,4 +109,17 @@ export const questLibraryItems = pgTable("quest_library_items", {
   questId: uuid("quest_id").notNull(),
   itemId: uuid("item_id").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+});
+
+export const agents = pgTable("agents", {
+  id: uuid("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("local"),
+  templateId: text("template_id").notNull().unique(),
+  name: text("name").notNull(),
+  role: text("role").notNull(),
+  purpose: text("purpose").notNull(),
+  enabled: boolean("enabled").notNull().default(false),
+  version: integer("version").notNull().default(1),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 });
