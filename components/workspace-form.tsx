@@ -96,7 +96,7 @@ export function WorkspaceForm({
       title={title}
       opener={opener}
       onClose={close}
-      initialFocus=".workspace-form input, .workspace-form select"
+      initialFocus=".workspace-form :is(input, select, textarea)"
     >
       <form
         className="workspace-form"

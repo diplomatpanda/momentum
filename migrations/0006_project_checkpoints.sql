@@ -1,0 +1,4 @@
+ALTER TABLE projects
+  ADD COLUMN last_decision TEXT NOT NULL DEFAULT '',
+  ADD COLUMN next_action TEXT NOT NULL DEFAULT '',
+  ADD COLUMN checkpoint_at TIMESTAMPTZ;

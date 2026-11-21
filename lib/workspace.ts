@@ -15,12 +15,19 @@ export const QUEST_STATUSES = [
 ] as const;
 export type QuestStatus = (typeof QUEST_STATUSES)[number];
 
+export type ProjectCheckpoint = {
+  lastDecision: string;
+  nextAction: string;
+  savedAt: string;
+};
+
 export type Project = {
   id: string;
   name: string;
   description: string;
   state: ProjectState;
   archivedFromState: Exclude<ProjectState, "archived"> | null;
+  checkpoint: ProjectCheckpoint | null;
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -65,6 +72,27 @@ export type ProjectView = {
   events: ProjectEvent[];
 };
 export type QuestView = { quest: Quest; projects: Project[] };
+
+export function workspaceLabel(value: string) {
+  return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
+}
+
+export function nextActionableQuest(quests: readonly Quest[]) {
+  const laneOrder = { in_progress: 0, ready: 1 } as const;
+  const actionable = quests.filter(
+    (quest): quest is Quest & { status: keyof typeof laneOrder } =>
+      !quest.blockedReason &&
+      (quest.status === "in_progress" || quest.status === "ready"),
+  );
+  return (
+    actionable.sort(
+      (a, b) =>
+        laneOrder[a.status] - laneOrder[b.status] ||
+        b.updatedAt.localeCompare(a.updatedAt) ||
+        a.id.localeCompare(b.id),
+    )[0] ?? null
+  );
+}
 
 export class WorkspaceError extends Error {
   constructor(

@@ -2,6 +2,7 @@ import { getDb } from "./client";
 import type {
   Milestone,
   Project,
+  ProjectCheckpoint,
   ProjectEvent,
   ProjectState,
   Quest,
@@ -27,6 +28,13 @@ function project(row: Row): Project {
     archivedFromState: row.archived_from_state
       ? (String(row.archived_from_state) as Exclude<ProjectState, "archived">)
       : null,
+    checkpoint: row.checkpoint_at
+      ? {
+          lastDecision: String(row.last_decision),
+          nextAction: String(row.next_action),
+          savedAt: date(row.checkpoint_at),
+        }
+      : null,
     createdAt: date(row.created_at),
     updatedAt: date(row.updated_at),
     version: Number(row.version),
@@ -42,7 +50,7 @@ export function mapQuestRow(row: Row): Quest {
     estimateMinutes:
       row.estimate_minutes == null ? null : Number(row.estimate_minutes),
     status: String(row.status) as QuestStatus,
-    blockedReason: row.blocked_reason ? String(row.blocked_reason) : null,
+    blockedReason: String(row.blocked_reason ?? "").trim() || null,
     createdAt: date(row.created_at),
     updatedAt: date(row.updated_at),
     version: Number(row.version),
@@ -96,7 +104,7 @@ export async function getProjectView(id: string): Promise<ProjectView | null> {
     sql`SELECT * FROM projects WHERE id = ${id}`,
     sql`SELECT * FROM project_milestones WHERE project_id = ${id} ORDER BY position, id`,
     sql`SELECT * FROM quests WHERE project_id = ${id} ORDER BY updated_at DESC, id`,
-    sql`SELECT * FROM project_events WHERE project_id = ${id} ORDER BY created_at DESC, id DESC LIMIT 5`,
+    sql`SELECT * FROM project_events WHERE project_id = ${id} AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
   ]);
   if (!projects[0]) return null;
   return {
@@ -170,7 +178,7 @@ export async function createQuest(input: CreateQuestInput) {
         );
     }
     const inserted =
-      await tx`INSERT INTO quests (id, request_id, project_id, title, notes, estimate_minutes, blocked_reason, created_at, updated_at) VALUES (${id}, ${input.requestId}, ${input.projectId ?? null}, ${input.title}, ${input.notes ?? ""}, ${input.estimateMinutes ?? null}, ${input.blockedReason ?? null}, ${now}, ${now}) ON CONFLICT (request_id) DO NOTHING RETURNING *`;
+      await tx`INSERT INTO quests (id, request_id, project_id, title, notes, estimate_minutes, blocked_reason, created_at, updated_at) VALUES (${id}, ${input.requestId}, ${input.projectId ?? null}, ${input.title}, ${input.notes ?? ""}, ${input.estimateMinutes ?? null}, ${input.blockedReason?.trim() || null}, ${now}, ${now}) ON CONFLICT (request_id) DO NOTHING RETURNING *`;
     if (inserted[0]) {
       if (input.projectId)
         await recordProjectEvent(tx, input.projectId, "quest_created", {
@@ -192,7 +200,8 @@ export type UpdateProjectInput = {
   name?: string;
   description?: string;
   state?: ProjectState;
-  action?: "restore";
+  action?: "restore" | "resume";
+  checkpoint?: Omit<ProjectCheckpoint, "savedAt">;
 };
 export async function updateProject(id: string, input: UpdateProjectInput) {
   const { sql } = getDb();
@@ -206,41 +215,59 @@ export async function updateProject(id: string, input: UpdateProjectInput) {
       throw new WorkspaceError("Restore the project before editing it.", 409);
     if (input.action === "restore" && current[0].state !== "archived")
       throw new WorkspaceError("Only archived projects can be restored.", 409);
+    if (input.action === "resume" && current[0].state !== "paused")
+      throw new WorkspaceError("Only paused projects can be resumed.", 409);
+    const previous = project(current[0]);
     const nextState =
       input.action === "restore"
-        ? String(current[0].archived_from_state ?? "idea")
-        : (input.state ?? String(current[0].state));
-    const archivedFrom =
-      nextState === "archived" ? String(current[0].state) : null;
-    const nextName = input.name ?? String(current[0].name);
-    const nextDescription = input.description ?? String(current[0].description);
+        ? (previous.archivedFromState ?? "idea")
+        : input.action === "resume"
+          ? "active"
+          : (input.state ?? previous.state);
+    const archivedFrom = nextState === "archived" ? previous.state : null;
+    const nextName = input.name ?? previous.name;
+    const nextDescription = input.description ?? previous.description;
+    const checkpointChanged =
+      input.checkpoint !== undefined &&
+      (input.checkpoint.lastDecision !==
+        (previous.checkpoint?.lastDecision ?? "") ||
+        input.checkpoint.nextAction !==
+          (previous.checkpoint?.nextAction ?? ""));
     if (
-      nextName === current[0].name &&
-      nextDescription === current[0].description &&
-      nextState === current[0].state
+      nextName === previous.name &&
+      nextDescription === previous.description &&
+      nextState === previous.state &&
+      !checkpointChanged
     )
-      return { conflict: false as const, project: project(current[0]) };
-    const rows =
-      await tx`UPDATE projects SET name = ${nextName}, description = ${nextDescription}, state = ${nextState}, archived_from_state = ${archivedFrom}, updated_at = ${new Date().toISOString()}, version = version + 1 WHERE id = ${id} AND version = ${input.version} RETURNING *`;
-    if (!rows[0])
-      return {
-        conflict: true as const,
-        project: project(
-          (await tx`SELECT * FROM projects WHERE id = ${id}`)[0],
-        ),
-      };
-    const type =
-      input.action === "restore"
-        ? "project_restored"
-        : nextState !== current[0].state
-          ? "project_state_changed"
-          : "project_updated";
-    await recordProjectEvent(tx, id, type, {
-      from: current[0].state,
-      to: nextState,
-      name: { from: current[0].name, to: nextName },
-      descriptionChanged: current[0].description !== nextDescription,
-    });
+      return { conflict: false as const, project: previous };
+    const now = new Date().toISOString();
+    const rows = await tx`
+      UPDATE projects SET name = ${nextName}, description = ${nextDescription},
+        state = ${nextState}, archived_from_state = ${archivedFrom},
+        last_decision = ${input.checkpoint?.lastDecision ?? previous.checkpoint?.lastDecision ?? ""},
+        next_action = ${input.checkpoint?.nextAction ?? previous.checkpoint?.nextAction ?? ""},
+        checkpoint_at = ${checkpointChanged ? now : (previous.checkpoint?.savedAt ?? null)},
+        updated_at = ${now}, version = version + 1
+      WHERE id = ${id} AND version = ${input.version} RETURNING *
+    `;
+    if (checkpointChanged) {
+      await recordProjectEvent(tx, id, "checkpoint_saved", {});
+    } else {
+      const type =
+        input.action === "restore"
+          ? "project_restored"
+          : input.action === "resume"
+            ? "project_resumed"
+            : nextState !== previous.state
+              ? "project_state_changed"
+              : "project_updated";
+      await recordProjectEvent(tx, id, type, {
+        from: previous.state,
+        to: nextState,
+        name: { from: previous.name, to: nextName },
+        descriptionChanged: previous.description !== nextDescription,
+      });
+    }
     return { conflict: false as const, project: project(rows[0]) };
   });
 }
@@ -310,7 +337,7 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
     const nextBlockedReason =
       input.blockedReason === undefined
         ? current[0].blocked_reason
-        : input.blockedReason;
+        : input.blockedReason?.trim() || null;
     if (
       nextTitle === current[0].title &&
       nextNotes === current[0].notes &&
@@ -328,13 +355,23 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
         quest: mapQuestRow((await tx`SELECT * FROM quests WHERE id=${id}`)[0]),
       };
     const projectId = rows[0].project_id ? String(rows[0].project_id) : null;
-    if (projectId)
-      await recordProjectEvent(tx, projectId, "quest_updated", {
+    if (sourceProjectId && sourceProjectId !== projectId)
+      await recordProjectEvent(tx, sourceProjectId, "quest_moved_out", {
         questId: id,
-        title: { from: current[0].title, to: nextTitle },
-        status: { from: current[0].status, to: nextStatus },
-        projectId: { from: sourceProjectId, to: projectId },
+        title: nextTitle,
       });
+    if (projectId)
+      await recordProjectEvent(
+        tx,
+        projectId,
+        sourceProjectId !== projectId ? "quest_moved_in" : "quest_updated",
+        {
+          questId: id,
+          title: { from: current[0].title, to: nextTitle },
+          status: { from: current[0].status, to: nextStatus },
+          projectId: { from: sourceProjectId, to: projectId },
+        },
+      );
     return { conflict: false as const, quest: mapQuestRow(rows[0]) };
   });
 }
@@ -388,17 +425,15 @@ export async function updateMilestone(
       );
     if (Number(current[0].version) !== input.version)
       return { conflict: true as const, milestone: milestone(current[0]) };
+    const previousCompletedAt = milestone(current[0]).completedAt;
     const completedAt =
       input.completed === undefined
-        ? current[0].completed_at
+        ? previousCompletedAt
         : input.completed
-          ? new Date().toISOString()
+          ? (previousCompletedAt ?? new Date().toISOString())
           : null;
     const nextTitle = input.title ?? String(current[0].title);
-    if (
-      nextTitle === current[0].title &&
-      completedAt === current[0].completed_at
-    )
+    if (nextTitle === current[0].title && completedAt === previousCompletedAt)
       return { conflict: false as const, milestone: milestone(current[0]) };
     const rows =
       await tx`UPDATE project_milestones SET title=${input.title ?? current[0].title}, completed_at=${completedAt}, version=version+1 WHERE id=${milestoneId} AND version=${input.version} RETURNING *`;
