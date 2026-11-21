@@ -17,6 +17,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useFixtureData } from "./fixture-data";
 import type { FixtureData } from "../lib/gallery-data";
+import type { UnifiedSearchResponse, SearchType } from "../lib/search";
 import {
   createContext,
   FormEvent,
@@ -728,6 +729,162 @@ function CaptureRecord({
   );
 }
 
+type SearchKind = "note" | "link" | "project" | "quest";
+type SearchResult = {
+  id: string;
+  kind: SearchKind;
+  label: string;
+  meta: string;
+  source?: string;
+  updatedAt?: string;
+  tags?: string[];
+};
+function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
+  const library = payload.library.map((row) => ({
+    id: row.id,
+    kind: row.kind.toLowerCase() as "note" | "link",
+    label: row.title,
+    tags: row.tags,
+    meta: `Library · ${row.kind}${row.status === "archived" ? " · Archived" : ""}`,
+    source: row.source,
+    updatedAt: row.updatedAt,
+  }));
+  const projects = payload.projects.map((row) => ({
+    id: row.id,
+    kind: "project" as const,
+    label: row.title,
+    meta: `Sample project · ${row.status}`,
+  }));
+  const quests = payload.quests.map((row) => ({
+    id: row.id,
+    kind: "quest" as const,
+    label: row.title,
+    meta: `Sample quest · ${row.status}`,
+  }));
+  return [...library, ...projects, ...quests];
+}
+
+function SearchResultRow({
+  result,
+  onClose,
+  onSample,
+}: {
+  result: SearchResult;
+  onClose: () => void;
+  onSample: (kind: RecordKind, id: string) => void;
+}) {
+  const content = (
+    <>
+      <span>
+        <b>{result.label}</b>
+        <small>
+          {result.meta}
+          {result.updatedAt &&
+            " · " + new Date(result.updatedAt).toLocaleDateString()}
+        </small>
+        {result.source && <small>{result.source}</small>}
+        {result.tags?.length ? (
+          <small className="search-result-tags">
+            {result.tags.map((tag) => `#${tag}`).join("  ")}
+          </small>
+        ) : null}
+      </span>
+      <ChevronRight size={17} aria-hidden="true" />
+    </>
+  );
+  if (result.kind === "project" || result.kind === "quest") {
+    return (
+      <button
+        type="button"
+        className="search-result"
+        onClick={() => onSample(result.kind as RecordKind, result.id)}
+      >
+        {content}
+      </button>
+    );
+  }
+  return (
+    <Link
+      href={`/library/${encodeURIComponent(result.id)}`}
+      className="search-result"
+      onClick={onClose}
+    >
+      {content}
+    </Link>
+  );
+}
+
+function GallerySearchContent({
+  query,
+  setQuery,
+  fixtureData,
+  captures,
+  showRecord,
+}: {
+  query: string;
+  setQuery: (value: string) => void;
+  fixtureData: FixtureData;
+  captures: Capture[];
+  showRecord: (kind: RecordKind, id: string) => void;
+}) {
+  const fixtureResults = searchFixturesFor(fixtureData);
+  const localResults: SearchFixture[] = captures.map((capture) => ({
+    id: capture.id,
+    kind: "item",
+    label: capture.text,
+    meta: "Library · Captured this session",
+    searchText: capture.context ?? "",
+  }));
+  const results = [...fixtureResults, ...localResults]
+    .filter((item) =>
+      `${item.label} ${item.meta} ${item.searchText ?? ""}`
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+    )
+    .slice(0, 10);
+  return (
+    <>
+      <label className="sr-only" htmlFor="search-input">
+        Search projects, quests, crew and library
+      </label>
+      <div className="search-field">
+        <Search size={18} aria-hidden="true" />
+        <input
+          id="search-input"
+          autoComplete="off"
+          placeholder="Quests, crew, library…"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      <div className="search-results" aria-live="polite">
+        {results.length ? (
+          results.map((result) => (
+            <button
+              type="button"
+              className="search-result"
+              key={`${result.kind}-${result.id}`}
+              onClick={() => showRecord(result.kind, result.id)}
+            >
+              <span>
+                <b>{result.label}</b>
+                <small>{result.meta}</small>
+              </span>
+              <ChevronRight size={17} aria-hidden="true" />
+            </button>
+          ))
+        ) : (
+          <p className="muted search-empty">
+            {query.trim()
+              ? "Nothing matched."
+              : "Enter a word or URL to search."}
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
 function SearchDialog({
   onClose,
   captures,
@@ -740,65 +897,113 @@ function SearchDialog({
   const { showRecord, gallery } = useCamp();
   const fixtureData = useFixtureData();
   const [query, setQuery] = useState("");
-  const term = query.trim();
+  const [filter, setFilter] = useState<SearchType>("all");
+  const [tag, setTag] = useState("");
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [resultPage, setResultPage] = useState<{
-    term: string;
-    items: Capture[];
+    key: string;
+    results: SearchResult[];
+    limited?: boolean;
     error?: string;
+    unavailable?: boolean;
   } | null>(null);
+  const [retry, setRetry] = useState(0);
+  const term = query.trim();
+  const tagFilter = tag.trim();
+  const sampleOnly = filter === "project" || filter === "quest";
+  const hasCriteria = Boolean(term || tagFilter);
+  const searchKey = JSON.stringify([
+    term,
+    filter,
+    tagFilter,
+    includeArchived,
+    retry,
+  ]);
+
   useEffect(() => {
-    if (gallery || !term) return;
-    let active = true;
+    if (gallery || !hasCriteria) return;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void readLibrary(term)
-        .then((items) => {
-          if (active) setResultPage({ term, items });
+      const params = new URLSearchParams();
+      if (term) params.set("q", term);
+      params.set("type", filter);
+      if (tagFilter) params.set("tag", tagFilter);
+      if (includeArchived) params.set("includeArchived", "true");
+      void fetch(`/api/search?${params}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      })
+        .then(async (response) => {
+          const payload = await response.json();
+          if (!response.ok)
+            throw new Error(
+              typeof payload.error === "string"
+                ? payload.error
+                : "Search is unavailable.",
+            );
+          return payload as UnifiedSearchResponse;
         })
-        .catch(() => {
-          if (active)
-            setResultPage({
-              term,
-              items: [],
-              error: "Library search is unavailable.",
-            });
+        .then((payload) => {
+          const rows = searchApiResults(payload);
+          if (controller.signal.aborted) return;
+          setResultPage({
+            key: searchKey,
+            results: rows,
+            limited: payload.limited,
+            unavailable: payload.libraryUnavailable,
+          });
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          setResultPage({
+            key: searchKey,
+            results: [],
+            error:
+              error instanceof Error ? error.message : "Search is unavailable.",
+          });
         });
     }, 120);
     return () => {
-      active = false;
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [gallery, term]);
-  const searching = !gallery && !!term && resultPage?.term !== term;
-  const matchedPage = resultPage?.term === term ? resultPage : null;
-  const searchError = matchedPage?.error;
-  const remoteResults = matchedPage?.items;
-  const fixtureResults = gallery ? searchFixturesFor(fixtureData) : [];
-  const localResults = captures.map((capture) => ({
-    id: capture.id,
-    kind: "item" as const,
-    label: capture.text,
-    meta: "Library · Captured this session",
-    searchText: capture.context ?? "",
-  }));
-  const remoteSearchResults = (remoteResults ?? []).map((capture) => ({
-    id: capture.id,
-    kind: "item" as const,
-    label: capture.title ?? capture.text,
-    meta:
-      capture.kind === "Link" ? "Library · Saved link" : "Library · Saved note",
-    searchText: capture.context ?? "",
-  }));
-  const results = query.trim()
-    ? gallery
-      ? [...fixtureResults, ...localResults]
-          .filter((item) =>
-            `${item.label} ${item.meta} ${item.searchText ?? ""}`
-              .toLowerCase()
-              .includes(query.toLowerCase()),
-          )
-          .slice(0, 10)
-      : remoteSearchResults
-    : [...fixtureResults, ...(gallery ? localResults : [])].slice(0, 10);
+  }, [
+    filter,
+    gallery,
+    hasCriteria,
+    includeArchived,
+    searchKey,
+    tagFilter,
+    term,
+  ]);
+
+  const page = resultPage?.key === searchKey ? resultPage : null;
+  const isSearching = !gallery && !page && hasCriteria;
+  const normalResults = page?.results ?? [];
+  const groups = [
+    {
+      kind: "library",
+      label: "Library",
+      results: normalResults.filter(
+        (result) => result.kind === "note" || result.kind === "link",
+      ),
+    },
+    {
+      kind: "project",
+      label: "Sample projects",
+      results: normalResults.filter((result) => result.kind === "project"),
+    },
+    {
+      kind: "quest",
+      label: "Sample quests",
+      results: normalResults.filter((result) => result.kind === "quest"),
+    },
+  ].filter((group) => group.results.length);
+  const searchError =
+    page?.error ??
+    (page?.unavailable ? "Library search is temporarily unavailable." : null);
+  const retrySearch = () => setRetry((value) => value + 1);
+
   return (
     <Dialog
       title="Search"
@@ -807,68 +1012,136 @@ function SearchDialog({
       initialFocus="#search-input"
     >
       <div className="search-form">
-        <label className="sr-only" htmlFor="search-input">
-          {gallery
-            ? "Search projects, quests, crew and library"
-            : "Search saved Library items"}
-        </label>
-        <div className="search-field">
-          <Search size={18} aria-hidden="true" />
-          <input
-            id="search-input"
-            autoComplete="off"
-            placeholder={
-              gallery ? "Quests, crew, library…" : "Search saved items…"
-            }
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
+        {gallery ? (
+          <GallerySearchContent
+            query={query}
+            setQuery={setQuery}
+            fixtureData={fixtureData}
+            captures={captures}
+            showRecord={showRecord}
           />
-        </div>
-        <div className="search-results" aria-live="polite">
-          {!gallery && searching && query.trim() ? (
-            <p className="muted search-empty">Searching your Library…</p>
-          ) : !gallery && searchError && query.trim() ? (
-            <p className="form-note" role="alert">
-              {searchError}
-            </p>
-          ) : results.length ? (
-            results.map((result) =>
-              !gallery ? (
-                <Link
-                  href={`/library/${encodeURIComponent(result.id)}`}
-                  className="search-result"
-                  key={`${result.kind}-${result.id}`}
-                  onClick={onClose}
+        ) : (
+          <>
+            <label className="sr-only" htmlFor="search-input">
+              Search your Library, projects, and quests
+            </label>
+            <div className="search-field">
+              <Search size={18} aria-hidden="true" />
+              <input
+                id="search-input"
+                autoComplete="off"
+                placeholder="Search Library, projects, quests…"
+                value={query}
+                onChange={(event) => {
+                  if (event.target.value.trim() !== term) setResultPage(null);
+                  setQuery(event.target.value);
+                }}
+              />
+            </div>
+            <div
+              className="search-filters"
+              role="group"
+              aria-label="Search filters"
+            >
+              <div className="search-type-filter">
+                <label htmlFor="search-type">Type</label>
+                <select
+                  id="search-type"
+                  value={filter}
+                  onChange={(event) => {
+                    const next = event.target.value as SearchType;
+                    setResultPage(null);
+                    setFilter(next);
+                    if (next === "project" || next === "quest") {
+                      setTag("");
+                      setIncludeArchived(false);
+                    }
+                  }}
                 >
-                  <span>
-                    <b>{result.label}</b>
-                    <small>{result.meta}</small>
-                  </span>
-                  <ChevronRight size={17} aria-hidden="true" />
-                </Link>
-              ) : (
-                <button
-                  type="button"
-                  className="search-result"
-                  key={`${result.kind}-${result.id}`}
-                  onClick={() => showRecord(result.kind, result.id)}
-                >
-                  <span>
-                    <b>{result.label}</b>
-                    <small>{result.meta}</small>
-                  </span>
-                  <ChevronRight size={17} aria-hidden="true" />
-                </button>
-              ),
-            )
-          ) : (
-            <p className="muted search-empty">
-              {!gallery && !query.trim()
-                ? "Enter a word or URL to search."
-                : "Nothing matched."}
-            </p>
-          )}
-        </div>
+                  <option value="all">All</option>
+                  <option value="note">Notes</option>
+                  <option value="link">Links</option>
+                  <option value="project">Projects</option>
+                  <option value="quest">Quests</option>
+                </select>
+              </div>
+              <label>
+                Tag
+                <input
+                  value={tag}
+                  disabled={sampleOnly}
+                  placeholder="Any tag"
+                  onChange={(event) => {
+                    if (event.target.value.trim() !== tagFilter)
+                      setResultPage(null);
+                    setTag(event.target.value);
+                  }}
+                />
+              </label>
+              <label className="search-check">
+                <input
+                  type="checkbox"
+                  checked={includeArchived}
+                  disabled={sampleOnly}
+                  onChange={(event) => {
+                    setResultPage(null);
+                    setIncludeArchived(event.target.checked);
+                  }}
+                />{" "}
+                Include archived
+              </label>
+            </div>
+            <div className="search-results" aria-live="polite">
+              {isSearching ? (
+                <p className="muted search-empty">Searching…</p>
+              ) : null}
+              {searchError && (
+                <div className="search-error">
+                  <p role="alert">{searchError}</p>
+                  <button
+                    type="button"
+                    className="button button-ghost"
+                    onClick={retrySearch}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+              {!isSearching && groups.length
+                ? groups.map((group) => (
+                    <section
+                      className="search-group"
+                      key={group.kind}
+                      aria-labelledby={`search-group-${group.kind}`}
+                    >
+                      <h3 id={`search-group-${group.kind}`}>{group.label}</h3>
+                      {group.results.map((result) => (
+                        <SearchResultRow
+                          key={`${result.kind}-${result.id}`}
+                          result={result}
+                          onClose={onClose}
+                          onSample={showRecord}
+                        />
+                      ))}
+                    </section>
+                  ))
+                : null}
+              {!isSearching && !groups.length && !searchError ? (
+                <p className="muted search-empty">
+                  {hasCriteria
+                    ? "Nothing matched."
+                    : "Enter a word, URL, or tag to search."}
+                </p>
+              ) : null}
+              {page?.limited ? (
+                <p className="form-note">
+                  Showing the first 10 Library matches. Refine your search for
+                  more.
+                </p>
+              ) : null}
+            </div>
+          </>
+        )}
         <p className="form-note">Ctrl/Cmd + K · Escape to close</p>
       </div>
     </Dialog>

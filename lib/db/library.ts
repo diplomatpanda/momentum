@@ -69,33 +69,82 @@ export async function createContentItem(input: CreateContentInput) {
   return { item: previous, created: false };
 }
 
+function literalPattern(term: string) {
+  return "%" + term.replace(/[\\%_]/g, (character) => "\\" + character) + "%";
+}
+
+function matchesText(pattern: string) {
+  return or(
+    sql`${contentItems.title} ILIKE ${pattern} ESCAPE '\\'`,
+    sql`${contentItems.body} ILIKE ${pattern} ESCAPE '\\'`,
+    sql`${contentItems.userComment} ILIKE ${pattern} ESCAPE '\\'`,
+    sql`${contentItems.originalUrl} ILIKE ${pattern} ESCAPE '\\'`,
+    sql`EXISTS (SELECT 1 FROM unnest(${contentItems.tags}) AS search_tag WHERE search_tag ILIKE ${pattern} ESCAPE '\\')`,
+  );
+}
+
 export async function listContentItems(
   query?: string,
   statusFilter: ContentItemStatusFilter = "active",
 ) {
   const { db } = getDb();
-  const status =
-    statusFilter === "all" ? undefined : eq(contentItems.status, statusFilter);
   const term = query?.trim();
-  const escaped = term
-    ?.replaceAll("\\", "\\\\")
-    .replaceAll("%", "\\%")
-    .replaceAll("_", "\\_");
-  const pattern = escaped ? `%${escaped}%` : undefined;
-  const search = pattern
-    ? or(
-        sql`${contentItems.title} ILIKE ${pattern} ESCAPE '\\'`,
-        sql`${contentItems.body} ILIKE ${pattern} ESCAPE '\\'`,
-        sql`${contentItems.userComment} ILIKE ${pattern} ESCAPE '\\'`,
-        sql`${contentItems.originalUrl} ILIKE ${pattern} ESCAPE '\\'`,
-      )
-    : undefined;
-  const where = and(status, search);
   return db
     .select()
     .from(contentItems)
-    .where(where)
+    .where(
+      and(
+        statusFilter === "all"
+          ? undefined
+          : eq(contentItems.status, statusFilter),
+        term ? matchesText(literalPattern(term)) : undefined,
+      ),
+    )
     .orderBy(desc(contentItems.updatedAt));
+}
+
+/** Search with database-side ranking and a small look-ahead for the cap flag. */
+export async function searchContentItems(options: {
+  query?: string;
+  statusFilter?: ContentItemStatusFilter;
+  kind?: "Note" | "Link";
+  tag?: string;
+  limit?: number;
+}) {
+  const { db } = getDb();
+  const query = options.query?.trim() ?? "";
+  const pattern = literalPattern(query);
+  const status =
+    options.statusFilter === "all" || !options.statusFilter
+      ? undefined
+      : eq(contentItems.status, options.statusFilter);
+  const rank = query
+    ? sql<number>`CASE
+        WHEN lower(${contentItems.title}) = lower(${query})
+          OR coalesce(${contentItems.originalUrl}, '') = ${query} THEN 0
+        WHEN ${contentItems.title} ILIKE ${pattern} ESCAPE '\\' THEN 1
+        ELSE 2
+      END`
+    : sql<number>`0`;
+  const order = query
+    ? ([rank, desc(contentItems.updatedAt), contentItems.id] as const)
+    : ([desc(contentItems.updatedAt), contentItems.id] as const);
+  const rows = await db
+    .select()
+    .from(contentItems)
+    .where(
+      and(
+        status,
+        query ? matchesText(pattern) : undefined,
+        options.kind ? eq(contentItems.kind, options.kind) : undefined,
+        options.tag
+          ? sql`${contentItems.tags} @> ARRAY[${options.tag}]::text[]`
+          : undefined,
+      ),
+    )
+    .orderBy(...order)
+    .limit(options.limit ?? 11);
+  return rows;
 }
 
 export async function getContentItem(
@@ -125,6 +174,7 @@ export type UpdateContentItemInput = {
   title: string;
   body?: string;
   context: string | null;
+  tags?: string[];
 };
 
 export type MutationResult = {
@@ -162,6 +212,7 @@ export async function updateContentItem(
       title: input.title,
       body: nextBody,
       userComment: input.context,
+      ...(input.tags === undefined ? {} : { tags: input.tags }),
       originalBody: sql`CASE WHEN ${contentItems.originalBody} IS NULL THEN ${contentItems.body} ELSE ${contentItems.originalBody} END`,
       originalUserComment: sql`CASE WHEN ${contentItems.originalBody} IS NULL THEN ${contentItems.userComment} ELSE ${contentItems.originalUserComment} END`,
       updatedAt: now,

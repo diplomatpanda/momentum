@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { AppChrome, CampProvider } from "../components/camp";
 import "./globals.css";
 import "../styles/screens.css";
+import "../styles/search.css";
 
 export const metadata: Metadata = {
   title: "Momentum · Hideout",

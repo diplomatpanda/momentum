@@ -14,7 +14,7 @@ Scope the coding agent to one milestone and one focused commit/PR at a time. Inc
 
 - **M1-01:** Trusted-LAN single workspace. Deploy PostgreSQL migrations and durable capture, active Library browse/detail, saved-item search, and reversible Undo.
 - **M1-02:** Edit saved items and add general archive/restore controls while preserving original URLs and notes.
-- **M1-03:** Unified search across Library, projects, and tasks. Tags and content links avoid duplicates.
+- **M1-03:** Unified search across saved Library items and labeled sample projects and quests. Add editable Library tags and filters by type, tag, and archive status.
 - **M1-04:** Deploy Docker Compose to a nonpublic test environment; automated backup/restore documented and exercised.
 
 **Exit:** Save from phone, refresh, open on desktop, search, edit, archive and restore. No data loss. No external agent yet.
@@ -22,7 +22,7 @@ Scope the coding agent to one milestone and one focused commit/PR at a time. Inc
 ## M2 — Real quests and project continuity
 
 - **M2-01:** Projects with idea/exploring/active/paused/done states, milestones, Kanban/list quests and persistent task details.
-- **M2-02:** Convert saved item → quest with preserved canonical link. Tasks can be manual and require no agent.
+- **M2-02:** Link saved items to persisted projects and quests, including conversion of a saved item into a quest with its canonical link. Tasks can be manual and require no agent.
 - **M2-03:** Resume view with factual last decision, recent events, and next actionable quest; no synthetic details or hard-coded recap.
 - **M2-04:** Low-pressure Home lists next quest, reviews/blocks, compact crew and one optional Discover item.
 

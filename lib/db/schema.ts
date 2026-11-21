@@ -6,6 +6,7 @@ import {
   integer,
   index,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const contentItems = pgTable(
   "content_items",
@@ -20,6 +21,10 @@ export const contentItems = pgTable(
     userComment: text("user_comment"),
     originalBody: text("original_body"),
     originalUserComment: text("original_user_comment"),
+    tags: text("tags")
+      .array()
+      .notNull()
+      .default(sql`ARRAY[]::text[]`),
     status: text("status").notNull().default("active"),
     capturedAt: timestamp("captured_at", { withTimezone: true }).notNull(),
     archivedAt: timestamp("archived_at", { withTimezone: true }),

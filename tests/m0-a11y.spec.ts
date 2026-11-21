@@ -49,7 +49,7 @@ test("keyboard users can operate and leave dialogs", async ({ page }) => {
   await expect(opener).toBeFocused();
   for (const shortcut of ["Control+k", "Meta+k"]) {
     await page.keyboard.press(shortcut);
-    await expect(dialog.getByRole("textbox")).toBeFocused();
+    await expect(dialog.locator("#search-input")).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(opener).toBeFocused();
   }
