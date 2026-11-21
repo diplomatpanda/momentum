@@ -22,6 +22,10 @@ On a saved item, select **Edit**, enter a tag, and press Enter or use **Add tag*
 
 Open **Quests** to create a project or a quest. A quest can also stand on its own. Set the project state and append milestones from the project detail. Move a quest through Ready, In progress, Review, and Done. Use a blocker reason to flag what is holding it up. Archive a project to hide it and its quests. The project detail can restore the previous state and all its quests.
 
+Open a project or quest to link active Library items. A saved item lists the records that use it. **Make quest** creates one quest with a permanent reference to that item. The source and quest stay linked when the quest changes projects. Ordinary references can be removed separately.
+
+Use **Save checkpoint** on a project to keep your last decision and next action. The Resume section shows those notes, recent project events, and a ready or in-progress quest you can act on. Use **Resume project** to return a paused project to Active. Hideout suggests one next quest, shows up to three attention items, and offers a Library item when one is available.
+
 ## Review fixture states
 
 Select **Demo** or open `/fixtures`. Each example has its own link, screen picker, Search, Capture, and **Reset example**. Example changes are isolated from your saved Library. Reset, reload, or open another example to start again.

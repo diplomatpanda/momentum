@@ -1,0 +1,91 @@
+.library-suggestion summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.library-suggestion summary::-webkit-details-marker {
+  display: none;
+}
+
+.library-suggestion summary::after {
+  content: "⌄";
+  margin-left: auto;
+}
+
+.library-suggestion[open] summary::after {
+  content: "⌃";
+}
+
+.library-suggestion .suggestion-detail {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.activity-card .status-pill,
+.crew-summary .status-pill {
+  flex: 0 0 auto;
+}
+
+.next-quest-card,
+.activity-card,
+.journey-card,
+.library-suggestion {
+  overflow-wrap: anywhere;
+}
+
+.journey-project {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--plum);
+}
+
+.journey-bars.hideout-progress {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.journey-bars.hideout-progress span {
+  flex: 1 1 16px;
+  background: var(--line);
+}
+
+.journey-bars.hideout-progress [data-completed] {
+  background: var(--green);
+}
+
+.journey-bars.hideout-progress [data-next] {
+  background: var(--plum);
+}
+
+.library-suggestion summary {
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+
+.library-suggestion .suggestion-detail,
+.home-main .section-title a,
+.home-rail .section-title a {
+  min-height: 44px;
+}
+
+.activity-card .status-pill {
+  align-self: start;
+  justify-self: start;
+}
+
+@media (max-width: 380px) {
+  .library-suggestion summary .suggestion-count {
+    order: 2;
+    width: 100%;
+    margin-left: 0;
+  }
+}

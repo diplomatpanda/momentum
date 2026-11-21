@@ -6,6 +6,7 @@ import "../styles/screens.css";
 import "../styles/search.css";
 import "./quests/workspace.css";
 import "../styles/workspace-library.css";
+import "../styles/hideout.css";
 
 export const metadata: Metadata = {
   title: "Momentum · Hideout",

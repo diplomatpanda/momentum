@@ -410,7 +410,11 @@ function OverlayLayer({
               persistent={!gallery}
             />
           ) : (
-            <RecordContent kind={overlay.kind} id={overlay.id} />
+            <RecordContent
+              kind={overlay.kind}
+              id={overlay.id}
+              disconnected={!gallery}
+            />
           )}
         </Dialog>
       )}

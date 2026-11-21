@@ -129,18 +129,20 @@ test.describe("M2 persisted workspace", () => {
       await expect(
         page.getByRole("heading", { name: project.name }),
       ).toBeVisible();
-      await expect(page.getByText(quest.title, { exact: true })).toBeVisible();
+      const quests = page.getByRole("region", { name: "Quests", exact: true });
+      const card = quests.getByText(quest.title, { exact: true });
+      await expect(card).toBeVisible();
 
-      const list = page.getByRole("button", { name: "List", exact: true });
-      const board = page.getByRole("button", { name: "Board", exact: true });
+      const list = quests.getByRole("button", { name: "List", exact: true });
+      const board = quests.getByRole("button", { name: "Board", exact: true });
       await expect(board).toBeVisible();
       await expect(list).toBeVisible();
       await list.click();
       await expect(list).toHaveAttribute("aria-pressed", "true");
-      await expect(page.getByText(quest.title, { exact: true })).toBeVisible();
+      await expect(card).toBeVisible();
       await board.click();
       await expect(board).toHaveAttribute("aria-pressed", "true");
-      await expect(page.getByText(quest.title, { exact: true })).toBeVisible();
+      await expect(card).toBeVisible();
     } finally {
       await archiveProject(request, project);
     }
@@ -224,24 +226,15 @@ test.describe("M2 persisted workspace", () => {
       data: { version: project.version, state: "archived" },
     });
     expect(archived.ok()).toBeTruthy();
-    const archivedProject = (await archived.json()).project as Project;
     try {
       await page.goto(`/quests/projects/${project.id}`);
       await expect(page.getByText(project.name, { exact: true })).toBeVisible();
       await expect(page.getByText(quest.title, { exact: true })).toBeVisible();
-      await expect(page.getByText(/Archived/i)).toBeVisible();
-      const restore = page.getByRole("button", { name: /Restore/i });
-      if (await restore.count()) {
-        await restore.click();
-        await expect(
-          page.getByText(/Active|Idea|Restored/i).first(),
-        ).toBeVisible();
-      } else {
-        const restored = await request.patch(`/api/projects/${project.id}`, {
-          data: { version: archivedProject.version, action: "restore" },
-        });
-        expect(restored.ok()).toBeTruthy();
-      }
+      await expect(page.getByText("Archived", { exact: true })).toBeVisible();
+      await page
+        .getByRole("button", { name: "Restore project", exact: true })
+        .click();
+      await expect(page.getByText("Idea", { exact: true })).toBeVisible();
       await page.goto(`/quests/${quest.id}`);
       await expect(page.getByText(quest.title, { exact: true })).toBeVisible();
     } finally {
