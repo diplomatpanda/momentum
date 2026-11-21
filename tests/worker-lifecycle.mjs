@@ -119,7 +119,7 @@ test(
       };
       const hostedHealthEnv = {
         ...healthEnv,
-        env: { ...env, MOMENTUM_OPENCODE_MODEL: "opencode-go/glm-5.2" },
+        env: { ...env, MOMENTUM_OPENCODE_MODEL: "opencode-go/glm-5.3-flash" },
       };
       await assert.rejects(execute(process.execPath, healthArgs, healthEnv));
       await sql`UPDATE worker_heartbeat

@@ -14,7 +14,7 @@ async function fixture(t, fetcher) {
 }
 
 const draft = {
-  model: "glm-5.2",
+  model: "glm-5.3-flash",
   messages: [{ role: "user", content: "Synthetic notes." }],
 };
 

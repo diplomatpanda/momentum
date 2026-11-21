@@ -5,7 +5,7 @@ services:
       file: "${MOMENTUM_SOURCE_DIR:?set the reviewed Momentum source directory}/ops/opencode/runner.compose.yaml"
       service: worker
     environment:
-      MOMENTUM_OPENCODE_MODEL: opencode-go/glm-5.2
+      MOMENTUM_OPENCODE_MODEL: opencode-go/glm-5.3-flash
 
   opencode:
     extends:

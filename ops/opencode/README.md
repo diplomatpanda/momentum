@@ -7,7 +7,7 @@ reports that OpenCode is disconnected.
 ## OpenCode Go option
 
 Use `go.compose.yaml` in place of `compose.yaml` when you want hosted
-inference with OpenCode Go and GLM-5.2. The app remains on the private LAN.
+inference with OpenCode Go and GLM-5.3 Flash. The app remains on the private LAN.
 Choosing **OpenCode Go** sends the companion instructions, quest title, goal,
 selected context, and revision feedback to the provider. Existing local
 attempts keep their original runner identity.
