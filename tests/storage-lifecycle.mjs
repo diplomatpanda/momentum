@@ -142,6 +142,7 @@ test(
           "0006_project_checkpoints",
           "0007_agents",
           "0008_agent_grants",
+          "0009_agent_runs",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

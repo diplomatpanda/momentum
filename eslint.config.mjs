@@ -8,6 +8,7 @@ export default defineConfig([
   globalIgnores([
     "assets/**",
     ".next/**",
+    "worker-dist/**",
     "output/**",
     "test-results/**",
     "playwright-report/**",
