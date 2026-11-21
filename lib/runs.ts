@@ -30,6 +30,17 @@ export type ScopeItem = {
   body: string;
 };
 export type RunScope = {
+  kind?: "quest" | "library_enrichment";
+  contentItemId?: string;
+  projectCandidates?: { id: string; name: string; state: string }[];
+  sourcePreviewIds?: string[];
+  sourcePreviewChecksums?: string[];
+  sourcePreview?: {
+    finalUrl: string | null;
+    title: string | null;
+    excerpt: string | null;
+    contentSha256: string;
+  };
   goal: string;
   questTitle: string;
   questNotes: string | null;

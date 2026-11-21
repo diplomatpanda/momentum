@@ -156,6 +156,8 @@ test(
           "0008_agent_grants",
           "0009_agent_runs",
           "0010_harness_execution",
+          "0011_library_enrichment",
+          "0012_library_previews_discover",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

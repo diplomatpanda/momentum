@@ -20,6 +20,9 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A12b — Real execution boundary:** A configured OpenCode run records genuine adapter events, model/version/session metadata, selected sources, and a durable artifact. Tools and unselected context are denied.
 - **A12c — Harness failure:** Disconnect, timeout, worker crash, duplicate delivery, and confirmed cancellation remain truthful and never create duplicate artifacts or hidden side effects. Retry creates a new attempt.
 - **A12d — Hosted inference:** Selecting OpenCode Go discloses the external data transfer. The internal runner can reach only the constrained inference gateway. A synthetic fixture proves session forwarding and denial of tools, non-text inputs, and other models without subscription usage.
+- **A12e — Library suggestions:** A confirmed request includes only the previewed item and eligible project names. The worker uses the existing scoped runner and preserves the original capture. The owner can apply selected valid tags and links, dismiss the draft, or retry after a failure.
+- **A12f — Previews and Discover:** An approved URL produces a bounded, escaped text preview. Denied URLs and failed refreshes have a clear status. Discover shows one active item and a factual reason. Keep, Skip, Archive, and Make quest each take effect once.
+- **A12g — Android capture:** The installed Android Chrome share target opens a draft. Offline submission survives reload, syncs once across retries, and offers Undo after the desktop Library can see the saved item.
 
 ## UX / accessibility
 

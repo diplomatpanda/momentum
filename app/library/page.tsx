@@ -3,9 +3,17 @@ import { SavedLibrary } from "../../components/saved-library";
 export default async function LibraryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string | string[] }>;
+  searchParams: Promise<{
+    status?: string | string[];
+    view?: string | string[];
+  }>;
 }) {
+  const params = await searchParams;
   const initialTab =
-    (await searchParams).status === "archived" ? "Archived" : "Browse";
+    params.view === "discover"
+      ? "Discover"
+      : params.status === "archived"
+        ? "Archived"
+        : "Browse";
   return <SavedLibrary key={initialTab} initialTab={initialTab} />;
 }

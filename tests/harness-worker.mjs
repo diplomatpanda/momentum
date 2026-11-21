@@ -126,6 +126,108 @@ async function closeHarnessDatabase({ admin, sql, name, worker }) {
 }
 
 test(
+  "Library enrichment stores a reviewable result and denies a revoked draft grant",
+  { timeout: 45_000 },
+  async () => {
+    const database = await openHarnessDatabase("momentum_enrichment");
+    const { sql, agentId } = database;
+    const itemId = randomUUID();
+    const projectId = randomUUID();
+    const raw = "  A synthetic Library source.  ";
+    const note = "  Optional exact note.  ";
+    const draft = {
+      summary: "A reviewable fixture result.",
+      tags: [
+        {
+          label: "Research",
+          reason: "The source discusses reference material.",
+        },
+      ],
+      projects: [{ projectId, reason: "This is the confirmed project." }],
+    };
+    const harness = adapter("opencode-go", JSON.stringify(draft));
+    harness.descriptor.capabilities = ["read_library", "write_draft"];
+    const worker = createWorker(
+      database.database.href,
+      new HarnessRegistry([harness]),
+    );
+    const seedEnrichment = async () => {
+      const runId = randomUUID();
+      const context = {
+        ...scope(),
+        kind: "library_enrichment",
+        contentItemId: itemId,
+        questNotes: note,
+        items: [{ id: itemId, title: "Fixture source", body: raw, version: 1 }],
+        capabilityIds: ["read_library", "write_draft"],
+        projectCandidates: [
+          { id: projectId, name: "Fixture project", state: "active" },
+        ],
+      };
+      await sql`INSERT INTO agent_runs(id,agent_id,request_id,scenario,status,scope,adapter_id,model,harness_version,run_kind,content_item_id)
+        VALUES(${runId},${agentId},${randomUUID()},'draft','queued',${sql.json(context)},'opencode-go','fixture/opencode-go','fixture-1','library_enrichment',${itemId})`;
+      await sql`INSERT INTO library_suggestions(id,content_item_id,run_id,item_version,project_candidates)
+        VALUES(${randomUUID()},${itemId},${runId},1,${sql.json(context.projectCandidates)})`;
+      return runId;
+    };
+    try {
+      await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled) VALUES(${agentId},'read_library',true)`;
+      await sql`INSERT INTO content_items(id,request_id,kind,title,body,user_comment,tags,captured_at,created_at,updated_at)
+        VALUES(${itemId},${randomUUID()},'Note','Fixture source',${raw},${note},ARRAY['user-tag'],now(),now(),now())`;
+      await sql`INSERT INTO projects(id,request_id,name,state,created_at,updated_at)
+        VALUES(${projectId},${randomUUID()},'Fixture project','active',now(),now())`;
+      const runId = await seedEnrichment();
+      await worker.runOnce();
+      const result = await waitFor(
+        sql,
+        runId,
+        (row) => row.status === "completed",
+      );
+      assert.equal(result.quest_id, null);
+      assert.equal(result.review_state, "pending");
+      const [saved] =
+        await sql`SELECT status,suggestion_json FROM library_suggestions WHERE run_id=${runId}`;
+      assert.equal(saved.status, "pending");
+      assert.equal(saved.suggestion_json.tags[0].label, "research");
+      assert.equal(saved.suggestion_json.projects[0].projectId, projectId);
+      const [item] =
+        await sql`SELECT tags FROM content_items WHERE id=${itemId}`;
+      assert.deepEqual(item.tags, ["user-tag"]);
+      assert.equal(
+        (
+          await sql`SELECT project_id FROM project_library_items WHERE item_id=${itemId}`
+        ).length,
+        0,
+      );
+      assert.equal(
+        (await sql`SELECT id FROM run_artifacts WHERE run_id=${runId}`).length,
+        1,
+      );
+
+      await sql`UPDATE agent_runs SET review_state='discarded' WHERE id=${runId}`;
+      await sql`UPDATE library_suggestions SET status='dismissed' WHERE run_id=${runId}`;
+      const deniedId = await seedEnrichment();
+      await sql`UPDATE agent_grants SET enabled=false WHERE agent_id=${agentId} AND capability_id='write_draft'`;
+      await worker.runOnce();
+      const denied = await waitFor(
+        sql,
+        deniedId,
+        (row) => row.status === "blocked",
+      );
+      assert.match(denied.error_message, /permission|capability|gear/i);
+      assert.equal(harness.state.executes, 1);
+      assert.equal(
+        (await sql`SELECT id FROM run_artifacts WHERE run_id=${deniedId}`)
+          .length,
+        0,
+      );
+    } finally {
+      await closeHarnessDatabase({ ...database, worker });
+    }
+  },
+);
+
+test(
   "harness worker completes one real adapter run and switches adapters without changing companion",
   { timeout: 45_000 },
   async () => {

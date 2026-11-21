@@ -1,9 +1,12 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { LibrarySuggestionPanel } from "../../../components/library-suggestion-panel";
 import LibraryItemEditor, {
   type LibraryEditorItem,
 } from "../../../components/library-item-editor";
+import { LibraryItemPreview } from "../../../components/library-item-preview";
 import { getContentItem } from "../../../lib/db/library";
+import { getLibraryPreview } from "../../../lib/db/previews";
 import { isItemId } from "../../../lib/db/http";
 import {
   getLibraryDestinations,
@@ -45,16 +48,30 @@ export default async function LibraryItemPage({
     status: item.status === "archived" ? "archived" : "active",
     version: item.version,
   };
-  const [destinations, projects] = await Promise.all([
+  const [destinations, projects, preview] = await Promise.all([
     getLibraryDestinations(id).catch(() => null),
     getLibraryProjectOptions().catch(() => null),
+    item.kind === "Link"
+      ? getLibraryPreview(id).catch(() => null)
+      : Promise.resolve(null),
   ]);
   return (
-    <LibraryItemEditor
-      key={id}
-      initialItem={editorItem}
-      destinations={projects ? destinations : null}
-      projects={projects ?? []}
-    />
+    <>
+      <LibraryItemEditor
+        key={`${id}:${item.version}`}
+        initialItem={editorItem}
+        destinations={projects ? destinations : null}
+        projects={projects ?? []}
+      />
+      {item.kind === "Link" && item.originalUrl && (
+        <LibraryItemPreview
+          itemId={id}
+          sourceUrl={item.originalUrl}
+          initialPreview={preview}
+          editable={item.status === "active"}
+        />
+      )}
+      {item.status === "active" && <LibrarySuggestionPanel itemId={id} />}
+    </>
   );
 }

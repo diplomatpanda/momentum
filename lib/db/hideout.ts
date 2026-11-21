@@ -1,4 +1,5 @@
 import { getDb } from "./client";
+import { selectDiscoverItem } from "./discover";
 import type {
   HideoutQuest,
   HideoutSuggestion,
@@ -128,60 +129,8 @@ async function loadSuggestion(
   tx: HideoutTransaction,
   projectId: string | null,
 ): Promise<HideoutSuggestion | null> {
-  const linked = projectId
-    ? await tx`
-        SELECT c.id, c.title
-        FROM content_items c
-        WHERE c.status = 'active'
-          AND (
-            EXISTS (
-              SELECT 1 FROM project_library_items pl
-              WHERE pl.project_id = ${projectId} AND pl.item_id = c.id
-            ) OR EXISTS (
-              SELECT 1
-              FROM quest_library_items ql
-              JOIN quests linked_q ON linked_q.id = ql.quest_id
-              WHERE linked_q.project_id = ${projectId} AND ql.item_id = c.id
-            ) OR EXISTS (
-              SELECT 1 FROM quests source_q
-              WHERE source_q.project_id = ${projectId} AND source_q.source_item_id = c.id
-            )
-          )
-        ORDER BY c.captured_at DESC, c.id DESC
-        LIMIT 1
-      `
-    : [];
-  if (linked[0]) {
-    return {
-      id: String(linked[0].id),
-      title: String(linked[0].title),
-      reason: "linked",
-    };
-  }
-
-  const recent = await tx`
-    SELECT c.id, c.title
-    FROM content_items c
-    WHERE c.status = 'active'
-      AND NOT EXISTS (
-        SELECT 1 FROM project_library_items pl WHERE pl.item_id = c.id
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM quest_library_items ql WHERE ql.item_id = c.id
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM quests source_q WHERE source_q.source_item_id = c.id
-      )
-    ORDER BY c.captured_at DESC, c.id DESC
-    LIMIT 1
-  `;
-  return recent[0]
-    ? {
-        id: String(recent[0].id),
-        title: String(recent[0].title),
-        reason: "recent",
-      }
-    : null;
+  const item = await selectDiscoverItem(tx, projectId);
+  return item ? { id: item.id, title: item.title, reason: item.reason } : null;
 }
 
 export async function getHideoutView(): Promise<HideoutView> {
@@ -194,5 +143,13 @@ export async function getHideoutView(): Promise<HideoutView> {
       loadSuggestion(tx, next?.projectId ?? null),
     ]);
     return { next, attention, trail, suggestion };
+  });
+}
+
+export async function getCurrentDiscoverItem() {
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const next = await loadNext(tx);
+    return selectDiscoverItem(tx, next?.projectId ?? null);
   });
 }

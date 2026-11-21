@@ -108,6 +108,10 @@ test.describe("M0-03 fixture gallery", () => {
     await expect(page.getByText(/Added to demo Library/)).toBeVisible();
     expect(writes).toEqual([]);
     await page.getByRole("link", { name: /back to hideout/i }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(
+      page.getByRole("link", { name: /back to hideout/i }),
+    ).toHaveCount(0);
     await page
       .getByRole("button", { name: "Search", exact: true })
       .first()

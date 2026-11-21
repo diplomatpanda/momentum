@@ -172,8 +172,13 @@ test.describe("M2 persisted workspace", () => {
         exact: true,
       });
       await expect(toggle).toBeVisible();
+      const milestone = page.getByRole("listitem").filter({ has: toggle });
+      await expect(milestone.getByText("Open", { exact: true })).toBeVisible();
       await toggle.click();
       await expect(toggle).toBeChecked();
+      await expect(
+        milestone.getByText("Complete", { exact: true }),
+      ).toBeVisible();
       await toggle.click();
       await expect(toggle).not.toBeChecked();
     } finally {

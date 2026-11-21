@@ -226,7 +226,7 @@ function MilestoneTrail({
           <CampIcon name="journey" /> Milestones
         </h2>
         <span className="journey-count">
-          {completed} / {trail.milestones.length}
+          {completed} of {trail.milestones.length} complete
         </span>
       </div>
       <Link

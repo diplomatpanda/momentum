@@ -109,56 +109,61 @@ async function lockDestination(
   };
 }
 
-export async function setWorkspaceLink(input: {
+type WorkspaceLinkInput = {
   kind: "project" | "quest";
   destinationId: string;
   itemId: string;
   linked: boolean;
-}) {
+};
+
+export async function setWorkspaceLink(input: WorkspaceLinkInput) {
   const { sql } = getDb();
-  return sql.begin(async (tx) => {
-    const item =
-      await tx`SELECT id,title,status FROM content_items WHERE id=${input.itemId} FOR UPDATE`;
-    if (!item[0]) throw new WorkspaceError("Library item not found.", 404);
-    const destination = await lockDestination(
-      tx,
-      input.kind,
-      input.destinationId,
+  return sql.begin((tx) => setWorkspaceLinkInTransaction(tx, input));
+}
+
+export async function setWorkspaceLinkInTransaction(
+  tx: ReturnType<typeof getDb>["sql"],
+  input: WorkspaceLinkInput,
+) {
+  const item =
+    await tx`SELECT id,title,status FROM content_items WHERE id=${input.itemId} FOR UPDATE`;
+  if (!item[0]) throw new WorkspaceError("Library item not found.", 404);
+  const destination = await lockDestination(
+    tx,
+    input.kind,
+    input.destinationId,
+  );
+  if (destination.sourceItemId === input.itemId) {
+    if (input.linked) return true;
+    throw new WorkspaceError("The quest’s source item stays linked.", 409);
+  }
+  if (input.linked && item[0].status === "archived")
+    throw new WorkspaceError(
+      "Restore the Library item before linking it.",
+      409,
     );
-    if (destination.sourceItemId === input.itemId) {
-      if (input.linked) return true;
-      throw new WorkspaceError("The quest’s source item stays linked.", 409);
-    }
-    if (input.linked && item[0].status === "archived")
-      throw new WorkspaceError(
-        "Restore the Library item before linking it.",
-        409,
-      );
-    const table =
-      input.kind === "project"
-        ? "project_library_items"
-        : "quest_library_items";
-    const column = input.kind === "project" ? "project_id" : "quest_id";
-    const rows = input.linked
-      ? await tx`INSERT INTO ${tx(table)} (${tx(column)}, item_id)
+  const table =
+    input.kind === "project" ? "project_library_items" : "quest_library_items";
+  const column = input.kind === "project" ? "project_id" : "quest_id";
+  const rows = input.linked
+    ? await tx`INSERT INTO ${tx(table)} (${tx(column)}, item_id)
           VALUES (${input.destinationId}, ${input.itemId}) ON CONFLICT DO NOTHING RETURNING item_id`
-      : await tx`DELETE FROM ${tx(table)}
+    : await tx`DELETE FROM ${tx(table)}
           WHERE ${tx(column)} = ${input.destinationId} AND item_id = ${input.itemId} RETURNING item_id`;
-    if (rows[0] && destination.projectId) {
-      await recordProjectEvent(
-        tx,
-        destination.projectId,
-        input.linked ? "library_linked" : "library_unlinked",
-        {
-          itemId: input.itemId,
-          itemTitle: item[0].title,
-          destinationKind: input.kind,
-          destinationId: input.destinationId,
-        },
-      );
-    }
-    return input.linked;
-  });
+  if (rows[0] && destination.projectId) {
+    await recordProjectEvent(
+      tx,
+      destination.projectId,
+      input.linked ? "library_linked" : "library_unlinked",
+      {
+        itemId: input.itemId,
+        itemTitle: item[0].title,
+        destinationKind: input.kind,
+        destinationId: input.destinationId,
+      },
+    );
+  }
+  return input.linked;
 }
 
 export async function convertLibraryItemToQuest(input: {

@@ -10,10 +10,13 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 | `content_items` | id, kind, title, original_url nullable, body, user_comment, status, tags, captured_at, normalized_url nullable, original_body nullable, original_user_comment nullable | Snapshot the submitted text and context on first edit. Preserve the source URL and record ID through archive and restore. |
 | `content_links` | item_id, target_type, target_id, relation | One item can appear in many projects; no duplicate source content |
 | Library tags | normalized labels in `content_items.tags` | Tags are user-authored. Save them with the item version. See ADR 0002 for shared tag records. |
+| `library_item_previews` | item_id, source_url, final_url, title, excerpt, content_sha256, fetched_at, status | One bounded preview per canonical item. A failed fetch leaves the last successful excerpt available. |
+| `library_discover_decisions` | item_id, decision, skipped_until | Keep clears one item from Discover. Skip has a server-side expiration. Both leave the saved item intact. |
 | `agents` | id, name, role, template_id, purpose, instructions, specialties, enabled | Companion identity and instructions are independent of its run's harness |
 | `capabilities` | id, literal_name, visible_gear_name, risk_level | Gear is a visual alias, risk level enforced server-side |
 | `agent_grants` | agent_id, capability_id, enabled | Current grants intersect with the attempt's saved scope and adapter policy |
-| `agent_runs` | id, quest_id, agent_id, adapter_id, model, harness_version, native_session_id, previous_run_id, scope, status, review_state, request_id, started_at, finished_at, cancellation_requested_at, error_message | Canonical attempt and stable adapter metadata. Scope snapshots the selected permissions, source versions, and companion instructions |
+| `agent_runs` | id, run_kind, quest_id, content_item_id, agent_id, adapter_id, model, harness_version, native_session_id, previous_run_id, scope, status, review_state, request_id, started_at, finished_at, cancellation_requested_at, error_message | Each attempt targets one quest or one Library item. Scope snapshots the confirmed input and permission set. |
+| `library_suggestions` | id, content_item_id, run_id, item_version, project_candidates, status, model, generated_at | Proposed edits and links remain separate until the owner applies a selection. |
 | `run_events` | id, run_id, sequence, type, created_at, payload | Append-only, with allowlisted execution metadata and owner decisions |
 | `run_artifacts` | id, run_id, body, checksum, created_at | One immutable text artifact per attempt |
 | `run_approvals` | id, run_id, action, target, status, decided_at | Explicit owner decision for the simulation approval scenario |

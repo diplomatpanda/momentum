@@ -48,13 +48,14 @@ Scope the coding agent to one milestone and one focused commit/PR at a time. Inc
 real adapter's events and provenance, then review and accept or revise its
 stored artifact.
 
-## M5 — Enrichment and polish (only after real utility)
+## M5 — Enrichment and polish
 
-- Optional auto-tags and project suggestions with human override.
-- Permitted content snapshot/preview and smarter discover queue.
-- PWA improvements, native share capture, offline capture sync.
-- Optional cosmetic milestones and animations; no streak pressure.
-- Provider settings, deeper source integrations, and more autonomy only as justified.
+- **M5-01:** Request DeepSeek suggestions for a saved item with explicitly confirmed data and up to 25 eligible active project names. Review proposed tags and links before applying them.
+- **M5-02:** Fetch private Library previews from approved public sites. Share one persistent Discover queue between Library and Hideout.
+- **M5-03:** Serve a private HTTPS capture app on Unraid. Receive links and notes from the Android Chrome share sheet and sync offline captures through the idempotent Library API.
+- **M5-04:** Show clear milestone progress and verify the capture, Discover, and review paths on the live release.
+
+**Exit:** Share a link or note from the installed Android app, queue a capture offline, and find each saved item once in the desktop Library after reconnect. Fetch an approved preview and apply reviewed suggestions with the original capture preserved.
 
 ## M6 — Performance and expansion
 

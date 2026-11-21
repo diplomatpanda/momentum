@@ -178,6 +178,8 @@
 
 .workspace-milestone {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
   padding: 12px 0;
@@ -206,6 +208,20 @@
   flex: 0 0 auto;
   width: 18px;
   height: 18px;
+}
+
+.milestone-state {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.workspace-milestone[data-completed] .milestone-state {
+  color: var(--green);
+}
+
+.workspace-milestone input:focus-visible {
+  outline: 2px solid var(--plum);
+  outline-offset: 4px;
 }
 
 .workspace-shell :is(h1, h2, p, a, summary) {

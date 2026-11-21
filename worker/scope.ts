@@ -47,6 +47,41 @@ export function parseScope(value: unknown): RunScope | null {
   )
     return null;
   return {
+    kind: record.kind === "library_enrichment" ? "library_enrichment" : "quest",
+    ...(typeof record.contentItemId === "string"
+      ? { contentItemId: record.contentItemId }
+      : {}),
+    ...(Array.isArray(record.projectCandidates)
+      ? {
+          projectCandidates: record.projectCandidates.filter(
+            (
+              candidate,
+            ): candidate is { id: string; name: string; state: string } =>
+              Boolean(candidate) &&
+              typeof candidate === "object" &&
+              typeof (candidate as Record<string, unknown>).id === "string" &&
+              typeof (candidate as Record<string, unknown>).name === "string" &&
+              typeof (candidate as Record<string, unknown>).state === "string",
+          ),
+        }
+      : {}),
+    ...(Array.isArray(record.sourcePreviewIds)
+      ? {
+          sourcePreviewIds: record.sourcePreviewIds.filter(
+            (id): id is string => typeof id === "string",
+          ),
+        }
+      : {}),
+    ...(Array.isArray(record.sourcePreviewChecksums)
+      ? {
+          sourcePreviewChecksums: record.sourcePreviewChecksums.filter(
+            (hash): hash is string => typeof hash === "string",
+          ),
+        }
+      : {}),
+    ...(record.sourcePreview && typeof record.sourcePreview === "object"
+      ? { sourcePreview: record.sourcePreview as RunScope["sourcePreview"] }
+      : {}),
     goal: record.goal,
     questTitle: record.questTitle,
     questNotes: record.questNotes,
@@ -60,7 +95,12 @@ export function parseScope(value: unknown): RunScope | null {
 
 export async function scopedPermissions(
   tx: Sql,
-  run: { agent_id: string; quest_id: string },
+  run: {
+    agent_id: string;
+    quest_id: string | null;
+    run_kind?: string;
+    content_item_id?: string | null;
+  },
   scope: RunScope,
   projectId: string | null,
   supported: readonly string[],
@@ -76,14 +116,36 @@ export async function scopedPermissions(
   const selected = scope.capabilityIds;
   const allowed = (id: string) =>
     allowsHarnessCapability(id, granted, selected, supported);
+  const enrichment =
+    run.run_kind === "library_enrichment" ||
+    scope.kind === "library_enrichment";
   if (
     !allowed("write_draft") ||
     (scope.items.length > 0 && !allowed("read_library")) ||
     (scope.items.length === 0 && selected.includes("read_library")) ||
-    selected.some((id) => !allowed(id))
+    selected.some((id) => !allowed(id)) ||
+    (enrichment &&
+      (!run.content_item_id || scope.contentItemId !== run.content_item_id))
   )
     return "A required capability is not granted for the current scope and runner.";
-  if (scope.items.length) {
+  if (scope.items.length && enrichment) {
+    if (!run.content_item_id)
+      return "The enrichment scope is missing its Library item.";
+    const contentItemId = run.content_item_id;
+    const [refs] = await tx<{ count: string }[]>`
+      SELECT count(*) FROM content_items c
+      WHERE c.id=ANY(${tx.array(
+        scope.items.map(({ id }) => id),
+        2950,
+      )}::uuid[])
+        AND c.owner_key='local' AND c.status='active'
+        AND c.id=${contentItemId}
+    `;
+    if (Number(refs.count) !== scope.items.length)
+      return "The selected Library item is no longer available.";
+  } else if (scope.items.length) {
+    if (!run.quest_id) return "The quest scope is missing its quest target.";
+    const questId = run.quest_id;
     const [refs] = await tx<{ count: string }[]>`
       SELECT count(*) FROM content_items c
       WHERE c.id=ANY(${tx.array(
@@ -91,8 +153,8 @@ export async function scopedPermissions(
         2950,
       )}::uuid[])
         AND c.owner_key='local' AND c.status='active' AND (
-          EXISTS (SELECT 1 FROM quests q WHERE q.id=${run.quest_id} AND q.source_item_id=c.id)
-          OR EXISTS (SELECT 1 FROM quest_library_items l WHERE l.quest_id=${run.quest_id} AND l.item_id=c.id)
+          EXISTS (SELECT 1 FROM quests q WHERE q.id=${questId} AND q.source_item_id=c.id)
+          OR EXISTS (SELECT 1 FROM quest_library_items l WHERE l.quest_id=${questId} AND l.item_id=c.id)
           OR EXISTS (SELECT 1 FROM project_library_items l WHERE l.project_id=${projectId} AND l.item_id=c.id)
         )
     `;
