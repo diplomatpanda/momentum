@@ -36,9 +36,12 @@ test("camp navigation, history and disconnected Workshop", async ({ page }) => {
   await hub.getByRole("button", { name: /Workshop/ }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: /Scout/ }).click();
-  await expect(dialog.getByText(/Field Glass.*Web research/)).toBeVisible();
   await expect(
-    dialog.getByText("Disconnected", { exact: true }).first(),
+    dialog.getByRole("checkbox", { name: "Request Field Glass" }),
+  ).toBeVisible();
+  await expect(dialog.getByText("Web research", { exact: true })).toBeVisible();
+  await expect(
+    dialog.getByText("Provider: Disconnected", { exact: true }).first(),
   ).toBeVisible();
   await page.keyboard.press("Escape");
 });

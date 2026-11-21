@@ -30,6 +30,7 @@ import {
   useState,
 } from "react";
 import { RecordContent, WorkshopContent } from "./screens";
+import { LiveWorkshopContent } from "./live-workshop";
 
 export type Capture = {
   id: string;
@@ -145,6 +146,7 @@ type CampContextValue = {
   openSearch: () => void;
   showRecord: (kind: RecordKind, id: string) => void;
   openWorkshop: () => void;
+  openCompanionWorkshop: (agentId: string, agentName: string) => void;
   undoCapture: (id: string) => Promise<void>;
   archiveRevision: number;
   offlineReconnected: boolean;
@@ -176,7 +178,7 @@ export function useSearchShortcut(openSearch: () => void, enabled = true) {
 type Overlay =
   | { type: "capture" }
   | { type: "search" }
-  | { type: "workshop" }
+  | { type: "workshop"; agentId?: string; agentName?: string }
   | { type: "record"; kind: RecordKind; id: string };
 
 export function CampProvider({
@@ -294,6 +296,8 @@ export function CampProvider({
       openSearch: () => openOverlay({ type: "search" }),
       showRecord: (kind, id) => openOverlay({ type: "record", kind, id }),
       openWorkshop: () => openOverlay({ type: "workshop" }),
+      openCompanionWorkshop: (agentId, agentName) =>
+        openOverlay({ type: "workshop", agentId, agentName }),
       undoCapture: async (id) => {
         if (!galleryRoute) {
           const response = await fetch(
@@ -398,7 +402,14 @@ function OverlayLayer({
       )}
       {overlay?.type === "workshop" && (
         <Dialog title="Workshop" opener={opener} onClose={onClose}>
-          <WorkshopContent blockedTool={blockedTool} />
+          {gallery ? (
+            <WorkshopContent blockedTool={blockedTool} />
+          ) : (
+            <LiveWorkshopContent
+              agentId={overlay.agentId}
+              agentName={overlay.agentName}
+            />
+          )}
         </Dialog>
       )}
       {overlay?.type === "record" && (
