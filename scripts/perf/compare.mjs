@@ -15,6 +15,10 @@ function budget(label, size, metric) {
     return label === "capture" ? 500 : Infinity;
   }
   if (label === "health" || label === "ready") return 150;
+  if (label === "capture") return 250;
+  if (label === "assignment") return 500;
+  if (label.startsWith("search-") && size >= 10_000)
+    return size >= 50_000 ? 600 : 300;
   return Infinity;
 }
 
