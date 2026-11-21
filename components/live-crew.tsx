@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Avatar } from "./art";
 import type { AgentProfile } from "../lib/crew";
+import { runStatusLabel } from "../lib/runs";
 
 export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
   const [agents, setAgents] = useState(initialAgents);
@@ -86,6 +87,14 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
                   : "Simulation unavailable"}
               </span>
             </div>
+            {agent.currentRun && (
+              <Link
+                className="text-button"
+                href={`/runs/${agent.currentRun.id}`}
+              >
+                {runStatusLabel(agent.currentRun.status)}
+              </Link>
+            )}
             <div className="live-agent-actions">
               <Link className="text-button" href={`/crew/${agent.id}`}>
                 View profile
@@ -109,8 +118,8 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
       <section className="panel rules-panel">
         <h2>Camp rules</h2>
         <p>
-          Recruitment is saved locally. Provider connections and simulation are
-          unavailable in this release.
+          Recruitment is saved locally. Enabled companions can run local
+          simulations with permissions set in Workshop.
         </p>
       </section>
     </>

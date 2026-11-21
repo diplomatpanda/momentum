@@ -1,0 +1,991 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Dialog, requestId } from "./camp";
+import {
+  runStatusLabel,
+  type Assignment,
+  type AssignmentOptions,
+  type RunDetail,
+  type RunScenario,
+} from "../lib/runs";
+
+type RunDetailPayload = RunDetail;
+type AgentOption = AssignmentOptions["agents"][number];
+type CapabilityId = Assignment["capabilityIds"][number];
+type AssignmentValues = Pick<
+  Assignment,
+  "agentId" | "goal" | "includeQuestNotes" | "items" | "scenario"
+>;
+
+export type QuestSimulationAssignmentProps = {
+  questId: string;
+  disabledReason?: string;
+};
+
+export type CrewSimulationAssignmentProps = {
+  agentId: string;
+  quests: { id: string; title: string; version: number }[];
+};
+
+const capabilityNames: Record<string, string> = {
+  write_draft: "Draft writing",
+  read_library: "Read selected library items",
+  inspect_workspace: "Inspect workspace context",
+  summarize: "Summarize findings",
+};
+
+function capabilityLabel(id: string) {
+  return capabilityNames[id] ?? id.replaceAll("_", " ");
+}
+
+function defaultCapabilities(agent: AgentOption, selectedItemCount: number) {
+  const defaults: CapabilityId[] = agent.capabilityIds.includes("write_draft")
+    ? ["write_draft"]
+    : [];
+  if (selectedItemCount > 0 && agent.capabilityIds.includes("read_library")) {
+    defaults.push("read_library");
+  }
+  return defaults;
+}
+
+class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, { cache: "no-store", ...init });
+  const body = (await response.json().catch(() => null)) as {
+    error?: string;
+  } | null;
+  if (!response.ok) {
+    throw new ApiRequestError(
+      body?.error || "The simulation service could not respond.",
+      response.status,
+    );
+  }
+  return body as T;
+}
+
+function DemoBadge() {
+  return <span className="simulation-demo-badge">Simulated demo</span>;
+}
+
+function AssignmentDialog({
+  opener,
+  onClose,
+  initialQuestId,
+  initialAgentId,
+  quests,
+  initialAssignment,
+  requiredFeedback = false,
+  commandRunId,
+  commandVersion,
+  commandAction,
+}: {
+  opener: HTMLElement | null;
+  onClose: () => void;
+  initialQuestId?: string;
+  initialAgentId?: string;
+  quests?: { id: string; title: string; version: number }[];
+  initialAssignment?: Partial<AssignmentValues>;
+  requiredFeedback?: boolean;
+  commandRunId?: string;
+  commandVersion?: number;
+  commandAction?: "revise" | "retry";
+}) {
+  const router = useRouter();
+  const [questId, setQuestId] = useState(initialQuestId ?? "");
+  const [options, setOptions] = useState<AssignmentOptions | null>(null);
+  const [agentId, setAgentId] = useState(
+    initialAssignment?.agentId ?? initialAgentId ?? "",
+  );
+  const [goal, setGoal] = useState(initialAssignment?.goal ?? "");
+  const [includeQuestNotes, setIncludeQuestNotes] = useState(
+    initialAssignment?.includeQuestNotes ?? false,
+  );
+  const [itemIds, setItemIds] = useState<string[]>(
+    initialAssignment?.items?.map((item) => item.id) ?? [],
+  );
+  const [scenario, setScenario] = useState<RunScenario>(
+    initialAssignment?.scenario ?? "draft",
+  );
+  const [feedback, setFeedback] = useState("");
+  const [loadingOptions, setLoadingOptions] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const pendingRef = useRef(false);
+  const optionsRequest = useRef<{
+    sequence: number;
+    controller: AbortController;
+  } | null>(null);
+  const requestKey = useRef<{ signature: string; id: string } | null>(null);
+
+  const loadOptions = useCallback(async (nextQuestId: string) => {
+    optionsRequest.current?.controller.abort();
+    if (!nextQuestId) {
+      optionsRequest.current = null;
+      setOptions(null);
+      setLoadingOptions(false);
+      return;
+    }
+    const sequence = (optionsRequest.current?.sequence ?? 0) + 1;
+    const controller = new AbortController();
+    optionsRequest.current = { sequence, controller };
+    setLoadingOptions(true);
+    setError("");
+    try {
+      const result = await apiJson<{ options: AssignmentOptions }>(
+        `/api/quests/${encodeURIComponent(nextQuestId)}/runs`,
+        { signal: controller.signal },
+      );
+      if (optionsRequest.current?.sequence !== sequence) return;
+      setOptions(result.options);
+      setItemIds((current) =>
+        current.filter((id) =>
+          result.options.items.some((item) => item.id === id),
+        ),
+      );
+      setAgentId((current) =>
+        result.options.agents.some((agent) => agent.id === current)
+          ? current
+          : (result.options.agents[0]?.id ?? ""),
+      );
+    } catch (failure) {
+      if (failure instanceof DOMException && failure.name === "AbortError") {
+        return;
+      }
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Could not load assignment options.",
+      );
+    } finally {
+      if (optionsRequest.current?.sequence === sequence) {
+        setLoadingOptions(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (initialQuestId) void loadOptions(initialQuestId);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      optionsRequest.current?.controller.abort();
+    };
+  }, [initialQuestId, loadOptions]);
+
+  const selectedAgent = options?.agents.find((agent) => agent.id === agentId);
+  const selectedItems =
+    options?.items.filter((item) => itemIds.includes(item.id)) ?? [];
+  const capabilityIds = selectedAgent
+    ? defaultCapabilities(selectedAgent, selectedItems.length)
+    : [];
+  const hasWriteDraft = Boolean(
+    selectedAgent?.capabilityIds.includes("write_draft"),
+  );
+  const hasLibraryAccess =
+    !selectedItems.length || capabilityIds.includes("read_library");
+  const canSubmit = Boolean(
+    !loadingOptions &&
+    options?.workerAvailable &&
+    options.quest.id &&
+    selectedAgent &&
+    hasWriteDraft &&
+    hasLibraryAccess &&
+    goal.trim() &&
+    (!requiredFeedback || feedback.trim()),
+  );
+
+  function toggleItem(id: string) {
+    setItemIds((current) =>
+      current.includes(id)
+        ? current.filter((item) => item !== id)
+        : current.length < 5
+          ? [...current, id]
+          : current,
+    );
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (
+      !options ||
+      !selectedAgent ||
+      !canSubmit ||
+      pending ||
+      pendingRef.current
+    )
+      return;
+    pendingRef.current = true;
+    setPending(true);
+    setError("");
+    const selectedItemVersions = options.items
+      .filter((item) => itemIds.includes(item.id))
+      .map((item) => ({ id: item.id, version: item.version }));
+    const assignmentBody: Omit<Assignment, "requestId"> & {
+      note?: string;
+    } = {
+      questVersion: options.quest.version,
+      agentId: selectedAgent.id,
+      agentVersion: selectedAgent.version,
+      goal: goal.trim(),
+      includeQuestNotes,
+      items: selectedItemVersions,
+      scenario,
+      capabilityIds,
+      ...(requiredFeedback ? { note: feedback.trim() } : {}),
+    };
+    const signature = JSON.stringify({
+      path: commandRunId
+        ? `/api/runs/${commandRunId}/commands`
+        : `/api/quests/${options.quest.id}/runs`,
+      body: assignmentBody,
+      action: commandAction ?? "assign",
+    });
+    if (!requestKey.current || requestKey.current.signature !== signature) {
+      requestKey.current = { signature, id: requestId() };
+    }
+    const stableRequestId = requestKey.current?.id ?? requestId();
+    requestKey.current = { signature, id: stableRequestId };
+    const payload = { requestId: stableRequestId, ...assignmentBody };
+    try {
+      const result = await apiJson<{ run: { id: string } }>(
+        commandRunId
+          ? `/api/runs/${encodeURIComponent(commandRunId)}/commands`
+          : `/api/quests/${encodeURIComponent(options.quest.id)}/runs`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            commandRunId
+              ? {
+                  requestId: payload.requestId,
+                  version: commandVersion,
+                  action: commandAction,
+                  ...(requiredFeedback ? { note: feedback.trim() } : {}),
+                  assignment: assignmentBody,
+                }
+              : payload,
+          ),
+        },
+      );
+      onClose();
+      router.push(
+        `/runs/${encodeURIComponent(result.run?.id ?? commandRunId ?? "")}`,
+      );
+    } catch (failure) {
+      if (failure instanceof ApiRequestError && failure.status === 409) {
+        void loadOptions(options.quest.id).then(() =>
+          setError(
+            "This assignment was refreshed. Review the draft and try again.",
+          ),
+        );
+        return;
+      }
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Could not assign the simulation.",
+      );
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog
+      title={requiredFeedback ? "Revise simulation" : "Assign simulation"}
+      opener={opener}
+      onClose={onClose}
+      wide
+      initialFocus={quests ? 'select[aria-label="Quest"]' : undefined}
+    >
+      <form className="simulation-form" onSubmit={submit}>
+        <div className="simulation-form-intro">
+          <DemoBadge />
+          <p>
+            This is a simulated local run. No external tools or services will be
+            called.
+          </p>
+        </div>
+        {quests && (
+          <label className="simulation-field">
+            Quest
+            <select
+              aria-label="Quest"
+              value={questId}
+              onChange={(event) => {
+                setQuestId(event.target.value);
+                setOptions(null);
+                void loadOptions(event.target.value);
+              }}
+            >
+              <option value="">Choose a quest</option>
+              {quests.map((quest) => (
+                <option key={quest.id} value={quest.id}>
+                  {quest.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {loadingOptions && (
+          <p className="simulation-muted" role="status">
+            Loading options…
+          </p>
+        )}
+        {options && (
+          <>
+            <div className="simulation-option-banner">
+              <strong>{options.quest.title}</strong>
+              <span>Quest version {options.quest.version}</span>
+            </div>
+            {!options.workerAvailable && (
+              <p className="simulation-notice" role="status">
+                Worker unavailable:{" "}
+                {options.unavailableReason || "simulation runs are paused"}.
+              </p>
+            )}
+            <label className="simulation-field">
+              Goal
+              <textarea
+                id="simulation-goal"
+                autoFocus={Boolean(options)}
+                value={goal}
+                onChange={(event) => setGoal(event.target.value)}
+                rows={3}
+                required
+                placeholder="Describe the result this run should draft"
+              />
+            </label>
+            {requiredFeedback && (
+              <label className="simulation-field">
+                Required feedback
+                <textarea
+                  value={feedback}
+                  onChange={(event) => setFeedback(event.target.value)}
+                  rows={3}
+                  required
+                  placeholder="What should change in the next draft?"
+                />
+              </label>
+            )}
+            <label className="simulation-check">
+              <input
+                type="checkbox"
+                checked={includeQuestNotes}
+                onChange={(event) => setIncludeQuestNotes(event.target.checked)}
+              />{" "}
+              Include quest notes
+            </label>
+            {includeQuestNotes && options.quest.notes && (
+              <div className="simulation-context-preview">
+                <strong>Quest notes included exactly as saved</strong>
+                <pre>{options.quest.notes}</pre>
+              </div>
+            )}
+            <fieldset className="simulation-fieldset">
+              <legend>
+                Library context <span>(optional · up to 5)</span>
+              </legend>
+              {options.items.length ? (
+                options.items.map((item) => (
+                  <label className="simulation-check" key={item.id}>
+                    <input
+                      type="checkbox"
+                      checked={itemIds.includes(item.id)}
+                      onChange={() => toggleItem(item.id)}
+                      disabled={
+                        !itemIds.includes(item.id) && itemIds.length >= 5
+                      }
+                    />{" "}
+                    <span>{item.title}</span>
+                  </label>
+                ))
+              ) : (
+                <p className="simulation-muted">
+                  No library context available.
+                </p>
+              )}
+              {selectedItems.length > 0 && (
+                <div className="simulation-context-preview">
+                  <strong>
+                    Selected library context · {selectedItems.length}/5
+                  </strong>
+                  {selectedItems.map((item) => (
+                    <div key={item.id}>
+                      <span>{item.title}</span>
+                      <pre>{item.body}</pre>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </fieldset>
+            <label className="simulation-field">
+              Companion
+              <select
+                aria-label="Companion"
+                value={agentId}
+                onChange={(event) => setAgentId(event.target.value)}
+              >
+                <option value="">Choose a companion</option>
+                {options.agents.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.name} · v{agent.version}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selectedAgent && (
+              <fieldset className="simulation-fieldset">
+                <legend>
+                  Literal capabilities <span>(simulated)</span>
+                </legend>
+                {capabilityIds.length ? (
+                  <ul>
+                    {capabilityIds.map((id) => (
+                      <li key={id}>{capabilityLabel(id)}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="simulation-muted">No capabilities reported.</p>
+                )}
+              </fieldset>
+            )}
+            <label className="simulation-field">
+              Scenario
+              <select
+                value={scenario}
+                onChange={(event) =>
+                  setScenario(event.target.value as "draft" | "approval")
+                }
+              >
+                <option value="draft">Draft only</option>
+                <option value="approval">Draft + simulated approval</option>
+              </select>
+            </label>
+            {!hasWriteDraft && (
+              <p className="simulation-notice" role="status">
+                This companion cannot start a run because Draft writing is not
+                an available capability.
+              </p>
+            )}
+            {!hasLibraryAccess && (
+              <p className="simulation-notice" role="status">
+                Choose a companion with Library access or clear the selected
+                items.
+              </p>
+            )}
+          </>
+        )}
+        {error && (
+          <p className="simulation-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="dialog-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={onClose}
+            disabled={pending}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="primary-button"
+            disabled={pending || !canSubmit}
+          >
+            {pending
+              ? "Assigning…"
+              : requiredFeedback
+                ? "Start revision"
+                : "Start simulated run"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function QuestSimulationAssignment({
+  questId,
+  disabledReason,
+}: QuestSimulationAssignmentProps) {
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="secondary-button simulation-assign-button"
+        disabled={Boolean(disabledReason)}
+        onClick={(event) => setOpener(event.currentTarget)}
+      >
+        Assign simulation
+      </button>
+      {disabledReason && (
+        <span className="simulation-disabled-note">{disabledReason}</span>
+      )}
+      {opener && (
+        <AssignmentDialog
+          opener={opener}
+          onClose={() => setOpener(null)}
+          initialQuestId={questId}
+        />
+      )}
+    </>
+  );
+}
+
+export function CrewSimulationAssignment({
+  agentId,
+  quests,
+}: CrewSimulationAssignmentProps) {
+  const [opener, setOpener] = useState<HTMLElement | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="secondary-button simulation-assign-button"
+        disabled={!quests.length}
+        onClick={(event) => setOpener(event.currentTarget)}
+      >
+        Assign to quest
+      </button>
+      {!quests.length && (
+        <span className="simulation-disabled-note">
+          No ready quests available.
+        </span>
+      )}
+      {opener && (
+        <AssignmentDialog
+          opener={opener}
+          onClose={() => setOpener(null)}
+          initialAgentId={agentId}
+          quests={quests}
+        />
+      )}
+    </>
+  );
+}
+
+function eventText(event: RunDetailPayload["events"][number]) {
+  if (typeof event.payload === "string") return event.payload;
+  if (event.payload && typeof event.payload === "object") {
+    const value =
+      (event.payload as Record<string, unknown>).message ??
+      (event.payload as Record<string, unknown>).detail;
+    if (typeof value === "string") return value;
+  }
+  return event.type.replaceAll("_", " ");
+}
+
+function ActionButton({
+  label,
+  onClick,
+  disabled = false,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className="secondary-button"
+      onClick={onClick}
+      disabled={disabled}
+    >
+      {label}
+    </button>
+  );
+}
+
+export function SimulationRun({ runId }: { runId: string }) {
+  const [payload, setPayload] = useState<RunDetailPayload | null>(null);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const [revisionOpener, setRevisionOpener] = useState<HTMLElement | null>(
+    null,
+  );
+  const [retryOpener, setRetryOpener] = useState<HTMLElement | null>(null);
+  const retryButton = useRef<HTMLElement | null>(null);
+  const commandPending = useRef(false);
+  const mounted = useRef(false);
+  const detailRequest = useRef<{
+    sequence: number;
+    controller: AbortController;
+  } | null>(null);
+
+  const load = useCallback(async () => {
+    detailRequest.current?.controller.abort();
+    const sequence = (detailRequest.current?.sequence ?? 0) + 1;
+    const controller = new AbortController();
+    detailRequest.current = { sequence, controller };
+    try {
+      const result = await apiJson<RunDetailPayload>(
+        `/api/runs/${encodeURIComponent(runId)}`,
+        { signal: controller.signal },
+      );
+      if (!mounted.current || detailRequest.current?.sequence !== sequence)
+        return;
+      setPayload(result);
+      setError("");
+    } catch (failure) {
+      if (failure instanceof DOMException && failure.name === "AbortError") {
+        return;
+      }
+      if (!mounted.current || detailRequest.current?.sequence !== sequence)
+        return;
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Could not load the simulation run.",
+      );
+    }
+  }, [runId]);
+
+  useEffect(() => {
+    mounted.current = true;
+    const timer = window.setTimeout(() => void load(), 0);
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(timer);
+      detailRequest.current?.controller.abort();
+    };
+  }, [load]);
+  const status = payload?.run.status;
+  useEffect(() => {
+    if (
+      status !== "queued" &&
+      status !== "running" &&
+      status !== "awaiting_approval"
+    )
+      return;
+    const timer = window.setInterval(() => {
+      if (!commandPending.current) void load();
+    }, 1800);
+    return () => window.clearInterval(timer);
+  }, [load, status]);
+
+  const command = useCallback(
+    async (action: string, commandNote?: string, assignment?: unknown) => {
+      if (!payload || pending || commandPending.current) return;
+      commandPending.current = true;
+      setPending(true);
+      setError("");
+      try {
+        await apiJson(`/api/runs/${encodeURIComponent(runId)}/commands`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            requestId: requestId(),
+            version: payload.run.version,
+            action,
+            approvalId: payload.approval?.id,
+            note: commandNote,
+            assignment,
+          }),
+        });
+        await load();
+      } catch (failure) {
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : "The simulation command could not be completed.",
+        );
+      } finally {
+        commandPending.current = false;
+        setPending(false);
+      }
+    },
+    [load, payload, pending, runId],
+  );
+
+  const assignment = useMemo(() => {
+    const scope = payload?.run.scope;
+    if (!scope) return undefined;
+    return {
+      agentId: payload.run.agentId,
+      goal: scope.goal,
+      includeQuestNotes: scope.questNotes !== null,
+      items: scope.items.map(({ id, version }) => ({ id, version })),
+      scenario: payload.run.scenario,
+    };
+  }, [payload]);
+
+  if (error && !payload)
+    return (
+      <section className="simulation-run-panel">
+        <p className="simulation-error" role="alert">
+          {error}
+        </p>
+        <ActionButton label="Try again" onClick={() => void load()} />
+      </section>
+    );
+  if (!payload)
+    return (
+      <section className="simulation-run-panel">
+        <p className="simulation-muted" role="status">
+          Loading simulated run…
+        </p>
+      </section>
+    );
+  const { run, events, artifact, approval } = payload;
+  const scope = run.scope;
+  const isReview =
+    run.status === "completed" &&
+    (!run.reviewState || run.reviewState === "pending");
+  const isActive = ["queued", "running", "awaiting_approval"].includes(
+    run.status,
+  );
+  return (
+    <section
+      className="simulation-run-panel"
+      aria-labelledby="simulation-run-title"
+    >
+      <Link
+        href={`/quests/${run.questId}`}
+        className="simulation-previous-link"
+      >
+        Back to quest
+      </Link>
+      <div className="simulation-run-heading">
+        <div>
+          <DemoBadge />
+          <h1 id="simulation-run-title">
+            {run.questTitle || "Simulation run"}
+          </h1>
+          <p className="simulation-muted">
+            {run.agentName
+              ? `Assigned to ${run.agentName}`
+              : "Companion assignment"}{" "}
+            · Run {run.id}
+          </p>
+          {run.previousRunId && (
+            <Link
+              className="simulation-previous-link"
+              href={`/runs/${encodeURIComponent(run.previousRunId)}`}
+            >
+              Previous run
+            </Link>
+          )}
+        </div>
+        <span
+          className={`simulation-status simulation-status-${run.status}`}
+          role="status"
+        >
+          {runStatusLabel(run.status, run.reviewState)}
+        </span>
+      </div>
+      <p className="simulation-disclaimer">
+        Simulated demo only. This run is inert and cannot call external tools.
+      </p>
+      {run.goal && (
+        <div className="simulation-run-card">
+          <h2>Goal</h2>
+          <p>{run.goal}</p>
+        </div>
+      )}
+      {!payload.workerAvailable && isActive && (
+        <p className="simulation-notice" role="status">
+          Worker unavailable. Status is being read only; no external execution
+          is attempted.
+        </p>
+      )}
+      {approval && (
+        <div className="simulation-run-card simulation-approval-card">
+          <div>
+            <h2>Approval checkpoint</h2>
+            <p>
+              <strong>{approval.action}</strong> → {approval.target}
+            </p>
+            <p className="simulation-muted">
+              Approval status: <strong>{approval.status}</strong>
+            </p>
+            <p className="simulation-muted">
+              Exact proposal shown for review; approval changes only this
+              simulated run.
+            </p>
+          </div>
+          {approval.status === "pending" && (
+            <div className="simulation-actions">
+              <ActionButton
+                label="Approve"
+                onClick={() => void command("approve")}
+                disabled={pending}
+              />
+              <ActionButton
+                label="Deny"
+                onClick={() => void command("deny")}
+                disabled={pending}
+              />
+            </div>
+          )}
+        </div>
+      )}
+      <div className="simulation-run-card">
+        <h2>Run phases</h2>
+        {events.length ? (
+          <ol className="simulation-events" aria-live="polite">
+            {events.map((event) => (
+              <li key={`${event.sequence}-${event.createdAt}`}>
+                <span>{event.type.replaceAll("_", " ")}</span>
+                <p>{eventText(event)}</p>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="simulation-muted">No events recorded yet.</p>
+        )}
+      </div>
+      <div className="simulation-run-card">
+        <div className="simulation-card-heading">
+          <h2>Saved assignment</h2>
+          <span className="simulation-readonly">Read-only scope</span>
+        </div>
+        <p className="simulation-muted">
+          Scenario:{" "}
+          {run.scenario === "approval"
+            ? "Draft + simulated approval"
+            : "Draft only"}
+        </p>
+        <p className="simulation-muted">
+          Capabilities · {scope.capabilityIds.map(capabilityLabel).join(", ")}
+        </p>
+        {scope.questNotes !== null && (
+          <div className="simulation-context-preview">
+            <strong>Quest notes</strong>
+            <pre>{scope.questNotes}</pre>
+          </div>
+        )}
+        {scope.items.length > 0 && (
+          <div className="simulation-context-preview">
+            <strong>Selected library context</strong>
+            {scope.items.map((item) => (
+              <div key={`${item.id}-${item.version}`}>
+                <span>{item.title}</span>
+                <pre>{item.body}</pre>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      {artifact && (
+        <div className="simulation-run-card">
+          <div className="simulation-card-heading">
+            <h2>Durable artifact</h2>
+            <span className="simulation-readonly">Read-only</span>
+          </div>
+          <pre className="simulation-artifact">{artifact.body}</pre>
+          {artifact.checksum && (
+            <p className="simulation-muted">Checksum: {artifact.checksum}</p>
+          )}
+        </div>
+      )}
+      {error && (
+        <p className="simulation-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="simulation-actions simulation-run-actions">
+        {isActive && (
+          <ActionButton
+            label="Cancel run"
+            onClick={() => void command("cancel")}
+            disabled={pending}
+          />
+        )}
+        {isReview && (
+          <>
+            <ActionButton
+              label="Accept result"
+              onClick={() => void command("accept")}
+              disabled={pending}
+            />
+            <ActionButton
+              label="Request changes"
+              onClick={() =>
+                setRevisionOpener(document.activeElement as HTMLElement)
+              }
+              disabled={pending}
+            />
+          </>
+        )}
+        {!isReview && run.status === "failed" && (
+          <ActionButton
+            label="Retry simulation"
+            onClick={() => {
+              retryButton.current = document.activeElement as HTMLElement;
+              setRetryOpener(retryButton.current);
+            }}
+            disabled={pending}
+          />
+        )}
+        {run.status === "cancelled" && (
+          <ActionButton
+            label="Retry simulation"
+            onClick={() => {
+              retryButton.current = document.activeElement as HTMLElement;
+              setRetryOpener(retryButton.current);
+            }}
+            disabled={pending}
+          />
+        )}
+        {isReview && (
+          <ActionButton
+            label="Discard result"
+            onClick={() => void command("discard")}
+            disabled={pending}
+          />
+        )}
+      </div>
+      {revisionOpener && assignment && (
+        <AssignmentDialog
+          opener={revisionOpener}
+          onClose={() => setRevisionOpener(null)}
+          initialQuestId={run.questId}
+          initialAgentId={assignment.agentId}
+          initialAssignment={assignment}
+          requiredFeedback
+          commandRunId={run.id}
+          commandVersion={run.version}
+          commandAction="revise"
+        />
+      )}
+      {retryOpener && assignment && (
+        <AssignmentDialog
+          opener={retryOpener}
+          onClose={() => setRetryOpener(null)}
+          initialQuestId={run.questId}
+          initialAgentId={assignment.agentId}
+          initialAssignment={assignment}
+          commandRunId={run.id}
+          commandVersion={run.version}
+          commandAction="retry"
+        />
+      )}
+    </section>
+  );
+}
+
+export type { AssignmentOptions, RunDetailPayload };

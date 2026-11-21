@@ -1,8 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Avatar } from "../../../components/art";
+import { CrewSimulationAssignment } from "../../../components/simulation-run";
+import { SimulationHistory } from "../../../components/simulation-history";
 import { WorkshopButton } from "../../../components/workshop-button";
 import { getAgent } from "../../../lib/db/crew";
+import { getAssignmentQuests, getCompanionRuns } from "../../../lib/db/runs";
 import { isItemId } from "../../../lib/db/http";
 
 export const dynamic = "force-dynamic";
@@ -15,8 +18,14 @@ export default async function CrewProfilePage({
   const { id } = await params;
   if (!isItemId(id)) notFound();
   let agent;
+  let runs;
+  let quests;
   try {
-    agent = await getAgent(id);
+    [agent, runs, quests] = await Promise.all([
+      getAgent(id),
+      getCompanionRuns(id),
+      getAssignmentQuests(),
+    ]);
   } catch {
     return (
       <section className="library-detail">
@@ -46,15 +55,22 @@ export default async function CrewProfilePage({
           Disconnected
         </span>
         <span className="status-pill status-purple">
-          Simulation unavailable
+          {agent.simulationAvailable
+            ? "Simulation available"
+            : "Simulation unavailable"}
         </span>
         <span className="status-pill status-green">
           {agent.enabled ? "Enabled" : "Not recruited"}
         </span>
       </div>
-      {agent.enabled && (
-        <WorkshopButton agentId={agent.id} agentName={agent.name} />
-      )}
+      <div className="simulation-actions">
+        {agent.enabled && (
+          <WorkshopButton agentId={agent.id} agentName={agent.name} />
+        )}
+        {agent.simulationAvailable && (
+          <CrewSimulationAssignment agentId={agent.id} quests={quests} />
+        )}
+      </div>
       <div className="panel crew-profile-panel">
         <span className="eyebrow">Purpose</span>
         <p>{agent.purpose}</p>
@@ -63,7 +79,7 @@ export default async function CrewProfilePage({
           {agent.connectionReason} {agent.simulationReason}
         </p>
         <h2>Runs</h2>
-        <p>No runs yet.</p>
+        <SimulationHistory runs={runs} />
       </div>
     </section>
   );

@@ -25,6 +25,15 @@ function hideoutQuest(row: Row): HideoutQuest {
         : Number(row.estimate_minutes),
     projectId: nullableString(row.project_id),
     projectName: nullableString(row.project_name),
+    ...(row.run_id
+      ? {
+          attentionRun: {
+            id: String(row.run_id),
+            kind:
+              row.run_status === "awaiting_approval" ? "approval" : "review",
+          } as const,
+        }
+      : {}),
   };
 }
 
@@ -37,6 +46,10 @@ async function loadNext(tx: HideoutTransaction) {
     WHERE q.status IN ('in_progress', 'ready')
       AND NOT COALESCE(q.blocked_reason ~ '[^[:space:]]', FALSE)
       AND (q.project_id IS NULL OR p.state IN ('idea', 'exploring', 'active'))
+      AND NOT EXISTS (
+        SELECT 1 FROM agent_runs r WHERE r.quest_id=q.id
+          AND r.status IN ('queued','running','awaiting_approval')
+      )
     ORDER BY CASE q.status WHEN 'in_progress' THEN 0 ELSE 1 END,
              q.updated_at DESC, q.id
     LIMIT 1
@@ -47,22 +60,28 @@ async function loadNext(tx: HideoutTransaction) {
 async function loadAttention(tx: HideoutTransaction, nextId: string | null) {
   const rows = await tx`
     SELECT q.id, q.title, q.status, q.blocked_reason, q.estimate_minutes,
-           q.project_id, p.name AS project_name
+           q.project_id, p.name AS project_name, r.id AS run_id, r.status AS run_status
     FROM quests q
     LEFT JOIN projects p ON p.id = q.project_id
+    LEFT JOIN agent_runs r ON r.quest_id=q.id AND (
+      r.status='awaiting_approval'
+      OR (r.status='completed' AND r.review_state='pending')
+    )
     WHERE q.status IN ('review', 'in_progress', 'ready')
-      AND (q.project_id IS NULL OR p.state IN ('idea', 'exploring', 'active'))
+      AND (r.id IS NOT NULL OR q.project_id IS NULL OR p.state IN ('idea', 'exploring', 'active'))
       AND (${nextId}::uuid IS NULL OR q.id <> ${nextId})
       AND (
+        r.id IS NOT NULL OR
         q.status = 'review' OR
         q.blocked_reason ~ '[^[:space:]]' OR
         q.status = 'ready'
       )
     ORDER BY CASE
-      WHEN q.status = 'review' THEN 0
-      WHEN q.blocked_reason ~ '[^[:space:]]' THEN 1
-      WHEN q.status = 'ready' THEN 2
-      ELSE 3
+      WHEN r.status='awaiting_approval' THEN 0
+      WHEN r.status='completed' THEN 1
+      WHEN q.status = 'review' THEN 2
+      WHEN q.blocked_reason ~ '[^[:space:]]' THEN 3
+      ELSE 4
     END, q.updated_at DESC, q.id
     LIMIT 3
   `;

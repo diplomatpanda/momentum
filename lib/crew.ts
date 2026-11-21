@@ -1,3 +1,5 @@
+import type { RunStatus } from "./runs";
+
 export const AGENT_TEMPLATES = [
   "scout",
   "patch",
@@ -22,6 +24,7 @@ export type AgentProfile = {
   connectionReason: string;
   simulationAvailable: boolean;
   simulationReason: string;
+  currentRun?: { id: string; status: RunStatus };
 };
 
 export const disconnectedAgentStatus = {

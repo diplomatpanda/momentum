@@ -9,6 +9,11 @@ import { WorkspaceLibraryLinks } from "../../../components/workspace-library";
 
 import { getWorkspaceLibrary } from "../../../lib/db/workspace-library";
 
+import { getQuestRuns } from "../../../lib/db/runs";
+import { isUnresolvedRun } from "../../../lib/runs";
+import { QuestSimulationAssignment } from "../../../components/simulation-run";
+import { SimulationHistory } from "../../../components/simulation-history";
+
 export const dynamic = "force-dynamic";
 
 export default async function QuestRoute({
@@ -25,7 +30,25 @@ export default async function QuestRoute({
     return <WorkspaceUnavailable />;
   }
   if (!view) notFound();
-  const links = await getWorkspaceLibrary("quest", id).catch(() => null);
+  const [links, simulations] = await Promise.all([
+    getWorkspaceLibrary("quest", id).catch(() => null),
+    getQuestRuns(id).catch(() => null),
+  ]);
+  const project = view.projects.find(
+    (candidate) => candidate.id === view.quest.projectId,
+  );
+  const projectAllowsAssignment =
+    !project || ["idea", "exploring", "active"].includes(project.state);
+  let disabledReason: string | undefined;
+  if (!simulations) disabledReason = "Simulations are unavailable.";
+  else if (simulations.runs.some(isUnresolvedRun))
+    disabledReason = "Resolve the current simulated run first.";
+  else if (!projectAllowsAssignment)
+    disabledReason = "Resume the project before assigning a simulation.";
+  else if (view.quest.status !== "ready" || view.quest.blockedReason)
+    disabledReason = "Assignment requires a Ready, unblocked quest.";
+  else if (!simulations.options.workerAvailable)
+    disabledReason = "The simulation worker is unavailable.";
   return (
     <QuestPage key={id} view={view}>
       <WorkspaceLibraryLinks
@@ -37,6 +60,23 @@ export default async function QuestRoute({
             project.id === view.quest.projectId && project.state === "archived",
         )}
       />
+      <section
+        className="workspace-panel"
+        aria-labelledby="quest-simulations-heading"
+      >
+        <div className="workspace-heading">
+          <h2 id="quest-simulations-heading">Simulated runs</h2>
+          <QuestSimulationAssignment
+            questId={id}
+            disabledReason={disabledReason}
+          />
+        </div>
+        {simulations ? (
+          <SimulationHistory runs={simulations.runs} />
+        ) : (
+          <p>Run history is unavailable.</p>
+        )}
+      </section>
     </QuestPage>
   );
 }

@@ -1,0 +1,129 @@
+import type { CapabilityId } from "./agent-policy";
+
+export const RUN_COMMANDS = [
+  "approve",
+  "deny",
+  "cancel",
+  "accept",
+  "revise",
+  "retry",
+  "discard",
+] as const;
+
+export type RunCommand = (typeof RUN_COMMANDS)[number];
+export type RunScenario = "draft" | "approval";
+export type RunStatus =
+  | "queued"
+  | "running"
+  | "awaiting_approval"
+  | "completed"
+  | "failed"
+  | "cancelled";
+export type RunReviewState =
+  "pending" | "accepted" | "changes_requested" | "discarded";
+export type ScopeItem = {
+  id: string;
+  version: number;
+  title: string;
+  body: string;
+};
+export type RunScope = {
+  goal: string;
+  questTitle: string;
+  questNotes: string | null;
+  items: ScopeItem[];
+  capabilityIds: CapabilityId[];
+  revisionNote?: string;
+};
+
+export type RunSummary = {
+  id: string;
+  questId: string;
+  agentId: string;
+  agentName: string;
+  questTitle: string;
+  previousRunId: string | null;
+  scenario: RunScenario;
+  status: RunStatus;
+  reviewState: RunReviewState | null;
+  goal: string;
+  error: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type RunDetail = {
+  run: RunSummary & { scope: RunScope };
+  events: {
+    sequence: number;
+    type: string;
+    payload: Record<string, unknown>;
+    createdAt: string;
+  }[];
+  artifact: { body: string; checksum: string; createdAt: string } | null;
+  approval: {
+    id: string;
+    action: string;
+    target: string;
+    status: "pending" | "approved" | "denied" | "cancelled";
+    createdAt: string;
+    decidedAt: string | null;
+  } | null;
+  workerAvailable: boolean;
+};
+
+export type AssignmentOptions = {
+  quest: { id: string; title: string; version: number; notes: string };
+  agents: {
+    id: string;
+    name: string;
+    version: number;
+    capabilityIds: CapabilityId[];
+  }[];
+  items: ScopeItem[];
+  workerAvailable: boolean;
+  unavailableReason?: string;
+};
+
+export type QuestRuns = { runs: RunSummary[]; options: AssignmentOptions };
+
+export type Assignment = {
+  requestId: string;
+  questVersion: number;
+  agentId: string;
+  agentVersion: number;
+  goal: string;
+  includeQuestNotes: boolean;
+  items: Pick<ScopeItem, "id" | "version">[];
+  capabilityIds: CapabilityId[];
+  scenario: RunScenario;
+};
+
+const STATUS_LABELS: Record<RunStatus, string> = {
+  queued: "Queued",
+  running: "Running",
+  awaiting_approval: "Awaiting approval",
+  completed: "Completed awaiting review",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
+
+export function runStatusLabel(
+  status: RunStatus,
+  review: RunReviewState | null = null,
+) {
+  if (review === "accepted") return "Accepted";
+  if (review === "changes_requested") return "Changes requested";
+  if (review === "discarded") return "Discarded";
+  return STATUS_LABELS[status];
+}
+
+export function isUnresolvedRun(run: RunSummary) {
+  return (
+    run.status === "queued" ||
+    run.status === "running" ||
+    run.status === "awaiting_approval" ||
+    (run.status === "completed" && run.reviewState === "pending")
+  );
+}

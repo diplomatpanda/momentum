@@ -7,6 +7,7 @@ import { Avatar, CampIcon } from "./art";
 import { ScreenHeading } from "./screens";
 import type { HideoutQuest, HideoutView } from "../lib/hideout";
 import type { AgentProfile } from "../lib/crew";
+import { runStatusLabel } from "../lib/runs";
 import { workspaceLabel } from "../lib/workspace";
 
 export function HideoutHome({
@@ -127,7 +128,11 @@ function AttentionItems({ items }: { items: HideoutQuest[] }) {
           {items.map((item) => (
             <Link
               className="activity-card"
-              href={"/quests/" + item.id}
+              href={
+                item.attentionRun
+                  ? "/runs/" + item.attentionRun.id
+                  : "/quests/" + item.id
+              }
               key={item.id}
             >
               <div className="activity-top">
@@ -141,11 +146,15 @@ function AttentionItems({ items }: { items: HideoutQuest[] }) {
                 </div>
               </div>
               <span className="status-pill">
-                {item.status === "review"
-                  ? "Review"
-                  : item.blockedReason
-                    ? "Blocked"
-                    : workspaceLabel(item.status)}
+                {item.attentionRun?.kind === "approval"
+                  ? "Demo approval"
+                  : item.attentionRun?.kind === "review"
+                    ? "Review simulation"
+                    : item.status === "review"
+                      ? "Review"
+                      : item.blockedReason
+                        ? "Blocked"
+                        : workspaceLabel(item.status)}
               </span>
             </Link>
           ))}
@@ -172,7 +181,7 @@ function CrewSummary({ crew }: { crew: AgentProfile[] | null }) {
       )}
       {crew
         ?.filter((agent) => agent.enabled)
-        .map(({ id, templateId, name, role }) => (
+        .map(({ id, templateId, name, role, currentRun }) => (
           <div className="crew-row" key={id}>
             <Avatar agent={templateId} size="sm" />
             <div>
@@ -181,7 +190,13 @@ function CrewSummary({ crew }: { crew: AgentProfile[] | null }) {
               </strong>
               <span>{role}</span>
             </div>
-            <span className="status-pill">Disconnected</span>
+            {currentRun ? (
+              <Link className="status-pill" href={`/runs/${currentRun.id}`}>
+                {runStatusLabel(currentRun.status)}
+              </Link>
+            ) : (
+              <span className="status-pill">Disconnected</span>
+            )}
           </div>
         ))}
     </section>

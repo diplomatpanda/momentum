@@ -6,6 +6,7 @@ export type HideoutQuest = {
   estimateMinutes: number | null;
   projectId: string | null;
   projectName: string | null;
+  attentionRun?: { id: string; kind: "approval" | "review" };
 };
 
 export type HideoutTrail = {
