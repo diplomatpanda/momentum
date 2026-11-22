@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "scope": "synthetic M14 rehearsal",
+  "scope": "synthetic M26 rehearsal",
   "fixtureRoot": "../../tests/fixtures/vault-inventory",
   "projectSources": ["projects/Project Alpha.md", "projects/Project Beta.md"],
   "quests": [

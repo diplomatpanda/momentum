@@ -32,10 +32,10 @@ path for the complete database, schema, and operations data.
    no partial pilot or resume from a recorded batch boundary.
 3. **M20-03, recovery proof and migration gate.** Restore one representative
    synthetic project with quests, a shared Library item, a binary attachment
-   and an accepted draft. Repeat on the accepted M14 pilot in an isolated
+   and an accepted draft. Repeat on the accepted M26 pilot in an isolated
    destination. Open a restored quest, follow its source, open the attachment
    and verify the accepted artifact against its checksum. Record aggregate
-   results before M14 broadens import. Keep raw recovery bundles private.
+   results before M26 broadens import. Keep raw recovery bundles private.
 
 ## Interfaces and acceptance
 
@@ -50,9 +50,11 @@ proof that the readable export can restore.
 
 ## Dependencies
 
-M20-01 can start with the shipped canonical records. Integrate M14's attachment
-and provenance mapping when its pilot format is available. Include parent,
-prerequisite and milestone links if M13 has shipped. M20-02 can exercise the
-synthetic fixture before the vault pilot. M20-03 uses the actual pilot before
-M14-04 expands. Future migrations that add portable relationships must extend
-the export, restore and round-trip fixture together.
+M20-01 can start with the shipped canonical records. Add M24's asset contract and
+M26's import provenance as they become available. Include the M23 note links,
+memories and collections, M24 gallery order and captions, and M25 people and
+interaction history for batches that use them. Include parent, prerequisite and
+milestone links if M13 has shipped. M20-02 can exercise the synthetic fixture
+before the vault pilot. M20-03 uses the accepted pilot before M26-04 expands.
+Future relationships must extend the export, restore and round-trip fixture
+together.

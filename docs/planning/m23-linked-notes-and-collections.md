@@ -1,0 +1,14 @@
+# M23 — Linked notes, memory and review collections
+
+The owner can follow a note relationship, retrieve a durable memory through a known association, and reopen a curated review collection with its ordering and decisions intact. M8 found ordinary wikilinks, aliases, anchors and block references, along with notes in memory-named areas and query-backed review material. The current Library model supports canonical items, tags, search and project or quest links. [M8 workflow map](../vault-audit/workflow-map.md) · [Data model](../../DATA_MODEL.md)
+
+## Work packages
+
+1. **M23-01 · First PR — canonical note graph.** Add a read model for note-to-note relationships with source item, target item, relation type and optional heading or block anchor. Resolve relative links and aliases during [M26](m26-vault-migration.md) dry runs, retain unresolved and ambiguous targets for review, and preserve the original Markdown. Add backlinks and forward-link views that survive archive and restore. Test a renamed target, a duplicate alias, a heading link, a block reference and a missing target.
+2. **M23-02 · Memory retrieval.** Define a reviewable memory classification using existing Library content and explicit tags or properties. Keep the original note, date and source links. Add retrieval by date, project, quest, tag and full-text search. Add retrieval by person when the M25 relationship contract is available. A memory result shows why it matched and opens the source context. Apply the same explicit context selection to these notes as to other Library items. Test a dated memory linked to a project and a second memory with no classification.
+3. **M23-03 · Curated and review collections.** Add saved collections with a name, ordered members, optional filter definition, source query text and owner decisions. A collection can be manually curated or generated from a reviewed property filter. Preserve its source and show when it was last refreshed. Test a review list where an item is accepted, deferred or dismissed, preserving the decision and order across refresh and reload.
+4. **M23-04 · Migration and recovery proof.** Extend the [M26](m26-vault-migration.md) mapping and [M20](m20-portability.md) export fixtures with graph edges, anchors, memories, collection membership and review decisions. Preserve later edits and remove only unchanged batch-owned relationships during rollback.
+
+## Interfaces and exit
+
+Use canonical content item IDs and versioned relationship records. A stale reorder or decision returns a visible conflict and leaves the prior order intact. Search and detail routes expose link provenance and backlinks. An imported collection never silently changes a project or quest. Exit when a reviewer can follow a renamed note, retrieve a linked memory, reopen a saved review collection and restore all of those relationships from an export.

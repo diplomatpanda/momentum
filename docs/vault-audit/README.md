@@ -1,6 +1,8 @@
 # M8 closeout — the HQ vault
 
-**The migration needs a way to keep a short list of the work that matters this week.** That was the owner's decision when opening the old dashboard. One query can supply eligible candidates, but its filters and sort order do not encode importance. M22 captures the weekly workflow. M14 can start its synthetic import rehearsal independently. [Workflow and batch decisions](workflow-map.md) · [Weekly shortlist brief](../planning/m22-weekly-shortlist.md)
+**The migration needs a way to keep a short list of the work that matters this week.** That was the owner's decision when opening the old dashboard. One query can supply eligible candidates, but its filters and sort order do not encode importance. M22 captures the weekly workflow. M26 can start its synthetic import rehearsal independently. [Workflow and batch decisions](workflow-map.md) · [Weekly shortlist brief](../planning/m22-weekly-shortlist.md)
+
+The coverage matrix is open again for galleries, review lists, memory notes, people and the remaining vault formats. It gives each family a workflow check and identifies which batches depend on M23–M25. The baseline pilot below remains the starting fixture for the M26 dry run. [Expanded coverage matrix](workflow-map.md#content-coverage-and-acceptance)
 
 ## Reproducible inventory
 
@@ -26,6 +28,6 @@ Open the [synthetic expected-results manifest](pilot.json) alongside the [fixtur
 
 1. Open either synthetic project, follow its shared Library source to the embed and verify the PNG checksum. Both projects should lead to one canonical shared record. Report the ambiguous alias with both candidates.
 2. In the example week, both tasks are open. Beta is important this week and Alpha is older. The weekly list contains Beta. Resolving Beta clears the remaining list and leaves a link to the completed work. Alpha stays open. These are acceptance expectations for the future workflow.
-3. Rehearse M14's dry run twice against the same sources and compare stable identities, expected links, exceptions and bytes. M14 owns applying and reversing a batch. M20 owns the isolated restore before broader migration.
+3. Rehearse M26's dry run twice against the same sources and compare stable identities, expected links, exceptions and bytes. M26 owns applying and reversing a batch. M20 owns the isolated restore before broader migration.
 
-**Next migration task:** M14-01 can consume this manifest. Keep weekly planning available in Obsidian until M22 reproduces the owner-confirmed outcome. Nothing from the vault was imported into the live workspace during M8.
+**Next migration task:** M26-01 can consume this manifest. Keep weekly planning available in Obsidian until M22 reproduces the owner-confirmed outcome. Nothing from the vault was imported into the live workspace during M8.

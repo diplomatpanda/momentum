@@ -10,6 +10,6 @@ The owner can open Momentum and answer “What matters this week?” even when m
 
 ## Dependencies and exit
 
-Start the list on shipped quest IDs. Reuse [M13](m13-quest-planning.md) priority and dependency fields as they become available. [M17](m17-movement.md) may summarize a confirmed week later. M14 can preserve historical dashboards and source tasks independently. This milestone gates retiring the weekly planning workflow in Obsidian.
+Start the list on shipped quest IDs. Reuse [M13](m13-quest-planning.md) priority and dependency fields as they become available. [M17](m17-movement.md) may summarize a confirmed week later. M26 can preserve historical dashboards and source tasks independently. This milestone gates retiring the weekly planning workflow in Obsidian.
 
 Use the [M8 pilot](../vault-audit/pilot.json). Two quests are eligible. Only the selected important quest appears on the week. Completing it removes it from remaining work and preserves a link to its source in week history. A later candidate never silently replaces it. Check week rollover, a stale reorder from a second browser, phone layout, and keyboard access.
