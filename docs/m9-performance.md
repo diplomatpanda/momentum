@@ -48,3 +48,22 @@ node scripts/perf/compare.mjs --strict --repeat 5 "$BASELINE_DIR" "$CANDIDATE_DI
 Apply the existing budgets to median run-level percentiles. The assignment workload remains separate from the idle worker pickup budget. Backlog, database and server timing help identify a bottleneck. Retain these measurements with the release evidence.
 
 If Unraid is still unstable, use a disposable workstation to test the variance hypotheses. An Unraid control and comparison are required before changing the production revision.
+
+## November 22, 2026 control result
+
+Both controls ran `d9024a97cc8540590566a05faaeeada3a91491d0` on isolated Unraid services with verified build sources, pinned CPU assignments, Node 22.23.5 and PostgreSQL 17.10. Each API report contains all three tiers, zero request errors and 60 completed Mock jobs with empty queues. Each browser report contains 360 measured navigation samples. The same-revision control failed in both report groups.
+
+| Measure | Run A | Run B | Gate |
+| --- | ---: | ---: | --- |
+| 50k body search p95 | 731.60 ms | 740.74 ms | 600 ms |
+| 50k body search server timing p95 | 721.15 ms | 725.60 ms | Diagnostic |
+| 50k assignment p95 | 117.89 ms | 43.21 ms | 15% repeatability |
+| 50k readiness p95 | 53.26 ms | 28.43 ms | 15% repeatability |
+| Mobile Quests cold TTFB p95 | 69.41 ms | 37.85 ms | 15% repeatability |
+| Mobile Library warm TTFB p95 | 675.78 ms | 881.18 ms | 15% repeatability |
+
+The API control exceeded 15% reciprocal variation on 16 of 33 endpoint p95 measurements. The browser control exceeded it on 6 of 24 TTFB and first-contentful-paint measurements. The highest idle pickup p95 was 965.36 ms and the highest capture p99 was 83.50 ms across both runs.
+
+PostgreSQL scanned all 50,000 matching synthetic rows before sorting the top 11 in the ranked body-search profile. Three Unraid executions took 609–636 ms. A session-local serial plan still scanned all rows and took 579–626 ms. Eight workstation SQL-only executions took 132–170 ms. The broad match and sort account for most of the measured body-search latency. The cause of variation in lower-latency endpoints remains unresolved.
+
+**Release held.** M9-03 remains pending. Use the body-search profile to guide the first optimization once both controls pass on Unraid. Production remains on the M6 revision.

@@ -1,5 +1,10 @@
 # M9 — Performance follow-through
 
+**Release held after the November 22, 2026 controls.** The isolated Unraid runs
+completed with zero API errors and full worker drains. API and browser
+repeatability still exceeded the 15% limit. M9-03 remains pending. The runbook
+records the control results and the 50k search profile. [M9 evidence](../m9-performance.md)
+
 ## Outcome
 
 Momentum can improve measured bottlenecks without turning noisy measurements
