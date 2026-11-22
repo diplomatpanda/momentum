@@ -21,7 +21,7 @@ import { WorkspaceError } from "../workspace";
 import { getDb } from "./client";
 import { getHarnessAvailability } from "./harnesses";
 import { requireRunQueueSlot } from "./run-admission";
-import { recordProjectEvent } from "./workspace";
+import { recordProjectEvent } from "./project-events";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
