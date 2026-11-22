@@ -1,0 +1,53 @@
+# M10 — Maintainable capture and workspace code
+
+## Outcome
+
+The highest-risk maintenance work is chosen from repository evidence and
+validated against real browser behavior. The first pass covers the capture
+outbox because it crosses IndexedDB, the service worker, the idempotent Library
+API, Android share drafts, and reconnect behavior. See the [capture outbox](../../lib/capture-outbox.ts), [service worker](../../public/service-worker.js),
+and [offline decision](../adr/0009-offline-capture-and-source-previews.md).
+
+## Shipped baseline
+
+`capture-outbox.ts` stores pending and conflict records in IndexedDB, replays
+the same request ID, removes a record only after an acknowledged response, and
+defers network failures. The service worker caches only the capture shell and
+immutable static assets. Workspace API responses remain network-only. These
+boundaries are the maintenance contract. A generic client cache or a second
+queue is out of scope.
+
+## Work packages
+
+1. **M10-01, first PR, capture outbox contract.** Add a browser fixture and
+   focused tests for enqueue idempotence, payload conflict, ordering, in-flight
+   sync coalescing, 2xx removal, 409 retention, retry, IndexedDB failure, and
+   refresh during an offline submission. Document the request shape and the
+   service-worker update invariant that existing outbox data survives.
+2. **M10-02, isolate capture synchronization.** Move reconnect and replay coordination
+   out of the standalone capture screen using the existing outbox operations.
+   Preserve exact request IDs, save acknowledgements and conflicts. Stop once the
+   same behavior passes across reload, reconnect and storage failure.
+3. **M10-03, rank the next slice.** Compare project/quest editing with run review
+   using defect history, duplicated validation and uncovered state transitions.
+   Record evidence, user impact and a smallest safe change for each. Refactor the
+   highest-impact demonstrated problem with a regression test. If neither has a
+   demonstrated defect or maintenance cost, close with the evidence.
+
+## Interfaces and acceptance
+
+The outbox record remains keyed by `requestId` and contains only capture text,
+optional context, creation time, status, and a user-facing error. Metrics and
+reports exclude bodies, URLs, credentials, and provider prompts. A synthetic
+offline capture survives reload, syncs once after reconnect, and remains for a
+conflict. A second sync call shares one in-flight operation. Updating the app
+does not delete queued records. The ranked table names its evidence and the
+selected slice removes one measured risk without a new data-loss or keyboard
+regression.
+
+## Dependencies
+
+M10-01 depends on M5-03 and the current capture outbox. M10-02 depends on the
+M10-01 fixtures and may consume M9 reports. M10-03 depends on the approved
+capture refactor. M11 consumes the outbox durability contract and M15 reviews its
+interaction states.

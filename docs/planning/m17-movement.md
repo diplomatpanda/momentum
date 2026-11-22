@@ -1,0 +1,25 @@
+# M17 — Movement, the workspace assistant
+
+## Outcome
+
+The owner can ask Movement for help with current work and receive a source-linked proposal through Momentum’s existing run, artifact, and review lifecycle. Open Movement from Hideout and return to its request history after navigating away.
+
+## Current foundation
+
+The workspace already stores projects, quests, checkpoints, Library references, companions, runs, events, and immutable artifacts. The adapter registry reports current availability and the worker enforces effective permissions. Relevant boundaries are documented in [Agent execution](../../AGENT_EXECUTION.md), [the harness contract](../../worker/adapters/contract.ts), and [the policy module](../../lib/agent-policy.ts).
+
+## Reviewable slices
+
+1. **M17-01 guide.** Add a workspace-guide request that accepts a question and an explicit context set. Assemble only selected project, quest, checkpoint, Library, and run records. Create an ordinary draft run with a stable assistant request ID. Render source references beside the answer, show the disconnected or unavailable state, and let the owner dismiss or save the proposal. The first implementation uses the existing OpenCode or Codex adapter selected through the normal registry.
+2. **M17-02 briefing.** Add an optional Hideout briefing that summarizes active work, blockers, pending reviews, and one next action from factual records. Use local facts on open when enabled and generate a new model summary on explicit request. Cache the reviewed result with its source versions and provide refresh and dismiss controls.
+3. **M17-03 coordinator.** Let the owner describe a goal and receive a proposed project or quest breakdown, companion assignment, and required equipment. Store the proposal as an artifact. Applying any part requires explicit review and uses existing project, quest, and assignment commands.
+
+## Interfaces and safeguards
+
+Today the database requires each attempt to target a quest or a Library enrichment item. Introduce an assistant request target and run kind, maintain exactly one target per run, and extend admission, worker dispatch, review and Runs history together. Existing attempts must still load after the migration. Give Movement an identity independent of the selected harness. Show the question, selected fields, adapter and destination before sending context. Recheck source versions and grants at dispatch. [Current target constraint](../../migrations/0011_library_enrichment.sql)
+
+For “Where did the garden plan stop?”, cite the selected checkpoint or say the evidence is missing. For “What needs my attention?”, list a pending review once with a link to it. Opening Hideout may show a local factual briefing. A new provider-generated briefing requires confirmation of its scope and destination. For “Plan the next planting”, let the owner edit the proposed quests, apply a subset once, then separately confirm each assignment before starting a run. Approval of a plan alone authorizes no execution.
+
+## Acceptance and first PR
+
+The first PR in M17-01 implements one synthetic guide question through the new target and MockAdapter, including history after reload. Expand to a shipped adapter once M21-01 preflight can display the selected context. M17-03 uses M13-01 for dependency-aware breakdown and M21-03 for revision comparison. Tests cover selected-source-only answers, missing evidence, offline runners, cancellation, stale sources and repeated Apply. Exit when the owner can use all three modes and dismiss or revise a proposal before it changes workspace records. Live provider rehearsal requires separate opt-in.

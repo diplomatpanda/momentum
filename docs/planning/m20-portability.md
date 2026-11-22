@@ -1,0 +1,58 @@
+# M20 — Portable export and recovery
+
+## Outcome
+
+The owner can inspect a readable workspace export, restore a bounded pilot into
+a clean Momentum database, and prove recovery before any broad migration. This
+is a product export and restore contract. It is separate from the existing
+operational PostgreSQL backup drill documented in the [M1 closeout](../m1-closeout.md). `pg_dump` and `pg_restore` remain the recovery
+path for the complete database, schema, and operations data.
+
+## Work packages
+
+1. **M20-01, first PR, export contract.** Define a versioned UTF-8 JSONL bundle
+   with a human-readable manifest. Export canonical Library items, tags,
+   archive state, projects, milestones, checkpoints, quests, source links, and
+   project events in deterministic order. Include source provenance, accepted
+   artifact text and checksum, its owning attempt, companion identity and human
+   review decision. Add attachment files addressed by checksum and a manifest
+   mapping them to source records. Preserve stable IDs, versions,
+   original source fields, and timestamps. Include schema version, record
+   counts, and per-record checksums. Omit secrets, runner tokens, native
+   sessions, machine paths, and private operational settings. The first PR
+   exports a synthetic fixture and validates the manifest without touching a
+   live database.
+2. **M20-02, pilot restore.** Add a dry-run validator and an idempotent restore
+   into a clean disposable database. Reject unknown schema versions, duplicate
+   canonical IDs with different checksums, broken references, and incomplete
+   bundles, escaping paths and missing attachment bytes before writes. Preserve
+   unresolved vault references explicitly recorded in the source manifest.
+   Restore in dependency order and report counts,
+   conflicts, skipped records, and checksums. An interrupted restore must leave
+   no partial pilot or resume from a recorded batch boundary.
+3. **M20-03, recovery proof and migration gate.** Restore one representative
+   synthetic project with quests, a shared Library item, a binary attachment
+   and an accepted draft. Repeat on the accepted M14 pilot in an isolated
+   destination. Open a restored quest, follow its source, open the attachment
+   and verify the accepted artifact against its checksum. Record aggregate
+   results before M14 broadens import. Keep raw recovery bundles private.
+
+## Interfaces and acceptance
+
+The export command is read-only and writes only the selected bundle. Restore
+does not invoke workers, agents, providers, or external actions. A text editor
+can read the manifest and JSONL records. Two exports of the same fixture are
+byte-stable apart from an explicitly excluded generation field. Round-trip
+restore preserves IDs, source links, archive state, event order, and checksums.
+The pilot passes after a forced interruption and retry. A PostgreSQL backup
+test remains separately labeled as operational recovery and is not accepted as
+proof that the readable export can restore.
+
+## Dependencies
+
+M20-01 can start with the shipped canonical records. Integrate M14's attachment
+and provenance mapping when its pilot format is available. Include parent,
+prerequisite and milestone links if M13 has shipped. M20-02 can exercise the
+synthetic fixture before the vault pilot. M20-03 uses the actual pilot before
+M14-04 expands. Future migrations that add portable relationships must extend
+the export, restore and round-trip fixture together.
