@@ -5,16 +5,16 @@ import type {
   ProjectCheckpoint,
   ProjectEvent,
   ProjectState,
-  Quest,
   QuestStatus,
   Workspace,
   ProjectView,
   QuestView,
 } from "../workspace";
 import { WorkspaceError } from "../workspace";
+import { recordProjectEvent } from "./project-events";
+import { mapQuestRow } from "./workspace-projections";
 
 type Row = Record<string, unknown>;
-type Tx = ReturnType<typeof getDb>["sql"];
 
 function date(value: unknown) {
   return value instanceof Date ? value.toISOString() : String(value);
@@ -35,23 +35,6 @@ function project(row: Row): Project {
           savedAt: date(row.checkpoint_at),
         }
       : null,
-    createdAt: date(row.created_at),
-    updatedAt: date(row.updated_at),
-    version: Number(row.version),
-  };
-}
-export function mapQuestRow(row: Row): Quest {
-  return {
-    id: String(row.id),
-    projectId: row.project_id ? String(row.project_id) : null,
-    sourceItemId: row.source_item_id ? String(row.source_item_id) : null,
-    ...(row.active_run_id ? { activeRunId: String(row.active_run_id) } : {}),
-    title: String(row.title),
-    notes: String(row.notes ?? ""),
-    estimateMinutes:
-      row.estimate_minutes == null ? null : Number(row.estimate_minutes),
-    status: String(row.status) as QuestStatus,
-    blockedReason: String(row.blocked_reason ?? "").trim() || null,
     createdAt: date(row.created_at),
     updatedAt: date(row.updated_at),
     version: Number(row.version),
@@ -87,15 +70,6 @@ function event(row: Row): ProjectEvent {
     payload,
     createdAt: date(row.created_at),
   };
-}
-
-export async function recordProjectEvent(
-  tx: Tx,
-  projectId: string,
-  type: string,
-  payload: Record<string, unknown>,
-) {
-  await tx`INSERT INTO project_events (id, project_id, event_type, payload, created_at) VALUES (${crypto.randomUUID()}, ${projectId}, ${type}, ${JSON.stringify(payload)}::text::jsonb, ${new Date().toISOString()})`;
 }
 
 export async function getWorkspace(): Promise<Workspace> {

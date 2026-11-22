@@ -1,6 +1,7 @@
 import { getDb } from "./client";
 import { WorkspaceError } from "../workspace";
-import { mapQuestRow, recordProjectEvent } from "./workspace";
+import { recordProjectEvent } from "./project-events";
+import { mapQuestRow } from "./workspace-projections";
 import type {
   LibraryDestinations,
   LibraryReference,
@@ -8,6 +9,8 @@ import type {
 } from "../workspace-library";
 
 type Row = Record<string, unknown>;
+type Tx = ReturnType<typeof getDb>["sql"];
+
 function reference(row: Row): LibraryReference {
   return {
     id: String(row.id),
@@ -15,6 +18,13 @@ function reference(row: Row): LibraryReference {
     kind: String(row.kind),
     status: String(row.status) as "active" | "archived",
   };
+}
+
+async function lockLibraryItem(tx: Tx, itemId: string) {
+  const item =
+    await tx`SELECT id,title,status FROM content_items WHERE id=${itemId} FOR UPDATE`;
+  if (!item[0]) throw new WorkspaceError("Library item not found.", 404);
+  return item[0];
 }
 
 export async function getLibraryProjectOptions() {
@@ -125,9 +135,7 @@ export async function setWorkspaceLinkInTransaction(
   tx: ReturnType<typeof getDb>["sql"],
   input: WorkspaceLinkInput,
 ) {
-  const item =
-    await tx`SELECT id,title,status FROM content_items WHERE id=${input.itemId} FOR UPDATE`;
-  if (!item[0]) throw new WorkspaceError("Library item not found.", 404);
+  const item = await lockLibraryItem(tx, input.itemId);
   const destination = await lockDestination(
     tx,
     input.kind,
@@ -137,7 +145,7 @@ export async function setWorkspaceLinkInTransaction(
     if (input.linked) return true;
     throw new WorkspaceError("The quest’s source item stays linked.", 409);
   }
-  if (input.linked && item[0].status === "archived")
+  if (input.linked && item.status === "archived")
     throw new WorkspaceError(
       "Restore the Library item before linking it.",
       409,
@@ -157,7 +165,7 @@ export async function setWorkspaceLinkInTransaction(
       input.linked ? "library_linked" : "library_unlinked",
       {
         itemId: input.itemId,
-        itemTitle: item[0].title,
+        itemTitle: item.title,
         destinationKind: input.kind,
         destinationId: input.destinationId,
       },
@@ -173,13 +181,11 @@ export async function convertLibraryItemToQuest(input: {
 }) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
-    const item =
-      await tx`SELECT id,title,status FROM content_items WHERE id=${input.itemId} FOR UPDATE`;
-    if (!item[0]) throw new WorkspaceError("Library item not found.", 404);
+    const item = await lockLibraryItem(tx, input.itemId);
     const existing =
       await tx`SELECT * FROM quests WHERE source_item_id=${input.itemId} FOR UPDATE`;
     if (existing[0]) return { quest: mapQuestRow(existing[0]), created: false };
-    if (item[0].status === "archived")
+    if (item.status === "archived")
       throw new WorkspaceError(
         "Restore the Library item before making a quest.",
         409,
@@ -197,7 +203,7 @@ export async function convertLibraryItemToQuest(input: {
         {
           questId: id,
           itemId: input.itemId,
-          itemTitle: item[0].title,
+          itemTitle: item.title,
           questTitle: input.title,
         },
       );
