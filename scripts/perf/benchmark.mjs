@@ -265,10 +265,13 @@ async function measure(label, fn, count = 1) {
   return { label, ...summarize(samples, errors) };
 }
 
-async function request(base, path, init) {
-  const response = await fetch(`${base}${path}`, init);
+export async function request(base, path, init) {
+  const response = await fetch(`${base}${path}`, {
+    ...init,
+    signal: AbortSignal.timeout(15_000),
+  });
+  await response.arrayBuffer();
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response;
 }
 
 async function measureDatabase(sql) {
@@ -607,7 +610,7 @@ async function main() {
         prefix: PREFIX,
         epoch: FIXTURE_EPOCH,
         order: "offset ascending",
-        shapeVersion: 1,
+        shapeVersion: 2,
       },
       privacy: {
         rawInputsStored: false,

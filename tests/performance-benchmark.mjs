@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   assertSafeBenchmarkDatabase,
   percentile,
+  request,
   summarize,
 } from "../scripts/perf/benchmark.mjs";
 import {
@@ -35,6 +36,16 @@ test("empty performance samples remain explicit", () => {
     minMs: null,
     maxMs: null,
   });
+});
+
+test("a benchmark request consumes its response before returning", async (t) => {
+  const readBody = t.mock.fn(async () => new ArrayBuffer(0));
+  t.mock.method(globalThis, "fetch", async () => ({
+    ok: true,
+    arrayBuffer: readBody,
+  }));
+  await request("http://127.0.0.1:3000", "/health");
+  assert.equal(readBody.mock.callCount(), 1);
 });
 
 test("benchmark database guard only accepts loopback admin URLs", () => {
