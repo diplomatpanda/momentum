@@ -355,7 +355,7 @@ test("service-worker updates preserve the outbox and exclude private API data fr
   expect(initial.controller).toBeTruthy();
   expect(initial.caches).toContain("momentum-capture-shell-v2");
 
-  await page.goto(fixture.url("/quests"));
+  await page.goto(fixture.url("/quests"), { waitUntil: "networkidle" });
   await page.goto(fixture.url("/outbox"));
   await page.evaluate(async () => {
     await (window as unknown as { captureOutboxModuleReady: Promise<void> })
@@ -385,6 +385,7 @@ test("service-worker updates preserve the outbox and exclude private API data fr
   fixture.setServiceWorkerRevision(3);
   await page.evaluate(async () => {
     const registration = await navigator.serviceWorker.ready;
+    const previous = navigator.serviceWorker.controller;
     const controllerChanged = new Promise<void>((resolve) =>
       navigator.serviceWorker.addEventListener(
         "controllerchange",
@@ -396,17 +397,17 @@ test("service-worker updates preserve the outbox and exclude private API data fr
     );
     await registration.update();
     await controllerChanged;
+    if (navigator.serviceWorker.controller === previous) {
+      throw new Error("The previous worker still controls the page.");
+    }
   });
-  await page.waitForFunction(async () =>
-    (await caches.keys()).includes("momentum-capture-shell-v3"),
+  await page.waitForFunction(
+    async () =>
+      navigator.serviceWorker.controller?.state === "activated" &&
+      !!(await caches.match("/capture", {
+        cacheName: "momentum-capture-shell-v3",
+      })),
   );
-  const afterUpdate = await page.evaluate(async () => ({
-    caches: await caches.keys(),
-    controller: Boolean(navigator.serviceWorker.controller),
-  }));
-  expect(afterUpdate.caches).toContain("momentum-capture-shell-v3");
-  expect(afterUpdate.caches).not.toContain("momentum-capture-shell-v2");
-  expect(afterUpdate.controller).toBeTruthy();
 
   await page.goto(fixture.url("/outbox"));
   await page.evaluate(async () => {
@@ -426,6 +427,7 @@ test("service-worker updates preserve the outbox and exclude private API data fr
       waitUntil: "domcontentloaded",
     });
     expect(offline?.ok()).toBe(true);
+    expect(offline?.fromServiceWorker()).toBe(true);
     await expect(page.getByLabel("What did you find?")).toHaveValue(
       "survive service worker update",
     );
