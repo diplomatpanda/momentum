@@ -89,3 +89,36 @@ M10-01 depends on M5-03 and the current capture outbox. M10-02 depends on the
 M10-01 fixtures and may consume M9 reports. M10-03 depends on the approved
 capture refactor. M11 consumes the outbox durability contract and M15 reviews its
 interaction states.
+
+## Closeout
+
+**Complete on November 22, 2026.** Momentum PRs #33–35 delivered the capture
+contract, synchronization and review recovery. Operations PR #38 pinned
+`9873c837f3881cbbeeda0492f70ed08e0c1bafd0` from Momentum `main`.
+The merged tree matched the isolated Unraid rehearsal.
+
+- M10-01 passed all 16 characterization checks on the shipped M27 runtime,
+  before the M10 application changes.
+- `npm run verify` passed on Windows and Linux. `npm run verify:integration`
+  passed in isolated Linux with PostgreSQL 17 and Chromium. The 250 enabled
+  desktop and phone checks, queue admission check, 12 mock-worker browser
+  checks, three storage checks, and 13 worker checks passed. The main
+  browser pass had 28 expected skips.
+- The standalone rehearsal passed 59 browser checks with one expected skip.
+  It proved worker activation and cached offline capture, idempotent replay
+  after a real interrupted write, Undo, retained rejected drafts, and recovery
+  from a stale review decision. A fixture cleanup correction cleared the seeded
+  quest and run. Independent checks confirmed the review and Crew cases can use
+  the same test database in sequence.
+- All 38 operations checks and the PostgreSQL backup restore drill passed.
+  The previous healthy release, `c78d9a7a45af5209d22dff0dcd4b89ea12d05bbb`,
+  is the rollback reference.
+- The live release marker and source link matched the pinned commit. All seven
+  runtime containers were healthy, HTTPS readiness passed, and PostgreSQL
+  reported 14 applied migrations. The live capture shell remained interactive
+  after a service-worker-controlled offline reload at 1366 × 900 and
+  393 × 844. The Library, Runs, and Share routes also passed read-only checks.
+
+Previously queued shares keep their original request IDs and can be recovered
+through Capture on the same browser and origin. New shares can also resume on
+their share page. Physical installed Android verification belongs to M11.

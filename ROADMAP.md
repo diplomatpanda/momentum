@@ -83,13 +83,13 @@ shipped. M6-04 and M7 were retired.
 ## After M6 — planned milestones
 
 Start with the [planning index](docs/planning/README.md) for dependencies,
-parallel first tasks and release evidence. Each linked brief describes future work.
+parallel first tasks and release evidence. Each linked brief records its scope and release evidence.
 
 | Milestone | Owner outcome |
 | --- | --- |
 | [M8 · Vault discovery (complete)](docs/planning/m08-vault-discovery.md) | Verified inventory, workflow decisions and a synthetic migration handoff. |
 | [M9 · Web performance (complete)](docs/planning/m09-performance.md) | Benchmark tooling and Unraid evidence delivered. Optimization and deployment deferred after the controls failed. |
-| [M10 · Maintainability](docs/planning/m10-maintainability.md) | Make capture synchronization easier to test and change safely. |
+| [M10 · Maintainability](docs/planning/m10-maintainability.md) | **Complete.** Verify durable capture through reconnect and update, and recover stale run reviews. |
 | [M11 · PWA and offline work](docs/planning/m11-offline-work.md) | Carry selected projects and quests offline alongside the capture outbox. |
 | [M12 · Project continuity](docs/planning/m12-project-continuity.md) | Reopen a project and understand its goal, current state and next action. |
 | [M13 · Quest planning](docs/planning/m13-quest-planning.md) | Break down work, repeat useful routines and plan across projects. |
@@ -110,8 +110,8 @@ parallel first tasks and release evidence. Each linked brief describes future wo
 M8's [coverage matrix](docs/vault-audit/workflow-map.md) identifies the
 workflow checks for each M26 batch. The staged migration previously used M14.
 
-M27 is the current maintenance milestone. It coordinates with M10's capture
-outbox work and M21's execution lifecycle without replacing either boundary.
+M27 delivered the shared maintenance work. M10 verified capture durability and
+stale review recovery. M11 builds on the capture contract.
 
 ## Priority rule
 

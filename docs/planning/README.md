@@ -4,13 +4,13 @@ These briefs start from the M6 release at `f44c9e7`. Treat each exit scenario as
 
 ## Where to begin
 
-M8 delivered its verified inventory and synthetic handoff. M9 delivered its benchmark tooling and Unraid evidence. M27-01 is the current maintenance entry point. M10-01, M21-01 and the M26-01 synthetic import dry run can start independently.
+M8 delivered its verified inventory and synthetic handoff. M9 delivered its benchmark tooling and Unraid evidence. M27 delivered shared maintenance and verification. M10 shipped capture recovery and stale review handling. M11 can build on the verified capture contract. M21-01 and the M26-01 synthetic import dry run can start independently.
 
 | Brief | First reviewable task | Dependency or handoff |
 | --- | --- | --- |
 | [M8 · Vault discovery](m08-vault-discovery.md) | Complete. | The inventory, coverage decisions and synthetic cases guide M22–M26. |
 | [M9 · Performance](m09-performance.md) | Complete at the owner's direction. | The controls still exceeded 15% variation. Resume M9-03 when both Unraid controls pass. |
-| [M10 · Maintainability](m10-maintainability.md) | Characterize the capture outbox failure and retry paths. | Coordinate changes to outbox code with M11. Independent measurements can begin immediately. |
+| [M10 · Maintainability](m10-maintainability.md) | Complete. Durable capture and stale review recovery are live. | M11 reuses the capture and update checks. |
 | [M11 · PWA and offline work](m11-offline-work.md) | Exercise the installed capture shell and its update behavior. | Read-only selected work can use today's project and quest data. Reuse M10's retry checks when touching capture. |
 | [M12 · Project continuity](m12-project-continuity.md) | Specify and test a factual project overview from current records. | Use current quest eligibility first. M13 extends eligibility with prerequisites. |
 | [M13 · Quest planning](m13-quest-planning.md) | Introduce prerequisite links and reject cycles. | Portfolio uses M12's overview. Later M13 slices add routines and batch planning. |
@@ -26,11 +26,11 @@ M8 delivered its verified inventory and synthetic handoff. M9 delivered its benc
 | [M24 · Media library and galleries](m24-media-galleries.md) | Establish the media record and original-file contract with synthetic images. | M26 imports through this storage contract. M20 exercises gallery recovery. |
 | [M25 · People and relationships](m25-people-and-relationships.md) | Model two similar names with distinct identities and source links. | Contact batches require identity checks and follow-up workflow evidence. |
 | [M26 · Vault migration](m26-vault-migration.md) | Dry-run the baseline pilot and add cases from the M8 matrix. | Each workflow must pass its own checks. Broader batches also require M20's pilot restore. |
-| [M27 · Code quality and agent maintainability](m27-maintainability.md) | Update the maintainer guide and establish repeatable verification. | Shared API and database seams follow the baseline. M10 keeps capture synchronization and M21 keeps execution policy and lifecycle. |
+| [M27 · Code quality and agent maintainability](m27-maintainability.md) | Complete. The maintainer guide and verification commands are available. | Use the shared API and database seams for future changes. |
 
 ## Scheduling decisions
 
-[M8's audit](../vault-audit/README.md) supplies the verified inventory and a baseline synthetic pilot. Its coverage matrix adds acceptance cases for M22–M25 and names the affected batches. M26 is the staged migration previously labeled M14. Reserve M14 for historical references. M27 is the active maintenance milestone.
+[M8's audit](../vault-audit/README.md) supplies the verified inventory and a baseline synthetic pilot. Its coverage matrix adds acceptance cases for M22–M25 and names the affected batches. M26 is the staged migration previously labeled M14. Reserve M14 for historical references.
 
 - **Ready from shipped M6:** measurement, outbox characterization, PWA baselining, the project overview, the current UX audit, synthetic harness fixtures and the agent preflight. Use private rehearsal data or synthetic fixtures as each brief specifies. A performance claim needs a stable control on the same revision and runtime.
 - Rehearse identities, links and attachment checks with the baseline pilot. Add the expanded cases before switching their workflows. Prove isolated recovery before widening batches.
