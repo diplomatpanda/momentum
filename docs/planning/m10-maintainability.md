@@ -47,6 +47,35 @@ does not delete queued records. The ranked table names its evidence and the
 selected slice removes one measured risk without a new data-loss or keyboard
 regression.
 
+## M10-01 baseline contract and findings
+
+The first contract suite is `tests/m10-capture-outbox.spec.ts`. It uses a
+real Chromium IndexedDB, a loopback HTTP proxy, and the current service-worker
+source plus a versioned source variant. The suite records these invariants:
+
+- the outbox is keyed by `requestId`; enqueueing the same payload twice leaves
+  one record, while a changed payload raises a conflict without overwriting the
+  original;
+- pending records replay in `createdAt` order, concurrent sync calls share one
+  in-flight operation, and a `409` remains in IndexedDB until explicit retry;
+- IndexedDB errors do not send or discard a pending record;
+- the capture shell remains available after a true offline reload;
+- an activated service-worker update preserves the outbox and keeps `/api/*`
+  responses out of the shell cache. The shell cache is revisioned and the
+  previous revision is removed only after activation.
+
+| Baseline finding | User impact |
+| --- | --- |
+| Background replay treated any 2xx as confirmation. The foreground form checked for an item. | An ambiguous replay reply could delete the only durable browser copy. |
+| Foreground saves deleted the queued copy on non-retryable 4xx replies. | Reloading after a rejected submission could lose the exact draft. |
+| Background acknowledgement returned counts while the form kept the previous request ID. | The form could still offer a retry for a capture already saved. |
+| Android share handoff generated a capture ID separate from the opaque share ID. | An offline reload of the share page could not find the handed-off draft. |
+
+`POST /api/library` receives a UUID v4 request ID, exact text, and optional
+context. It returns `201` for a new item and `200` for an exact replay of an
+active item. A `409` identifies incompatible content or an archived item. The
+capture shell and app data keep separate browser storage boundaries.
+
 ## Dependencies
 
 M10-01 depends on M5-03 and the current capture outbox. M10-02 depends on the
