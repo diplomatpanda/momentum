@@ -71,9 +71,12 @@ runners with the existing Codex and Cursor subscription accounts.
 - **M6-03:** Verify a restricted Codex adapter through the workstation relay
   with GPT-6 Luna and the existing ChatGPT sign-in. Prove authorization,
   scope revocation, cancellation, recovery, and artifact review.
-- **M6-04:** Verify the Cursor headless interface with Grok 4.7 and the existing
-  Cursor subscription. Enable the adapter after its model, allowance,
-  and runtime restrictions are verified.
+- **M6-04 — Deferred:** Qualify an on-demand Cursor runner for Grok 4.7 using
+  the existing subscription. The Docker sandbox check failed. Resume after
+  Intel VT-x is enabled in the Unraid host firmware and VM Manager is running.
+  Then qualify the isolated Linux guest and review one authorized synthetic
+  draft before enabling Cursor in the private app. See the
+  [runtime decision](docs/adr/0011-cursor-runtime-qualification.md).
 - **M6-05:** Add a Runs view for pending reviews and past attempts across
   quest assignments and Library suggestions.
 
@@ -94,5 +97,5 @@ artifact, and accessibility gates as OpenCode.
 ## Priority rule
 
 The MVP is M0–M2. The first real **agent-enabled** release adds M3–M4.
-Codex and Cursor start on the workstation in M6 and move to always-on
-services in M7 after provider and runtime checks pass.
+M6 covers on-demand runners. M7 covers always-on services after each
+provider and runtime passes qualification.

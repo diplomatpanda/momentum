@@ -12,7 +12,13 @@ If the restricted Docker executor cannot initialize the sandbox, qualify a dedic
 
 Use the existing private Unix socket between relay and executor. Stop and drain the old relay before moving its enrollment to the guest. Mount no host shares, Docker socket or other provider profiles in the executor. Enroll the guest through Cursor's native sign-in. A private guest network alone does not enforce the egress policy.
 
-The November 2026 rehearsal failed the vendor preflight with exit 2 on both the pinned Docker image and its Bubblewrap candidate. The latter contained a root-owned executable but could not create the required namespace. The candidate was rejected before sign-in. The Unraid host exposed no KVM device or hardware virtualization flag and its VM Manager was disabled. The guest and production enrollment are pending.
+## Deferred in November 2026
+
+Both the pinned Docker image and its Bubblewrap candidate failed the vendor preflight with exit 2. The candidate had a root-owned Bubblewrap executable and failed to create the required namespace. The rehearsal database contains three failed Cursor attempts and one completed Codex draft. The final offline checks used no subscription allowance.
+
+Unraid's built-in hardware check failed. The Xeon supports Intel VT-x, and Unraid exposed neither the CPU flag nor `/dev/kvm`. Resume at the HP Z840 console with **F10 → Security → System Security → Virtualization Technology (VTx)**. After saving and returning to Unraid, enable **VM Manager**, verify KVM and libvirt, and qualify the dedicated Linux guest. Once the offline checks pass, verify subscription sign-in and included allowance, then obtain authorization for one synthetic Cursor draft.
+
+The local rehearsal can be restarted from its saved database and configuration. The private attempt receipts prevent resubmission under an earlier approval. Cursor remains unavailable in production.
 
 ## Activation and recovery
 
