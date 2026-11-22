@@ -42,7 +42,7 @@ Scope the coding agent to one milestone and one focused commit/PR at a time. Inc
 - **M4-01:** Add a typed adapter contract and registry over the existing PostgreSQL worker and canonical run records. Preserve MockAdapter as the deterministic default. Store adapter, model, version, native session, and truthful connection metadata per attempt.
 - **M4-02:** Integrate the pinned OpenCode 1.19.3 local serve API behind a dedicated isolated runner. Start with read-only research and drafting. Supply only explicitly selected notes and Library items, deny all tools, enforce one runner job, timeouts, leases, fences, and crash-safe cancellation.
 - **M4-03:** Extend assignment and review with harness compatibility, real event normalization, source references, immutable artifacts, revision attempts, and explicit human acceptance. Live approval scenarios remain unsupported until a harness exposes a safe approval boundary.
-- **M4-04:** Add Codex compatibility fixtures and registry contracts for future harnesses. Defer live Codex and Cursor integrations to M6.
+- **M4-04:** Add Codex compatibility fixtures and registry contracts for future harnesses.
 
 **Exit:** Assign a scoped research or draft quest from the phone. Verify the
 real adapter's events and provenance, then review and accept or revise its
@@ -59,8 +59,8 @@ stored artifact.
 
 ## M6 — Performance and expansion
 
-M6 owns the next harness integrations after the OpenCode release has proven
-useful in daily work. Codex and Cursor remain paused until this milestone.
+M6 measures the private LAN deployment and introduces on-demand Codex
+execution using the existing ChatGPT subscription.
 
 - **M6-01:** Establish performance baselines for page loads, search, capture,
   assignment, worker throughput, database queries, and hosted inference
@@ -68,24 +68,16 @@ useful in daily work. Codex and Cursor remain paused until this milestone.
 - **M6-02:** Improve responsiveness and resource use across mobile and desktop,
   including queue backpressure, bounded concurrency, caching, and database
   indexing where measurements justify each change.
-- **M6-03:** Verify and integrate a restricted Codex adapter behind the shared
-  registry. Prove programmatic authorization, scope revocation, cancellation,
-  duplicate delivery handling, and artifact review in an isolated fixture and
-  disposable deployment.
-- **M6-04:** Verify and integrate a restricted Cursor adapter only after its
-  supported interface, authorization model, and execution boundary are
-  documented. Preserve companion identity, canonical Momentum runs, and
-  review history across harnesses.
-- **M6-05:** Expand useful work surfaces and integrations selected from real
-  usage, with explicit permissions, reviewable effects, and responsive
-  accessibility coverage.
+- **M6-03:** Verify a restricted Codex adapter through the workstation relay
+  with GPT-6 Luna and the existing ChatGPT sign-in. Prove authorization,
+  scope revocation, cancellation, recovery, and artifact review.
+- **M6-05:** Add a Runs view for pending reviews and past attempts across
+  quest assignments and Library suggestions.
 
-**M6 exit:** Measured performance budgets hold on the private LAN, and any
-new harness has passed the same adapter, permission, cancellation, recovery,
-artifact, and accessibility gates as OpenCode.
+**M6 exit:** Measured performance budgets hold on the private LAN. Codex
+passes adapter, permission, cancellation, recovery, artifact, and accessibility
+checks. Runs is available on the private deployment.
 
 ## Priority rule
 
 The MVP is M0–M2. The first real **agent-enabled** release adds M3–M4.
-Codex and Cursor are M6 work after performance baselines and expansion
-priorities are established.
