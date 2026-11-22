@@ -5,7 +5,7 @@ The owner can open Momentum and answer “What matters this week?” even when m
 ## Work packages
 
 1. **M22-01 · First PR — one weekly list.** Represent a local-calendar week and ordered membership referencing the original quests. Start with a synthetic two-quest week. Include, remove or reorder a quest without changing its project, task status or run history. Save with a version check and reopen from a second browser. Show the source and project for each entry.
-2. **M22-02 · Choose the week.** Offer a compact selection of candidates from active work and show the concrete reason each is available. Let the owner decide what stays and in which order. The initial design shows up to three suggestions, with access to other open work. Treat three as a proposed display size. Never infer the owner's weekly choice from source age, an imported checkbox, or a dashboard's sort order.
+2. **M22-02 · Choose the week.** Suggest up to three eligible quests from active work and show the concrete reason each is available. Let the owner choose and reorder the week's list, with access to other open work. Persist that selection and order when suggestions change. Use the owner's choice as the source of weekly importance. [Owner decision and acceptance case](../vault-audit/scenarios.md)
 3. **M22-03 · Follow through.** Keep the list accessible from Hideout without adding a fifth camp button. Distinguish remaining, newly blocked and completed work. Accepting a reviewed result follows the existing quest lifecycle. At week change, offer explicit carry-forward and preserve the prior week's record.
 
 ## Dependencies and exit

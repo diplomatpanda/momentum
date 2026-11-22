@@ -4,11 +4,11 @@ These briefs start from the M6 release at `f44c9e7`. Treat each exit scenario as
 
 ## Where to begin
 
-M8 has delivered its inventory and reopened the content coverage matrix. M9-01 is next in milestone order. M11-01, M21-01 and the M26-01 synthetic import dry run can start independently.
+M8 has delivered its verified inventory, coverage matrix and synthetic handoff. M9-01 is next in milestone order. M11-01, M21-01 and the M26-01 synthetic import dry run can start independently.
 
 | Brief | First reviewable task | Dependency or handoff |
 | --- | --- | --- |
-| [M8 · Vault discovery](m08-vault-discovery.md) | Use the reopened matrix to confirm each family's workflow. | Inventory and baseline pilot are available. Expanded cases guide M22–M26. |
+| [M8 · Vault discovery](m08-vault-discovery.md) | Complete. | The inventory, coverage decisions and synthetic cases guide M22–M26. |
 | [M9 · Performance](m09-performance.md) | Reproduce same-revision API and browser controls on an isolated rehearsal. | Stable controls precede candidate comparisons. Keep the M6 waiver visible until the measurement is qualified. |
 | [M10 · Maintainability](m10-maintainability.md) | Characterize the capture outbox failure and retry paths. | Coordinate changes to outbox code with M11. Independent measurements can begin immediately. |
 | [M11 · PWA and offline work](m11-offline-work.md) | Exercise the installed capture shell and its update behavior. | Read-only selected work can use today's project and quest data. Reuse M10's retry checks when touching capture. |
@@ -29,7 +29,7 @@ M8 has delivered its inventory and reopened the content coverage matrix. M9-01 i
 
 ## Scheduling decisions
 
-[M8's audit](../vault-audit/README.md) supplies the verified inventory and a baseline synthetic pilot. Its reopened matrix adds acceptance cases for M22–M25 and names the affected batches. M26 is the staged migration previously labeled M14. Reserve M14 for historical references. The next unused milestone ID is M27.
+[M8's audit](../vault-audit/README.md) supplies the verified inventory and a baseline synthetic pilot. Its coverage matrix adds acceptance cases for M22–M25 and names the affected batches. M26 is the staged migration previously labeled M14. Reserve M14 for historical references. The next unused milestone ID is M27.
 
 - **Ready from shipped M6:** measurement, outbox characterization, PWA baselining, the project overview, the current UX audit, synthetic harness fixtures and the agent preflight. Use private rehearsal data or synthetic fixtures as each brief specifies. A performance claim needs a stable control on the same revision and runtime.
 - Rehearse identities, links and attachment checks with the baseline pilot. Add the expanded cases before switching their workflows. Prove isolated recovery before widening batches.

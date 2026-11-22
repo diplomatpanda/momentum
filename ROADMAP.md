@@ -87,7 +87,7 @@ parallel first tasks and release evidence. Each linked brief describes future wo
 
 | Milestone | Owner outcome |
 | --- | --- |
-| [M8 · Vault discovery](docs/planning/m08-vault-discovery.md) | Understand which Obsidian workflows transfer and create additional briefs for gaps the evidence uncovers. |
+| [M8 · Vault discovery (complete)](docs/planning/m08-vault-discovery.md) | Verified inventory, workflow decisions and a synthetic migration handoff. |
 | [M9 · Web performance](docs/planning/m09-performance.md) | Measure and improve the slowest phone and desktop journeys reproducibly. |
 | [M10 · Maintainability](docs/planning/m10-maintainability.md) | Make capture synchronization easier to test and change safely. |
 | [M11 · PWA and offline work](docs/planning/m11-offline-work.md) | Carry selected projects and quests offline alongside the capture outbox. |
@@ -106,7 +106,7 @@ parallel first tasks and release evidence. Each linked brief describes future wo
 | [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | Find people, their interaction history and the next follow-up. |
 | [M26 · Vault migration](docs/planning/m26-vault-migration.md) | Import and verify selected families in reversible batches. |
 
-M8's [reopened coverage matrix](docs/vault-audit/workflow-map.md) identifies the
+M8's [coverage matrix](docs/vault-audit/workflow-map.md) identifies the
 workflow checks for each M26 batch. The staged migration previously used M14.
 
 ## Priority rule

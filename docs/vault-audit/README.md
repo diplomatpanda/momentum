@@ -2,11 +2,11 @@
 
 **The migration needs a way to keep a short list of the work that matters this week.** That was the owner's decision when opening the old dashboard. One query can supply eligible candidates, but its filters and sort order do not encode importance. M22 captures the weekly workflow. M26 can start its synthetic import rehearsal independently. [Workflow and batch decisions](workflow-map.md) · [Weekly shortlist brief](../planning/m22-weekly-shortlist.md)
 
-The coverage matrix is open again for galleries, review lists, memory notes, people and the remaining vault formats. It gives each family a workflow check and identifies which batches depend on M23–M25. The baseline pilot below remains the starting fixture for the M26 dry run. [Expanded coverage matrix](workflow-map.md#content-coverage-and-acceptance)
+The completed matrix records the owner's preferred review, memory and follow-up workflows alongside the vault evidence. It names any unresolved mapping and the M26 batch that needs it. The baseline pilot is the starting fixture for M26-01. Use the synthetic scenarios for the expanded cases. [Coverage matrix](workflow-map.md#content-coverage-and-acceptance) · [Synthetic scenarios](scenarios.md)
 
 ## Reproducible inventory
 
-Two local scans using tool commit `d90b109` and Node 22.14.0 produced byte-identical private reports and byte-identical aggregate reports. A separate verifier compared every relative source path and raw-byte SHA-256 with the acquisition manifest, the copied snapshot and the original vault. The private evidence retains the capture time, tool revision, manifest, dashboard source mapping and per-family sample references. [Aggregate report](aggregate.json) · [Inventory instructions](../../scripts/vault/README.md)
+Two local scans of the November 22, 2026 snapshot using tool commit `d90b109` and Node 22.14.0 produced byte-identical private reports and byte-identical aggregate reports. At capture a verifier matched every included source path and raw-byte SHA-256 to the original. At closeout all snapshot hashes matched the acquisition manifest again, and the saved aggregate matched the committed report. The private evidence retains capture and tool metadata, source checksums and per-family sample references. [Aggregate report](aggregate.json) · [Inventory instructions](../../scripts/vault/README.md)
 
 | Measurement | Result |
 | --- | ---: |

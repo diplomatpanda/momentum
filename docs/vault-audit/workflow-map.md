@@ -12,7 +12,15 @@ The shipped Hideout can select a next quest and show up to three attention items
 
 ## Content coverage and acceptance
 
-Counts are overlapping indicators from the verified snapshot. The owner confirmed the weekly shortlist workflow. Review list rules, memory retrieval cues and contact follow-up habits still need confirmation from representative examples.
+Counts are overlapping indicators from the verified November 22, 2026 snapshot. The owner confirmed the weekly shortlist, both kinds of review collections, memory retrieval by association, and the person-to-follow-up workflow. The [synthetic scenarios](scenarios.md) turn those choices into acceptance checks.
+
+| Workflow | What the private walkthrough established | Decision for the affected batch |
+| --- | --- | --- |
+| Weekly shortlist | The scoped dashboard source has 126 open checkbox rows. The owner wants a short set of suggestions and controls the saved membership and order. | M22 suggests up to three eligible quests with reasons. M26 retains any historical source list. The owner builds the active week through M22. |
+| Review collections | A review-folder sample has list syntax. A separate Dataview sample filters by a source property and uses an explicit sort. The owner wants both modes. | M23 supports manual order and property-based membership. M26 confirms per-list filters, sort rules and available decision history before mapping. Preserve the query as an original when its rule has no verified equivalent. |
+| Memory notes | A memory-folder sample has a resolvable note relationship. The sample provides no explicit date marker. The owner wants retrieval from a related person or project. | M23 follows confirmed associations. M25 supplies people links. In the M26 memory batch, verify the relationship type and use an explicit date only where the source provides one. |
+| People and follow-ups | A people-folder sample contains a date and a follow-up marker. It has no verified note-graph relationship to a project. The owner wants the last interaction, linked work and the next follow-up together. | M25 supplies the workflow. Before the M26 people batch, confirm identity, interaction meaning and project links from the originals. Keep uncertain links unresolved. |
+| Galleries | One sampled multi-image note supplies document order, and each sampled embed resolves to one asset. The embeds carry text after a pipe. The sample supplies no explicit Markdown image alt text. | M24 uses source order and preserves explicit captions and display metadata. In the M26 gallery batch, confirm how to interpret the pipe text and keep its original form. Test a missing asset with the synthetic gallery. |
 
 Use one disposition per record in the M26 plan. **Usable in Momentum** requires a passed workflow check. **Original preserved** requires accessible source bytes, provenance and a verified checksum. **Obsidian workflow still needed** records which interaction remains there, even when Momentum holds a copy of its source. Record exclusions and unresolved mappings separately. Each row below defines a case for expanding the synthetic pilot.
 

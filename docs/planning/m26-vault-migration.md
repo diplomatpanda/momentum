@@ -1,6 +1,6 @@
 # M26 — Migrate selected vault content in reversible batches
 
-Begin M26-01 with the [baseline pilot manifest](../vault-audit/pilot.json) and the [reopened M8 coverage matrix](../vault-audit/workflow-map.md). The baseline exercises identity, task links, alias ambiguity and one attachment. Extend its acceptance coverage with the matrix cases for each family before importing the corresponding personal content.
+Begin M26-01 with the baseline pilot manifest. It exercises identity, task links, alias ambiguity and one attachment. Use the family decisions and synthetic scenarios to extend the checks before importing corresponding personal content. [Baseline pilot manifest](../vault-audit/pilot.json) · [M8 coverage matrix](../vault-audit/workflow-map.md) · [Synthetic scenarios](../vault-audit/scenarios.md)
 
 After accepting a batch, the owner can resume its projects and find the original notes, links and attachments in Momentum. The original vault stays intact. M8 supplies the family map, preservation rules and pilot manifest. Families with unresolved product requirements can stay in Obsidian while other batches move.
 
