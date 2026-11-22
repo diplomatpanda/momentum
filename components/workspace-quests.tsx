@@ -22,6 +22,7 @@ import {
 } from "./workspace-form";
 
 import { ProjectResume } from "./project-resume";
+import { OfflineSnapshotControls } from "./offline-snapshot-controls";
 
 type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
 
@@ -502,6 +503,7 @@ export function ProjectPage({
       {project.description && (
         <p className="workspace-subtitle">{project.description}</p>
       )}
+      <OfflineSnapshotControls kind="project" id={project.id} />
       <ProjectResume view={view} />
       <MilestonePanel project={project} milestones={milestones} />
       {children}
@@ -712,6 +714,7 @@ export function QuestPage({
         )}
         {project?.state === "archived" && <span>Archived project</span>}
       </div>
+      <OfflineSnapshotControls kind="quest" id={quest.id} />
       <section className="workspace-panel">
         <h2>Notes</h2>
         <p className="workspace-subtitle">{quest.notes || "No notes yet."}</p>
