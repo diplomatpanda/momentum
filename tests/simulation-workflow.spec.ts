@@ -1,3 +1,4 @@
+import { isLocalTestTarget } from "./local-test-target";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
@@ -36,12 +37,6 @@ type RunDetail = {
 };
 
 const workerOptIn = process.env.MOMENTUM_WORKER_TEST === "1";
-
-function localOnly(baseURL: string | undefined) {
-  return ["127.0.0.1", "localhost", "[::1]"].includes(
-    new URL(baseURL ?? "http://127.0.0.1").hostname,
-  );
-}
 
 async function json<T>(response: { json(): Promise<unknown> }): Promise<T> {
   return (await response.json()) as T;
@@ -229,7 +224,7 @@ test.describe("M3 simulation workflow", () => {
 
   test.beforeEach(async ({ baseURL }) => {
     test.skip(
-      !workerOptIn || !localOnly(baseURL),
+      !workerOptIn || !isLocalTestTarget(baseURL),
       "M3 worker integration tests require MOMENTUM_WORKER_TEST=1 and a disposable local database.",
     );
   });

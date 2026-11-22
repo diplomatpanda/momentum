@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import postgres from "postgres";
+import { createDisposableDatabase } from "./disposable-database.mjs";
 
 const execute = promisify(execFile);
 
@@ -31,14 +31,12 @@ test(
       process.env.TEST_DATABASE_URL,
       "Set TEST_DATABASE_URL to a disposable PostgreSQL instance with database creation privileges.",
     );
-    const adminUrl = new URL(process.env.TEST_DATABASE_URL);
-    const admin = postgres(adminUrl.href, { max: 1, onnotice: () => {} });
-    const dbName = "momentum_test_" + randomUUID().replaceAll("-", "");
-    const url = new URL(adminUrl);
-    url.pathname = "/" + dbName;
-    const control = postgres(url.href, { max: 1, onnotice: () => {} });
-    let created = false,
-      child;
+    const database = await createDisposableDatabase("momentum_test", {
+      migrate: false,
+      sqlOptions: { max: 1 },
+    });
+    const { sql: control, database: url, close } = database;
+    let child;
     async function stopWeb() {
       if (child && child.exitCode === null && child.signalCode === null) {
         const closed = once(child, "exit");
@@ -79,8 +77,6 @@ test(
       assert.fail("Web did not start");
     }
     try {
-      await admin.unsafe("CREATE DATABASE " + dbName);
-      created = true;
       await startWeb(url.href);
       assert.equal((await fetch(base + "/ready")).status, 503);
       await control`CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`;
@@ -432,7 +428,7 @@ test(
 
       await stopWeb();
       const unavailable = new URL(url);
-      unavailable.pathname = "/" + dbName + "_absent";
+      unavailable.pathname = "/" + url.pathname.slice(1) + "_absent";
       await startWeb(unavailable.href);
       assert.equal((await fetch(base + "/ready")).status, 503);
       assert.equal((await fetch(base + "/api/library")).status, 503);
@@ -446,10 +442,7 @@ test(
       assert.deepEqual(results.quests, []);
     } finally {
       await stopWeb();
-      await control.end();
-      if (created)
-        await admin.unsafe("DROP DATABASE " + dbName + " WITH (FORCE)");
-      await admin.end();
+      await close();
     }
   },
 );

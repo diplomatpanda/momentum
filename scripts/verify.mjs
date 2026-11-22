@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as wait } from "node:timers/promises";
+import { chromium } from "@playwright/test";
+
+const integration = process.argv.includes("--integration");
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([key]) => !/^(MOMENTUM_.*|BASE_URL|DATABASE_URL)$/i.test(key),
+  ),
+);
+
+function node(args, overrides) {
+  execFileSync(process.execPath, args, {
+    env: { ...env, ...overrides },
+    stdio: "inherit",
+  });
+}
+
+function npm(...args) {
+  node([process.env.npm_execpath, ...args]);
+}
+
+async function withMockWorker(sql, fixtureEnv, check) {
+  const worker = spawn(process.execPath, ["worker-dist/worker/main.js"], {
+    env: { ...env, ...fixtureEnv },
+    stdio: "inherit",
+  });
+  const closed = once(worker, "close");
+  try {
+    const deadline = Date.now() + 15_000;
+    while (true) {
+      const [heartbeat] = await sql`SELECT id FROM worker_heartbeat WHERE id=1`;
+      if (heartbeat) break;
+      assert.ok(
+        worker.exitCode === null && Date.now() < deadline,
+        "The fixture worker did not start.",
+      );
+      await wait(100);
+    }
+    check();
+  } finally {
+    worker.kill();
+    await closed;
+  }
+}
+
+async function integrationChecks() {
+  assert.ok(
+    env.TEST_DATABASE_URL,
+    "Set TEST_DATABASE_URL to a disposable PostgreSQL 17 server with database creation privileges.",
+  );
+  const browser = await chromium.launch();
+  await browser.close();
+
+  const { createDisposableDatabase } =
+    await import("../tests/disposable-database.mjs");
+  const database = await createDisposableDatabase("momentum_verify");
+  const { sql, url } = database;
+  try {
+    const [version] = await sql`SHOW server_version_num`;
+    assert.equal(Math.floor(Number(version.server_version_num) / 10000), 17);
+    npm("run", "build");
+    npm("run", "test:storage");
+    npm("run", "test:worker");
+
+    const browserEnv = {
+      DATABASE_URL: url,
+      TEST_DATABASE_URL: url,
+      MOMENTUM_OPENCODE_MODEL: "",
+      MOMENTUM_WORKSTATION_RUNNER_ID: "",
+    };
+    const playwright = ["node_modules/@playwright/test/cli.js", "test"];
+    await sql`UPDATE agents SET enabled=true WHERE template_id='scout'`;
+    await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled)
+      SELECT id, grant_id, true FROM agents CROSS JOIN unnest(ARRAY['read_library','write_draft']) AS grant_id
+      WHERE template_id='scout' ON CONFLICT (agent_id,capability_id) DO UPDATE SET enabled=true`;
+    node(
+      [...playwright, "tests/queue-admission.spec.ts", "--project=desktop"],
+      {
+        ...browserEnv,
+        MOMENTUM_QUEUE_TEST: "1",
+      },
+    );
+    await sql`DELETE FROM worker_heartbeat WHERE id=1`;
+    console.log(
+      "The browser suite skips screenshot capture and live harness checks. Worker and queue checks run separately.",
+    );
+    node([...playwright, "--workers=1"], browserEnv);
+    await sql`DELETE FROM worker_heartbeat WHERE id=1`;
+    await withMockWorker(sql, browserEnv, () => {
+      node(
+        [
+          ...playwright,
+          "tests/simulation-workflow.spec.ts",
+          "tests/cursor-availability.spec.ts",
+          "--workers=1",
+        ],
+        {
+          ...browserEnv,
+          MOMENTUM_WORKER_TEST: "1",
+        },
+      );
+    });
+  } finally {
+    await database.close();
+  }
+}
+
+try {
+  if (integration) {
+    await integrationChecks();
+  } else {
+    for (const check of [
+      "format:check",
+      "lint",
+      "typecheck",
+      "test:adapters",
+      "test:relay",
+      "test:previews",
+    ]) {
+      npm("run", check);
+    }
+    node([
+      "--test",
+      "tests/vault-inventory.test.mjs",
+      "tests/performance-benchmark.mjs",
+    ]);
+    console.log(
+      "Skipped database, production web build, and browser checks. Run npm run verify:integration for those checks.",
+    );
+  }
+  console.log(
+    integration ? "Integration verification passed." : "Verification passed.",
+  );
+} catch (error) {
+  if (typeof error.status !== "number") console.error(error.message);
+  process.exitCode = 1;
+}

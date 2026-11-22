@@ -1,10 +1,6 @@
+import { isLocalTestTarget } from "./local-test-target";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
-function localOnly(baseURL: string | undefined) {
-  return ["127.0.0.1", "localhost", "[::1]"].includes(
-    new URL(baseURL ?? "http://127.0.0.1").hostname,
-  );
-}
 async function capture(request: APIRequestContext, text: string) {
   const response = await request.post("/api/library", {
     data: { text, requestId: crypto.randomUUID() },
@@ -33,7 +29,7 @@ async function archive(
 
 test.beforeEach(async ({ baseURL }) => {
   test.skip(
-    !localOnly(baseURL),
+    !isLocalTestTarget(baseURL),
     "Workspace mutation tests require a disposable local database.",
   );
 });

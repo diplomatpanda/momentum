@@ -1,14 +1,9 @@
+import { isLocalTestTarget } from "./local-test-target";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 type Project = { id: string; version: number };
 type Quest = { id: string; version: number; title: string };
-
-function localOnly(baseURL: string | undefined) {
-  return ["127.0.0.1", "localhost", "[::1]"].includes(
-    new URL(baseURL ?? "http://127.0.0.1").hostname,
-  );
-}
 
 async function createFixture(request: APIRequestContext) {
   const projectResponse = await request.post("/api/projects", {
@@ -105,7 +100,7 @@ test.describe("Cursor runner availability", () => {
     baseURL,
   }) => {
     test.skip(
-      process.env.MOMENTUM_WORKER_TEST !== "1" || !localOnly(baseURL),
+      process.env.MOMENTUM_WORKER_TEST !== "1" || !isLocalTestTarget(baseURL),
       "Run against the disposable local worker stack.",
     );
     const fixture = await createFixture(request);

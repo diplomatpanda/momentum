@@ -1,3 +1,4 @@
+import { isLocalTestTarget } from "./local-test-target";
 import { expect, test } from "@playwright/test";
 import type { Project, ProjectView, Quest } from "../lib/workspace";
 
@@ -7,10 +8,7 @@ test("recovers an exact checkpoint and ranks actionable quests after a pause", a
   baseURL,
   request,
 }) => {
-  test.skip(
-    !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL!).hostname),
-    "Use a disposable local database.",
-  );
+  test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
   const projectResponse = await request.post("/api/projects", {
     data: {
       requestId: crypto.randomUUID(),

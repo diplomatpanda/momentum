@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { promisify } from "node:util";
 import { test } from "node:test";
-import postgres from "postgres";
+import { createDisposableDatabase } from "./disposable-database.mjs";
 import { HarnessRegistry } from "../worker-dist/worker/adapters/registry.js";
 import { createWorker } from "../worker-dist/worker/engine.js";
-
-const execute = promisify(execFile);
 
 function adapter(id, body) {
   const state = { starts: 0, executes: 0, cancels: 0 };
@@ -100,29 +96,16 @@ async function waitFor(sql, runId, predicate) {
 }
 
 async function openHarnessDatabase(prefix) {
-  assert.ok(process.env.TEST_DATABASE_URL);
-  const adminUrl = new URL(process.env.TEST_DATABASE_URL);
-  const name = `${prefix}_${randomUUID().replaceAll("-", "")}`;
-  const database = new URL(adminUrl);
-  database.pathname = `/${name}`;
-  const admin = postgres(adminUrl.href, { max: 1, onnotice: () => {} });
-  const sql = postgres(database.href, { max: 2, prepare: false });
-  await admin.unsafe(`CREATE DATABASE ${name}`);
-  await execute(process.execPath, ["scripts/migrate.mjs"], {
-    env: { ...process.env, DATABASE_URL: database.href },
-    windowsHide: true,
-  });
+  const database = await createDisposableDatabase(prefix);
+  const { sql, url } = database;
   const [{ id: agentId }] =
     await sql`SELECT id FROM agents WHERE template_id='scout'`;
   await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled) VALUES(${agentId},'write_draft',true)`;
-  return { admin, sql, database, agentId, name };
+  return { ...database, database: new URL(url), agentId };
 }
 
-async function closeHarnessDatabase({ admin, sql, name, worker }) {
-  await worker?.sql.end({ timeout: 5 });
-  await sql.end({ timeout: 5 });
-  await admin.unsafe(`DROP DATABASE ${name} WITH (FORCE)`);
-  await admin.end({ timeout: 5 });
+async function closeHarnessDatabase({ close, worker }) {
+  await close({ resources: worker ? [worker] : [] });
 }
 
 test(
@@ -231,31 +214,17 @@ test(
   "harness worker completes one real adapter run and switches adapters without changing companion",
   { timeout: 45_000 },
   async () => {
-    assert.ok(
-      process.env.TEST_DATABASE_URL,
-      "Set TEST_DATABASE_URL to a disposable PostgreSQL instance.",
-    );
-    const adminUrl = new URL(process.env.TEST_DATABASE_URL);
-    const name = `momentum_harness_${randomUUID().replaceAll("-", "")}`;
-    const database = new URL(adminUrl);
-    database.pathname = `/${name}`;
-    const admin = postgres(adminUrl.href, { max: 1, onnotice: () => {} });
-    const sql = postgres(database.href, { max: 2, prepare: false });
-    let created = false;
+    const database = await createDisposableDatabase("momentum_harness");
+    const { sql, url } = database;
+    let worker;
     try {
-      await admin.unsafe(`CREATE DATABASE ${name}`);
-      created = true;
-      await execute(process.execPath, ["scripts/migrate.mjs"], {
-        env: { ...process.env, DATABASE_URL: database.href },
-        windowsHide: true,
-      });
       const [{ id: agentId }] =
         await sql`SELECT id FROM agents WHERE template_id='scout'`;
       await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled) VALUES(${agentId},'write_draft',true)`;
       const first = adapter("fixture-one", "first adapter result");
       const second = adapter("codex", "Codex compatibility fixture result");
       const registry = new HarnessRegistry([first, second]);
-      const worker = createWorker(database.href, registry);
+      worker = createWorker(url, registry);
       const one = await seed(sql, agentId, first.descriptor.id, "one");
       await worker.runOnce();
       const complete = await waitFor(
@@ -295,11 +264,8 @@ test(
         )[0].count,
         "1",
       );
-      await worker.sql.end({ timeout: 5 });
     } finally {
-      await sql.end({ timeout: 5 });
-      if (created) await admin.unsafe(`DROP DATABASE ${name} WITH (FORCE)`);
-      await admin.end({ timeout: 5 });
+      await database.close({ resources: [worker] });
     }
   },
 );
@@ -308,22 +274,12 @@ test(
   "revoking equipment during a run interrupts the adapter before another result can be saved",
   { timeout: 45_000 },
   async () => {
-    assert.ok(process.env.TEST_DATABASE_URL);
-    const adminUrl = new URL(process.env.TEST_DATABASE_URL);
-    const name = `momentum_revocation_${randomUUID().replaceAll("-", "")}`;
-    const database = new URL(adminUrl);
-    database.pathname = `/${name}`;
-    const admin = postgres(adminUrl.href, { max: 1, onnotice: () => {} });
-    const sql = postgres(database.href, { max: 1, prepare: false });
-    let created = false;
+    const database = await createDisposableDatabase("momentum_revocation", {
+      sqlOptions: { max: 1 },
+    });
+    const { sql, url } = database;
     let worker;
     try {
-      await admin.unsafe(`CREATE DATABASE ${name}`);
-      created = true;
-      await execute(process.execPath, ["scripts/migrate.mjs"], {
-        env: { ...process.env, DATABASE_URL: database.href },
-        windowsHide: true,
-      });
       const [{ id: agentId }] =
         await sql`SELECT id FROM agents WHERE template_id='scout'`;
       await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled) VALUES(${agentId},'write_draft',true)`;
@@ -342,7 +298,7 @@ test(
             );
         });
       };
-      worker = createWorker(database.href, new HarnessRegistry([fixture]));
+      worker = createWorker(url, new HarnessRegistry([fixture]));
       const run = await seed(sql, agentId, fixture.descriptor.id, "revocation");
       const pending = worker.runOnce();
       await Promise.race([
@@ -367,10 +323,7 @@ test(
         "0",
       );
     } finally {
-      await worker?.sql.end({ timeout: 5 });
-      await sql.end({ timeout: 5 });
-      if (created) await admin.unsafe(`DROP DATABASE ${name} WITH (FORCE)`);
-      await admin.end({ timeout: 5 });
+      await database.close({ resources: worker ? [worker] : [] });
     }
   },
 );
@@ -379,32 +332,15 @@ test(
   "recovery of a leased run cleans the native session without redispatch",
   { timeout: 45_000 },
   async () => {
-    assert.ok(
-      process.env.TEST_DATABASE_URL,
-      "Set TEST_DATABASE_URL to a disposable PostgreSQL instance.",
-    );
-    const adminUrl = new URL(process.env.TEST_DATABASE_URL);
-    const name = `momentum_recovery_${randomUUID().replaceAll("-", "")}`;
-    const database = new URL(adminUrl);
-    database.pathname = `/${name}`;
-    const admin = postgres(adminUrl.href, { max: 1, onnotice: () => {} });
-    const sql = postgres(database.href, { max: 2, prepare: false });
-    let created = false;
+    const database = await createDisposableDatabase("momentum_recovery");
+    const { sql, url } = database;
+    let worker;
     try {
-      await admin.unsafe(`CREATE DATABASE ${name}`);
-      created = true;
-      await execute(process.execPath, ["scripts/migrate.mjs"], {
-        env: { ...process.env, DATABASE_URL: database.href },
-        windowsHide: true,
-      });
       const [{ id: agentId }] =
         await sql`SELECT id FROM agents WHERE template_id='scout'`;
       await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled) VALUES(${agentId},'write_draft',true)`;
       const fixture = adapter("fixture-recovery", "must not dispatch");
-      const worker = createWorker(
-        database.href,
-        new HarnessRegistry([fixture]),
-      );
+      worker = createWorker(url, new HarnessRegistry([fixture]));
       const executionKey = randomUUID();
       const seeded = await seed(
         sql,
@@ -441,11 +377,8 @@ test(
         "1",
       );
       assert.equal(failed.cleanup_pending, false);
-      await worker.sql.end({ timeout: 5 });
     } finally {
-      await sql.end({ timeout: 5 });
-      if (created) await admin.unsafe(`DROP DATABASE ${name} WITH (FORCE)`);
-      await admin.end({ timeout: 5 });
+      await database.close({ resources: [worker] });
     }
   },
 );
