@@ -47,3 +47,36 @@ Use fixture or mock providers in automated tests. Live provider checks require
 explicit opt-in. The release record must include the source revision, focused
 test results, rehearsal evidence, deployed commit, readiness check and rollback
 reference without storing credentials or personal content.
+
+## Closeout
+
+**Complete on November 22, 2026.** Momentum PRs #27–31 merged the maintenance
+work. Operations PR #37 pinned `c78d9a7a45af5209d22dff0dcd4b89ea12d05bbb` from
+Momentum `main`. Its tracked tree matched the fixture-only Unraid rehearsal.
+
+- `npm run verify` passed on Windows and Linux. The Linux fixture run recorded
+  72 passing tests and two environment-dependent skips.
+- `npm run verify:integration` passed in isolated Linux with PostgreSQL 17
+  and Chromium. Three storage checks, 13 worker checks, 219 desktop and phone
+  checks, the queue test, and 12 mock-worker browser checks passed. The first
+  browser pass includes 27 expected skips for opt-in, separate-pass, or
+  desktop-only cases. The standalone release rehearsal passed 30 focused
+  Playwright checks with two desktop-only skips.
+- Fresh Sol and Luna agents used the maintainer guide to trace stale project
+  edits and the saved run artifact. The stale-edit browser check and both
+  run-detail contract checks passed on separate disposable databases.
+- All 38 targeted operations checks passed. The PostgreSQL backup restored
+  successfully to a disposable database. The prior healthy release,
+  `f44c9e71a7a0936ded05ce25814a370e85f792b8`, is the rollback reference.
+- Unraid recorded the deployed commit in its release marker and source link.
+  All seven runtime containers were healthy, and PostgreSQL reported 14
+  applied migrations. Private HTTPS readiness and read-only browsing passed
+  at 1366 × 900 and 393 × 844. Screenshots show the synthetic fixture gallery.
+
+The initial Windows integration attempt hit PostgreSQL connection timeouts.
+The first isolated Linux browser run reached test timeouts under its CPU limit.
+The final Linux run had more CPU and used the same browser assertions.
+
+The dependency audit still reports the existing Drizzle ORM advisory
+GHSA-gpj5-g38j-94v9. M9-03 remains deferred. The next product package is M10-01,
+which records the capture outbox contract before synchronization changes.
