@@ -4,14 +4,14 @@ These briefs start from the M6 release at `f44c9e7`. Treat each exit scenario as
 
 ## Where to begin
 
-M8 delivered its verified inventory and synthetic handoff. M9 delivered its benchmark tooling and Unraid evidence. M27 delivered shared maintenance and verification. M10 shipped capture recovery and stale review handling. M11 can build on the verified capture contract. M21-01 and the M26-01 synthetic import dry run can start independently.
+M8 delivered its verified inventory and synthetic handoff. M9 delivered its benchmark tooling and Unraid evidence. M27 delivered shared maintenance and verification. M10 shipped capture recovery and stale review handling. M11 shipped read-only offline copies of selected work. M12 is the next project continuity milestone. M21-01 and the M26-01 synthetic import dry run can start independently.
 
 | Brief | First reviewable task | Dependency or handoff |
 | --- | --- | --- |
 | [M8 · Vault discovery](m08-vault-discovery.md) | Complete. | The inventory, coverage decisions and synthetic cases guide M22–M26. |
 | [M9 · Performance](m09-performance.md) | Complete at the owner's direction. | The controls still exceeded 15% variation. Resume M9-03 when both Unraid controls pass. |
 | [M10 · Maintainability](m10-maintainability.md) | Complete. Durable capture and stale review recovery are live. | M11 reuses the capture and update checks. |
-| [M11 · PWA and offline work](m11-offline-work.md) | Exercise the installed capture shell and its update behavior. | Read-only selected work can use today's project and quest data. Reuse M10's retry checks when touching capture. |
+| [M11 · PWA and offline work](m11-offline-work.md) | Complete. Selected project and quest copies and the offline reader are live. | M15 and M16 can use the verified offline states. |
 | [M12 · Project continuity](m12-project-continuity.md) | Specify and test a factual project overview from current records. | Use current quest eligibility first. M13 extends eligibility with prerequisites. |
 | [M13 · Quest planning](m13-quest-planning.md) | Introduce prerequisite links and reject cycles. | Portfolio uses M12's overview. Later M13 slices add routines and batch planning. |
 | [M15 · UX and accessibility](m15-ux-accessibility.md) | Record the five current journeys at phone and desktop sizes. | Start now, then cover the additional offline and planning states as M11–M13 land. |
