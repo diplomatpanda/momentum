@@ -1,4 +1,10 @@
-import { MOCK_HARNESS, OPENCODE_HARNESS, type HarnessOption } from "../harness";
+import {
+  CODEX_HARNESS,
+  CODEX_WORKSTATION_MODEL,
+  MOCK_HARNESS,
+  OPENCODE_HARNESS,
+  type HarnessOption,
+} from "../harness";
 import { getDb } from "./client";
 
 export async function getHarnessAvailability(sql = getDb().sql) {
@@ -23,6 +29,13 @@ export async function getHarnessAvailability(sql = getDb().sql) {
       reason: workerAvailable
         ? "The isolated OpenCode runner is not configured."
         : "The worker is unavailable.",
+    });
+  if (!reported.some(({ id }) => id === CODEX_HARNESS.id))
+    harnesses.push({
+      ...CODEX_HARNESS,
+      model: CODEX_WORKSTATION_MODEL,
+      available: false,
+      reason: "The verified workstation runner is unavailable.",
     });
   return { workerAvailable, harnesses };
 }

@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [],
+    "deny": [
+      "Shell(*)",
+      "Read(*)",
+      "Read(**)",
+      "Read(C:/**)",
+      "Read(/**)",
+      "Write(*)",
+      "Write(**)",
+      "Write(C:/**)",
+      "Write(/**)",
+      "WebFetch(*)",
+      "Mcp(*:*)"
+    ]
+  }
+}

@@ -47,6 +47,12 @@ export function workspaceUnavailable() {
 
 export function workspaceMutationError(error: unknown) {
   if (error instanceof WorkspaceError)
-    return Response.json({ error: error.message }, { status: error.status });
+    return Response.json(
+      { error: error.message },
+      {
+        status: error.status,
+        ...(error.status === 429 ? { headers: { "Retry-After": "2" } } : {}),
+      },
+    );
   return workspaceUnavailable();
 }

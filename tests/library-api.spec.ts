@@ -139,6 +139,43 @@ test.describe("persistent Library API", () => {
     expect((await replay.json()).item.id).toBe(item.id);
   });
 
+  test("literal search stays within a single saved field", async ({
+    request,
+  }) => {
+    const prefix = crypto.randomUUID();
+    const capture = await request.post("/api/library", {
+      data: { requestId: crypto.randomUUID(), text: `Only ${prefix}-body` },
+    });
+    expect(capture.status()).toBe(201);
+    const { item } = await capture.json();
+    try {
+      const updated = await request.patch(`/api/library/${item.id}`, {
+        data: {
+          title: `${prefix}-title`,
+          body: `body%_${prefix}`,
+          context: `alpha\u001fbeta-${prefix}`,
+          version: item.version,
+        },
+      });
+      expect(updated.status()).toBe(200);
+      const found = async (q: string) => {
+        const response = await request.get("/api/search", {
+          params: { q, type: "note" },
+        });
+        expect(response.ok()).toBeTruthy();
+        return (await response.json()).library.some(
+          (row: { id: string }) => row.id === item.id,
+        );
+      };
+      expect(await found(`body%_${prefix}`)).toBe(true);
+      expect(await found(`alpha\u001fbeta-${prefix}`)).toBe(true);
+      expect(await found(`${prefix}-titlebody`)).toBe(false);
+      expect(await found(`${prefix}-title\u001fbody`)).toBe(false);
+    } finally {
+      await request.delete(`/api/library/${item.id}`);
+    }
+  });
+
   test("keeps links immutable while archiving and restoring by version", async ({
     request,
   }) => {

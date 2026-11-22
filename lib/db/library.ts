@@ -79,7 +79,10 @@ function matchesText(pattern: string) {
     sql`${contentItems.body} ILIKE ${pattern} ESCAPE '\\'`,
     sql`${contentItems.userComment} ILIKE ${pattern} ESCAPE '\\'`,
     sql`${contentItems.originalUrl} ILIKE ${pattern} ESCAPE '\\'`,
-    sql`EXISTS (SELECT 1 FROM unnest(${contentItems.tags}) AS search_tag WHERE search_tag ILIKE ${pattern} ESCAPE '\\')`,
+    // A literal without the separator cannot match across two tags.
+    pattern.includes("\u001f")
+      ? sql`EXISTS (SELECT 1 FROM unnest(${contentItems.tags}) AS search_tag WHERE search_tag ILIKE ${pattern} ESCAPE '\\')`
+      : sql`momentum_library_search_tags(${contentItems.tags}) ILIKE ${pattern} ESCAPE '\\'`,
   );
 }
 

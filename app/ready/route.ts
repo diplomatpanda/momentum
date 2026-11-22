@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams')`,
     );
-    if (migration.length !== 12)
+    if (migration.length !== 14)
       throw new Error("Required migrations are not applied");
     await db.execute(
       sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version FROM content_items LIMIT 0`,
@@ -64,6 +64,15 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT id, checked_at, status, harnesses FROM worker_heartbeat LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT runner_id, adapters, last_seen_at FROM workstation_runners LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT request_id, run_id, execution_key, state, lease_expires_at FROM workstation_requests LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT request_id, sequence, event_type FROM workstation_events LIMIT 0`,
     );
     return Response.json({ status: "ok" });
   } catch {

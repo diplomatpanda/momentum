@@ -6,6 +6,7 @@ import {
   workspaceUnavailable,
 } from "../../../../../lib/db/http";
 import { readAssignment } from "../../../../../lib/run-input";
+import { withServerTiming } from "../../../../../lib/server-timing";
 
 type Context = { params: Promise<{ id: string }> };
 export const dynamic = "force-dynamic";
@@ -25,6 +26,10 @@ export async function GET(_: Request, context: Context) {
 }
 
 export async function POST(request: Request, context: Context) {
+  return withServerTiming("assignment", () => assign(request, context));
+}
+
+async function assign(request: Request, context: Context) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   const { id } = await context.params;

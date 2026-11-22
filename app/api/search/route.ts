@@ -4,12 +4,17 @@ import {
   type SearchType,
 } from "../../../lib/search";
 import { normalizeTags, TagValidationError } from "../../../lib/tags";
+import { withServerTiming } from "../../../lib/server-timing";
 
 export const dynamic = "force-dynamic";
 
 const types = new Set<SearchType>(["all", "note", "link", "project", "quest"]);
 
 export async function GET(request: Request) {
+  return withServerTiming("search", () => search(request));
+}
+
+async function search(request: Request) {
   const params = new URL(request.url).searchParams;
   const query = (params.get("q") ?? "").trim();
   const type = (params.get("type") ?? "all").toLowerCase() as SearchType;

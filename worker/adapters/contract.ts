@@ -26,10 +26,20 @@ export type HarnessEvent = {
 };
 
 export type ExecutionControl = {
+  executionKey?: string;
   signal: AbortSignal;
   authorize: () => Promise<void>;
   emit: (event: HarnessEvent) => Promise<void>;
 };
+
+export class HarnessFailure extends Error {
+  constructor(
+    readonly status: "blocked" | "cancelled" | "failed",
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 export interface HarnessAdapter {
   readonly descriptor: HarnessDescriptor;
@@ -41,6 +51,8 @@ export interface HarnessAdapter {
     control: ExecutionControl,
   ): Promise<{ body: string }>;
   cancel(session: ExecutionSession, signal: AbortSignal): Promise<void>;
+  recoverDraft?(session: ExecutionSession): Promise<{ body: string } | null>;
+  release?(session: ExecutionSession): Promise<void>;
   continueSession?(
     session: ExecutionSession,
     input: ExecutionInput,

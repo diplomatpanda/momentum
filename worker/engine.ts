@@ -267,7 +267,7 @@ async function runOnce(
 
 export function createWorker(
   databaseUrl: string,
-  registry = configuredHarnesses(),
+  configuredRegistry?: HarnessRegistry,
   liveOptions: LiveExecutionOptions = {},
 ) {
   const sql = postgres(databaseUrl, {
@@ -277,6 +277,7 @@ export function createWorker(
     prepare: false,
     onnotice: () => undefined,
   });
+  const registry = configuredRegistry ?? configuredHarnesses(sql);
   let checkedAt = 0;
   let current: Promise<WorkerResult> | undefined;
   return {

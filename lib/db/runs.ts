@@ -1,5 +1,7 @@
 import { allowsHarnessCapability, type CapabilityId } from "../agent-policy";
 import {
+  CODEX_HARNESS,
+  CURSOR_HARNESS,
   MOCK_HARNESS,
   OPENCODE_GO_HARNESS,
   OPENCODE_HARNESS,
@@ -18,6 +20,7 @@ import type {
 import { WorkspaceError } from "../workspace";
 import { getDb } from "./client";
 import { getHarnessAvailability } from "./harnesses";
+import { requireRunQueueSlot } from "./run-admission";
 import { recordProjectEvent } from "./workspace";
 
 type Tx = ReturnType<typeof getDb>["sql"];
@@ -42,9 +45,13 @@ const missing = (message: string): never => {
 function summary(row: Row): RunSummary {
   const scope = row.scope as RunScope;
   const harnessId = String(row.adapter_id);
-  const harness = [MOCK_HARNESS, OPENCODE_HARNESS, OPENCODE_GO_HARNESS].find(
-    ({ id }) => id === harnessId,
-  );
+  const harness = [
+    MOCK_HARNESS,
+    OPENCODE_HARNESS,
+    OPENCODE_GO_HARNESS,
+    CODEX_HARNESS,
+    CURSOR_HARNESS,
+  ].find(({ id }) => id === harnessId);
   return {
     id: String(row.id),
     questId: String(row.quest_id),
@@ -356,6 +363,7 @@ async function enqueue(
   { scope, harness }: { scope: RunScope; harness: HarnessOption },
   previous: string | null,
 ) {
+  await requireRunQueueSlot(tx);
   const id = crypto.randomUUID();
   await tx`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,previous_run_id,scenario,scope,status,adapter_id,model,harness_version)
     VALUES(${id},${locked.quest.id},${assignment.agentId},${assignment.requestId},${previous},

@@ -8,6 +8,7 @@ import {
   libraryUnavailable,
   rejectCrossOriginWrite,
 } from "../../../lib/db/http";
+import { withServerTiming } from "../../../lib/server-timing";
 
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
@@ -35,6 +36,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  return withServerTiming("capture", () => capture(request));
+}
+
+async function capture(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   if (

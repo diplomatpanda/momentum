@@ -257,3 +257,48 @@ export const workerHeartbeat = pgTable("worker_heartbeat", {
   status: text("status").notNull().default("idle"),
   harnesses: jsonb("harnesses").notNull().default([]),
 });
+
+export const workstationRunners = pgTable("workstation_runners", {
+  id: uuid("id").primaryKey(),
+  runnerId: text("runner_id").notNull().unique(),
+  name: text("name").notNull(),
+  protocolVersion: text("protocol_version").notNull(),
+  adapters: jsonb("adapters").$type<unknown[]>().notNull().default([]),
+  status: text("status").notNull().default("offline"),
+  lastSeenAt: runTimestamp("last_seen_at"),
+  createdAt: runTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: runTimestamp("updated_at").notNull().defaultNow(),
+});
+
+export const workstationRequests = pgTable("workstation_requests", {
+  id: uuid("id").primaryKey(),
+  requestId: uuid("request_id").notNull().unique(),
+  runId: uuid("run_id").notNull().unique(),
+  executionKey: uuid("execution_key").notNull(),
+  runnerId: text("runner_id").notNull(),
+  adapterId: text("adapter_id").notNull(),
+  model: text("model").notNull(),
+  runtimeVersion: text("runtime_version").notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+  state: text("state").notNull().default("queued"),
+  leaseToken: text("lease_token"),
+  leaseExpiresAt: runTimestamp("lease_expires_at"),
+  nativeSessionId: text("native_session_id"),
+  result: jsonb("result").$type<Record<string, unknown>>(),
+  finishedAt: runTimestamp("finished_at"),
+  createdAt: runTimestamp("created_at").notNull().defaultNow(),
+  updatedAt: runTimestamp("updated_at").notNull().defaultNow(),
+});
+
+export const workstationEvents = pgTable("workstation_events", {
+  id: uuid("id").primaryKey(),
+  requestId: uuid("request_id").notNull(),
+  sequence: integer("sequence").notNull(),
+  eventType: text("event_type").notNull(),
+  payload: jsonb("payload")
+    .$type<Record<string, unknown>>()
+    .notNull()
+    .default({}),
+  nativeSessionId: text("native_session_id"),
+  createdAt: runTimestamp("created_at").notNull().defaultNow(),
+});

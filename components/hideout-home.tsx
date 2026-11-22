@@ -117,11 +117,16 @@ function AttentionItems({ items }: { items: HideoutQuest[] }) {
         <h2 id="at-camp-title">
           <CampIcon name="spark" /> At camp
         </h2>
-        <span className="attention-pill">
-          {items.length > 0
-            ? `${items.length} ${items.length === 1 ? "item" : "items"}`
-            : "All clear"}
-        </span>
+        <div className="section-title-actions">
+          <span className="attention-pill">
+            {items.length > 0
+              ? `${items.length} ${items.length === 1 ? "item" : "items"}`
+              : "All clear"}
+          </span>
+          <Link href="/runs">
+            Runs <span aria-hidden="true">›</span>
+          </Link>
+        </div>
       </div>
       {items.length ? (
         <div className="activity-grid">

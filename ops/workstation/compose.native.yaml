@@ -1,0 +1,192 @@
+name: momentum-workstation
+
+services:
+  socket-init:
+    image: node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee
+    user: root
+    command:
+      - node
+      - -e
+      - for(const [p,mode] of [['/run/momentum-codex',0o770],['/run/momentum-cursor',0o770],['/var/lib/momentum/relay',0o700]]){require('fs').mkdirSync(p,{recursive:true});require('fs').chmodSync(p,mode);require('fs').chownSync(p,1000,1000)}
+    volumes:
+      - codex-socket:/run/momentum-codex
+      - cursor-socket:/run/momentum-cursor
+      - relay-state:/var/lib/momentum/relay
+    network_mode: none
+    restart: "no"
+
+  relay:
+    build:
+      context: ../..
+      dockerfile: ops/workstation/Dockerfile
+    environment:
+      MOMENTUM_RUNNER_URL: ${MOMENTUM_RUNNER_URL:?set the trusted Momentum HTTPS relay URL}
+      MOMENTUM_WORKSTATION_RUNNER_ID: ${MOMENTUM_WORKSTATION_RUNNER_ID:?set the enrolled runner ID}
+      MOMENTUM_RUNNER_TOKEN_FILE: /run/secrets/momentum-runner-token
+      NODE_EXTRA_CA_CERTS: /run/certs/momentum-root.crt
+      MOMENTUM_RELAY_STATE_DIR: /var/lib/momentum/relay
+      MOMENTUM_NATIVE_EXECUTION: ${MOMENTUM_NATIVE_EXECUTION:-disabled}
+      MOMENTUM_ENABLE_WORKSTATION_NATIVE: ${MOMENTUM_ENABLE_WORKSTATION_NATIVE:-0}
+      MOMENTUM_CODEX_SOCKET: /run/momentum-codex/codex.sock
+      MOMENTUM_CURSOR_SOCKET: /run/momentum-cursor/cursor.sock
+      MOMENTUM_CODEX_CLI_VERSION: ${MOMENTUM_CODEX_CLI_VERSION:-}
+      MOMENTUM_CURSOR_CLI_VERSION: ${MOMENTUM_CURSOR_CLI_VERSION:-}
+    volumes:
+      - codex-socket:/run/momentum-codex
+      - cursor-socket:/run/momentum-cursor
+      - relay-state:/var/lib/momentum/relay
+      - type: bind
+        source: ${MOMENTUM_RUNNER_TOKEN_FILE:?set a private runner token file}
+        target: /run/secrets/momentum-runner-token
+        read_only: true
+      - type: bind
+        source: ${MOMENTUM_RUNNER_CA_FILE:?set the private Momentum root CA file}
+        target: /run/certs/momentum-root.crt
+        read_only: true
+    networks: [relay-lan]
+    depends_on:
+      socket-init:
+        condition: service_completed_successfully
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid,nodev
+    pids_limit: 32
+    cpus: 0.50
+    mem_limit: 128m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+
+  codex-executor:
+    init: true
+    build:
+      context: ../..
+      dockerfile: ops/workstation/native.Dockerfile
+      args:
+        BASE_IMAGE: ${MOMENTUM_VENDOR_IMAGE:?set the digest-pinned vendor image}
+    environment:
+      MOMENTUM_WORKSTATION_PROVIDER: codex
+      MOMENTUM_NATIVE_EXECUTION: ${MOMENTUM_NATIVE_EXECUTION:-disabled}
+      MOMENTUM_ENABLE_WORKSTATION_NATIVE: ${MOMENTUM_ENABLE_WORKSTATION_NATIVE:-0}
+      MOMENTUM_CODEX_CLI_VERSION: ${MOMENTUM_CODEX_CLI_VERSION:?set the verified Codex CLI version}
+      MOMENTUM_NATIVE_ALLOWANCE_GATE: ${MOMENTUM_CODEX_ALLOWANCE_VERIFIED:-0}
+      MOMENTUM_NATIVE_SOCKET: /run/momentum/codex.sock
+      MOMENTUM_CODEX_PROFILE: /profiles/codex
+      MOMENTUM_CODEX_CONFIG_FILE: /app/ops/workstation/native-codex-config.toml
+      MOMENTUM_CODEX_BIN: ${MOMENTUM_CODEX_BIN:-/opt/codex/node_modules/.bin/codex}
+      HTTPS_PROXY: http://squid:3128
+      HTTP_PROXY: http://squid:3128
+      ALL_PROXY: http://squid:3128
+      NO_PROXY: ""
+    volumes:
+      - codex-socket:/run/momentum
+      - type: bind
+        source: ${MOMENTUM_CODEX_PROFILE_DIR:?set the private Codex profile directory}
+        target: /profiles/codex
+      - type: bind
+        source: ./native-codex-config.toml
+        target: /profiles/codex/config.toml
+        read_only: true
+    networks: [provider-egress]
+    dns: [127.0.0.1]
+    depends_on:
+      socket-init:
+        condition: service_completed_successfully
+      squid:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid,nodev
+    pids_limit: 64
+    cpus: 1.0
+    mem_limit: 1g
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+    profiles: [native]
+
+  cursor-executor:
+    init: true
+    build:
+      context: ../..
+      dockerfile: ops/workstation/native.Dockerfile
+      args:
+        BASE_IMAGE: ${MOMENTUM_VENDOR_IMAGE:?set the digest-pinned vendor image}
+    environment:
+      MOMENTUM_WORKSTATION_PROVIDER: cursor
+      MOMENTUM_NATIVE_EXECUTION: ${MOMENTUM_NATIVE_EXECUTION:-disabled}
+      MOMENTUM_ENABLE_WORKSTATION_NATIVE: ${MOMENTUM_ENABLE_WORKSTATION_NATIVE:-0}
+      MOMENTUM_CURSOR_CLI_VERSION: ${MOMENTUM_CURSOR_CLI_VERSION:?set the verified Cursor CLI version}
+      MOMENTUM_NATIVE_ALLOWANCE_GATE: ${MOMENTUM_CURSOR_ALLOWANCE_VERIFIED:-0}
+      MOMENTUM_NATIVE_SOCKET: /run/momentum/cursor.sock
+      MOMENTUM_CURSOR_PROFILE: /profiles/cursor
+      MOMENTUM_CURSOR_CONFIG_FILE: /app/ops/workstation/native-cursor-config.json
+      MOMENTUM_CURSOR_BIN: ${MOMENTUM_CURSOR_BIN:-/opt/cursor/agent}
+      HTTPS_PROXY: http://squid:3128
+      HTTP_PROXY: http://squid:3128
+      ALL_PROXY: http://squid:3128
+      NO_PROXY: ""
+    volumes:
+      - cursor-socket:/run/momentum
+      - type: bind
+        source: ${MOMENTUM_CURSOR_PROFILE_DIR:?set the private Cursor profile directory}
+        target: /profiles/cursor
+    networks: [provider-egress]
+    dns: [127.0.0.1]
+    depends_on:
+      socket-init:
+        condition: service_completed_successfully
+      squid:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid,nodev
+      - /profiles/cursor/.cursor/projects:size=64m,noexec,nosuid,nodev,uid=1000,gid=1000,mode=0700
+    pids_limit: 64
+    cpus: 1.0
+    mem_limit: 1g
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+    profiles: [native]
+
+  squid:
+    image: ${MOMENTUM_PROXY_IMAGE:?set the digest-pinned Squid image}
+    user: "13:13"
+    entrypoint: ["/usr/sbin/squid", "-N", "-f", "/etc/squid/squid.conf"]
+    volumes:
+      - type: bind
+        source: ./squid.conf
+        target: /etc/squid/squid.conf
+        read_only: true
+    networks:
+      provider-egress: {}
+      proxy-uplink: {}
+    read_only: true
+    tmpfs:
+      - /var/cache/squid:size=64m,uid=13,gid=13,mode=0700
+    pids_limit: 64
+    cpus: 0.50
+    mem_limit: 256m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/3128"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    profiles: [native]
+
+networks:
+  relay-lan: {}
+  provider-egress:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  proxy-uplink: {}
+
+volumes:
+  codex-socket:
+  cursor-socket:
+  relay-state:

@@ -1,0 +1,24 @@
+# Momentum native runner policy. The host still enforces process, network,
+# filesystem, and credential boundaries around this profile.
+approval_policy = "never"
+sandbox_mode = "read-only"
+web_search = "disabled"
+allow_login_shell = false
+mcp_servers = {}
+
+[features]
+shell_tool = false
+apps = false
+browser_use = false
+browser_use_external = false
+browser_use_full_cdp_access = false
+hooks = false
+image_generation = false
+in_app_browser = false
+multi_agent = false
+multi_agent_v2 = false
+plugins = false
+view_image = false
+
+[shell_environment_policy]
+inherit = "none"
