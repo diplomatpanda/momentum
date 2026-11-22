@@ -40,8 +40,8 @@ read-only and label stale data. A pinned record opens offline after a browser
 restart. An unpinned record does not appear from local storage. Refresh updates
 only the selected record when online. Remove makes it unavailable offline.
 Synthetic privacy checks find no workspace response in Cache Storage and no
-snapshot body in logs or telemetry. The exit requires the same scenarios on
-Android and desktop, with the capture outbox intact after an app update.
+snapshot body in logs or telemetry. Device checks cover the capture outbox
+and pinned copies after an app update.
 
 ## Device rehearsal
 
@@ -65,8 +65,30 @@ and browser profile stable throughout the device check.
    offline, and verify the quest remains. Confirm the online project still
    exists.
 
-Record the device, browser version, worker revisions, and results. A passing
-installed Android check gates production rollout and M11 closeout.
+Record the device, browser version, worker revisions, and results when running
+the physical-device check.
+
+## Release and closeout
+
+M11 is complete. Momentum PR #37 deployed to the private Unraid stack at
+`d7dbda73da6cc5fd76d04012d35f8e8c8ac15a4f`. The released source tree matched the
+rehearsal commit `81609555b39941f9b2c1b8895b8081bb2fef4689`.
+
+- Standalone verification passed. Linux integration passed 281 browser checks,
+  including 18 M11 checks, 13 worker checks, and three storage checks. The main
+  browser pass had 28 expected skips.
+- Installed desktop Chromium preserved both pins and a queued capture across
+  the worker update and a browser restart. Refresh and local removal preserved
+  the server project. The queued capture produced one Library item.
+- The owner waived the physical Android installation and update check for
+  closeout. Phone-sized Chromium checks passed. Physical Android behavior remains
+  unverified and can be checked using the device rehearsal procedure above.
+- The Unraid backup restore drill and 36 catalog and deployment checks passed.
+  The release marker and current source link match the deployed commit. All
+  seven runtime containers are healthy. The browser smoke test verified HTTPS
+  readiness and offline Capture and Offline work at desktop and 393px widths.
+  The previous release `9873c837f3881cbbeeda0492f70ed08e0c1bafd0` is the rollback
+  reference.
 
 ## Dependencies
 
