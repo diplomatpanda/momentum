@@ -20,13 +20,25 @@ import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import postgres from "postgres";
+import { readM9Environment, readM9FixtureFingerprint } from "./protocol.mjs";
 
 const execute = promisify(execFile);
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const PREFIX = "M6BENCH";
 const FIXTURE_EPOCH = "2026-01-01T00:00:00.000Z";
+const M9_PROTOCOL = process.env.MOMENTUM_PERF_PROTOCOL === "9";
+const M9_IDLE_PICKUP_SAMPLES = 12;
+const M9_CAPTURE_SAMPLES = 100;
+
+class BenchmarkRequestError extends Error {
+  constructor(code, status = null) {
+    super(code);
+    this.code = code;
+    this.status = status;
+  }
+}
 
 export function percentile(values, fraction) {
   if (!values.length) return null;
@@ -52,7 +64,10 @@ export function summarize(samples, errors = 0) {
   };
 }
 
-export function assertSafeBenchmarkDatabase(raw, { rehearsal = false } = {}) {
+export function assertSafeBenchmarkDatabase(
+  raw,
+  { rehearsal = false, m9 = false } = {},
+) {
   if (!raw?.trim())
     throw new Error("A disposable TEST_DATABASE_URL is required when seeding.");
   const url = new URL(raw);
@@ -68,9 +83,13 @@ export function assertSafeBenchmarkDatabase(raw, { rehearsal = false } = {}) {
   const database = decodeURIComponent(
     url.pathname.replace(/^\//, ""),
   ).toLowerCase();
+  const rehearsalDatabase =
+    database === "momentum_perf" ||
+    (m9 && database === "momentum_m9_rehearsal");
   if (
     ["momentum", "production", "prod", "main"].includes(database) ||
-    (knownRehearsalHost && database !== "momentum_perf")
+    (knownRehearsalHost && !rehearsalDatabase) ||
+    (rehearsal && m9 && !rehearsalDatabase)
   )
     throw new Error(
       "Use a disposable PostgreSQL database, not a production database.",
@@ -86,6 +105,14 @@ function uuid() {
   return randomUUID();
 }
 
+function fixtureUuid(kind, offset) {
+  const hex = createHash("sha256")
+    .update(`${PREFIX}:${kind}:${offset}`)
+    .digest("hex")
+    .slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 function parseArgs(argv) {
   const result = {
     sizes: [1000, 10000, 50000],
@@ -98,6 +125,7 @@ function parseArgs(argv) {
     rehearsalDb: false,
     skipBrowser: false,
     browserOnly: false,
+    seedOnly: false,
     commit: process.env.MOMENTUM_BENCHMARK_COMMIT || "",
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -110,6 +138,7 @@ function parseArgs(argv) {
     else if (arg === "--use-rehearsal-db") result.rehearsalDb = true;
     else if (arg === "--skip-browser") result.skipBrowser = true;
     else if (arg === "--browser-only") result.browserOnly = true;
+    else if (arg === "--seed-only") result.seedOnly = true;
     else if (arg === "--commit") result.commit = argv[++i];
     else if (arg === "--help") return { help: true };
     else throw new Error(`Unknown argument: ${arg}`);
@@ -199,6 +228,9 @@ async function seed(sql, size) {
   await sql`DELETE FROM content_items WHERE title LIKE ${PREFIX + "%"}`;
   await sql`DELETE FROM quests WHERE title LIKE ${PREFIX + "%"}`;
   await sql`DELETE FROM projects WHERE name LIKE ${PREFIX + "%"}`;
+  if (M9_PROTOCOL)
+    await sql`VACUUM (FULL, ANALYZE) content_items, projects, quests,
+      project_events, agent_runs, run_artifacts, run_events`;
   const now = FIXTURE_EPOCH;
   for (let start = 0; start < size; start += 1000) {
     const rows = [];
@@ -207,8 +239,8 @@ async function seed(sql, size) {
       offset < Math.min(start + 1000, size);
       offset += 1
     ) {
-      const id = uuid();
-      const requestId = uuid();
+      const id = M9_PROTOCOL ? fixtureUuid("content", offset) : uuid();
+      const requestId = M9_PROTOCOL ? fixtureUuid("capture", offset) : uuid();
       const isLink = offset % 4 === 0;
       const archived = offset % 10 === 0;
       const title = `${PREFIX} ${offset} ${isLink ? "source" : "note"}`;
@@ -230,6 +262,13 @@ async function seed(sql, size) {
   await sql`INSERT INTO agent_grants(agent_id, capability_id, enabled) VALUES (${agentId},'write_draft',true),(${agentId},'read_library',true) ON CONFLICT (agent_id,capability_id) DO UPDATE SET enabled=true`;
   await sql`INSERT INTO worker_heartbeat(id,status,harnesses,checked_at) VALUES (1,'idle',${JSON.stringify([{ id: "mock", name: "Local simulation", simulated: true, available: true, capabilities: ["read_library", "write_draft"], features: { continuation: false, toolApprovals: false, simulatedApproval: true } }])}::text::jsonb,now()) ON CONFLICT (id) DO UPDATE SET status='idle',harnesses=EXCLUDED.harnesses,checked_at=now()`;
   await sql`VACUUM (ANALYZE) content_items`;
+  if (M9_PROTOCOL) {
+    const [{ count }] = await sql`SELECT count(*)::int FROM content_items`;
+    if (count !== size)
+      throw new Error(
+        "Rehearsal content table does not match the fixture size.",
+      );
+  }
   return agentId;
 }
 
@@ -250,28 +289,92 @@ async function createAssignmentFixtures(sql, count, agentId) {
   return fixtures;
 }
 
+function parseServerTiming(response) {
+  const header = response.headers?.get?.("server-timing");
+  if (!header) return null;
+  for (const entry of header.split(",")) {
+    const match = entry.trim().match(/^[^;]+;dur=([0-9]+(?:\.[0-9]+)?)/i);
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
+function responseError(response, code = "http_error") {
+  return new BenchmarkRequestError(code, response.status);
+}
+
 async function measure(label, fn, count = 1) {
+  if (
+    M9_PROTOCOL &&
+    (label === "health" ||
+      label === "ready" ||
+      label.startsWith("page-") ||
+      label.startsWith("search-") ||
+      label.startsWith("db-"))
+  ) {
+    for (let i = 0; i < 3; i += 1) await fn(i);
+  }
   const samples = [];
+  const serverTimingSamples = [];
+  const errorKinds = {};
   let errors = 0;
   for (let i = 0; i < count; i += 1) {
     const started = performance.now();
     try {
-      await fn(i);
+      const result = await fn(i);
       samples.push(performance.now() - started);
-    } catch {
+      if (result?.serverTimingMs != null)
+        serverTimingSamples.push(result.serverTimingMs);
+    } catch (error) {
       errors += 1;
+      if (M9_PROTOCOL) {
+        const code =
+          error instanceof BenchmarkRequestError
+            ? error.code
+            : "benchmark_error";
+        errorKinds[code] = (errorKinds[code] ?? 0) + 1;
+      }
     }
   }
-  return { label, ...summarize(samples, errors) };
+  const result = { label, ...summarize(samples, errors) };
+  if (M9_PROTOCOL) {
+    result.errorKinds = errorKinds;
+    if (serverTimingSamples.length)
+      result.serverTiming = summarize(serverTimingSamples);
+  }
+  return result;
 }
 
-export async function request(base, path, init) {
+export async function request(base, path, init, options = {}) {
   const response = await fetch(`${base}${path}`, {
     ...init,
     signal: AbortSignal.timeout(15_000),
   });
-  await response.arrayBuffer();
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const body = await response.arrayBuffer();
+  if (!response.ok) throw responseError(response);
+  if (
+    options.expectedStatuses &&
+    !options.expectedStatuses.includes(response.status)
+  )
+    throw responseError(response, "unexpected_status");
+  if (options.validate) {
+    let payload;
+    try {
+      payload = JSON.parse(new TextDecoder().decode(body));
+    } catch {
+      throw new BenchmarkRequestError("invalid_json", response.status);
+    }
+    try {
+      options.validate(payload);
+    } catch (error) {
+      if (error instanceof BenchmarkRequestError) throw error;
+      throw new BenchmarkRequestError("unexpected_shape", response.status);
+    }
+  }
+  return {
+    status: response.status,
+    serverTimingMs: parseServerTiming(response),
+  };
 }
 
 async function measureDatabase(sql) {
@@ -310,6 +413,19 @@ async function measureDatabase(sql) {
   return queries;
 }
 
+export function validateSearchPayload(payload) {
+  if (!payload || typeof payload !== "object")
+    throw new BenchmarkRequestError("unexpected_shape");
+  if (payload.libraryUnavailable !== false)
+    throw new BenchmarkRequestError("library_unavailable");
+  if (payload.workspaceUnavailable !== false)
+    throw new BenchmarkRequestError("workspace_unavailable");
+  for (const key of ["library", "projects", "quests"]) {
+    if (!Array.isArray(payload[key]))
+      throw new BenchmarkRequestError("unexpected_shape");
+  }
+}
+
 async function measureApi(
   base,
   size,
@@ -326,21 +442,31 @@ async function measureApi(
       await measure("page-library", () => request(base, "/library"), 10),
     );
   }
-  const searchQueries = [
-    `${PREFIX} 7`,
-    "https://example.invalid/benchmark/4",
-    "searchable research",
-    PREFIX,
-    "",
-  ];
-  for (const query of searchQueries) {
+  const searchQueries = M9_PROTOCOL
+    ? [
+        ["search-title", `${PREFIX} 7`],
+        ["search-url", "https://example.invalid/benchmark/4"],
+        ["search-body", "searchable research"],
+        ["search-composite", PREFIX],
+        ["search-empty", ""],
+      ]
+    : [
+        ["search-term", `${PREFIX} 7`],
+        ["search-term", "https://example.invalid/benchmark/4"],
+        ["search-term", "searchable research"],
+        ["search-term", PREFIX],
+        ["search-empty", ""],
+      ];
+  for (const [label, query] of searchQueries) {
     endpoints.push(
       await measure(
-        `search-${query ? "term" : "empty"}`,
+        label,
         () =>
           request(
             base,
             `/api/search?q=${encodeURIComponent(query)}&includeArchived=true`,
+            undefined,
+            M9_PROTOCOL ? { validate: validateSearchPayload } : undefined,
           ),
         20,
       ),
@@ -351,32 +477,105 @@ async function measureApi(
       endpoints,
       worker: { skipped: true, reason: "--browser-only read-only mode" },
     };
+  const captureFreshSamples = [];
+  const captureReplaySamples = [];
+  const captureFreshServerTiming = [];
+  const captureReplayServerTiming = [];
+  let captureFreshErrors = 0;
+  let captureReplayErrors = 0;
+  const captureFreshErrorKinds = {};
+  const captureReplayErrorKinds = {};
   const capture = await measure(
     "capture",
     async (index) => {
       const requestId = uuid();
-      await request(base, "/api/library", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Origin: base },
-        body: JSON.stringify({
-          requestId,
-          text: `${PREFIX} capture ${size}-${index}`,
-          context: "M6 benchmark",
-        }),
-      });
-      if (index % 10 === 0)
-        await request(base, "/api/library", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Origin: base },
-          body: JSON.stringify({
-            requestId,
-            text: `${PREFIX} capture ${size}-${index}`,
-            context: "M6 benchmark",
-          }),
-        });
+      const freshStarted = performance.now();
+      try {
+        const fresh = await request(
+          base,
+          "/api/library",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Origin: base },
+            body: JSON.stringify({
+              requestId,
+              text: `${PREFIX} capture ${size}-${index}`,
+              context: "M6 benchmark",
+            }),
+          },
+          M9_PROTOCOL ? { expectedStatuses: [201] } : undefined,
+        );
+        if (M9_PROTOCOL) {
+          captureFreshSamples.push(performance.now() - freshStarted);
+          if (fresh.serverTimingMs != null)
+            captureFreshServerTiming.push(fresh.serverTimingMs);
+        }
+      } catch (error) {
+        if (M9_PROTOCOL) {
+          captureFreshErrors += 1;
+          const code =
+            error instanceof BenchmarkRequestError
+              ? error.code
+              : "benchmark_error";
+          captureFreshErrorKinds[code] =
+            (captureFreshErrorKinds[code] ?? 0) + 1;
+        }
+        throw error;
+      }
+      if (index % 10 === 0) {
+        const replayStarted = performance.now();
+        try {
+          const replay = await request(
+            base,
+            "/api/library",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Origin: base },
+              body: JSON.stringify({
+                requestId,
+                text: `${PREFIX} capture ${size}-${index}`,
+                context: "M6 benchmark",
+              }),
+            },
+            M9_PROTOCOL ? { expectedStatuses: [200] } : undefined,
+          );
+          if (M9_PROTOCOL) {
+            captureReplaySamples.push(performance.now() - replayStarted);
+            if (replay.serverTimingMs != null)
+              captureReplayServerTiming.push(replay.serverTimingMs);
+          }
+        } catch (error) {
+          if (M9_PROTOCOL) {
+            captureReplayErrors += 1;
+            const code =
+              error instanceof BenchmarkRequestError
+                ? error.code
+                : "benchmark_error";
+            captureReplayErrorKinds[code] =
+              (captureReplayErrorKinds[code] ?? 0) + 1;
+          }
+          throw error;
+        }
+      }
     },
-    100,
+    M9_PROTOCOL ? M9_CAPTURE_SAMPLES : 100,
   );
+  if (M9_PROTOCOL) {
+    capture.freshTiming = {
+      ...summarize(captureFreshSamples, captureFreshErrors),
+      errorKinds: captureFreshErrorKinds,
+      ...(captureFreshServerTiming.length
+        ? { serverTiming: summarize(captureFreshServerTiming) }
+        : {}),
+    };
+    capture.replayTiming = {
+      ...summarize(captureReplaySamples, captureReplayErrors),
+      errorKinds: captureReplayErrorKinds,
+      ...(captureReplayServerTiming.length
+        ? { serverTiming: summarize(captureReplayServerTiming) }
+        : {}),
+    };
+  }
   endpoints.push(capture);
   if (!sql)
     return {
@@ -391,23 +590,28 @@ async function measureApi(
       async (index) => {
         const fixture = fixtures[index];
         const requestId = uuid();
-        await request(base, `/api/quests/${fixture.questId}/runs`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Origin: base },
-          body: JSON.stringify({
-            requestId,
-            questVersion: 1,
-            agentId,
-            agentVersion: 1,
-            harnessId: "mock",
-            goal: `${PREFIX}: produce a short synthetic research draft.`,
-            includeQuestNotes: true,
-            items: [],
-            capabilityIds: ["write_draft"],
-            scenario: "draft",
-          }),
-        });
-        if (index % 10 === 0)
+        await request(
+          base,
+          `/api/quests/${fixture.questId}/runs`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Origin: base },
+            body: JSON.stringify({
+              requestId,
+              questVersion: 1,
+              agentId,
+              agentVersion: 1,
+              harnessId: "mock",
+              goal: `${PREFIX}: produce a short synthetic research draft.`,
+              includeQuestNotes: true,
+              items: [],
+              capabilityIds: ["write_draft"],
+              scenario: "draft",
+            }),
+          },
+          M9_PROTOCOL ? { expectedStatuses: [201] } : undefined,
+        );
+        if (!M9_PROTOCOL && index % 10 === 0)
           await request(base, `/api/quests/${fixture.questId}/runs`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Origin: base },
@@ -431,7 +635,47 @@ async function measureApi(
   return { endpoints, workerFixtures: fixtures.length };
 }
 
-async function measureWorker(databaseUrl, sql) {
+async function idlePickupSample(worker, sql, base, agentId, index) {
+  const [fixture] = await createAssignmentFixtures(sql, 1, agentId);
+  const requestId = uuid();
+  await request(
+    base,
+    `/api/quests/${fixture.questId}/runs`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: base },
+      body: JSON.stringify({
+        requestId,
+        questVersion: 1,
+        agentId,
+        agentVersion: 1,
+        harnessId: "mock",
+        goal: `${PREFIX}: idle pickup ${index}`,
+        includeQuestNotes: true,
+        items: [],
+        capabilityIds: ["write_draft"],
+        scenario: "draft",
+      }),
+    },
+    { expectedStatuses: [201] },
+  );
+  const deadline = performance.now() + 15_000;
+  while (performance.now() < deadline) {
+    const [{ pending }] =
+      await sql`SELECT count(*)::int AS pending FROM agent_runs WHERE quest_id=${fixture.questId} AND status IN ('queued','running')`;
+    if (!pending) break;
+    const result = await worker.runOnce();
+    if (!result.processed)
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
+  }
+  const [row] =
+    await sql`SELECT status, EXTRACT(EPOCH FROM (started_at-created_at)) * 1000 AS wait_ms FROM agent_runs WHERE request_id=${requestId}`;
+  if (!row || row.status !== "completed" || row.wait_ms == null)
+    throw new BenchmarkRequestError("worker_incomplete");
+  return Number(row.wait_ms);
+}
+
+async function measureWorker(databaseUrl, sql, base = "", agentId = "") {
   const moduleUrl = new URL(
     "../../worker-dist/worker/engine.js",
     import.meta.url,
@@ -453,10 +697,41 @@ async function measureWorker(databaseUrl, sql) {
           await new Promise((resolveDelay) => setTimeout(resolveDelay, 150));
         }
       }
+      const pressureOutcomes = await workerOutcomes(sql);
+      let idleSummary = null;
+      if (M9_PROTOCOL && base && agentId) {
+        const idleSamples = [];
+        let idleErrors = 0;
+        for (let index = 0; index < M9_IDLE_PICKUP_SAMPLES; index += 1) {
+          try {
+            idleSamples.push(
+              await idlePickupSample(worker, sql, base, agentId, index),
+            );
+            processed += 1;
+          } catch {
+            idleErrors += 1;
+          }
+        }
+        idleSummary = summarize(idleSamples, idleErrors);
+      }
+      const result = {
+        processed,
+        ...summarize(samples),
+        ...(await workerOutcomes(sql)),
+        batchCompleted: pressureOutcomes.completed,
+        idlePickupMs: pressureOutcomes.idlePickupMs,
+        backloggedQueueWait: pressureOutcomes.backloggedQueueWait,
+        ...(idleSummary
+          ? {
+              idlePickup: idleSummary,
+              idlePickupSampleCount: M9_IDLE_PICKUP_SAMPLES,
+            }
+          : {}),
+      };
+      return result;
     } finally {
       await worker.sql.end({ timeout: 5 });
     }
-    return { processed, ...summarize(samples), ...(await workerOutcomes(sql)) };
   } catch {
     return { skipped: true, reason: "worker measurement unavailable" };
   }
@@ -485,12 +760,69 @@ async function workerOutcomes(sql) {
   };
 }
 
-async function observeRehearsalWorker(sql) {
+async function externalIdlePickupSample(sql, base, agentId, index) {
+  const [fixture] = await createAssignmentFixtures(sql, 1, agentId);
+  const requestId = uuid();
+  await request(
+    base,
+    `/api/quests/${fixture.questId}/runs`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: base },
+      body: JSON.stringify({
+        requestId,
+        questVersion: 1,
+        agentId,
+        agentVersion: 1,
+        harnessId: "mock",
+        goal: `${PREFIX}: external idle pickup ${index}`,
+        includeQuestNotes: true,
+        items: [],
+        capabilityIds: ["write_draft"],
+        scenario: "draft",
+      }),
+    },
+    { expectedStatuses: [201] },
+  );
+  const deadline = performance.now() + 30_000;
+  while (performance.now() < deadline) {
+    const [row] =
+      await sql`SELECT status, EXTRACT(EPOCH FROM (started_at-created_at)) * 1000 AS wait_ms FROM agent_runs WHERE request_id=${requestId}`;
+    if (row?.status === "completed" && row.wait_ms != null)
+      return Number(row.wait_ms);
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 250));
+  }
+  throw new BenchmarkRequestError("worker_incomplete");
+}
+
+async function observeRehearsalWorker(sql, base = "", agentId = "") {
   for (let attempt = 0; attempt < 240; attempt += 1) {
     if (!(await pendingAssignments(sql))) break;
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 250));
   }
-  return { externalWorker: true, ...(await workerOutcomes(sql)) };
+  const pressureOutcomes = await workerOutcomes(sql);
+  const result = {
+    externalWorker: true,
+    ...pressureOutcomes,
+    batchCompleted: pressureOutcomes.completed,
+  };
+  if (M9_PROTOCOL && base && agentId) {
+    const samples = [];
+    let errors = 0;
+    for (let index = 0; index < M9_IDLE_PICKUP_SAMPLES; index += 1) {
+      try {
+        samples.push(await externalIdlePickupSample(sql, base, agentId, index));
+      } catch {
+        errors += 1;
+      }
+    }
+    result.idlePickup = summarize(samples, errors);
+    result.idlePickupSampleCount = M9_IDLE_PICKUP_SAMPLES;
+    Object.assign(result, await workerOutcomes(sql));
+    result.idlePickupMs = pressureOutcomes.idlePickupMs;
+    result.backloggedQueueWait = pressureOutcomes.backloggedQueueWait;
+  }
+  return result;
 }
 
 async function cleanRehearsal(sql) {
@@ -502,6 +834,8 @@ async function cleanRehearsal(sql) {
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) return printHelp();
+  const m9Environment = M9_PROTOCOL ? readM9Environment() : null;
+  const m9FixtureFingerprint = M9_PROTOCOL ? readM9FixtureFingerprint() : null;
   if ((options.skipSeed || options.browserOnly) && !options.baseUrl)
     throw new Error(
       "--skip-seed and --browser-only require --base-url for an already-running rehearsal.",
@@ -516,6 +850,10 @@ async function main() {
   let child;
   const rehearsal = options.rehearsalDb;
   try {
+    if (options.seedOnly && !M9_PROTOCOL)
+      throw new Error("--seed-only requires MOMENTUM_PERF_PROTOCOL=9.");
+    if (options.seedOnly && !rehearsal)
+      throw new Error("--seed-only requires --use-rehearsal-db.");
     if (rehearsal && options.skipSeed)
       throw new Error("--use-rehearsal-db and --skip-seed cannot be combined.");
     if (!options.skipSeed && !options.browserOnly) {
@@ -526,6 +864,7 @@ async function main() {
           );
         adminUrl = assertSafeBenchmarkDatabase(process.env.TEST_DATABASE_URL, {
           rehearsal: true,
+          m9: M9_PROTOCOL,
         });
         databaseUrl = adminUrl.href;
       } else {
@@ -558,6 +897,13 @@ async function main() {
         await waitForHealth(base, child);
       }
     }
+    if (options.seedOnly) {
+      const size = options.sizes[0];
+      const agentId = await seed(sql, size);
+      await createAssignmentFixtures(sql, 8, agentId);
+      console.log(JSON.stringify({ seeded: true, size, readyQuests: 8 }));
+      return;
+    }
     if (rehearsal && !/^[0-9a-f]{40}$/i.test(options.commit))
       throw new Error(
         "Rehearsal DB mode requires --commit with a 40-character source SHA.",
@@ -586,8 +932,8 @@ async function main() {
           endpoints: api.endpoints,
           database: await measureDatabase(sql),
           worker: rehearsal
-            ? await observeRehearsalWorker(sql)
-            : await measureWorker(databaseUrl, sql),
+            ? await observeRehearsalWorker(sql, base, agentId)
+            : await measureWorker(databaseUrl, sql, base, agentId),
         });
       } else {
         const api = await measureApi(base, size, null, "", {
@@ -599,6 +945,28 @@ async function main() {
     }
     const output = {
       benchmark: "momentum-m6-01",
+      ...(M9_PROTOCOL
+        ? {
+            protocol: 9,
+            workload: {
+              kind: "api",
+              datasetSizes: options.sizes,
+              searchLabels: [
+                "search-title",
+                "search-url",
+                "search-body",
+                "search-composite",
+                "search-empty",
+              ],
+              captureSamples: M9_CAPTURE_SAMPLES,
+              captureReplaySamples: M9_CAPTURE_SAMPLES / 10,
+              assignmentPressure: 8,
+              idlePickupSamples: M9_IDLE_PICKUP_SAMPLES,
+            },
+            environment: m9Environment,
+            fixtureFingerprint: m9FixtureFingerprint,
+          }
+        : {}),
       generatedAt: new Date().toISOString(),
       commit,
       node: process.version,
@@ -610,7 +978,7 @@ async function main() {
         prefix: PREFIX,
         epoch: FIXTURE_EPOCH,
         order: "offset ascending",
-        shapeVersion: 2,
+        shapeVersion: M9_PROTOCOL ? 3 : 2,
       },
       privacy: {
         rawInputsStored: false,
@@ -645,7 +1013,8 @@ async function main() {
       child.kill();
       await once(child, "exit").catch(() => undefined);
     }
-    if (rehearsal && sql) await cleanRehearsal(sql).catch(() => undefined);
+    if (rehearsal && sql && !options.seedOnly)
+      await cleanRehearsal(sql).catch(() => undefined);
     if (sql) await sql.end({ timeout: 5 }).catch(() => undefined);
     if (adminUrl && databaseName)
       await dropDatabase(adminUrl, databaseName).catch(() => undefined);
