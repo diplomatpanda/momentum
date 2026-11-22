@@ -87,13 +87,12 @@ parallel first tasks and release evidence. Each linked brief describes future wo
 
 | Milestone | Owner outcome |
 | --- | --- |
-| [M8 · Vault discovery](docs/planning/m08-vault-discovery.md) | Understand which Obsidian workflows transfer and create additional briefs for gaps the evidence uncovers. |
+| [M8 · Vault discovery (complete)](docs/planning/m08-vault-discovery.md) | Verified inventory, workflow decisions and a synthetic migration handoff. |
 | [M9 · Web performance](docs/planning/m09-performance.md) | Measure and improve the slowest phone and desktop journeys reproducibly. |
 | [M10 · Maintainability](docs/planning/m10-maintainability.md) | Make capture synchronization easier to test and change safely. |
 | [M11 · PWA and offline work](docs/planning/m11-offline-work.md) | Carry selected projects and quests offline alongside the capture outbox. |
 | [M12 · Project continuity](docs/planning/m12-project-continuity.md) | Reopen a project and understand its goal, current state and next action. |
 | [M13 · Quest planning](docs/planning/m13-quest-planning.md) | Break down work, repeat useful routines and plan across projects. |
-| [M14 · Vault migration](docs/planning/m14-vault-migration.md) | Migrate selected content in reversible batches with verifiable links and attachments. |
 | [M15 · UX and accessibility](docs/planning/m15-ux-accessibility.md) | Complete five core journeys with touch, keyboard or assistive technology. |
 | [M16 · Everyday friction](docs/planning/m16-friction.md) | Capture, resume and review in fewer steps with meaningful decisions preserved. |
 | [M17 · Movement assistant](docs/planning/m17-movement.md) | Ask a sourced question, request a briefing or review a proposed quest breakdown. |
@@ -101,6 +100,14 @@ parallel first tasks and release evidence. Each linked brief describes future wo
 | [M19 · Contextual RPG experiences](docs/planning/m19-magic.md) | Rediscover relevant material and see genuine progress through companion interactions. |
 | [M20 · Portability and recovery](docs/planning/m20-portability.md) | Recover a representative project and follow its sources after moving it. |
 | [M21 · Shared agent system](docs/planning/m21-agent-system.md) | Inspect an assignment, recover interrupted work and compare revisions across harnesses. |
+| [M22 · Weekly shortlist](docs/planning/m22-weekly-shortlist.md) | Keep the short list of what matters this week and trace each entry back to a quest. |
+| [M23 · Linked notes, memory, and review collections](docs/planning/m23-linked-notes-and-collections.md) | Follow research trails, retrieve memories and work through review collections. |
+| [M24 · Media library and galleries](docs/planning/m24-media-galleries.md) | Browse ordered galleries and recover the original media from their source notes. |
+| [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | Find people, their interaction history and the next follow-up. |
+| [M26 · Vault migration](docs/planning/m26-vault-migration.md) | Import and verify selected families in reversible batches. |
+
+M8's [coverage matrix](docs/vault-audit/workflow-map.md) identifies the
+workflow checks for each M26 batch. The staged migration previously used M14.
 
 ## Priority rule
 

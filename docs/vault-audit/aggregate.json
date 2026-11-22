@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "tool": "momentum-vault-inventory",
+  "counts": {
+    "files": 2028,
+    "markdownFiles": 1387,
+    "readable": 2028,
+    "invalidUtf8": 0,
+    "unreadable": 0,
+    "analysisFailed": 0,
+    "analysisSkippedLarge": 0,
+    "excludedFiles": 0,
+    "bytes": 1509897797
+  },
+  "coverage": {
+    "files": {
+      "total": 2028,
+      "visible": 2028,
+      "readable": 2028,
+      "percent": 100
+    },
+    "bytes": {
+      "total": 1509897797,
+      "visible": 1509897797,
+      "readable": 1509897797,
+      "percent": 100
+    },
+    "code": {
+      "files": 49,
+      "bytes": 1832555
+    }
+  },
+  "fileTypes": {
+    "md": 1387,
+    "js": 11,
+    "pdf": 2,
+    "json": 24,
+    "png": 277,
+    "jpg": 185,
+    "txt": 1,
+    "csv": 19,
+    "[other]": 47,
+    "py": 14,
+    "jpeg": 60,
+    "gif": 1
+  },
+  "featureCounts": {
+    "block-refs": 3,
+    "type-list": 1147,
+    "due": 51,
+    "pending": 72,
+    "status": 225,
+    "tasks": 71,
+    "uncompleted": 478,
+    "wikilinks": 474,
+    "dataview": 92,
+    "dataviewjs": 7,
+    "plugin": 631,
+    "query": 614,
+    "type-query": 322,
+    "followup": 64,
+    "project": 381,
+    "tag": 428,
+    "attention-source-query": 1,
+    "blocked": 14,
+    "tasks-query": 362,
+    "time": 47,
+    "frontmatter": 1088,
+    "embeds": 24,
+    "type-table": 52,
+    "tag-grouped-open-limit": 1,
+    "tagged-open-by-description": 361,
+    "journal": 6,
+    "aliases": 235,
+    "overdue": 1
+  },
+  "exclusions": {
+    "obsidian": {
+      "files": 0,
+      "directories": 0,
+      "symlinks": 0
+    },
+    "git": {
+      "files": 0,
+      "directories": 0,
+      "symlinks": 0
+    },
+    "trash": {
+      "files": 0,
+      "directories": 0,
+      "symlinks": 0
+    },
+    "cache": {
+      "files": 0,
+      "directories": 0,
+      "symlinks": 0
+    },
+    "hidden": {
+      "files": 0,
+      "directories": 0,
+      "symlinks": 0
+    },
+    "symlink": {
+      "files": 0,
+      "directories": 0,
+      "symlinks": 0
+    },
+    "unreadable": {
+      "files": 0,
+      "directories": 0,
+      "symlinks": 0
+    }
+  },
+  "resolution": {
+    "aliases": {
+      "unique": 1382,
+      "ambiguous": 0
+    },
+    "links": {
+      "resolved": 1630,
+      "ambiguous": 34,
+      "unresolved": 1425
+    }
+  }
+}

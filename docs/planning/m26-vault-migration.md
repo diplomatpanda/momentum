@@ -1,0 +1,24 @@
+# M26 — Migrate selected vault content in reversible batches
+
+Begin M26-01 with the baseline pilot manifest. It exercises identity, task links, alias ambiguity and one attachment. Use the family decisions and synthetic scenarios to extend the checks before importing corresponding personal content. [Baseline pilot manifest](../vault-audit/pilot.json) · [M8 coverage matrix](../vault-audit/workflow-map.md) · [Synthetic scenarios](../vault-audit/scenarios.md)
+
+After accepting a batch, the owner can resume its projects and find the original notes, links and attachments in Momentum. The original vault stays intact. M8 supplies the family map, preservation rules and pilot manifest. Families with unresolved product requirements can stay in Obsidian while other batches move.
+
+The Library already preserves captured source material and can link one item to many projects and quests. A saved item's **Make quest** conversion has a unique source relationship. A project note with several checkbox tasks therefore needs separately identified task records linked back to the same note. [Canonical references](../adr/0004-canonical-library-references.md) · [Workspace linking](../../lib/db/workspace-library.ts)
+
+## Work packages
+
+1. **M26-01 · First PR — local dry run.** Read an owner-selected snapshot and mapping from [M8](m08-vault-discovery.md). Emit a private manifest with batch ID, source-relative identity, checksum, content family, proposed disposition, destination, relationships and unresolved entries. Assign stable source keys. Match explicit note or block IDs when available. Flag likely renames, duplicate aliases and changed unkeyed tasks. Let the owner review exclusions and mappings before any workspace write. Run the baseline twice and compare manifests.
+2. **M26-02 · Import one representative batch.** Create an import ledger binding source keys to canonical IDs, recorded versions and batch decisions. Store exact source Markdown alongside mapped values. Copy supported attachment bytes into private managed storage, verify checksums, and retain original references and readable fallback text for unresolved embeds. Import records before resolving links. Record a pending batch and expected checksums before staging bytes in its private directory. Verify and atomically publish each file by checksum on the same volume. Commit its database references and applied ledger entry together. A retry reuses verified bytes and skips committed entries. Reconcile interrupted batches before cleanup. Reclaim a blob only after checking committed references and other pending batches under the same lock. Preserve unknown properties and query text as inert source material.
+3. **M26-03 · Reconcile, accept and undo.** Compare expected and actual counts, broken references and checksums. Open the project, one quest and its source from Momentum. Record the accepted batch and switch day-to-day editing of its records to Momentum. A repeat dry run identifies changes for review. Rollback archives untouched batch-owned records and removes only batch-owned links that are still unchanged. List edited, shared or subsequently referenced records for individual review.
+4. **M26-04 · Expand by family.** Rehearse pilot recovery in [M20](m20-portability.md) first. Run each family's acceptance check before switching its workflow. Count usable records, preserved originals and workflows still needed in Obsidian. Report unresolved items and exclusions separately. Give the owner a reconciled report and rollback point per batch.
+
+## Dependencies
+
+The baseline dry run uses synthetic data and can start independently. Build the import against M24's shared asset contract where attachments are included. Before switching a family, use M22 for the weekly shortlist, M23 for linked notes, memory and reviews, M24 for galleries, and M25 for people and follow-ups. Apply M12 or M13 checks when project continuity or advanced quest behavior is required. Use M20 before broadening real imports. Each dependency applies to the batches that use it.
+
+## Exit evidence
+
+A synthetic project with two tasks, a shared note, an ambiguous link and an embedded image imports twice with stable IDs and one copy of each source. The report identifies the ambiguity, and image bytes match the manifest. An interrupted apply resumes to the same result. A later user edit survives batch rollback, an unrelated Library item keeps its links, and the original vault files retain their checksums. Keep real manifests and source paths out of portable test evidence.
+
+For broader batches, verify the relevant matrix cases and account for every included source and planned exclusion. An original kept for retrieval can satisfy preservation. A workflow can switch only after its native behavior passes.
