@@ -115,7 +115,12 @@ for (const [collection, invalid, missing] of updates) {
     expect(await denied.json()).toEqual({
       error: "Cross-origin writes are not allowed.",
     });
-    const absent = await request.patch(url, { data: { version: 1 } });
+    const absent = await request.patch(url, {
+      data:
+        collection === "library"
+          ? { version: 1, status: "active" }
+          : { version: 1 },
+    });
     expect(absent.status()).toBe(404);
     expect(await absent.json()).toEqual({ error: missing });
   });
