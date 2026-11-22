@@ -22,6 +22,9 @@ for (const kind of ["quest", "library_enrichment"] as const) {
     const review = crypto.randomUUID();
     const quest = kind === "quest";
     try {
+      const [timestamp] = await sql<
+        { text: string }[]
+      >`SELECT ${createdAt}::timestamptz::text AS text`;
       const [agent] =
         await sql`SELECT id FROM agents WHERE template_id='scout'`;
       if (quest) {
@@ -64,13 +67,13 @@ for (const kind of ["quest", "library_enrichment"] as const) {
           sequence,
           type: "fixture",
           payload: { sequence },
-          createdAt,
+          createdAt: timestamp.text,
         })),
       );
       expect(detail.artifact).toEqual({
         body: "Draft body",
         checksum: "fixture-checksum",
-        createdAt,
+        createdAt: timestamp.text,
       });
       if (quest) {
         expect(detail.approval).toEqual({
@@ -78,7 +81,7 @@ for (const kind of ["quest", "library_enrichment"] as const) {
           action: "fixture action",
           target: "fixture target",
           status: "pending",
-          createdAt,
+          createdAt: timestamp.text,
           decidedAt: null,
         });
         expect(detail).not.toHaveProperty("suggestion");
@@ -87,7 +90,7 @@ for (const kind of ["quest", "library_enrichment"] as const) {
           id: review,
           status: "pending",
           version: 1,
-          createdAt,
+          createdAt: timestamp.text,
         });
         expect(detail).not.toHaveProperty("approval");
       }
