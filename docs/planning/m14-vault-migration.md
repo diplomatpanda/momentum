@@ -1,5 +1,7 @@
 # M14 — Migrate selected vault content in reversible batches
 
+Begin M14-01 with the [M8 pilot manifest](../vault-audit/pilot.json) and [family and batch decisions](../vault-audit/workflow-map.md). The manifest gives expected outcomes for a future import. The original vault and production workspace were kept separate throughout discovery.
+
 After accepting a batch, the owner can resume its projects and find the original notes, links and attachments in Momentum. The original vault stays intact. M8 supplies the family map, preservation rules and pilot manifest. Families with unresolved product requirements can stay in Obsidian while other batches move.
 
 The Library already preserves captured source material and can link one item to many projects and quests. A saved item's **Make quest** conversion has a unique source relationship. A project note with several checkbox tasks therefore needs separately identified task records linked back to the same note. [Canonical references](../adr/0004-canonical-library-references.md) · [Workspace linking](../../lib/db/workspace-library.ts)

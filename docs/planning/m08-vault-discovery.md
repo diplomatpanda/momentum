@@ -1,5 +1,7 @@
 # M8 — Understand the Obsidian vault
 
+**Completed.** The [audit results and M14 pilot](../vault-audit/README.md) record two matching scans, the owner's weekly workflow and the resulting M22 brief.
+
 The owner should be able to pick a migration batch knowing which daily workflows it carries, which information survives, and which files still need Obsidian. The preliminary read-only HQ inventory counted **1,387 Markdown files**, including **495 with wikilinks** and **92 with Dataview blocks**. These exploratory counts came from a live directory and can change. Use M8-01 to establish a reproducible baseline. A note can appear in several groups, and a query block alone says little about how often the owner uses a dashboard.
 
 Momentum already has canonical Library records, project checkpoints, quests and source references. Its current model has no general-purpose vault importer or Dataview interpreter. Use those existing entities as the initial mapping vocabulary. [Data model](../../DATA_MODEL.md) · [Canonical references](../adr/0004-canonical-library-references.md)

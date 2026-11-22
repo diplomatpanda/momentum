@@ -101,6 +101,10 @@ parallel first tasks and release evidence. Each linked brief describes future wo
 | [M19 · Contextual RPG experiences](docs/planning/m19-magic.md) | Rediscover relevant material and see genuine progress through companion interactions. |
 | [M20 · Portability and recovery](docs/planning/m20-portability.md) | Recover a representative project and follow its sources after moving it. |
 | [M21 · Shared agent system](docs/planning/m21-agent-system.md) | Inspect an assignment, recover interrupted work and compare revisions across harnesses. |
+| [M22 · Weekly shortlist](docs/planning/m22-weekly-shortlist.md) | Keep the short list of what matters this week and trace each entry back to a quest. |
+
+M8's completed [vault audit and pilot](docs/vault-audit/README.md) identified M22.
+M14 can rehearse source preservation while weekly planning stays in Obsidian.
 
 ## Priority rule
 

@@ -1,0 +1,66 @@
+{
+  "formatVersion": 1,
+  "scope": "synthetic M14 rehearsal",
+  "fixtureRoot": "../../tests/fixtures/vault-inventory",
+  "projectSources": ["projects/Project Alpha.md", "projects/Project Beta.md"],
+  "quests": [
+    {
+      "key": "alpha-task",
+      "projectSource": "projects/Project Alpha.md",
+      "checkbox": "Draft the first migration task"
+    },
+    {
+      "key": "beta-task",
+      "projectSource": "projects/Project Beta.md",
+      "checkbox": "Verify the second migration task"
+    }
+  ],
+  "sourceEdges": [
+    ["projects/Project Alpha.md", "notes/Shared Source.md"],
+    ["projects/Project Beta.md", "notes/Shared Source.md"],
+    ["notes/Shared Source.md", "notes/Embed Note.md"],
+    ["notes/Embed Note.md", "attachments/tiny.png"]
+  ],
+  "ambiguousTarget": {
+    "label": "Shared Alias",
+    "sources": ["projects/Project Alpha.md", "projects/Project Beta.md"],
+    "candidates": ["notes/Alias One.md", "notes/Alias Two.md"],
+    "expected": "report both candidates and leave both source references unresolved until reviewed"
+  },
+  "attachment": {
+    "path": "attachments/tiny.png",
+    "sha256": "018bec67a07633bea3c096f12539d091e6f69a42e76341d9cec174e50fdbc74c"
+  },
+  "dashboard": {
+    "source": "notes/Dashboard.md",
+    "preservation": "exact inert query text"
+  },
+  "expectedImport": {
+    "projects": 2,
+    "quests": 2,
+    "canonicalSharedNotes": 1,
+    "managedAttachmentBlobs": 1,
+    "ambiguousReferences": 2,
+    "reapply": "same target IDs and counts",
+    "rollback": "keep later edits and unrelated references"
+  },
+  "weeklyWalkthrough": {
+    "weekStarting": "2026-01-05",
+    "initial": {
+      "open": ["alpha-task", "beta-task"],
+      "eligible": ["alpha-task", "beta-task"],
+      "weeklySelection": ["beta-task"]
+    },
+    "whyIncluded": "Beta is important this week. Alpha is open and older but was not selected.",
+    "afterCompletingBeta": {
+      "open": ["alpha-task"],
+      "weeklyRemaining": [],
+      "weeklyCompleted": ["beta-task"]
+    },
+    "edgeChecks": [
+      "A tomorrow start excludes the task today. An absent start does not exclude it.",
+      "A blocker changes availability and stays visible against a previously selected task.",
+      "Closing or reopening the view preserves the week. A new eligible task alone cannot displace a selected priority."
+    ]
+  }
+}
