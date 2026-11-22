@@ -4,12 +4,12 @@ These briefs start from the M6 release at `f44c9e7`. Treat each exit scenario as
 
 ## Where to begin
 
-M8 has delivered its verified inventory, coverage matrix and synthetic handoff. M9-01 is next in milestone order. M11-01, M21-01 and the M26-01 synthetic import dry run can start independently.
+M8 delivered its verified inventory and synthetic handoff. M9 delivered its benchmark tooling and Unraid evidence. M10-01 is next in milestone order. M11-01, M21-01 and the M26-01 synthetic import dry run can start independently.
 
 | Brief | First reviewable task | Dependency or handoff |
 | --- | --- | --- |
 | [M8 · Vault discovery](m08-vault-discovery.md) | Complete. | The inventory, coverage decisions and synthetic cases guide M22–M26. |
-| [M9 · Performance](m09-performance.md) | Reproduce same-revision API and browser controls on an isolated rehearsal. | Stable controls precede candidate comparisons. Keep the M6 waiver visible until the measurement is qualified. |
+| [M9 · Performance](m09-performance.md) | Complete at the owner's direction. | The controls still exceeded 15% variation. Resume M9-03 when both Unraid controls pass. |
 | [M10 · Maintainability](m10-maintainability.md) | Characterize the capture outbox failure and retry paths. | Coordinate changes to outbox code with M11. Independent measurements can begin immediately. |
 | [M11 · PWA and offline work](m11-offline-work.md) | Exercise the installed capture shell and its update behavior. | Read-only selected work can use today's project and quest data. Reuse M10's retry checks when touching capture. |
 | [M12 · Project continuity](m12-project-continuity.md) | Specify and test a factual project overview from current records. | Use current quest eligibility first. M13 extends eligibility with prerequisites. |

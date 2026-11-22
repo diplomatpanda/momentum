@@ -77,7 +77,7 @@ execution using the existing ChatGPT subscription.
 **M6 release record.** M6-01, M6-02, M6-03 and M6-05 shipped in `f44c9e7`.
 The release carried a performance waiver after repeated same-revision API controls
 exceeded the 15% variation limit. A passing final performance comparison is still
-unverified. M9 owns that measurement. Runs and on-demand workstation Codex
+unverified. M9 recorded the follow-up controls and search profile. Runs and on-demand workstation Codex
 shipped. M6-04 and M7 were retired.
 
 ## After M6 — planned milestones
@@ -88,7 +88,7 @@ parallel first tasks and release evidence. Each linked brief describes future wo
 | Milestone | Owner outcome |
 | --- | --- |
 | [M8 · Vault discovery (complete)](docs/planning/m08-vault-discovery.md) | Verified inventory, workflow decisions and a synthetic migration handoff. |
-| [M9 · Web performance](docs/planning/m09-performance.md) | Measure and improve the slowest phone and desktop journeys reproducibly. |
+| [M9 · Web performance (complete)](docs/planning/m09-performance.md) | Benchmark tooling and Unraid evidence delivered. Optimization and deployment deferred after the controls failed. |
 | [M10 · Maintainability](docs/planning/m10-maintainability.md) | Make capture synchronization easier to test and change safely. |
 | [M11 · PWA and offline work](docs/planning/m11-offline-work.md) | Carry selected projects and quests offline alongside the capture outbox. |
 | [M12 · Project continuity](docs/planning/m12-project-continuity.md) | Reopen a project and understand its goal, current state and next action. |

@@ -66,4 +66,4 @@ The API control exceeded 15% reciprocal variation on 16 of 33 endpoint p95 measu
 
 PostgreSQL scanned all 50,000 matching synthetic rows before sorting the top 11 in the ranked body-search profile. Three Unraid executions took 609–636 ms. A session-local serial plan still scanned all rows and took 579–626 ms. Eight workstation SQL-only executions took 132–170 ms. The broad match and sort account for most of the measured body-search latency. The cause of variation in lower-latency endpoints remains unresolved.
 
-**Release held.** M9-03 remains pending. Use the body-search profile to guide the first optimization once both controls pass on Unraid. Production remains on the M6 revision.
+**Milestone closed by owner decision.** The owner approved merging the benchmark tooling and evidence after reviewing the failed controls. The 15% repeatability limit and latency budgets still govern future performance releases. M9-03 is deferred. Use the body-search profile to guide the first optimization once both controls pass on Unraid. Production remains on the M6 revision.
