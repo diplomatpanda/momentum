@@ -1,6 +1,10 @@
 import {
   isItemId,
   libraryUnavailable,
+  mutationEntityResponse,
+  mutationError,
+  mutationNotFound,
+  readJsonBody,
   rejectCrossOriginWrite,
 } from "../../../../lib/db/http";
 import {
@@ -36,13 +40,6 @@ function invalid(message: string) {
   return Response.json({ error: message }, { status: 400 });
 }
 
-function conflict(result: { item: unknown; reason?: string }) {
-  return Response.json(
-    { error: result.reason ?? "This library item changed.", item: result.item },
-    { status: 409 },
-  );
-}
-
 export async function PATCH(request: Request, context: Context) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
@@ -51,10 +48,9 @@ export async function PATCH(request: Request, context: Context) {
     "application/json"
   )
     return invalid("Send a JSON library update.");
-  const payload = await request.json().catch(() => null);
+  const payload = await readJsonBody(request);
   const id = (await context.params).id;
-  if (!isItemId(id))
-    return Response.json({ error: "Library item not found" }, { status: 404 });
+  if (!isItemId(id)) return mutationNotFound("Library item not found");
   if (!payload || !Number.isInteger(payload.version) || payload.version < 1)
     return invalid("Provide the current integer item version.");
 
@@ -70,14 +66,14 @@ export async function PATCH(request: Request, context: Context) {
         payload.version,
         payload.status,
       );
-      if (!result)
-        return Response.json(
-          { error: "Library item not found" },
-          { status: 404 },
-        );
-      return result.conflict
-        ? conflict(result)
-        : Response.json({ item: result.item });
+      if (!result) return mutationNotFound("Library item not found");
+      return mutationEntityResponse({
+        key: "item",
+        value: result.item,
+        conflict: result.conflict,
+        conflictMessage: "This library item changed.",
+        reason: result.reason,
+      });
     }
 
     if (
@@ -108,11 +104,7 @@ export async function PATCH(request: Request, context: Context) {
     }
     if (payload.body !== undefined) {
       const current = await getContentItem(id, "all");
-      if (!current)
-        return Response.json(
-          { error: "Library item not found" },
-          { status: 404 },
-        );
+      if (!current) return mutationNotFound("Library item not found");
       if (current.kind === "Link" && payload.body !== current.body)
         return invalid("A captured link URL cannot be replaced.");
     }
@@ -123,16 +115,16 @@ export async function PATCH(request: Request, context: Context) {
       context: payload.context,
       tags,
     });
-    if (!result)
-      return Response.json(
-        { error: "Library item not found" },
-        { status: 404 },
-      );
-    return result.conflict
-      ? conflict(result)
-      : Response.json({ item: result.item });
-  } catch {
-    return libraryUnavailable();
+    if (!result) return mutationNotFound("Library item not found");
+    return mutationEntityResponse({
+      key: "item",
+      value: result.item,
+      conflict: result.conflict,
+      conflictMessage: "This library item changed.",
+      reason: result.reason,
+    });
+  } catch (error) {
+    return mutationError(error, "library");
   }
 }
 
@@ -141,17 +133,13 @@ export async function DELETE(request: Request, context: Context) {
   if (denied) return denied;
   try {
     const id = (await context.params).id;
-    if (!isItemId(id))
-      return Response.json(
-        { error: "Library item not found" },
-        { status: 404 },
-      );
+    if (!isItemId(id)) return mutationNotFound("Library item not found");
     let version: unknown;
     if (
       request.headers.get("content-type")?.split(";")[0].trim() ===
       "application/json"
     ) {
-      const payload = await request.json().catch(() => null);
+      const payload = await readJsonBody(request);
       if (
         payload === null ||
         (payload.version !== undefined && !Number.isInteger(payload.version))
@@ -165,20 +153,20 @@ export async function DELETE(request: Request, context: Context) {
         version as number,
         "archived",
       );
-      if (!result)
-        return Response.json(
-          { error: "Library item not found" },
-          { status: 404 },
-        );
-      return result.conflict
-        ? conflict(result)
-        : Response.json({ item: result.item });
+      if (!result) return mutationNotFound("Library item not found");
+      return mutationEntityResponse({
+        key: "item",
+        value: result.item,
+        conflict: result.conflict,
+        conflictMessage: "This library item changed.",
+        reason: result.reason,
+      });
     }
     const item = await archiveContentItem(id);
     return item
       ? Response.json({ item })
-      : Response.json({ error: "Library item not found" }, { status: 404 });
-  } catch {
-    return libraryUnavailable();
+      : mutationNotFound("Library item not found");
+  } catch (error) {
+    return mutationError(error, "library");
   }
 }

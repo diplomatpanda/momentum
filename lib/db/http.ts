@@ -1,3 +1,5 @@
+import { WorkspaceError } from "../workspace";
+
 export function isItemId(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -30,13 +32,43 @@ export function rejectCrossOriginWrite(request: Request) {
   }
 }
 
+type MutationDomain = "library" | "workspace";
+
+/** Read a JSON request body without allowing parser failures to escape a route. */
+export function readJsonBody(request: Request) {
+  return request.json().catch(() => null);
+}
+
+export function mutationNotFound(message: string) {
+  return Response.json({ error: message }, { status: 404 });
+}
+
+/** Return the common 200/409 envelope used by optimistic mutation routes. */
+export function mutationEntityResponse<T>(options: {
+  key: string;
+  value: T;
+  conflict: boolean;
+  conflictMessage: string;
+  reason?: string;
+}) {
+  const entity = { [options.key]: options.value };
+  return options.conflict
+    ? Response.json(
+        {
+          error: options.reason ?? options.conflictMessage,
+          ...entity,
+        },
+        { status: 409 },
+      )
+    : Response.json(entity);
+}
+
 export function libraryUnavailable() {
   return Response.json(
     { error: "Library unavailable. Try again in a moment." },
     { status: 503, headers: { "Cache-Control": "no-store" } },
   );
 }
-import { WorkspaceError } from "../workspace";
 
 export function workspaceUnavailable() {
   return Response.json(
@@ -45,8 +77,8 @@ export function workspaceUnavailable() {
   );
 }
 
-export function workspaceMutationError(error: unknown) {
-  if (error instanceof WorkspaceError)
+export function mutationError(error: unknown, domain: MutationDomain) {
+  if (domain === "workspace" && error instanceof WorkspaceError)
     return Response.json(
       { error: error.message },
       {
@@ -54,5 +86,10 @@ export function workspaceMutationError(error: unknown) {
         ...(error.status === 429 ? { headers: { "Retry-After": "2" } } : {}),
       },
     );
-  return workspaceUnavailable();
+  return domain === "library" ? libraryUnavailable() : workspaceUnavailable();
+}
+
+/** Compatibility wrapper for routes outside M27-03's mutation boundary. */
+export function workspaceMutationError(error: unknown) {
+  return mutationError(error, "workspace");
 }
