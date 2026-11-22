@@ -1,4 +1,7 @@
-# First prompt to paste into Codex / your coding agent
+# Historical M0 kickoff prompt
+
+This prompt was used for the initial shell. Current agents should follow
+`AGENTS.md` and the active milestone brief instead.
 
 You are implementing **Momentum**, a private, single-user, cozy-RPG-inspired project/task/knowledge workspace.
 

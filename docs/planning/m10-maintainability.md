@@ -31,7 +31,9 @@ queue is out of scope.
 3. **M10-03, rank the next slice.** Compare project/quest editing with run review
    using defect history, duplicated validation and uncovered state transitions.
    Record evidence, user impact and a smallest safe change for each. Refactor the
-   highest-impact demonstrated problem with a regression test. If neither has a
+   highest-impact demonstrated workflow problem with a regression test. Shared
+   request parsing, database projections and run-review reads are coordinated
+   with M27 and should not be duplicated here. If neither workflow has a
    demonstrated defect or maintenance cost, close with the evidence.
 
 ## Interfaces and acceptance

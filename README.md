@@ -72,7 +72,21 @@ Merge through private Gitea, pin the merged app commit in the operations catalog
 6. `ROADMAP.md` — milestone-by-milestone engineering tasks.
 7. `ACCEPTANCE.md` — measurable completion criteria.
 8. `AGENTS.md` — persistent instructions for a coding agent working in the repository.
-9. `CODEX_KICKOFF.md` — ready-to-paste kickoff prompt.
+9. `CODEX_KICKOFF.md` — historical M0 kickoff prompt.
+
+## Maintain the repository
+
+Start from the current milestone brief in `docs/planning/README.md`, then use
+the owning module and its tests as the change boundary. M10 owns capture
+outbox and offline synchronization. M21 owns worker lifecycle, permissions
+and run review. M27 owns shared maintenance seams, repeatable verification
+and agent-facing documentation. Keep one focused change per branch and use
+fixture or mock providers for tests.
+
+The repeatable checks are `npm run format:check`, `npm run lint`,
+`npm run typecheck`, `npm run build`, the focused Node suites, and `npm test`.
+Use a disposable PostgreSQL database for storage and worker checks. Live
+provider tests require explicit opt-in and configured credentials.
 
 `assets/prototype.html` is the **interaction reference** only. Its state is simulated in browser memory; do not copy its architecture or assume any agent behavior is already real. The screenshots under `assets/` are visual references.
 
