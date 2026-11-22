@@ -294,7 +294,12 @@ test.describe("M10 capture recovery", () => {
     request,
     baseURL,
   }) => {
-    test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
+    test.skip(
+      !isLocalTestTarget(baseURL) ||
+        !process.env.TEST_DATABASE_URL ||
+        process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
+      "Use a disposable local database.",
+    );
     const draft = `Interrupted fixture ${crypto.randomUUID()}`;
     const requestIds: string[] = [];
     const committed: number[] = [];
