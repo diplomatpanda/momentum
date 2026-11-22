@@ -76,6 +76,13 @@ context. It returns `201` for a new item and `200` for an exact replay of an
 active item. A `409` identifies incompatible content or an archived item. The
 capture shell and app data keep separate browser storage boundaries.
 
+## M10-03 workflow comparison
+
+| Rank | Workflow | Evidence and selected action |
+| --- | --- | --- |
+| 1 | Run review | Completed runs stop polling. The versioned review command correctly returns a `409` when another tab resolves the same run. Reload the detail after that response and announce the conflict. The two-tab test checks one decision, an unchanged artifact, and focus recovery. |
+| 2 | Project and quest editing | The versioned form already refreshes after a stale write and retains its draft. The existing two-tab project test covers this behavior. |
+
 ## Dependencies
 
 M10-01 depends on M5-03 and the current capture outbox. M10-02 depends on the

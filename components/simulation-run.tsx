@@ -737,6 +737,8 @@ export function SimulationRun({ runId }: { runId: string }) {
   );
   const [retryOpener, setRetryOpener] = useState<HTMLElement | null>(null);
   const retryButton = useRef<HTMLElement | null>(null);
+  const statusRef = useRef<HTMLSpanElement | null>(null);
+  const focusBeforeRefresh = useRef<Element | null>(null);
   const commandPending = useRef(false);
   const mounted = useRef(false);
   const detailRequest = useRef<{
@@ -744,31 +746,51 @@ export function SimulationRun({ runId }: { runId: string }) {
     controller: AbortController;
   } | null>(null);
 
-  const load = useCallback(async () => {
-    detailRequest.current?.controller.abort();
-    const sequence = (detailRequest.current?.sequence ?? 0) + 1;
-    const controller = new AbortController();
-    detailRequest.current = { sequence, controller };
-    try {
-      const result = await apiJson<RunDetailPayload>(
-        `/api/runs/${encodeURIComponent(runId)}`,
-        { signal: controller.signal },
-      );
-      if (!mounted.current || detailRequest.current?.sequence !== sequence)
-        return;
-      setPayload(result);
-      setError("");
-    } catch (failure) {
-      if (failure instanceof DOMException && failure.name === "AbortError") {
-        return;
+  const load = useCallback(
+    async (conflictFocus?: Element | null) => {
+      detailRequest.current?.controller.abort();
+      const sequence = (detailRequest.current?.sequence ?? 0) + 1;
+      const controller = new AbortController();
+      detailRequest.current = { sequence, controller };
+      try {
+        const result = await apiJson<RunDetailPayload>(
+          `/api/runs/${encodeURIComponent(runId)}`,
+          { signal: controller.signal },
+        );
+        if (!mounted.current || detailRequest.current?.sequence !== sequence)
+          return;
+        focusBeforeRefresh.current = conflictFocus ?? null;
+        setPayload(result);
+        if (conflictFocus === undefined) setError("");
+      } catch (failure) {
+        if (failure instanceof DOMException && failure.name === "AbortError") {
+          return;
+        }
+        if (!mounted.current || detailRequest.current?.sequence !== sequence)
+          return;
+        if (conflictFocus === undefined) {
+          setError(
+            failure instanceof Error
+              ? failure.message
+              : "Could not load the run.",
+          );
+        }
       }
-      if (!mounted.current || detailRequest.current?.sequence !== sequence)
-        return;
-      setError(
-        failure instanceof Error ? failure.message : "Could not load the run.",
-      );
+    },
+    [runId],
+  );
+
+  useEffect(() => {
+    const previousFocus = focusBeforeRefresh.current;
+    focusBeforeRefresh.current = null;
+    if (
+      previousFocus &&
+      !previousFocus.isConnected &&
+      document.activeElement === document.body
+    ) {
+      statusRef.current?.focus();
     }
-  }, [runId]);
+  }, [payload]);
 
   useEffect(() => {
     mounted.current = true;
@@ -796,6 +818,7 @@ export function SimulationRun({ runId }: { runId: string }) {
   const command = useCallback(
     async (action: string, commandNote?: string, assignment?: unknown) => {
       if (!payload || pending || commandPending.current) return;
+      const focusedAction = document.activeElement;
       commandPending.current = true;
       setPending(true);
       setError("");
@@ -814,6 +837,11 @@ export function SimulationRun({ runId }: { runId: string }) {
         });
         await load();
       } catch (failure) {
+        if (failure instanceof ApiRequestError && failure.status === 409) {
+          if (mounted.current) setError(failure.message);
+          await load(focusedAction);
+          return;
+        }
         setError(
           failure instanceof Error
             ? failure.message
@@ -903,6 +931,8 @@ export function SimulationRun({ runId }: { runId: string }) {
           )}
         </div>
         <span
+          ref={statusRef}
+          tabIndex={-1}
           className={`simulation-status simulation-status-${run.status}`}
           role="status"
         >
