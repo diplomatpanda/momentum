@@ -105,7 +105,7 @@ parallel first tasks and release evidence. Each linked brief describes future wo
 | [M24 · Media library and galleries](docs/planning/m24-media-galleries.md) | Browse ordered galleries and recover the original media from their source notes. |
 | [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | Find people, their interaction history and the next follow-up. |
 | [M26 · Vault migration](docs/planning/m26-vault-migration.md) | Import and verify selected families in reversible batches. |
-| [M27 · Code quality and agent maintainability](docs/planning/m27-maintainability.md) | Reduce duplication, clarify shared boundaries, and make verification easier for maintainers and agents. |
+| [M27 · Code quality and agent maintainability](docs/planning/m27-maintainability.md) | **Complete.** Reduce duplication, clarify shared boundaries, and make verification easier for maintainers and agents. |
 
 M8's [coverage matrix](docs/vault-audit/workflow-map.md) identifies the
 workflow checks for each M26 batch. The staged migration previously used M14.
