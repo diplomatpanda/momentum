@@ -1,4 +1,7 @@
-# Momentum — What to do next
+# Momentum — Historical handoff
+
+This file describes the original M0 handoff. For current work, start with
+`docs/planning/README.md` and `AGENTS.md`.
 
 The visual concept is ready for a small implementation milestone. **Do not ask a coding agent to build the whole application in a single prompt.**
 
