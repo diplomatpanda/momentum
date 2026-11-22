@@ -52,9 +52,22 @@ Try **Offline capture** first. Enter text and context, attempt to save, reconnec
 
 ## Check a change
 
-Point `DATABASE_URL` at a disposable development database, apply migrations, and run `npm run format:check`, `npm run lint`, `npm run typecheck`, and `npm run build`. With a local PostgreSQL role that can create disposable databases, set `TEST_DATABASE_URL` and run `npm run test:storage` after the build to check migrations, readiness, and restarting the web service. Install the browser with `npx playwright install chromium`, then run `npm test`. Browser tests exercise save, interrupted-response retry, cross-browser detail access, Undo, fixture isolation, keyboard access, and layout at five widths. Use sample content for a live acceptance walkthrough.
+Run `npm run verify` after `npm ci` for formatting, lint, type checks and
+fixture-based adapter, relay, preview, vault and benchmark tests. It needs no
+PostgreSQL server, browser installation or provider credentials.
 
-Run `npm run test:worker` with `TEST_DATABASE_URL` to exercise worker restarts and durable checkpoints. To enable the simulation browser tests, start the worker against the disposable browser-test database, enable an agent with **Draft writing**, and set `MOMENTUM_WORKER_TEST=1`.
+For integration, install Chromium with `npx playwright install chromium`.
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL 17 instance with a role that
+can create databases, then run `npm run verify:integration`. It builds the web
+app and worker. Storage and worker suites create and drop their own databases
+using the test server, and the desktop and phone browser suites share a
+separate disposable database. The queue test uses a separate
+pass with the worker stopped. The run workflow uses a local simulation worker.
+Screenshot generation and live harness checks are opt-in.
+
+Existing individual checks remain available for focused work. Direct Playwright
+runs use `DATABASE_URL` and a migrated disposable database. Set both database
+URL variables to that same database for browser tests that seed records by SQL.
 
 ## Run on Unraid
 
@@ -82,11 +95,6 @@ outbox and offline synchronization. M21 owns worker lifecycle, permissions
 and run review. M27 owns shared maintenance seams, repeatable verification
 and agent-facing documentation. Keep one focused change per branch and use
 fixture or mock providers for tests.
-
-The repeatable checks are `npm run format:check`, `npm run lint`,
-`npm run typecheck`, `npm run build`, the focused Node suites, and `npm test`.
-Use a disposable PostgreSQL database for storage and worker checks. Live
-provider tests require explicit opt-in and configured credentials.
 
 `assets/prototype.html` is the **interaction reference** only. Its state is simulated in browser memory; do not copy its architecture or assume any agent behavior is already real. The screenshots under `assets/` are visual references.
 

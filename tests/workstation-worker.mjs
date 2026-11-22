@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { promisify } from "node:util";
-import postgres from "postgres";
+import { withDisposableDatabase } from "./disposable-database.mjs";
 import {
   appendWorkstationEvent,
   beginWorkstationExecution,
@@ -21,7 +19,6 @@ import { HarnessRegistry } from "../worker-dist/worker/adapters/registry.js";
 import { WorkstationAdapter } from "../worker-dist/worker/adapters/workstation.js";
 import { createWorker } from "../worker-dist/worker/engine.js";
 
-const execute = promisify(execFile);
 const runnerId = "workstation-test";
 const descriptor = {
   id: "fixture",
@@ -39,39 +36,23 @@ const version = "fixture-1";
 process.env.MOMENTUM_ALLOW_RELAY_FIXTURES = "1";
 
 async function withDatabase(action) {
-  assert.ok(
-    process.env.TEST_DATABASE_URL,
-    "Set a disposable PostgreSQL instance.",
+  return withDisposableDatabase(
+    "momentum_relay",
+    async ({ sql, url, close }) => {
+      await registerWorkstation(sql, runnerId, "Fixture PC", "1", [
+        {
+          id: descriptor.id,
+          capabilities: descriptor.capabilities,
+          model,
+          version,
+          available: true,
+        },
+      ]);
+      await action(sql, url);
+      await close();
+    },
+    { sqlOptions: { max: 3, onnotice: () => {} } },
   );
-  const admin = postgres(process.env.TEST_DATABASE_URL, {
-    max: 1,
-    onnotice: () => {},
-  });
-  const database = new URL(process.env.TEST_DATABASE_URL);
-  const name = "momentum_relay_" + randomUUID().replaceAll("-", "");
-  database.pathname = "/" + name;
-  await admin.unsafe(`CREATE DATABASE ${name}`);
-  const sql = postgres(database.href, { max: 3, onnotice: () => {} });
-  try {
-    await execute(process.execPath, ["scripts/migrate.mjs"], {
-      env: { ...process.env, DATABASE_URL: database.href },
-      windowsHide: true,
-    });
-    await registerWorkstation(sql, runnerId, "Fixture PC", "1", [
-      {
-        id: descriptor.id,
-        capabilities: descriptor.capabilities,
-        model,
-        version,
-        available: true,
-      },
-    ]);
-    await action(sql, database.href);
-  } finally {
-    await sql.end({ timeout: 5 });
-    await admin.unsafe(`DROP DATABASE ${name} WITH (FORCE)`);
-    await admin.end({ timeout: 5 });
-  }
 }
 
 test(

@@ -1,3 +1,4 @@
+import { isLocalTestTarget } from "./local-test-target";
 import {
   expect,
   test,
@@ -22,11 +23,6 @@ type Quest = {
   estimateMinutes?: number | null;
   blockedReason?: string | null;
 };
-
-function localWriteGuard(baseURL: string | undefined) {
-  const host = new URL(baseURL ?? "http://127.0.0.1").hostname;
-  return ["127.0.0.1", "localhost", "[::1]"].includes(host);
-}
 
 async function createProject(
   request: APIRequestContext,
@@ -83,7 +79,7 @@ async function expectNoOverflow(page: Page) {
 test.describe("M2 persisted workspace", () => {
   test.beforeEach(async ({ baseURL }) => {
     test.skip(
-      !localWriteGuard(baseURL),
+      !isLocalTestTarget(baseURL),
       "Run workspace writes on a disposable local database.",
     );
   });

@@ -1,3 +1,4 @@
+import { isLocalTestTarget } from "./local-test-target";
 import { AxeBuilder } from "@axe-core/playwright";
 import {
   expect,
@@ -21,12 +22,6 @@ type Item = {
   status: "active" | "archived";
   version: number;
 };
-
-function localOnly(baseURL: string | undefined) {
-  return ["127.0.0.1", "localhost", "[::1]"].includes(
-    new URL(baseURL ?? "http://127.0.0.1").hostname,
-  );
-}
 
 async function createProject(
   request: APIRequestContext,
@@ -95,7 +90,7 @@ function makeQuestAction(page: Page) {
 test.describe("M2 Library links and quest conversion", () => {
   test.beforeEach(async ({ baseURL }) => {
     test.skip(
-      !localOnly(baseURL),
+      !isLocalTestTarget(baseURL),
       "Run Library-link mutation tests on a disposable local database.",
     );
   });

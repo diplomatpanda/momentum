@@ -1,9 +1,10 @@
+import { isLocalTestTarget } from "./local-test-target";
 import { expect, test } from "@playwright/test";
 
 test.describe("persistent Library API", () => {
   test.beforeEach(async ({ baseURL }) => {
     test.skip(
-      !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL!).hostname),
+      !isLocalTestTarget(baseURL),
       "Run write tests on a disposable local database.",
     );
   });

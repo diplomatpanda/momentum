@@ -1,13 +1,11 @@
+import { isLocalTestTarget } from "./local-test-target";
 import { expect, test } from "@playwright/test";
 
-function localOnly(baseURL: string | undefined) {
-  return ["127.0.0.1", "localhost", "[::1]"].includes(
-    new URL(baseURL ?? "http://127.0.0.1").hostname,
-  );
-}
-
 test.beforeEach(async ({ baseURL }) => {
-  test.skip(!localOnly(baseURL), "Crew mutations require the local database.");
+  test.skip(
+    !isLocalTestTarget(baseURL),
+    "Crew mutations require the local database.",
+  );
 });
 
 test("crew migration is ready and lists stable profile templates", async ({

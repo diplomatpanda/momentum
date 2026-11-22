@@ -1,10 +1,11 @@
+import { isLocalTestTarget } from "./local-test-target";
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { randomUUID } from "node:crypto";
 
 test.beforeEach(async ({ baseURL }) => {
   test.skip(
-    !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL!).hostname),
+    !isLocalTestTarget(baseURL),
     "Run write and failure tests on a disposable local database.",
   );
 });
