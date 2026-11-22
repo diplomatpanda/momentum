@@ -19,11 +19,33 @@ export type CaptureOutboxRecord = {
   lastError?: string;
 };
 
-export type CaptureOutboxSyncResult = {
-  sent: number;
-  conflicts: number;
-  deferred: number;
+type CaptureRequest = Pick<
+  CaptureOutboxRecord,
+  "requestId" | "text" | "context"
+>;
+
+export type CaptureLibraryItem = {
+  id: string;
+  body: string;
+  userComment: string | null;
+  title: string;
+  kind: "Note" | "Link";
+  version: number;
 };
+
+type CaptureResponse =
+  | { status: "saved"; item: CaptureLibraryItem }
+  | { status: "conflict" | "deferred" | "rejected"; message: string };
+
+export type CaptureOutboxSyncResult = {
+  acknowledged: { record: CaptureOutboxRecord; item: CaptureLibraryItem }[];
+  conflicts: number;
+  deferred: string[];
+  storageUnavailable: boolean;
+};
+
+export const queuedCaptureNotice =
+  "Queued on this device. Will save when connected.";
 
 export class CaptureOutboxConflictError extends Error {
   constructor() {
@@ -60,9 +82,16 @@ function openDatabase(): Promise<IDBDatabase> {
         store.createIndex("createdAt", "createdAt", { unique: false });
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
     request.onerror = () =>
       reject(request.error ?? new Error("Could not open capture outbox."));
+    request.onblocked = () => {
+      request.onsuccess = () => request.result.close();
+      reject(new Error("Capture storage is blocked."));
+    };
   });
 }
 
@@ -138,9 +167,7 @@ export function createCaptureRequestId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export async function enqueueCapture(
-  record: Pick<CaptureOutboxRecord, "requestId" | "text" | "context">,
-) {
+export async function enqueueCapture(record: CaptureRequest) {
   await changeRecord(record.requestId, (existing) => {
     if (
       existing &&
@@ -159,13 +186,20 @@ export async function retryCaptureFromOutbox(requestId: string) {
   );
 }
 
-export async function removeCaptureFromOutbox(requestId: string) {
+async function removeCaptureFromOutbox(requestId: string) {
   const database = await openDatabase();
-  await transaction(database, "readwrite", (store) => store.delete(requestId));
-  database.close();
+  try {
+    await transaction(database, "readwrite", (store) =>
+      store.delete(requestId),
+    );
+  } finally {
+    database.close();
+  }
 }
 
-export async function markCaptureConflict(requestId: string, message: string) {
+async function markCaptureConflict(requestId: string) {
+  const message =
+    "The server already has a different capture for this request.";
   await changeRecord(requestId, (record) =>
     record ? { ...record, status: "conflict", lastError: message } : undefined,
   );
@@ -173,60 +207,115 @@ export async function markCaptureConflict(requestId: string, message: string) {
 
 export async function listCaptureOutbox() {
   const database = await openDatabase();
-  const records =
-    (await transaction(database, "readonly", (store) => store.getAll())) ?? [];
-  database.close();
-  return (records as CaptureOutboxRecord[]).sort(
-    (left, right) => left.createdAt - right.createdAt,
-  );
+  try {
+    const records =
+      (await transaction<CaptureOutboxRecord[]>(database, "readonly", (store) =>
+        store.getAll(),
+      )) ?? [];
+    return records.sort((left, right) => left.createdAt - right.createdAt);
+  } finally {
+    database.close();
+  }
 }
 
-async function sendRecord(record: CaptureOutboxRecord) {
-  const response = await fetch("/api/library", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      text: record.text,
-      context: record.context,
-      requestId: record.requestId,
-    }),
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (response.ok) return "sent" as const;
-  if (response.status === 409) return "conflict" as const;
-  throw new Error(`Library returned ${response.status}.`);
+async function sendCapture(record: CaptureRequest): Promise<CaptureResponse> {
+  let response: Response;
+  try {
+    response = await fetch("/api/library", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        requestId: record.requestId,
+        text: record.text,
+        context: record.context,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return {
+      status: "deferred",
+      message: "Library could not be reached. Try again.",
+    };
+  }
+  const body = (await response.json().catch(() => null)) as {
+    item?: CaptureLibraryItem;
+    error?: unknown;
+  } | null;
+  if (response.ok) {
+    if (
+      (response.status === 200 || response.status === 201) &&
+      typeof body?.item?.id === "string" &&
+      body.item.id.trim()
+    ) {
+      return { status: "saved", item: body.item };
+    }
+    return {
+      status: "deferred",
+      message: "Library did not confirm this capture. Try again.",
+    };
+  }
+  const message =
+    typeof body?.error === "string"
+      ? body.error
+      : "Capture could not be saved.";
+  if (response.status === 409) return { status: "conflict", message };
+  const retryable =
+    response.status === 408 ||
+    response.status === 429 ||
+    response.status >= 500;
+  return { status: retryable ? "deferred" : "rejected", message };
 }
 
-export async function syncCaptureOutbox(): Promise<CaptureOutboxSyncResult> {
+export async function submitCapture(record: CaptureRequest) {
+  let durable = false;
+  try {
+    await enqueueCapture(record);
+    durable = true;
+  } catch (error) {
+    if (error instanceof CaptureOutboxConflictError) throw error;
+  }
+  const response = await sendCapture(record);
+  if (durable && response.status === "saved") {
+    await removeCaptureFromOutbox(record.requestId).catch(() => undefined);
+  } else if (durable && response.status === "conflict") {
+    await markCaptureConflict(record.requestId).catch(() => undefined);
+  }
+  return { ...response, durable };
+}
+
+export function syncCaptureOutbox(): Promise<CaptureOutboxSyncResult> {
   if (syncInFlight) return syncInFlight;
   syncInFlight = (async () => {
-    let sent = 0;
-    let conflicts = 0;
-    let deferred = 0;
+    const result: CaptureOutboxSyncResult = {
+      acknowledged: [],
+      conflicts: 0,
+      deferred: [],
+      storageUnavailable: false,
+    };
     let records: CaptureOutboxRecord[];
     try {
       records = await listCaptureOutbox();
     } catch {
-      return { sent, conflicts, deferred };
+      result.storageUnavailable = true;
+      return result;
     }
     for (const record of records.filter((item) => item.status === "pending")) {
+      const response = await sendCapture(record);
       try {
-        const outcome = await sendRecord(record);
-        if (outcome === "sent") {
+        if (response.status === "saved") {
+          result.acknowledged.push({ record, item: response.item });
           await removeCaptureFromOutbox(record.requestId);
-          sent += 1;
+        } else if (response.status === "conflict") {
+          await markCaptureConflict(record.requestId);
+          result.conflicts += 1;
         } else {
-          await markCaptureConflict(
-            record.requestId,
-            "The server already has a different capture for this request.",
-          );
-          conflicts += 1;
+          result.deferred.push(record.requestId);
         }
       } catch {
-        deferred += 1;
+        result.storageUnavailable = true;
       }
     }
-    return { sent, conflicts, deferred };
+    return result;
   })().finally(() => {
     syncInFlight = null;
   });
