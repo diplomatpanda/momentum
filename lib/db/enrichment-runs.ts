@@ -1,6 +1,7 @@
 import { CODEX_HARNESS, CURSOR_HARNESS } from "../harness";
-import type { RunReviewState, RunStatus } from "../runs";
+import type { RunDetail, RunReviewState, RunStatus } from "../runs";
 import { getDb } from "./client";
+import { readRunOutput } from "./run-output";
 
 type Row = Record<string, unknown>;
 type Sql = ReturnType<typeof getDb>["sql"];
@@ -26,20 +27,13 @@ export type EnrichmentRunDetail = {
     startedAt: string | null;
     finishedAt: string | null;
   };
-  events: {
-    sequence: number;
-    type: string;
-    payload: Record<string, unknown>;
-    createdAt: string;
-  }[];
-  artifact: { body: string; checksum: string; createdAt: string } | null;
   suggestion: {
     id: string;
     status: string;
     version: number;
     createdAt: string;
   } | null;
-};
+} & Pick<RunDetail, "events" | "artifact">;
 
 const harnessNames: Record<string, string> = {
   mock: "Local simulation",
@@ -116,34 +110,13 @@ export async function getEnrichmentRunDetail(
         AND r.run_kind='library_enrichment' AND c.owner_key='local'
     `;
       if (!run) return null;
-      const [events, [artifact], [suggestion]] = await Promise.all([
-        tx`SELECT sequence,type,payload,created_at FROM run_events WHERE run_id=${id} ORDER BY sequence`,
-        tx`SELECT body,checksum,created_at FROM run_artifacts WHERE run_id=${id}`,
+      const [output, [suggestion]] = await Promise.all([
+        readRunOutput(tx, id),
         tx`SELECT id,status,version,created_at FROM library_suggestions WHERE run_id=${id} AND owner_key='local' ORDER BY created_at DESC LIMIT 1`,
       ]);
       return {
         run: runFromRow(run),
-        events: events.map((event) => ({
-          sequence: Number(event.sequence),
-          type: String(event.type),
-          payload: event.payload as Record<string, unknown>,
-          createdAt: String(
-            event.created_at instanceof Date
-              ? event.created_at.toISOString()
-              : event.created_at,
-          ),
-        })),
-        artifact: artifact
-          ? {
-              body: String(artifact.body),
-              checksum: String(artifact.checksum),
-              createdAt: String(
-                artifact.created_at instanceof Date
-                  ? artifact.created_at.toISOString()
-                  : artifact.created_at,
-              ),
-            }
-          : null,
+        ...output,
         suggestion: suggestion
           ? {
               id: String(suggestion.id),

@@ -22,6 +22,7 @@ import { getDb } from "./client";
 import { getHarnessAvailability } from "./harnesses";
 import { requireRunQueueSlot } from "./run-admission";
 import { recordProjectEvent } from "./project-events";
+import { readRunOutput } from "./run-output";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
@@ -174,29 +175,14 @@ export async function getRunDetail(id: string): Promise<RunDetail | null> {
     const [run] = await tx`SELECT r.*,a.name AS agent_name FROM agent_runs r
       JOIN agents a ON a.id=r.agent_id WHERE r.id=${id} AND a.owner_key='local' AND r.owner_key='local'`;
     if (!run) return null;
-    const [events, [artifact], [approval], workerAvailable] = await Promise.all(
-      [
-        tx`SELECT sequence,type,payload,created_at FROM run_events WHERE run_id=${id} ORDER BY sequence`,
-        tx`SELECT body,checksum,created_at FROM run_artifacts WHERE run_id=${id}`,
-        tx`SELECT id,action,target,status,created_at,decided_at FROM run_approvals WHERE run_id=${id}`,
-        workerIsAvailable(tx),
-      ],
-    );
+    const [output, [approval], workerAvailable] = await Promise.all([
+      readRunOutput(tx, id),
+      tx`SELECT id,action,target,status,created_at,decided_at FROM run_approvals WHERE run_id=${id}`,
+      workerIsAvailable(tx),
+    ]);
     return {
       run: { ...summary(run), scope: run.scope as RunScope },
-      events: events.map((event) => ({
-        sequence: Number(event.sequence),
-        type: String(event.type),
-        payload: event.payload as Record<string, unknown>,
-        createdAt: date(event.created_at),
-      })),
-      artifact: artifact
-        ? {
-            body: String(artifact.body),
-            checksum: String(artifact.checksum),
-            createdAt: date(artifact.created_at),
-          }
-        : null,
+      ...output,
       approval: approval
         ? {
             id: String(approval.id),
