@@ -74,9 +74,33 @@ execution using the existing ChatGPT subscription.
 - **M6-05:** Add a Runs view for pending reviews and past attempts across
   quest assignments and Library suggestions.
 
-**M6 exit:** Measured performance budgets hold on the private LAN. Codex
-passes adapter, permission, cancellation, recovery, artifact, and accessibility
-checks. Runs is available on the private deployment.
+**M6 release record.** M6-01, M6-02, M6-03 and M6-05 shipped in `f44c9e7`.
+The release carried a performance waiver after repeated same-revision API controls
+exceeded the 15% variation limit. A passing final performance comparison is still
+unverified. M9 owns that measurement. Runs and on-demand workstation Codex
+shipped. M6-04 and M7 were retired.
+
+## After M6 — planned milestones
+
+Start with the [planning index](docs/planning/README.md) for dependencies,
+parallel first tasks and release evidence. Each linked brief describes future work.
+
+| Milestone | Owner outcome |
+| --- | --- |
+| [M8 · Vault discovery](docs/planning/m08-vault-discovery.md) | Understand which Obsidian workflows transfer and create additional briefs for gaps the evidence uncovers. |
+| [M9 · Web performance](docs/planning/m09-performance.md) | Measure and improve the slowest phone and desktop journeys reproducibly. |
+| [M10 · Maintainability](docs/planning/m10-maintainability.md) | Make capture synchronization easier to test and change safely. |
+| [M11 · PWA and offline work](docs/planning/m11-offline-work.md) | Carry selected projects and quests offline alongside the capture outbox. |
+| [M12 · Project continuity](docs/planning/m12-project-continuity.md) | Reopen a project and understand its goal, current state and next action. |
+| [M13 · Quest planning](docs/planning/m13-quest-planning.md) | Break down work, repeat useful routines and plan across projects. |
+| [M14 · Vault migration](docs/planning/m14-vault-migration.md) | Migrate selected content in reversible batches with verifiable links and attachments. |
+| [M15 · UX and accessibility](docs/planning/m15-ux-accessibility.md) | Complete five core journeys with touch, keyboard or assistive technology. |
+| [M16 · Everyday friction](docs/planning/m16-friction.md) | Capture, resume and review in fewer steps with meaningful decisions preserved. |
+| [M17 · Movement assistant](docs/planning/m17-movement.md) | Ask a sourced question, request a briefing or review a proposed quest breakdown. |
+| [M18 · Harness evaluation](docs/planning/m18-harness-evaluation.md) | Compare research, drafting and planning harnesses under equivalent restrictions. |
+| [M19 · Contextual RPG experiences](docs/planning/m19-magic.md) | Rediscover relevant material and see genuine progress through companion interactions. |
+| [M20 · Portability and recovery](docs/planning/m20-portability.md) | Recover a representative project and follow its sources after moving it. |
+| [M21 · Shared agent system](docs/planning/m21-agent-system.md) | Inspect an assignment, recover interrupted work and compare revisions across harnesses. |
 
 ## Priority rule
 
