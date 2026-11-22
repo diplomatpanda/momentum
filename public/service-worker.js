@@ -1,11 +1,9 @@
-/* Momentum's offline shell is intentionally narrow: private API responses are
- * never cached. The worker only turns Android's POST share target into a
- * prefilled draft and caches the stateless capture shell. */
+/* Only the stateless offline documents and their assets belong in this cache.
+ * Android's POST share target stores an opaque draft in IndexedDB. */
 const CACHE_PREFIX = "momentum-capture-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
-const SHELL_URLS = [
-  "/capture",
-  "/share",
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
+const SHELL_DOCUMENTS = ["/capture", "/share", "/offline"];
+const SHELL_ASSETS = [
   "/manifest.webmanifest",
   "/icons/momentum-192.png",
   "/icons/momentum-512.png",
@@ -28,54 +26,78 @@ function openShareDatabase() {
 }
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(precacheShell());
-  self.skipWaiting();
+  event.waitUntil(precacheShell().then(() => self.skipWaiting()));
 });
 
 async function precacheShell() {
+  const existed = await caches.has(CACHE_NAME);
   const cache = await caches.open(CACHE_NAME);
-  const assets = new Set(SHELL_URLS);
-  for (const shellUrl of ["/capture", "/share"]) {
-    try {
-      const response = await fetch(shellUrl, { cache: "no-store" });
-      if (!response.ok) continue;
-      const html = await response.clone().text();
-      await cache.put(shellUrl, response);
-      addStaticReferences(assets, html);
-    } catch {
-      // A first launch without network still gets the shell on the next visit.
+  try {
+    const assets = new Set(SHELL_ASSETS);
+    const documents = [];
+    for (const path of SHELL_DOCUMENTS) {
+      const response = await fetch(path, {
+        cache: "no-store",
+        redirect: "error",
+      });
+      if (!isShellDocument(response)) {
+        throw new Error("An offline shell document is unavailable.");
+      }
+      collectStaticReferences(assets, await response.clone().text());
+      documents.push([path, response]);
     }
+    await cache.addAll([...assets]);
+    for (const [path, response] of documents) await cache.put(path, response);
+  } catch (error) {
+    // A worker rebuilt with the same cache revision may still share its
+    // existing fallback documents with the active worker.
+    if (!existed) await caches.delete(CACHE_NAME);
+    throw error;
   }
-  await Promise.all(
-    Array.from(assets)
-      .filter((url) => url !== "/capture" && url !== "/share")
-      .map((url) => cache.add(url).catch(() => undefined)),
+}
+
+function isShellDocument(response) {
+  return (
+    response.ok &&
+    !response.redirected &&
+    response.headers.get("content-type")?.startsWith("text/html")
   );
 }
 
-function addStaticReferences(assets, html) {
+function collectStaticReferences(assets, html) {
   const references = html.matchAll(
-    /(?:src|href)="([^\"]*\/_next\/static\/[^\"]+)"/g,
+    /(?:src|href)="([^"]*\/_next\/static\/[^"]+)"/g,
   );
   for (const match of references) {
     const reference = new URL(match[1], self.location.origin);
-    if (reference.origin === self.location.origin)
+    if (
+      reference.origin === self.location.origin &&
+      reference.pathname.startsWith("/_next/static/")
+    )
       assets.add(reference.pathname + reference.search);
   }
 }
 
-async function cacheNavigation(request, response) {
-  if (!response.ok) return response;
-  const cache = await caches.open(CACHE_NAME);
-  const html = await response.clone().text();
-  await cache.put(new URL(request.url).pathname, response.clone());
-  const assets = new Set();
-  addStaticReferences(assets, html);
-  await Promise.all(
-    Array.from(assets).map((url) => cache.add(url).catch(() => undefined)),
+async function refreshDocument(cache, path, response) {
+  if (!isShellDocument(response)) return;
+  const refs = new Set();
+  collectStaticReferences(refs, await response.clone().text());
+  const missing = await Promise.all(
+    [...refs].map(async (ref) => ((await cache.match(ref)) ? null : ref)),
   );
-  return response;
+  await cache.addAll(missing.filter(Boolean));
+  await cache.put(path, response);
 }
+
+self.addEventListener("message", (event) => {
+  const port = event.ports[0];
+  if (event.data !== "momentum-offline-shell-ready" || !port) return;
+  event.waitUntil(
+    caches
+      .match("/offline", { cacheName: CACHE_NAME })
+      .then((response) => port.postMessage(Boolean(response))),
+  );
+});
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
@@ -169,26 +191,36 @@ self.addEventListener("fetch", (event) => {
   if (
     request.method === "GET" &&
     request.mode === "navigate" &&
-    (url.pathname === "/capture" || url.pathname === "/share")
+    url.origin === self.location.origin &&
+    SHELL_DOCUMENTS.includes(url.pathname)
   ) {
+    const network = fetch(request);
+    if (!url.search) {
+      // Keep the last usable document if an app build changes static assets
+      // without changing worker code. Use this cache handle through activation.
+      const copy = network.then((response) => response.clone());
+      event.waitUntil(
+        Promise.all([caches.open(CACHE_NAME), copy])
+          .then(([cache, response]) =>
+            refreshDocument(cache, url.pathname, response),
+          )
+          .catch(() => undefined),
+      );
+    }
     event.respondWith(
-      fetch(request)
-        .then((response) =>
-          cacheNavigation(request, response).catch(() => response),
-        )
-        .catch(
-          async () =>
-            (await caches.match(url.pathname)) ??
-            new Response(
-              "Open Momentum capture while connected once before using it offline.",
-              { status: 503 },
-            ),
-        ),
+      network.catch(
+        async () =>
+          (await caches.match(url.pathname, { cacheName: CACHE_NAME })) ??
+          new Response(
+            "Open Momentum while connected once before using it offline.",
+            { status: 503 },
+          ),
+      ),
     );
     return;
   }
-  // Cache only Next's immutable static assets. API responses and page data are
-  // deliberately excluded so the private workspace never becomes a cache.
+  // Serve assets collected with the offline documents. Workspace requests may
+  // use them online, but browsing the workspace cannot fill this cache.
   if (
     request.method === "GET" &&
     url.origin === self.location.origin &&
@@ -196,18 +228,9 @@ self.addEventListener("fetch", (event) => {
     ["script", "style", "font", "image"].includes(request.destination)
   ) {
     event.respondWith(
-      caches.match(request).then((cached) => {
-        if (cached) return cached;
-        return fetch(request).then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            void caches
-              .open(CACHE_NAME)
-              .then((cache) => cache.put(request, copy));
-          }
-          return response;
-        });
-      }),
+      caches
+        .match(request, { cacheName: CACHE_NAME })
+        .then((cached) => cached ?? fetch(request)),
     );
   }
 });

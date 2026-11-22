@@ -172,6 +172,82 @@
   border-radius: 8px;
 }
 
+.offline-snapshot-controls {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.offline-snapshot-controls h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.offline-snapshot-controls .workspace-actions {
+  flex-wrap: wrap;
+}
+
+.workspace-shell.offline-reader {
+  max-width: 1080px;
+  padding: 20px 16px 48px;
+  overflow-wrap: anywhere;
+}
+
+.offline-reader-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.7fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.offline-copy-link {
+  width: 100%;
+  display: grid;
+  gap: 3px;
+  padding: 11px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--ink);
+  text-align: left;
+  background: transparent;
+}
+
+.offline-copy-link:hover,
+.offline-copy-link[aria-pressed="true"] {
+  border-color: var(--plum-deep);
+  background: var(--surface-2);
+}
+
+.offline-copy-link span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.offline-copy-view {
+  display: grid;
+  gap: 14px;
+}
+
+.offline-copy-view h2,
+.offline-copy-view h3 {
+  margin: 0;
+}
+
+.offline-copy-view section {
+  display: grid;
+  gap: 7px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.offline-copy-view section p {
+  margin: 0;
+}
+
 .workspace-panel {
   margin-top: 16px;
 }
@@ -316,6 +392,12 @@
   .workspace-panel,
   .workspace-empty {
     padding: 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .offline-reader-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

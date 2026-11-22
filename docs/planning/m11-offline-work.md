@@ -12,8 +12,8 @@ explicit selected snapshot boundary. [Offline ADR](../adr/0009-offline-capture-a
 
 1. **M11-01, first PR, snapshot contract.** Baseline the installed capture shell on Android
    and desktop, including an update with a queued item. Define a versioned IndexedDB store
-   for selected read models. A snapshot may contain one project overview,
-   milestones, checkpoint, quest summaries, and one selected quest detail.
+   for selected read models. Pin a project overview with its milestones,
+   checkpoint, and quest summaries, or pin one quest's details separately.
    Store entity IDs, entity versions, captured time, last validated time, and a
    bounded payload. Add explicit Pin, Refresh, and Remove actions. Pin and
    Refresh require an online response. Remove deletes the local snapshot and
@@ -42,6 +42,31 @@ only the selected record when online. Remove makes it unavailable offline.
 Synthetic privacy checks find no workspace response in Cache Storage and no
 snapshot body in logs or telemetry. The exit requires the same scenarios on
 Android and desktop, with the capture outbox intact after an app update.
+
+## Device rehearsal
+
+Use a dedicated private HTTPS origin with disposable PostgreSQL and a separate
+local CA. Verify the public CA fingerprint before trusting it. Keep the origin
+and browser profile stable throughout the device check.
+
+1. Install the M10 baseline in Android Chrome and desktop Chromium. Turn off
+   network access, save a synthetic capture, and reopen the installed app.
+   Confirm the draft is still queued.
+2. Serve the snapshot-capable rehearsal worker with capture POSTs held at
+   `503`. Reconnect, pin the sample project and quest, and leave the third
+   sample unpinned. Disconnect, reopen the installed app, and read both pins
+   from **Capture → Offline work**. Confirm last-checked and stale indicators.
+3. Serve the exact candidate worker and confirm that it takes control. Repeat
+   the offline reopen. Confirm both pins and the original capture still
+   appear on the same profile. Release the capture hold and verify one
+   canonical Library record.
+4. Update the sample project online. Refresh its copy and verify the new
+   project data and unchanged quest copy. Remove the project copy, reopen
+   offline, and verify the quest remains. Confirm the online project still
+   exists.
+
+Record the device, browser version, worker revisions, and results. A passing
+installed Android check gates production rollout and M11 closeout.
 
 ## Dependencies
 

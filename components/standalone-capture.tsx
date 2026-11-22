@@ -13,6 +13,7 @@ import {
   submitCapture,
 } from "../lib/capture-outbox";
 import { useCamp } from "./camp";
+import { useOfflineShellReady } from "./use-offline-shell-ready";
 
 const emptyDraft = { text: "", context: "", requestKey: null as string | null };
 
@@ -36,6 +37,7 @@ export function StandaloneCapture({
     version: number;
   } | null>(null);
   const { captureSyncResult, syncQueuedCaptures } = useCamp();
+  const offlineShell = useOfflineShellReady();
 
   const refreshOutbox = useCallback(async () => {
     const records = await listCaptureOutbox();
@@ -374,6 +376,12 @@ export function StandaloneCapture({
             <Link className="button button-ghost" href="/library">
               Open Library
             </Link>
+            {offlineShell === "ready" && (
+              // A document navigation lets the service worker serve this offline.
+              <a className="button button-ghost" href="/offline">
+                Offline work
+              </a>
+            )}
           </div>
           {status && (
             <p className="form-note" role="status">

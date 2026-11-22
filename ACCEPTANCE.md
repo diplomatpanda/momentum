@@ -26,6 +26,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A12h — Workstation execution:** Only a fresh enrolled runner offering the pinned model can receive a currently authorized attempt. Cancellation, lease loss, and duplicate delivery preserve one canonical outcome. Disabled adapters explain their availability.
 - **A12i — Run history:** Open pending quest and Library reviews from Runs. Filter and page through attempts, follow earlier revisions, and inspect their preserved artifacts.
 - **A12j — Queue capacity:** Eight waiting runs fit alongside the active run. A new assignment receives a clear busy response at capacity. Replays and cancellation still work.
+- **A12k — Selected work offline:** After pinning a project and a quest, reopen the installed app offline on Android Chrome and desktop Chromium and read both copies. An unpinned record is absent. Refresh replaces only the selected copy when connected. Removing a copy affects only the device. An app update preserves both compatible copies and a queued capture, which syncs once.
 
 ## UX / accessibility
 

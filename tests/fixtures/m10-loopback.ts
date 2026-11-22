@@ -65,6 +65,13 @@ export class M10LoopbackFixture {
   });
   private port = 0;
   private serviceWorkerRevision = 2;
+  private serviceWorkerPreparationFailure = false;
+  private serviceWorkerPreparationPaths = new Set([
+    "/capture",
+    "/share",
+    "/offline",
+  ]);
+  private serviceWorkerScriptSuffix = "";
   private readonly defaultLibraryHandler: LibraryFixtureHandler = ({
     method,
     json,
@@ -165,6 +172,13 @@ export class M10LoopbackFixture {
   reset() {
     this.libraryHandler = this.defaultLibraryHandler;
     this.serviceWorkerRevision = 2;
+    this.serviceWorkerPreparationFailure = false;
+    this.serviceWorkerPreparationPaths = new Set([
+      "/capture",
+      "/share",
+      "/offline",
+    ]);
+    this.serviceWorkerScriptSuffix = "";
     this.requests.length = 0;
   }
 
@@ -176,12 +190,21 @@ export class M10LoopbackFixture {
     this.serviceWorkerRevision = revision;
   }
 
+  setServiceWorkerPreparationFailure(enabled: boolean, paths?: string[]) {
+    this.serviceWorkerPreparationFailure = enabled;
+    if (paths) this.serviceWorkerPreparationPaths = new Set(paths);
+  }
+
+  setServiceWorkerScriptSuffix(suffix: string) {
+    this.serviceWorkerScriptSuffix = suffix;
+  }
+
   private serviceWorker() {
-    if (this.serviceWorkerRevision === 2) return this.serviceWorkerSource;
-    return this.serviceWorkerSource.replace(
+    const source = this.serviceWorkerSource.replace(
       /const CACHE_NAME = `\$\{CACHE_PREFIX\}v\d+`;/,
       `const CACHE_NAME = \`\${CACHE_PREFIX}v${this.serviceWorkerRevision}\`;`,
     );
+    return `${source}\n${this.serviceWorkerScriptSuffix}\n`;
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse) {
@@ -197,6 +220,17 @@ export class M10LoopbackFixture {
       if (requestUrl.pathname === "/outbox-module.js") {
         writeResponse(response, 200, this.outboxModuleSource, {
           "content-type": "application/javascript; charset=utf-8",
+          "cache-control": "no-store",
+        });
+        return;
+      }
+      if (
+        this.serviceWorkerPreparationFailure &&
+        request.method === "GET" &&
+        this.serviceWorkerPreparationPaths.has(requestUrl.pathname)
+      ) {
+        writeResponse(response, 503, "fixture preparation failure", {
+          "content-type": "text/plain; charset=utf-8",
           "cache-control": "no-store",
         });
         return;
