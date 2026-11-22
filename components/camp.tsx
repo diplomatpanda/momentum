@@ -32,13 +32,13 @@ import {
 import { RecordContent, WorkshopContent } from "./screens";
 import { LiveWorkshopContent } from "./live-workshop";
 import {
-  CaptureOutboxConflictError,
   createCaptureRequestId,
-  enqueueCapture,
-  markCaptureConflict,
-  removeCaptureFromOutbox,
-  syncCaptureOutbox,
+  queuedCaptureNotice,
+  submitCapture,
+  type CaptureLibraryItem,
+  type CaptureOutboxSyncResult,
 } from "../lib/capture-outbox";
+import { useCaptureSync } from "./use-capture-sync";
 
 export type Capture = {
   id: string;
@@ -49,16 +49,7 @@ export type Capture = {
   version?: number;
 };
 
-type LibraryRow = {
-  id: string;
-  body: string;
-  userComment: string | null;
-  title: string;
-  kind: "Note" | "Link";
-  version: number;
-};
-
-function toCapture(row: LibraryRow): Capture {
+function toCapture(row: CaptureLibraryItem): Capture {
   return {
     id: row.id,
     text: row.body,
@@ -135,7 +126,7 @@ export async function readLibrary(
     signal,
   });
   if (!response.ok) throw new Error("Library could not be loaded.");
-  const { items } = (await response.json()) as { items: LibraryRow[] };
+  const { items } = (await response.json()) as { items: CaptureLibraryItem[] };
   return items.map(toCapture);
 }
 
@@ -145,6 +136,8 @@ type CampContextValue = {
   capturesLoading: boolean;
   capturesError: string | null;
   refreshCaptures: () => Promise<Capture[]>;
+  captureSyncResult: CaptureOutboxSyncResult | null;
+  syncQueuedCaptures: () => Promise<CaptureOutboxSyncResult>;
   persistCapture: (
     text: string,
     context?: string,
@@ -243,17 +236,8 @@ export function CampProvider({
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
   }, [pathname, refreshCaptures]);
-  useEffect(() => {
-    if (galleryRoute) return;
-    const drain = () => {
-      void syncCaptureOutbox().then((result) => {
-        if (result.sent > 0) void refreshCaptures().catch(() => undefined);
-      });
-    };
-    drain();
-    window.addEventListener("online", drain);
-    return () => window.removeEventListener("online", drain);
-  }, [galleryRoute, refreshCaptures]);
+  const { result: captureSyncResult, sync: syncQueuedCaptures } =
+    useCaptureSync(!galleryRoute, refreshCaptures);
   const openOverlay = useCallback(
     (next: Overlay) => {
       if (!overlay)
@@ -274,6 +258,8 @@ export function CampProvider({
       capturesLoading,
       capturesError,
       refreshCaptures,
+      captureSyncResult,
+      syncQueuedCaptures,
       archiveRevision,
       persistCapture: async (text, context, idempotencyKey) => {
         if (galleryRoute) {
@@ -281,59 +267,20 @@ export function CampProvider({
           setCaptures((items) => [capture, ...items]);
           return capture;
         }
-        const requestKey = idempotencyKey ?? createCaptureRequestId();
-        let durable = false;
-        try {
-          await enqueueCapture({
-            requestId: requestKey,
-            text,
-            context,
-          });
-          durable = true;
-        } catch (error) {
-          if (error instanceof CaptureOutboxConflictError) throw error;
-          // Browsers without IndexedDB retain the existing online HTTP fallback.
+        const outcome = await submitCapture({
+          requestId: idempotencyKey ?? createCaptureRequestId(),
+          text,
+          context,
+        });
+        if (outcome.status !== "saved") {
+          if (outcome.durable && outcome.status === "deferred")
+            throw new Error(queuedCaptureNotice);
+          const detail = outcome.durable
+            ? " Your draft is still on this device."
+            : " The draft could not be kept on this device.";
+          throw new Error(outcome.message + detail);
         }
-        let response: Response;
-        try {
-          response = await fetch("/api/library", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text, context, requestId: requestKey }),
-          });
-        } catch (error) {
-          if (durable) {
-            throw new Error("Queued on this device. Will save when connected.");
-          }
-          throw error;
-        }
-        if (!response.ok) {
-          const payload = await response.json().catch(() => ({}));
-          if (durable && response.status === 409) {
-            await markCaptureConflict(
-              requestKey,
-              "The server already has a different capture for this request.",
-            ).catch(() => undefined);
-          } else if (
-            durable &&
-            (response.status >= 500 ||
-              response.status === 408 ||
-              response.status === 429)
-          ) {
-            throw new Error("Queued on this device. Will save when connected.");
-          } else if (durable) {
-            await removeCaptureFromOutbox(requestKey).catch(() => undefined);
-          }
-          throw new Error(
-            payload && typeof payload.error === "string"
-              ? payload.error
-              : "Capture could not be saved.",
-          );
-        }
-        const { item } = (await response.json()) as { item: LibraryRow };
-        if (durable)
-          await removeCaptureFromOutbox(requestKey).catch(() => undefined);
-        const capture = toCapture(item);
+        const capture = toCapture(outcome.item);
         refreshSequence.current += 1;
         setCaptures((items) => [
           capture,
@@ -379,6 +326,8 @@ export function CampProvider({
     }),
     [
       archiveRevision,
+      captureSyncResult,
+      syncQueuedCaptures,
       pathname,
       captures,
       capturesError,
@@ -634,9 +583,29 @@ function CaptureDialog({
   const [offlineError, setOfflineError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [replayNotice, setReplayNotice] = useState(false);
   const idempotencyKey = useRef<string | null>(null);
-  const { gallery } = useCamp();
+  const { gallery, captureSyncResult } = useCamp();
   const failedDraft = useRef<string | null>(null);
+  useEffect(() => {
+    if (gallery || saving || !idempotencyKey.current) return;
+    const acknowledged = captureSyncResult?.acknowledged.find(
+      ({ record }) => record.requestId === idempotencyKey.current,
+    );
+    if (!acknowledged) return;
+    void Promise.resolve().then(() => {
+      const { record } = acknowledged;
+      if (record.requestId !== idempotencyKey.current) return;
+      idempotencyKey.current = null;
+      failedDraft.current = null;
+      if (text === record.text && (context || undefined) === record.context) {
+        setText("");
+        setContext("");
+      }
+      setSaveError(null);
+      setReplayNotice(true);
+    });
+  }, [captureSyncResult, context, gallery, saving, text]);
   return (
     <Dialog
       title="Quick capture"
@@ -662,6 +631,7 @@ function CaptureDialog({
           }
           setSaving(true);
           setSaveError(null);
+          setReplayNotice(false);
           try {
             await onSave(text, context || undefined, idempotencyKey.current);
             failedDraft.current = null;
@@ -750,6 +720,11 @@ function CaptureDialog({
         {reconnected && offlineError && (
           <p className="form-note" role="status">
             Connection restored. Retry save to finish this capture.
+          </p>
+        )}
+        {replayNotice && (
+          <p className="form-note" role="status">
+            Saved queued capture to Library.
           </p>
         )}
         {saveError && (

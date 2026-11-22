@@ -1,0 +1,338 @@
+import { expect, test } from "@playwright/test";
+import { isLocalTestTarget } from "./local-test-target";
+
+type Page = import("@playwright/test").Page;
+
+async function outboxRecords(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<
+        Array<{
+          requestId: string;
+          text: string;
+          context?: string;
+          status: string;
+        }>
+      >((resolve, reject) => {
+        const request = indexedDB.open("momentum-capture-outbox", 1);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const database = request.result;
+          const transaction = database.transaction("captures", "readonly");
+          const read = transaction.objectStore("captures").getAll();
+          read.onerror = () => reject(read.error);
+          read.onsuccess = () => {
+            resolve(read.result);
+            database.close();
+          };
+        };
+      }),
+  );
+}
+
+async function outboxCount(page: Page) {
+  return (await outboxRecords(page)).length;
+}
+
+async function successfulLibraryResponse(
+  route: import("@playwright/test").Route,
+  body = "capture draft",
+) {
+  await route.fulfill({
+    status: 201,
+    contentType: "application/json",
+    body: JSON.stringify({
+      item: {
+        id: "m10-capture",
+        body,
+        userComment: null,
+        title: body,
+        kind: "Note",
+        version: 1,
+      },
+    }),
+  });
+}
+
+test.describe("M10 capture recovery", () => {
+  test("keeps a queued capture after an invalid 2xx replay", async ({
+    page,
+  }) => {
+    let response: "lost" | "invalid" | "valid" = "lost";
+    const requestIds: string[] = [];
+    await page.route("**/api/library**", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      requestIds.push(route.request().postDataJSON().requestId);
+      if (response === "lost") return route.abort();
+      if (response === "invalid")
+        return route.fulfill({ status: 200, json: {} });
+      return successfulLibraryResponse(route);
+    });
+
+    await page.goto("/capture");
+    await page
+      .getByLabel("What did you find?")
+      .fill("draft with an invalid ack");
+    await page.getByRole("button", { name: "Save to Library" }).click();
+    await expect(page.getByRole("status")).toContainText(
+      "Queued on this device",
+    );
+
+    response = "invalid";
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(page.getByRole("status")).toContainText(
+      "Library has not confirmed the save",
+    );
+    expect(await outboxCount(page)).toBe(1);
+    await expect(page.getByLabel("What did you find?")).toHaveValue(
+      "draft with an invalid ack",
+    );
+
+    response = "valid";
+    await page.getByRole("button", { name: "Retry save" }).click();
+    await expect(page.getByRole("status")).toContainText("Saved to Library");
+    expect(await outboxCount(page)).toBe(0);
+    expect(requestIds).toHaveLength(3);
+    expect(new Set(requestIds).size).toBe(1);
+  });
+
+  for (const status of [400, 403]) {
+    test(`retains a queued draft after confirmed ${status} response`, async ({
+      page,
+    }) => {
+      await page.route("**/api/library**", async (route) => {
+        if (route.request().method() !== "POST") return route.continue();
+        await route.fulfill({
+          status,
+          contentType: "application/json",
+          body: JSON.stringify({ error: `fixture ${status}` }),
+        });
+      });
+
+      await page.goto("/capture");
+      await page.getByLabel("What did you find?").fill(`retained ${status}`);
+      await page.getByRole("button", { name: "Save to Library" }).click();
+      await expect(
+        page.locator(".standalone-capture").getByRole("alert"),
+      ).toContainText("The draft is still on this device");
+      expect(await outboxCount(page)).toBe(1);
+      await expect(page.getByLabel("What did you find?")).toHaveValue(
+        `retained ${status}`,
+      );
+    });
+  }
+
+  test("preserves a newer complete draft while replay clears the old key", async ({
+    page,
+  }) => {
+    const requestIds: string[] = [];
+    let releaseReplay!: () => void;
+    const replayReleased = new Promise<void>((resolve) => {
+      releaseReplay = resolve;
+    });
+    let replayStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      replayStarted = resolve;
+    });
+    await page.route("**/api/library**", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const payload = route.request().postDataJSON();
+      requestIds.push(payload.requestId);
+      if (requestIds.length === 1) return route.abort();
+      if (requestIds.length === 2) {
+        replayStarted();
+        await replayReleased;
+      }
+      return successfulLibraryResponse(route, payload.text);
+    });
+
+    await page.goto("/capture");
+    await page.getByLabel("What did you find?").fill("old queued draft");
+    await page.getByRole("button", { name: "Save to Library" }).click();
+    await expect(page.getByRole("status")).toContainText(
+      "Queued on this device",
+    );
+
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    try {
+      await started;
+      await page.getByLabel("What did you find?").fill("newer complete draft");
+      await page
+        .getByRole("button", { name: "Add context (optional)" })
+        .click();
+      await page.getByLabel("Why it matters").fill("new context");
+    } finally {
+      releaseReplay();
+    }
+    await expect(page.getByRole("status")).toContainText(
+      "Saved queued captures to Library",
+    );
+    await expect(page.getByLabel("What did you find?")).toHaveValue(
+      "newer complete draft",
+    );
+    await expect(page.getByLabel("Why it matters")).toHaveValue("new context");
+    await expect(
+      page.getByRole("button", { name: "Save to Library" }),
+    ).toBeEnabled();
+    expect(await outboxCount(page)).toBe(0);
+
+    await page.getByRole("button", { name: "Save to Library" }).click();
+    await expect(page.getByRole("status")).toContainText("Saved to Library");
+    expect(requestIds).toHaveLength(3);
+    expect(requestIds[0]).toBe(requestIds[1]);
+    expect(requestIds[2]).not.toBe(requestIds[0]);
+  });
+
+  test("clears a matching Quick Capture form after replay confirms the save", async ({
+    page,
+  }) => {
+    let posts = 0;
+    await page.route("**/api/library**", (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      posts += 1;
+      return posts === 1
+        ? route.abort()
+        : successfulLibraryResponse(route, "Quick Capture draft");
+    });
+    await page.goto("/");
+    await page
+      .getByRole("button", { name: "Capture", exact: true })
+      .first()
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Quick capture" });
+    const input = dialog.getByLabel("What did you find?");
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    await input.fill("Quick Capture draft");
+    await save.click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Queued on this device",
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(dialog.getByRole("status")).toContainText(
+      "Saved queued capture to Library",
+    );
+    await expect(input).toHaveValue("");
+    await expect(save).toBeDisabled();
+    expect(posts).toBe(2);
+  });
+
+  test("loads an opaque share draft, queues it offline, and restores it after reload", async ({
+    page,
+  }) => {
+    await page.goto("/capture");
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await expect
+      .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller))
+      .toBe(true);
+    await page.reload();
+    const redirect = await page.evaluate(async () => {
+      const response = await fetch("/share", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          title: "Private shared title",
+          text: "Private shared body",
+          url: "https://example.test/opaque",
+        }),
+      });
+      return {
+        status: response.status,
+        location: new URL(response.url).pathname + new URL(response.url).search,
+      };
+    });
+    expect(redirect.status).toBe(200);
+    expect(redirect.location).toMatch(/^\/share\?draft=[0-9a-f-]+$/);
+    expect(redirect.location).not.toContain("opaque");
+
+    await page.goto(redirect.location);
+    await expect(page.getByLabel("What did you find?")).toHaveValue(
+      "Private shared body\nhttps://example.test/opaque",
+    );
+    await page.context().setOffline(true);
+    const reload = await page.reload({ waitUntil: "domcontentloaded" });
+    expect(reload?.ok()).toBe(true);
+    await expect(page.getByLabel("What did you find?")).toHaveValue(
+      /Private shared body/,
+    );
+    await page.getByRole("button", { name: "Add context (optional)" }).click();
+    await page.getByLabel("Why it matters").fill("Shared context");
+    await page.getByRole("button", { name: "Save to Library" }).click();
+    await expect(page.getByRole("status")).toContainText(
+      "Queued on this device",
+    );
+    expect(await outboxRecords(page)).toMatchObject([
+      {
+        requestId: redirect.location.split("=")[1],
+        text: "Private shared body\nhttps://example.test/opaque",
+        context: "Shared context",
+      },
+    ]);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByLabel("Why it matters")).toHaveValue(
+      "Shared context",
+    );
+    await expect(page.getByLabel("What did you find?")).toHaveValue(
+      "Private shared body\nhttps://example.test/opaque",
+    );
+    await expect(page.getByRole("status")).toContainText(
+      "A queued draft is ready to retry",
+    );
+    await page.route("**/api/library**", (route) =>
+      route.request().method() === "POST"
+        ? successfulLibraryResponse(route, "Private shared body")
+        : route.continue(),
+    );
+    await page.context().setOffline(false);
+    await expect(page.getByRole("status")).toContainText(
+      "Saved queued captures to Library",
+    );
+    expect(await outboxCount(page)).toBe(0);
+  });
+
+  test("replays an interrupted real write once and supports Undo", async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
+    const draft = `Interrupted fixture ${crypto.randomUUID()}`;
+    const requestIds: string[] = [];
+    const committed: number[] = [];
+    await page.route("**/api/library**", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      requestIds.push(route.request().postDataJSON().requestId);
+      const response = await route.fetch();
+      committed.push(response.status());
+      if (requestIds.length === 1) return route.abort();
+      return route.fulfill({ response });
+    });
+
+    await page.goto("/capture");
+    await page.getByLabel("What did you find?").fill(draft);
+    await page.getByRole("button", { name: "Save to Library" }).click();
+    await expect(page.getByRole("status")).toContainText(
+      "Queued on this device",
+    );
+    expect(committed).toEqual([201]);
+    expect(await outboxCount(page)).toBe(1);
+
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(page.getByRole("status")).toContainText(
+      "Saved queued captures to Library",
+    );
+    expect(await outboxCount(page)).toBe(0);
+    expect(committed).toEqual([201, 200]);
+    expect(requestIds[0]).toBe(requestIds[1]);
+    const active = await request.get("/api/library", { params: { q: draft } });
+    expect((await active.json()).items).toMatchObject([{ body: draft }]);
+
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("status")).toContainText("Capture archived");
+    const archived = await request.get("/api/library", {
+      params: { q: draft, status: "archived" },
+    });
+    expect((await archived.json()).items).toMatchObject([
+      { body: draft, status: "archived" },
+    ]);
+  });
+});
