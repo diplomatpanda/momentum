@@ -1,7 +1,10 @@
 import { getProjectView, updateProject } from "../../../../lib/db/workspace";
 import {
   isItemId,
-  workspaceMutationError,
+  mutationEntityResponse,
+  mutationError,
+  mutationNotFound,
+  readJsonBody,
   workspaceUnavailable,
   rejectCrossOriginWrite,
 } from "../../../../lib/db/http";
@@ -42,7 +45,7 @@ export async function PATCH(
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   const { id } = await context.params;
-  const payload = await request.json().catch(() => null);
+  const payload = await readJsonBody(request);
   if (
     !isItemId(id) ||
     !payload ||
@@ -68,19 +71,18 @@ export async function PATCH(
       { status: 400 },
     );
   try {
-    const result = await updateProject(id, payload);
-    if (!result)
-      return Response.json({ error: "Project not found." }, { status: 404 });
-    if (result.conflict)
-      return Response.json(
-        {
-          error: "This project changed. Review the current version.",
-          project: result.project,
-        },
-        { status: 409 },
-      );
-    return Response.json({ project: result.project });
+    const result = await updateProject(
+      id,
+      payload as Parameters<typeof updateProject>[1],
+    );
+    if (!result) return mutationNotFound("Project not found.");
+    return mutationEntityResponse({
+      key: "project",
+      value: result.project,
+      conflict: result.conflict,
+      conflictMessage: "This project changed. Review the current version.",
+    });
   } catch (error) {
-    return workspaceMutationError(error);
+    return mutationError(error, "workspace");
   }
 }

@@ -1,7 +1,8 @@
 import { convertLibraryItemToQuest } from "../../../../../lib/db/workspace-library";
 import {
   isItemId,
-  workspaceMutationError,
+  mutationError,
+  readJsonBody,
   rejectCrossOriginWrite,
 } from "../../../../../lib/db/http";
 
@@ -12,7 +13,7 @@ export async function POST(
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   const { id } = await context.params;
-  const payload = await request.json().catch(() => null);
+  const payload = await readJsonBody(request);
   if (
     !isItemId(id) ||
     !payload ||
@@ -38,6 +39,6 @@ export async function POST(
       { status: result.created ? 201 : 200 },
     );
   } catch (error) {
-    return workspaceMutationError(error);
+    return mutationError(error, "workspace");
   }
 }

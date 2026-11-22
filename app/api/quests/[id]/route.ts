@@ -1,7 +1,10 @@
 import { getQuestView, updateQuest } from "../../../../lib/db/workspace";
 import {
   isItemId,
-  workspaceMutationError,
+  mutationEntityResponse,
+  mutationError,
+  mutationNotFound,
+  readJsonBody,
   workspaceUnavailable,
   rejectCrossOriginWrite,
 } from "../../../../lib/db/http";
@@ -34,7 +37,7 @@ export async function PATCH(
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   const { id } = await context.params;
-  const payload = await request.json().catch(() => null);
+  const payload = await readJsonBody(request);
   if (
     !isItemId(id) ||
     !payload ||
@@ -58,19 +61,18 @@ export async function PATCH(
       { status: 400 },
     );
   try {
-    const result = await updateQuest(id, payload);
-    if (!result)
-      return Response.json({ error: "Quest not found." }, { status: 404 });
-    if (result.conflict)
-      return Response.json(
-        {
-          error: "This quest changed. Review the current version.",
-          quest: result.quest,
-        },
-        { status: 409 },
-      );
-    return Response.json({ quest: result.quest });
+    const result = await updateQuest(
+      id,
+      payload as Parameters<typeof updateQuest>[1],
+    );
+    if (!result) return mutationNotFound("Quest not found.");
+    return mutationEntityResponse({
+      key: "quest",
+      value: result.quest,
+      conflict: result.conflict,
+      conflictMessage: "This quest changed. Review the current version.",
+    });
   } catch (error) {
-    return workspaceMutationError(error);
+    return mutationError(error, "workspace");
   }
 }
