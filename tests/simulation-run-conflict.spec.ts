@@ -99,8 +99,17 @@ test("refreshes a stale direct run decision without retrying or changing the art
     });
     expect(acceptedEvents).toHaveLength(1);
   } finally {
-    await second.close();
-    await sql`DELETE FROM projects WHERE id=${projectId}`;
-    await sql.end();
+    try {
+      await second.close();
+    } finally {
+      try {
+        await sql.begin(async (tx) => {
+          await tx`DELETE FROM quests WHERE id=${questId}`;
+          await tx`DELETE FROM projects WHERE id=${projectId}`;
+        });
+      } finally {
+        await sql.end();
+      }
+    }
   }
 });
