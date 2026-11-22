@@ -2,7 +2,7 @@
 
 ## Decision
 
-Use Docker Desktop on the workstation for on-demand Codex and Cursor.
+Use Docker Desktop on the workstation for on-demand Codex.
 The runner connects outbound over Momentum's private HTTPS listener.
 Momentum's worker continues to own assignment, authorization, lifecycle,
 artifacts, and reviews. Each adapter reads the documented native event
@@ -29,5 +29,4 @@ sessions and link back to the preserved Momentum history.
 ## Consequences
 
 The PC needs to be awake and the runner needs to be started for availability.
-The browser and Unraid database do not need a copy of either vendor login.
-M7 owns always-on deployment, headless reauthentication, and reboot recovery.
+Codex sign-in stays in the workstation's dedicated profile.

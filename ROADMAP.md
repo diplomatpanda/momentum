@@ -42,7 +42,7 @@ Scope the coding agent to one milestone and one focused commit/PR at a time. Inc
 - **M4-01:** Add a typed adapter contract and registry over the existing PostgreSQL worker and canonical run records. Preserve MockAdapter as the deterministic default. Store adapter, model, version, native session, and truthful connection metadata per attempt.
 - **M4-02:** Integrate the pinned OpenCode 1.19.3 local serve API behind a dedicated isolated runner. Start with read-only research and drafting. Supply only explicitly selected notes and Library items, deny all tools, enforce one runner job, timeouts, leases, fences, and crash-safe cancellation.
 - **M4-03:** Extend assignment and review with harness compatibility, real event normalization, source references, immutable artifacts, revision attempts, and explicit human acceptance. Live approval scenarios remain unsupported until a harness exposes a safe approval boundary.
-- **M4-04:** Add Codex compatibility fixtures and registry contracts for future harnesses. Defer live Codex and Cursor integrations to M6.
+- **M4-04:** Add Codex compatibility fixtures and registry contracts for future harnesses.
 
 **Exit:** Assign a scoped research or draft quest from the phone. Verify the
 real adapter's events and provenance, then review and accept or revise its
@@ -59,8 +59,8 @@ stored artifact.
 
 ## M6 — Performance and expansion
 
-M6 measures the private LAN deployment and introduces on-demand workstation
-runners with the existing Codex and Cursor subscription accounts.
+M6 measures the private LAN deployment and introduces on-demand Codex
+execution using the existing ChatGPT subscription.
 
 - **M6-01:** Establish performance baselines for page loads, search, capture,
   assignment, worker throughput, database queries, and hosted inference
@@ -71,31 +71,13 @@ runners with the existing Codex and Cursor subscription accounts.
 - **M6-03:** Verify a restricted Codex adapter through the workstation relay
   with GPT-6 Luna and the existing ChatGPT sign-in. Prove authorization,
   scope revocation, cancellation, recovery, and artifact review.
-- **M6-04 — Deferred:** Qualify an on-demand Cursor runner for Grok 4.7 using
-  the existing subscription. The Docker sandbox check failed. Resume after
-  Intel VT-x is enabled in the Unraid host firmware and VM Manager is running.
-  Then qualify the isolated Linux guest and review one authorized synthetic
-  draft before enabling Cursor in the private app. See the
-  [runtime decision](docs/adr/0011-cursor-runtime-qualification.md).
 - **M6-05:** Add a Runs view for pending reviews and past attempts across
   quest assignments and Library suggestions.
 
-**M6 exit:** Measured performance budgets hold on the private LAN, and any
-new harness has passed the same adapter, permission, cancellation, recovery,
-artifact, and accessibility gates as OpenCode.
-
-## M7 — Always-on Unraid runners
-
-- **M7-01:** Verify vendor-supported sign-in and reauthentication for dedicated
-  services. Verify model access and subscription usage controls on Unraid.
-- **M7-02:** Deploy isolated runners with service health, restart supervision,
-  and auditable cancellation. Keep each provider's credentials in its own
-  private runtime storage.
-- **M7-03:** Rehearse reboot, lease loss, expired sign-in, exhausted allowances,
-  backup, and rollback. Verify the adapters remain safe when operated unattended.
+**M6 exit:** Measured performance budgets hold on the private LAN. Codex
+passes adapter, permission, cancellation, recovery, artifact, and accessibility
+checks. Runs is available on the private deployment.
 
 ## Priority rule
 
 The MVP is M0–M2. The first real **agent-enabled** release adds M3–M4.
-M6 covers on-demand runners. M7 covers always-on services after each
-provider and runtime passes qualification.

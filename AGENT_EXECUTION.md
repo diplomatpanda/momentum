@@ -53,9 +53,9 @@ the runner to a private deployment. Changes to companion identity, canonical
 run IDs, and artifact storage are unnecessary.
 
 Compatibility fixtures reuse the same companion and run schema. M6 adds
-workstation relay adapters for Codex GPT-6 Luna and Cursor Grok 4.7. Each
-adapter requires verified sign-in, model access, restrictions, and cleanup
-before it can appear available. See the [workstation relay guide](docs/m6-workstation-relay-contract.md).
+the workstation relay adapter for Codex GPT-6 Luna. It requires verified
+sign-in, model access, restrictions, and cleanup before it can appear available.
+See the [workstation relay guide](docs/m6-workstation-relay-contract.md).
 
 ## Execution boundary
 

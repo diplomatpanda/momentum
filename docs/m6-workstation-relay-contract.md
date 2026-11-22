@@ -12,12 +12,9 @@ the relay, native executors, and restricted provider egress. The default
 handshake advertises zero active providers. An enabled executor checks its
 profile, model, and version before accepting scoped draft work.
 
-Cursor checks the sandbox helper supplied with its pinned Linux CLI before
-checking the subscription profile and model catalog. A healthy heartbeat
-expires, and the executor checks again when dispatching a draft. An unavailable
-sandbox keeps Cursor out of assignment choices. The
-[runtime decision](adr/0011-cursor-runtime-qualification.md) covers the proof
-required before enrolling a replacement executor.
+Codex runs on demand. Its executor checks the pinned CLI, ChatGPT sign-in,
+model, and included allowance before advertising readiness. The heartbeat
+expires if the relay stops, and the executor checks access again at dispatch.
 
 ## Relay lifecycle
 
@@ -48,6 +45,6 @@ public CA certificate. Set `MOMENTUM_RUNNER_URL`,
 `NODE_EXTRA_CA_CERTS` in the container. Use
 `MOMENTUM_RELAY_EXECUTION_MODE=fixture` only for simulated execution.
 
-The production stack leaves native enrollment disabled until the workstation
-proves model access, sign-in, denied tools and unrelated context, bounded
-egress, and cancellation. M7 owns unattended Unraid profiles.
+The production stack defaults to disabled enrollment. Enable an on-demand
+Codex workstation after verifying model access, sign-in, denied tools and
+unrelated context, bounded egress, and cancellation.
