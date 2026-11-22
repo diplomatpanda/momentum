@@ -1,5 +1,11 @@
 # M9 — Performance follow-through
 
+**Complete at the owner's direction.** M9 delivered the benchmark protocol,
+isolated Unraid controls and a 50k search profile. API and browser repeatability
+exceeded the 15% limit. M9-03's optimization and candidate comparison remain
+deferred. The owner approved merging the tooling and closing the milestone on
+that evidence. [M9 evidence](../m9-performance.md)
+
 ## Outcome
 
 Momentum can improve measured bottlenecks without turning noisy measurements
@@ -45,9 +51,9 @@ credentials, or private hostnames. A synthetic same-revision pair that fails
 the reciprocal 15 percent check is reported as unstable. Repeat controls after
 isolating variance. Use five alternating baseline/candidate pairs only after
 controls pass. Apply every M6 budget and the 15 percent p95 comparison to the median
-report with matching fixture and revision metadata. M9 exits when one measured
-optimization passes the unchanged budgets and comparison procedure, with the
-control evidence attached.
+report with matching fixture and revision metadata. A future performance
+release still requires a measured improvement that passes these budgets and
+the comparison procedure, with the control evidence attached.
 
 ## Dependencies
 
