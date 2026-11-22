@@ -1,8 +1,6 @@
 import {
   CODEX_HARNESS,
   CODEX_WORKSTATION_MODEL,
-  CURSOR_HARNESS,
-  CURSOR_WORKSTATION_MODEL,
   MOCK_HARNESS,
   OPENCODE_HARNESS,
   type HarnessOption,
@@ -32,16 +30,12 @@ export async function getHarnessAvailability(sql = getDb().sql) {
         ? "The isolated OpenCode runner is not configured."
         : "The worker is unavailable.",
     });
-  for (const [descriptor, model] of [
-    [CODEX_HARNESS, CODEX_WORKSTATION_MODEL],
-    [CURSOR_HARNESS, CURSOR_WORKSTATION_MODEL],
-  ] as const)
-    if (!reported.some(({ id }) => id === descriptor.id))
-      harnesses.push({
-        ...descriptor,
-        model,
-        available: false,
-        reason: "The verified workstation runner is unavailable.",
-      });
+  if (!reported.some(({ id }) => id === CODEX_HARNESS.id))
+    harnesses.push({
+      ...CODEX_HARNESS,
+      model: CODEX_WORKSTATION_MODEL,
+      available: false,
+      reason: "The verified workstation runner is unavailable.",
+    });
   return { workerAvailable, harnesses };
 }
