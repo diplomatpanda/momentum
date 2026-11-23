@@ -49,10 +49,37 @@ export type HideoutProjectContinuity = {
   } | null;
 };
 
+export type HideoutBriefing = {
+  project: {
+    id: string;
+    name: string;
+    state: "active" | "paused";
+  } | null;
+  checkpoint: {
+    projectId: string;
+    lastDecision: string;
+    nextAction: string;
+    savedAt: string;
+  } | null;
+  blocker: {
+    id: string;
+    title: string;
+    projectId: string | null;
+    reason: string;
+  } | null;
+  nextAction: {
+    href: string;
+    label: string;
+    source: "checkpoint" | "quest";
+  } | null;
+  review: NonNullable<HideoutProjectContinuity["review"]> | null;
+};
+
 export type HideoutView = {
   next: HideoutQuest | null;
   attention: HideoutQuest[];
   trail: HideoutTrail | null;
   suggestion: HideoutSuggestion | null;
   continuity: HideoutProjectContinuity | null;
+  briefing: HideoutBriefing;
 };
