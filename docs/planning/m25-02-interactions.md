@@ -112,10 +112,11 @@ recorded_at TIMESTAMPTZ not null
 
 The DAL validates source ownership and canonical version before insert. The
 dedupe key is `(owner_key, interaction_id, field_name, field_key,
-source_item_id, source_locator, coalesce(import_batch_key, ''))`; implement it
-as a PostgreSQL unique expression index so two concurrent inserts cannot both
-win when `import_batch_key` is null. `import_batch_key` is nullable only for a
-manually attached source; an importer must supply its stable batch key. A later
+source_item_id, source_item_version, source_locator,
+coalesce(import_batch_key, ''))`; implement it as a PostgreSQL unique
+expression index so two concurrent inserts cannot both win when
+`import_batch_key` is null. `import_batch_key` is nullable only for a manually
+attached source; an importer must supply its stable batch key. A later
 correction appends a new source row and never rewrites the old one.
 
 The index is part of the migration contract, not an application-only check:
@@ -124,7 +125,7 @@ The index is part of the migration contract, not an application-only check:
 CREATE UNIQUE INDEX person_interaction_sources_dedupe_uq
   ON person_interaction_sources (
     owner_key, interaction_id, field_name, field_key, source_item_id,
-    source_locator, coalesce(import_batch_key, '')
+    source_item_version, source_locator, coalesce(import_batch_key, '')
   );
 ```
 
@@ -137,16 +138,17 @@ unvalidated `target_id` polymorphic reference while keeping the API uniform:
 id UUID primary key
 owner_key TEXT not null default 'local'
 request_id UUID not null unique
-person_id UUID not null references people(id) on delete cascade
-library_item_id UUID null references content_items(id) on delete cascade
-project_id UUID null references projects(id) on delete cascade
-quest_id UUID null references quests(id) on delete cascade
+person_id UUID not null references people(id) on delete restrict
+library_item_id UUID null references content_items(id) on delete restrict
+project_id UUID null references projects(id) on delete restrict
+quest_id UUID null references quests(id) on delete restrict
 version INTEGER not null default 1, check (version > 0)
 removed_at TIMESTAMPTZ null
 removed_request_id UUID null
 created_at TIMESTAMPTZ not null
 updated_at TIMESTAMPTZ not null
 check (num_nonnulls(library_item_id, project_id, quest_id) = 1)
+check ((removed_at is null) = (removed_request_id is null))
 ```
 
 Add one partial unique index per target column:
@@ -171,12 +173,21 @@ person_relationship_removals
 
 Deleting a link locks the owner/person/link row, checks the current version,
 sets `removed_at` and `removed_request_id`, increments the projection version,
-then appends one removal row in the same transaction. A retry with the same request ID returns
-the original removal; a stale version returns `409` without changing either
-row. Active relationship reads omit tombstones by default, while M25-04
-portable recovery includes both the stable relationship projection and every
-removal row. Re-adding a target creates a new relationship ID; the old ID and
-its removal history remain recoverable.
+then appends one removal row in the same transaction. A retry with the same
+`requestId` is idempotent only for the same person, relationship, target,
+request payload, and removal version; an altered target or replay payload
+returns `409` without a second history row. A stale version returns `409`
+without changing either row. Active relationship reads omit tombstones by
+default, while M25-04 portable recovery includes both the stable relationship
+projection and every removal row. Re-adding a target creates a new
+relationship ID; the old ID and its removal history remain recoverable.
+
+Physical deletion of a person, canonical target, relationship projection, or
+removal history is restricted while a relationship reference exists. Archive
+the person or target, or remove the link through the versioned tombstone path;
+do not add a hard-delete escape hatch that loses recovery history. The removal
+table has no update/delete DAL operation and is append-only; any future purge
+would require an explicit retention decision outside M25-02.
 
 The DAL locks and owner-checks the person and target before insert/delete. A
 relationship to an archived target is readable; writes follow the existing
@@ -307,11 +318,12 @@ database objects to route handlers.
   `{requestId, targetKind: 'library'|'project'|'quest', targetId}`. Exact
   replays are idempotent; an altered request ID conflicts. Duplicate active
   links return the existing canonical row.
-- `DELETE /api/people/:personId/relationships/:relationshipId` requires the
-  current relationship `version` and writes the tombstone plus append-only
-  removal row after owner/person validation. A missing link is an idempotent
-  404; the target and person remain unchanged. The stable relationship ID is
-  never physically deleted.
+- `DELETE /api/people/:personId/relationships/:relationshipId` accepts
+  `{requestId, version}`. It requires the current relationship `version`, binds
+  `requestId` to `removed_request_id` and the append-only removal row, and
+  writes both after owner/person/target validation. A missing link is an
+  idempotent 404; the target and person remain unchanged. The stable
+  relationship ID is never physically deleted.
 - All writes reject cross-origin requests and fail closed to the local owner,
   matching existing people/workspace routes.
 
@@ -356,27 +368,36 @@ one`, and `Imported source`). No personal email, phone, or provider context.
    `Memory` kind or title-only/folder-only classification is not accepted as a
    substitute for the canonical `Note` plus `memory` tag.
 2. PATCH the interaction with a corrected summary and a second provenance row.
-   Assert version increments, the original provenance remains, and a stale
-   PATCH returns `409` without changing the current summary. Exercise omitted
-   source fields (preserve), an all-null pair (clear), a one-sided pair
-   (`400`), and a changed source whose version is stale (`409 source_stale`).
+   Assert version increments, the original provenance remains, and then apply
+   two corrections with distinct source versions. Both versioned provenance
+   rows remain and a concurrent duplicate correction is deduped by the unique
+   key. A stale PATCH returns `409` without changing the current summary.
+   Exercise omitted source fields (preserve), an all-null pair (clear), each
+   half-tombstone pair (`sourceItemId` null with a version and a version null
+   with an ID, both `400`), and a changed source whose version is stale
+   (`409 source_stale`).
 3. POST person relationships to the memory note, imported source, project, and
    open quest. Assert one canonical row per target, repeated identical POST is
    idempotent, and altered request payload conflicts. GET returns all four in
    the correct groups.
-4. Remove only the memory-note relationship with its current version. Assert
+4. Remove only the memory-note relationship with `{requestId, version}`. Assert
    the stable link row remains with a removal version and append-only history,
    the person, both notes, project, quest, and interaction remain, and the
-   active GET omits only that link. Repeat the same removal request and assert
-   an idempotent replay; use a stale removal version and assert `409` with no
-   new history row.
+   active GET omits only that link. Repeat the same request concurrently and
+   assert one removal history row and an idempotent replay. Reuse the request
+   ID with an altered target or version and assert `409`; use a stale removal
+   version and assert `409` with no new history row. Attempt both half-
+   tombstones (`removed_at` without `removed_request_id`, then the inverse) and
+   assert the exact-null-pair check rejects each.
 5. Attempt foreign-owner person/source/target IDs, invalid source versions, a
    blank summary, an invalid date, and a two-target relationship. Assert both
    interactions and relationships endpoints fail closed with `400`/`404`
-   responses and no partial rows. Search and agent-context requests containing
-   the synthetic person, interaction, contact, relationship, and removal labels
-   must return none of those fields unless a later explicit M25-03 selection is
-   supplied.
+   responses and no partial rows. Attempt an owner-legal physical delete of a
+   person or canonical target that still has a relationship and assert the
+   `RESTRICT` failure; archive remains the supported path. Search and
+   agent-context requests containing the synthetic person, interaction,
+   contact, relationship, and removal labels must return none of those fields
+   unless a later explicit M25-03 selection is supplied.
 6. Browser checks run the same fixture at desktop and phone widths. Cover
    disclosure keyboard use, labeled interaction creation, related-work links,
    remove-link confirmation, a stale conflict, empty state, and no horizontal
