@@ -156,7 +156,10 @@ test("keeps People opt-in, bounded, stale-safe, and keyboard reachable", async (
   await page.unroute("**/api/search/people");
   await includeContacts.check();
   await submit.click();
-  await expect(dialog.getByText(email, { exact: true })).toBeVisible();
+  const contactResult = dialog.getByRole("link", {
+    name: new RegExp(firstName),
+  });
+  await expect(contactResult).toContainText(email);
 
   const result = dialog.getByRole("link", { name: new RegExp(firstName) });
   await result.click();
