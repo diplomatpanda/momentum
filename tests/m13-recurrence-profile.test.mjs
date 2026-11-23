@@ -39,6 +39,12 @@ test("versioned recurrence profile round-trips canonically and preserves receipt
 
   const occurrence = record(profile, "recurrence_occurrence");
   const receipt = record(profile, "recurrence_receipt");
+  const templateRoot = record(profile, "template_root");
+  const templateChild = record(profile, "template_child");
+  assert.match(templateRoot.requestId, /^[0-9a-f-]{36}$/);
+  assert.match(templateChild.requestId, /^[0-9a-f-]{36}$/);
+  assert.equal(templateRoot.createdAt, "2026-03-01T12:00:00.000Z");
+  assert.equal(templateChild.updatedAt, "2026-03-01T12:00:00.000Z");
   assert.notEqual(receipt.requestId, occurrence.generatedProjectRequestId);
   assert.match(occurrence.generatedProjectRequestId, /^[0-9a-f-]{36}$/);
   assert.match(occurrence.generatedChildRequestIds[0], /^[0-9a-f-]{36}$/);
