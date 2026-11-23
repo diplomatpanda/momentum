@@ -5,10 +5,11 @@ import { listReviewCollections } from "../../lib/db/review-collections";
 export const dynamic = "force-dynamic";
 
 export default async function CollectionsPage() {
+  let collections: Awaited<ReturnType<typeof listReviewCollections>>;
   try {
-    const collections = await listReviewCollections();
-    return <ReviewCollectionsIndex initial={collections} />;
+    collections = await listReviewCollections();
   } catch {
     return <CollectionsUnavailable retryHref="/collections" />;
   }
+  return <ReviewCollectionsIndex initial={collections} />;
 }
