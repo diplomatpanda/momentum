@@ -15,6 +15,10 @@ export type WeeklyQuest = {
   source: LibraryReference | null;
 };
 
+export type WeeklySuggestion = WeeklyQuest & {
+  reason: string;
+};
+
 export type WeeklyWeek = {
   ownerKey: "local";
   weekStart: string;
