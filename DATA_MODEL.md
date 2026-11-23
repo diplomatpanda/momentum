@@ -9,6 +9,7 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 | `quests` | id, project_id nullable, title, description, status, estimate_minutes, assigned_agent_id nullable, source_item_id nullable | Only accepted human or approved automation transitions to done |
 | `content_items` | id, kind, title, original_url nullable, body, user_comment, status, tags, captured_at, normalized_url nullable, original_body nullable, original_user_comment nullable | Snapshot the submitted text and context on first edit. Preserve the source URL and record ID through archive and restore. |
 | `content_links` | item_id, target_type, target_id, relation | One item can appear in many projects; no duplicate source content |
+| `note_relations` | id, owner_key, caller_id, import_id, source_item_id/version/checksum, occurrence_locator, raw_target/fragment/label, relation_type, target_item_id nullable, target_status, anchor_status, target_candidate_ids | Additive owner-scoped note graph. Exact authored references and canonical IDs survive archive/rename; unresolved rows never guess a target or expose filesystem paths. |
 | Library tags | normalized labels in `content_items.tags` | Tags are user-authored. Save them with the item version. See ADR 0002 for shared tag records. |
 | `library_item_previews` | item_id, source_url, final_url, title, excerpt, content_sha256, fetched_at, status | One bounded preview per canonical item. A failed fetch leaves the last successful excerpt available. |
 | `library_discover_decisions` | item_id, decision, skipped_until | Keep clears one item from Discover. Skip has a server-side expiration. Both leave the saved item intact. |
@@ -30,6 +31,7 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 - A **tool grant is not an approval**. Grants bound available action classes; each high-impact action requires its own review.
 - An **output is not accepted work**. Run finished → review pending → approved/revised; quest only completes after owner acceptance.
 - A **Library item is canonical**. Creating a quest from a saved link adds an association; never copies the content into a second item.
+- A **note relation is provenance, not a resolver**. M26 supplies explicit target status and canonical candidates; M23 only reads bounded forward/backlink views and current target context.
 - **Source capture vs AI enrichment** must be distinguishable. Store source metadata, capture time, enrichment time/model, and confidence or reason.
 - **Companion identity vs harness identity** must remain separate. Harness selection belongs to an attempt and can change between quests.
 - **Native session IDs** are provider metadata, never canonical Momentum IDs. Store them for continuation and diagnostics only.

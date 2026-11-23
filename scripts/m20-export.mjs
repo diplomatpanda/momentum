@@ -11,7 +11,8 @@ import { dirname, join, parse, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const FORMAT = "momentum-portable-export";
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
+export const LEGACY_SCHEMA_VERSION = 2;
 export const RECORD_ORDER = [
   "project",
   "content_item",
@@ -26,6 +27,13 @@ export const RECORD_ORDER = [
   "artifact",
   "attachment",
 ];
+export const NOTE_RELATION_RECORD_ORDER = [...RECORD_ORDER, "note_relation"];
+
+function recordOrderForSchema(schemaVersion) {
+  if (schemaVersion === LEGACY_SCHEMA_VERSION) return RECORD_ORDER;
+  if (schemaVersion === SCHEMA_VERSION) return NOTE_RELATION_RECORD_ORDER;
+  throw new Error("unsupported manifest contract");
+}
 
 const RECORD_FIELDS = {
   project: [
@@ -143,6 +151,30 @@ const RECORD_FIELDS = {
   attachment: ["id", "path", "sha256", "size", "mediaType", "sourceRefs"],
 };
 
+const NOTE_RELATION_FIELDS = [
+  "id",
+  "requestId",
+  "callerId",
+  "importId",
+  "sourceItemId",
+  "sourceVersion",
+  "sourceChecksum",
+  "occurrenceLocator",
+  "rawTarget",
+  "rawFragment",
+  "rawLabel",
+  "relationType",
+  "targetItemId",
+  "targetStatus",
+  "anchorStatus",
+  "targetCandidateIds",
+  "relationStatus",
+  "retiredAt",
+  "createdAt",
+  "updatedAt",
+  "version",
+];
+
 const GROUPED_QUEST_FIELDS = [
   ...RECORD_FIELDS.quest,
   "parentQuestId",
@@ -230,6 +262,13 @@ const ids = {
   prerequisiteEvent: "00000000-0000-4000-8000-00000000000d",
   priorReviewEvent: "00000000-0000-4000-8000-00000000000e",
   acceptedReviewEvent: "00000000-0000-4000-8000-00000000000f",
+  noteSource: "00000000-0000-4000-8000-000000000030",
+  noteTarget: "00000000-0000-4000-8000-000000000031",
+  noteCandidate: "00000000-0000-4000-8000-000000000032",
+  relationResolved: "00000000-0000-4000-8000-000000000033",
+  relationAmbiguous: "00000000-0000-4000-8000-000000000034",
+  relationUnresolved: "00000000-0000-4000-8000-000000000035",
+  relationRetired: "00000000-0000-4000-8000-000000000036",
 };
 
 const timestamps = {
@@ -798,6 +837,178 @@ export function createSyntheticGroupingMediaFixture() {
   return withSyntheticGrouping(createSyntheticMediaFixture());
 }
 
+export function createSyntheticNoteRelationFixture({
+  grouping = false,
+  media = false,
+} = {}) {
+  const fixture = media
+    ? createSyntheticMediaFixture()
+    : createSyntheticFixture();
+  if (grouping) withSyntheticGrouping(fixture);
+  const noteSourceBody =
+    [
+      "[[Target note#Garden|read this]]",
+      "[[Missing|unknown]]",
+      ...Array(7).fill(""),
+      "[[Alias|maybe]]",
+    ].join("\n") + "\n";
+  fixture.contentItems.push(
+    {
+      id: ids.noteSource,
+      requestId: "00000000-0000-4000-8000-000000000120",
+      kind: "Note",
+      title: "Relation source",
+      body: noteSourceBody,
+      originalUrl: null,
+      userComment: null,
+      originalBody: null,
+      originalUserComment: null,
+      tags: ["synthetic", "relations"],
+      status: "archived",
+      capturedAt: timestamps.captured,
+      archivedAt: timestamps.accepted,
+      createdAt: timestamps.created,
+      updatedAt: timestamps.accepted,
+      version: 4,
+    },
+    {
+      id: ids.noteTarget,
+      requestId: "00000000-0000-4000-8000-000000000121",
+      kind: "Note",
+      title: "Target note",
+      body: "# Garden\nA preserved target.\n^garden-block\n",
+      originalUrl: null,
+      userComment: null,
+      originalBody: null,
+      originalUserComment: null,
+      tags: ["synthetic", "target"],
+      status: "archived",
+      capturedAt: timestamps.captured,
+      archivedAt: timestamps.accepted,
+      createdAt: timestamps.created,
+      updatedAt: timestamps.accepted,
+      version: 3,
+    },
+    {
+      id: ids.noteCandidate,
+      requestId: "00000000-0000-4000-8000-000000000122",
+      kind: "Note",
+      title: "Alias candidate",
+      body: "# Garden\nA second candidate.\n",
+      originalUrl: null,
+      userComment: null,
+      originalBody: null,
+      originalUserComment: null,
+      tags: ["synthetic", "candidate"],
+      status: "active",
+      capturedAt: timestamps.captured,
+      archivedAt: null,
+      createdAt: timestamps.created,
+      updatedAt: timestamps.updated,
+      version: 1,
+    },
+  );
+  const sourceChecksum = sha256(noteSourceBody);
+  const historicalSourceChecksum = sha256(
+    "[[Target note#Garden|read this]]\n[[Alias|maybe]]\n",
+  );
+  fixture.noteRelations = [
+    {
+      id: ids.relationResolved,
+      requestId: "00000000-0000-4000-8000-000000000130",
+      callerId: "fixture:relation:resolved",
+      importId: "m23-fixture",
+      sourceItemId: ids.noteSource,
+      sourceVersion: 4,
+      sourceChecksum,
+      occurrenceLocator: "line:1:0",
+      rawTarget: "Target note",
+      rawFragment: "Garden",
+      rawLabel: "read this",
+      relationType: "link",
+      targetItemId: ids.noteTarget,
+      targetStatus: "resolved",
+      anchorStatus: "resolved",
+      targetCandidateIds: [],
+      relationStatus: "active",
+      retiredAt: null,
+      createdAt: timestamps.created,
+      updatedAt: timestamps.updated,
+      version: 1,
+    },
+    {
+      id: ids.relationAmbiguous,
+      requestId: "00000000-0000-4000-8000-000000000131",
+      callerId: "fixture:relation:ambiguous",
+      importId: "m23-fixture",
+      sourceItemId: ids.noteSource,
+      sourceVersion: 4,
+      sourceChecksum,
+      occurrenceLocator: "line:10:0",
+      rawTarget: "Alias",
+      rawFragment: null,
+      rawLabel: "maybe",
+      relationType: "link",
+      targetItemId: null,
+      targetStatus: "ambiguous",
+      anchorStatus: "none",
+      targetCandidateIds: [ids.noteTarget, ids.noteCandidate],
+      relationStatus: "active",
+      retiredAt: null,
+      createdAt: timestamps.created,
+      updatedAt: timestamps.updated,
+      version: 1,
+    },
+    {
+      id: ids.relationUnresolved,
+      requestId: "00000000-0000-4000-8000-000000000132",
+      callerId: "fixture:relation:unresolved",
+      importId: "m23-fixture",
+      sourceItemId: ids.noteSource,
+      sourceVersion: 4,
+      sourceChecksum,
+      occurrenceLocator: "line:2:0",
+      rawTarget: "Missing",
+      rawFragment: "section",
+      rawLabel: "unknown",
+      relationType: "embed",
+      targetItemId: null,
+      targetStatus: "unresolved",
+      anchorStatus: "missing",
+      targetCandidateIds: [],
+      relationStatus: "active",
+      retiredAt: null,
+      createdAt: timestamps.created,
+      updatedAt: timestamps.updated,
+      version: 1,
+    },
+    {
+      id: ids.relationRetired,
+      requestId: "00000000-0000-4000-8000-000000000133",
+      callerId: "fixture:relation:retired",
+      importId: "m23-fixture",
+      sourceItemId: ids.noteSource,
+      sourceVersion: 3,
+      sourceChecksum: historicalSourceChecksum,
+      occurrenceLocator: "line:1:0",
+      rawTarget: "Target note",
+      rawFragment: null,
+      rawLabel: "old link",
+      relationType: "link",
+      targetItemId: ids.noteTarget,
+      targetStatus: "resolved",
+      anchorStatus: "none",
+      targetCandidateIds: [],
+      relationStatus: "retired",
+      retiredAt: timestamps.accepted,
+      createdAt: timestamps.created,
+      updatedAt: timestamps.accepted,
+      version: 2,
+    },
+  ];
+  return fixture;
+}
+
 function withSyntheticGrouping(fixture) {
   fixture.quests = fixture.quests.map((quest) => ({
     ...quest,
@@ -874,7 +1085,11 @@ function makeRecords(fixture) {
   fixture.runEvents.forEach((row) => add("run_event", row));
   fixture.artifacts.forEach((row) => add("artifact", row));
   fixture.attachments.forEach((row) => add("attachment", withoutBytes(row)));
-  const rank = new Map(RECORD_ORDER.map((type, index) => [type, index]));
+  (fixture.noteRelations ?? []).forEach((row) => add("note_relation", row));
+  const recordOrder = fixture.noteRelations?.length
+    ? NOTE_RELATION_RECORD_ORDER
+    : RECORD_ORDER;
+  const rank = new Map(recordOrder.map((type, index) => [type, index]));
   const questOrder = new Map(
     orderedQuests.map((row, index) => [row.id, index]),
   );
@@ -888,6 +1103,7 @@ function makeRecords(fixture) {
       const bt = `${b.record.projectId}\0${b.record.createdAt}\0${b.id}`;
       return at < bt ? -1 : at > bt ? 1 : 0;
     }
+    if (a.type === "note_relation") return compareNoteRelationRows(a, b);
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
   return rows.map(({ type, id, record }) => ({
@@ -898,6 +1114,32 @@ function makeRecords(fixture) {
   }));
 }
 
+function occurrenceOrder(value) {
+  const match = /^line:(\d+):(\d+)$/.exec(value ?? "");
+  return match
+    ? [Number(match[1]), Number(match[2])]
+    : [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
+}
+
+function compareNoteRelationRows(left, right) {
+  const source = left.record.sourceItemId.localeCompare(
+    right.record.sourceItemId,
+  );
+  if (source) return source;
+  const [leftLine, leftColumn] = occurrenceOrder(left.record.occurrenceLocator);
+  const [rightLine, rightColumn] = occurrenceOrder(
+    right.record.occurrenceLocator,
+  );
+  return (
+    leftLine - rightLine ||
+    leftColumn - rightColumn ||
+    left.record.occurrenceLocator.localeCompare(
+      right.record.occurrenceLocator,
+    ) ||
+    left.id.localeCompare(right.id)
+  );
+}
+
 function withoutBytes(attachment) {
   return Object.fromEntries(
     Object.entries(attachment).filter(([key]) => key !== "bytes"),
@@ -905,15 +1147,20 @@ function withoutBytes(attachment) {
 }
 
 function manifestFor(fixture, rows, recordsSha256) {
+  const recordOrder = fixture.noteRelations?.length
+    ? NOTE_RELATION_RECORD_ORDER
+    : RECORD_ORDER;
   return {
     format: FORMAT,
-    schemaVersion: SCHEMA_VERSION,
+    schemaVersion: fixture.noteRelations?.length
+      ? SCHEMA_VERSION
+      : LEGACY_SCHEMA_VERSION,
     owner: "local",
     generatedAt: fixture.generatedAt,
     recordFile: "records.jsonl",
-    recordOrder: RECORD_ORDER,
+    recordOrder,
     recordCounts: Object.fromEntries(
-      RECORD_ORDER.map((type) => [
+      recordOrder.map((type) => [
         type,
         rows.filter((row) => row.type === type).length,
       ]),
@@ -1010,6 +1257,99 @@ function validateQuestGroupingRecord(record) {
   if (record.parentQuestId === record.id)
     throw new Error("grouped quest parent cannot be self");
   return true;
+}
+
+function validateNoteRelationRecord(record) {
+  assertExactKeys(record, NOTE_RELATION_FIELDS, "note relation");
+  const uuid = (value) =>
+    typeof value === "string" && /^[0-9a-f-]{36}$/i.test(value);
+  if (!uuid(record.id)) throw new Error("invalid note relation id");
+  if (!uuid(record.requestId)) throw new Error("invalid note relation request");
+  if (
+    typeof record.callerId !== "string" ||
+    record.callerId.length < 1 ||
+    record.callerId.length > 500
+  )
+    throw new Error("invalid note relation caller");
+  if (
+    record.importId !== null &&
+    (typeof record.importId !== "string" ||
+      record.importId.length < 1 ||
+      record.importId.length > 500)
+  )
+    throw new Error("invalid note relation import");
+  if (
+    !uuid(record.sourceItemId) ||
+    !Number.isSafeInteger(record.sourceVersion) ||
+    record.sourceVersion < 1
+  )
+    throw new Error("invalid note relation source");
+  if (!/^[a-f0-9]{64}$/i.test(record.sourceChecksum))
+    throw new Error("invalid note relation source checksum");
+  if (
+    typeof record.occurrenceLocator !== "string" ||
+    record.occurrenceLocator.length < 1 ||
+    record.occurrenceLocator.length > 500 ||
+    typeof record.rawTarget !== "string" ||
+    record.rawTarget.length < 1 ||
+    record.rawTarget.length > 1000
+  )
+    throw new Error("invalid note relation raw target");
+  if (
+    record.rawFragment !== null &&
+    (typeof record.rawFragment !== "string" ||
+      record.rawFragment.length < 1 ||
+      record.rawFragment.length > 1000)
+  )
+    throw new Error("invalid note relation raw fragment");
+  if (
+    record.rawLabel !== null &&
+    (typeof record.rawLabel !== "string" || record.rawLabel.length > 1000)
+  )
+    throw new Error("invalid note relation raw label");
+  if (!["link", "embed"].includes(record.relationType))
+    throw new Error("invalid note relation type");
+  if (!["resolved", "ambiguous", "unresolved"].includes(record.targetStatus))
+    throw new Error("invalid note relation target status");
+  if (
+    !["none", "resolved", "ambiguous", "missing"].includes(record.anchorStatus)
+  )
+    throw new Error("invalid note relation anchor status");
+  if (
+    !Array.isArray(record.targetCandidateIds) ||
+    record.targetCandidateIds.length > 20
+  )
+    throw new Error("invalid note relation candidates");
+  if (
+    record.targetCandidateIds.some((id) => !uuid(id)) ||
+    new Set(record.targetCandidateIds).size !== record.targetCandidateIds.length
+  )
+    throw new Error("invalid note relation candidate identity");
+  if (
+    record.targetStatus === "resolved"
+      ? !uuid(record.targetItemId) || record.targetCandidateIds.length > 1
+      : record.targetItemId !== null
+  )
+    throw new Error("invalid note relation target state");
+  if (
+    record.anchorStatus === "none"
+      ? record.rawFragment !== null
+      : typeof record.rawFragment !== "string"
+  )
+    throw new Error("invalid note relation anchor state");
+  if (!["active", "retired"].includes(record.relationStatus))
+    throw new Error("invalid note relation lifecycle");
+  if (
+    record.relationStatus === "active"
+      ? record.retiredAt !== null
+      : typeof record.retiredAt !== "string"
+  )
+    throw new Error("invalid note relation retirement state");
+  if (!Number.isSafeInteger(record.version) || record.version < 1)
+    throw new Error("invalid note relation version");
+  assertIso(record.retiredAt, "note_relation.retiredAt");
+  assertIso(record.createdAt, "note_relation.createdAt");
+  assertIso(record.updatedAt, "note_relation.updatedAt");
 }
 
 function isWithin(root, candidate) {
@@ -1111,9 +1451,9 @@ function assertNoForbiddenKeys(value, path = "record") {
   }
 }
 
-function validateRecord(record) {
+function validateRecord(record, recordOrder) {
   if (
-    !RECORD_ORDER.includes(record.type) ||
+    !recordOrder.includes(record.type) ||
     typeof record.id !== "string" ||
     typeof record.recordSha256 !== "string"
   )
@@ -1126,7 +1466,8 @@ function validateRecord(record) {
   if (
     (record.type !== "attachment" ||
       !validateMediaAttachmentRecord(record.record)) &&
-    (record.type !== "quest" || !validateQuestGroupingRecord(record.record))
+    (record.type !== "quest" || !validateQuestGroupingRecord(record.record)) &&
+    record.type !== "note_relation"
   )
     assertExactKeys(record.record, RECORD_FIELDS[record.type], record.type);
   if (Object.hasOwn(record.record, "id") && record.id !== record.record.id)
@@ -1143,6 +1484,8 @@ function validateRecord(record) {
     throw new Error(`${record.type}:${record.id} checksum mismatch`);
   assertNoForbiddenKeys(record.record, `${record.type}:${record.id}`);
   validateTimestamps(record.record, `${record.type}:${record.id}`);
+  if (record.type === "note_relation")
+    validateNoteRelationRecord(record.record);
   if (record.type === "attempt") {
     assertAllowedKeys(record.record.scope, SCOPE_FIELDS, "attempt.scope");
     if (!Array.isArray(record.record.scope.items))
@@ -1361,6 +1704,16 @@ function validateReferences(rows) {
     )
       throw new Error("quest reference is broken");
     if (
+      row.type === "note_relation" &&
+      (!has("content_item", record.sourceItemId) ||
+        (record.targetItemId !== null &&
+          !has("content_item", record.targetItemId)) ||
+        record.targetCandidateIds.some(
+          (candidateId) => !has("content_item", candidateId),
+        ))
+    )
+      throw new Error("note relation reference is broken");
+    if (
       row.type === "source_link" &&
       (!has(
         record.targetType === "project" ? "project" : "quest",
@@ -1462,8 +1815,8 @@ function validateReferences(rows) {
   return byType;
 }
 
-function validateOrder(rows) {
-  const rank = new Map(RECORD_ORDER.map((type, index) => [type, index]));
+function validateOrder(rows, recordOrder) {
+  const rank = new Map(recordOrder.map((type, index) => [type, index]));
   let previous = -1;
   for (const row of rows) {
     const current = rank.get(row.type);
@@ -1480,12 +1833,16 @@ function validateOrder(rows) {
       if (leftKey > rightKey)
         throw new Error("project events are out of order");
     }
+    if (left.type === "note_relation" && right.type === "note_relation") {
+      if (compareNoteRelationRows(left, right) > 0)
+        throw new Error("note relations are out of authored-occurrence order");
+    }
   }
 }
 
 export async function exportSyntheticFixture(
   outputDirectory,
-  { generatedAt, media = false, grouping = false } = {},
+  { generatedAt, media = false, grouping = false, noteRelations = false } = {},
 ) {
   const output = resolve(outputDirectory);
   await assertSafeAncestors(output);
@@ -1500,13 +1857,15 @@ export async function exportSyntheticFixture(
       if (error?.code !== "ENOENT") throw error;
     }
   }
-  const fixture = grouping
-    ? media
-      ? createSyntheticGroupingMediaFixture()
-      : createSyntheticGroupingFixture()
-    : media
-      ? createSyntheticMediaFixture()
-      : createSyntheticFixture();
+  const fixture = noteRelations
+    ? createSyntheticNoteRelationFixture({ grouping, media })
+    : grouping
+      ? media
+        ? createSyntheticGroupingMediaFixture()
+        : createSyntheticGroupingFixture()
+      : media
+        ? createSyntheticMediaFixture()
+        : createSyntheticFixture();
   if (generatedAt) fixture.generatedAt = generatedAt;
   const rows = makeRecords(fixture);
   const recordsBytes = Buffer.from(
@@ -1570,6 +1929,18 @@ export async function exportSyntheticGroupingMediaFixture(
   });
 }
 
+export async function exportSyntheticNoteRelationFixture(
+  outputDirectory,
+  options = {},
+) {
+  return exportSyntheticFixture(outputDirectory, {
+    ...options,
+    grouping: true,
+    media: true,
+    noteRelations: true,
+  });
+}
+
 export async function validateBundle(
   bundleDirectory,
   { includeRecords = false } = {},
@@ -1620,14 +1991,15 @@ export async function validateBundle(
   );
   if (
     manifest.format !== FORMAT ||
-    manifest.schemaVersion !== SCHEMA_VERSION ||
+    ![LEGACY_SCHEMA_VERSION, SCHEMA_VERSION].includes(manifest.schemaVersion) ||
     manifest.owner !== "local"
   )
     throw new Error("unsupported manifest contract");
+  const recordOrder = recordOrderForSchema(manifest.schemaVersion);
   assertIso(manifest.generatedAt, "manifest.generatedAt");
   if (manifest.recordFile !== "records.jsonl")
     throw new Error("manifest.recordFile must be records.jsonl");
-  if (canonicalJson(manifest.recordOrder) !== canonicalJson(RECORD_ORDER))
+  if (canonicalJson(manifest.recordOrder) !== canonicalJson(recordOrder))
     throw new Error("unsupported record order");
   const recordsPath = join(bundle, manifest.recordFile);
   await assertConfinedFile(bundle, recordsPath);
@@ -1650,11 +2022,11 @@ export async function validateBundle(
   if (lines.some((line) => line.length === 0))
     throw new Error("records must not contain blank lines");
   const rows = lines.map(parseCanonicalLine);
-  rows.forEach(validateRecord);
-  validateOrder(rows);
+  rows.forEach((row) => validateRecord(row, recordOrder));
+  validateOrder(rows, recordOrder);
   const byType = validateReferences(rows);
   const counts = Object.fromEntries(
-    RECORD_ORDER.map((type) => [
+    recordOrder.map((type) => [
       type,
       rows.filter((row) => row.type === type).length,
     ]),
