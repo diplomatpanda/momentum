@@ -25,15 +25,17 @@ export async function workspaceWrite(
         ? body.error
         : "Could not save the change. Try again.",
       response.status,
+      body,
     );
   }
   return body;
 }
 
-class WorkspaceWriteError extends Error {
+export class WorkspaceWriteError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly body: unknown,
   ) {
     super(message);
   }

@@ -9,7 +9,7 @@ import {
   QUEST_STATUSES,
   type Milestone,
   type Project,
-  type ProjectView,
+  type ProjectOverview,
   type Quest,
   type QuestView,
   type Workspace,
@@ -437,7 +437,7 @@ export function ProjectPage({
   view,
   children,
 }: {
-  view: ProjectView;
+  view: ProjectOverview;
   children?: ReactNode;
 }) {
   const { project, milestones, quests } = view;
@@ -500,11 +500,19 @@ export function ProjectPage({
           {mutation.error}
         </p>
       )}
-      {project.description && (
-        <p className="workspace-subtitle">{project.description}</p>
-      )}
-      <OfflineSnapshotControls kind="project" id={project.id} />
+      <section
+        aria-labelledby="project-goal-heading"
+        className="workspace-panel"
+      >
+        <h2 id="project-goal-heading">Goal</h2>
+        <p className="workspace-subtitle">
+          {project.description.trim()
+            ? project.description
+            : "No goal recorded."}
+        </p>
+      </section>
       <ProjectResume view={view} />
+      <OfflineSnapshotControls kind="project" id={project.id} />
       <MilestonePanel project={project} milestones={milestones} />
       {children}
       <section

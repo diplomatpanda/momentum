@@ -2,18 +2,19 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
-  nextActionableQuest,
   workspaceLabel,
+  type Project,
   type ProjectEvent,
-  type ProjectView,
+  type ProjectOverview,
 } from "../lib/workspace";
 import {
   field,
   useWorkspaceWrite,
   workspaceWrite,
   WorkspaceForm,
+  WorkspaceWriteError,
 } from "./workspace-form";
 
 function eventText({ type, payload }: ProjectEvent) {
@@ -101,15 +102,27 @@ const eventDate = new Intl.DateTimeFormat("en", {
   timeZone: "UTC",
 });
 
-export function ProjectResume({ view }: { view: ProjectView }) {
-  const { project, events, quests } = view;
-  const [opener, setOpener] = useState<HTMLElement | null>(null);
-  const close = useCallback(() => setOpener(null), []);
+export function ProjectResume({ view }: { view: ProjectOverview }) {
+  const { project, events, nextQuest } = view;
+  const [edit, setEdit] = useState<{
+    opener: HTMLElement;
+    project: Project;
+  } | null>(null);
+  const [conflict, setConflict] = useState<Project | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const opener = edit?.opener;
+  const close = useCallback(() => {
+    setEdit(null);
+    setConflict(null);
+    if (opener && !opener.isConnected)
+      requestAnimationFrame(() => heading.current?.focus());
+  }, [opener]);
   const router = useRouter();
   const mutation = useWorkspaceWrite();
   const checkpoint = project.checkpoint;
-  const next = nextActionableQuest(quests);
   const endpoint = `/api/projects/${project.id}`;
+  const latest =
+    conflict && (project.version > conflict.version ? project : conflict);
   return (
     <section
       id="resume"
@@ -117,13 +130,17 @@ export function ProjectResume({ view }: { view: ProjectView }) {
       aria-labelledby="resume-heading"
     >
       <div className="workspace-heading">
-        <h2 id="resume-heading">Resume</h2>
+        <h2 id="resume-heading" tabIndex={-1} ref={heading}>
+          Resume
+        </h2>
         {project.state !== "archived" && (
           <div className="workspace-actions">
             <button
               className="secondary-button"
               type="button"
-              onClick={(event) => setOpener(event.currentTarget)}
+              onClick={(event) =>
+                setEdit({ opener: event.currentTarget, project })
+              }
             >
               {checkpoint ? "Edit checkpoint" : "Save checkpoint"}
             </button>
@@ -138,6 +155,7 @@ export function ProjectResume({ view }: { view: ProjectView }) {
                       action: "resume",
                       version: project.version,
                     });
+                    heading.current?.focus();
                     router.refresh();
                   })
                 }
@@ -153,7 +171,13 @@ export function ProjectResume({ view }: { view: ProjectView }) {
           {mutation.error}
         </p>
       )}
-      {!checkpoint && events.length === 0 && <p>No previous session yet</p>}
+      {!checkpoint && (
+        <p>
+          {events.length === 0
+            ? "No previous session yet"
+            : "No checkpoint saved."}
+        </p>
+      )}
       {checkpoint && (
         <dl className="resume-checkpoint">
           {checkpoint.lastDecision && (
@@ -170,11 +194,19 @@ export function ProjectResume({ view }: { view: ProjectView }) {
           )}
         </dl>
       )}
-      {next && project.state !== "archived" && (
+      {project.state !== "archived" && (
         <div className="resume-next">
           <h3>Next actionable quest</h3>
-          <Link href={`/quests/${next.id}`}>{next.title}</Link>
-          <span className="workspace-state">{workspaceLabel(next.status)}</span>
+          {nextQuest ? (
+            <>
+              <Link href={`/quests/${nextQuest.id}`}>{nextQuest.title}</Link>
+              <span className="workspace-state">
+                {workspaceLabel(nextQuest.status)}
+              </span>
+            </>
+          ) : (
+            <p>No actionable quest right now.</p>
+          )}
         </div>
       )}
       {events.length > 0 && (
@@ -200,21 +232,33 @@ export function ProjectResume({ view }: { view: ProjectView }) {
           </ol>
         </>
       )}
-      {opener && (
+      {edit && (
         <WorkspaceForm
           title="Project checkpoint"
-          opener={opener}
+          opener={edit.opener}
           onClose={close}
-          submitLabel="Save checkpoint"
+          submitDisabled={latest?.state === "archived"}
+          submitLabel={latest ? "Save my checkpoint" : "Save checkpoint"}
           onSubmit={async (values) => {
             const lastDecision = field(values, "lastDecision");
             const nextAction = field(values, "nextAction");
             if (!lastDecision.trim() && !nextAction.trim())
               throw new Error("Enter a last decision or a next action.");
-            await workspaceWrite(endpoint, "PATCH", {
-              version: project.version,
-              checkpoint: { lastDecision, nextAction },
-            });
+            try {
+              await workspaceWrite(endpoint, "PATCH", {
+                version: latest?.version ?? edit.project.version,
+                checkpoint: { lastDecision, nextAction },
+              });
+            } catch (error) {
+              if (
+                error instanceof WorkspaceWriteError &&
+                error.status === 409
+              ) {
+                const body = error.body as { project?: Project } | null;
+                if (body?.project?.id === project.id) setConflict(body.project);
+              }
+              throw error;
+            }
             router.refresh();
           }}
         >
@@ -222,7 +266,7 @@ export function ProjectResume({ view }: { view: ProjectView }) {
             Last decision
             <textarea
               name="lastDecision"
-              defaultValue={checkpoint?.lastDecision}
+              defaultValue={edit.project.checkpoint?.lastDecision}
               rows={3}
               maxLength={10000}
             />
@@ -231,11 +275,45 @@ export function ProjectResume({ view }: { view: ProjectView }) {
             Next action
             <textarea
               name="nextAction"
-              defaultValue={checkpoint?.nextAction}
+              defaultValue={edit.project.checkpoint?.nextAction}
               rows={3}
               maxLength={10000}
             />
           </label>
+          {latest && (
+            <section aria-labelledby="latest-checkpoint-heading">
+              <h3 id="latest-checkpoint-heading">Latest saved checkpoint</h3>
+              <dl className="resume-checkpoint">
+                <div>
+                  <dt>Last decision</dt>
+                  <dd>
+                    {latest.checkpoint?.lastDecision || "No decision saved."}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Next action</dt>
+                  <dd>{latest.checkpoint?.nextAction || "No action saved."}</dd>
+                </div>
+              </dl>
+              {latest.state === "archived" && (
+                <>
+                  <p>Restore the project before saving your checkpoint.</p>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={(event) => {
+                      event.currentTarget.form
+                        ?.querySelector("textarea")
+                        ?.focus();
+                      router.refresh();
+                    }}
+                  >
+                    Check project state
+                  </button>
+                </>
+              )}
+            </section>
+          )}
         </WorkspaceForm>
       )}
     </section>
