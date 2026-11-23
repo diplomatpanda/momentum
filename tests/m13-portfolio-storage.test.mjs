@@ -23,7 +23,7 @@ test("0027 readiness and held-order markers are exact", async () => {
   );
 
   assert.match(readiness, /'0027_portfolio'/);
-  assert.match(readiness, /migration\.length !== 24/);
+  assert.match(readiness, /migration\.length !== 27/);
   for (const field of [
     "priority",
     "target_start_date",
