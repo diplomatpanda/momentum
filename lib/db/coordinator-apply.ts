@@ -21,10 +21,24 @@ import {
   type CoordinatorAcceptedProof,
   // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
 } from "./coordinator-acceptance.ts";
-// @ts-expect-error Node's strip-only test runner needs the explicit source extension.
-import { lockQuestEndpoints, lockQuestGraph } from "./quest-prerequisites.ts";
-// @ts-expect-error Node's strip-only test runner needs the explicit source extension.
-import { updateProjectTx, updateQuestTx } from "./workspace.ts";
+import {
+  coordinatorEffectiveProposal,
+  // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
+} from "./coordinator-edit.ts";
+import {
+  addQuestPrerequisiteTx,
+  lockQuestEndpoints,
+  lockQuestGraph,
+  removeQuestPrerequisiteTx,
+  // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
+} from "./quest-prerequisites.ts";
+import {
+  insertProjectTx,
+  insertQuestTx,
+  updateProjectTx,
+  updateQuestTx,
+  // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
+} from "./workspace.ts";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
@@ -35,7 +49,8 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const RESULT_DOMAIN = "momentum:m17-coordinator-apply-result:v1\0";
 
 export class CoordinatorApplyError extends Error {
-  readonly reason: "conflict" | "integrity" | "invalid" | "stale" | "unsupported";
+  readonly reason:
+    "conflict" | "integrity" | "invalid" | "stale" | "unsupported";
 
   constructor(
     message: string,
@@ -51,9 +66,9 @@ export type CoordinatorApplyInput = { requestId: string; runId: string };
 
 export type CoordinatorApplyResultItem = {
   itemId: string;
-  kind: "project" | "quest";
+  kind: "project" | "quest" | "prerequisite";
   targetId: string;
-  expectedVersion: number;
+  expectedVersion: number | null;
   resultingVersion: number;
 };
 
@@ -74,10 +89,7 @@ export type CoordinatorApplyOutcome = {
   result: CoordinatorApplyResult;
 };
 
-function fail(
-  reason: CoordinatorApplyError["reason"],
-  message: string,
-): never {
+function fail(reason: CoordinatorApplyError["reason"], message: string): never {
   throw new CoordinatorApplyError(message, reason);
 }
 
@@ -122,7 +134,11 @@ function selectedEdits(proposal: CoordinatorProposal, itemIds: string[]) {
   const index = editIndex(proposal);
   return itemIds.map((itemId) => {
     const edit = index.get(itemId);
-    if (!edit) fail("integrity", `Selected item ${itemId} is missing from the artifact.`);
+    if (!edit)
+      fail(
+        "integrity",
+        `Selected item ${itemId} is missing from the artifact.`,
+      );
     return edit;
   });
 }
@@ -174,16 +190,23 @@ function assertReplay(
     String(row.run_id) !== input.runId ||
     Number(row.accepted_run_version) !== proof.acceptedVersion ||
     Number(row.proposal_version) !== proof.proposalVersion ||
-    String(row.immutable_artifact_checksum) !== proof.immutableArtifactChecksum ||
+    String(row.immutable_artifact_checksum) !==
+      proof.immutableArtifactChecksum ||
     String(row.selection_fingerprint) !== proof.selectionFingerprint ||
     String(row.approval_fingerprint) !== proof.approvalFingerprint
   )
-    fail("conflict", "Apply request ID belongs to a different coordinator batch.");
+    fail(
+      "conflict",
+      "Apply request ID belongs to a different coordinator batch.",
+    );
   const savedIds = jsonValue(row.selected_item_ids);
   if (!Array.isArray(savedIds))
     fail("integrity", "Coordinator apply selected items are malformed.");
   if (canonicalJson(savedIds) !== canonicalJson(proof.selectedItemIds))
-    fail("conflict", "Apply request ID belongs to a different coordinator selection.");
+    fail(
+      "conflict",
+      "Apply request ID belongs to a different coordinator selection.",
+    );
   const result = parseResult(row);
   if (result.requestId !== input.requestId || result.runId !== input.runId)
     fail("integrity", "Coordinator apply result identity is invalid.");
@@ -222,23 +245,37 @@ async function lockSourcesAndGraph(
   }
 }
 
-function projectInput(edit: CoordinatorEdit): Parameters<typeof updateProjectTx>[2] {
+function projectInput(
+  edit: CoordinatorEdit,
+): Parameters<typeof updateProjectTx>[2] {
   if (!edit.targetId || edit.expectedVersion === null)
-    fail("unsupported", "New project records are not supported by coordinator apply.");
+    fail(
+      "unsupported",
+      "New project input must be handled by the create path.",
+    );
   const payload = edit.payload as CoordinatorProjectPayload;
   if (payload.state !== undefined || payload.action !== undefined)
-    fail("unsupported", "Project state transitions are not supported by coordinator apply.");
+    fail(
+      "unsupported",
+      "Project state transitions are not supported by coordinator apply.",
+    );
   return {
     version: edit.expectedVersion,
     ...(payload.name === undefined ? {} : { name: payload.name }),
-    ...(payload.description === undefined ? {} : { description: payload.description }),
-    ...(payload.checkpoint === undefined ? {} : { checkpoint: payload.checkpoint }),
+    ...(payload.description === undefined
+      ? {}
+      : { description: payload.description }),
+    ...(payload.checkpoint === undefined
+      ? {}
+      : { checkpoint: payload.checkpoint }),
   };
 }
 
-function questInput(edit: CoordinatorEdit): Parameters<typeof updateQuestTx>[2] {
+function questInput(
+  edit: CoordinatorEdit,
+): Parameters<typeof updateQuestTx>[2] {
   if (!edit.targetId || edit.expectedVersion === null)
-    fail("unsupported", "New quest records are not supported by coordinator apply.");
+    fail("unsupported", "New quest input must be handled by the create path.");
   const payload = edit.payload as CoordinatorQuestPayload;
   return {
     version: edit.expectedVersion,
@@ -248,13 +285,19 @@ function questInput(edit: CoordinatorEdit): Parameters<typeof updateQuestTx>[2] 
       ? {}
       : { estimateMinutes: payload.estimateMinutes }),
     ...(payload.status === undefined ? {} : { status: payload.status }),
-    ...(payload.blockedReason === undefined ? {} : { blockedReason: payload.blockedReason }),
+    ...(payload.blockedReason === undefined
+      ? {}
+      : { blockedReason: payload.blockedReason }),
   };
 }
 
-async function assertQuestGraphUnchanged(tx: Tx, edit: CoordinatorEdit) {
+async function assertQuestGraphUnchanged(
+  tx: Tx,
+  edit: CoordinatorEdit,
+  resolveId: (id: string | null | undefined) => string | null | undefined,
+) {
   if (!edit.targetId || edit.expectedVersion === null)
-    fail("unsupported", "New quest records are not supported by coordinator apply.");
+    fail("unsupported", "New quest input must be handled by the create path.");
   const payload = edit.payload as CoordinatorQuestPayload;
   if (
     payload.projectId === undefined &&
@@ -269,22 +312,65 @@ async function assertQuestGraphUnchanged(tx: Tx, edit: CoordinatorEdit) {
     FOR UPDATE
   `;
   if (!current) fail("stale", `Quest ${edit.targetId} is missing.`);
-  const currentProjectId = current.project_id ? String(current.project_id) : null;
-  const currentParentId = current.parent_quest_id ? String(current.parent_quest_id) : null;
-  const currentMilestoneId = current.milestone_id ? String(current.milestone_id) : null;
+  const currentProjectId = current.project_id
+    ? String(current.project_id)
+    : null;
+  const currentParentId = current.parent_quest_id
+    ? String(current.parent_quest_id)
+    : null;
+  const currentMilestoneId = current.milestone_id
+    ? String(current.milestone_id)
+    : null;
   if (
-    (payload.projectId !== undefined && payload.projectId !== currentProjectId) ||
-    (payload.parentQuestId !== undefined && payload.parentQuestId !== currentParentId) ||
-    (payload.milestoneId !== undefined && payload.milestoneId !== currentMilestoneId)
+    (payload.projectId !== undefined &&
+      resolveId(payload.projectId) !== currentProjectId) ||
+    (payload.parentQuestId !== undefined &&
+      resolveId(payload.parentQuestId) !== currentParentId) ||
+    (payload.milestoneId !== undefined &&
+      resolveId(payload.milestoneId) !== currentMilestoneId)
   )
-    fail("unsupported", "Quest graph moves are not supported by coordinator apply.");
+    fail(
+      "unsupported",
+      "Quest graph moves are not supported by coordinator apply.",
+    );
 }
 
-async function applyEdit(tx: Tx, edit: CoordinatorEdit) {
+async function applyEdit(
+  tx: Tx,
+  edit: CoordinatorEdit,
+  resolveId: (id: string | null | undefined) => string | null | undefined,
+) {
   if (edit.kind === "project") {
-    const applied = await updateProjectTx(tx, edit.targetId as string, projectInput(edit));
+    if (!edit.targetId) {
+      const payload = edit.payload as CoordinatorProjectPayload;
+      if (!payload.name) fail("invalid", "New projects require a name.");
+      if (
+        payload.state !== undefined ||
+        payload.action !== undefined ||
+        payload.checkpoint !== undefined
+      )
+        fail("unsupported", "New projects support only name and description.");
+      const created = await insertProjectTx(tx, {
+        requestId: randomUUID(),
+        name: payload.name,
+        description: payload.description,
+      });
+      return {
+        itemId: edit.itemId,
+        kind: "project" as const,
+        targetId: created.entity.id,
+        expectedVersion: null,
+        resultingVersion: created.entity.version,
+      };
+    }
+    const applied = await updateProjectTx(
+      tx,
+      edit.targetId as string,
+      projectInput(edit),
+    );
     if (!applied) fail("stale", `Project ${edit.targetId} is missing.`);
-    if (applied.conflict) fail("stale", `Project ${edit.targetId} changed after review.`);
+    if (applied.conflict)
+      fail("stale", `Project ${edit.targetId} changed after review.`);
     return {
       itemId: edit.itemId,
       kind: "project" as const,
@@ -294,16 +380,89 @@ async function applyEdit(tx: Tx, edit: CoordinatorEdit) {
     };
   }
   if (edit.kind === "quest") {
-    await assertQuestGraphUnchanged(tx, edit);
-    const applied = await updateQuestTx(tx, edit.targetId as string, questInput(edit));
+    if (!edit.targetId) {
+      const payload = edit.payload as CoordinatorQuestPayload;
+      const projectId = resolveId(payload.projectId);
+      if (payload.status !== undefined && payload.status !== "ready")
+        fail("unsupported", "New quests must start in Ready status.");
+      if (payload.parentQuestId || payload.milestoneId) {
+        if (!projectId) fail("invalid", "Grouped quests require a project.");
+      }
+      const created = await insertQuestTx(tx, {
+        requestId: randomUUID(),
+        title: payload.title ?? "Untitled quest",
+        notes: payload.notes,
+        projectId,
+        estimateMinutes: payload.estimateMinutes,
+        blockedReason: payload.blockedReason,
+        parentQuestId: resolveId(payload.parentQuestId),
+        milestoneId: resolveId(payload.milestoneId),
+      });
+      return {
+        itemId: edit.itemId,
+        kind: "quest" as const,
+        targetId: created.entity.id,
+        expectedVersion: null,
+        resultingVersion: created.entity.version,
+      };
+    }
+    await assertQuestGraphUnchanged(tx, edit, resolveId);
+    const applied = await updateQuestTx(
+      tx,
+      edit.targetId as string,
+      questInput(edit),
+    );
     if (!applied) fail("stale", `Quest ${edit.targetId} is missing.`);
-    if (applied.conflict) fail("stale", `Quest ${edit.targetId} changed after review.`);
+    if (applied.conflict)
+      fail("stale", `Quest ${edit.targetId} changed after review.`);
     return {
       itemId: edit.itemId,
       kind: "quest" as const,
       targetId: edit.targetId as string,
       expectedVersion: edit.expectedVersion as number,
       resultingVersion: applied.quest.version,
+    };
+  }
+  if (edit.kind === "prerequisite") {
+    const payload = edit.payload as {
+      projectId: string;
+      questId: string;
+      prerequisiteQuestId: string;
+      action: "add" | "remove";
+    };
+    const questId = resolveId(payload.questId);
+    const prerequisiteQuestId = resolveId(payload.prerequisiteQuestId);
+    if (!questId || !prerequisiteQuestId)
+      fail("invalid", "Prerequisite endpoints could not be resolved.");
+    const requestId = randomUUID();
+    if (payload.action === "add") {
+      const result = await addQuestPrerequisiteTx(tx, {
+        questId,
+        prerequisiteQuestId,
+        requestId,
+      });
+      return {
+        itemId: edit.itemId,
+        kind: "prerequisite" as const,
+        targetId: result.edge.id,
+        expectedVersion: edit.expectedVersion,
+        resultingVersion: result.edge.version,
+      };
+    }
+    if (!edit.targetId || edit.expectedVersion === null)
+      fail("invalid", "Removing a prerequisite requires its edge and version.");
+    const result = await removeQuestPrerequisiteTx(tx, {
+      questId,
+      edgeId: resolveId(edit.targetId) as string,
+      version: edit.expectedVersion,
+      requestId,
+    });
+    return {
+      itemId: edit.itemId,
+      kind: "prerequisite" as const,
+      targetId: edit.targetId,
+      expectedVersion: edit.expectedVersion,
+      resultingVersion: result.edge.version,
     };
   }
   fail("unsupported", `Coordinator apply does not support ${edit.kind} items.`);
@@ -323,9 +482,19 @@ export async function applyCoordinatorInTransaction(
     WHERE owner_key='local' AND request_id=${input.requestId}
     FOR UPDATE
   `;
-  const proof = await readCoordinatorAcceptedProofInTransaction(tx, input.runId);
+  const proof = await readCoordinatorAcceptedProofInTransaction(
+    tx,
+    input.runId,
+  );
   if (existing)
-    return { created: false, result: assertReplay(existing as Row, input, proof as CoordinatorAcceptedProof) };
+    return {
+      created: false,
+      result: assertReplay(
+        existing as Row,
+        input,
+        proof as CoordinatorAcceptedProof,
+      ),
+    };
   if (!proof) fail("conflict", "Coordinator review has not been accepted.");
   const [otherRun] = await tx`
     SELECT request_id FROM coordinator_apply_results
@@ -347,12 +516,22 @@ export async function applyCoordinatorInTransaction(
     artifactChecksum !== proof.immutableArtifactChecksum ||
     String(artifact.checksum) !== artifactChecksum
   )
-    fail("integrity", "Coordinator artifact checksum does not match its proof.");
-  const proposal = proposalFromArtifact(artifactBody);
+    fail(
+      "integrity",
+      "Coordinator artifact checksum does not match its proof.",
+    );
+  const eventRows = await tx`
+    SELECT type,payload FROM run_events WHERE run_id=${input.runId} ORDER BY sequence
+  `;
+  const effective = coordinatorEffectiveProposal(
+    artifactBody,
+    eventRows as Row[],
+  );
+  const proposal = effective.proposal;
   const selected = selectedEdits(proposal, proof.selectedItemIds);
   const fullSelection = {
     runId: input.runId,
-    proposalVersion: proof.proposalVersion,
+    proposalVersion: effective.proposalVersion,
     immutableArtifactChecksum: proof.immutableArtifactChecksum,
     items: descriptorItems([
       ...proposal.projectEdits,
@@ -365,15 +544,19 @@ export async function applyCoordinatorInTransaction(
     items: descriptorItems(selected),
   };
   const fullFingerprint = coordinatorSelectionFingerprint(fullSelection);
-  const selectedFingerprint = coordinatorSelectionFingerprint(selectedSelection);
+  const selectedFingerprint =
+    coordinatorSelectionFingerprint(selectedSelection);
   if (
     proof.selectionFingerprint !== fullFingerprint &&
     proof.selectionFingerprint !== selectedFingerprint
   )
-    fail("integrity", "Coordinator selection proof does not match the artifact.");
+    fail(
+      "integrity",
+      "Coordinator selection proof does not match the artifact.",
+    );
   const preflightInput: CoordinatorPreflightInput = {
     runId: input.runId,
-    proposalVersion: proof.proposalVersion,
+    proposalVersion: effective.proposalVersion,
     immutableArtifactChecksum: proof.immutableArtifactChecksum,
     proposal,
     selection: selectedSelection,
@@ -382,11 +565,31 @@ export async function applyCoordinatorInTransaction(
   const first = await preflightCoordinatorTx(tx, preflightInput);
   await lockSourcesAndGraph(tx, first);
   await preflightCoordinatorTx(tx, preflightInput);
-  const lockedProof = await readCoordinatorAcceptedProofInTransaction(tx, input.runId);
+  const lockedProof = await readCoordinatorAcceptedProofInTransaction(
+    tx,
+    input.runId,
+  );
   if (!lockedProof || canonicalJson(lockedProof) !== canonicalJson(proof))
     fail("conflict", "Coordinator acceptance changed before apply.");
-  const applied: CoordinatorApplyResultItem[] = [];
-  for (const edit of selected) applied.push(await applyEdit(tx, edit));
+  const createdIds = new Map<string, string>();
+  const resolveId = (id: string | null | undefined) =>
+    id == null ? id : (createdIds.get(id) ?? id);
+  const appliedByItem = new Map<string, CoordinatorApplyResultItem>();
+  // Projects must exist before quests can point at them; prerequisites are
+  // last so both endpoints may be newly created in this same atomic batch.
+  const order = (edit: CoordinatorEdit) =>
+    edit.kind === "project" ? 0 : edit.kind === "quest" ? 1 : 2;
+  for (const edit of [...selected].sort((a, b) => order(a) - order(b))) {
+    const result = await applyEdit(tx, edit, resolveId);
+    appliedByItem.set(edit.itemId, result);
+    if (!edit.targetId) createdIds.set(edit.itemId, result.targetId);
+  }
+  const applied = selected.map((edit) => {
+    const result = appliedByItem.get(edit.itemId);
+    if (!result)
+      fail("integrity", `Coordinator item ${edit.itemId} was not applied.`);
+    return result;
+  });
   const result: CoordinatorApplyResult = {
     requestId: input.requestId,
     runId: input.runId,

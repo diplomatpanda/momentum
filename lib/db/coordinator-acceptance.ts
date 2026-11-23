@@ -110,11 +110,18 @@ function approvalIdentity(input: CoordinatorAcceptanceInput) {
 
 function approvalFingerprint(input: CoordinatorAcceptanceInput) {
   return createHash("sha256")
-    .update(Buffer.from(APPROVAL_DOMAIN + canonicalJson(approvalIdentity(input)), "utf8"))
+    .update(
+      Buffer.from(
+        APPROVAL_DOMAIN + canonicalJson(approvalIdentity(input)),
+        "utf8",
+      ),
+    )
     .digest("hex");
 }
 
-function normalizeInput(input: CoordinatorAcceptanceInput): CoordinatorAcceptanceInput {
+function normalizeInput(
+  input: CoordinatorAcceptanceInput,
+): CoordinatorAcceptanceInput {
   const allowed = new Set([
     "requestId",
     "runId",
@@ -217,9 +224,15 @@ function eventProof(row: Row): CoordinatorAcceptedProof {
       value.immutableArtifactChecksum,
       "immutableArtifactChecksum",
     ),
-    selectionFingerprint: checksum(value.selectionFingerprint, "selectionFingerprint"),
+    selectionFingerprint: checksum(
+      value.selectionFingerprint,
+      "selectionFingerprint",
+    ),
     selectedItemIds: selected,
-    approvalFingerprint: checksum(value.approvalFingerprint, "approvalFingerprint"),
+    approvalFingerprint: checksum(
+      value.approvalFingerprint,
+      "approvalFingerprint",
+    ),
     eventSequence: version(row.sequence, "event sequence"),
   } satisfies CoordinatorAcceptedProof;
   if (proof.acceptedVersion !== proof.expectedVersion + 1)
@@ -253,7 +266,10 @@ function assertSameProof(
     selectedItemIds: proof.selectedItemIds,
   };
   if (canonicalJson(saved) !== canonicalJson(expected))
-    fail("conflict", "Approval request ID belongs to a different coordinator review.");
+    fail(
+      "conflict",
+      "Approval request ID belongs to a different coordinator review.",
+    );
 }
 
 async function readExistingAcceptance(tx: Tx, requestId: string) {
@@ -269,14 +285,22 @@ async function readExistingAcceptance(tx: Tx, requestId: string) {
   return eventProof(row as Row);
 }
 
-function assertSelectedProposalItems(proposal: CoordinatorProposal, selected: string[]) {
+function assertSelectedProposalItems(
+  proposal: CoordinatorProposal,
+  selected: string[],
+) {
   const known = new Set(
-    [...proposal.projectEdits, ...proposal.questEdits, ...proposal.prerequisiteEdits].map(
-      (edit) => edit.itemId,
-    ),
+    [
+      ...proposal.projectEdits,
+      ...proposal.questEdits,
+      ...proposal.prerequisiteEdits,
+    ].map((edit) => edit.itemId),
   );
   if (selected.some((itemId) => !known.has(itemId)))
-    fail("conflict", "Selected item is not part of the immutable coordinator proposal.");
+    fail(
+      "conflict",
+      "Selected item is not part of the immutable coordinator proposal.",
+    );
 }
 
 async function readPendingReview(tx: Tx, input: CoordinatorAcceptanceInput) {
@@ -298,41 +322,52 @@ async function readPendingReview(tx: Tx, input: CoordinatorAcceptanceInput) {
     run.review_state !== "pending" ||
     Number(run.version) !== input.expectedVersion
   )
-    fail("conflict", "Coordinator review is no longer pending at the expected version.");
+    fail(
+      "conflict",
+      "Coordinator review is no longer pending at the expected version.",
+    );
   if (
     run.scenario !== "draft" ||
-    run.adapter_id !== "mock" ||
+    (run.adapter_id !== "mock" &&
+      run.adapter_id !== "opencode" &&
+      run.adapter_id !== "opencode-go") ||
     run.quest_id !== null ||
     run.content_item_id !== null ||
     run.request_kind !== "coordinator" ||
-    run.destination !== "mock" ||
+    (run.destination !== "mock" && run.destination !== "opencode") ||
     run.template_id !== "movement"
   )
     fail("integrity", "Coordinator run identity is invalid.");
   const requestScope = jsonValue(run.request_scope);
   const runScope = jsonValue(run.run_scope);
-  if (!requestScope || !runScope || typeof requestScope !== "object" || typeof runScope !== "object")
+  if (
+    !requestScope ||
+    !runScope ||
+    typeof requestScope !== "object" ||
+    typeof runScope !== "object"
+  )
     fail("integrity", "Coordinator scope is malformed.");
   const scope = requestScope as Record<string, unknown>;
   const runScopeValue = runScope as Record<string, unknown>;
   const { kind: runKind, ...runScopeFields } = runScopeValue;
-  if (
-    scope.proposalVersion !== input.proposalVersion ||
-    scope.immutableArtifactChecksum !== input.immutableArtifactChecksum ||
-    scope.selectionFingerprint !== input.selectionFingerprint ||
-    runKind !== "assistant_coordinator" ||
-    canonicalJson(runScopeFields) !== canonicalJson(scope)
-  )
-    fail("conflict", "Coordinator approval identity is stale.");
   const review = await readCoordinatorOwnerReviewInTransaction(tx, input.runId);
   if (!review) fail("integrity", "Coordinator review recipe is invalid.");
   if (
     review.selection.proposalVersion !== input.proposalVersion ||
-    review.selection.immutableArtifactChecksum !== input.immutableArtifactChecksum ||
+    scope.immutableArtifactChecksum !== input.immutableArtifactChecksum ||
+    review.selection.selectionFingerprint !== input.selectionFingerprint ||
+    runKind !== "assistant_coordinator" ||
+    canonicalJson(runScopeFields) !== canonicalJson(scope)
+  )
+    fail("conflict", "Coordinator approval identity is stale.");
+  if (
+    review.selection.proposalVersion !== input.proposalVersion ||
+    review.selection.immutableArtifactChecksum !==
+      input.immutableArtifactChecksum ||
     review.selection.selectionFingerprint !== input.selectionFingerprint
   )
     fail("conflict", "Coordinator approval identity is stale.");
-  const proposal = proposalFromArtifact(review.artifact.body);
+  const proposal = review.proposal.proposal;
   if (proposal.goal !== review.request.question.trim())
     fail("integrity", "Coordinator artifact goal does not match its request.");
   assertSelectedProposalItems(proposal, input.selectedItemIds);
@@ -367,7 +402,7 @@ export async function readCoordinatorAcceptedProofInTransaction(
   if (accepted.length !== 1 || accepted[0] !== events[events.length - 1])
     fail("integrity", "Coordinator acceptance event chain is invalid.");
   if (
-    events.length !== 3 ||
+    events.length < 3 ||
     Number(events[0].sequence) !== 1 ||
     String(events[0].type) !== "queued" ||
     Number(events[1].sequence) !== 2 ||
@@ -379,14 +414,16 @@ export async function readCoordinatorAcceptedProofInTransaction(
     proof.runId !== id ||
     proof.acceptedVersion !== Number(run.version) ||
     run.request_kind !== "coordinator" ||
-    run.destination !== "mock" ||
+    (run.destination !== "mock" && run.destination !== "opencode") ||
     run.template_id !== "movement" ||
     run.run_kind !== "assistant_coordinator" ||
     !run.body
   )
     fail("integrity", "Coordinator accepted version does not match its run.");
   const body = String(run.body);
-  const artifactChecksum = createHash("sha256").update(Buffer.from(body, "utf8")).digest("hex");
+  const artifactChecksum = createHash("sha256")
+    .update(Buffer.from(body, "utf8"))
+    .digest("hex");
   if (
     artifactChecksum !== proof.immutableArtifactChecksum ||
     String(run.checksum) !== artifactChecksum
@@ -394,19 +431,32 @@ export async function readCoordinatorAcceptedProofInTransaction(
     fail("integrity", "Coordinator accepted artifact checksum is invalid.");
   const requestScope = jsonValue(run.request_scope);
   const runScope = jsonValue(run.run_scope);
-  if (!requestScope || !runScope || typeof requestScope !== "object" || typeof runScope !== "object")
+  if (
+    !requestScope ||
+    !runScope ||
+    typeof requestScope !== "object" ||
+    typeof runScope !== "object"
+  )
     fail("integrity", "Coordinator accepted scope is malformed.");
   const { kind, ...runScopeFields } = runScope as Record<string, unknown>;
   const scope = requestScope as Record<string, unknown>;
   if (
     kind !== "assistant_coordinator" ||
     canonicalJson(runScopeFields) !== canonicalJson(scope) ||
-    scope.proposalVersion !== proof.proposalVersion ||
     scope.immutableArtifactChecksum !== proof.immutableArtifactChecksum ||
-    scope.selectionFingerprint !== proof.selectionFingerprint
+    !run.body
   )
     fail("integrity", "Coordinator accepted scope identity is invalid.");
-  const proposal = proposalFromArtifact(body);
+  const review = await readCoordinatorOwnerReviewInTransaction(tx, id);
+  if (!review) fail("integrity", "Coordinator accepted review is missing.");
+  if (
+    review.selection.proposalVersion !== proof.proposalVersion ||
+    review.selection.immutableArtifactChecksum !==
+      proof.immutableArtifactChecksum ||
+    review.selection.selectionFingerprint !== proof.selectionFingerprint
+  )
+    fail("integrity", "Coordinator accepted selection identity is invalid.");
+  const proposal = review.proposal.proposal;
   if (proposal.goal !== String(run.question).trim())
     fail("integrity", "Coordinator accepted artifact goal is invalid.");
   assertSelectedProposalItems(proposal, proof.selectedItemIds);

@@ -5,7 +5,17 @@ import type {
 } from "./db/coordinator-acceptance";
 import type { CoordinatorApplyOutcome } from "./db/coordinator-apply";
 import type { CoordinatorOwnerReview } from "./db/coordinator-read";
-import { isItemId, rejectCrossOriginWrite, workspaceUnavailable } from "./db/http";
+import type {
+  CoordinatorEditInput,
+  CoordinatorEditResult,
+} from "./db/coordinator-edit";
+import { coordinatorProposalSelectionFingerprint } from "./db/coordinator-edit";
+import { validateCoordinatorProposal } from "./coordinator-codec";
+import {
+  isItemId,
+  rejectCrossOriginWrite,
+  workspaceUnavailable,
+} from "./db/http";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 
@@ -15,6 +25,15 @@ type Tx = ReturnType<typeof getDb>["sql"];
  * infer support from a partially installed table set.
  */
 export const COORDINATOR_HTTP_SCHEMA_MARKER = "held-0033-0034";
+/** Released marker accepted alongside the historical held-fixture marker. */
+export const COORDINATOR_HTTP_RELEASED_SCHEMA_MARKER = "m17-0033-0034";
+
+function coordinatorSchemaMarkerAccepted(value: string | undefined) {
+  return (
+    value === COORDINATOR_HTTP_SCHEMA_MARKER ||
+    value === COORDINATOR_HTTP_RELEASED_SCHEMA_MARKER
+  );
+}
 
 export class CoordinatorHttpUnavailable extends Error {
   constructor() {
@@ -37,13 +56,20 @@ export type CoordinatorHttpDependencies = {
   accept: (
     input: CoordinatorAcceptanceInput,
   ) => Promise<CoordinatorAcceptanceResult>;
-  apply: (input: { requestId: string; runId: string }) => Promise<CoordinatorApplyOutcome>;
+  apply: (input: {
+    requestId: string;
+    runId: string;
+  }) => Promise<CoordinatorApplyOutcome>;
+  edit: (input: CoordinatorEditInput) => Promise<CoordinatorEditResult>;
+  preview: (runId: string, replace?: unknown) => Promise<unknown>;
 };
 
 export type CoordinatorHttpHandlers = {
   get: (request: Request, runId: string) => Promise<Response>;
   accept: (request: Request, runId: string) => Promise<Response>;
   apply: (request: Request, runId: string) => Promise<Response>;
+  edit: (request: Request, runId: string) => Promise<Response>;
+  preview: (request: Request, runId: string) => Promise<Response>;
 };
 
 function noStoreHeaders() {
@@ -51,10 +77,13 @@ function noStoreHeaders() {
 }
 
 function jsonError(message: string, status: number) {
-  return Response.json({ error: message }, {
-    status,
-    headers: noStoreHeaders(),
-  });
+  return Response.json(
+    { error: message },
+    {
+      status,
+      headers: noStoreHeaders(),
+    },
+  );
 }
 
 function reviewDto(review: CoordinatorOwnerReview): CoordinatorReviewDto {
@@ -63,12 +92,15 @@ function reviewDto(review: CoordinatorOwnerReview): CoordinatorReviewDto {
     request: review.request,
     selection: review.selection,
     artifact: review.artifact,
+    proposal: review.proposal,
   };
 }
 
 function objectBody(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new CoordinatorHttpInputError("Send a JSON coordinator review action.");
+    throw new CoordinatorHttpInputError(
+      "Send a JSON coordinator review action.",
+    );
   return value as Record<string, unknown>;
 }
 
@@ -99,8 +131,23 @@ function applyInput(value: unknown, runId: string) {
   return { requestId: requestId(body.requestId), runId };
 }
 
+function editInput(value: unknown, runId: string): CoordinatorEditInput {
+  const body = objectBody(value);
+  return {
+    requestId: requestId(body.requestId),
+    runId,
+    expectedVersion: body.expectedVersion as number,
+    baseArtifactChecksum: body.baseArtifactChecksum as string,
+    baseProposalVersion: body.baseProposalVersion as number,
+    replace: body.replace,
+  };
+}
+
 function mutationResult(
-  result: CoordinatorAcceptanceResult | CoordinatorApplyOutcome,
+  result:
+    | CoordinatorAcceptanceResult
+    | CoordinatorApplyOutcome
+    | CoordinatorEditResult,
 ) {
   return Response.json(result, {
     status: result.created ? 201 : 200,
@@ -121,6 +168,13 @@ function mapReadError(error: unknown): Response {
 function mapMutationError(error: unknown): Response {
   if (error instanceof CoordinatorHttpInputError)
     return jsonError(error.message, 400);
+  if (error instanceof Error && error.name === "CoordinatorEditError") {
+    const reason = (error as Error & { reason?: string }).reason;
+    if (reason === "invalid") return jsonError(error.message, 400);
+    if (reason === "conflict" || reason === "stale")
+      return jsonError(error.message, 409);
+    return workspaceUnavailable();
+  }
   if (error instanceof Error && error.name === "CoordinatorAcceptanceError") {
     const reason = (error as Error & { reason?: string }).reason;
     if (reason === "invalid") return jsonError(error.message, 400);
@@ -131,11 +185,7 @@ function mapMutationError(error: unknown): Response {
   if (error instanceof Error && error.name === "CoordinatorApplyError") {
     const reason = (error as Error & { reason?: string }).reason;
     if (reason === "invalid") return jsonError(error.message, 400);
-    if (
-      reason === "conflict" ||
-      reason === "stale" ||
-      reason === "unsupported"
-    )
+    if (reason === "conflict" || reason === "stale" || reason === "unsupported")
       return jsonError(error.message, 409);
     return workspaceUnavailable();
   }
@@ -191,12 +241,45 @@ export function createCoordinatorHttpHandlers(
         return mapMutationError(error);
       }
     },
+    async edit(request, runId) {
+      const invalid = assertRunId(runId);
+      if (invalid) return invalid;
+      const denied = rejectCrossOriginWrite(request);
+      if (denied) return denied;
+      try {
+        const result = await dependencies.edit(
+          editInput(await request.json().catch(() => null), runId),
+        );
+        return mutationResult(result);
+      } catch (error) {
+        return mapMutationError(error);
+      }
+    },
+    async preview(request, runId) {
+      const invalid = assertRunId(runId);
+      if (invalid) return invalid;
+      try {
+        const body = await request.json().catch(() => null);
+        const value =
+          body && typeof body === "object"
+            ? (body as Record<string, unknown>)
+            : {};
+        return Response.json(await dependencies.preview(runId, value.replace), {
+          headers: noStoreHeaders(),
+        });
+      } catch (error) {
+        return mapMutationError(error);
+      }
+    },
   };
 }
 
 async function assertHeldCoordinatorSchema(tx: Tx) {
   const marker = process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER;
-  if (process.env.MOMENTUM_ENABLE_COORDINATOR_HTTP !== "1" || marker !== COORDINATOR_HTTP_SCHEMA_MARKER)
+  if (
+    process.env.MOMENTUM_ENABLE_COORDINATOR_HTTP !== "1" ||
+    !coordinatorSchemaMarkerAccepted(marker)
+  )
     throw new CoordinatorHttpUnavailable();
 
   const [tables] = await tx`
@@ -220,11 +303,14 @@ async function assertHeldCoordinatorSchema(tx: Tx) {
         'agent_runs_coordinator_shape_check',
         'agent_runs_coordinator_scope_check',
         'agent_runs_assistant_kind_fk',
+        'assistant_requests_destination_kind_check',
+        'assistant_requests_movement_scope_check',
+        'agent_runs_assistant_adapter_check',
         'coordinator_apply_results_owner_run_kind_fk',
         'coordinator_apply_results_owner_run_unique'
       )
   `;
-  if (new Set(constraints.map((row) => String(row.constraint_name))).size !== 6)
+  if (new Set(constraints.map((row) => String(row.constraint_name))).size !== 9)
     throw new CoordinatorHttpUnavailable();
 
   const triggers = await tx`
@@ -241,8 +327,9 @@ async function assertHeldCoordinatorSchema(tx: Tx) {
 function assertCoordinatorHttpConfigured() {
   if (
     process.env.MOMENTUM_ENABLE_COORDINATOR_HTTP !== "1" ||
-    process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER !==
-      COORDINATOR_HTTP_SCHEMA_MARKER
+    !coordinatorSchemaMarkerAccepted(
+      process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER,
+    )
   )
     throw new CoordinatorHttpUnavailable();
 }
@@ -250,9 +337,8 @@ function assertCoordinatorHttpConfigured() {
 export async function readCoordinatorHttpReview(runId: string) {
   assertCoordinatorHttpConfigured();
   const { getDb } = await import("./db/client");
-  const { readCoordinatorOwnerReviewInTransaction } = await import(
-    "./db/coordinator-read"
-  );
+  const { readCoordinatorOwnerReviewInTransaction } =
+    await import("./db/coordinator-read");
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     await assertHeldCoordinatorSchema(tx);
@@ -263,9 +349,8 @@ export async function readCoordinatorHttpReview(runId: string) {
 export async function acceptCoordinatorHttp(input: CoordinatorAcceptanceInput) {
   assertCoordinatorHttpConfigured();
   const { getDb } = await import("./db/client");
-  const { acceptCoordinatorInTransaction } = await import(
-    "./db/coordinator-acceptance"
-  );
+  const { acceptCoordinatorInTransaction } =
+    await import("./db/coordinator-acceptance");
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read", async (tx) => {
     await assertHeldCoordinatorSchema(tx);
@@ -273,10 +358,14 @@ export async function acceptCoordinatorHttp(input: CoordinatorAcceptanceInput) {
   });
 }
 
-export async function applyCoordinatorHttp(input: { requestId: string; runId: string }) {
+export async function applyCoordinatorHttp(input: {
+  requestId: string;
+  runId: string;
+}) {
   assertCoordinatorHttpConfigured();
   const { getDb } = await import("./db/client");
-  const { applyCoordinatorInTransaction } = await import("./db/coordinator-apply");
+  const { applyCoordinatorInTransaction } =
+    await import("./db/coordinator-apply");
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read", async (tx) => {
     await assertHeldCoordinatorSchema(tx);
@@ -284,8 +373,64 @@ export async function applyCoordinatorHttp(input: { requestId: string; runId: st
   });
 }
 
+export async function editCoordinatorHttp(input: CoordinatorEditInput) {
+  assertCoordinatorHttpConfigured();
+  const { getDb } = await import("./db/client");
+  const { editCoordinatorInTransaction } =
+    await import("./db/coordinator-edit");
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read", async (tx) => {
+    await assertHeldCoordinatorSchema(tx);
+    return editCoordinatorInTransaction(tx, input);
+  });
+}
+
+export async function previewCoordinatorHttp(runId: string, replace?: unknown) {
+  assertCoordinatorHttpConfigured();
+  const { getDb } = await import("./db/client");
+  const { readCoordinatorOwnerReviewInTransaction } =
+    await import("./db/coordinator-read");
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    await assertHeldCoordinatorSchema(tx);
+    const review = await readCoordinatorOwnerReviewInTransaction(tx, runId);
+    if (!review) return null;
+    let proposal = review.proposal.proposal;
+    let proposalVersion = review.proposal.proposalVersion;
+    if (replace !== undefined) {
+      if (!replace || typeof replace !== "object" || Array.isArray(replace))
+        throw new CoordinatorHttpInputError(
+          "Coordinator replacement must be an object.",
+        );
+      const value = replace as Record<string, unknown>;
+      proposal = validateCoordinatorProposal({
+        ...proposal,
+        projectEdits: value.projectEdits,
+        questEdits: value.questEdits,
+        prerequisiteEdits: value.prerequisiteEdits,
+        recommendations: value.recommendations,
+      });
+      proposalVersion += 1;
+    }
+    return {
+      runId,
+      proposalVersion,
+      immutableArtifactChecksum: review.artifact.checksum,
+      selectionFingerprint: coordinatorProposalSelectionFingerprint(
+        runId,
+        proposalVersion,
+        review.artifact.checksum,
+        proposal,
+      ),
+      proposal,
+    };
+  });
+}
+
 export const coordinatorHttpHandlers = createCoordinatorHttpHandlers({
   read: readCoordinatorHttpReview,
   accept: acceptCoordinatorHttp,
   apply: applyCoordinatorHttp,
+  edit: editCoordinatorHttp,
+  preview: previewCoordinatorHttp,
 });

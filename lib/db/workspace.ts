@@ -319,7 +319,7 @@ export type TemplateProvenance = {
   version: number;
 };
 
-type WorkspaceTx = ReturnType<typeof getDb>["sql"];
+export type WorkspaceTx = ReturnType<typeof getDb>["sql"];
 
 export async function insertProjectTx(
   tx: WorkspaceTx,
@@ -487,72 +487,73 @@ export type UpdateProjectInput = {
   priority?: 0 | 1 | 2 | 3 | 4;
   targetWindow?: { start: string | null; end: string | null };
 };
-export async function updateProject(id: string, input: UpdateProjectInput) {
-  const { sql } = getDb();
-  return sql.begin(async (tx) => {
-    const current =
-      await tx`SELECT * FROM projects WHERE id = ${id} AND owner_key='local' FOR UPDATE`;
-    if (!current[0]) return null;
-    if (Number(current[0].version) !== input.version)
-      return { conflict: true as const, project: project(current[0]) };
-    if (current[0].state === "archived" && input.action !== "restore")
-      throw new WorkspaceError("Restore the project before editing it.", 409);
-    if (input.action === "restore" && current[0].state !== "archived")
-      throw new WorkspaceError("Only archived projects can be restored.", 409);
-    if (input.action === "resume" && current[0].state !== "paused")
-      throw new WorkspaceError("Only paused projects can be resumed.", 409);
-    const previous = project(current[0]);
-    const nextState =
-      input.action === "restore"
-        ? (previous.archivedFromState ?? "idea")
-        : input.action === "resume"
-          ? "active"
-          : (input.state ?? previous.state);
-    const archivedFrom = nextState === "archived" ? previous.state : null;
-    const nextName = input.name ?? previous.name;
-    const nextDescription = input.description ?? previous.description;
-    const nextPriority = input.priority ?? priority(current[0].priority);
-    const nextTargetStart =
-      input.targetWindow === undefined
-        ? dateOnly(current[0].target_start_date)
-        : input.targetWindow.start;
-    const nextTargetEnd =
-      input.targetWindow === undefined
-        ? dateOnly(current[0].target_end_date)
-        : input.targetWindow.end;
-    const checkpointChanged =
-      input.checkpoint !== undefined &&
-      (input.checkpoint.lastDecision !==
-        (previous.checkpoint?.lastDecision ?? "") ||
-        input.checkpoint.nextAction !==
-          (previous.checkpoint?.nextAction ?? ""));
-    if (
-      nextName === previous.name &&
-      nextDescription === previous.description &&
-      nextState === previous.state &&
-      nextPriority === previous.priority &&
-      nextTargetStart === previous.targetStartDate &&
-      nextTargetEnd === previous.targetEndDate &&
-      !checkpointChanged
-    )
-      return { conflict: false as const, project: previous };
-    if (
-      nextState !== previous.state &&
-      (nextState === "archived" || nextState === "done")
-    ) {
-      const [unresolved] = await tx`
+export async function updateProjectTx(
+  tx: WorkspaceTx,
+  id: string,
+  input: UpdateProjectInput,
+) {
+  const current =
+    await tx`SELECT * FROM projects WHERE id = ${id} AND owner_key='local' FOR UPDATE`;
+  if (!current[0]) return null;
+  if (Number(current[0].version) !== input.version)
+    return { conflict: true as const, project: project(current[0]) };
+  if (current[0].state === "archived" && input.action !== "restore")
+    throw new WorkspaceError("Restore the project before editing it.", 409);
+  if (input.action === "restore" && current[0].state !== "archived")
+    throw new WorkspaceError("Only archived projects can be restored.", 409);
+  if (input.action === "resume" && current[0].state !== "paused")
+    throw new WorkspaceError("Only paused projects can be resumed.", 409);
+  const previous = project(current[0]);
+  const nextState =
+    input.action === "restore"
+      ? (previous.archivedFromState ?? "idea")
+      : input.action === "resume"
+        ? "active"
+        : (input.state ?? previous.state);
+  const archivedFrom = nextState === "archived" ? previous.state : null;
+  const nextName = input.name ?? previous.name;
+  const nextDescription = input.description ?? previous.description;
+  const nextPriority = input.priority ?? priority(current[0].priority);
+  const nextTargetStart =
+    input.targetWindow === undefined
+      ? dateOnly(current[0].target_start_date)
+      : input.targetWindow.start;
+  const nextTargetEnd =
+    input.targetWindow === undefined
+      ? dateOnly(current[0].target_end_date)
+      : input.targetWindow.end;
+  const checkpointChanged =
+    input.checkpoint !== undefined &&
+    (input.checkpoint.lastDecision !==
+      (previous.checkpoint?.lastDecision ?? "") ||
+      input.checkpoint.nextAction !== (previous.checkpoint?.nextAction ?? ""));
+  if (
+    nextName === previous.name &&
+    nextDescription === previous.description &&
+    nextState === previous.state &&
+    nextPriority === previous.priority &&
+    nextTargetStart === previous.targetStartDate &&
+    nextTargetEnd === previous.targetEndDate &&
+    !checkpointChanged
+  )
+    return { conflict: false as const, project: previous };
+  if (
+    nextState !== previous.state &&
+    (nextState === "archived" || nextState === "done")
+  ) {
+    const [unresolved] = await tx`
         SELECT 1 FROM agent_runs r JOIN quests q ON q.id=r.quest_id
         WHERE q.project_id=${id} AND q.owner_key='local' AND r.owner_key='local'
           AND ${openRunPredicate(tx, "r")} LIMIT 1
       `;
-      if (unresolved)
-        throw new WorkspaceError(
-          "Resolve this project’s simulations before closing it.",
-          409,
-        );
-    }
-    const now = new Date().toISOString();
-    const rows = await tx`
+    if (unresolved)
+      throw new WorkspaceError(
+        "Resolve this project’s simulations before closing it.",
+        409,
+      );
+  }
+  const now = new Date().toISOString();
+  const rows = await tx`
       UPDATE projects SET name = ${nextName}, description = ${nextDescription},
         state = ${nextState}, archived_from_state = ${archivedFrom},
         last_decision = ${input.checkpoint?.lastDecision ?? previous.checkpoint?.lastDecision ?? ""},
@@ -563,34 +564,38 @@ export async function updateProject(id: string, input: UpdateProjectInput) {
         updated_at = ${now}, version = version + 1
       WHERE id = ${id} AND owner_key='local' AND version = ${input.version} RETURNING *
     `;
-    if (checkpointChanged) {
-      await recordProjectEvent(tx, id, "checkpoint_saved", {});
-    } else {
-      const type =
-        input.action === "restore"
-          ? "project_restored"
-          : input.action === "resume"
-            ? "project_resumed"
-            : nextState !== previous.state
-              ? "project_state_changed"
-              : "project_updated";
-      await recordProjectEvent(tx, id, type, {
-        from: previous.state,
-        to: nextState,
-        name: { from: previous.name, to: nextName },
-        descriptionChanged: previous.description !== nextDescription,
-        priority: { from: previous.priority, to: nextPriority },
-        targetWindow: {
-          from: {
-            start: previous.targetStartDate,
-            end: previous.targetEndDate,
-          },
-          to: { start: nextTargetStart, end: nextTargetEnd },
+  if (checkpointChanged) {
+    await recordProjectEvent(tx, id, "checkpoint_saved", {});
+  } else {
+    const type =
+      input.action === "restore"
+        ? "project_restored"
+        : input.action === "resume"
+          ? "project_resumed"
+          : nextState !== previous.state
+            ? "project_state_changed"
+            : "project_updated";
+    await recordProjectEvent(tx, id, type, {
+      from: previous.state,
+      to: nextState,
+      name: { from: previous.name, to: nextName },
+      descriptionChanged: previous.description !== nextDescription,
+      priority: { from: previous.priority, to: nextPriority },
+      targetWindow: {
+        from: {
+          start: previous.targetStartDate,
+          end: previous.targetEndDate,
         },
-      });
-    }
-    return { conflict: false as const, project: project(rows[0]) };
-  });
+        to: { start: nextTargetStart, end: nextTargetEnd },
+      },
+    });
+  }
+  return { conflict: false as const, project: project(rows[0]) };
+}
+
+export async function updateProject(id: string, input: UpdateProjectInput) {
+  const { sql } = getDb();
+  return sql.begin((tx) => updateProjectTx(tx, id, input));
 }
 
 export type UpdateQuestInput = {
@@ -606,40 +611,38 @@ export type UpdateQuestInput = {
   priority?: 0 | 1 | 2 | 3 | 4;
   targetWindow?: { start: string | null; end: string | null };
 };
-export async function updateQuest(id: string, input: UpdateQuestInput) {
-  const { sql } = getDb();
-  return sql.begin(async (tx) => {
-    const [observed] = await tx`
+export async function updateQuestTx(
+  tx: WorkspaceTx,
+  id: string,
+  input: UpdateQuestInput,
+) {
+  const [observed] = await tx`
       SELECT q.*, p.state AS project_state
       FROM quests q LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key='local'
       WHERE q.id=${id} AND q.owner_key='local'
     `;
-    if (!observed) return null;
-    const observedProjectId = observed.project_id
-      ? String(observed.project_id)
-      : null;
-    const observedParentId = observed.parent_quest_id
-      ? String(observed.parent_quest_id)
-      : null;
-    const requestedParentId =
-      input.parentQuestId === undefined
-        ? observedParentId
-        : input.parentQuestId;
-    const requestedProjectId =
-      input.projectId === undefined ? observedProjectId : input.projectId;
-    await lockQuestGraph(
-      tx,
-      [observedProjectId, requestedProjectId].filter((value): value is string =>
-        Boolean(value),
-      ),
-    );
-    await lockQuestEndpoints(
-      tx,
-      [id, requestedParentId].filter((value): value is string =>
-        Boolean(value),
-      ),
-    );
-    const [current] = await tx`
+  if (!observed) return null;
+  const observedProjectId = observed.project_id
+    ? String(observed.project_id)
+    : null;
+  const observedParentId = observed.parent_quest_id
+    ? String(observed.parent_quest_id)
+    : null;
+  const requestedParentId =
+    input.parentQuestId === undefined ? observedParentId : input.parentQuestId;
+  const requestedProjectId =
+    input.projectId === undefined ? observedProjectId : input.projectId;
+  await lockQuestGraph(
+    tx,
+    [observedProjectId, requestedProjectId].filter((value): value is string =>
+      Boolean(value),
+    ),
+  );
+  await lockQuestEndpoints(
+    tx,
+    [id, requestedParentId].filter((value): value is string => Boolean(value)),
+  );
+  const [current] = await tx`
       SELECT q.*, p.state AS project_state,
         parent.title AS parent_quest_title, m.title AS milestone_title
       FROM quests q
@@ -648,114 +651,108 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
       LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
       WHERE q.id=${id} AND q.owner_key='local' FOR UPDATE OF q
     `;
-    if (!current) return null;
-    if (Number(current.version) !== input.version)
-      return { conflict: true as const, quest: mapQuestRow(current) };
-    const sourceProjectId = current.project_id
-      ? String(current.project_id)
-      : null;
-    const nextProjectId =
-      input.projectId === undefined ? sourceProjectId : input.projectId;
-    const parentQuestId =
-      input.parentQuestId === undefined
-        ? current.parent_quest_id
-          ? String(current.parent_quest_id)
-          : null
-        : input.parentQuestId;
-    const milestoneId =
-      input.milestoneId === undefined
-        ? current.milestone_id
-          ? String(current.milestone_id)
-          : null
-        : input.milestoneId;
-    if (parentQuestId === id)
-      throw new WorkspaceError("A quest cannot be its own parent.", 409);
-    const parent = parentQuestId
-      ? (await lockQuestEndpoints(tx, [parentQuestId])).get(parentQuestId)
-      : undefined;
-    if (parentQuestId && !parent)
-      throw new WorkspaceError("Parent quest not found.", 404);
-    let targetMilestone: Row | undefined;
-    if (milestoneId) {
-      const rows = await tx`
+  if (!current) return null;
+  if (Number(current.version) !== input.version)
+    return { conflict: true as const, quest: mapQuestRow(current) };
+  const sourceProjectId = current.project_id
+    ? String(current.project_id)
+    : null;
+  const nextProjectId =
+    input.projectId === undefined ? sourceProjectId : input.projectId;
+  const parentQuestId =
+    input.parentQuestId === undefined
+      ? current.parent_quest_id
+        ? String(current.parent_quest_id)
+        : null
+      : input.parentQuestId;
+  const milestoneId =
+    input.milestoneId === undefined
+      ? current.milestone_id
+        ? String(current.milestone_id)
+        : null
+      : input.milestoneId;
+  if (parentQuestId === id)
+    throw new WorkspaceError("A quest cannot be its own parent.", 409);
+  const parent = parentQuestId
+    ? (await lockQuestEndpoints(tx, [parentQuestId])).get(parentQuestId)
+    : undefined;
+  if (parentQuestId && !parent)
+    throw new WorkspaceError("Parent quest not found.", 404);
+  let targetMilestone: Row | undefined;
+  if (milestoneId) {
+    const rows = await tx`
         SELECT m.id,m.project_id,m.title FROM project_milestones m
         JOIN projects p ON p.id=m.project_id AND p.owner_key='local'
         WHERE m.id=${milestoneId} AND m.owner_key='local' FOR UPDATE OF m
       `;
-      if (!rows[0]) throw new WorkspaceError("Milestone not found.", 404);
-      targetMilestone = rows[0];
-    }
-    const projectIds = [sourceProjectId, nextProjectId]
-      .filter((value): value is string => Boolean(value))
-      .sort();
-    const lockedProjects: Row[] = [];
-    for (const projectId of projectIds) {
-      const rows =
-        await tx`SELECT id,state FROM projects WHERE id=${projectId} AND owner_key='local' FOR UPDATE`;
-      if (rows[0]) lockedProjects.push(rows[0]);
-    }
-    const sourceProject = lockedProjects.find(
-      (row) => String(row.id) === sourceProjectId,
+    if (!rows[0]) throw new WorkspaceError("Milestone not found.", 404);
+    targetMilestone = rows[0];
+  }
+  const projectIds = [sourceProjectId, nextProjectId]
+    .filter((value): value is string => Boolean(value))
+    .sort();
+  const lockedProjects: Row[] = [];
+  for (const projectId of projectIds) {
+    const rows =
+      await tx`SELECT id,state FROM projects WHERE id=${projectId} AND owner_key='local' FOR UPDATE`;
+    if (rows[0]) lockedProjects.push(rows[0]);
+  }
+  const sourceProject = lockedProjects.find(
+    (row) => String(row.id) === sourceProjectId,
+  );
+  const targetProject = lockedProjects.find(
+    (row) => String(row.id) === nextProjectId,
+  );
+  if (sourceProject?.state === "archived")
+    throw new WorkspaceError(
+      "Restore the project before editing its quests.",
+      409,
     );
-    const targetProject = lockedProjects.find(
-      (row) => String(row.id) === nextProjectId,
+  if (!sourceProject && sourceProjectId)
+    throw new WorkspaceError("Project not found.", 404);
+  if (!targetProject && nextProjectId)
+    throw new WorkspaceError("Project not found.", 404);
+  if (targetProject?.state === "archived")
+    throw new WorkspaceError(
+      "Restore the project before moving a quest there.",
+      409,
     );
-    if (sourceProject?.state === "archived")
-      throw new WorkspaceError(
-        "Restore the project before editing its quests.",
-        409,
-      );
-    if (!sourceProject && sourceProjectId)
-      throw new WorkspaceError("Project not found.", 404);
-    if (!targetProject && nextProjectId)
-      throw new WorkspaceError("Project not found.", 404);
-    if (targetProject?.state === "archived")
-      throw new WorkspaceError(
-        "Restore the project before moving a quest there.",
-        409,
-      );
-    if (
-      parent &&
-      (!nextProjectId || String(parent.project_id) !== nextProjectId)
-    )
-      throw new WorkspaceError(
-        "Parent quests must stay in the same project.",
-        409,
-      );
-    if (
-      targetMilestone &&
-      (!nextProjectId || String(targetMilestone.project_id) !== nextProjectId)
-    )
-      throw new WorkspaceError(
-        "Milestones must stay in the same project.",
-        409,
-      );
-    if (nextProjectId !== sourceProjectId) {
-      const [grouping] = await tx`
+  if (parent && (!nextProjectId || String(parent.project_id) !== nextProjectId))
+    throw new WorkspaceError(
+      "Parent quests must stay in the same project.",
+      409,
+    );
+  if (
+    targetMilestone &&
+    (!nextProjectId || String(targetMilestone.project_id) !== nextProjectId)
+  )
+    throw new WorkspaceError("Milestones must stay in the same project.", 409);
+  if (nextProjectId !== sourceProjectId) {
+    const [grouping] = await tx`
         SELECT 1 FROM quests child
         WHERE child.owner_key='local' AND (
           (child.id=${id} AND (child.parent_quest_id IS NOT NULL OR child.milestone_id IS NOT NULL))
           OR child.parent_quest_id=${id}
         ) LIMIT 1
       `;
-      if (grouping)
-        throw new WorkspaceError(
-          "Remove this quest’s parent, children, and milestone links before moving it.",
-          409,
-        );
-      const [incident] = await tx`
+    if (grouping)
+      throw new WorkspaceError(
+        "Remove this quest’s parent, children, and milestone links before moving it.",
+        409,
+      );
+    const [incident] = await tx`
         SELECT 1 FROM quest_prerequisites
         WHERE owner_key='local' AND removed_at IS NULL
           AND (quest_id=${id} OR prerequisite_quest_id=${id}) LIMIT 1
       `;
-      if (incident)
-        throw new WorkspaceError(
-          "Remove this quest’s active prerequisite links before moving it.",
-          409,
-        );
-    }
-    if (parentQuestId) {
-      const cycle = await tx`
+    if (incident)
+      throw new WorkspaceError(
+        "Remove this quest’s active prerequisite links before moving it.",
+        409,
+      );
+  }
+  if (parentQuestId) {
+    const cycle = await tx`
         WITH RECURSIVE ancestors(id) AS (
           SELECT ${parentQuestId}::uuid
           UNION
@@ -765,65 +762,62 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
         )
         SELECT 1 FROM ancestors WHERE id=${id}::uuid LIMIT 1
       `;
-      if (cycle.length)
-        throw new WorkspaceError(
-          "This parent quest would create a cycle.",
-          409,
-        );
-    }
-    const nextTitle = input.title ?? String(current.title);
-    const nextNotes = input.notes ?? String(current.notes);
-    const nextEstimate =
-      input.estimateMinutes === undefined
-        ? current.estimate_minutes
-        : input.estimateMinutes;
-    const nextStatus = input.status ?? String(current.status);
-    if (nextStatus !== current.status || nextProjectId !== sourceProjectId) {
-      const [unresolved] = await tx`
+    if (cycle.length)
+      throw new WorkspaceError("This parent quest would create a cycle.", 409);
+  }
+  const nextTitle = input.title ?? String(current.title);
+  const nextNotes = input.notes ?? String(current.notes);
+  const nextEstimate =
+    input.estimateMinutes === undefined
+      ? current.estimate_minutes
+      : input.estimateMinutes;
+  const nextStatus = input.status ?? String(current.status);
+  if (nextStatus !== current.status || nextProjectId !== sourceProjectId) {
+    const [unresolved] = await tx`
         SELECT 1 FROM agent_runs
         WHERE owner_key='local' AND quest_id=${id}
           AND ${openRunPredicate(tx)} LIMIT 1
       `;
-      if (unresolved)
-        throw new WorkspaceError(
-          "Resolve the open simulation from its run page before moving this quest.",
-          409,
-        );
-    }
-    const nextBlockedReason =
-      input.blockedReason === undefined
-        ? current.blocked_reason
-        : input.blockedReason?.trim() || null;
-    const nextPriority = input.priority ?? priority(current.priority);
-    const nextTargetStart =
-      input.targetWindow === undefined
-        ? dateOnly(current.target_start_date)
-        : input.targetWindow.start;
-    const nextTargetEnd =
-      input.targetWindow === undefined
-        ? dateOnly(current.target_end_date)
-        : input.targetWindow.end;
-    const currentParent = current.parent_quest_id
-      ? String(current.parent_quest_id)
-      : null;
-    const currentMilestone = current.milestone_id
-      ? String(current.milestone_id)
-      : null;
-    if (
-      nextTitle === current.title &&
-      nextNotes === current.notes &&
-      nextProjectId === sourceProjectId &&
-      parentQuestId === currentParent &&
-      milestoneId === currentMilestone &&
-      nextEstimate === current.estimate_minutes &&
-      nextStatus === current.status &&
-      nextBlockedReason === current.blocked_reason &&
-      nextPriority === priority(current.priority) &&
-      nextTargetStart === dateOnly(current.target_start_date) &&
-      nextTargetEnd === dateOnly(current.target_end_date)
-    )
-      return { conflict: false as const, quest: mapQuestRow(current) };
-    const rows = await tx`
+    if (unresolved)
+      throw new WorkspaceError(
+        "Resolve the open simulation from its run page before moving this quest.",
+        409,
+      );
+  }
+  const nextBlockedReason =
+    input.blockedReason === undefined
+      ? current.blocked_reason
+      : input.blockedReason?.trim() || null;
+  const nextPriority = input.priority ?? priority(current.priority);
+  const nextTargetStart =
+    input.targetWindow === undefined
+      ? dateOnly(current.target_start_date)
+      : input.targetWindow.start;
+  const nextTargetEnd =
+    input.targetWindow === undefined
+      ? dateOnly(current.target_end_date)
+      : input.targetWindow.end;
+  const currentParent = current.parent_quest_id
+    ? String(current.parent_quest_id)
+    : null;
+  const currentMilestone = current.milestone_id
+    ? String(current.milestone_id)
+    : null;
+  if (
+    nextTitle === current.title &&
+    nextNotes === current.notes &&
+    nextProjectId === sourceProjectId &&
+    parentQuestId === currentParent &&
+    milestoneId === currentMilestone &&
+    nextEstimate === current.estimate_minutes &&
+    nextStatus === current.status &&
+    nextBlockedReason === current.blocked_reason &&
+    nextPriority === priority(current.priority) &&
+    nextTargetStart === dateOnly(current.target_start_date) &&
+    nextTargetEnd === dateOnly(current.target_end_date)
+  )
+    return { conflict: false as const, quest: mapQuestRow(current) };
+  const rows = await tx`
       UPDATE quests SET title=${nextTitle},notes=${nextNotes},project_id=${nextProjectId},
         parent_quest_id=${parentQuestId},milestone_id=${milestoneId},
         estimate_minutes=${nextEstimate},status=${nextStatus},blocked_reason=${nextBlockedReason},
@@ -831,82 +825,86 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
         updated_at=${new Date().toISOString()},version=version+1
       WHERE id=${id} AND owner_key='local' AND version=${input.version} RETURNING *
     `;
-    if (!rows[0])
-      return {
-        conflict: true as const,
-        quest: mapQuestRow(
-          (
-            await tx`
+  if (!rows[0])
+    return {
+      conflict: true as const,
+      quest: mapQuestRow(
+        (
+          await tx`
               SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
               FROM quests q
               LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
               LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
               WHERE q.id=${id} AND q.owner_key='local'
             `
-          )[0],
-        ),
-      };
-    const projectId = rows[0].project_id ? String(rows[0].project_id) : null;
-    if (sourceProjectId && sourceProjectId !== projectId)
-      await recordProjectEvent(tx, sourceProjectId, "quest_moved_out", {
+        )[0],
+      ),
+    };
+  const projectId = rows[0].project_id ? String(rows[0].project_id) : null;
+  if (sourceProjectId && sourceProjectId !== projectId)
+    await recordProjectEvent(tx, sourceProjectId, "quest_moved_out", {
+      questId: id,
+      title: nextTitle,
+    });
+  if (sourceProjectId === null && projectId !== null)
+    await recordQuestEvent(tx, id, "quest_project_linked", {
+      projectId: { from: null, to: projectId },
+      title: { from: current.title, to: nextTitle },
+    });
+  if (projectId)
+    await recordProjectEvent(
+      tx,
+      projectId,
+      sourceProjectId !== projectId ? "quest_moved_in" : "quest_updated",
+      {
         questId: id,
-        title: nextTitle,
-      });
-    if (sourceProjectId === null && projectId !== null)
-      await recordQuestEvent(tx, id, "quest_project_linked", {
-        projectId: { from: null, to: projectId },
         title: { from: current.title, to: nextTitle },
-      });
-    if (projectId)
-      await recordProjectEvent(
-        tx,
-        projectId,
-        sourceProjectId !== projectId ? "quest_moved_in" : "quest_updated",
-        {
-          questId: id,
-          title: { from: current.title, to: nextTitle },
-          status: { from: current.status, to: nextStatus },
-          projectId: { from: sourceProjectId, to: projectId },
-          parentQuestId: { from: currentParent, to: parentQuestId },
-          milestoneId: { from: currentMilestone, to: milestoneId },
-          priority: { from: priority(current.priority), to: nextPriority },
-          targetWindow: {
-            from: {
-              start: dateOnly(current.target_start_date),
-              end: dateOnly(current.target_end_date),
-            },
-            to: { start: nextTargetStart, end: nextTargetEnd },
+        status: { from: current.status, to: nextStatus },
+        projectId: { from: sourceProjectId, to: projectId },
+        parentQuestId: { from: currentParent, to: parentQuestId },
+        milestoneId: { from: currentMilestone, to: milestoneId },
+        priority: { from: priority(current.priority), to: nextPriority },
+        targetWindow: {
+          from: {
+            start: dateOnly(current.target_start_date),
+            end: dateOnly(current.target_end_date),
           },
+          to: { start: nextTargetStart, end: nextTargetEnd },
         },
-      );
-    else if (projectId === null)
-      await recordQuestEvent(
-        tx,
-        id,
-        sourceProjectId === null ? "quest_updated" : "quest_project_unlinked",
-        {
-          title: { from: current.title, to: nextTitle },
-          status: { from: current.status, to: nextStatus },
-          projectId: { from: sourceProjectId, to: projectId },
-          priority: { from: priority(current.priority), to: nextPriority },
-          targetWindow: {
-            from: {
-              start: dateOnly(current.target_start_date),
-              end: dateOnly(current.target_end_date),
-            },
-            to: { start: nextTargetStart, end: nextTargetEnd },
+      },
+    );
+  else if (projectId === null)
+    await recordQuestEvent(
+      tx,
+      id,
+      sourceProjectId === null ? "quest_updated" : "quest_project_unlinked",
+      {
+        title: { from: current.title, to: nextTitle },
+        status: { from: current.status, to: nextStatus },
+        projectId: { from: sourceProjectId, to: projectId },
+        priority: { from: priority(current.priority), to: nextPriority },
+        targetWindow: {
+          from: {
+            start: dateOnly(current.target_start_date),
+            end: dateOnly(current.target_end_date),
           },
+          to: { start: nextTargetStart, end: nextTargetEnd },
         },
-      );
-    const [fresh] = await tx`
+      },
+    );
+  const [fresh] = await tx`
       SELECT q.*,parent.title AS parent_quest_title,m.title AS milestone_title
       FROM quests q
       LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
       LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
       WHERE q.id=${id} AND q.owner_key='local'
     `;
-    return { conflict: false as const, quest: mapQuestRow(fresh) };
-  });
+  return { conflict: false as const, quest: mapQuestRow(fresh) };
+}
+
+export async function updateQuest(id: string, input: UpdateQuestInput) {
+  const { sql } = getDb();
+  return sql.begin((tx) => updateQuestTx(tx, id, input));
 }
 
 export async function createMilestone(

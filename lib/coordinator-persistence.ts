@@ -19,6 +19,8 @@ export const COORDINATOR_REQUEST_DOMAIN =
 export const COORDINATOR_RUN_KIND = "assistant_coordinator" as const;
 export const COORDINATOR_REQUEST_KIND = "coordinator" as const;
 export const COORDINATOR_DESTINATION = "mock" as const;
+export const COORDINATOR_DESTINATIONS = ["mock", "opencode"] as const;
+export type CoordinatorDestination = (typeof COORDINATOR_DESTINATIONS)[number];
 export const COORDINATOR_FIXTURE_REVISION = "m17-coordinator-fixture-v1";
 
 const UUID_V4 =
@@ -32,7 +34,7 @@ export type CoordinatorPersistenceScope = {
   immutableArtifactChecksum: string;
   selectionFingerprint: string;
   fixtureRevision: string;
-  destination: typeof COORDINATOR_DESTINATION;
+  destination: CoordinatorDestination;
 };
 
 export type CoordinatorRunScope = CoordinatorPersistenceScope & {
@@ -46,7 +48,7 @@ export type CoordinatorPersistenceEvent =
       requestId: string;
       payload: {
         assistantRequestId: string;
-        destination: typeof COORDINATOR_DESTINATION;
+        destination: CoordinatorDestination;
         kind: typeof COORDINATOR_RUN_KIND;
       };
     }
@@ -70,7 +72,7 @@ export type CoordinatorPersistenceRecipe = {
     question: string;
     scope: CoordinatorPersistenceScope;
     fingerprint: string;
-    destination: typeof COORDINATOR_DESTINATION;
+    destination: CoordinatorDestination;
   };
   run: {
     id: string;
@@ -79,7 +81,7 @@ export type CoordinatorPersistenceRecipe = {
     runKind: typeof COORDINATOR_RUN_KIND;
     scope: CoordinatorRunScope;
     scenario: "draft";
-    adapterId: typeof COORDINATOR_DESTINATION;
+    adapterId: CoordinatorDestination | "opencode-go";
     questId: null;
     contentItemId: null;
     status: "completed";
@@ -103,6 +105,7 @@ export type CoordinatorPersistenceInput = {
   question: string;
   fixtureRevision?: string;
   preflight: CoordinatorPreflight;
+  destination?: CoordinatorDestination;
 };
 
 export type CoordinatorPersistenceErrorReason =
@@ -270,7 +273,11 @@ function validateScope(
   text(value.fixtureRevision, "scope.fixtureRevision", 200);
   if (value.fixtureRevision !== COORDINATOR_FIXTURE_REVISION)
     fail("invalid", "scope.fixtureRevision is not registered");
-  if (value.destination !== COORDINATOR_DESTINATION)
+  if (
+    !COORDINATOR_DESTINATIONS.includes(
+      value.destination as CoordinatorDestination,
+    )
+  )
     fail("invalid", "scope.destination is unsupported");
   return {
     ...scope,
@@ -355,7 +362,9 @@ function validateEvents(
   );
   if (
     queuedPayload.assistantRequestId !== request.id ||
-    queuedPayload.destination !== COORDINATOR_DESTINATION ||
+    !COORDINATOR_DESTINATIONS.includes(
+      queuedPayload.destination as CoordinatorDestination,
+    ) ||
     queuedPayload.kind !== COORDINATOR_RUN_KIND
   )
     fail("integrity", "queued event payload does not match request");
@@ -409,7 +418,11 @@ export function validateCoordinatorPersistenceRecipe(
   const logicalRequestId = uuid(request.requestId, "request.requestId");
   if (request.kind !== COORDINATOR_REQUEST_KIND)
     fail("invalid", "request.kind is unsupported");
-  if (request.destination !== COORDINATOR_DESTINATION)
+  if (
+    !COORDINATOR_DESTINATIONS.includes(
+      request.destination as CoordinatorDestination,
+    )
+  )
     fail("invalid", "request.destination is unsupported");
   const scope = validateScope(request.scope as CoordinatorPersistenceScope);
   const question = text(request.question, "request.question", 2_000);
@@ -447,7 +460,11 @@ export function validateCoordinatorPersistenceRecipe(
     run.assistantRequestId !== requestId ||
     run.runKind !== COORDINATOR_RUN_KIND ||
     run.scenario !== "draft" ||
-    run.adapterId !== COORDINATOR_DESTINATION ||
+    !(
+      (request.destination === "mock" && run.adapterId === "mock") ||
+      (request.destination === "opencode" &&
+        (run.adapterId === "opencode" || run.adapterId === "opencode-go"))
+    ) ||
     run.questId !== null ||
     run.contentItemId !== null ||
     run.status !== "completed" ||
@@ -504,8 +521,9 @@ export function buildCoordinatorPersistenceRecipe(
   const proposal = validateCoordinatorProposal(input.preflight.proposal);
   if (proposal.goal !== question)
     fail("invalid", "question must equal the trimmed proposal goal");
-  if (input.preflight.destination.id !== COORDINATOR_DESTINATION)
-    fail("invalid", "preflight destination is unsupported");
+  const destination = input.destination ?? input.preflight.destination.id;
+  if (!COORDINATOR_DESTINATIONS.includes(destination))
+    fail("invalid", "destination is unsupported");
   if (!input.preflight.destination.available)
     fail("invalid", "preflight destination is unavailable");
   const artifact = artifactFor(proposal);
@@ -533,7 +551,7 @@ export function buildCoordinatorPersistenceRecipe(
     immutableArtifactChecksum: artifact.checksum,
     selectionFingerprint: rebuilt.fingerprint,
     fixtureRevision: text(fixtureRevision, "fixtureRevision", 200),
-    destination: COORDINATOR_DESTINATION,
+    destination,
   };
   const requestFingerprint = coordinatorRequestFingerprint(scope);
   const recipe: CoordinatorPersistenceRecipe = {
@@ -544,7 +562,7 @@ export function buildCoordinatorPersistenceRecipe(
       question,
       scope,
       fingerprint: requestFingerprint,
-      destination: COORDINATOR_DESTINATION,
+      destination,
     },
     run: {
       id: input.preflight.runId,
@@ -553,7 +571,7 @@ export function buildCoordinatorPersistenceRecipe(
       runKind: COORDINATOR_RUN_KIND,
       scope: { kind: COORDINATOR_RUN_KIND, ...scope },
       scenario: "draft",
-      adapterId: COORDINATOR_DESTINATION,
+      adapterId: destination,
       questId: null,
       contentItemId: null,
       status: "completed",
@@ -568,7 +586,7 @@ export function buildCoordinatorPersistenceRecipe(
         requestId: attemptRequestId,
         payload: {
           assistantRequestId,
-          destination: COORDINATOR_DESTINATION,
+          destination,
           kind: COORDINATOR_RUN_KIND,
         },
       },

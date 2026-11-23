@@ -8,6 +8,10 @@ import {
   type CoordinatorPersistenceScope,
   // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
 } from "../coordinator-persistence.ts";
+import {
+  coordinatorEffectiveProposal,
+  // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
+} from "./coordinator-edit.ts";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
@@ -53,6 +57,7 @@ export type CoordinatorOwnerReview = {
     body: string;
     checksum: string;
   };
+  proposal: ReturnType<typeof coordinatorEffectiveProposal>;
   events: CoordinatorPersistenceRecipe["events"];
 };
 
@@ -63,19 +68,14 @@ function stringValue(row: Row, key: string): string {
   return value;
 }
 
-function literalValue<T extends string>(
-  row: Row,
-  key: string,
-  expected: T,
-): T {
+function literalValue<T extends string>(row: Row, key: string, expected: T): T {
   if (row[key] !== expected)
     integrity(`Coordinator row has an invalid ${key}.`);
   return expected;
 }
 
 function nullValue(row: Row, key: string): null {
-  if (row[key] !== null)
-    integrity(`Coordinator row has an unexpected ${key}.`);
+  if (row[key] !== null) integrity(`Coordinator row has an unexpected ${key}.`);
   return null;
 }
 
@@ -87,6 +87,24 @@ function literalNumber<T extends number>(
   if (Number(row[key]) !== expected)
     integrity(`Coordinator row has an invalid ${key}.`);
   return expected;
+}
+
+function coordinatorAdapter(row: Row): "mock" | "opencode" | "opencode-go" {
+  const adapter = row.adapter_id;
+  if (adapter !== "mock" && adapter !== "opencode" && adapter !== "opencode-go")
+    integrity("Coordinator row has an invalid adapter.");
+  const destination = row.destination;
+  if (destination === "mock" && adapter !== "mock")
+    integrity("Mock coordinator row has a non-mock adapter.");
+  if (destination === "opencode" && adapter === "mock")
+    integrity("OpenCode coordinator row has a mock adapter.");
+  return adapter;
+}
+
+function coordinatorDestination(row: Row): "mock" | "opencode" {
+  if (row.destination !== "mock" && row.destination !== "opencode")
+    integrity("Coordinator row has an invalid destination.");
+  return row.destination;
 }
 
 function dateValue(row: Row, key: string): string {
@@ -131,7 +149,13 @@ function recipeFromRows(
       : { ...base, requestId: String(event.request_id) };
   });
   try {
-    return validateCoordinatorPersistenceRecipe({
+    // Owner edits are an append-only extension of the immutable two-event
+    // admission recipe. Validate the immutable base through the persistence
+    // codec, then return the complete event chain to the review surface.
+    const baseEvents = normalizedEvents.filter(
+      (event) => event.type !== "coordinator_edit",
+    );
+    const validated = validateCoordinatorPersistenceRecipe({
       request: {
         id: stringValue(run, "assistant_request_id_row"),
         requestId: stringValue(run, "logical_request_id"),
@@ -139,7 +163,7 @@ function recipeFromRows(
         question: stringValue(run, "question"),
         scope: run.request_scope as CoordinatorPersistenceScope,
         fingerprint: stringValue(run, "fingerprint"),
-        destination: literalValue(run, "destination", "mock"),
+        destination: coordinatorDestination(run as Row),
       },
       run: {
         id: stringValue(run, "run_id"),
@@ -148,7 +172,7 @@ function recipeFromRows(
         runKind: literalValue(run, "run_kind", "assistant_coordinator"),
         scope: run.run_scope as CoordinatorRunScope,
         scenario: literalValue(run, "scenario", "draft"),
-        adapterId: literalValue(run, "adapter_id", "mock"),
+        adapterId: coordinatorAdapter(run as Row),
         questId: nullValue(run, "quest_id"),
         contentItemId: nullValue(run, "content_item_id"),
         status: literalValue(run, "status", "completed"),
@@ -156,11 +180,14 @@ function recipeFromRows(
         version: literalNumber(run, "run_version", 2),
       },
       artifact: { body, checksum },
-      events: normalizedEvents as CoordinatorPersistenceRecipe["events"],
+      events: baseEvents as CoordinatorPersistenceRecipe["events"],
     });
+    return {
+      ...validated,
+      events: normalizedEvents as CoordinatorPersistenceRecipe["events"],
+    };
   } catch (error) {
-    if (error instanceof CoordinatorPersistenceError)
-      integrity(error.message);
+    if (error instanceof CoordinatorPersistenceError) integrity(error.message);
     throw error;
   }
 }
@@ -228,6 +255,10 @@ export async function readCoordinatorOwnerReviewInTransaction(
     artifact as Row | undefined,
   );
   const scope = recipe.request.scope;
+  const effective = coordinatorEffectiveProposal(
+    recipe.artifact.body,
+    recipe.events as unknown as Row[],
+  );
   return {
     run: {
       id: recipe.run.id,
@@ -247,12 +278,14 @@ export async function readCoordinatorOwnerReviewInTransaction(
       scope,
     },
     selection: {
-      proposalVersion: scope.proposalVersion,
+      proposalVersion: effective.proposalVersion,
       immutableArtifactChecksum: scope.immutableArtifactChecksum,
-      selectionFingerprint: scope.selectionFingerprint,
+      selectionFingerprint:
+        effective.selectionFingerprint || scope.selectionFingerprint,
       sourceRefs: scope.sourceRefs,
     },
     artifact: recipe.artifact,
+    proposal: effective,
     events: recipe.events,
   };
 }
