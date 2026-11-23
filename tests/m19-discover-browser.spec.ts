@@ -96,10 +96,7 @@ async function createSignalFixture(request: APIRequestContext) {
   const discover = await capture(request, "M19 current discover source");
   const taggedFirst = await touchSource(request, first, ["m19-shared"]);
   const taggedSecond = await touchSource(request, second, ["m19-shared"]);
-  const project = await createActiveProject(request);
-  await link(request, taggedFirst.id, project.id);
-  await link(request, taggedSecond.id, project.id);
-  return { first: taggedFirst, second: taggedSecond, discover, project };
+  return { first: taggedFirst, second: taggedSecond, discover };
 }
 
 async function createBlockedQuest(
@@ -363,7 +360,6 @@ test.describe("M19-02 Hideout timely connection", () => {
       await archiveItem(request, fixture.first);
       await archiveItem(request, fixture.second);
       await archiveItem(request, fixture.discover);
-      await archiveProject(request, fixture.project);
     }
   });
 
@@ -374,6 +370,16 @@ test.describe("M19-02 Hideout timely connection", () => {
     const fixture = await createSignalFixture(request);
     try {
       const halfMatching = await captureDecisionPayload(page);
+      expect(halfMatching.signalId).toBe(
+        [
+          "signal",
+          "shared_tag",
+          "tag:m19-shared",
+          ...[fixture.first.id, fixture.second.id]
+            .sort()
+            .map((id) => `library:${id}`),
+        ].join("|"),
+      );
       const forged = await request.post("/api/hideout/relevance", {
         data: { ...halfMatching, signalId: `${halfMatching.signalId}|forged` },
       });
@@ -411,7 +417,6 @@ test.describe("M19-02 Hideout timely connection", () => {
       await archiveItem(request, fixture.first);
       await archiveItem(request, fixture.second);
       await archiveItem(request, fixture.discover);
-      await archiveProject(request, fixture.project);
     }
   });
 
