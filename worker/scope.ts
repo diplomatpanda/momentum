@@ -4,6 +4,7 @@ import type { CompanionInstructions } from "../lib/harness";
 import type { RunScope } from "./types";
 import { isMovementLiveRunKind } from "../lib/movement-execution";
 import { readMovementSources } from "../lib/db/movement-sources";
+import { readMovementTarget } from "../lib/db/movement-sources";
 
 function companion(value: unknown): CompanionInstructions | undefined {
   if (!value || typeof value !== "object") return;
@@ -252,6 +253,25 @@ export async function scopedPermissions(
       })
     )
       return "A selected Movement source is stale or unavailable.";
+    if (isMovementLiveRunKind(run.run_kind) && scope.movement?.target) {
+      const target = scope.movement.target;
+      if (target.kind === "existing_project") {
+        if (typeof target.projectId !== "string")
+          return "The selected Movement project changed before execution.";
+        const current = await readMovementTarget(tx, {
+          kind: "existing_project",
+          projectId: target.projectId,
+        });
+        if (
+          !current ||
+          current.kind !== "existing_project" ||
+          current.projectId !== target.projectId ||
+          current.version !== target.version ||
+          current.title !== target.title
+        )
+          return "The selected Movement project changed before execution.";
+      }
+    }
     return null;
   }
   if (

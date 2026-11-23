@@ -234,7 +234,9 @@ async function validate(
       run.scenario !== "draft" ||
       !run.assistant_request_id ||
       !scope.movement ||
-      scope.movement.destination !== "opencode"
+      scope.movement.destination !== "opencode" ||
+      !["opencode", "opencode-go"].includes(run.adapter_id) ||
+      adapter.descriptor.id !== run.adapter_id
     )
       throw new ExecutionStopped(
         "blocked",

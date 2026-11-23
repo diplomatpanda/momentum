@@ -5,9 +5,11 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url);
 const { normalizeCoordinatorArtifact, validateMovementDraftBody } =
   await jiti.import("../lib/movement-execution.ts");
-const { canonicalJson, coordinatorSourceChecksum } = await jiti.import(
-  "../lib/coordinator-codec.ts",
-);
+const {
+  canonicalJson,
+  canonicalQuestSourceProjection,
+  coordinatorSourceChecksum,
+} = await jiti.import("../lib/coordinator-codec.ts");
 
 const source = {
   kind: "library",
@@ -97,5 +99,107 @@ test("coordinator output is canonical and cannot cite outside scope", () => {
   assert.match(
     normalizeCoordinatorArtifact(JSON.stringify(outside), scope).error,
     /outside the confirmed scope/,
+  );
+});
+
+test("existing-project coordinator edits stay bound to reviewed quest sources", () => {
+  const projectId = "10000000-0000-4000-8000-000000000002";
+  const questId = "10000000-0000-4000-8000-000000000003";
+  const quest = canonicalQuestSourceProjection({
+    kind: "quest",
+    id: questId,
+    version: 3,
+    projectId,
+    title: "Read the brief",
+    notes: "Keep the source linked.",
+    estimateMinutes: 30,
+    status: "ready",
+    blockedReason: null,
+    parentQuestId: null,
+    milestoneId: null,
+  });
+  const questSource = {
+    kind: "quest",
+    id: questId,
+    version: 3,
+    title: quest.title,
+    body: canonicalJson(quest),
+    checksum: coordinatorSourceChecksum("quest", quest),
+  };
+  const existingScope = {
+    ...scope,
+    guideSources: [questSource],
+    movement: {
+      agentVersion: 3,
+      destination: "opencode",
+      target: {
+        kind: "existing_project",
+        projectId,
+        version: 4,
+        title: "Garden",
+      },
+    },
+  };
+  const proposal = {
+    contractVersion: 1,
+    kind: "assistant_coordinator_proposal",
+    goal: existingScope.goal,
+    sourceRefs: [
+      {
+        kind: "quest",
+        id: questId,
+        version: 3,
+        checksum: questSource.checksum,
+      },
+    ],
+    projectEdits: [],
+    questEdits: [
+      {
+        itemId: "10000000-0000-4000-8000-00000000000b",
+        targetId: questId,
+        expectedVersion: 3,
+        kind: "quest",
+        payload: { notes: "Refined notes." },
+      },
+    ],
+    prerequisiteEdits: [],
+    recommendations: { assignments: [], equipment: [] },
+  };
+  assert.equal(
+    "error" in
+      normalizeCoordinatorArtifact(JSON.stringify(proposal), existingScope),
+    false,
+  );
+
+  const unrelated = {
+    ...proposal,
+    questEdits: [
+      {
+        ...proposal.questEdits[0],
+        targetId: "10000000-0000-4000-8000-00000000000c",
+      },
+    ],
+  };
+  assert.match(
+    normalizeCoordinatorArtifact(JSON.stringify(unrelated), existingScope)
+      .error,
+    /outside the confirmed project/,
+  );
+
+  const changedTarget = {
+    ...existingScope,
+    movement: {
+      ...existingScope.movement,
+      target: {
+        kind: "existing_project",
+        projectId: "10000000-0000-4000-8000-000000000004",
+        version: 1,
+        title: "Other",
+      },
+    },
+  };
+  assert.match(
+    normalizeCoordinatorArtifact(JSON.stringify(proposal), changedTarget).error,
+    /outside the confirmed project/,
   );
 });
