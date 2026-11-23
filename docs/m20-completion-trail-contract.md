@@ -20,8 +20,11 @@ original ID, project ID, timestamp, order, and payload:
 
 The event payload is exact-key validated as `milestoneId`, `title: {from,to}`,
 and `completed: {from,to}`; a genuine completion may add only the
-`completionTrail` object. Non-completion milestone updates remain valid
-legacy events and never gain a synthesized trail.
+`completionTrail` object. `completionTrail` **absent** means a legacy event.
+If the key is present, including as `null`, it must be a valid M19 snapshot;
+present-but-malformed or partial data is rejected. A trail on any transition
+other than `false -> true` is also rejected. Non-completion milestone updates
+remain valid legacy events and never gain a synthesized trail.
 
 - A **legacy event** has the normal `milestoneId`, title transition, and
   boolean `completed` transition but no valid `completionTrail`. A legacy
@@ -59,20 +62,28 @@ that owner scope:
 2. A trail `project.id` must equal the event project. Its positive versions
    and timestamps are retained as observed values. A checkpoint, when present,
    must have a valid project version and timestamp; its text is not inferred.
-3. Every trail quest must resolve to a quest with `status: done`, local owner,
-   and stable ID. Its historical `membership.projectId` and
-   `membership.milestoneId` must equal the snapshot’s project and milestone.
-   The current quest row may differ only because of later regroup/archive;
-   that is historical divergence, not a reason to rewrite or silently remap
-   the snapshot.
+3. Every trail quest must resolve to a quest with the same stable ID and local
+   owner. The snapshot’s historical `status: done`,
+   `membership.projectId`, and `membership.milestoneId` must be valid and
+   agree with the snapshot’s project and milestone. Do not compare those
+   historical values with the current quest title, status, project, parent, or
+   milestone: later edits, regrouping, reparenting, or archive are permitted
+   divergence and must not rewrite or silently remap the snapshot. A missing
+   quest record in the portable bundle remains a hard validation failure.
 4. Every decision `eventId` must resolve to a `run_event` whose `runId`, type,
-   request ID when present, sequence, and timestamp agree with the snapshot.
+   request ID when present, and timestamp agree with the snapshot. The M19
+   snapshot intentionally omits `sequence`; read it from the referenced
+   canonical `run_event` and validate that event’s own positive sequence.
    The decision type is one of the held M19 set: `accepted`, `discarded`,
    `changes_requested`, `retry_requested`, `retry`, or `revise`; the M20
    `run_event` payload allowlist must cover each type that the snapshot cites.
-   The run must resolve to the same quest and local owner. A quest completion
-   event ID, when present, must resolve to an allowlisted project event for
-   that quest and project.
+   Within a quest, decision array order remains M19’s `at`, canonical event
+   sequence, then event-ID order; sequence is used for ordering/validation but
+   is not copied into the snapshot.
+   The run must resolve to the same quest and local owner; do not require a
+   current project/milestone match after regrouping. A quest completion event
+   ID, when present, must resolve to an allowlisted project event for that
+   quest and its historical project.
 5. An `acceptedArtifact` must resolve to an artifact for the same run; its
    checksum and creation time must match exactly, and the artifact’s body
    checksum must validate. No artifact text is copied into the trail.
@@ -89,6 +100,42 @@ and checksum or timestamp disagreement fail closed. Validation is complete
 before restore planning, transaction begin, attachment provisioning, or
 `0020_note_relations` replay.
 
+## Candidate event payload allowlists
+
+These are the exact payload families required to carry and validate a trail;
+they are not permission to export arbitrary project history. Every listed
+shape rejects unknown keys, wrong scalar/null types, and missing required
+fields. The `project_event` `projectId` and `run_event` `runId` remain the
+outer scope; nested IDs must agree with them.
+
+| Record/event | Exact payload family | Scope and legacy note |
+| --- | --- | --- |
+| `project_created` | `{ name }` | Existing M20 fixture and live project creation; `name` is a string. |
+| `checkpoint_saved` | `{}` **or** `{ lastDecision, nextAction }` | The held M19 writer emits `{}`; the existing M20 synthetic v2 fixture carries the text form. Preserve either exact legacy form, with no other keys. The trail checkpoint text comes from the snapshot, not from this event. |
+| `milestone_updated` | `{ milestoneId, title: { from, to }, completed: { from, to } }` with optional `completionTrail` | Legacy title-only, `true -> true`, `true -> false`, and `false -> false` events omit the trail. The optional trail is legal only for `false -> true`; when present it is a valid schema-1 snapshot. |
+| `simulation_accepted` / `run_accepted` | `{ title, questId, runId }` | Actual lane events with the same shape. `simulation_accepted` is the held M19 completion lookup; `run_accepted` is emitted for a non-mock run but is not eligible for `completionEventId` until that lookup is explicitly widened. |
+| `quest_updated` / `quest_moved_in` | `{ questId, title: { from, to }, status: { from, to }, projectId: { from, to }, parentQuestId: { from, to }, milestoneId: { from, to } }` | Actual held M19 manual/grouping evidence. Each `from`/`to` value is a string or null where the underlying field permits null. A `quest_updated` or `quest_moved_in` row is eligible for a nested quest `completionEventId` only when its `status.to` is `done` and its quest/project scope matches the historical snapshot. |
+| `quest_moved_out` | `{ questId, title }` | Actual legacy regroup evidence, not an eligible quest completion event by itself. If included by the broader event export, preserve this exact shape. |
+
+The run-event allowlist follows the held M19 decision union. Current M19
+writers emit `accepted`, `discarded`, `changes_requested`, and
+`retry_requested`; `retry` and `revise` are retained as historical aliases in
+the held model and must not be newly written by this portability slice:
+
+| Run event | Exact payload family | Scope and legacy note |
+| --- | --- | --- |
+| `accepted` / `discarded` | `{ command, note? }` | `command` is exactly `accept` or `discard`; `note` is an optional string. Existing M20 synthetic accepted rows use `{ command }`. |
+| `changes_requested` / `retry_requested` | `{ command, note?, resultRunId }` | Actual M19 revision/retry request rows; `command` is exactly `revise` or `retry`, respectively; `note` is required and non-empty for `changes_requested` and optional for `retry_requested`; `resultRunId` must point to the linked successor attempt with the same quest/content target. |
+| `retry` / `revise` | `{ command, note? }` | Held-model legacy aliases only; preserve if an existing historical row uses them, but add no new writer. Their referenced run and request identity remain mandatory. |
+
+For every decision, `eventId` is the portable identity. The referenced
+`run_event` supplies the canonical sequence; the snapshot does not duplicate
+that sequence. A negative fixture must reject an unknown project/run event
+type, a `milestone_updated` trail on the wrong transition, a present null or
+partial trail, extra payload keys, a missing `resultRunId`, a successor with
+the wrong predecessor/quest, and a decision whose referenced event has the
+wrong run, request, type, or timestamp.
+
 ## Bounds and compatibility
 
 The existing M19 limits remain normative:
@@ -96,8 +143,20 @@ The existing M19 limits remain normative:
 - complete encoded `milestone_updated` payload: at most 64 KiB UTF-8;
 - at most 24 retained completed quests;
 - at most 8 retained decisions per quest;
-- omission counts are exact and count only omitted quests and decisions for
+- `omitted.completedQuestCount` and `omitted.decisionCount` are bounded,
+  nonnegative historical counters. The first counts completed quests omitted
+  beyond the retained 24; the second counts omitted decisions only for
   retained quests, as defined by M19.
+
+An existing snapshot’s counters are authoritative payload data: preserve them
+byte-for-byte and validate their shape, but never recompute them from current
+membership after regrouping or archive. The bundle can verify retained IDs,
+retained event timestamps, caps, counter types, and exact round-trip bytes; it
+cannot prove the identities or exact post-regroup live membership of omitted
+rows that the snapshot deliberately did not store. A new fixture may compute
+exact counters only from a complete, time-bound candidate set and decision
+event set. Otherwise it must preserve the bounded historical counters and
+label the omitted identities as unverifiable, never infer a replacement count.
 
 M20 also keeps its manifest record counts, per-record SHA-256 values, raw
 `records.jsonl` hash, attachment byte/hash checks, and v3 relation limits.
@@ -118,7 +177,8 @@ The eventual code change belongs only in the established M20 paths:
 
 - **Exporter/validator:** `scripts/m20-export.mjs` — extend the
   `project_event` payload allowlist and nested checks near `EVENT_PAYLOAD_FIELDS`,
-  `validateRecord`, and `validateReferences`; keep the event in the existing
+  `RUN_EVENT_PAYLOAD_FIELDS`, `validateRecord`, and `validateReferences`; do
+  not replace either allowlist with a wildcard. Keep events in the existing
   chronological `project_event` order. The synthetic entry points are
   `createSyntheticFixture`, `createSyntheticGroupingFixture`,
   `createSyntheticNoteRelationFixture`, and `exportSyntheticFixture`.
@@ -141,8 +201,10 @@ Candidate deterministic fixtures:
    plus one valid completion snapshot and, when combined with the existing v3
    fixture, one resolved/ambiguous/unresolved/retired note relation.
 2. **Historical regroup/archive:** export the same stable quest IDs after a
-   regroup or project archive. Assert the snapshot’s old project/milestone
-   membership and bytes remain unchanged while current rows retain their
+   regroup or project archive, changing the current quest title, status,
+   project, and milestone as well. Assert validation still accepts the stable
+   records, while the snapshot’s old `done` status, project/milestone
+   membership, and bytes remain unchanged and current rows retain their
    present state.
 3. **Legacy/prior completion:** include `false -> true` without a trail and
    assert it restores as historical prior completion with no inferred quest,
@@ -150,8 +212,12 @@ Candidate deterministic fixtures:
 4. **Reject-before-write cases:** remove each nested quest, decision event,
    run, artifact, or provenance source; then mutate project/milestone/quest
    scope, run target, artifact checksum, request ID, or snapshot event ID.
-   `validateBundle` and restore must reject before rows, relation rows,
-   attachment rows, or asset bytes become visible.
+   Also test absent-versus-present-malformed `completionTrail`, wrong
+   transition, unknown/extra payload keys, invalid decision commands, and
+   broken successor pointers. `validateBundle` and restore must reject before
+   rows, relation rows, attachment rows, or asset bytes become visible;
+   current quest title/status/membership divergence is an explicit
+   non-rejection case.
 5. **Bounds and round trip:** exercise 24/25 quests, 8/9 decisions, multibyte
    UTF-8 near 64 KiB, exact omission counts, two exports with fixed
    `generatedAt`, dry-run, first restore, equal replay, and export/record
