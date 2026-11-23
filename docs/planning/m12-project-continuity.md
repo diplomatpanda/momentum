@@ -19,6 +19,14 @@ Projects, milestones, checkpoints, events, quests, archive state, and optimistic
 
 The read model should be server-derived from existing project, milestone, event, quest, and workspace-link records. New writes must use the current project version and idempotent request conventions. Acceptance covers a paused project resumed after a simulated week, a project with no history, an archived project, a stale checkpoint edit, and a project whose next quest is blocked. The exit condition is one factual project overview with no duplicate records and a passing keyboard and responsive review.
 
+## Release and closeout
+
+M12 is complete. Momentum PRs #39, #40, #42, and #43 delivered the four work packages. The private Unraid stack runs `3b7a3bafcbb69aebd472819f0ef2755f6603a619`, pinned by operations PR #40. Its source tree matches rehearsal commit `4da8adb1fcc676d6bb6e027dde3242fd9907704e` and includes the independently merged M21-01 server preflight from PR #41.
+
+- Standalone verification passed on Windows and in isolated Linux. Linux integration passed 297 browser checks with 32 expected skips, plus 13 worker checks and three storage checks, using PostgreSQL 17. The browser results include all 18 M11 offline checks. One Windows offline-refresh check timed out and passed three focused reruns.
+- Desktop and 393px Chromium checks covered entry from Hideout and Quests, empty and archived projects, a resumed checkpoint, a blocked next quest, keyboard navigation, and conflict recovery. The screenshots use disposable test records.
+- The PostgreSQL backup restore drill and 24 operations checks passed. The live release marker and current source match the pin, all seven runtime containers are ready, and HTTPS browser checks opened a saved project overview at both widths. PostgreSQL reports 14 applied migrations. The previous release `d7dbda73da6cc5fd76d04012d35f8e8c8ac15a4f` is the rollback reference.
+
 ## Dependencies
 
 M12-01 is the first reviewable task. M12-02 and M12-03 can proceed after it. M13 consumes the next-unblocked quest shape. M15 and M16 review the resulting flow. M17 may use this read model as assistant context.

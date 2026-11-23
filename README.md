@@ -36,7 +36,7 @@ Open **Quests** to create a project or a quest. A quest can also stand on its ow
 
 Open a project or quest to link active Library items. A saved item lists the records that use it. **Make quest** creates one quest with a permanent reference to that item. The source and quest stay linked when the quest changes projects. Ordinary references can be removed separately.
 
-Use **Save checkpoint** on a project to keep your last decision and next action. The Resume section shows those notes, recent project events, and a ready or in-progress quest you can act on. Use **Resume project** to return a paused project to Active. Hideout suggests one next quest, shows up to three attention items, and offers a Library item when one is available.
+Open the project from Quests or the milestone trail in Hideout to see its goal, state, progress, and linked Library items. Use **Save checkpoint** to keep your last decision and next action. The Resume section shows those notes, recent project events, and a ready or in-progress quest you can act on. Use **Resume project** to return a paused project to Active. If the project changed while you were editing a checkpoint, compare the latest saved text with your draft before choosing **Save my checkpoint**.
 
 ## Run a local simulation
 
