@@ -69,6 +69,10 @@ plain empty state. The optional companion greeting introduces those existing
 facts. Its mute preference is stored in the current browser and applies across
 projects. Muting leaves the checkpoint, events, and links visible.
 
+The M19-03 return summary shipped in `306c944`. The disposable PostgreSQL
+browser suite verified the recap links and browser-local mute at phone and
+desktop widths. [Project-return checks](../../tests/m19-companion-welcome.spec.ts)
+
 ## Dependencies
 
 M19-01 is the first reviewable task. M12 supplies continuity facts, M13 supplies dependency-aware quest history, M15 and M16 set interaction and friction constraints, and M17 can later use the same signals for assistant proposals.

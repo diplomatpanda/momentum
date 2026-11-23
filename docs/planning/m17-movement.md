@@ -24,6 +24,15 @@ For “Where did the garden plan stop?”, cite the selected checkpoint or say t
 
 The first PR in M17-01 implements one synthetic guide question through the new target and MockAdapter, including history after reload. Expand to a shipped adapter once M21-01 preflight can display the selected context. M17-03 uses M13-01 for dependency-aware breakdown and M21-03 for revision comparison. Tests cover selected-source-only answers, missing evidence, offline runners, cancellation, stale sources and repeated Apply. Exit when the owner can use all three modes and dismiss or revise a proposal before it changes workspace records. Live provider rehearsal requires separate opt-in.
 
+### M17-02 local briefing release
+
+Release `306c944` serves the factual Hideout briefing on the private deployment.
+The disposable browser suite exercised canonical links, empty evidence,
+factual refresh and dismissal on phone and desktop. Live Chromium smoke
+checks confirmed the briefing opens at 393px and 1440px. Explicitly confirmed
+provider summaries and reviewed proposal application remain separate acceptance
+work. [Briefing checks](../../tests/m17-briefing.spec.ts)
+
 ## Compatibility handoff
 
 The prior-release worker and server intentionally allowlist only `quest` and
