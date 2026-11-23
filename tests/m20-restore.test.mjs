@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   canonicalJson,
   exportSyntheticFixture,
+  exportSyntheticGroupingFixture,
   exportSyntheticMediaFixture,
 } from "../scripts/m20-export.mjs";
 import {
@@ -137,6 +138,70 @@ test("media dry-run preserves gallery order, captions, duplicate references, and
     const dryRun = await dryRunRestore(bundle);
     assert.equal(dryRun.mediaAttachments.length, 3);
     await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("grouping codec preserves parent and milestone fields in dependency order", async () => {
+  const root = await tempDirectory();
+  try {
+    const bundle = join(root, "grouping");
+    await exportSyntheticGroupingFixture(bundle);
+    const plan = await buildRestorePlan(bundle);
+    const quests = plan.orderedRows.filter((row) => row.type === "quest");
+    assert.equal(plan.grouping, true);
+    assert.equal(quests[0].record.parentQuestId, null);
+    assert.equal(quests[1].record.parentQuestId, quests[0].id);
+    assert.equal(
+      quests[1].record.milestoneId,
+      "00000000-0000-4000-8000-000000000003",
+    );
+    const dryRun = await dryRunRestore(bundle);
+    assert.equal(dryRun.grouping, true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("grouping validation rejects parent cycles and child-before-parent order", async () => {
+  const root = await tempDirectory();
+  try {
+    const cyclic = join(root, "cyclic");
+    await exportSyntheticGroupingFixture(cyclic);
+    const cyclicRows = (await readFile(join(cyclic, "records.jsonl"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const quests = cyclicRows.filter((row) => row.type === "quest");
+    quests[0].record.parentQuestId = quests[1].id;
+    for (const row of quests)
+      row.recordSha256 = digest(
+        canonicalJson({ type: row.type, id: row.id, record: row.record }),
+      );
+    await rewriteRecords(cyclic, cyclicRows);
+    await assert.rejects(() => buildRestorePlan(cyclic), /quest parent cycle/);
+
+    const reordered = join(root, "reordered");
+    await exportSyntheticGroupingFixture(reordered);
+    const reorderedRows = (
+      await readFile(join(reordered, "records.jsonl"), "utf8")
+    )
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const questIndexes = reorderedRows
+      .map((row, index) => (row.type === "quest" ? index : -1))
+      .filter((index) => index >= 0);
+    [reorderedRows[questIndexes[0]], reorderedRows[questIndexes[1]]] = [
+      reorderedRows[questIndexes[1]],
+      reorderedRows[questIndexes[0]],
+    ];
+    await rewriteRecords(reordered, reorderedRows);
+    await assert.rejects(
+      () => buildRestorePlan(reordered),
+      /quest parent must precede child/,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -429,6 +494,53 @@ test(
         `;
         assert.equal(Number(after.attachments), 3);
       });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "grouping restore keeps canonical parent and milestone links on the 0019 disposable schema",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "grouping");
+      await exportSyntheticGroupingFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_grouping",
+        async (database) => {
+          const first = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+          });
+          assert.equal(first.mode, "restored");
+          const rows = await database.sql`
+          SELECT id,parent_quest_id,milestone_id
+          FROM quests ORDER BY id
+        `;
+          const child = rows.find((row) => row.parent_quest_id !== null);
+          assert.ok(child);
+          assert.equal(
+            String(child.parent_quest_id),
+            "00000000-0000-4000-8000-000000000010",
+          );
+          assert.equal(
+            String(child.milestone_id),
+            "00000000-0000-4000-8000-000000000003",
+          );
+          const replay = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+          });
+          assert.equal(replay.mode, "replay");
+        },
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -143,6 +143,12 @@ const RECORD_FIELDS = {
   attachment: ["id", "path", "sha256", "size", "mediaType", "sourceRefs"],
 };
 
+const GROUPED_QUEST_FIELDS = [
+  ...RECORD_FIELDS.quest,
+  "parentQuestId",
+  "milestoneId",
+];
+
 const MEDIA_ATTACHMENT_FIELDS = [
   "id",
   "path",
@@ -783,6 +789,16 @@ export function createSyntheticMediaFixture() {
   return fixture;
 }
 
+export function createSyntheticGroupingFixture() {
+  const fixture = createSyntheticFixture();
+  fixture.quests = fixture.quests.map((quest) => ({
+    ...quest,
+    parentQuestId: quest.id === ids.quest ? ids.prerequisiteQuest : null,
+    milestoneId: ids.milestone,
+  }));
+  return fixture;
+}
+
 function detectFixtureMediaType(bytes) {
   if (
     bytes.length >= 3 &&
@@ -821,7 +837,27 @@ function makeRecords(fixture) {
   fixture.projects.forEach((row) => add("project", row));
   fixture.contentItems.forEach((row) => add("content_item", row));
   fixture.milestones.forEach((row) => add("milestone", row));
-  fixture.quests.forEach((row) => add("quest", row));
+  const quests = [...fixture.quests];
+  const questsById = new Map(quests.map((row) => [row.id, row]));
+  const questVisiting = new Set();
+  const questVisited = new Set();
+  const orderedQuests = [];
+  const visitQuest = (quest) => {
+    if (questVisited.has(quest.id)) return;
+    if (questVisiting.has(quest.id))
+      throw new Error("synthetic quest parent cycle");
+    questVisiting.add(quest.id);
+    if (quest.parentQuestId) {
+      const parent = questsById.get(quest.parentQuestId);
+      if (!parent) throw new Error("synthetic quest parent is missing");
+      visitQuest(parent);
+    }
+    questVisiting.delete(quest.id);
+    questVisited.add(quest.id);
+    orderedQuests.push(quest);
+  };
+  quests.sort((a, b) => a.id.localeCompare(b.id)).forEach(visitQuest);
+  orderedQuests.forEach((row) => add("quest", row));
   fixture.prerequisites.forEach((row) => add("quest_prerequisite", row));
   fixture.sourceLinks.forEach((row) => add("source_link", row));
   fixture.projectEvents.forEach((row) => add("project_event", row));
@@ -831,9 +867,14 @@ function makeRecords(fixture) {
   fixture.artifacts.forEach((row) => add("artifact", row));
   fixture.attachments.forEach((row) => add("attachment", withoutBytes(row)));
   const rank = new Map(RECORD_ORDER.map((type, index) => [type, index]));
+  const questOrder = new Map(
+    orderedQuests.map((row, index) => [row.id, index]),
+  );
   rows.sort((a, b) => {
     const typeOrder = rank.get(a.type) - rank.get(b.type);
     if (typeOrder) return typeOrder;
+    if (a.type === "quest" && b.type === "quest")
+      return questOrder.get(a.id) - questOrder.get(b.id);
     if (a.type === "project_event") {
       const at = `${a.record.projectId}\0${a.record.createdAt}\0${a.id}`;
       const bt = `${b.record.projectId}\0${b.record.createdAt}\0${b.id}`;
@@ -933,6 +974,33 @@ function validateMediaAttachmentRecord(record) {
     (record.caption !== null && typeof record.caption !== "string")
   )
     throw new Error("invalid media attachment metadata");
+  return true;
+}
+
+function hasGroupingFields(record) {
+  return (
+    record &&
+    typeof record === "object" &&
+    (Object.hasOwn(record, "parentQuestId") ||
+      Object.hasOwn(record, "milestoneId"))
+  );
+}
+
+function validateQuestGroupingRecord(record) {
+  if (!hasGroupingFields(record)) return false;
+  assertExactKeys(record, GROUPED_QUEST_FIELDS, "grouped quest");
+  for (const [key, value] of [
+    ["parentQuestId", record.parentQuestId],
+    ["milestoneId", record.milestoneId],
+  ]) {
+    if (
+      value !== null &&
+      (typeof value !== "string" || !/^[0-9a-f-]{36}$/i.test(value))
+    )
+      throw new Error(`invalid grouped quest ${key}`);
+  }
+  if (record.parentQuestId === record.id)
+    throw new Error("grouped quest parent cannot be self");
   return true;
 }
 
@@ -1048,8 +1116,9 @@ function validateRecord(record) {
     `${record.type} envelope`,
   );
   if (
-    record.type !== "attachment" ||
-    !validateMediaAttachmentRecord(record.record)
+    (record.type !== "attachment" ||
+      !validateMediaAttachmentRecord(record.record)) &&
+    (record.type !== "quest" || !validateQuestGroupingRecord(record.record))
   )
     assertExactKeys(record.record, RECORD_FIELDS[record.type], record.type);
   if (
@@ -1190,6 +1259,39 @@ function validateReferences(rows) {
   const runEventSequences = new Set();
   const mediaSourceKeys = new Set();
   const mediaPositions = new Set();
+  const questRows = rows.filter((row) => row.type === "quest");
+  const groupedQuestRows = questRows.filter((row) =>
+    hasGroupingFields(row.record),
+  );
+  if (groupedQuestRows.length && groupedQuestRows.length !== questRows.length)
+    throw new Error("quest grouping fields must be present on every quest");
+  const questRowIndexes = new Map(
+    questRows.map((row, index) => [`${row.id}`, index]),
+  );
+  const questVisitState = new Map();
+  const visitGroupedQuest = (row) => {
+    const state = questVisitState.get(row.id);
+    if (state === "visiting") throw new Error("quest parent cycle");
+    if (state === "visited") return;
+    questVisitState.set(row.id, "visiting");
+    if (row.record.parentQuestId !== null) {
+      const parent = byType.get(`quest:${row.record.parentQuestId}`);
+      if (!parent) throw new Error("quest parent reference is broken");
+      if (parent.record.projectId !== row.record.projectId)
+        throw new Error("quest parent must stay in the same project");
+      visitGroupedQuest(parent);
+      if (questRowIndexes.get(parent.id) > questRowIndexes.get(row.id))
+        throw new Error("quest parent must precede child");
+    }
+    if (row.record.milestoneId !== null) {
+      const milestone = byType.get(`milestone:${row.record.milestoneId}`);
+      if (!milestone) throw new Error("quest milestone reference is broken");
+      if (milestone.record.projectId !== row.record.projectId)
+        throw new Error("quest milestone must stay in the same project");
+    }
+    questVisitState.set(row.id, "visited");
+  };
+  groupedQuestRows.forEach(visitGroupedQuest);
   for (const row of rows.filter((entry) => entry.type === "attempt")) {
     const seen = new Set();
     let current = row;
@@ -1373,7 +1475,7 @@ function validateOrder(rows) {
 
 export async function exportSyntheticFixture(
   outputDirectory,
-  { generatedAt, media = false } = {},
+  { generatedAt, media = false, grouping = false } = {},
 ) {
   const output = resolve(outputDirectory);
   await assertSafeAncestors(output);
@@ -1388,9 +1490,11 @@ export async function exportSyntheticFixture(
       if (error?.code !== "ENOENT") throw error;
     }
   }
-  const fixture = media
-    ? createSyntheticMediaFixture()
-    : createSyntheticFixture();
+  const fixture = grouping
+    ? createSyntheticGroupingFixture()
+    : media
+      ? createSyntheticMediaFixture()
+      : createSyntheticFixture();
   if (generatedAt) fixture.generatedAt = generatedAt;
   const rows = makeRecords(fixture);
   const recordsBytes = Buffer.from(
@@ -1431,6 +1535,16 @@ export async function exportSyntheticMediaFixture(
   options = {},
 ) {
   return exportSyntheticFixture(outputDirectory, { ...options, media: true });
+}
+
+export async function exportSyntheticGroupingFixture(
+  outputDirectory,
+  options = {},
+) {
+  return exportSyntheticFixture(outputDirectory, {
+    ...options,
+    grouping: true,
+  });
 }
 
 export async function validateBundle(
