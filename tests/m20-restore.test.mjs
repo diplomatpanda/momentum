@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   canonicalJson,
   exportSyntheticCompletionTrailFixture,
@@ -235,6 +239,166 @@ test("composed v3 completion trail plan preserves grouping, media, relations, an
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test(
+  "disposable restore preserves missing trail references and marks unavailable links",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    const bundle = join(root, "missing-trail-references");
+    const assetRoot = join(root, "managed-assets");
+    let web;
+    let webClosed;
+    try {
+      await exportSyntheticCompletionTrailFixture(bundle, {
+        grouping: true,
+        media: true,
+      });
+      const rows = (await readFile(join(bundle, "records.jsonl"), "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const completion = rows.find(
+        (row) =>
+          row.type === "project_event" &&
+          Object.hasOwn(row.record.payload, "completionTrail"),
+      );
+      assert.ok(completion);
+      const trail = completion.record.payload.completionTrail;
+      const [quest] = trail.quests;
+      const missingId = (suffix) =>
+        `00000000-0000-4000-8000-000000000${suffix}`;
+      quest.completionEventId = missingId("901");
+      quest.decisions[0].eventId = missingId("902");
+      quest.provenance.sourceIds = [missingId("903")];
+      const missingRun = missingId("904");
+      trail.quests.push({
+        ...structuredClone(quest),
+        id: missingId("905"),
+        completionEventId: missingId("906"),
+        decisions: [
+          {
+            ...quest.decisions[0],
+            eventId: missingId("907"),
+            runId: missingRun,
+          },
+        ],
+        acceptedArtifact: { ...quest.acceptedArtifact, runId: missingRun },
+      });
+      const acceptedRunId = trail.quests[0].acceptedArtifact.runId;
+      const omittedArtifact = rows.find(
+        (row) => row.type === "artifact" && row.record.runId === acceptedRunId,
+      );
+      assert.ok(omittedArtifact);
+      const nextRows = rows
+        .filter((row) => row !== omittedArtifact)
+        .map((row) => {
+          if (row.type === "attachment")
+            row.record.sourceRefs = row.record.sourceRefs.filter(
+              (ref) => ref.type !== "artifact",
+            );
+          row.recordSha256 = digest(
+            canonicalJson({ type: row.type, id: row.id, record: row.record }),
+          );
+          return row;
+        });
+      await rewriteRecords(bundle, nextRows, (manifest) => {
+        manifest.recordCounts.artifact -= 1;
+        for (const attachment of manifest.attachments)
+          attachment.sourceRefs = attachment.sourceRefs.filter(
+            (ref) => ref.type !== "artifact",
+          );
+      });
+
+      await withDisposableDatabase(
+        "momentum_m20_missing_trail",
+        async (database) => {
+          const restored = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+            assetRoot,
+          });
+          assert.equal(restored.mode, "restored");
+          const [event] = await database.sql`
+            SELECT payload FROM project_events
+            WHERE id = ${completion.id}
+          `;
+          assert.deepEqual(event.payload.completionTrail, trail);
+          const [artifactState] = await database.sql`
+            SELECT count(*) AS count FROM run_artifacts
+            WHERE run_id = ${acceptedRunId}
+          `;
+          assert.equal(Number(artifactState.count), 0);
+
+          const listener = createServer();
+          listener.listen(0, "127.0.0.1");
+          await once(listener, "listening");
+          const port = String(listener.address().port);
+          listener.close();
+          await once(listener, "close");
+          const base = `http://127.0.0.1:${port}`;
+          web = spawn(
+            process.execPath,
+            [
+              "node_modules/next/dist/bin/next",
+              "start",
+              "--hostname",
+              "127.0.0.1",
+              "--port",
+              port,
+            ],
+            {
+              env: {
+                ...process.env,
+                DATABASE_URL: database.url,
+                MOMENTUM_ASSET_ROOT: assetRoot,
+              },
+              stdio: "ignore",
+            },
+          );
+          webClosed = once(web, "close");
+          try {
+            let ready = false;
+            for (let count = 0; count < 100; count++) {
+              if ((await fetch(base + "/ready").catch(() => null))?.ok) {
+                ready = true;
+                break;
+              }
+              assert.equal(web.exitCode, null, "Recovery test server exited.");
+              await delay(100);
+            }
+            assert.ok(ready, "Recovery test server never became ready.");
+            const response = await fetch(
+              `${base}/quests/projects/${trail.project.id}`,
+            );
+            assert.equal(response.status, 200);
+            const html = await response.text();
+            assert.match(html, /historical quest unavailable/);
+            assert.match(html, /run unavailable/);
+            assert.match(html, /artifact unavailable/);
+            assert.match(html, /source unavailable/);
+            assert.match(html, /Open run/);
+          } finally {
+            web.kill();
+            await webClosed;
+            web = undefined;
+            webClosed = undefined;
+          }
+        },
+        { resources: [] },
+      );
+    } finally {
+      if (web) {
+        web.kill();
+        if (webClosed) await webClosed;
+      }
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("media dry-run preserves gallery order, captions, duplicate references, and does not provision bytes", async () => {
   const root = await tempDirectory();

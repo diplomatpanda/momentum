@@ -366,6 +366,21 @@ function assertIso(value, label) {
     throw new Error(`${label} must be an exact UTC ISO timestamp`);
 }
 
+function assertTrailTimestamp(value, label) {
+  if (value === null) throw new Error(`${label} requires a timestamp`);
+  assertIso(value, label);
+}
+
+function matchesTrailTimestamp(observed, canonical) {
+  if (observed === canonical) return true;
+  // Version 1 snapshots observe timestamps through JavaScript Date.
+  return (
+    canonical !== null &&
+    /\.\d{3}Z$/.test(observed) &&
+    new Date(canonical).toISOString() === observed
+  );
+}
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const COMPLETION_DECISION_TYPES = new Set([
@@ -426,7 +441,7 @@ function validateCompletionTrailPayload(value, label = "completionTrail") {
   assertUuid(trail.completionEventId, `${label}.completionEventId`);
   assertUuid(trail.milestoneId, `${label}.milestoneId`);
   assertPositiveInteger(trail.milestoneVersion, `${label}.milestoneVersion`);
-  assertIso(trail.completedAt, `${label}.completedAt`);
+  assertTrailTimestamp(trail.completedAt, `${label}.completedAt`);
   assertExactKeys(trail.project, ["id", "version"], `${label}.project`);
   assertUuid(trail.project.id, `${label}.project.id`);
   assertPositiveInteger(trail.project.version, `${label}.project.version`);
@@ -440,7 +455,10 @@ function validateCompletionTrailPayload(value, label = "completionTrail") {
       trail.checkpoint.projectVersion,
       `${label}.checkpoint.projectVersion`,
     );
-    assertIso(trail.checkpoint.savedAt, `${label}.checkpoint.savedAt`);
+    assertTrailTimestamp(
+      trail.checkpoint.savedAt,
+      `${label}.checkpoint.savedAt`,
+    );
     assertString(
       trail.checkpoint.lastDecision,
       `${label}.checkpoint.lastDecision`,
@@ -501,7 +519,7 @@ function validateCompletionTrailPayload(value, label = "completionTrail") {
       assertUuid(decision.runId, `${decisionLabel}.runId`);
       if (!COMPLETION_DECISION_TYPES.has(decision.type))
         throw new Error(`${decisionLabel}.type is unsupported`);
-      assertIso(decision.at, `${decisionLabel}.at`);
+      assertTrailTimestamp(decision.at, `${decisionLabel}.at`);
       if (Object.hasOwn(decision, "requestId"))
         assertUuid(decision.requestId, `${decisionLabel}.requestId`);
     }
@@ -519,7 +537,7 @@ function validateCompletionTrailPayload(value, label = "completionTrail") {
       );
       if (!/^[a-f0-9]{64}$/.test(quest.acceptedArtifact.checksum))
         throw new Error(`${questLabel}.acceptedArtifact.checksum is invalid`);
-      assertIso(
+      assertTrailTimestamp(
         quest.acceptedArtifact.createdAt,
         `${questLabel}.acceptedArtifact.createdAt`,
       );
@@ -2078,7 +2096,7 @@ function validateRecord(record, recordOrder) {
   }
 }
 
-function validateCompletionTrailReferences(eventRow, trail, byType) {
+function validateCompletionTrailReferences(eventRow, trail, byType, recordIds) {
   const event = eventRow.record;
   if (trail.completionEventId !== eventRow.id)
     throw new Error("completion trail event identity is broken");
@@ -2092,9 +2110,8 @@ function validateCompletionTrailReferences(eventRow, trail, byType) {
   if (!milestone || milestone.record.projectId !== event.projectId)
     throw new Error("completion trail milestone reference is broken");
   for (const quest of trail.quests) {
-    const questRow = byType.get(`quest:${quest.id}`);
-    if (!questRow)
-      throw new Error("completion trail quest reference is broken");
+    if (!byType.has(`quest:${quest.id}`) && recordIds.has(quest.id))
+      throw new Error("completion trail quest reference has wrong type");
     if (
       quest.membership.projectId !== trail.project.id ||
       quest.membership.milestoneId !== trail.milestoneId
@@ -2103,29 +2120,34 @@ function validateCompletionTrailReferences(eventRow, trail, byType) {
     const decisions = [];
     for (const decision of quest.decisions) {
       const eventRef = byType.get(`run_event:${decision.eventId}`);
-      if (!eventRef)
-        throw new Error("completion trail decision reference is broken");
+      if (!eventRef && recordIds.has(decision.eventId))
+        throw new Error("completion trail decision reference has wrong type");
       const run = byType.get(`attempt:${decision.runId}`);
-      if (!run || run.record.questId !== quest.id)
+      if (!run && recordIds.has(decision.runId))
+        throw new Error("completion trail run reference has wrong type");
+      if (run && run.record.questId !== quest.id)
         throw new Error("completion trail run reference is broken");
       if (
-        eventRef.record.runId !== decision.runId ||
-        eventRef.record.type !== decision.type ||
-        eventRef.record.createdAt !== decision.at
+        eventRef &&
+        (eventRef.record.runId !== decision.runId ||
+          eventRef.record.type !== decision.type ||
+          !matchesTrailTimestamp(decision.at, eventRef.record.createdAt))
       )
         throw new Error("completion trail decision identity is broken");
-      const decisionHasRequestId = Object.hasOwn(decision, "requestId");
-      const eventHasRequestId = eventRef.record.requestId !== null;
-      if (decisionHasRequestId !== eventHasRequestId)
+      if (
+        eventRef &&
+        Object.hasOwn(decision, "requestId") !==
+          (eventRef.record.requestId !== null)
+      )
         throw new Error("completion trail decision request presence is broken");
       if (
-        decisionHasRequestId &&
-        eventRef.record.requestId !== decision.requestId
+        eventRef &&
+        eventRef.record.requestId !== (decision.requestId ?? null)
       )
         throw new Error("completion trail decision request is broken");
       decisions.push({
         at: decision.at,
-        sequence: eventRef.record.sequence,
+        sequence: eventRef?.record.sequence ?? null,
         eventId: decision.eventId,
       });
     }
@@ -2135,6 +2157,8 @@ function validateCompletionTrailReferences(eventRow, trail, byType) {
       if (
         previous.at > current.at ||
         (previous.at === current.at &&
+          previous.sequence !== null &&
+          current.sequence !== null &&
           (previous.sequence > current.sequence ||
             (previous.sequence === current.sequence &&
               previous.eventId > current.eventId)))
@@ -2143,22 +2167,26 @@ function validateCompletionTrailReferences(eventRow, trail, byType) {
     }
     if (Object.hasOwn(quest, "completionEventId")) {
       const completion = byType.get(`project_event:${quest.completionEventId}`);
-      if (!completion)
-        throw new Error("completion trail quest event reference is broken");
+      if (!completion && recordIds.has(quest.completionEventId))
+        throw new Error(
+          "completion trail quest event reference has wrong type",
+        );
       if (
-        ![
+        completion &&
+        (![
           "simulation_accepted",
           "run_accepted",
           "quest_updated",
           "quest_moved_in",
         ].includes(completion.record.eventType) ||
-        completion.record.projectId !== trail.project.id
+          completion.record.projectId !== trail.project.id)
       )
         throw new Error("completion trail quest event scope is broken");
-      const payload = completion.record.payload;
-      if (payload.questId !== quest.id)
+      const payload = completion?.record.payload;
+      if (completion && payload.questId !== quest.id)
         throw new Error("completion trail quest event identity is broken");
       if (
+        completion &&
         ["quest_updated", "quest_moved_in"].includes(
           completion.record.eventType,
         ) &&
@@ -2169,42 +2197,49 @@ function validateCompletionTrailReferences(eventRow, trail, byType) {
         );
     }
     if (Object.hasOwn(quest, "acceptedArtifact")) {
+      const artifactRun = byType.get(`attempt:${quest.acceptedArtifact.runId}`);
+      if (!artifactRun && recordIds.has(quest.acceptedArtifact.runId))
+        throw new Error("completion trail artifact run has wrong type");
+      if (
+        artifactRun &&
+        (artifactRun.record.questId !== quest.id ||
+          artifactRun.record.reviewState !== "accepted")
+      )
+        throw new Error("completion trail artifact run scope is broken");
       const artifact = [...byType.values()].find(
         (row) =>
           row.type === "artifact" &&
           row.record.runId === quest.acceptedArtifact.runId,
       );
-      if (!artifact || artifact.record.runId !== quest.acceptedArtifact.runId)
-        throw new Error("completion trail artifact reference is broken");
       if (
-        artifact.record.bodySha256 !== quest.acceptedArtifact.checksum ||
-        artifact.record.createdAt !== quest.acceptedArtifact.createdAt
+        artifact &&
+        (artifact.record.bodySha256 !== quest.acceptedArtifact.checksum ||
+          !matchesTrailTimestamp(
+            quest.acceptedArtifact.createdAt,
+            artifact.record.createdAt,
+          ))
       )
         throw new Error("completion trail artifact identity is broken");
-      const artifactRun = byType.get(`attempt:${artifact.record.runId}`);
-      if (
-        !artifactRun ||
-        artifactRun.record.questId !== quest.id ||
-        artifactRun.record.reviewState !== "accepted"
-      )
-        throw new Error("completion trail artifact run scope is broken");
     }
     if (quest.provenance?.status === "recorded") {
-      for (const sourceId of quest.provenance.sourceIds) {
-        if (!byType.has(`content_item:${sourceId}`))
-          throw new Error("completion trail provenance reference is broken");
-      }
+      for (const sourceId of quest.provenance.sourceIds)
+        if (!byType.has(`content_item:${sourceId}`) && recordIds.has(sourceId))
+          throw new Error(
+            "completion trail provenance reference has wrong type",
+          );
     }
   }
 }
 
 function validateReferences(rows) {
   const byType = new Map();
+  const recordIds = new Set();
   const unresolvedSourceIds = new Set();
   rows.forEach((row) => {
     const key = `${row.type}:${row.id}`;
     if (byType.has(key)) throw new Error(`duplicate canonical record ${key}`);
     byType.set(key, row);
+    recordIds.add(row.id);
     if (row.type === "attempt")
       for (const source of row.record.scope.unresolvedSources ?? [])
         unresolvedSourceIds.add(source.id);
@@ -2334,6 +2369,7 @@ function validateReferences(rows) {
           row,
           record.payload.completionTrail,
           byType,
+          recordIds,
         );
     }
     if (

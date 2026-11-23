@@ -45,17 +45,17 @@ Current regrouping, reparenting, title/status edits, or project archive do not
 rewrite a snapshot. The stable quest/run/artifact IDs and the historical
 membership inside the snapshot remain visible; a reader may report a current
 record as unavailable or no longer matching historical membership. The
-portable bundle must still contain every ID referenced by a snapshot. A
-missing ID or a present ID with the wrong owner, type, immutable reference
-chain, run target, or checksum is a validation conflict and is rejected before
-restore.
+containing event, project, and milestone are required. Preserve an absent
+nested historical reference verbatim. Reject a present record with the wrong
+owner, type, immutable reference chain, run target, or checksum before restore.
 
 ## Nested validation
 
 Validation is applied after the normal v2/v3 envelope, checksum, timestamp,
 and record-order checks. The bundle owner is `local`; `owner_key` is not
-serialized. Every nested reference must resolve to one exported record in
-that owner scope:
+serialized. Validate nested references against records present in that owner
+scope. This does not relax the required references on canonical records
+outside the snapshot.
 
 1. The event `projectId` must resolve to a project. The payload
    `milestoneId` and trail `milestoneId` must be the same stable ID, and that
@@ -63,33 +63,36 @@ that owner scope:
 2. A trail `project.id` must equal the event project. Its positive versions
    and timestamps are retained as observed values. A checkpoint, when present,
    must have a valid project version and timestamp; its text is not inferred.
-3. Every trail quest must resolve to a quest with the same stable ID and local
-   owner. The snapshot’s historical `status: done`,
+3. A present trail quest must have the same stable ID and local owner. The
+   snapshot’s historical `status: done`,
    `membership.projectId`, and `membership.milestoneId` must be valid and
    agree with the snapshot’s project and milestone. Do not compare those
    historical values with the current quest title, status, project, parent, or
    milestone: later edits, regrouping, reparenting, or archive are permitted
-   divergence and must not rewrite or silently remap the snapshot. A missing
-   quest record in the portable bundle remains a hard validation failure.
-4. Every decision `eventId` must resolve to a `run_event` whose `runId`, type,
-   request ID when present, and timestamp agree with the snapshot. The M19
+   divergence and must not rewrite or silently remap the snapshot. Historical
+   membership is validated even when the quest row is absent.
+4. A present decision `eventId` must resolve to a `run_event` whose `runId`,
+   type, request ID, and timestamp agree with the snapshot. The M19
    snapshot intentionally omits `sequence`; read it from the referenced
    canonical `run_event` and validate that event’s own positive sequence.
    The decision type is one of the held M19 set: `accepted`, `discarded`,
    `changes_requested`, `retry_requested`, `retry`, or `revise`; the M20
    `run_event` payload allowlist must cover each type that the snapshot cites.
    Within a quest, decision array order remains M19’s `at`, canonical event
-   sequence, then event-ID order; sequence is used for ordering/validation but
-   is not copied into the snapshot.
-   The run must resolve to the same quest and local owner; do not require a
-   current project/milestone match after regrouping. A quest completion event
-   ID, when present, must resolve to an allowlisted project event for that
-   quest and its historical project.
-5. An `acceptedArtifact` must resolve to an artifact for the same run; its
-   checksum and creation time must match exactly, and the artifact’s body
-   checksum must validate. No artifact text is copied into the trail.
+   sequence, then event-ID order. Validate tied timestamps by sequence and ID
+   when both events are present. Preserve the recorded array without sorting.
+   A present run must resolve to the same quest and local owner. A present
+   quest completion event must prove completion for that quest and historical
+   project.
+5. A present accepted artifact must belong to the recorded run and have a
+   matching body checksum and creation time. Match decision and artifact
+   timestamps at the snapshot’s observed precision. A v1 millisecond
+   observation may match a canonical timestamp with PostgreSQL microseconds.
+   Keep both original timestamps. A present artifact run must be accepted and
+   belong to the historical quest. The trail carries no artifact text.
 6. `provenance.status: recorded` must contain unique, deterministically
-   ordered stable content-item IDs, all present under the same owner.
+   ordered stable content-item IDs. A present source must be a local content
+   item.
    `provenance.status: missing` must retain a non-empty factual reason and
    must not contain invented source IDs.
    Source IDs are evidence links, not resolver instructions; M20 does not
@@ -210,9 +213,12 @@ Candidate deterministic fixtures:
 3. **Legacy/prior completion:** include `false -> true` without a trail and
    assert it restores as historical prior completion with no inferred quest,
    run, artifact, or provenance links.
-4. **Reject-before-write cases:** remove each nested quest, decision event,
-   run, artifact, or provenance source; then mutate project/milestone/quest
-   scope, run target, artifact checksum, request ID, or snapshot event ID.
+4. **Absence and conflict:** restore a snapshot with absent nested quest,
+   decision event, run, quest completion event, artifact, and source records.
+   Compare the exact saved snapshot and check the unavailable links on read.
+   Reject changes to project/milestone/quest scope, run target, artifact
+   checksum, request ID, or snapshot event ID that conflict with present
+   records or the containing event.
    Also test absent-versus-present-malformed `completionTrail`, wrong
    transition, unknown/extra payload keys, invalid decision commands, and
    broken successor pointers. `validateBundle` and restore must reject before
