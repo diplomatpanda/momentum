@@ -1,0 +1,477 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  canonicalJson,
+  exportSyntheticFixture,
+} from "../scripts/m20-export.mjs";
+import {
+  buildRestorePlan,
+  dryRunRestore,
+  restoreToDisposable,
+} from "../scripts/m20-restore.mjs";
+
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+
+async function tempDirectory() {
+  return mkdtemp(join(tmpdir(), "momentum-m20-restore-"));
+}
+
+async function rewriteRecords(bundle, rows, manifestPatch = () => {}) {
+  const bytes = Buffer.from(
+    rows.map((row) => canonicalJson(row)).join("\n") + "\n",
+    "utf8",
+  );
+  await writeFile(join(bundle, "records.jsonl"), bytes);
+  const manifestPath = join(bundle, "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.recordsSha256 = digest(bytes);
+  manifestPatch(manifest);
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+}
+
+test("dry-run builds the bounded synthetic restore plan without DATABASE_URL or attachment writes", async () => {
+  const root = await tempDirectory();
+  const previous = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = "must-not-be-read";
+  try {
+    const bundle = join(root, "bundle");
+    await exportSyntheticFixture(bundle);
+    const plan = await buildRestorePlan(bundle);
+    assert.equal(
+      plan.orderedRows.some((row) => row.type === "attachment"),
+      false,
+    );
+    assert.equal(plan.pendingAttachments.length, 1);
+    assert.equal(
+      plan.pendingAttachments[0].status,
+      "pending_m24_attachment_contract",
+    );
+    assert.equal(
+      plan.orderedRows.some((row) => row.type === "quest_prerequisite"),
+      true,
+    );
+    assert.equal(
+      plan.orderedRows.some((row) => row.type === "run_event"),
+      true,
+    );
+    const acceptedArtifact = plan.rows.find(
+      (row) => row.type === "artifact" && row.id.endsWith("00b"),
+    );
+    assert.equal(
+      acceptedArtifact.record.provenance.citations[0].marker,
+      "[SOURCE 1]",
+    );
+    assert.equal(
+      acceptedArtifact.record.provenance.unknownMarkers[0],
+      "[source 9]",
+    );
+    const dryRun = await dryRunRestore(bundle);
+    assert.equal(dryRun.mode, "dry_run");
+    assert.deepEqual(dryRun.restoreOrder.slice(0, 4), [
+      "content_item",
+      "project",
+      "milestone",
+      "quest",
+    ]);
+    assert.equal(dryRun.pendingAttachments.length, 1);
+    assert.equal(
+      (await readFile(join(bundle, "manifest.json"), "utf8")).length > 0,
+      true,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("dry-run rejects an unsupported schema before any destination work", async () => {
+  const root = await tempDirectory();
+  try {
+    const bundle = join(root, "unsupported");
+    await exportSyntheticFixture(bundle);
+    const manifestPath = join(bundle, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    manifest.schemaVersion = 999;
+    await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+    await assert.rejects(
+      () => dryRunRestore(bundle),
+      /unsupported manifest contract/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("restore plan topologically orders child attempts before stable UUID ties", async () => {
+  const root = await tempDirectory();
+  try {
+    const bundle = join(root, "reordered");
+    await exportSyntheticFixture(bundle);
+    const rows = (await readFile(join(bundle, "records.jsonl"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const attempts = rows.filter((row) => row.type === "attempt");
+    assert.equal(attempts.length, 2);
+    const predecessor = attempts.find(
+      (row) => row.record.previousRunId === null,
+    );
+    const child = attempts.find((row) => row.record.previousRunId !== null);
+    const positions = attempts.map((row) => rows.indexOf(row));
+    [rows[positions[0]], rows[positions[1]]] = [
+      rows[positions[1]],
+      rows[positions[0]],
+    ];
+    await rewriteRecords(bundle, rows);
+    const plan = await buildRestorePlan(bundle);
+    const ordered = plan.orderedRows
+      .filter((row) => row.type === "attempt")
+      .map((row) => row.id);
+    assert.equal(ordered[0], predecessor.id);
+    assert.equal(ordered[1], child.id);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rehashed cyclic attempt tamper is rejected before restore", async () => {
+  const root = await tempDirectory();
+  try {
+    const bundle = join(root, "cyclic");
+    await exportSyntheticFixture(bundle);
+    const rows = (await readFile(join(bundle, "records.jsonl"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const attempt = rows.find(
+      (row) => row.type === "attempt" && row.record.previousRunId === null,
+    );
+    attempt.record.previousRunId = attempt.id;
+    attempt.recordSha256 = digest(
+      canonicalJson({
+        type: attempt.type,
+        id: attempt.id,
+        record: attempt.record,
+      }),
+    );
+    await rewriteRecords(bundle, rows);
+    await assert.rejects(() => buildRestorePlan(bundle), /cyclic/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("database restore rejects an arbitrary SQL client instead of granting mutation", async () => {
+  await assert.rejects(
+    () =>
+      restoreToDisposable({
+        sql: { begin: async () => undefined },
+        bundleDirectory: "not-read",
+        disposable: true,
+      }),
+    /factory-issued disposable sandbox/,
+  );
+});
+
+test("database restore rejects a structural sandbox spoof before begin", async () => {
+  let called = false;
+  const spoof = {
+    name: "momentum_m20_spoof",
+    nonce: "spoof-nonce",
+    begin: async () => {
+      called = true;
+    },
+  };
+  await assert.rejects(
+    () =>
+      restoreToDisposable({
+        sandbox: spoof,
+        bundleDirectory: "not-read",
+        disposable: true,
+      }),
+    /factory-issued disposable sandbox/,
+  );
+  assert.equal(called, false);
+});
+
+test(
+  "disposable restore is transactional, reports pending attachments, and replays equal state",
+  { skip: !process.env.TEST_DATABASE_URL },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const goodBundle = join(root, "good");
+      await exportSyntheticFixture(goodBundle);
+      await withDisposableDatabase("momentum_m20_restore", async (database) => {
+        const first = await restoreToDisposable({
+          sandbox: database.restoreSandbox,
+          bundleDirectory: goodBundle,
+          disposable: true,
+        });
+        assert.equal(first.mode, "restored");
+        assert.equal(first.pendingAttachments.length, 1);
+        assert.equal(first.restoredRecords, 16);
+        const [precision] = await database.sql`
+          SELECT
+            to_char(captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS captured_at,
+            (SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') FROM agent_runs LIMIT 1) AS run_created_at
+          FROM content_items
+        `;
+        assert.equal(precision.captured_at, "2026-01-01T03:04:05.123456Z");
+        assert.equal(precision.run_created_at, "2026-01-02T04:04:05.123456Z");
+        const replay = await restoreToDisposable({
+          sandbox: database.restoreSandbox,
+          bundleDirectory: goodBundle,
+          disposable: true,
+        });
+        assert.equal(replay.mode, "replay");
+        const [counts] = await database.sql`
+          SELECT
+            (SELECT count(*) FROM projects) AS projects,
+            (SELECT count(*) FROM quests) AS quests,
+            (SELECT count(*) FROM quest_prerequisites) AS prerequisites,
+            (SELECT count(*) FROM run_events) AS run_events,
+            (SELECT count(*) FROM run_artifacts) AS artifacts
+        `;
+        assert.deepEqual(
+          Object.fromEntries(
+            Object.entries(counts).map(([key, value]) => [key, Number(value)]),
+          ),
+          {
+            projects: 1,
+            quests: 2,
+            prerequisites: 1,
+            run_events: 2,
+            artifacts: 2,
+          },
+        );
+        const mutatedBundle = join(root, "mutated");
+        await exportSyntheticFixture(mutatedBundle);
+        const mutatedRows = (
+          await readFile(join(mutatedBundle, "records.jsonl"), "utf8")
+        )
+          .trimEnd()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        const project = mutatedRows.find((row) => row.type === "project");
+        project.record.name = "Mutated same stable ID";
+        project.recordSha256 = digest(
+          canonicalJson({
+            type: project.type,
+            id: project.id,
+            record: project.record,
+          }),
+        );
+        await rewriteRecords(mutatedBundle, mutatedRows);
+        await assert.rejects(
+          () =>
+            restoreToDisposable({
+              sandbox: database.restoreSandbox,
+              bundleDirectory: mutatedBundle,
+              disposable: true,
+            }),
+          /nonempty or conflicts/,
+        );
+        const [projectAfterConflict] = await database.sql`
+          SELECT name FROM projects
+        `;
+        assert.equal(projectAfterConflict.name, "Portable recovery project");
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "failed predecessor insert rolls back and a valid retry succeeds",
+  { skip: !process.env.TEST_DATABASE_URL },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const badBundle = join(root, "bad");
+      const goodBundle = join(root, "good");
+      await exportSyntheticFixture(badBundle);
+      await exportSyntheticFixture(goodBundle);
+      const rows = (await readFile(join(badBundle, "records.jsonl"), "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const milestoneIndex = rows.findIndex((row) => row.type === "milestone");
+      const duplicate = structuredClone(rows[milestoneIndex]);
+      duplicate.id = "00000000-0000-4000-8000-000000000011";
+      duplicate.record.id = duplicate.id;
+      duplicate.recordSha256 = digest(
+        canonicalJson({
+          type: duplicate.type,
+          id: duplicate.id,
+          record: duplicate.record,
+        }),
+      );
+      rows.splice(milestoneIndex + 1, 0, duplicate);
+      await rewriteRecords(badBundle, rows, (manifest) => {
+        manifest.recordCounts.milestone += 1;
+      });
+      await withDisposableDatabase(
+        "momentum_m20_rollback",
+        async (database) => {
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: database.restoreSandbox,
+                bundleDirectory: badBundle,
+                disposable: true,
+              }),
+            /duplicate key|project_milestones/,
+          );
+          const [afterFailure] = await database.sql`
+            SELECT
+              (SELECT count(*) FROM content_items) AS content_items,
+              (SELECT count(*) FROM projects) AS projects,
+              (SELECT count(*) FROM project_milestones) AS milestones,
+              (SELECT count(*) FROM quests) AS quests,
+              (SELECT count(*) FROM quest_prerequisites) AS prerequisites,
+              (SELECT count(*) FROM project_events) AS project_events,
+              (SELECT count(*) FROM agent_runs) AS agent_runs,
+              (SELECT count(*) FROM run_events) AS run_events,
+              (SELECT count(*) FROM run_artifacts) AS artifacts
+          `;
+          assert.deepEqual(
+            Object.fromEntries(
+              Object.entries(afterFailure).map(([key, value]) => [
+                key,
+                Number(value),
+              ]),
+            ),
+            {
+              content_items: 0,
+              projects: 0,
+              milestones: 0,
+              quests: 0,
+              prerequisites: 0,
+              project_events: 0,
+              agent_runs: 0,
+              run_events: 0,
+              artifacts: 0,
+            },
+          );
+          const retry = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: goodBundle,
+            disposable: true,
+          });
+          assert.equal(retry.mode, "restored");
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "serializes concurrent identical restores into one restore and one replay",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { createDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    const database = await createDisposableDatabase("momentum_m20_same");
+    try {
+      const bundle = join(root, "bundle");
+      await exportSyntheticFixture(bundle);
+      const sandboxes = [
+        database.restoreSandbox,
+        await database.openRestoreSandbox(),
+      ];
+      const results = await Promise.all(
+        sandboxes.map((sandbox) =>
+          restoreToDisposable({
+            sandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+          }),
+        ),
+      );
+      assert.deepEqual(results.map(({ mode }) => mode).sort(), [
+        "replay",
+        "restored",
+      ]);
+    } finally {
+      await database.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "serializes divergent concurrent restores and preserves one committed projection",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { createDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    const database = await createDisposableDatabase("momentum_m20_different");
+    try {
+      const originalBundle = join(root, "original");
+      const divergentBundle = join(root, "divergent");
+      await exportSyntheticFixture(originalBundle);
+      await exportSyntheticFixture(divergentBundle);
+      const divergentRows = (
+        await readFile(join(divergentBundle, "records.jsonl"), "utf8")
+      )
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const project = divergentRows.find((row) => row.type === "project");
+      project.record.name = "Divergent recovery project";
+      project.recordSha256 = digest(
+        canonicalJson({
+          type: project.type,
+          id: project.id,
+          record: project.record,
+        }),
+      );
+      await rewriteRecords(divergentBundle, divergentRows);
+      const settled = await Promise.allSettled([
+        restoreToDisposable({
+          sandbox: database.restoreSandbox,
+          bundleDirectory: originalBundle,
+          disposable: true,
+        }),
+        restoreToDisposable({
+          sandbox: await database.openRestoreSandbox(),
+          bundleDirectory: divergentBundle,
+          disposable: true,
+        }),
+      ]);
+      assert.equal(
+        settled.filter((result) => result.status === "fulfilled").length,
+        1,
+      );
+      const rejection = settled.find((result) => result.status === "rejected");
+      assert.ok(rejection);
+      assert.match(String(rejection.reason), /nonempty or conflicts/);
+      const [persisted] = await database.sql`
+        SELECT name FROM projects
+      `;
+      assert.ok(
+        ["Portable recovery project", "Divergent recovery project"].includes(
+          persisted.name,
+        ),
+      );
+    } finally {
+      await database.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
