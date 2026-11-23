@@ -13,6 +13,9 @@ export function ConnectionSuggestion({
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const openEvidence =
+    suggestion.evidence.find((evidence) => evidence.kind === "library") ??
+    suggestion.evidence[0];
 
   async function decide(decision: "kept" | "snoozed" | "dismissed") {
     if (pending) return;
@@ -59,7 +62,7 @@ export function ConnectionSuggestion({
         ))}
       </ul>
       <div className="connection-actions">
-        <Link className="primary-button" href={suggestion.evidence[0].href}>
+        <Link className="primary-button" href={openEvidence.href}>
           Open
         </Link>
         <button

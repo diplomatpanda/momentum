@@ -92,8 +92,8 @@ async function archiveProject(request: APIRequestContext, project: Project) {
 
 async function expectConnectionSurface(
   page: Page,
-  first: LibraryItem,
-  second: LibraryItem,
+  source: LibraryItem,
+  projectId: string,
 ) {
   const card = page.getByRole("region", { name: "A saved source may help" });
   await expect(card).toBeVisible();
@@ -103,11 +103,15 @@ async function expectConnectionSurface(
   await expect(card.locator(".connection-evidence a")).toHaveCount(2);
   await expect(
     card.getByRole("link", { name: "Open", exact: true }),
-  ).toBeVisible();
-  for (const item of [first, second])
-    await expect(
-      card.getByRole("link", { name: item.title, exact: true }),
-    ).toHaveAttribute("href", `/library/${item.id}`);
+  ).toHaveAttribute("href", `/library/${source.id}`);
+  const evidenceLinks = card.locator(".connection-evidence a");
+  await expect(evidenceLinks.filter({ hasText: source.title })).toHaveAttribute(
+    "href",
+    `/library/${source.id}`,
+  );
+  await expect(
+    evidenceLinks.filter({ hasText: "Project activity" }),
+  ).toHaveAttribute("href", `/quests/projects/${projectId}#activity`);
   for (const name of ["Keep", "Snooze", "Dismiss"])
     await expect(card.getByRole("button", { name, exact: true })).toBeVisible();
   return card;
@@ -130,15 +134,13 @@ test.describe("M19-02 Hideout timely connection", () => {
     page,
     request,
   }, testInfo) => {
-    const first = await capture(request, "M19 linked source one");
-    let second = await capture(request, "M19 linked source two");
+    let source = await capture(request, "M19 linked source");
     const firstProject = await createActiveProject(request);
     try {
-      await link(request, first.id, firstProject.id);
-      await link(request, second.id, firstProject.id);
+      await link(request, source.id, firstProject.id);
 
       await page.goto("/");
-      let card = await expectConnectionSurface(page, first, second);
+      let card = await expectConnectionSurface(page, source, firstProject.id);
 
       const useTouch = testInfo.project.name === "phone";
       const dismiss = card.getByRole("button", {
@@ -156,11 +158,11 @@ test.describe("M19-02 Hideout timely connection", () => {
       ).toHaveCount(0);
 
       const current = (
-        await (await request.get(`/api/library/${second.id}`)).json()
+        await (await request.get(`/api/library/${source.id}`)).json()
       ).item as LibraryItem;
-      second = await touchSource(request, current);
+      source = await touchSource(request, current);
       await page.reload();
-      card = await expectConnectionSurface(page, first, second);
+      card = await expectConnectionSurface(page, source, firstProject.id);
       const snooze = card.getByRole("button", { name: "Snooze", exact: true });
       await snooze.focus();
       await expect(snooze).toBeFocused();
@@ -172,8 +174,7 @@ test.describe("M19-02 Hideout timely connection", () => {
         page.locator(".connection-suggestion, .library-suggestion"),
       ).toHaveCount(0);
     } finally {
-      await archiveItem(request, first);
-      await archiveItem(request, second);
+      await archiveItem(request, source);
       await archiveProject(request, firstProject);
     }
   });
