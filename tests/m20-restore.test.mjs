@@ -1019,7 +1019,7 @@ test(
       const assetRoot = join(root, "managed-assets");
       await exportSyntheticGroupingMediaFixture(bundle);
       await withDisposableDatabase(
-        "momentum_m20_interaction_templates",
+        "momentum_m20_int_templates",
         async (database) => {
           const templateId = randomUUID();
           await database.sql`
