@@ -31,6 +31,8 @@ import { ProjectResume } from "./project-resume";
 import { OfflineSnapshotControls } from "./offline-snapshot-controls";
 import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
 import { requestId } from "./camp";
+import { WorkspaceTemplates } from "./workspace-templates";
+import type { ProjectTemplate, QuestTemplate } from "../lib/db/templates";
 
 type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
 type SourceItem = { id: string; title: string };
@@ -48,11 +50,15 @@ export function WorkspaceUnavailable() {
 
 export function QuestsWorkspace({
   workspace,
+  projectTemplates,
+  questTemplates,
   initialNewProject,
   initialSourceItem,
   initialSourceIssue,
 }: {
   workspace: Workspace;
+  projectTemplates: ProjectTemplate[];
+  questTemplates: QuestTemplate[];
   initialNewProject: boolean;
   initialSourceItem?: SourceItem;
   initialSourceIssue?: SourceIssue | null;
@@ -148,6 +154,11 @@ export function QuestsWorkspace({
       </div>
       <WeeklyShortlistPanel workspace={workspace} />
       <QuestViews quests={shown} projects={active} />
+      <WorkspaceTemplates
+        projectTemplates={projectTemplates}
+        questTemplates={questTemplates}
+        projects={active}
+      />
       {initialSourceIssue && (
         <SourceIssueNotice
           issue={initialSourceIssue}

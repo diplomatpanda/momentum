@@ -1,5 +1,6 @@
 import {
   createProjectTemplate,
+  listProjectTemplates,
   type TemplateQuestFields,
 } from "../../../../lib/db/templates";
 import {
@@ -10,6 +11,14 @@ import {
 } from "../../../../lib/db/http";
 
 export const dynamic = "force-dynamic";
+
+export async function GET() {
+  try {
+    return Response.json({ templates: await listProjectTemplates() });
+  } catch (error) {
+    return workspaceMutationError(error);
+  }
+}
 
 function validQuest(value: unknown): value is TemplateQuestFields {
   if (!value || typeof value !== "object") return false;

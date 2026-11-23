@@ -292,6 +292,41 @@ export async function createQuestTemplate(input: CreateQuestTemplateInput) {
   });
 }
 
+export async function listProjectTemplates(ownerKeyInput?: string) {
+  const ownerKey = owner(ownerKeyInput);
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const rows = await tx`
+      SELECT * FROM project_templates
+      WHERE owner_key=${ownerKey}
+      ORDER BY updated_at DESC, id
+    `;
+    const templates = [];
+    for (const row of rows) {
+      const children = await tx`
+        SELECT * FROM quest_templates
+        WHERE owner_key=${ownerKey} AND project_template_id=${row.id}
+        ORDER BY position, id
+      `;
+      templates.push(projectTemplate(row, children));
+    }
+    return templates;
+  });
+}
+
+export async function listQuestTemplates(ownerKeyInput?: string) {
+  const ownerKey = owner(ownerKeyInput);
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const rows = await tx`
+      SELECT * FROM quest_templates
+      WHERE owner_key=${ownerKey} AND project_template_id IS NULL
+      ORDER BY updated_at DESC, id
+    `;
+    return rows.map(questTemplate);
+  });
+}
+
 export async function previewTemplate(
   input: TemplateReferenceInput & { ownerKey?: string },
 ) {
@@ -526,11 +561,6 @@ export async function applyTemplate(input: ApplyTemplateInput) {
           "Project templates cannot target a project.",
           400,
         );
-    } else if (!input.targetProjectId) {
-      throw new WorkspaceError(
-        "Quest templates require a target project.",
-        400,
-      );
     }
     const normalized = normalizedApply(input, template);
     const hash = payloadHash(normalized);

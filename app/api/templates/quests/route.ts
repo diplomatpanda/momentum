@@ -1,4 +1,7 @@
-import { createQuestTemplate } from "../../../../lib/db/templates";
+import {
+  createQuestTemplate,
+  listQuestTemplates,
+} from "../../../../lib/db/templates";
 import {
   isItemId,
   readJsonBody,
@@ -7,6 +10,14 @@ import {
 } from "../../../../lib/db/http";
 
 export const dynamic = "force-dynamic";
+
+export async function GET() {
+  try {
+    return Response.json({ templates: await listQuestTemplates() });
+  } catch (error) {
+    return workspaceMutationError(error);
+  }
+}
 
 export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);

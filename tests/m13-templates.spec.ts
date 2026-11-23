@@ -188,3 +188,112 @@ test("template apply rolls back all rows on request reuse and protects closed ta
   );
   expect(closedTarget.status()).toBe(409);
 });
+
+test("template preview journey stays keyboard-safe across desktop and phone", async ({
+  baseURL,
+  page,
+  request,
+}, testInfo) => {
+  test.skip(!isLocalTestTarget(baseURL), "Use a local database.");
+  test.skip(
+    testInfo.project.name !== "desktop",
+    "This journey sets both widths in one workspace.",
+  );
+  const projectResponse = await request.post("/api/projects", {
+    data: {
+      requestId: crypto.randomUUID(),
+      name: `M13 picked project ${crypto.randomUUID()}`,
+    },
+  });
+  expect(projectResponse.status()).toBe(201);
+  const project = (await projectResponse.json()).project as {
+    id: string;
+    version: number;
+  };
+  const templateTitle = `M13 UI template ${crypto.randomUUID()}`;
+  try {
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await page.goto("/quests");
+    await page
+      .getByRole("button", { name: "New quest template", exact: true })
+      .click();
+    const createDialog = page.getByRole("dialog", {
+      name: "New quest template",
+    });
+    await createDialog
+      .getByLabel("Quest title", { exact: true })
+      .fill(templateTitle);
+    await createDialog
+      .getByLabel("Notes", { exact: true })
+      .fill("Review this starting point before applying it.");
+    await createDialog
+      .getByRole("button", { name: "Save template", exact: true })
+      .click();
+    const card = page.getByRole("article").filter({ hasText: templateTitle });
+    await expect(card).toBeVisible();
+    const previewButton = card.getByRole("button", {
+      name: `Preview and apply ${templateTitle}`,
+    });
+    await previewButton.click();
+    const preview = page.getByRole("dialog", {
+      name: "Review template preview",
+    });
+    await expect(
+      preview.getByText(templateTitle, { exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(previewButton).toBeFocused();
+
+    await page.setViewportSize({ width: 393, height: 844 });
+    await previewButton.click();
+    const phonePreview = page.getByRole("dialog", {
+      name: "Review template preview",
+    });
+    await phonePreview
+      .getByLabel("Add to project (optional)", { exact: true })
+      .selectOption(project.id);
+    await expect(phonePreview.getByText("idea project")).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(394);
+
+    const changed = await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: project.version,
+        description: "Changed while reviewing",
+      },
+    });
+    expect(changed.ok()).toBeTruthy();
+    await phonePreview
+      .getByRole("button", { name: "Apply reviewed template", exact: true })
+      .click();
+    await expect(phonePreview.getByText("preview is stale")).toBeVisible();
+    await phonePreview
+      .getByRole("button", { name: "Refresh preview", exact: true })
+      .click();
+    await expect(
+      phonePreview.getByRole("button", {
+        name: "Apply reviewed template",
+        exact: true,
+      }),
+    ).toBeEnabled();
+    await phonePreview
+      .getByRole("button", { name: "Apply reviewed template", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
+    const questId = new URL(page.url()).pathname.split("/").pop();
+    const quest = (await (await request.get(`/api/quests/${questId}`)).json())
+      .quest;
+    expect(quest).toMatchObject({
+      projectId: project.id,
+      sourceTemplate: { kind: "quest" },
+    });
+  } finally {
+    const current = (
+      await (await request.get(`/api/projects/${project.id}`)).json()
+    ).project;
+    await request.patch(`/api/projects/${project.id}`, {
+      data: { state: "archived", version: current.version },
+    });
+  }
+});
