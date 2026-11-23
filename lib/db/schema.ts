@@ -8,6 +8,8 @@ import {
   jsonb,
   boolean,
   primaryKey,
+  date as pgDate,
+  unique,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -76,6 +78,36 @@ export const quests = pgTable("quests", {
   version: integer("version").notNull().default(1),
   sourceItemId: uuid("source_item_id"),
 });
+
+export const weeklyWeeks = pgTable(
+  "weekly_weeks",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    weekStart: pgDate("week_start", { mode: "string" }).notNull(),
+    version: integer("version").notNull().default(1),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.ownerKey, table.weekStart] }),
+  }),
+);
+
+export const weeklyQuestMemberships = pgTable(
+  "weekly_quest_memberships",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    weekStart: pgDate("week_start", { mode: "string" }).notNull(),
+    questId: uuid("quest_id")
+      .notNull()
+      .references(() => quests.id, { onDelete: "restrict" }),
+    position: integer("position").notNull(),
+  },
+  (table) => ({
+    primary: primaryKey({
+      columns: [table.ownerKey, table.weekStart, table.questId],
+    }),
+    position: unique().on(table.ownerKey, table.weekStart, table.position),
+  }),
+);
 
 export const projectMilestones = pgTable("project_milestones", {
   id: uuid("id").primaryKey(),
