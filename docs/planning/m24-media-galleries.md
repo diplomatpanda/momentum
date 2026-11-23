@@ -17,3 +17,25 @@ Missing configuration or bytes fails closed. See [ADR 0014](../adr/0014-private-
 ## Interfaces and exit
 
 Asset records are linked to canonical Library items and retain source checksums. File delivery is limited to managed assets. An agent can receive media only after explicit selection and permission. Exit when the synthetic gallery opens in order with captions, HEIC and MP4 preview or fallback works, and a synthetic M20 restore reproduces the asset checksums and source links. M26 uses the same checks on an imported gallery before switching that workflow.
+
+## Media restore guard release
+
+Momentum PR #125 rejects mixed, duplicate, and ambiguous source
+references before restore provisions asset bytes or writes rows.
+Dry run reports the rejected reference evidence. Supported single
+canonical source restores and exact replay passed on disposable
+PostgreSQL.
+
+The release runs `c9a00e34c873d1288beb6e760c9fa2dab5c536bf` on schema 0027, pinned by
+server_manager PR #58. The exact application tree passed
+both full verification commands with 466 browser, 71 storage, and
+31 worker checks. The targeted restore suite passed 42 tests.
+
+Live checks matched the packaged restore script to the archived
+release and verified all seven services, the previous release pointer,
+and the read-only web asset mount. Both backup restore drills passed.
+Read-only private Chromium checks passed at 393px and 1440px. Restore
+behavior was exercised on disposable data.
+
+Owner gallery edits, full mixed-source recovery, and vault batch
+reconciliation remain open.
