@@ -8,7 +8,9 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
+import Link from "next/link";
 import { createBrowserRequestId } from "../lib/browser-request-id";
+import { readLibrary, type Capture } from "./camp";
 
 type ContactChannel = { kind: string; value: string; label?: string };
 type Person = {
@@ -20,6 +22,60 @@ type Person = {
   version: number;
   contactChannels: ContactChannel[];
   aliases: Array<{ alias: string }>;
+};
+type Interaction = {
+  id: string;
+  occurredAt: string;
+  summary: string;
+  channel: string;
+  followUpOn: string | null;
+  sourceItemId: string | null;
+  sourceItemVersion: number | null;
+  version: number;
+  provenanceCount: number;
+};
+type RelatedWork = {
+  id: string;
+  targetId: string;
+  title: string;
+  status: string | null;
+  state: string | null;
+  version: number;
+  createdAt: string;
+};
+type RelationshipGroups = {
+  library: RelatedWork[];
+  projects: RelatedWork[];
+  quests: RelatedWork[];
+};
+type TargetOption = { id: string; title: string };
+type InteractionDraft = {
+  occurredAt: string;
+  channel: string;
+  summary: string;
+  followUpOn: string;
+  sourceItemId: string;
+};
+type InteractionForm = {
+  mode: "create" | "edit";
+  interactionId?: string;
+  version?: number;
+  draft: InteractionDraft;
+  error: string | null;
+  conflict: Interaction | null;
+  saving: boolean;
+};
+type PersonDetail = {
+  interactions: Interaction[];
+  relationships: RelationshipGroups;
+  loading: boolean;
+  error: string | null;
+  form: InteractionForm | null;
+  linkKind: "library" | "project" | "quest";
+  linkTargetId: string;
+  linkError: string | null;
+  linking: boolean;
+  removingId: string | null;
 };
 type Candidate = {
   id: string;
@@ -93,6 +149,67 @@ function editorError(status: number, fallback: string) {
   if (status === 409)
     return "This person changed elsewhere. Review the latest record before saving.";
   return fallback;
+}
+
+function localDateTime(value: string | Date) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function isoDateTime(value: string) {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toISOString();
+}
+
+function formatDateTime(value: string) {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime())
+    ? value
+    : parsed.toLocaleString(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+}
+
+function blankInteractionDraft(): InteractionDraft {
+  return {
+    occurredAt: localDateTime(new Date()),
+    channel: "",
+    summary: "",
+    followUpOn: "",
+    sourceItemId: "",
+  };
+}
+
+function interactionDraftFor(item: Interaction): InteractionDraft {
+  return {
+    occurredAt: localDateTime(item.occurredAt),
+    channel: item.channel,
+    summary: item.summary,
+    followUpOn: item.followUpOn ?? "",
+    sourceItemId: item.sourceItemId ?? "",
+  };
+}
+
+function emptyGroups(): RelationshipGroups {
+  return { library: [], projects: [], quests: [] };
+}
+
+function emptyPersonDetail(): PersonDetail {
+  return {
+    interactions: [],
+    relationships: emptyGroups(),
+    loading: true,
+    error: null,
+    form: null,
+    linkKind: "library",
+    linkTargetId: "",
+    linkError: null,
+    linking: false,
+    removingId: null,
+  };
 }
 
 function PersonEditor({
@@ -316,12 +433,403 @@ function PersonEditor({
   );
 }
 
+function PersonDetailPanel({
+  person,
+  detail,
+  sources,
+  targets,
+  targetsError,
+  onStartCreate,
+  onCancel,
+  onStartEdit,
+  onDraftChange,
+  onSave,
+  onLoadLatest,
+  onRetryDraft,
+  onLinkKindChange,
+  onLinkTargetChange,
+  onLink,
+  onRemoveRequest,
+  onRemoveCancel,
+  onRemoveConfirm,
+}: {
+  person: Person;
+  detail: PersonDetail;
+  sources: Capture[];
+  targets: Record<"library" | "project" | "quest", TargetOption[]>;
+  targetsError: string | null;
+  onStartCreate: () => void;
+  onCancel: () => void;
+  onStartEdit: (interaction: Interaction) => void;
+  onDraftChange: <K extends keyof InteractionDraft>(
+    field: K,
+    value: InteractionDraft[K],
+  ) => void;
+  onSave: () => void;
+  onLoadLatest: () => void;
+  onRetryDraft: () => void;
+  onLinkKindChange: (kind: "library" | "project" | "quest") => void;
+  onLinkTargetChange: (targetId: string) => void;
+  onLink: () => void;
+  onRemoveRequest: (relationship: RelatedWork) => void;
+  onRemoveCancel: () => void;
+  onRemoveConfirm: (relationship: RelatedWork) => void;
+}) {
+  const form = detail.form;
+  const options = targets[detail.linkKind];
+  const sourceTitle = (sourceId: string | null) =>
+    sources.find((source) => source.id === sourceId)?.title ?? "Library note";
+  return (
+    <section
+      id={`person-detail-${person.id}`}
+      className="people-detail"
+      aria-labelledby={`person-detail-title-${person.id}`}
+    >
+      {detail.loading && (
+        <p className="form-note" role="status">
+          Loading interactions and related work…
+        </p>
+      )}
+      {detail.error && (
+        <div className="editor-callout editor-conflict" role="alert">
+          {detail.error}
+        </div>
+      )}
+      {!detail.loading && !detail.error && (
+        <div className="people-detail-grid">
+          <section
+            className="people-detail-section"
+            aria-labelledby={`person-detail-title-${person.id}`}
+          >
+            <div className="people-detail-heading">
+              <div>
+                <span className="eyebrow">RECENT</span>
+                <h4 id={`person-detail-title-${person.id}`}>Interactions</h4>
+              </div>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={onStartCreate}
+              >
+                Add interaction
+              </button>
+            </div>
+            {detail.interactions.length === 0 && !form && (
+              <p className="empty-note">No interactions recorded yet.</p>
+            )}
+            <div className="interaction-list">
+              {detail.interactions.map((interaction) => (
+                <article className="interaction-card" key={interaction.id}>
+                  <div className="interaction-card-heading">
+                    <strong>{formatDateTime(interaction.occurredAt)}</strong>
+                    <span className="item-kind">{interaction.channel}</span>
+                  </div>
+                  <p>{interaction.summary}</p>
+                  {interaction.followUpOn && (
+                    <span className="form-note">
+                      Follow up on {interaction.followUpOn}
+                    </span>
+                  )}
+                  {interaction.sourceItemId && (
+                    <Link
+                      className="people-source-link"
+                      href={`/library/${interaction.sourceItemId}`}
+                    >
+                      Source note: {sourceTitle(interaction.sourceItemId)}
+                    </Link>
+                  )}
+                  {interaction.provenanceCount > 0 && (
+                    <span className="form-note">
+                      {interaction.provenanceCount} source evidence item
+                      {interaction.provenanceCount === 1 ? "" : "s"}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => onStartEdit(interaction)}
+                  >
+                    Edit interaction
+                  </button>
+                </article>
+              ))}
+            </div>
+            {form && (
+              <form
+                className="interaction-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  onSave();
+                }}
+              >
+                <h5>
+                  {form.mode === "create"
+                    ? "New interaction"
+                    : "Edit interaction"}
+                </h5>
+                {form.error && (
+                  <div className="demo-callout" role="alert">
+                    {form.error}
+                  </div>
+                )}
+                {form.conflict && (
+                  <div className="editor-callout editor-conflict" role="alert">
+                    <p>
+                      This interaction changed elsewhere (version{" "}
+                      {form.conflict.version}). Your draft is preserved.
+                    </p>
+                    <div className="people-actions">
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={onLoadLatest}
+                      >
+                        Load latest
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={onRetryDraft}
+                      >
+                        Retry my draft
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <label htmlFor={`interaction-date-${person.id}`}>
+                  Occurred at
+                </label>
+                <input
+                  id={`interaction-date-${person.id}`}
+                  type="datetime-local"
+                  value={form.draft.occurredAt}
+                  onChange={(event) =>
+                    onDraftChange("occurredAt", event.target.value)
+                  }
+                  required
+                />
+                <label htmlFor={`interaction-channel-${person.id}`}>
+                  Channel
+                </label>
+                <input
+                  id={`interaction-channel-${person.id}`}
+                  value={form.draft.channel}
+                  onChange={(event) =>
+                    onDraftChange("channel", event.target.value)
+                  }
+                  placeholder="Call, email, note…"
+                  maxLength={80}
+                  required
+                />
+                <label htmlFor={`interaction-summary-${person.id}`}>
+                  Summary
+                </label>
+                <textarea
+                  id={`interaction-summary-${person.id}`}
+                  value={form.draft.summary}
+                  onChange={(event) =>
+                    onDraftChange("summary", event.target.value)
+                  }
+                  rows={3}
+                  maxLength={10000}
+                  required
+                />
+                <label htmlFor={`interaction-follow-up-${person.id}`}>
+                  Follow-up date (optional)
+                </label>
+                <input
+                  id={`interaction-follow-up-${person.id}`}
+                  type="date"
+                  value={form.draft.followUpOn}
+                  onChange={(event) =>
+                    onDraftChange("followUpOn", event.target.value)
+                  }
+                />
+                <label htmlFor={`interaction-source-${person.id}`}>
+                  Source note (optional)
+                </label>
+                <select
+                  id={`interaction-source-${person.id}`}
+                  value={form.draft.sourceItemId}
+                  onChange={(event) =>
+                    onDraftChange("sourceItemId", event.target.value)
+                  }
+                >
+                  <option value="">No source note</option>
+                  {sources
+                    .filter((source) => source.kind === "Note")
+                    .map((source) => (
+                      <option key={source.id} value={source.id}>
+                        {source.title} · v{source.version ?? 1}
+                      </option>
+                    ))}
+                </select>
+                <div className="people-actions">
+                  <button
+                    type="submit"
+                    className="primary-button"
+                    disabled={form.saving}
+                  >
+                    {form.saving
+                      ? "Saving…"
+                      : form.mode === "create"
+                        ? "Save interaction"
+                        : "Save changes"}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={onCancel}
+                    disabled={form.saving}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+          <section
+            className="people-detail-section"
+            aria-labelledby={`related-work-title-${person.id}`}
+          >
+            <div className="people-detail-heading">
+              <div>
+                <span className="eyebrow">CANONICAL LINKS</span>
+                <h4 id={`related-work-title-${person.id}`}>Related work</h4>
+              </div>
+            </div>
+            <p className="muted">
+              Link this person to existing Library notes, projects, or quests.
+            </p>
+            {targetsError && (
+              <p className="form-note" role="alert">
+                {targetsError}
+              </p>
+            )}
+            <div className="people-link-form">
+              <label htmlFor={`relationship-kind-${person.id}`}>
+                Link type
+              </label>
+              <select
+                id={`relationship-kind-${person.id}`}
+                value={detail.linkKind}
+                onChange={(event) =>
+                  onLinkKindChange(
+                    event.target.value as PersonDetail["linkKind"],
+                  )
+                }
+              >
+                <option value="library">Library</option>
+                <option value="project">Project</option>
+                <option value="quest">Quest</option>
+              </select>
+              <label htmlFor={`relationship-target-${person.id}`}>
+                Canonical target
+              </label>
+              <select
+                id={`relationship-target-${person.id}`}
+                value={detail.linkTargetId}
+                onChange={(event) => onLinkTargetChange(event.target.value)}
+                disabled={options.length === 0 || detail.linking}
+              >
+                <option value="">Choose a target</option>
+                {options.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.title}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={onLink}
+                disabled={!detail.linkTargetId || detail.linking}
+              >
+                {detail.linking ? "Linking…" : "Add canonical link"}
+              </button>
+            </div>
+            {detail.linkError && (
+              <p className="form-note" role="alert">
+                {detail.linkError}
+              </p>
+            )}
+            {(["library", "projects", "quests"] as const).map((kind) => (
+              <div className="relationship-group" key={kind}>
+                <h5>
+                  {kind === "library"
+                    ? "Library"
+                    : kind[0].toUpperCase() + kind.slice(1)}
+                </h5>
+                {detail.relationships[kind].length === 0 ? (
+                  <p className="form-note">No linked {kind}.</p>
+                ) : (
+                  <ul>
+                    {detail.relationships[kind].map((relationship) => (
+                      <li key={relationship.id}>
+                        <Link
+                          href={relationshipHref(kind, relationship.targetId)}
+                        >
+                          {relationship.title}
+                        </Link>
+                        {detail.removingId === relationship.id ? (
+                          <span className="relationship-remove-actions">
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              onClick={() => onRemoveConfirm(relationship)}
+                            >
+                              Confirm remove
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              onClick={onRemoveCancel}
+                            >
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="text-button"
+                            onClick={() => onRemoveRequest(relationship)}
+                          >
+                            Remove link
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </section>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function relationshipHref(kind: "library" | "projects" | "quests", id: string) {
+  if (kind === "library") return `/library/${id}`;
+  if (kind === "projects") return `/quests/projects/${id}`;
+  return `/quests/${id}`;
+}
+
 export function PeopleView() {
   const [people, setPeople] = useState<Person[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const [expandedPersonId, setExpandedPersonId] = useState<string | null>(null);
+  const [details, setDetails] = useState<Record<string, PersonDetail>>({});
+  const [sources, setSources] = useState<Capture[]>([]);
+  const [targets, setTargets] = useState<
+    Record<"library" | "project" | "quest", TargetOption[]>
+  >({ library: [], project: [], quest: [] });
+  const [targetsLoaded, setTargetsLoaded] = useState(false);
+  const [targetsError, setTargetsError] = useState<string | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -352,6 +860,326 @@ export function PeopleView() {
     void Promise.resolve().then(() => load(controller.signal));
     return () => controller.abort();
   }, [load]);
+
+  const updateDetail = useCallback(
+    (personId: string, update: (current: PersonDetail) => PersonDetail) => {
+      setDetails((current) => {
+        const previous = current[personId] ?? emptyPersonDetail();
+        return { ...current, [personId]: update(previous) };
+      });
+    },
+    [],
+  );
+
+  const loadTargets = useCallback(async () => {
+    try {
+      const [library, archivedLibrary, workspaceResponse] = await Promise.all([
+        readLibrary(),
+        readLibrary("", "archived"),
+        fetch("/api/projects", { cache: "no-store" }),
+      ]);
+      if (!workspaceResponse.ok)
+        throw new Error("Workspace targets unavailable.");
+      const workspace = (await workspaceResponse.json()) as {
+        projects: Array<{ id: string; name: string }>;
+        quests: Array<{ id: string; title: string }>;
+      };
+      setSources([...library, ...archivedLibrary]);
+      setTargets({
+        library: library.map((item) => ({
+          id: item.id,
+          title: item.title ?? item.text.slice(0, 80),
+        })),
+        project: workspace.projects.map((project) => ({
+          id: project.id,
+          title: project.name,
+        })),
+        quest: workspace.quests.map((quest) => ({
+          id: quest.id,
+          title: quest.title,
+        })),
+      });
+      setTargetsLoaded(true);
+      setTargetsError(null);
+    } catch {
+      setTargetsError("Canonical targets could not be loaded.");
+    }
+  }, []);
+
+  const loadPersonDetails = useCallback(
+    async (personId: string) => {
+      updateDetail(personId, (current) => ({
+        ...current,
+        loading: true,
+        error: null,
+      }));
+      try {
+        const [interactionsResponse, relationshipsResponse] = await Promise.all(
+          [
+            fetch(`/api/people/${personId}/interactions`, {
+              cache: "no-store",
+            }),
+            fetch(`/api/people/${personId}/relationships`, {
+              cache: "no-store",
+            }),
+          ],
+        );
+        if (!interactionsResponse.ok || !relationshipsResponse.ok)
+          throw new Error("Details unavailable.");
+        const interactionsBody = (await interactionsResponse.json()) as {
+          interactions: Interaction[];
+        };
+        const relationshipsBody = (await relationshipsResponse.json()) as {
+          relationships: RelationshipGroups;
+        };
+        updateDetail(personId, (current) => ({
+          ...current,
+          loading: false,
+          error: null,
+          interactions: interactionsBody.interactions,
+          relationships: relationshipsBody.relationships,
+        }));
+        if (!targetsLoaded) void loadTargets();
+      } catch {
+        updateDetail(personId, (current) => ({
+          ...current,
+          loading: false,
+          error: "Interactions and related work could not be loaded.",
+        }));
+      }
+    },
+    [loadTargets, targetsLoaded, updateDetail],
+  );
+
+  const toggleDetails = (personId: string) => {
+    if (expandedPersonId === personId) {
+      setExpandedPersonId(null);
+      return;
+    }
+    setExpandedPersonId(personId);
+    const detail = details[personId];
+    if (!detail || detail.error) void loadPersonDetails(personId);
+    if (!targetsLoaded && !targetsError) void loadTargets();
+  };
+
+  const startInteraction = (personId: string, interaction?: Interaction) => {
+    updateDetail(personId, (current) => ({
+      ...current,
+      form: {
+        mode: interaction ? "edit" : "create",
+        ...(interaction
+          ? { interactionId: interaction.id, version: interaction.version }
+          : {}),
+        draft: interaction
+          ? interactionDraftFor(interaction)
+          : blankInteractionDraft(),
+        error: null,
+        conflict: null,
+        saving: false,
+      },
+    }));
+  };
+
+  const changeInteractionDraft = <K extends keyof InteractionDraft>(
+    personId: string,
+    field: K,
+    value: InteractionDraft[K],
+  ) =>
+    updateDetail(personId, (current) =>
+      current.form
+        ? {
+            ...current,
+            form: {
+              ...current.form,
+              draft: { ...current.form.draft, [field]: value },
+              error: null,
+            },
+          }
+        : current,
+    );
+
+  const saveInteraction = async (personId: string) => {
+    const form = details[personId]?.form;
+    if (!form) return;
+    if (
+      !form.draft.occurredAt ||
+      !form.draft.channel.trim() ||
+      !form.draft.summary.trim()
+    ) {
+      updateDetail(personId, (current) =>
+        current.form
+          ? {
+              ...current,
+              form: {
+                ...current.form,
+                error: "Date, channel, and summary are required.",
+              },
+            }
+          : current,
+      );
+      return;
+    }
+    updateDetail(personId, (current) =>
+      current.form
+        ? { ...current, form: { ...current.form, saving: true, error: null } }
+        : current,
+    );
+    const source = form.draft.sourceItemId
+      ? sources.find((item) => item.id === form.draft.sourceItemId)
+      : null;
+    const payload: Record<string, unknown> = {
+      occurredAt: isoDateTime(form.draft.occurredAt),
+      summary: form.draft.summary,
+      channel: form.draft.channel,
+      followUpOn: form.draft.followUpOn || null,
+      sourceItemId: source?.id ?? null,
+      sourceItemVersion: source?.version ?? null,
+    };
+    if (form.mode === "create") payload.requestId = createBrowserRequestId();
+    else payload.version = form.version;
+    const response = await fetch(
+      form.mode === "create"
+        ? `/api/people/${personId}/interactions`
+        : `/api/people/${personId}/interactions/${form.interactionId}`,
+      {
+        method: form.mode === "create" ? "POST" : "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+    );
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      interaction?: Interaction;
+    };
+    if (!response.ok) {
+      updateDetail(personId, (current) =>
+        current.form
+          ? {
+              ...current,
+              form: {
+                ...current.form,
+                saving: false,
+                error:
+                  response.status === 409
+                    ? "This interaction changed elsewhere. Your draft is preserved."
+                    : (body.error ?? "The interaction could not be saved."),
+                conflict:
+                  response.status === 409 && body.interaction
+                    ? body.interaction
+                    : null,
+              },
+            }
+          : current,
+      );
+      return;
+    }
+    updateDetail(personId, (current) => ({ ...current, form: null }));
+    await loadPersonDetails(personId);
+  };
+
+  const loadLatestInteraction = (personId: string) =>
+    updateDetail(personId, (current) => {
+      const conflict = current.form?.conflict;
+      return current.form && conflict
+        ? {
+            ...current,
+            form: {
+              ...current.form,
+              version: conflict.version,
+              draft: interactionDraftFor(conflict),
+              conflict: null,
+              error: null,
+            },
+          }
+        : current;
+    });
+
+  const retryInteractionDraft = (personId: string) =>
+    updateDetail(personId, (current) =>
+      current.form?.conflict
+        ? {
+            ...current,
+            form: {
+              ...current.form,
+              version: current.form.conflict.version,
+              conflict: null,
+              error: "Draft is ready to retry against the latest version.",
+            },
+          }
+        : current,
+    );
+
+  const linkRelationship = async (personId: string) => {
+    const detail = details[personId];
+    if (!detail?.linkTargetId) return;
+    updateDetail(personId, (current) => ({
+      ...current,
+      linking: true,
+      linkError: null,
+    }));
+    const response = await fetch(`/api/people/${personId}/relationships`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        requestId: createBrowserRequestId(),
+        targetKind: detail.linkKind,
+        targetId: detail.linkTargetId,
+      }),
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: string;
+    };
+    if (!response.ok) {
+      updateDetail(personId, (current) => ({
+        ...current,
+        linking: false,
+        linkError: body.error ?? "The canonical link could not be added.",
+      }));
+      return;
+    }
+    updateDetail(personId, (current) => ({
+      ...current,
+      linking: false,
+      linkTargetId: "",
+    }));
+    await loadPersonDetails(personId);
+  };
+
+  const removeRelationship = async (
+    personId: string,
+    relationship: RelatedWork,
+  ) => {
+    const detail = details[personId];
+    if (!detail) return;
+    updateDetail(personId, (current) => ({
+      ...current,
+      removingId: relationship.id,
+    }));
+    const response = await fetch(
+      `/api/people/${personId}/relationships/${relationship.id}`,
+      {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          requestId: createBrowserRequestId(),
+          version: relationship.version,
+        }),
+      },
+    );
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: string;
+    };
+    if (!response.ok) {
+      updateDetail(personId, (current) => ({
+        ...current,
+        removingId: null,
+        linkError: body.error ?? "The canonical link could not be removed.",
+      }));
+      return;
+    }
+    await loadPersonDetails(personId);
+    updateDetail(personId, (current) => ({ ...current, removingId: null }));
+  };
 
   const beginCreate = () =>
     setEditor({
@@ -600,10 +1428,75 @@ export function PeopleView() {
               >
                 Edit person
               </button>
+              <button
+                type="button"
+                className="people-disclosure"
+                aria-expanded={expandedPersonId === person.id}
+                aria-controls={`person-detail-${person.id}`}
+                onClick={() => toggleDetails(person.id)}
+              >
+                {expandedPersonId === person.id
+                  ? "Hide interactions and related work"
+                  : "Interactions and related work"}
+              </button>
               {editor?.mode === "edit" && editor.personId === person.id && (
                 <span className="form-note" role="status">
                   Editing version {person.version}
                 </span>
+              )}
+              {expandedPersonId === person.id && (
+                <PersonDetailPanel
+                  person={person}
+                  detail={details[person.id] ?? emptyPersonDetail()}
+                  sources={sources}
+                  targets={targets}
+                  targetsError={targetsError}
+                  onStartCreate={() => startInteraction(person.id)}
+                  onCancel={() =>
+                    updateDetail(person.id, (current) => ({
+                      ...current,
+                      form: null,
+                    }))
+                  }
+                  onStartEdit={(interaction) =>
+                    startInteraction(person.id, interaction)
+                  }
+                  onDraftChange={(field, value) =>
+                    changeInteractionDraft(person.id, field, value)
+                  }
+                  onSave={() => void saveInteraction(person.id)}
+                  onLoadLatest={() => loadLatestInteraction(person.id)}
+                  onRetryDraft={() => retryInteractionDraft(person.id)}
+                  onLinkKindChange={(kind) =>
+                    updateDetail(person.id, (current) => ({
+                      ...current,
+                      linkKind: kind,
+                      linkTargetId: "",
+                    }))
+                  }
+                  onLinkTargetChange={(targetId) =>
+                    updateDetail(person.id, (current) => ({
+                      ...current,
+                      linkTargetId: targetId,
+                    }))
+                  }
+                  onLink={() => void linkRelationship(person.id)}
+                  onRemoveRequest={(relationship) =>
+                    updateDetail(person.id, (current) => ({
+                      ...current,
+                      removingId: relationship.id,
+                    }))
+                  }
+                  onRemoveCancel={() =>
+                    updateDetail(person.id, (current) => ({
+                      ...current,
+                      removingId: null,
+                    }))
+                  }
+                  onRemoveConfirm={(relationship) =>
+                    void removeRelationship(person.id, relationship)
+                  }
+                />
               )}
             </article>
           ))}
