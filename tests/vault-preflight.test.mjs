@@ -116,6 +116,25 @@ test("preflight prepares a bounded fixture plan with raw Markdown and ordered re
   assert.equal(plan.contract.manifestChecksum.length, 64);
 });
 
+test("preflight preserves oversized embed metadata and withholds managed delivery", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m24-asset-limit-"));
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const plan = await prepare(vault, root, { maxAssetBytes: 1 });
+  const ref = plan.files.find(
+    ({ sourcePath }) => sourcePath === "notes/Embed Note.md",
+  ).attachmentRefs[0];
+  assert.equal(plan.contract.maxAssetBytes, 1);
+  assert.equal(ref.status, "hashed");
+  assert.ok(ref.size > 1);
+  assert.match(ref.sha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual(ref.delivery, {
+    kind: "reference-only",
+    reason: "asset-size-limit",
+  });
+});
+
 test("preflight does not retain unselected Markdown", async (t) => {
   const root = await mkdtemp(
     path.join(tmpdir(), "momentum-m26-preflight-retain-"),

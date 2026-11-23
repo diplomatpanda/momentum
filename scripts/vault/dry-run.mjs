@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
 import { TextDecoder } from "node:util";
+import { compareEmbedOccurrences } from "./embed-manifest.mjs";
 
 const TOOL = "momentum-vault-dry-run";
 const SCHEMA_VERSION = 1;
@@ -428,6 +429,14 @@ function splitLink(raw) {
     rawTarget: hash < 0 ? target : target.slice(0, hash),
     rawFragment: hash < 0 ? null : target.slice(hash + 1),
     rawLabel: label,
+    rawPipe: label,
+    displayWidthPx:
+      label &&
+      /^\d{1,4}$/.test(label) &&
+      Number(label) >= 1 &&
+      Number(label) <= 8192
+        ? Number(label)
+        : null,
   };
 }
 
@@ -453,7 +462,7 @@ function compareLocators(first, second) {
 function extractLinks(body, original = body, originalOffset = 0) {
   const wiki = /!?\[\[([^\]\n]+)\]\]/g;
   const inline =
-    /!?\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^\s)]+))(?:\s+"[^"\n]*")?\)/g;
+    /!?\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^\s)]+))(?:\s+(?:"([^"\n]*)"|'([^'\n]*)'))?\)/g;
   const result = [];
   for (const match of body.matchAll(wiki)) {
     if (body[match.index - 1] !== "\\")
@@ -481,6 +490,10 @@ function extractLinks(body, original = body, originalOffset = 0) {
       ...splitLink(match[2] ?? match[3]),
       label: match[1] || null,
       rawLabel: rawLabel || null,
+      rawPipe: null,
+      altText: match[1] || null,
+      caption: match[4] ?? match[5] ?? null,
+      displayWidthPx: null,
       embedded,
       occurrenceLocator: locator(original, start),
       rawReference,
@@ -701,6 +714,7 @@ function resolveRelationships(files, built) {
   for (const note of notes) {
     const source = recordByNote.get(note);
     if (!source) continue;
+    let embedPosition = 0;
     for (const split of note.links) {
       const { embedded } = split;
       const targetKey = keyText(split.target);
@@ -743,6 +757,10 @@ function resolveRelationships(files, built) {
         : [];
       const attachmentCandidate =
         media.length === 1 && !possibleNotes.length ? media[0] : null;
+      const isAttachmentOccurrence =
+        embedded &&
+        (media.length || (path.extname(target) && !possibleNotes.length));
+      if (isAttachmentOccurrence) embedPosition += 1;
       let anchorStatus = split.fragment ? "missing" : "none";
       let status =
         possibleNotes.length + media.length > 1
@@ -797,6 +815,11 @@ function resolveRelationships(files, built) {
         rawTarget: split.rawTarget,
         rawFragment: split.rawFragment,
         rawLabel: split.rawLabel,
+        rawPipe: split.rawPipe,
+        altText: split.altText ?? null,
+        caption: split.caption ?? null,
+        displayWidthPx: split.displayWidthPx ?? null,
+        ...(isAttachmentOccurrence ? { position: embedPosition } : {}),
         target: split.target,
         fragment: split.fragment,
         label: split.label,
@@ -812,10 +835,7 @@ function resolveRelationships(files, built) {
       };
       relationships.push(relation);
       if (status !== "resolved") unresolved.push(relation);
-      if (
-        embedded &&
-        (media.length || (path.extname(target) && !possibleNotes.length))
-      ) {
+      if (isAttachmentOccurrence) {
         if (attachmentCandidate)
           attachments.push({
             sourceKey: source.key,
@@ -825,6 +845,11 @@ function resolveRelationships(files, built) {
             rawTarget: split.rawTarget,
             rawFragment: split.rawFragment,
             rawLabel: split.rawLabel,
+            rawPipe: split.rawPipe,
+            altText: split.altText ?? null,
+            caption: split.caption ?? null,
+            displayWidthPx: split.displayWidthPx ?? null,
+            position: embedPosition,
             sourcePath: attachmentCandidate.path,
             anchorStatus: split.fragment ? "missing" : "none",
             size: attachmentCandidate.size,
@@ -840,11 +865,17 @@ function resolveRelationships(files, built) {
             rawTarget: split.rawTarget,
             rawFragment: split.rawFragment,
             rawLabel: split.rawLabel,
+            rawPipe: split.rawPipe,
+            altText: split.altText ?? null,
+            caption: split.caption ?? null,
+            displayWidthPx: split.displayWidthPx ?? null,
+            position: embedPosition,
             sourcePath: split.target,
             anchorStatus: split.fragment ? "missing" : "none",
             size: null,
             sha256: null,
-            status: "unresolved",
+            status: media.length > 1 ? "ambiguous" : "unresolved",
+            ...(media.length > 1 ? { reason: "ambiguous-target" } : {}),
           });
       }
     }
@@ -1047,6 +1078,10 @@ async function main() {
     batchScope,
     pilotSha256,
   );
+  const replacementProposals = compareEmbedOccurrences(
+    prior?.attachments,
+    links.attachments,
+  );
   const records = built.records;
   const unmapped = mapPilot(records, pilot);
   const preservedFiles = collected.files.flatMap(
@@ -1094,6 +1129,7 @@ async function main() {
     records,
     relationships: links.relationships,
     attachments: links.attachments,
+    replacementProposals,
     unresolved,
     collisions: built.collisions.sort((a, b) =>
       cmp(JSON.stringify(a), JSON.stringify(b)),
@@ -1112,6 +1148,10 @@ async function main() {
       collisions: built.collisions.length,
       renameCandidates: history.renameCandidates.length,
       excluded: collected.excluded.length,
+      replacementProposals:
+        replacementProposals.unchanged.length +
+        replacementProposals.replacements.length +
+        replacementProposals.review.length,
     },
     statuses: {
       resolved: links.relationships.filter((r) => r.status === "resolved")

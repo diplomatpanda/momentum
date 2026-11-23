@@ -73,12 +73,74 @@ async function waitForLock(sql, queryFragment) {
 }
 
 test(
+  "M24 reorder treats imported unresolved positions as reserved slots",
+  { skip: !canUseDatabase },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase(
+      "m24_gallery_reserved",
+      async ({ sql, url }) => {
+        const previous = process.env.DATABASE_URL;
+        process.env.DATABASE_URL = url;
+        try {
+          const { reorderGallery, listContentItemAttachments } =
+            await loadAttachments();
+          const { itemId, rows: fixtureRows } = await makeFixture(sql);
+          await sql`DELETE FROM content_item_attachments WHERE id=${fixtureRows[1].id}`;
+          await sql`
+          INSERT INTO content_item_gallery_occurrences
+            (owner_key, occurrence_key, content_item_id, source_version,
+             source_checksum_sha256, occurrence_locator, source_position,
+             raw_reference, status)
+          VALUES ('local', 'reserved:middle', ${itemId}, 1, ${"b".repeat(64)},
+                  'line:2:0', 1, '![[missing.png]]', 'unresolved')
+        `;
+          const rows = [fixtureRows[0], fixtureRows[2]];
+          const expectedRows = rows.map(
+            ({ id, sourceKey, position, version }) => ({
+              id,
+              sourceKey,
+              position,
+              version,
+            }),
+          );
+          const result = await reorderGallery({
+            itemId,
+            expectedRows,
+            nextOrder: [
+              { id: rows[0].id, position: 0 },
+              { id: rows[1].id, position: 1 },
+            ],
+          });
+          assert.equal(result?.conflict, true);
+          assert.deepEqual(
+            result?.attachments.map(({ id, position }) => [id, position]),
+            rows.map(({ id, position }) => [id, position]),
+          );
+          assert.deepEqual(
+            (await listContentItemAttachments(itemId)).map(
+              ({ position }) => position,
+            ),
+            [0, 2],
+          );
+        } finally {
+          process.env.DATABASE_URL = previous;
+        }
+      },
+    );
+  },
+);
+
+test(
   "M24 reorder preserves attachment data and increments only moved rows",
   { skip: !canUseDatabase },
   async () => {
     const { withDisposableDatabase } =
       await import("./disposable-database.mjs");
     await withDisposableDatabase("m24_gallery", async ({ sql, url }) => {
+      await sql`DROP TABLE content_item_gallery_occurrences`;
+      await sql`DELETE FROM schema_migrations WHERE id='0036_gallery_occurrences'`;
       const previous = process.env.DATABASE_URL;
       process.env.DATABASE_URL = url;
       try {

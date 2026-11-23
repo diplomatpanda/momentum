@@ -8,6 +8,9 @@ const SCHEMA_VERSION = 1;
 const MAX_RAW_MARKDOWN_BYTES = 8 * 1024 * 1024;
 const MAX_RAW_PLAN_BYTES = 32 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
+const DEFAULT_ASSET_BYTES = 50 * 1024 * 1024;
+const MAX_ASSET_BYTES = 512 * 1024 * 1024;
+const MAX_EMBED_RECONCILIATION = 256;
 const EXCLUDED = new Set([
   ".obsidian",
   ".git",
@@ -267,6 +270,99 @@ function validateHash(value, code) {
   if (typeof value !== "string" || !/^[a-f0-9]{64}$/i.test(value)) fail(code);
 }
 
+function validateEmbedMetadata(attachment) {
+  if (!attachment || typeof attachment !== "object")
+    fail("invalid-dry-run-attachment");
+  if (typeof attachment.sourceKey !== "string" || !attachment.sourceKey)
+    fail("invalid-dry-run-attachment");
+  if (
+    typeof attachment.occurrenceLocator !== "string" ||
+    !/^line:\d+:\d+$/.test(attachment.occurrenceLocator)
+  )
+    fail("invalid-dry-run-attachment-occurrence");
+  if (
+    typeof attachment.sourceChecksum !== "string" ||
+    !/^[a-f0-9]{64}$/i.test(attachment.sourceChecksum)
+  )
+    fail("invalid-dry-run-attachment-source-checksum");
+  if (
+    attachment.status !== "hashed" &&
+    attachment.status !== "unresolved" &&
+    attachment.status !== "ambiguous" &&
+    attachment.status !== "missing"
+  )
+    fail("invalid-dry-run-attachment-status");
+  if (attachment.sha256 !== null && attachment.sha256 !== undefined)
+    validateHash(attachment.sha256, "invalid-dry-run-attachment-checksum");
+  if (
+    attachment.size !== null &&
+    attachment.size !== undefined &&
+    (!Number.isSafeInteger(attachment.size) || attachment.size < 0)
+  )
+    fail("invalid-dry-run-attachment-size");
+  if (
+    attachment.position !== undefined &&
+    (!Number.isSafeInteger(attachment.position) || attachment.position < 1)
+  )
+    fail("invalid-dry-run-attachment-position");
+  if (
+    attachment.displayWidthPx !== null &&
+    attachment.displayWidthPx !== undefined &&
+    (!Number.isSafeInteger(attachment.displayWidthPx) ||
+      attachment.displayWidthPx < 1 ||
+      attachment.displayWidthPx > 8192)
+  )
+    fail("invalid-dry-run-attachment-width");
+  if (
+    attachment.status === "hashed" &&
+    (typeof attachment.sha256 !== "string" ||
+      !Number.isSafeInteger(attachment.size) ||
+      attachment.size < 0)
+  )
+    fail("invalid-dry-run-attachment-verification");
+  for (const field of [
+    "rawReference",
+    "rawTarget",
+    "rawFragment",
+    "rawLabel",
+    "rawPipe",
+    "altText",
+    "caption",
+    "sourcePath",
+  ]) {
+    if (
+      attachment[field] !== null &&
+      attachment[field] !== undefined &&
+      typeof attachment[field] !== "string"
+    )
+      fail("invalid-dry-run-attachment-metadata");
+  }
+}
+
+function validateReplacementProposals(value) {
+  if (value === undefined) return;
+  if (
+    !value ||
+    !Array.isArray(value.unchanged) ||
+    !Array.isArray(value.replacements) ||
+    !Array.isArray(value.review) ||
+    value.unchanged.length + value.replacements.length + value.review.length >
+      MAX_EMBED_RECONCILIATION
+  )
+    fail("invalid-attachment-reconciliation");
+  if (value.truncated !== true && value.truncated !== false)
+    fail("invalid-attachment-reconciliation");
+}
+
+function verifyAttachmentSource(attachment, files) {
+  if (attachment.status !== "hashed") return;
+  const sourcePath = relativePath(attachment.sourcePath);
+  const file = files.find((candidate) => candidate.path === sourcePath);
+  if (!file) fail("attachment-source-not-in-snapshot");
+  if (file.size !== attachment.size || file.sha256 !== attachment.sha256)
+    fail("attachment-checksum-mismatch");
+}
+
 function validateManifest(manifest) {
   if (
     !manifest ||
@@ -282,6 +378,9 @@ function validateManifest(manifest) {
   )
     fail("invalid-dry-run-contract");
   validateHash(manifest.source.fingerprint, "invalid-source-fingerprint");
+  for (const attachment of manifest.attachments)
+    validateEmbedMetadata(attachment);
+  validateReplacementProposals(manifest.replacementProposals);
   const seen = new Set();
   for (const file of manifest.source.files) {
     const sourcePath = relativePath(file?.path);
@@ -385,6 +484,13 @@ export async function prepareVaultImportPlan(input) {
     fail("invalid-manifest-bytes");
   validateHash(input.manifestChecksum, "invalid-manifest-checksum");
   const maxRawPlanBytes = input.maxRawPlanBytes ?? MAX_RAW_PLAN_BYTES;
+  const maxAssetBytes = input.maxAssetBytes ?? DEFAULT_ASSET_BYTES;
+  if (
+    !Number.isSafeInteger(maxAssetBytes) ||
+    maxAssetBytes < 1 ||
+    maxAssetBytes > MAX_ASSET_BYTES
+  )
+    fail("invalid-asset-limit");
   if (
     !Number.isSafeInteger(maxRawPlanBytes) ||
     maxRawPlanBytes < 0 ||
@@ -440,6 +546,8 @@ export async function prepareVaultImportPlan(input) {
     fail("snapshot-fingerprint-mismatch");
   if (!sameDirectory(snapshotStat, await fs.lstat(snapshot)))
     fail("snapshot-changed-during-read");
+  for (const attachment of manifest.attachments)
+    verifyAttachmentSource(attachment, collected.files);
 
   const recordsByPath = new Map();
   const sourcePathByKey = new Map();
@@ -461,8 +569,7 @@ export async function prepareVaultImportPlan(input) {
 
   const attachmentsByPath = new Map();
   for (const attachment of manifest.attachments) {
-    if (!attachment || typeof attachment.sourceKey !== "string")
-      fail("invalid-dry-run-attachment");
+    validateEmbedMetadata(attachment);
     const sourcePath = sourcePathByKey.get(attachment.sourceKey);
     if (!sourcePath) fail("attachment-source-not-in-snapshot");
     const refs = attachmentsByPath.get(sourcePath) ?? [];
@@ -474,9 +581,17 @@ export async function prepareVaultImportPlan(input) {
     const records = (recordsByPath.get(file.path) ?? []).sort((a, b) =>
       cmp(a.key, b.key),
     );
-    const attachmentRefs = (attachmentsByPath.get(file.path) ?? []).sort(
-      compareOccurrences,
-    );
+    const attachmentRefs = (attachmentsByPath.get(file.path) ?? [])
+      .sort(compareOccurrences)
+      .map((attachment) => ({
+        ...attachment,
+        delivery:
+          attachment.status !== "hashed"
+            ? { kind: "reference-only", reason: attachment.status }
+            : attachment.size > maxAssetBytes
+              ? { kind: "reference-only", reason: "asset-size-limit" }
+              : { kind: "managed" },
+      }));
     if (["md", "markdown"].includes(file.extension)) {
       if (records.length && file.text === null)
         fail(
@@ -510,6 +625,7 @@ export async function prepareVaultImportPlan(input) {
       batchId: manifest.batch.id,
       manifestChecksum: input.manifestChecksum,
       sourceFingerprint: manifest.source.fingerprint,
+      maxAssetBytes,
     },
     report: {
       status: "ready",
@@ -523,5 +639,13 @@ export async function prepareVaultImportPlan(input) {
         : 0,
     },
     files,
+    replacementProposals: clone(
+      manifest.replacementProposals ?? {
+        unchanged: [],
+        replacements: [],
+        review: [],
+        truncated: false,
+      },
+    ),
   };
 }

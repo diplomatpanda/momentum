@@ -1,4 +1,9 @@
 import { canonicalJson, provenance, validateBundle } from "./m20-export.mjs";
+import {
+  GALLERY_OCCURRENCE_MIGRATION,
+  insertGalleryOccurrenceRow,
+  readGalleryOccurrenceRows,
+} from "./m24-gallery-occurrence-storage.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -864,7 +869,7 @@ const MOVEMENT_AGENT = {
   version: 1,
 };
 
-async function assertDisposableDestination(tx, state) {
+async function assertDisposableDestination(tx, state, galleryOccurrences) {
   if (!/^momentum_m20_[a-z0-9_]+$/i.test(state.name))
     throw new Error(
       "restore requires an explicitly named disposable M20 destination",
@@ -922,8 +927,16 @@ async function assertDisposableDestination(tx, state) {
     LEDGER_MIGRATION,
   ];
   const portfolioMigrationIds = [...ledgerMigrationIds, PORTFOLIO_MIGRATION];
+  const hasImportedGallerySchema =
+    canonicalJson(migrationIds) ===
+    canonicalJson([...portfolioMigrationIds, GALLERY_OCCURRENCE_MIGRATION]);
+  if (galleryOccurrences !== undefined && !hasImportedGallerySchema)
+    throw new Error(
+      "imported gallery bundle requires the gallery occurrence migration",
+    );
   const hasPortfolioSchema =
-    canonicalJson(migrationIds) === canonicalJson(portfolioMigrationIds);
+    canonicalJson(migrationIds) === canonicalJson(portfolioMigrationIds) ||
+    hasImportedGallerySchema;
   const hasCollectionsSchema =
     canonicalJson(migrationIds) ===
       canonicalJson([...interactionsMigrationIds, COLLECTIONS_MIGRATION]) ||
@@ -987,11 +1000,20 @@ async function assertDisposableDestination(tx, state) {
     ...(hasCollectionsSchema ? COLLECTIONS_PUBLIC_TABLES : []),
     ...(hasLedgerOrPortfolioSchema ? LEDGER_PUBLIC_TABLES : []),
     ...(hasPortfolioSchema ? PORTFOLIO_PUBLIC_TABLES : []),
+    ...(hasImportedGallerySchema ? ["content_item_gallery_occurrences"] : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
       "destination schema inventory is not the exact disposable schema",
     );
+  if (hasImportedGallerySchema && galleryOccurrences === undefined) {
+    const [row] =
+      await tx`SELECT EXISTS (SELECT 1 FROM content_item_gallery_occurrences) AS present`;
+    if (row.present)
+      throw new Error(
+        "destination contains gallery occurrence state outside the portable bundle",
+      );
+  }
   if (hasCollectionsSchema) {
     const [collectionState] = await tx`
       SELECT EXISTS (
@@ -1618,10 +1640,24 @@ export async function restoreToDisposable({
     await import("../tests/disposable-database.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const plan = await buildRestorePlan(bundleDirectory);
+  let galleryOccurrences;
   if (mediaProfile !== undefined) {
     const { validateMediaPortableProjection } =
       await import("./m24-media-portable-profile.mjs");
     const validatedProfile = validateMediaPortableProjection(mediaProfile);
+    galleryOccurrences = validatedProfile.manifest.galleryOccurrences;
+    if (galleryOccurrences !== undefined) {
+      const expectedNote = validatedProfile.rows.find(
+        (row) => row.type === "content_item",
+      );
+      if (
+        plan.orderedRows.length !== 1 ||
+        canonicalJson(plan.orderedRows[0]) !== canonicalJson(expectedNote)
+      )
+        throw new Error(
+          "imported gallery source note does not match restore bundle",
+        );
+    }
     const profileRows = validatedProfile.rows.filter(
       (row) => row.type === "attachment",
     );
@@ -1653,7 +1689,7 @@ export async function restoreToDisposable({
     );
   }
   const capabilities = await state.begin((tx) =>
-    assertDisposableDestination(tx, state),
+    assertDisposableDestination(tx, state, galleryOccurrences),
   );
   if (plan.grouping && !capabilities.hasGroupingSchema)
     throw new Error(
@@ -1669,7 +1705,11 @@ export async function restoreToDisposable({
         hashtextextended(${`momentum:m20:restore:${state.name}`}, 0)
       )
     `;
-    const destination = await assertDisposableDestination(tx, state);
+    const destination = await assertDisposableDestination(
+      tx,
+      state,
+      galleryOccurrences,
+    );
     if (plan.grouping && !destination.hasGroupingSchema)
       throw new Error(
         "grouped quest bundle requires the 0019_quest_grouping migration",
@@ -1705,11 +1745,18 @@ export async function restoreToDisposable({
         : projectedActual;
     const actualMedia = await existingMediaRows(tx);
     const actualBlobs = await existingMediaBlobs(tx);
-    if (hasRows(counts)) {
+    const actualOccurrences =
+      galleryOccurrences === undefined
+        ? []
+        : await readGalleryOccurrenceRows(tx);
+    if (hasRows(counts) || actualOccurrences.length) {
       const rowsEqual = equalRows(plan.orderedRows, actual);
       const mediaEqual = equalMediaRows(plan.mediaAttachments, actualMedia);
       const blobsEqual = equalMediaBlobs(plan.mediaAttachments, actualBlobs);
-      if (rowsEqual && mediaEqual && blobsEqual) {
+      const occurrencesEqual =
+        canonicalJson(actualOccurrences) ===
+        canonicalJson(galleryOccurrences ?? []);
+      if (rowsEqual && mediaEqual && blobsEqual && occurrencesEqual) {
         // Replay verification/repair remains allowed, but only after the
         // locked destination has been proven equal. Divergent state fails
         // before any filesystem publication.
@@ -1719,6 +1766,9 @@ export async function restoreToDisposable({
           counts: plan.counts,
           pendingAttachments: plan.pendingAttachments,
           restoredMedia: plan.mediaAttachments.length,
+          ...(galleryOccurrences === undefined
+            ? {}
+            : { restoredGalleryOccurrences: galleryOccurrences.length }),
           restoredRelations: plan.noteRelations
             ? grouped(plan.rows, "note_relation").length
             : 0,
@@ -1726,7 +1776,7 @@ export async function restoreToDisposable({
         };
       }
       throw new Error(
-        `destination is nonempty or conflicts with the bundle (${rowsEqual ? "media attachment or blob mismatch" : firstRowMismatch(plan.orderedRows, actual)})`,
+        `destination is nonempty or conflicts with the bundle (${rowsEqual ? (occurrencesEqual ? "media attachment or blob mismatch" : "gallery occurrence mismatch") : firstRowMismatch(plan.orderedRows, actual)})`,
       );
     }
     // Keep the advisory destination fence while publishing bytes. A second
@@ -1742,12 +1792,17 @@ export async function restoreToDisposable({
       await insertRow(tx, row, {
         hasGroupingSchema: destination.hasGroupingSchema,
       });
+    for (const row of galleryOccurrences ?? [])
+      await insertGalleryOccurrenceRow(tx, row);
     return {
       mode: "restored",
       counts: plan.counts,
       restoredRecords: plan.orderedRows.length,
       pendingAttachments: plan.pendingAttachments,
       restoredMedia: plan.mediaAttachments.length,
+      ...(galleryOccurrences === undefined
+        ? {}
+        : { restoredGalleryOccurrences: galleryOccurrences.length }),
       restoredRelations: plan.noteRelations
         ? grouped(plan.rows, "note_relation").length
         : 0,

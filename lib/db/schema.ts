@@ -319,10 +319,74 @@ export const contentItemAttachments = pgTable(
       table.ownerKey,
       table.checksumSha256,
     ),
+    ownerItemIdUnique: unique(
+      "content_item_attachments_owner_item_id_unique",
+    ).on(table.ownerKey, table.contentItemId, table.id),
   }),
 );
 
 export type ContentItemAttachment = typeof contentItemAttachments.$inferSelect;
+
+export const contentItemGalleryOccurrences = pgTable(
+  "content_item_gallery_occurrences",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    occurrenceKey: text("occurrence_key").notNull(),
+    contentItemId: uuid("content_item_id").notNull(),
+    sourceVersion: integer("source_version").notNull(),
+    sourceChecksumSha256: text("source_checksum_sha256").notNull(),
+    occurrenceLocator: text("occurrence_locator").notNull(),
+    sourcePosition: integer("source_position").notNull(),
+    rawReference: text("raw_reference").notNull(),
+    rawTarget: text("raw_target"),
+    rawFragment: text("raw_fragment"),
+    rawPipe: text("raw_pipe"),
+    caption: text("caption"),
+    altText: text("alt_text"),
+    confirmedWidth: integer("confirmed_width"),
+    status: text("status").notNull(),
+    attachmentId: uuid("attachment_id"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.ownerKey, table.occurrenceKey] }),
+    itemPositionUnique: unique("gallery_occurrences_item_position_unique").on(
+      table.ownerKey,
+      table.contentItemId,
+      table.sourcePosition,
+    ),
+    itemAttachmentUnique: unique(
+      "gallery_occurrences_item_attachment_unique",
+    ).on(table.ownerKey, table.contentItemId, table.attachmentId),
+    itemPositionIdx: index("gallery_occurrences_item_position_idx").on(
+      table.ownerKey,
+      table.contentItemId,
+      table.sourcePosition,
+    ),
+    noteFk: foreignKey({
+      columns: [table.ownerKey, table.contentItemId],
+      foreignColumns: [contentItems.ownerKey, contentItems.id],
+      name: "gallery_occurrences_note_fk",
+    }).onDelete("cascade"),
+    attachmentFk: foreignKey({
+      columns: [table.ownerKey, table.contentItemId, table.attachmentId],
+      foreignColumns: [
+        contentItemAttachments.ownerKey,
+        contentItemAttachments.contentItemId,
+        contentItemAttachments.id,
+      ],
+      name: "gallery_occurrences_attachment_fk",
+    }).onDelete("restrict"),
+  }),
+);
+
+export type ContentItemGalleryOccurrence =
+  typeof contentItemGalleryOccurrences.$inferSelect;
 
 export const projects = pgTable("projects", {
   id: uuid("id").primaryKey(),

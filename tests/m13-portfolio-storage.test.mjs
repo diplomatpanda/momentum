@@ -23,7 +23,13 @@ test("0027 readiness and held-order markers are exact", async () => {
   );
 
   assert.match(readiness, /'0027_portfolio'/);
-  assert.match(readiness, /migration\.length !== 27/);
+  const activeMigrations = migrationFiles.filter((file) =>
+    file.endsWith(".sql"),
+  );
+  assert.match(
+    readiness,
+    new RegExp(`migration\\.length !== ${activeMigrations.length}\\b`),
+  );
   for (const field of [
     "priority",
     "target_start_date",

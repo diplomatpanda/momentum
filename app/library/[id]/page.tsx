@@ -7,6 +7,10 @@ import LibraryItemEditor, {
 import { LibraryItemPreview } from "../../../components/library-item-preview";
 import { LibraryMediaGallery } from "../../../components/library-media-gallery";
 import { listContentItemAttachments } from "../../../lib/db/attachments";
+import {
+  listGalleryOccurrences,
+  type GalleryOccurrenceView,
+} from "../../../lib/db/gallery-occurrences";
 import { getContentItem } from "../../../lib/db/library";
 import { getLibraryPreview } from "../../../lib/db/previews";
 import { isItemId } from "../../../lib/db/http";
@@ -66,6 +70,13 @@ export default async function LibraryItemPage({
       listForwardNoteRelations(id).catch(() => []),
       listBacklinkNoteRelations(id).catch(() => []),
     ]);
+  let occurrences: GalleryOccurrenceView[] = [];
+  let occurrenceReadError = false;
+  try {
+    occurrences = await listGalleryOccurrences(id);
+  } catch {
+    occurrenceReadError = true;
+  }
   return (
     <>
       <LibraryItemEditor
@@ -98,6 +109,32 @@ export default async function LibraryItemPage({
           caption: attachment.caption,
           version: attachment.version,
         }))}
+        occurrences={occurrences.map((occurrence) => ({
+          occurrenceKey: occurrence.occurrenceKey,
+          sourcePosition: occurrence.sourcePosition,
+          rawReference: occurrence.rawReference,
+          rawTarget: occurrence.rawTarget,
+          rawFragment: occurrence.rawFragment,
+          rawPipe: occurrence.rawPipe,
+          caption: occurrence.caption,
+          altText: occurrence.altText,
+          confirmedWidth: occurrence.confirmedWidth,
+          status: occurrence.status as "resolved" | "unresolved" | "ambiguous",
+          attachment: occurrence.attachment
+            ? {
+                id: occurrence.attachment.id,
+                contentItemId: occurrence.attachment.contentItemId,
+                sourceKey: occurrence.attachment.sourceKey,
+                originalReference: occurrence.attachment.originalReference,
+                detectedMediaType: occurrence.attachment.detectedMediaType,
+                byteSize: occurrence.attachment.byteSize,
+                position: occurrence.attachment.position,
+                caption: occurrence.attachment.caption,
+                version: occurrence.attachment.version,
+              }
+            : null,
+        }))}
+        occurrenceReadError={occurrenceReadError}
       />
       {item.status === "active" && <LibrarySuggestionPanel itemId={id} />}
       <LibraryNoteGraph forward={forward} backlinks={backlinks} />

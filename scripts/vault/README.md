@@ -45,10 +45,19 @@ mapping checksum. A rename proposal needs unchanged bytes and a shared
 identity or a unique old and new checksum match. It retains both keys for
 owner review.
 
-Attachments record the source-relative path, owning record, size, SHA-256, and
-whether hashing succeeded. Unsupported Markdown bytes remain accounted for as
-preserved originals. The portable report contains aggregate counts and
-statuses without private source or batch details.
+Attachments record the source-relative path, owning record, authored occurrence
+locator and position, raw target/fragment/pipe values, and whether hashing
+succeeded. Verified `size`/`sha256` are present only when bytes were read
+stably. Markdown `altText` and `caption` are emitted only for explicit Markdown
+syntax; a numeric wiki pipe becomes `displayWidthPx` only when it is between 1
+and 8192 pixels. Missing or ambiguous embeds remain unresolved metadata and do
+not create an asset. A prior private manifest adds a bounded
+`replacementProposals` review: unchanged occurrence keys can be replayed,
+changed checksums are proposed for review, and source-checksum or metadata drift
+fails closed into review. Duplicate occurrences compare by source key plus
+locator, so shared bytes do not collapse authored occurrences. Unsupported
+Markdown bytes remain accounted for as preserved originals. The portable report
+contains aggregate counts and statuses without private source or batch details.
 
 ## M26-02 fixture preflight
 
@@ -67,3 +76,8 @@ reparse/symlink path, hardlink, invalid manifest checksum, or contract mismatch
 fails closed before a plan is returned. The module has no standalone CLI and
 must be exercised with synthetic fixtures until a later task defines the
 durable import boundary.
+
+Preflight uses a 50 MiB per-asset limit by default. The caller can supply the
+effective managed-asset limit with `maxAssetBytes` up to 512 MiB. A reference
+above the limit retains its original source, size, and checksum in the private
+plan. Its reference-only delivery decision prevents a managed attachment write.

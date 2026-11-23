@@ -17,6 +17,25 @@ export type LibraryGalleryAttachment = {
   position: number;
   caption: string | null;
   version: number;
+  occurrenceKey?: string;
+  status?: "resolved" | "unresolved" | "ambiguous";
+  altText?: string | null;
+  confirmedWidth?: number | null;
+  sourcePosition?: number;
+};
+
+export type LibraryGalleryOccurrence = {
+  occurrenceKey: string;
+  sourcePosition: number;
+  rawReference: string;
+  rawTarget: string | null;
+  rawFragment: string | null;
+  rawPipe: string | null;
+  caption: string | null;
+  altText: string | null;
+  confirmedWidth: number | null;
+  status: "resolved" | "unresolved" | "ambiguous";
+  attachment: LibraryGalleryAttachment | null;
 };
 
 type CaptionAttachment = Pick<
@@ -39,6 +58,53 @@ function orderAttachments(attachments: LibraryGalleryAttachment[]) {
   );
 }
 
+function combineGalleryItems(
+  attachments: LibraryGalleryAttachment[],
+  occurrences: LibraryGalleryOccurrence[],
+  itemId: string,
+) {
+  if (!occurrences.length) return orderAttachments(attachments);
+  const referenced = new Set<string>();
+  const items = occurrences.map((occurrence) => {
+    if (occurrence.attachment) {
+      referenced.add(occurrence.attachment.id);
+      return {
+        ...occurrence.attachment,
+        occurrenceKey: occurrence.occurrenceKey,
+        status: occurrence.status,
+        altText: occurrence.altText,
+        confirmedWidth: occurrence.confirmedWidth,
+        sourcePosition: occurrence.sourcePosition,
+      };
+    }
+    return {
+      id: `occurrence:${occurrence.occurrenceKey}`,
+      contentItemId: itemId,
+      sourceKey: `occurrence:${occurrence.occurrenceKey}`,
+      originalReference: occurrence.rawReference,
+      detectedMediaType: "application/octet-stream",
+      byteSize: 0,
+      position: occurrence.sourcePosition,
+      caption: occurrence.caption,
+      version: 1,
+      occurrenceKey: occurrence.occurrenceKey,
+      status:
+        occurrence.status === "resolved" ? "unresolved" : occurrence.status,
+      altText: occurrence.altText,
+      confirmedWidth: occurrence.confirmedWidth,
+      sourcePosition: occurrence.sourcePosition,
+    };
+  });
+  return orderAttachments([
+    ...items,
+    ...attachments.filter((attachment) => !referenced.has(attachment.id)),
+  ]);
+}
+
+function isPlaceholder(attachment: LibraryGalleryAttachment) {
+  return attachment.status !== undefined && attachment.status !== "resolved";
+}
+
 function mergeAttachmentRows(
   current: LibraryGalleryAttachment[],
   incoming: LibraryGalleryAttachment[],
@@ -46,20 +112,31 @@ function mergeAttachmentRows(
   const currentById = new Map(
     current.map((attachment) => [attachment.id, attachment]),
   );
-  return orderAttachments(
-    incoming.map((attachment) => {
+  return orderAttachments([
+    ...current.filter(isPlaceholder),
+    ...incoming.map((attachment) => {
       const previous = currentById.get(attachment.id);
+      const viewFields = previous
+        ? {
+            occurrenceKey: previous.occurrenceKey,
+            status: previous.status,
+            altText: previous.altText,
+            confirmedWidth: previous.confirmedWidth,
+            sourcePosition: previous.sourcePosition,
+          }
+        : {};
       if (!previous || attachment.version >= previous.version)
-        return attachment;
+        return { ...attachment, ...viewFields };
       // A delayed reorder response may carry an older caption version. Keep
       // its position, but never let it overwrite a newer caption.
       return {
         ...attachment,
+        ...viewFields,
         caption: previous.caption,
         version: previous.version,
       };
     }),
-  );
+  ]);
 }
 
 function mergeCaptionAttachment(
@@ -86,15 +163,19 @@ export function LibraryMediaGallery({
   itemId,
   itemTitle,
   attachments,
+  occurrences = [],
+  occurrenceReadError = false,
   canReorder = true,
 }: {
   itemId: string;
   itemTitle: string;
   attachments: LibraryGalleryAttachment[];
+  occurrences?: LibraryGalleryOccurrence[];
+  occurrenceReadError?: boolean;
   canReorder?: boolean;
 }) {
   const [orderedAttachments, setOrderedAttachments] = useState(() =>
-    orderAttachments(attachments),
+    combineGalleryItems(attachments, occurrences, itemId),
   );
   const [activeId, setActiveId] = useState<string | null>(
     orderedAttachments[0]?.id ?? null,
@@ -163,18 +244,31 @@ export function LibraryMediaGallery({
     const currentIndex = orderedAttachments.findIndex(
       (attachment) => attachment.id === id,
     );
-    const nextIndex = currentIndex + direction;
+    if (currentIndex < 0 || isPlaceholder(orderedAttachments[currentIndex]))
+      return;
+    const resolvedIndexes = orderedAttachments
+      .map((attachment, index) => (isPlaceholder(attachment) ? -1 : index))
+      .filter((index): index is number => index >= 0);
+    const resolvedIndex = resolvedIndexes.indexOf(currentIndex);
+    const nextResolvedIndex = resolvedIndex + direction;
     if (
-      currentIndex < 0 ||
-      nextIndex < 0 ||
-      nextIndex >= orderedAttachments.length
+      resolvedIndex < 0 ||
+      nextResolvedIndex < 0 ||
+      nextResolvedIndex >= resolvedIndexes.length
     )
       return;
+    const nextIndex = resolvedIndexes[nextResolvedIndex];
+    if (nextIndex < 0 || nextIndex >= orderedAttachments.length) return;
     const nextOrder = [...orderedAttachments];
-    [nextOrder[currentIndex], nextOrder[nextIndex]] = [
-      nextOrder[nextIndex],
-      nextOrder[currentIndex],
-    ];
+    const currentPosition = nextOrder[currentIndex].position;
+    nextOrder[currentIndex] = {
+      ...nextOrder[currentIndex],
+      position: nextOrder[nextIndex].position,
+    };
+    nextOrder[nextIndex] = {
+      ...nextOrder[nextIndex],
+      position: currentPosition,
+    };
     focusAfterOrder.current = id;
     setReorderingId(id);
     setOrderMessage(null);
@@ -185,18 +279,20 @@ export function LibraryMediaGallery({
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            expectedRows: orderedAttachments.map(
-              ({ id: attachmentId, sourceKey, position, version }) => ({
+            expectedRows: orderedAttachments
+              .filter((attachment) => !isPlaceholder(attachment))
+              .map(({ id: attachmentId, sourceKey, position, version }) => ({
                 id: attachmentId,
                 sourceKey,
                 position,
                 version,
-              }),
-            ),
-            nextOrder: nextOrder.map(({ id: attachmentId }, position) => ({
-              id: attachmentId,
-              position,
-            })),
+              })),
+            nextOrder: nextOrder
+              .filter((attachment) => !isPlaceholder(attachment))
+              .map(({ id: attachmentId, position }) => ({
+                id: attachmentId,
+                position,
+              })),
           }),
         },
       );
@@ -341,9 +437,16 @@ export function LibraryMediaGallery({
       setCaptionSavingId(null);
     }
   };
+  const placeholderActive = isPlaceholder(active);
   const attachmentUrl = `/api/library/${encodeURIComponent(itemId)}/attachments/${encodeURIComponent(active.id)}`;
   const unavailableActive = unavailable[active.id] === true;
-  const canInline = inlineImage(active.detectedMediaType) && !unavailableActive;
+  const canInline =
+    !placeholderActive &&
+    inlineImage(active.detectedMediaType) &&
+    !unavailableActive;
+  const placeholderWidth = active.confirmedWidth
+    ? { maxWidth: `min(100%, ${active.confirmedWidth}px)` }
+    : undefined;
 
   return (
     <section
@@ -383,9 +486,15 @@ export function LibraryMediaGallery({
       </div>
       <p className="media-gallery-context">
         {orderedAttachments.length}{" "}
-        {orderedAttachments.length === 1 ? "item" : "items"} in source order for{" "}
-        {itemTitle}.
+        {orderedAttachments.length === 1 ? "item" : "items"} in gallery order
+        for {itemTitle}.
       </p>
+      {occurrenceReadError && (
+        <p className="media-gallery-order-status" role="alert">
+          Imported gallery references are temporarily unavailable. The saved
+          attachments remain visible; reload to try again.
+        </p>
+      )}
       <div className="media-gallery-stage" aria-live="polite">
         <button
           type="button"
@@ -397,10 +506,30 @@ export function LibraryMediaGallery({
           <ChevronLeft aria-hidden="true" />
         </button>
         <figure className="media-gallery-figure">
-          {canInline ? (
+          {placeholderActive ? (
+            <div
+              className="media-gallery-unavailable media-gallery-occurrence-placeholder"
+              role="status"
+              style={placeholderWidth}
+              aria-label={`${active.status === "ambiguous" ? "Ambiguous" : "Unresolved"} source media reference`}
+            >
+              <ImageOff aria-hidden="true" />
+              <strong>
+                {active.status === "ambiguous"
+                  ? "Ambiguous media reference"
+                  : "Media not available"}
+              </strong>
+              <span>{active.originalReference}</span>
+              <span>
+                The source reference is preserved; no asset bytes were imported.
+              </span>
+            </div>
+          ) : canInline ? (
             <img
               src={attachmentUrl}
+              style={placeholderWidth}
               alt={
+                active.altText ||
                 active.caption ||
                 `${mediaLabel(active.detectedMediaType)} ${activeIndex + 1} from ${itemTitle}`
               }
@@ -439,7 +568,7 @@ export function LibraryMediaGallery({
               Source note · {active.originalReference}
             </Link>
           </figcaption>
-          {canReorder && (
+          {canReorder && !placeholderActive && (
             <div className="media-gallery-caption-editor">
               {editingCaptionId === active.id ? (
                 <form
@@ -549,6 +678,16 @@ export function LibraryMediaGallery({
             const label =
               attachment.caption?.trim() || `gallery item ${index + 1}`;
             const moving = reorderingId === attachment.id;
+            const resolvedIndexes = orderedAttachments
+              .map((candidate, candidateIndex) =>
+                isPlaceholder(candidate) ? -1 : candidateIndex,
+              )
+              .filter(
+                (candidateIndex): candidateIndex is number =>
+                  candidateIndex >= 0,
+              );
+            const resolvedIndex = resolvedIndexes.indexOf(index);
+            const fixed = isPlaceholder(attachment);
             return (
               <div className="media-gallery-thumb" key={attachment.id}>
                 <button
@@ -564,20 +703,27 @@ export function LibraryMediaGallery({
                 <div className="media-gallery-thumb-order">
                   <button
                     type="button"
-                    aria-label={`Move ${label} earlier`}
+                    aria-label={`Move earlier for ${label}`}
                     onClick={() => void moveAttachment(attachment.id, -1)}
-                    disabled={moving || reorderingId !== null || index === 0}
+                    disabled={
+                      fixed ||
+                      moving ||
+                      reorderingId !== null ||
+                      resolvedIndex <= 0
+                    }
                   >
                     Move earlier
                   </button>
                   <button
                     type="button"
-                    aria-label={`Move ${label} later`}
+                    aria-label={`Move later for ${label}`}
                     onClick={() => void moveAttachment(attachment.id, 1)}
                     disabled={
+                      fixed ||
                       moving ||
                       reorderingId !== null ||
-                      index === orderedAttachments.length - 1
+                      resolvedIndex < 0 ||
+                      resolvedIndex === resolvedIndexes.length - 1
                     }
                   >
                     Move later

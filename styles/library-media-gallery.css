@@ -54,6 +54,13 @@
   object-fit: contain;
 }
 
+.media-gallery-occurrence-placeholder {
+  justify-self: center;
+  width: 100%;
+  min-height: 180px;
+  border: 1px dashed var(--line);
+}
+
 .media-gallery-figure > img {
   max-height: 560px;
 }

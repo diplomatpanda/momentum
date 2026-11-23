@@ -13,6 +13,7 @@ import {
   validateSourceKey,
 } from "../asset-storage";
 import { getDb } from "./client";
+import { reservedGalleryPositions } from "./gallery-occurrences";
 import {
   contentAssetBlobs,
   contentItemAttachments,
@@ -310,6 +311,11 @@ export async function createContentItemAttachment(
       .for("update")
       .limit(1);
     if (!item) throw new Error("Library item not found.");
+    const reserved = await reservedGalleryPositions(tx, valid.itemId);
+    if (reserved.has(valid.position))
+      throw new Error(
+        "Attachment position is reserved by an imported gallery occurrence.",
+      );
     const [existing] = await tx
       .select()
       .from(contentItemAttachments)
@@ -585,6 +591,7 @@ export async function reorderGallery(input: {
       )
       .orderBy(asc(contentItemAttachments.id))
       .for("update");
+    const reservedPositions = await reservedGalleryPositions(tx, input.itemId);
     const currentById = new Map(current.map((row) => [row.id, row]));
     let matches = current.length === expected.ids.size;
     if (matches) {
@@ -607,7 +614,10 @@ export async function reorderGallery(input: {
         left.createdAt.getTime() - right.createdAt.getTime() ||
         left.id.localeCompare(right.id),
     );
-    if (!matches) {
+    if (
+      !matches ||
+      input.nextOrder.some((row) => reservedPositions.has(row.position))
+    ) {
       return {
         attachments: currentOrdered,
         fingerprint: galleryFingerprint(currentOrdered),

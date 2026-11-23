@@ -33,6 +33,7 @@ function genericRecord(row) {
 function genericManifest(projection, rows) {
   const manifest = { ...projection.manifest };
   delete manifest.profile;
+  delete manifest.galleryOccurrences;
   return {
     ...manifest,
     recordOrder: NOTE_RELATION_RECORD_ORDER,

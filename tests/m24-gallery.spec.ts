@@ -171,7 +171,7 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
       WHERE content_item_id = ${item.id} AND source_key = 'embed:first'
     `;
     await gallery
-      .getByRole("button", { name: "Move Video fallback earlier" })
+      .getByRole("button", { name: "Move earlier for Video fallback" })
       .click();
     await expect(
       gallery.getByText("The gallery changed elsewhere.", { exact: false }),
@@ -247,7 +247,7 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
     await expect(gallery).not.toContainText("Asset unavailable");
     await expect(image).not.toHaveCSS("animation-name", "media-gallery-fade");
     const moveVideoEarlier = gallery.getByRole("button", {
-      name: "Move Video fallback earlier",
+      name: "Move earlier for Video fallback",
     });
     await moveVideoEarlier.click();
     await expect(
@@ -279,7 +279,7 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
       await route.abort("failed");
     });
     await reloadedGallery
-      .getByRole("button", { name: "Move Owner caption later" })
+      .getByRole("button", { name: "Move later for Owner caption" })
       .click();
     await expect(reloadedGallery.getByRole("status")).toContainText(
       "Reload to verify the authoritative gallery order",
