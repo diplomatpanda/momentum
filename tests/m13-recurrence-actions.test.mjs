@@ -26,7 +26,14 @@ async function importDal(databaseUrl) {
   }
 }
 
-async function seedRecurrence(sql, { occurrenceKey = "rec:2026-03-02" } = {}) {
+async function seedRecurrence(
+  sql,
+  {
+    occurrenceKey = "rec:2026-03-02",
+    originalScheduledOn = "2026-03-02",
+    effectiveDueOn = "2026-03-04",
+  } = {},
+) {
   const now = "2026-03-01T12:00:00.000Z";
   const templateId = randomUUID();
   const recurrenceId = randomUUID();
@@ -50,8 +57,8 @@ async function seedRecurrence(sql, { occurrenceKey = "rec:2026-03-02" } = {}) {
       (id,owner_key,recurrence_id,occurrence_key,original_scheduled_on,
        effective_scheduled_on,effective_due_on,state,version)
     VALUES
-      (${occurrenceId},'local',${recurrenceId},${occurrenceKey},'2026-03-02',
-       '2026-03-02','2026-03-04','pending',1)
+      (${occurrenceId},'local',${recurrenceId},${occurrenceKey},${originalScheduledOn},
+       ${originalScheduledOn},${effectiveDueOn},'pending',1)
   `;
   return { recurrenceId, occurrenceId, occurrenceKey };
 }
@@ -108,6 +115,8 @@ test(
 
         const resched = await seedRecurrence(sql, {
           occurrenceKey: "rec:2026-03-03",
+          originalScheduledOn: "2026-03-03",
+          effectiveDueOn: "2026-03-05",
         });
         const rescheduleRequest = randomUUID();
         const moved = await rescheduleRecurrenceOccurrence({
