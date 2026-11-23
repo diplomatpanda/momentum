@@ -126,6 +126,13 @@ test("persisted Movement scopes reject malformed or mode-incompatible sources", 
     }),
     null,
   );
+  assert.equal(
+    parseScope({
+      ...liveScope,
+      guideSources: [{ ...liveScope.guideSources[0], injected: true }],
+    }),
+    null,
+  );
 });
 
 test("coordinator output is canonical and cannot cite outside scope", () => {

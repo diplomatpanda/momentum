@@ -57,6 +57,21 @@ function parseGuideSources(value: unknown, runKind: RunScope["kind"]) {
       return null;
     const row = entry as Record<string, unknown>;
     if (
+      Object.keys(row).some(
+        (key) =>
+          ![
+            "kind",
+            "id",
+            "version",
+            "checksum",
+            "title",
+            "body",
+            "href",
+          ].includes(key),
+      )
+    )
+      return null;
+    if (
       typeof row.kind !== "string" ||
       !sourceAllowedForKind(runKind, row.kind) ||
       !UUID_V4.test(String(row.id)) ||
