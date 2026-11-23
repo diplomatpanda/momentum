@@ -85,6 +85,12 @@ re-resolves, sorts candidates, rewrites raw text, or silently reactivates a
 retired row. Ambiguous and unresolved rows retain null canonical targets and
 their original candidate evidence.
 
+Within the appended relation record type, canonical order is source item ID,
+occurrence locator, then durable relation ID. This preserves authored reader
+order and uses the ID only as a deterministic tie-breaker. Source checksums
+accept case-insensitive hexadecimal input and compare in lowercase; raw target
+and anchor strings remain byte-for-byte unchanged.
+
 Grouping-enabled synthetic records add `parentQuestId` and `milestoneId` to
 every quest record. The parent is emitted before its child, and both links are
 validated against the same project before restore. Older bundles may omit both

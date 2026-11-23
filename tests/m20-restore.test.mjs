@@ -223,19 +223,30 @@ test("v3 note relation fixture is deterministic and preserves raw states", async
     assert.equal(plan.grouping, true);
     assert.equal(plan.noteRelations, true);
     assert.equal(plan.mediaAttachments.length, 3);
+    const noteSource = plan.orderedRows.find(
+      (row) => row.type === "content_item" && row.id.endsWith("030"),
+    );
+    const noteTarget = plan.orderedRows.find(
+      (row) => row.type === "content_item" && row.id.endsWith("031"),
+    );
+    assert.equal(noteSource.record.status, "archived");
+    assert.equal(noteSource.record.version, 4);
+    assert.equal(noteTarget.record.status, "archived");
+    assert.equal(noteTarget.record.version, 3);
     const relations = plan.orderedRows.filter(
       (row) => row.type === "note_relation",
     );
     assert.equal(relations.length, 4);
-    assert.deepEqual(relations[1].record.targetCandidateIds, [
+    assert.equal(relations[0].record.occurrenceLocator, "line:1:0");
+    assert.equal(relations[1].record.relationStatus, "retired");
+    assert.deepEqual(relations[2].record.targetCandidateIds, [
       "00000000-0000-4000-8000-000000000031",
       "00000000-0000-4000-8000-000000000032",
     ]);
-    assert.equal(relations[1].record.targetStatus, "ambiguous");
-    assert.equal(relations[2].record.targetStatus, "unresolved");
-    assert.equal(relations[2].record.anchorStatus, "missing");
-    assert.equal(relations[3].record.relationStatus, "retired");
-    assert.equal(relations[3].record.retiredAt, "2026-01-03T05:04:05.123456Z");
+    assert.equal(relations[2].record.targetStatus, "ambiguous");
+    assert.equal(relations[3].record.targetStatus, "unresolved");
+    assert.equal(relations[3].record.anchorStatus, "missing");
+    assert.equal(relations[1].record.retiredAt, "2026-01-03T05:04:05.123456Z");
     assert.equal((await dryRunRestore(firstBundle)).noteRelations, true);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -708,6 +719,49 @@ test(
 );
 
 test(
+  "grouping restore remains valid on the 0019-only disposable schema",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "grouping-only");
+      await exportSyntheticGroupingFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_grouping_only",
+        async (database) => {
+          await database.sql`DROP TABLE note_relations`;
+          await database.sql`
+            DELETE FROM schema_migrations WHERE id = '0020_note_relations'
+          `;
+          const first = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+          });
+          assert.equal(first.mode, "restored");
+          const [edges] = await database.sql`
+            SELECT count(*) AS grouped_edges
+            FROM quests
+            WHERE parent_quest_id IS NOT NULL OR milestone_id IS NOT NULL
+          `;
+          assert.equal(Number(edges.grouped_edges), 2);
+          const replay = await restoreToDisposable({
+            sandbox: await database.openRestoreSandbox(),
+            bundleDirectory: bundle,
+            disposable: true,
+          });
+          assert.equal(replay.mode, "replay");
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "legacy replay reads grouped columns, rejects grouped-first conflicts, and permits null legacy replay",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
   async () => {
@@ -832,12 +886,33 @@ test(
           ]);
           assert.equal(rows[2].target_status, "unresolved");
           assert.equal(rows[3].relation_status, "retired");
+          const uppercaseBundle = join(root, "relations-uppercase");
+          await exportSyntheticNoteRelationFixture(uppercaseBundle);
+          const uppercaseRows = (
+            await readFile(join(uppercaseBundle, "records.jsonl"), "utf8")
+          )
+            .trimEnd()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+          for (const row of uppercaseRows.filter(
+            (entry) => entry.type === "note_relation",
+          )) {
+            row.record.sourceChecksum = row.record.sourceChecksum.toUpperCase();
+            row.recordSha256 = digest(
+              canonicalJson({
+                type: row.type,
+                id: row.id,
+                record: row.record,
+              }),
+            );
+          }
+          await rewriteRecords(uppercaseBundle, uppercaseRows);
           await database.sql`
             UPDATE note_relations SET source_checksum = upper(source_checksum)
           `;
           const replay = await restoreToDisposable({
             sandbox: await database.openRestoreSandbox(),
-            bundleDirectory: bundle,
+            bundleDirectory: uppercaseBundle,
             disposable: true,
             assetRoot,
           });

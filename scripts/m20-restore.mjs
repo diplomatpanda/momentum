@@ -389,6 +389,12 @@ function byStableId(a, b) {
   return a.id.localeCompare(b.id);
 }
 
+function byNoteRelationOccurrence(a, b) {
+  const left = `${a.record.sourceItemId}\0${a.record.occurrenceLocator}\0${a.id}`;
+  const right = `${b.record.sourceItemId}\0${b.record.occurrenceLocator}\0${b.id}`;
+  return left.localeCompare(right);
+}
+
 function sortAttempts(rows) {
   const byId = new Map(rows.map((row) => [row.id, row]));
   const visiting = new Set();
@@ -667,6 +673,8 @@ export async function buildRestorePlan(bundleDirectory) {
       typeRows.some((row) => row.record.parentQuestId !== undefined)
     )
       return sortQuests(typeRows);
+    if (type === "note_relation")
+      return [...typeRows].sort(byNoteRelationOccurrence);
     return [...typeRows].sort((a, b) =>
       type === "run_event"
         ? a.record.runId.localeCompare(b.record.runId) ||
@@ -1122,7 +1130,7 @@ async function existingRows(
     rows.push(
       ...mapDbRows(
         "note_relation",
-        await tx`SELECT id,request_id,caller_id,import_id,source_item_id,source_version,source_checksum,occurrence_locator,raw_target,raw_fragment,raw_label,relation_type,target_item_id,target_status,anchor_status,target_candidate_ids,relation_status,retired_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM note_relations WHERE owner_key='local' ORDER BY id`,
+        await tx`SELECT id,request_id,caller_id,import_id,source_item_id,source_version,source_checksum,occurrence_locator,raw_target,raw_fragment,raw_label,relation_type,target_item_id,target_status,anchor_status,target_candidate_ids,relation_status,retired_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM note_relations WHERE owner_key='local' ORDER BY source_item_id,occurrence_locator,id`,
       ),
     );
   return rows;
@@ -1142,6 +1150,8 @@ function normalizeDatabaseValue(value, key = "") {
         normalizeDatabaseValue(childValue, childKey),
       ]),
     );
+  if (typeof value === "string" && key === "sourceChecksum")
+    return value.toLowerCase();
   if (
     typeof value === "string" &&
     /^(?:checkpointAt|createdAt|updatedAt|capturedAt|archivedAt|completedAt|startedAt|finishedAt|at)$/i.test(
@@ -1243,7 +1253,7 @@ async function insertRow(tx, row, { hasGroupingSchema = false } = {}) {
         VALUES(${r.id},${r.runId},${r.body},${r.bodySha256},${r.createdAt}::text::timestamptz)`;
     case "note_relation":
       return tx`INSERT INTO note_relations(id,owner_key,request_id,caller_id,import_id,source_item_id,source_version,source_checksum,occurrence_locator,raw_target,raw_fragment,raw_label,relation_type,target_item_id,target_status,anchor_status,target_candidate_ids,relation_status,retired_at,created_at,updated_at,version)
-        VALUES(${r.id},'local',${r.requestId},${r.callerId},${r.importId},${r.sourceItemId},${r.sourceVersion},${r.sourceChecksum},${r.occurrenceLocator},${r.rawTarget},${r.rawFragment},${r.rawLabel},${r.relationType},${r.targetItemId},${r.targetStatus},${r.anchorStatus},${r.targetCandidateIds},${r.relationStatus},${r.retiredAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
+        VALUES(${r.id},'local',${r.requestId},${r.callerId},${r.importId},${r.sourceItemId},${r.sourceVersion},${r.sourceChecksum.toLowerCase()},${r.occurrenceLocator},${r.rawTarget},${r.rawFragment},${r.rawLabel},${r.relationType},${r.targetItemId},${r.targetStatus},${r.anchorStatus},${r.targetCandidateIds},${r.relationStatus},${r.retiredAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
     case "attachment": {
       if (r.sourceKey === undefined)
         throw new Error("legacy attachments require the M24 media contract");

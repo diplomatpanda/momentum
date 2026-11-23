@@ -46,8 +46,11 @@ migration inventory is checked before any restore transaction or asset
 provisioning, as in ADR 0016 and the reviewed grouping restore.
 
 The new `note_relation` record type is appended after the existing record
-types in v3. All source and target content items are already available, while
-v2 record order remains byte-compatible.
+types in v3. Within that type, records are ordered by canonical authored
+occurrence: source item ID, occurrence locator, then durable relation ID.
+This matches the M23 reader ordering while retaining the stable ID as the
+final tie-breaker. All source and target content items are already available,
+while v2 record order remains byte-compatible.
 
 ### 2. Canonical exported record
 
@@ -91,7 +94,8 @@ local owner by the M20 manifest and restore attestation.
 
 The allowlist preserves, without resolver normalization:
 
-- source item ID, version, and checksum;
+- source item ID, version, and checksum (case-insensitive hexadecimal input,
+  lowercased only in the canonical database projection);
 - occurrence locator and exact `rawTarget`, `rawFragment`, and `rawLabel`;
 - `link` versus `embed` relation type;
 - resolved target ID, or a null target with ordered candidate IDs;
@@ -111,9 +115,9 @@ reject before planning when any of these fail:
 
 - source, resolved target, and every candidate are canonical content-item IDs
   in the same local owner; missing IDs and cross-owner IDs are invalid;
-- source version and relation version are positive integers, checksums are
-  exactly 64 hexadecimal characters, and stored source checksums are
-  lowercase;
+- source version and relation version are positive integers, and checksums are
+  exactly 64 hexadecimal characters; comparison lowercases only the source
+  checksum and never changes raw relation text;
 - occurrence locator and raw target are nonempty bounded strings; raw fragment
   and raw label retain their exact null/string values;
 - relation and anchor enum values are allowlisted;

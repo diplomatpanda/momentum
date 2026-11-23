@@ -859,12 +859,12 @@ export function createSyntheticNoteRelationFixture({
       originalBody: null,
       originalUserComment: null,
       tags: ["synthetic", "relations"],
-      status: "active",
+      status: "archived",
       capturedAt: timestamps.captured,
-      archivedAt: null,
+      archivedAt: timestamps.accepted,
       createdAt: timestamps.created,
-      updatedAt: timestamps.updated,
-      version: 1,
+      updatedAt: timestamps.accepted,
+      version: 4,
     },
     {
       id: ids.noteTarget,
@@ -877,12 +877,12 @@ export function createSyntheticNoteRelationFixture({
       originalBody: null,
       originalUserComment: null,
       tags: ["synthetic", "target"],
-      status: "active",
+      status: "archived",
       capturedAt: timestamps.captured,
-      archivedAt: null,
+      archivedAt: timestamps.accepted,
       createdAt: timestamps.created,
-      updatedAt: timestamps.updated,
-      version: 1,
+      updatedAt: timestamps.accepted,
+      version: 3,
     },
     {
       id: ids.noteCandidate,
@@ -911,7 +911,7 @@ export function createSyntheticNoteRelationFixture({
       callerId: "fixture:relation:resolved",
       importId: "m23-fixture",
       sourceItemId: ids.noteSource,
-      sourceVersion: 1,
+      sourceVersion: 4,
       sourceChecksum,
       occurrenceLocator: "line:1:0",
       rawTarget: "Target note",
@@ -934,7 +934,7 @@ export function createSyntheticNoteRelationFixture({
       callerId: "fixture:relation:ambiguous",
       importId: "m23-fixture",
       sourceItemId: ids.noteSource,
-      sourceVersion: 1,
+      sourceVersion: 4,
       sourceChecksum,
       occurrenceLocator: "line:2:0",
       rawTarget: "Alias",
@@ -957,7 +957,7 @@ export function createSyntheticNoteRelationFixture({
       callerId: "fixture:relation:unresolved",
       importId: "m23-fixture",
       sourceItemId: ids.noteSource,
-      sourceVersion: 1,
+      sourceVersion: 4,
       sourceChecksum,
       occurrenceLocator: "line:3:0",
       rawTarget: "Missing",
@@ -980,7 +980,7 @@ export function createSyntheticNoteRelationFixture({
       callerId: "fixture:relation:retired",
       importId: "m23-fixture",
       sourceItemId: ids.noteSource,
-      sourceVersion: 1,
+      sourceVersion: 4,
       sourceChecksum,
       occurrenceLocator: "line:1:0",
       rawTarget: "Target note",
@@ -1095,6 +1095,8 @@ function makeRecords(fixture) {
       const bt = `${b.record.projectId}\0${b.record.createdAt}\0${b.id}`;
       return at < bt ? -1 : at > bt ? 1 : 0;
     }
+    if (a.type === "note_relation")
+      return noteRelationOrderKey(a).localeCompare(noteRelationOrderKey(b));
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
   return rows.map(({ type, id, record }) => ({
@@ -1103,6 +1105,10 @@ function makeRecords(fixture) {
     record,
     recordSha256: sha256(canonicalJson({ type, id, record })),
   }));
+}
+
+function noteRelationOrderKey(row) {
+  return `${row.record.sourceItemId}\0${row.record.occurrenceLocator}\0${row.id}`;
 }
 
 function withoutBytes(attachment) {
@@ -1249,7 +1255,7 @@ function validateNoteRelationRecord(record) {
     record.sourceVersion < 1
   )
     throw new Error("invalid note relation source");
-  if (!/^[a-f0-9]{64}$/.test(record.sourceChecksum))
+  if (!/^[a-f0-9]{64}$/i.test(record.sourceChecksum))
     throw new Error("invalid note relation source checksum");
   if (
     typeof record.occurrenceLocator !== "string" ||
@@ -1797,6 +1803,10 @@ function validateOrder(rows, recordOrder) {
       const rightKey = `${right.record.projectId}\0${right.record.createdAt}\0${right.id}`;
       if (leftKey > rightKey)
         throw new Error("project events are out of order");
+    }
+    if (left.type === "note_relation" && right.type === "note_relation") {
+      if (noteRelationOrderKey(left) > noteRelationOrderKey(right))
+        throw new Error("note relations are out of authored-occurrence order");
     }
   }
 }
