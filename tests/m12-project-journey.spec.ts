@@ -77,7 +77,13 @@ test("opens the factual overview from Quests and Hideout at phone and desktop wi
     for (const width of [393, 1366]) {
       await page.setViewportSize({ width, height: width === 393 ? 844 : 900 });
       await page.goto("/");
-      const fromHideout = page.getByRole("link", {
+      const milestonesRail = page.getByRole("complementary").filter({
+        has: page.getByRole("heading", {
+          name: "Milestones",
+          exact: true,
+        }),
+      });
+      const fromHideout = milestonesRail.getByRole("link", {
         name: project.name,
         exact: true,
       });
