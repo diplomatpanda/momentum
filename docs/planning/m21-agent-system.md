@@ -21,3 +21,29 @@ Extend the typed adapter fixtures with preflight, event, cancellation, and artif
 ## Dependencies, acceptance, and first PR
 
 M21-01 depends on the existing registry and policy data. M21-02 can proceed with MockAdapter and should precede new harness adapters. M21-03 feeds M17 assistant review and M18 harness comparison. The first PR is the preflight read model and fixture tests. M21 exits when an owner can inspect an assignment, recover a deliberately interrupted run, compare attempts, trace sources, and accept or revise without hidden side effects.
+
+## Verified release
+
+M21 is complete on the private Unraid deployment at
+`b02d9bf8a1e4c3263045b72f3d857879fe7b3df5`. The rollback revision is
+`3b7a3bafcbb69aebd472819f0ef2755f6603a619`. The running source and release
+marker matched the pin, all seven runtime services were healthy, migrations
+completed, and verified HTTPS readiness passed.
+
+- Gitea PRs #41, #45, #47, and #49 delivered preflight, confirmation, recovery,
+  and revision review. Operations PR #41 pinned the exact tested source.
+- `npm run verify` passed. The Windows integration run passed storage, worker,
+  queue, and 288 browser checks. Two browser cases encountered shared trace
+  output collisions and one phone offline-copy check timed out. All three
+  passed in isolated reruns. The 15 worker-connected browser checks passed
+  separately, along with the opt-in simulated review journey. Docker Desktop
+  could not start PostgreSQL for the optional Linux repeat. All 68 Unraid
+  operations checks and the PostgreSQL backup restore drill passed.
+- The deployed Mock workflow saved a confirmed preflight, cancelled a pending
+  approval run, retried explicitly, and preserved both drafts through revision
+  and acceptance. The cited version and acceptance decision were available
+  after reloading. The rehearsal used a disposable companion and synthetic
+  workspace data. OpenCode and workstation boundaries were tested with
+  credential-free fixtures.
+- The [preflight ADR](../adr/0012-quest-assignment-preflight.md) records the
+  confirmation and runtime permission boundaries.

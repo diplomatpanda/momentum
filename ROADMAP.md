@@ -99,7 +99,7 @@ parallel first tasks and release evidence. Each linked brief records its scope a
 | [M18 · Harness evaluation](docs/planning/m18-harness-evaluation.md) | Compare research, drafting and planning harnesses under equivalent restrictions. |
 | [M19 · Contextual RPG experiences](docs/planning/m19-magic.md) | Rediscover relevant material and see genuine progress through companion interactions. |
 | [M20 · Portability and recovery](docs/planning/m20-portability.md) | Recover a representative project and follow its sources after moving it. |
-| [M21 · Shared agent system](docs/planning/m21-agent-system.md) | Inspect an assignment, recover interrupted work and compare revisions across harnesses. |
+| [M21 · Shared agent system](docs/planning/m21-agent-system.md) | Complete. Inspect an assignment, recover interrupted work and compare revisions across harnesses. |
 | [M22 · Weekly shortlist](docs/planning/m22-weekly-shortlist.md) | Keep the short list of what matters this week and trace each entry back to a quest. |
 | [M23 · Linked notes, memory, and review collections](docs/planning/m23-linked-notes-and-collections.md) | Follow research trails, retrieve memories and work through review collections. |
 | [M24 · Media library and galleries](docs/planning/m24-media-galleries.md) | Browse ordered galleries and recover the original media from their source notes. |

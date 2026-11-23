@@ -4,7 +4,7 @@ These briefs start from the M6 release at `f44c9e7`. Treat each exit scenario as
 
 ## Where to begin
 
-M8 delivered its verified inventory and synthetic handoff. M9 delivered its benchmark tooling and Unraid evidence. M27 delivered shared maintenance and verification. M10 shipped capture recovery and stale review handling. M11 shipped read-only offline copies of selected work. M12 shipped the factual project overview and checkpoint conflict recovery. M13 can extend quest eligibility with prerequisites. M21-01 and the M26-01 synthetic import dry run can proceed independently.
+M8 delivered its verified inventory and synthetic handoff. M9 delivered its benchmark tooling and Unraid evidence. M27 delivered shared maintenance and verification. M10 shipped capture recovery and stale review handling. M11 shipped read-only offline copies of selected work. M12 shipped the factual project overview and checkpoint conflict recovery. M13 can extend quest eligibility with prerequisites. M21 shipped assignment preflight, run recovery, and revision comparison. The M26-01 synthetic import dry run can start independently.
 
 | Brief | First reviewable task | Dependency or handoff |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ M8 delivered its verified inventory and synthetic handoff. M9 delivered its benc
 | [M18 · Harness evaluation](m18-harness-evaluation.md) | Specify identical synthetic research, drafting and planning inputs. | Use the existing registry as the baseline. Candidate qualification draws on M21 reliability and artifact tests. |
 | [M19 · Contextual RPG experiences](m19-magic.md) | Pair synthetic project events with explainable, optional suggestions. | Welcome-back and milestone trails consume M12/M13 facts. M15/M16 supply interaction constraints. |
 | [M20 · Portability and recovery](m20-portability.md) | Define a readable export and a representative recovery fixture. | Design alongside M8. Prove the restore on the M26 pilot before broader imports. |
-| [M21 · Shared agent system](m21-agent-system.md) | Compare the assignment preflight with the worker's actual grants. | Shared work for all companions. M17 owns conversations and proposals. M18 owns harness qualification. |
+| [M21 · Shared agent system](m21-agent-system.md) | Complete. Assignment preflight, run recovery, and revision comparison are live. | M17 consumes the shared preflight and review flows. M18 owns harness qualification. |
 | [M22 · Weekly shortlist](m22-weekly-shortlist.md) | Model an ordered week with canonical quest references. | Gates the weekly planning cutover. Other migration batches can proceed. |
 | [M23 · Linked notes, memory, and review collections](m23-linked-notes-and-collections.md) | Prove stable navigation between synthetic notes. | Supplies canonical relationships and collection behavior for the relevant M26 batches. |
 | [M24 · Media library and galleries](m24-media-galleries.md) | Establish the media record and original-file contract with synthetic images. | M26 imports through this storage contract. M20 exercises gallery recovery. |
@@ -32,7 +32,7 @@ M8 delivered its verified inventory and synthetic handoff. M9 delivered its benc
 
 [M8's audit](../vault-audit/README.md) supplies the verified inventory and a baseline synthetic pilot. Its coverage matrix adds acceptance cases for M22–M25 and names the affected batches. M26 is the staged migration previously labeled M14. Reserve M14 for historical references.
 
-- **Ready from shipped M6:** measurement, outbox characterization, PWA baselining, the current UX audit, synthetic harness fixtures and the agent preflight. Use private rehearsal data or synthetic fixtures as each brief specifies. A performance claim needs a stable control on the same revision and runtime.
+- **Ready from shipped M6:** measurement, outbox characterization, PWA baselining, the current UX audit, and synthetic harness fixtures. Use private rehearsal data or synthetic fixtures as each brief specifies. A performance claim needs a stable control on the same revision and runtime.
 - Rehearse identities, links and attachment checks with the baseline pilot. Add the expanded cases before switching their workflows. Prove isolated recovery before widening batches.
 - Use the next unused ID for new milestones and link the brief here and in the roadmap. Recheck ID uniqueness against main before merging. Name the affected batch and the testable reason it depends on the new work. A finding can also close with a source-preservation decision or an addition to an existing brief.
 
