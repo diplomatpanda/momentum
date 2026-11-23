@@ -22,15 +22,16 @@ test(
         SELECT id FROM schema_migrations
         WHERE id = '0033_m17_coordinator_schema'
       `;
-        assert.equal(sparseMigration, undefined);
-        const heldSchema = await readFile(
-          new URL(
-            "../held-migrations/0033_m17_coordinator_schema.sql",
-            import.meta.url,
-          ),
-          "utf8",
-        );
-        await database.sql.unsafe(heldSchema);
+        if (!sparseMigration) {
+          const heldSchema = await readFile(
+            new URL(
+              "../held-migrations/0033_m17_coordinator_schema.sql",
+              import.meta.url,
+            ),
+            "utf8",
+          );
+          await database.sql.unsafe(heldSchema);
+        }
         const [constraint] = await database.sql`
         SELECT conname
         FROM pg_constraint

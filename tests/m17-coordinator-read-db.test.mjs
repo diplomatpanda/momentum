@@ -15,6 +15,9 @@ import {
 } from "./fixtures/m17-coordinator-db.mjs";
 
 async function applyHeldSchema(sql) {
+  const [applied] =
+    await sql`SELECT 1 FROM schema_migrations WHERE id='0033_m17_coordinator_schema'`;
+  if (applied) return;
   const source = await readFile(
     new URL(
       "../held-migrations/0033_m17_coordinator_schema.sql",

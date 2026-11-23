@@ -2,9 +2,18 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { withDisposableDatabase } from "./disposable-database.mjs";
-import { admissionInput, fixtureIds, seedCoordinatorSources } from "./fixtures/m17-coordinator-db.mjs";
+import {
+  admissionInput,
+  fixtureIds,
+  seedCoordinatorSources,
+} from "./fixtures/m17-coordinator-db.mjs";
 
 async function applyHeldSql(sql, path) {
+  const id = path.includes("0034")
+    ? "0034_m17_coordinator_apply_receipts"
+    : "0033_m17_coordinator_schema";
+  const [applied] = await sql`SELECT 1 FROM schema_migrations WHERE id=${id}`;
+  if (applied) return;
   await sql.unsafe(await readFile(new URL(path, import.meta.url), "utf8"));
 }
 
