@@ -128,6 +128,8 @@ export async function getRunHistory(
   const status = filters.status ? sql`AND r.status=${filters.status}` : sql``;
   const where = sql`
     WHERE r.owner_key='local' AND a.owner_key='local'
+      AND a.template_id <> 'movement'
+      AND r.run_kind IN ('quest','library_enrichment')
     ${laneWhere(sql, lane)} ${agent} ${harness} ${status}
   `;
   const offset = (page - 1) * PAGE_SIZE;
@@ -154,6 +156,7 @@ export async function getRunHistory(
       SELECT DISTINCT a.id,a.name FROM agents a
       JOIN agent_runs r ON r.agent_id=a.id
       WHERE a.owner_key='local' AND r.owner_key='local'
+        AND a.template_id <> 'movement'
       ORDER BY a.name,a.id
     `,
   ]);
