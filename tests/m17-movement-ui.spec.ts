@@ -33,8 +33,10 @@ test.describe("M17 Movement responsive workspace", () => {
     page,
   }) => {
     await mockMovementApis(page);
-    await page.route("**/api/movement/guide/preflight", async (route) =>
-      route.fulfill({
+    let disconnectedCalls = 0;
+    await page.route("**/api/movement/guide/preflight", async (route) => {
+      disconnectedCalls += 1;
+      await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
@@ -60,8 +62,8 @@ test.describe("M17 Movement responsive workspace", () => {
             limits: { maxSources: 5, maxBytes: 32768, estimatedBytes: 25 },
           },
         }),
-      }),
-    );
+      });
+    });
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto("/movement");
     await expect(
@@ -79,6 +81,7 @@ test.describe("M17 Movement responsive workspace", () => {
     await expect(
       page.getByRole("button", { name: "Send to destination" }),
     ).toBeDisabled();
+    expect(disconnectedCalls).toBe(1);
     await expect
       .poll(() =>
         page.evaluate(
@@ -86,6 +89,96 @@ test.describe("M17 Movement responsive workspace", () => {
         ),
       )
       .toBe(true);
+  });
+
+  test("uses legacy Guide only when the server explicitly offers it", async ({
+    page,
+  }) => {
+    await mockMovementApis(page);
+    const requestBodies: Record<string, unknown>[] = [];
+    await page.route("**/api/movement/guide/preflight", async (route) => {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      requestBodies.push(body);
+      if (requestBodies.length === 1) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            preflight: {
+              fingerprint: "1".repeat(64),
+              requestId: body.requestId,
+              question: "Legacy guide",
+              destination: {
+                id: "opencode",
+                name: "OpenCode",
+                available: false,
+                reason: "Live Guide is disabled.",
+                legacyGuideAvailable: true,
+              },
+              sources: [],
+              unresolved: [],
+              limits: { maxSources: 5, maxBytes: 32768, estimatedBytes: 0 },
+            },
+          }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          preflight: {
+            fingerprint: "2".repeat(64),
+            requestId: body.requestId,
+            question: "Legacy guide",
+            destination: { name: "Local guide", available: true },
+            sources: [],
+            unresolved: [],
+            limits: { maxSources: 5, maxBytes: 32768, estimatedBytes: 0 },
+          },
+        }),
+      });
+    });
+    await page.goto("/movement");
+    await page.getByLabel("Question").fill("Legacy guide");
+    await page.getByRole("button", { name: "Review scope" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Scope preview" }),
+    ).toBeVisible();
+    await expect.poll(() => requestBodies.length).toBe(2);
+    expect(requestBodies[0].destination).toBe("opencode");
+    expect(requestBodies[1].destination).toBeUndefined();
+    expect(requestBodies[0].requestId).toBe(requestBodies[1].requestId);
+  });
+
+  test("rotates request IDs for new preflight sends", async ({ page }) => {
+    await mockMovementApis(page);
+    const ids: string[] = [];
+    await page.route("**/api/movement/guide/preflight", async (route) => {
+      const body = route.request().postDataJSON() as { requestId: string };
+      ids.push(body.requestId);
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          preflight: {
+            fingerprint: "3".repeat(64),
+            requestId: body.requestId,
+            question: "A new send",
+            destination: { id: "opencode", name: "OpenCode", available: true },
+            sources: [],
+            unresolved: [],
+            limits: { maxSources: 5, maxBytes: 32768, estimatedBytes: 0 },
+          },
+        }),
+      });
+    });
+    await page.goto("/movement");
+    await page.getByLabel("Question").fill("A new send");
+    await page.getByRole("button", { name: "Review scope" }).click();
+    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("button", { name: "Review scope" }).click();
+    await expect.poll(() => ids.length).toBe(2);
+    expect(ids[0]).not.toBe(ids[1]);
   });
 
   test("requires separate selection acceptance and one-time coordinator apply", async ({
@@ -135,7 +228,10 @@ test.describe("M17 Movement responsive workspace", () => {
       }),
     );
     const proposal = {
+      contractVersion: 1,
+      kind: "assistant_coordinator_proposal",
       goal: "Plan the next step",
+      sourceRefs: [],
       projectEdits: [
         {
           itemId: "55555555-5555-4555-8555-555555555555",
@@ -173,6 +269,11 @@ test.describe("M17 Movement responsive workspace", () => {
             selectionFingerprint: "f".repeat(64),
             sourceRefs: [],
           },
+          proposal: {
+            proposal,
+            proposalVersion: 1,
+            selectionFingerprint: "f".repeat(64),
+          },
           artifact: {
             body: JSON.stringify(proposal),
             checksum: "e".repeat(64),
@@ -182,11 +283,31 @@ test.describe("M17 Movement responsive workspace", () => {
     );
     await page.route(
       `**/api/movement/coordinator/${runId}/accept`,
-      async (route) =>
-        route.fulfill({
+      async (route) => {
+        const body = route.request().postDataJSON() as { requestId: string };
+        expect(body.requestId).not.toBe(source.id);
+        return route.fulfill({
           status: 201,
           contentType: "application/json",
           body: JSON.stringify({ created: true }),
+        });
+      },
+    );
+    await page.route(
+      `**/api/movement/coordinator/${runId}/preview`,
+      async (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            runId,
+            runVersion: 2,
+            proposalVersion: 1,
+            immutableArtifactChecksum: "e".repeat(64),
+            selectionFingerprint: "1".repeat(64),
+            selectedItemIds: ["55555555-5555-4555-8555-555555555555"],
+            proposal,
+          }),
         }),
     );
     await page.route(
@@ -204,6 +325,12 @@ test.describe("M17 Movement responsive workspace", () => {
     await page.getByRole("button", { name: "Create proposal" }).click();
     await expect(
       page.getByRole("heading", { name: "Plan the next step" }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Preview selected changes" })
+      .click();
+    await expect(
+      page.getByText("Selection preview current", { exact: false }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Accept selected edits" }).click();
     await expect(

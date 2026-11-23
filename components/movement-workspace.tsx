@@ -42,6 +42,7 @@ type Preflight = {
     available: boolean;
     reason?: string;
     external?: boolean;
+    legacyGuideAvailable?: boolean;
   };
   sources: Source[];
   unresolved: { kind: string; id: string }[];
@@ -95,6 +96,16 @@ type CoordinatorReview = {
     }[];
   };
   artifact: { body: string; checksum: string };
+};
+
+type SelectionPreview = {
+  runId: string;
+  runVersion: number;
+  proposalVersion: number;
+  immutableArtifactChecksum: string;
+  selectionFingerprint: string;
+  selectedItemIds: string[];
+  proposal?: Proposal;
 };
 
 type WorkspaceProps = {
@@ -186,12 +197,16 @@ export function MovementWorkspace({
   const [review, setReview] = useState<CoordinatorReview | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [editDrafts, setEditDrafts] = useState<Record<string, string>>({});
+  const [selectionPreview, setSelectionPreview] =
+    useState<SelectionPreview | null>(null);
+  const [acceptRequestId, setAcceptRequestId] = useState<string | null>(null);
+  const [applyRequestId, setApplyRequestId] = useState<string | null>(null);
   const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(
     new Set(),
   );
   const [applied, setApplied] = useState(false);
 
-  const requestId = useState(createBrowserRequestId)[0];
+  const [requestId, setRequestId] = useState(createBrowserRequestId);
   const selectedSources = useMemo(
     () => sourceOptions.filter((source) => selectedKeys.has(keyFor(source))),
     [selectedKeys, sourceOptions],
@@ -246,6 +261,9 @@ export function MovementWorkspace({
         const parsed = safeProposal(body.artifact.body);
         setReview(body);
         setProposal(parsed);
+        setSelectionPreview(null);
+        setAcceptRequestId(null);
+        setApplyRequestId(null);
         const edits = allEdits(parsed);
         setEditDrafts(
           Object.fromEntries(
@@ -280,6 +298,9 @@ export function MovementWorkspace({
     setActivePreviousRunId(undefined);
     setReview(null);
     setProposal(null);
+    setSelectionPreview(null);
+    setAcceptRequestId(null);
+    setApplyRequestId(null);
     setApplied(false);
     setQuestion(
       next === "briefing"
@@ -313,10 +334,15 @@ export function MovementWorkspace({
     setBusy(true);
     setNotice(null);
     setOffline(false);
+    // One preflight + submission (including a legacy retry) is one logical
+    // request. A new preview starts a fresh request so a revision cannot be
+    // mistaken for a replay of the prior send.
+    const activeRequestId = createBrowserRequestId();
+    setRequestId(activeRequestId);
     try {
       const livePayload = {
         destination: "opencode",
-        requestId,
+        requestId: activeRequestId,
         question,
         sources: sourcePayload(),
         ...(mode === "coordinator"
@@ -349,7 +375,11 @@ export function MovementWorkspace({
         preflight?: Preflight;
         error?: string;
       };
-      if (!response.ok && mode === "guide" && !legacyGuide) {
+      if (
+        mode === "guide" &&
+        !legacyGuide &&
+        body.preflight?.destination.legacyGuideAvailable === true
+      ) {
         const fallback = { ...livePayload } as Record<string, unknown>;
         delete fallback.destination;
         response = await post(fallback);
@@ -469,18 +499,23 @@ export function MovementWorkspace({
           editDrafts={editDrafts}
           setEditDrafts={setEditDrafts}
           selectedItemIds={selectedItemIds}
-          setSelectedItemIds={setSelectedItemIds}
           applied={applied}
           busy={busy}
           notice={notice}
           onAccept={acceptCoordinator}
           onApply={applyCoordinator}
           onEdit={editCoordinator}
+          selectionPreview={selectionPreview}
+          onPreviewSelection={previewCoordinatorSelection}
+          onSelectionChanged={selectionChanged}
           onRevise={() => {
             setActivePreviousRunId(coordinatorRunId ?? undefined);
             setCoordinatorRunId(null);
             setReview(null);
             setProposal(null);
+            setSelectionPreview(null);
+            setAcceptRequestId(null);
+            setApplyRequestId(null);
             setNotice(null);
           }}
         />
@@ -657,9 +692,11 @@ export function MovementWorkspace({
   );
 
   async function acceptCoordinator() {
-    if (!review || !proposal) return;
+    if (!review || !proposal || !selectionPreview) return;
     setBusy(true);
     setNotice(null);
+    const idempotencyKey = acceptRequestId ?? createBrowserRequestId();
+    setAcceptRequestId(idempotencyKey);
     try {
       const response = await fetch(
         `/api/movement/coordinator/${review.run.id}/accept`,
@@ -667,14 +704,14 @@ export function MovementWorkspace({
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            requestId: review.request.requestId,
+            requestId: idempotencyKey,
             runId: review.run.id,
-            expectedVersion: review.run.version,
-            proposalVersion: review.selection.proposalVersion,
+            expectedVersion: selectionPreview.runVersion,
+            proposalVersion: selectionPreview.proposalVersion,
             immutableArtifactChecksum:
-              review.selection.immutableArtifactChecksum,
-            selectionFingerprint: review.selection.selectionFingerprint,
-            selectedItemIds: [...selectedItemIds],
+              selectionPreview.immutableArtifactChecksum,
+            selectionFingerprint: selectionPreview.selectionFingerprint,
+            selectedItemIds: selectionPreview.selectedItemIds,
           }),
         },
       );
@@ -689,7 +726,10 @@ export function MovementWorkspace({
         run: {
           ...review.run,
           reviewState: "accepted",
-          version: review.run.version + 1,
+          version: Number(
+            (body as { proof?: { acceptedVersion?: number } }).proof
+              ?.acceptedVersion ?? selectionPreview.runVersion + 1,
+          ),
         },
       });
       setNotice("Selection accepted. Apply it separately when you are ready.");
@@ -708,6 +748,8 @@ export function MovementWorkspace({
     if (!review) return;
     setBusy(true);
     setNotice(null);
+    const idempotencyKey = applyRequestId ?? createBrowserRequestId();
+    setApplyRequestId(idempotencyKey);
     try {
       const response = await fetch(
         `/api/movement/coordinator/${review.run.id}/apply`,
@@ -715,7 +757,7 @@ export function MovementWorkspace({
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            requestId: review.request.requestId,
+            requestId: idempotencyKey,
             runId: review.run.id,
           }),
         },
@@ -738,9 +780,51 @@ export function MovementWorkspace({
     }
   }
 
-  async function editCoordinator() {
-    if (!review || !proposal) return;
-    const replacement = {
+  function selectionChanged(next: Set<string>) {
+    setSelectedItemIds(next);
+    setSelectionPreview(null);
+    setAcceptRequestId(null);
+  }
+
+  async function previewCoordinatorSelection() {
+    if (!review || selectedItemIds.size === 0) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const response = await fetch(
+        `/api/movement/coordinator/${review.run.id}/preview`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ selectedItemIds: [...selectedItemIds] }),
+        },
+      );
+      const body = (await response.json()) as SelectionPreview & {
+        error?: string;
+      };
+      if (!response.ok || !body.selectionFingerprint)
+        throw new Error(
+          body.error ?? "Coordinator selection preview is stale.",
+        );
+      setSelectionPreview(body);
+      setNotice(
+        "Selection preview is current. Accept it separately when ready.",
+      );
+    } catch (error) {
+      setSelectionPreview(null);
+      setNotice(
+        error instanceof Error
+          ? error.message
+          : "Coordinator selection preview is stale.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function coordinatorReplacement() {
+    if (!proposal) return null;
+    return {
       projectEdits: (proposal.projectEdits ?? []).map((edit) => ({
         ...edit,
         payload: {
@@ -765,6 +849,12 @@ export function MovementWorkspace({
         equipment: [],
       },
     };
+  }
+
+  async function editCoordinator() {
+    if (!review || !proposal) return;
+    const replacement = coordinatorReplacement();
+    if (!replacement) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -814,6 +904,8 @@ export function MovementWorkspace({
       setSelectedItemIds(
         new Set(allEdits(body.proposal).map((edit) => edit.itemId)),
       );
+      setSelectionPreview(null);
+      setAcceptRequestId(null);
       setNotice(
         "Explicit edits saved. Review the new selection before accepting it.",
       );
@@ -943,13 +1035,15 @@ function CoordinatorReviewPanel({
   editDrafts,
   setEditDrafts,
   selectedItemIds,
-  setSelectedItemIds,
   applied,
   busy,
   notice,
   onAccept,
   onApply,
   onEdit,
+  selectionPreview,
+  onPreviewSelection,
+  onSelectionChanged,
   onRevise,
 }: {
   review: CoordinatorReview | null;
@@ -957,13 +1051,15 @@ function CoordinatorReviewPanel({
   editDrafts: Record<string, string>;
   setEditDrafts: (next: Record<string, string>) => void;
   selectedItemIds: Set<string>;
-  setSelectedItemIds: (next: Set<string>) => void;
   applied: boolean;
   busy: boolean;
   notice: string | null;
   onAccept: () => void;
   onApply: () => void;
   onEdit: () => void;
+  selectionPreview: SelectionPreview | null;
+  onPreviewSelection: () => void;
+  onSelectionChanged: (next: Set<string>) => void;
   onRevise: () => void;
 }) {
   const edits = allEdits(proposal);
@@ -1000,7 +1096,7 @@ function CoordinatorReviewPanel({
                     const next = new Set(selectedItemIds);
                     if (next.has(edit.itemId)) next.delete(edit.itemId);
                     else next.add(edit.itemId);
-                    setSelectedItemIds(next);
+                    onSelectionChanged(next);
                   }}
                 />
                 <span>
@@ -1040,6 +1136,13 @@ function CoordinatorReviewPanel({
             {notice}
           </p>
         )}
+        {selectionPreview && !accepted && !applied && (
+          <p className="form-note" role="status">
+            Selection preview current for{" "}
+            {selectionPreview.selectedItemIds.length} edit(s). Review it before
+            accepting.
+          </p>
+        )}
         <div className="dialog-actions">
           {!accepted && !applied && (
             <button
@@ -1053,10 +1156,22 @@ function CoordinatorReviewPanel({
           )}
           {!accepted && !applied && (
             <button
+              className="secondary-button"
+              type="button"
+              onClick={onPreviewSelection}
+              disabled={busy || selectedItemIds.size === 0}
+            >
+              {selectionPreview
+                ? "Refresh selection preview"
+                : "Preview selected changes"}
+            </button>
+          )}
+          {!accepted && !applied && (
+            <button
               className="primary-button"
               type="button"
               onClick={onAccept}
-              disabled={busy || selectedItemIds.size === 0}
+              disabled={busy || !selectionPreview}
             >
               Accept selected edits
             </button>
