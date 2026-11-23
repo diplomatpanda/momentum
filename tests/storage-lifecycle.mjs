@@ -236,6 +236,18 @@ test(
       assert.equal((await fetch(base + "/ready")).status, 503);
       await control`INSERT INTO schema_migrations (id) VALUES (${interactionsMigration})`;
       assert.equal((await fetch(base + "/ready")).status, 200);
+      const [{ id: collectionsMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0025_review_collections' RETURNING id`;
+      assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`INSERT INTO schema_migrations (id) VALUES (${collectionsMigration})`;
+      assert.equal((await fetch(base + "/ready")).status, 200);
+      await control`ALTER TABLE review_collection_members RENAME TO unavailable_collection_members`;
+      try {
+        assert.equal((await fetch(base + "/ready")).status, 503);
+      } finally {
+        await control`ALTER TABLE unavailable_collection_members RENAME TO review_collection_members`;
+      }
+      assert.equal((await fetch(base + "/ready")).status, 200);
       await control`ALTER TABLE person_interactions RENAME TO unavailable_person_interactions`;
       try {
         assert.equal((await fetch(base + "/ready")).status, 503);
@@ -293,6 +305,7 @@ test(
           "0022_relevance_suggestions",
           "0023_workspace_templates",
           "0024_people_interactions",
+          "0025_review_collections",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections')`,
     );
-    if (migration.length !== 24)
+    if (migration.length !== 25)
       throw new Error("Required migrations are not applied");
     await db.execute(
       sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version FROM content_items LIMIT 0`,
@@ -95,6 +95,15 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT owner_key, request_id, mode, project_template_id, quest_template_id, template_version, payload_hash, normalized_payload, target_project_id, target_project_version, project_id, quest_ids, created_at FROM template_apply_receipts LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, request_id, name, status, version, created_at, updated_at FROM review_collections LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, collection_id, item_id, position, item_version, item_status, member_status, decision, decision_at, version FROM review_collection_members LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT owner_key, request_id, collection_id, action, payload_hash, result, created_at FROM review_collection_action_receipts LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, owner_key, template_id, name, role, purpose, instructions, specialties, enabled, version, created_at, updated_at FROM agents LIMIT 0`,

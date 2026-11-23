@@ -64,3 +64,32 @@ passed before and after the release.
 
 Person-linked retrieval depends on M25. Review collections and their
 lossless recovery are separate open M23 work.
+
+### M23-03 manual collection slice
+
+The first collection slice is deliberately manual and reviewable. Migration
+`0025_review_collections.sql` adds owner-scoped collections, retained member
+rows, and durable action receipts. Members store only the canonical Library
+item ID plus the item version/status observed when they were added; they never
+copy note content. Collection and member writes use owner-composite foreign
+keys, restrict canonical item deletion, retain removed members and their
+decisions, and expose only one active member at each position. Reorder is one
+compare-and-swap transaction that uses safe intermediate positions before
+assigning the requested order.
+
+Every create or mutation request supplies a request ID and payload-bound
+receipt. The durable receipt stores only bounded collection identity/version
+metadata; replay re-reads the canonical collection without performing a second
+mutation, so it reports the honest current version. Replaying the same request
+and payload is idempotent; reusing the request ID with a different payload
+conflicts. Collection version, member version, and canonical item version
+checks fail closed when the review is stale. Archive and restore are explicit
+and reversible. Accept, defer and dismiss are collection-local decisions and
+do not write Library, project, quest or agent data.
+
+The small `/collections` review surface is reachable from Library and is
+responsive at the synthetic desktop and phone widths covered by
+`tests/m23-review-collections.spec.ts`. The first slice supports explicit
+Library/checkpoint-style canonical items only; filter execution, generated
+collections, agent access, and additional source kinds remain planned follow-up
+work. Readiness requires the collection schema. Portable restore still needs a separate compatibility proof for collection state.

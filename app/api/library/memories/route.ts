@@ -13,6 +13,7 @@ export async function GET(request: Request) {
   const q = params.get("q")?.trim() ?? "";
   const project = params.get("project")?.trim() ?? "";
   const quest = params.get("quest")?.trim() ?? "";
+  const person = params.get("person")?.trim() ?? "";
   const from = params.get("from")?.trim() ?? "";
   const to = params.get("to")?.trim() ?? "";
   if (project && !isItemId(project))
@@ -23,6 +24,11 @@ export async function GET(request: Request) {
   if (quest && !isItemId(quest))
     return Response.json(
       { error: "Quest must be a valid ID." },
+      { status: 400 },
+    );
+  if (person && !isItemId(person))
+    return Response.json(
+      { error: "Person must be a valid ID." },
       { status: 400 },
     );
   if ((from && !parseMemoryDate(from)) || (to && !parseMemoryDate(to)))
@@ -45,7 +51,17 @@ export async function GET(request: Request) {
   }
   try {
     return Response.json(
-      { ...(await retrieveMemories({ q, tag, project, quest, from, to })) },
+      {
+        ...(await retrieveMemories({
+          q,
+          tag,
+          project,
+          quest,
+          person,
+          from,
+          to,
+        })),
+      },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {

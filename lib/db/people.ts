@@ -516,6 +516,23 @@ export async function listPeople(ownerKey = "local") {
   return people;
 }
 
+export type PersonOption = { id: string; displayName: string };
+
+/** Minimal owner-scoped selector data; never includes contact fields. */
+export async function listPersonOptions(ownerKey = "local") {
+  const { sql } = getDb();
+  const rows = await sql<{ id: string; display_name: string }[]>`
+    SELECT id, display_name
+      FROM people
+     WHERE owner_key=${ownerKey}
+     ORDER BY normalized_display_name, id
+  `;
+  return rows.map((row) => ({
+    id: String(row.id),
+    displayName: String(row.display_name),
+  }));
+}
+
 export async function getPerson(id: string, ownerKey = "local") {
   return readPerson(getDb().sql, id, ownerKey);
 }

@@ -42,6 +42,10 @@ export const contentItems = pgTable(
     version: integer("version").notNull().default(1),
   },
   (table) => ({
+    ownerIdUnique: unique("content_items_owner_id_unique").on(
+      table.ownerKey,
+      table.id,
+    ),
     statusUpdatedIdx: index("content_items_status_updated_idx").on(
       table.status,
       table.updatedAt.desc(),
@@ -734,6 +738,100 @@ export const noteRelations = pgTable(
 );
 
 export type NoteRelation = typeof noteRelations.$inferSelect;
+
+export const reviewCollections = pgTable(
+  "review_collections",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull().unique(),
+    name: text("name").notNull(),
+    status: text("status").notNull().default("active"),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ownerIdUnique: unique("review_collections_owner_id_unique").on(
+      table.ownerKey,
+      table.id,
+    ),
+    ownerStatusIdx: index("review_collections_owner_status_idx").on(
+      table.ownerKey,
+      table.status,
+      table.updatedAt,
+      table.id,
+    ),
+  }),
+);
+
+export const reviewCollectionMembers = pgTable(
+  "review_collection_members",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    collectionId: uuid("collection_id").notNull(),
+    itemId: uuid("item_id").notNull(),
+    position: integer("position").notNull(),
+    itemVersion: integer("item_version").notNull(),
+    itemStatus: text("item_status").notNull(),
+    memberStatus: text("member_status").notNull().default("active"),
+    decision: text("decision").notNull().default("pending"),
+    decisionAt: timestamp("decision_at", { withTimezone: true }),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    collectionItemUnique: unique(
+      "review_collection_members_owner_collection_item_unique",
+    ).on(table.ownerKey, table.collectionId, table.itemId),
+    itemIdx: index("review_collection_members_item_idx").on(
+      table.ownerKey,
+      table.itemId,
+      table.collectionId,
+    ),
+    collectionFk: foreignKey({
+      columns: [table.ownerKey, table.collectionId],
+      foreignColumns: [reviewCollections.ownerKey, reviewCollections.id],
+      name: "review_collection_members_collection_fk",
+    }),
+    itemFk: foreignKey({
+      columns: [table.ownerKey, table.itemId],
+      foreignColumns: [contentItems.ownerKey, contentItems.id],
+      name: "review_collection_members_item_fk",
+    }),
+  }),
+);
+
+export const reviewCollectionActionReceipts = pgTable(
+  "review_collection_action_receipts",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull(),
+    collectionId: uuid("collection_id").notNull(),
+    action: text("action").notNull(),
+    payloadHash: text("payload_hash").notNull(),
+    result: jsonb("result")
+      .$type<{ collectionId: string; collectionVersion: number }>()
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.ownerKey, table.requestId] }),
+    collectionFk: foreignKey({
+      columns: [table.ownerKey, table.collectionId],
+      foreignColumns: [reviewCollections.ownerKey, reviewCollections.id],
+      name: "review_collection_receipts_collection_fk",
+    }),
+  }),
+);
+
+export type ReviewCollection = typeof reviewCollections.$inferSelect;
+export type ReviewCollectionMember =
+  typeof reviewCollectionMembers.$inferSelect;
 
 export const agents = pgTable("agents", {
   id: uuid("id").primaryKey(),
