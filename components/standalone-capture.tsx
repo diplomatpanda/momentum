@@ -187,15 +187,15 @@ export function StandaloneCapture({
       const current = records.find(
         (record) => record.requestId === conflict.requestId,
       );
+      const acknowledgement = result.acknowledged.find(
+        ({ record }) => record.requestId === conflict.requestId,
+      );
       if (current?.status === "conflict") {
         setStatus(
           "The server still reports a conflict. The draft is unchanged.",
         );
-      } else if (
-        result.acknowledged.some(
-          ({ record }) => record.requestId === conflict.requestId,
-        )
-      ) {
+      } else if (acknowledgement) {
+        acknowledge(acknowledgement.record, acknowledgement.item);
         setStatus("Queued capture saved to Library.");
       } else {
         setStatus(
@@ -388,13 +388,21 @@ export function StandaloneCapture({
             {status && (
               <>
                 {savedCapture && (
-                  <button
-                    type="button"
-                    className="toast-undo"
-                    onClick={() => void undoSavedCapture()}
-                  >
-                    Undo
-                  </button>
+                  <>
+                    <Link
+                      className="button button-primary"
+                      href={`/quests?new=quest&sourceItemId=${encodeURIComponent(savedCapture.id)}`}
+                    >
+                      Make quest
+                    </Link>
+                    <button
+                      type="button"
+                      className="toast-undo"
+                      onClick={() => void undoSavedCapture()}
+                    >
+                      Undo
+                    </button>
+                  </>
                 )}
                 {conflict && (
                   <button
