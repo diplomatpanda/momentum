@@ -1,7 +1,8 @@
 # M20-02 bounded restore preflight
 
-The first M20-02 slice consumes the schema-version 2 extension bundle only
-after `validateBundle` succeeds.
+The M20-02 slice consumes schema-version 2 bundles, or schema-version 3
+bundles with the M23 note-relation extension, only after `validateBundle`
+succeeds.
 `node scripts/m20-restore.mjs --dry-run --bundle <bundle>` performs a
 credential-free preflight and reports restore counts, topological insertion
 order, and attachment metadata. It does not open a database or write asset
@@ -55,3 +56,13 @@ The M13 prerequisite schema has no prerequisite-specific event table or event
 payload contract. This slice therefore restores the versioned prerequisite row
 (`id`, request, links, removal fields, and timestamps) as the authoritative
 history and does not synthesize a `prerequisite_added` event.
+
+Schema-version 3 relation bundles require the exact `0020_note_relations`
+migration in addition to the existing disposable migration set. A grouped
+bundle still requires `0019_quest_grouping`; the two gates are independent.
+Relation rows are restored after canonical content items and compared by
+stable relation ID, owner-scoped caller identity, request identity, raw
+target/anchor fields, ordered candidate IDs, target/anchor state, lifecycle,
+timestamps, and version. Only UUID/timestamp representation and lowercase
+checksum representation are normalized for database comparison. A mismatch
+fails before any new relation or media reference is visible.

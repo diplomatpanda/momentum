@@ -24,6 +24,7 @@ const RESTORE_ORDER = [
   "attempt",
   "run_event",
   "artifact",
+  "note_relation",
 ];
 
 const EXPECTED_CORE_MIGRATIONS = Array.from(
@@ -53,6 +54,7 @@ const EXPECTED_CORE_MIGRATIONS = Array.from(
 );
 const MOVEMENT_MIGRATION = "0018_movement_assistant";
 const GROUPING_MIGRATION = "0019_quest_grouping";
+const NOTE_RELATIONS_MIGRATION = "0020_note_relations";
 const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
@@ -86,6 +88,10 @@ const MOVEMENT_PUBLIC_TABLES = [
   "assistant_requests",
 ];
 const GROUPING_PUBLIC_TABLES = MOVEMENT_PUBLIC_TABLES;
+const NOTE_RELATIONS_PUBLIC_TABLES = [
+  ...GROUPING_PUBLIC_TABLES,
+  "note_relations",
+];
 const EMPTY_OPERATIONAL_TABLES = [
   "run_approvals",
   "worker_heartbeat",
@@ -317,18 +323,60 @@ function mapDbRows(type, rows, { includeGrouping = false } = {}) {
                                   ? null
                                   : String(row.caption),
                             }
-                          : {
-                              id: String(row.id),
-                              runId: String(row.run_id),
-                              body: String(row.body),
-                              bodySha256: String(row.checksum),
-                              createdAt: iso(row.created_at),
-                              provenance: {
-                                sources: [],
-                                citations: [],
-                                unknownMarkers: [],
-                              },
-                            };
+                          : type === "note_relation"
+                            ? {
+                                id: String(row.id),
+                                requestId: String(row.request_id),
+                                callerId: String(row.caller_id),
+                                importId:
+                                  row.import_id == null
+                                    ? null
+                                    : String(row.import_id),
+                                sourceItemId: String(row.source_item_id),
+                                sourceVersion: number(row.source_version),
+                                sourceChecksum: String(
+                                  row.source_checksum,
+                                ).toLowerCase(),
+                                occurrenceLocator: String(
+                                  row.occurrence_locator,
+                                ),
+                                rawTarget: String(row.raw_target),
+                                rawFragment:
+                                  row.raw_fragment == null
+                                    ? null
+                                    : String(row.raw_fragment),
+                                rawLabel:
+                                  row.raw_label == null
+                                    ? null
+                                    : String(row.raw_label),
+                                relationType: String(row.relation_type),
+                                targetItemId:
+                                  row.target_item_id == null
+                                    ? null
+                                    : String(row.target_item_id),
+                                targetStatus: String(row.target_status),
+                                anchorStatus: String(row.anchor_status),
+                                targetCandidateIds: (
+                                  row.target_candidate_ids ?? []
+                                ).map((id) => String(id)),
+                                relationStatus: String(row.relation_status),
+                                retiredAt: iso(row.retired_at),
+                                createdAt: iso(row.created_at),
+                                updatedAt: iso(row.updated_at),
+                                version: number(row.version),
+                              }
+                            : {
+                                id: String(row.id),
+                                runId: String(row.run_id),
+                                body: String(row.body),
+                                bodySha256: String(row.checksum),
+                                createdAt: iso(row.created_at),
+                                provenance: {
+                                  sources: [],
+                                  citations: [],
+                                  unknownMarkers: [],
+                                },
+                              };
     return { type, id: record.id, record };
   });
 }
@@ -583,6 +631,7 @@ export async function buildRestorePlan(bundleDirectory) {
       (Object.hasOwn(row.record, "parentQuestId") ||
         Object.hasOwn(row.record, "milestoneId")),
   );
+  const noteRelations = rows.some((row) => row.type === "note_relation");
   const pendingAttachments = grouped(rows, "attachment").map((row) => ({
     id: row.id,
     path: row.record.path,
@@ -634,6 +683,7 @@ export async function buildRestorePlan(bundleDirectory) {
     pendingAttachments,
     mediaAttachments,
     grouping,
+    noteRelations,
     counts: validated.counts,
   };
 }
@@ -645,6 +695,7 @@ export async function dryRunRestore(bundleDirectory) {
     schemaVersion: plan.manifest.schemaVersion,
     counts: plan.counts,
     grouping: plan.grouping,
+    noteRelations: plan.noteRelations,
     restoreOrder: RESTORE_ORDER,
     pendingAttachments: plan.pendingAttachments,
     mediaAttachments: plan.mediaAttachments.map((row) => ({
@@ -757,12 +808,37 @@ async function assertDisposableDestination(tx, state) {
       MOVEMENT_MIGRATION,
       GROUPING_MIGRATION,
     ]);
-  if (!coreMigrations && !movementMigrations && !groupingMigrations)
+  const noteRelationMigrations =
+    canonicalJson(migrationIds) ===
+    canonicalJson([
+      ...EXPECTED_CORE_MIGRATIONS,
+      MOVEMENT_MIGRATION,
+      NOTE_RELATIONS_MIGRATION,
+    ]);
+  const groupingNoteRelationMigrations =
+    canonicalJson(migrationIds) ===
+    canonicalJson([
+      ...EXPECTED_CORE_MIGRATIONS,
+      MOVEMENT_MIGRATION,
+      GROUPING_MIGRATION,
+      NOTE_RELATIONS_MIGRATION,
+    ]);
+  if (
+    !coreMigrations &&
+    !movementMigrations &&
+    !groupingMigrations &&
+    !noteRelationMigrations &&
+    !groupingNoteRelationMigrations
+  )
     throw new Error(
       "destination migration set is not the exact disposable set",
     );
-  const hasGroupingSchema = groupingMigrations;
-  const hasMovementSchema = movementMigrations || hasGroupingSchema;
+  const hasGroupingSchema =
+    groupingMigrations || groupingNoteRelationMigrations;
+  const hasNoteRelationsSchema =
+    noteRelationMigrations || groupingNoteRelationMigrations;
+  const hasMovementSchema =
+    movementMigrations || hasGroupingSchema || hasNoteRelationsSchema;
   const tables = await tx`
     SELECT table_name FROM information_schema.tables
     WHERE table_schema='public' AND table_type='BASE TABLE'
@@ -773,11 +849,13 @@ async function assertDisposableDestination(tx, state) {
     canonicalJson(actualTables) !==
     canonicalJson(
       [
-        ...(hasGroupingSchema
-          ? GROUPING_PUBLIC_TABLES
-          : hasMovementSchema
-            ? MOVEMENT_PUBLIC_TABLES
-            : EXPECTED_PUBLIC_TABLES),
+        ...(hasNoteRelationsSchema
+          ? NOTE_RELATIONS_PUBLIC_TABLES
+          : hasGroupingSchema
+            ? GROUPING_PUBLIC_TABLES
+            : hasMovementSchema
+              ? MOVEMENT_PUBLIC_TABLES
+              : EXPECTED_PUBLIC_TABLES),
       ].sort(),
     )
   )
@@ -868,10 +946,10 @@ async function assertDisposableDestination(tx, state) {
     EMPTY_OPERATIONAL_TABLES.some((table) => Number(operational[table]) !== 0)
   )
     throw new Error("destination contains noncanonical operational rows");
-  return { hasMovementSchema, hasGroupingSchema };
+  return { hasMovementSchema, hasGroupingSchema, hasNoteRelationsSchema };
 }
 
-async function destinationCounts(tx) {
+async function destinationCounts(tx, { includeNoteRelations = false } = {}) {
   const [row] = await tx`
     SELECT
       (SELECT count(*) FROM content_items) AS content_items,
@@ -888,6 +966,12 @@ async function destinationCounts(tx) {
       (SELECT count(*) FROM content_asset_blobs) AS content_asset_blobs,
       (SELECT count(*) FROM content_item_attachments) AS content_item_attachments
   `;
+  if (includeNoteRelations) {
+    const [relations] = await tx`
+      SELECT count(*) AS note_relations FROM note_relations
+    `;
+    row.note_relations = relations.note_relations;
+  }
   return Object.fromEntries(
     Object.entries(row).map(([key, value]) => [key, Number(value)]),
   );
@@ -932,7 +1016,10 @@ async function companionIdentity(tx, rows) {
   }
 }
 
-async function existingRows(tx, { includeGrouping = false } = {}) {
+async function existingRows(
+  tx,
+  { includeGrouping = false, includeNoteRelations = false } = {},
+) {
   const rows = [];
   rows.push(
     ...mapDbRows(
@@ -1031,6 +1118,13 @@ async function existingRows(tx, { includeGrouping = false } = {}) {
     );
   }
   rows.push(...artifacts);
+  if (includeNoteRelations)
+    rows.push(
+      ...mapDbRows(
+        "note_relation",
+        await tx`SELECT id,request_id,caller_id,import_id,source_item_id,source_version,source_checksum,occurrence_locator,raw_target,raw_fragment,raw_label,relation_type,target_item_id,target_status,anchor_status,target_candidate_ids,relation_status,retired_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM note_relations WHERE owner_key='local' ORDER BY id`,
+      ),
+    );
   return rows;
 }
 
@@ -1147,6 +1241,9 @@ async function insertRow(tx, row, { hasGroupingSchema = false } = {}) {
     case "artifact":
       return tx`INSERT INTO run_artifacts(id,run_id,body,checksum,created_at)
         VALUES(${r.id},${r.runId},${r.body},${r.bodySha256},${r.createdAt}::text::timestamptz)`;
+    case "note_relation":
+      return tx`INSERT INTO note_relations(id,owner_key,request_id,caller_id,import_id,source_item_id,source_version,source_checksum,occurrence_locator,raw_target,raw_fragment,raw_label,relation_type,target_item_id,target_status,anchor_status,target_candidate_ids,relation_status,retired_at,created_at,updated_at,version)
+        VALUES(${r.id},'local',${r.requestId},${r.callerId},${r.importId},${r.sourceItemId},${r.sourceVersion},${r.sourceChecksum},${r.occurrenceLocator},${r.rawTarget},${r.rawFragment},${r.rawLabel},${r.relationType},${r.targetItemId},${r.targetStatus},${r.anchorStatus},${r.targetCandidateIds},${r.relationStatus},${r.retiredAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
     case "attachment": {
       if (r.sourceKey === undefined)
         throw new Error("legacy attachments require the M24 media contract");
@@ -1261,6 +1358,10 @@ export async function restoreToDisposable({
     throw new Error(
       "grouped quest bundle requires the 0019_quest_grouping migration",
     );
+  if (plan.noteRelations && !capabilities.hasNoteRelationsSchema)
+    throw new Error(
+      "note relation bundle requires the 0020_note_relations migration",
+    );
   const provisionedMedia = await provisionMedia(plan, assetRoot);
   return state.begin(async (tx) => {
     await tx`
@@ -1273,10 +1374,17 @@ export async function restoreToDisposable({
       throw new Error(
         "grouped quest bundle requires the 0019_quest_grouping migration",
       );
+    if (plan.noteRelations && !destination.hasNoteRelationsSchema)
+      throw new Error(
+        "note relation bundle requires the 0020_note_relations migration",
+      );
     await companionIdentity(tx, plan.rows);
-    const counts = await destinationCounts(tx);
+    const counts = await destinationCounts(tx, {
+      includeNoteRelations: destination.hasNoteRelationsSchema,
+    });
     const projectedActual = await existingRows(tx, {
       includeGrouping: destination.hasGroupingSchema,
+      includeNoteRelations: destination.hasNoteRelationsSchema,
     });
     const groupedEdges = projectedActual.filter(
       (row) =>
@@ -1308,6 +1416,9 @@ export async function restoreToDisposable({
           counts: plan.counts,
           pendingAttachments: plan.pendingAttachments,
           restoredMedia: plan.mediaAttachments.length,
+          restoredRelations: plan.noteRelations
+            ? grouped(plan.rows, "note_relation").length
+            : 0,
           mediaChecksums: provisionedMedia.map((entry) => entry.checksumSha256),
         };
       throw new Error(
@@ -1329,6 +1440,9 @@ export async function restoreToDisposable({
       restoredRecords: plan.orderedRows.length,
       pendingAttachments: plan.pendingAttachments,
       restoredMedia: plan.mediaAttachments.length,
+      restoredRelations: plan.noteRelations
+        ? grouped(plan.rows, "note_relation").length
+        : 0,
       mediaChecksums: provisionedMedia.map((entry) => entry.checksumSha256),
     };
   });
