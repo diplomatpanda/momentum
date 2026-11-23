@@ -18,7 +18,9 @@ type Quest = {
 
 test.beforeEach(async ({ baseURL }) => {
   test.skip(
-    !isLocalTestTarget(baseURL),
+    !isLocalTestTarget(baseURL) ||
+      !process.env.TEST_DATABASE_URL ||
+      process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
     "Grouping tests require a disposable database.",
   );
 });
@@ -236,10 +238,20 @@ test("quest detail exposes keyboard-operable grouping controls", async ({
     await page.goto(`/quests/${child.id}`);
     await page.getByLabel("Parent quest").selectOption(parent.id);
     await page.getByRole("button", { name: "Save grouping" }).press("Enter");
-    await expect(page.getByText("Parent: Parent")).toBeVisible();
+    await expect
+      .poll(async () => (await currentQuest(request, child.id)).parentQuestId)
+      .toBe(parent.id);
+    await page.goto("/quests");
+    await expect(
+      page.locator(`a[href="/quests/${child.id}"]`).getByText("Parent: Parent"),
+    ).toBeVisible();
+    await page.goto(`/quests/${child.id}`);
+    await expect(page.getByLabel("Parent quest")).toHaveValue(parent.id);
     await page.getByLabel("Parent quest").selectOption("");
     await page.getByRole("button", { name: "Save grouping" }).click();
-    await expect(page.getByLabel("Parent quest")).toHaveValue("");
+    await expect
+      .poll(async () => (await currentQuest(request, child.id)).parentQuestId)
+      .toBeNull();
   } finally {
     await archiveProject(request, project);
   }

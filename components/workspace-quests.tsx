@@ -580,16 +580,23 @@ export function ProjectPage({
 }
 
 function ProjectGroupingSummary({ quests }: { quests: Quest[] }) {
-  const groups = new Map<string, Quest[]>();
+  if (!quests.some((quest) => quest.milestoneId || quest.parentQuestId))
+    return null;
+  const groups = new Map<string, { label: string; count: number }>();
   for (const quest of quests) {
+    const key = `${quest.milestoneId ?? ""}:${quest.parentQuestId ?? ""}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.count += 1;
+      continue;
+    }
     const labels = [
       quest.milestoneTitle ? `Milestone: ${quest.milestoneTitle}` : null,
       quest.parentQuestTitle ? `Parent: ${quest.parentQuestTitle}` : null,
     ].filter((label): label is string => Boolean(label));
     const label = labels.join(" · ") || "Ungrouped";
-    groups.set(label, [...(groups.get(label) ?? []), quest]);
+    groups.set(key, { label, count: 1 });
   }
-  if (groups.size < 2 && !groups.has("Ungrouped")) return null;
   return (
     <section
       className="workspace-grouping-summary"
@@ -597,11 +604,11 @@ function ProjectGroupingSummary({ quests }: { quests: Quest[] }) {
     >
       <h3 id="project-grouping-heading">Grouping</h3>
       <ul>
-        {[...groups.entries()].map(([label, grouped]) => (
-          <li key={label}>
+        {[...groups.entries()].map(([key, { label, count }]) => (
+          <li key={key}>
             <strong>{label}</strong>
             <span>
-              {grouped.length} {grouped.length === 1 ? "quest" : "quests"}
+              {count} {count === 1 ? "quest" : "quests"}
             </span>
           </li>
         ))}
