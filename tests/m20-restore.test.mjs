@@ -30,6 +30,19 @@ async function tempDirectory() {
 }
 
 async function removeLedgerSchema(sql) {
+  await sql`ALTER TABLE projects
+    DROP COLUMN IF EXISTS recurrence_id,
+    DROP COLUMN IF EXISTS recurrence_occurrence_key,
+    DROP COLUMN IF EXISTS recurrence_generated_request_id`;
+  await sql`ALTER TABLE quests
+    DROP COLUMN IF EXISTS recurrence_id,
+    DROP COLUMN IF EXISTS recurrence_occurrence_key,
+    DROP COLUMN IF EXISTS recurrence_generated_request_id`;
+  await sql`DROP TABLE IF EXISTS recurrence_events`;
+  await sql`DROP TABLE IF EXISTS recurrence_receipts`;
+  await sql`DROP TABLE IF EXISTS recurrence_occurrences`;
+  await sql`DROP TABLE IF EXISTS recurrences`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0028_recurrence'`;
   await sql`DROP TABLE IF EXISTS content_item_gallery_occurrences`;
   await sql`ALTER TABLE content_item_attachments DROP CONSTRAINT IF EXISTS content_item_attachments_owner_item_id_unique`;
   await sql`DELETE FROM schema_migrations WHERE id = '0036_gallery_occurrences'`;

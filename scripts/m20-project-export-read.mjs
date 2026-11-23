@@ -15,6 +15,7 @@ import {
 } from "./m24-gallery-occurrence-storage.mjs";
 
 const OWNER_KEY = "local";
+const RECURRENCE_MIGRATION = "0028_recurrence";
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -379,6 +380,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   "0025_review_collections",
   "0026_synthetic_import_ledger",
   "0027_portfolio",
+  RECURRENCE_MIGRATION,
   GALLERY_OCCURRENCE_MIGRATION,
 ]);
 
@@ -390,7 +392,11 @@ async function sourceRevision(tx) {
   const expected = (await readdir(new URL("../migrations/", import.meta.url)))
     .filter((file) => file.endsWith(".sql"))
     .map((file) => file.slice(0, -4))
-    .filter((id) => id <= latest)
+    .filter(
+      (id) =>
+        id <= latest &&
+        (id !== RECURRENCE_MIGRATION || applied.includes(RECURRENCE_MIGRATION)),
+    )
     .sort();
   if (
     !SUPPORTED_SOURCE_MIGRATIONS.has(latest) ||
@@ -536,6 +542,19 @@ async function assertLaterSourceBoundary(
   { ownerKey, projectId, questIds, itemIds, attachments, noteRelations },
 ) {
   const unsupported = [];
+  const [recurrence] = await tx`
+    SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE id=${RECURRENCE_MIGRATION}) AS present
+  `;
+  if (recurrence.present)
+    unsupported.push([
+      "recurrence_provenance",
+      await tx`
+        SELECT id FROM projects WHERE owner_key=${ownerKey} AND id=${projectId} AND recurrence_id IS NOT NULL
+        UNION ALL
+        SELECT id FROM quests WHERE owner_key=${ownerKey} AND id=ANY(${questIds}::uuid[]) AND recurrence_id IS NOT NULL
+        ORDER BY id LIMIT 12
+      `,
+    ]);
   if (revision >= 24)
     unsupported.push(
       [

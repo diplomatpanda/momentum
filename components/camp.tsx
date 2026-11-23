@@ -1582,11 +1582,13 @@ export function AppChrome({ children }: { children: ReactNode }) {
       ? "Runs / Run detail"
       : pathname.startsWith("/quests/projects/")
         ? "Quests / Project"
-        : pathname.startsWith("/quests/")
-          ? "Quests / Quest"
-          : pathname.startsWith("/library/")
-            ? "Library / Saved item"
-            : (section?.label ?? "Hideout"));
+        : pathname.startsWith("/quests/recurrence")
+          ? "Quests / Recurrence"
+          : pathname.startsWith("/quests/")
+            ? "Quests / Quest"
+            : pathname.startsWith("/library/")
+              ? "Library / Saved item"
+              : (section?.label ?? "Hideout"));
   const galleryRoute = pathname.startsWith("/fixtures");
   useSearchShortcut(openSearch, !galleryRoute);
   if (galleryRoute) return <>{children}</>;

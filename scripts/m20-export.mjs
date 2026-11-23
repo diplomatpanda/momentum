@@ -2803,7 +2803,27 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const args = process.argv.slice(2);
-  if (args.includes("--project")) {
+  if (args.includes("--recurrence")) {
+    import("./m13-recurrence-portable.mjs")
+      .then(async ({ runRecurrenceExportCli }) => {
+        console.log(JSON.stringify(await runRecurrenceExportCli(args)));
+      })
+      .catch((error) => {
+        const code =
+          error?.name === "RecurrenceProfileError"
+            ? "unsupported_recurrence_state"
+            : error?.code;
+        console.error(
+          JSON.stringify({
+            error:
+              typeof code === "string" && /^[a-z][a-z0-9_]{1,63}$/.test(code)
+                ? code
+                : "recurrence_export_failed",
+          }),
+        );
+        process.exitCode = 1;
+      });
+  } else if (args.includes("--project")) {
     import("./m20-project-export-publish.mjs")
       .then(async ({ runProjectExportCli, projectExportFailureCode }) => {
         try {

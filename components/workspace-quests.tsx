@@ -117,6 +117,9 @@ export function QuestsWorkspace({
           </h1>
         </div>
         <div className="workspace-actions">
+          <Link className="secondary-button" href="/quests/recurrence">
+            Recurrence
+          </Link>
           <button
             className="secondary-button"
             type="button"

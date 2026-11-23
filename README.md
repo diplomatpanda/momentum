@@ -38,6 +38,10 @@ Open a project or quest to link active Library items. A saved item lists the rec
 
 Open the project from Quests or the milestone trail in Hideout to see its goal, state, progress, and linked Library items. Use **Save checkpoint** to keep your last decision and next action. The Resume section shows those notes, recent project events, and a ready or in-progress quest you can act on. Use **Resume project** to return a paused project to Active. If the project changed while you were editing a checkpoint, compare the latest saved text with your draft before choosing **Save my checkpoint**.
 
+Open **Quests → Recurrence** to preview dates from a project or quest template.
+Review and confirm one date to create its workspace records. Skip or reschedule
+from the same page, and use its history to open the generated work.
+
 ## Run a local simulation
 
 With the web app and database running, start the worker in a second shell with the same `DATABASE_URL`. Run `npm run worker:build` and `npm run worker`. Enable a companion in Crew and request **Draft writing** in Workshop. Request **Read selected Library items** if the companion needs linked context.

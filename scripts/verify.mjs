@@ -74,6 +74,7 @@ async function integrationChecks() {
       DATABASE_URL: url,
       TEST_DATABASE_URL: url,
       MOMENTUM_ASSET_ROOT: assetRoot,
+      M13_RECURRENCE_LIVE: "1",
       MOMENTUM_OPENCODE_MODEL: "",
       MOMENTUM_WORKSTATION_RUNNER_ID: "",
     };
@@ -144,6 +145,7 @@ try {
       "tests/vault-dry-run.test.mjs",
       "tests/m20-export.test.mjs",
       "tests/m20-owner-export-container.test.mjs",
+      "tests/m13-recurrence-profile.test.mjs",
       "tests/performance-benchmark.mjs",
     ]);
     console.log(

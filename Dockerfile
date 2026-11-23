@@ -17,6 +17,7 @@ RUN apt-get update \
 COPY --from=dependencies --chown=node:node /app/node_modules/postgres ./node_modules/postgres
 COPY --from=dependencies --chown=node:node /app/package.json ./package.json
 COPY --chown=node:node scripts ./scripts
+COPY --chown=node:node lib/recurrence-generated-request.mjs ./lib/recurrence-generated-request.mjs
 COPY --chown=node:node migrations ./migrations
 USER node
 ENTRYPOINT ["node", "scripts/m20-export.mjs"]
@@ -29,6 +30,7 @@ COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/migrations ./migrations
 COPY --from=build --chown=node:node /app/scripts ./scripts
+COPY --from=build --chown=node:node /app/lib/recurrence-generated-request.mjs ./lib/recurrence-generated-request.mjs
 COPY --from=build --chown=node:node /app/worker-dist ./worker-dist
 USER node
 EXPOSE 3000
