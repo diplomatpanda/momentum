@@ -72,7 +72,7 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
       2,
       3,
       4,
-      ...Buffer.from("missing"),
+      ...Buffer.from(`missing-${randomUUID()}`),
     ]);
     const missingChecksum = checksumForBytes(missingBytes);
     await sql`
@@ -155,7 +155,9 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
     );
     await expect(gallery).toContainText("Asset unavailable");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(gallery.locator("img")).not.toHaveCSS(
+    await gallery.getByRole("tab", { name: "Show gallery item 1" }).click();
+    await expect(gallery.locator(".media-gallery-figure img")).toBeVisible();
+    await expect(gallery.locator(".media-gallery-figure img")).not.toHaveCSS(
       "animation-name",
       "media-gallery-fade",
     );
