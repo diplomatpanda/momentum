@@ -307,6 +307,7 @@ test.describe("M19-02 Hideout timely connection", () => {
         const keep = card.getByRole("button", { name: "Keep", exact: true });
         await expect(keep).toBeFocused();
         await expect(keep).toHaveCSS("outline-style", "solid");
+        await expect(keep).not.toHaveCSS("outline-width", "0px");
         expect(
           await keep.evaluate((button) => {
             const style = getComputedStyle(button);
