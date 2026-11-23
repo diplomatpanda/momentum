@@ -27,7 +27,10 @@ test("M18 fixtures are meaningful, bounded, and role-complete", () => {
       "read_library",
       "write_draft",
     ]);
-    assert.ok(fixture.scope.goal.length > 40);
+    assert.ok(fixture.scope.goal.startsWith(fixture.goal));
+    assert.ok(fixture.scope.goal.includes(fixture.outputSchema.description));
+    for (const field of fixture.outputSchema.requiredFields)
+      assert.ok(fixture.scope.goal.includes(field));
     assert.ok(fixture.sourceSnapshots.length >= 2);
     assert.deepEqual(
       fixture.scope.items.map(({ id, version, title, body }) => ({
@@ -200,7 +203,7 @@ test("Codex payload parity reaches the existing prompt boundary for every role",
     const payload = JSON.parse(payloadText);
     instructions.add(instruction);
     assert.equal(payload.companion.instructions, M18_COMPANION.instructions);
-    assert.equal(payload.goal, fixture.goal);
+    assert.equal(payload.goal, fixture.scope.goal);
     assert.deepEqual(
       payload.sources,
       fixture.sourceSnapshots.map(({ title, body }, index) => ({

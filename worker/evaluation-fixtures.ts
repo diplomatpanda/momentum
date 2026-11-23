@@ -109,7 +109,7 @@ const makeScope = (
   companion: M18_COMPANION,
 });
 
-export const M18_FIXTURES: readonly M18Fixture[] = [
+const roleFixtures = [
   {
     id: "m18-research",
     role: "research",
@@ -167,7 +167,21 @@ export const M18_FIXTURES: readonly M18Fixture[] = [
       planningSources,
     ),
   },
-] as const;
+] satisfies readonly M18Fixture[];
+
+export const M18_FIXTURES: readonly M18Fixture[] = roleFixtures.map(
+  (fixture) => ({
+    ...fixture,
+    scope: {
+      ...fixture.scope,
+      goal: [
+        fixture.goal,
+        `Return one JSON object with these required fields: ${fixture.outputSchema.requiredFields.join(", ")}.`,
+        fixture.outputSchema.description,
+      ].join("\n"),
+    },
+  }),
+);
 
 export function getM18Fixture(role: M18Role): M18Fixture {
   const fixture = M18_FIXTURES.find((candidate) => candidate.role === role);

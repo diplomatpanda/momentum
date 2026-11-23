@@ -6,8 +6,9 @@ The fixture revision is `M18-01-fixture-v1`. It defines one immutable input for
 each role: research, drafting, and planning. A control receives the same
 companion instructions, selected source snapshots (IDs, versions, titles and
 text), requested capabilities (`read_library` and `write_draft`), and expected
-output schema for a role. Only the opaque Momentum run ID and harness metadata
-vary between control records.
+output schema for a role. The owner goal includes the schema instructions, so
+they cross the same prompt boundary as the task. Only the opaque Momentum run
+ID and harness metadata vary between control records.
 
 The offered evaluation protocol uses the existing worker draft budget of 120
 seconds and records an explicit cancellation checkpoint at 250 milliseconds.
@@ -32,8 +33,8 @@ and pass all three fixtures through the existing Codex `buildDraftPrompt`
 function. The Codex check is payload parity only: it proves selected snapshots,
 the shared instructions, and each role's goal reach the native prompt boundary;
 it does not prove a live Codex runtime, credentials, cancellation, or recovery.
-The existing OpenCode adapter tests remain credential-free wire-boundary
-coverage. M18-01 does not add a provider, registry entry, candidate probe, or
+The OpenCode adapter tests exercise all three fixtures at the credential-free
+wire boundary. M18-01 does not add a provider, registry entry, candidate probe, or
 live model call. Actual OpenCode/Codex control reliability, repeated timing,
 duplicate delivery, restart, and provider qualification remain M18-02 work.
 

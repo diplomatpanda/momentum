@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { OpenCodeAdapter } from "../worker-dist/worker/adapters/opencode.js";
 import {
+  M18_FIXTURES,
   getM18Fixture,
   m18ExecutionInput,
 } from "../worker-dist/worker/evaluation-fixtures.js";
@@ -200,6 +201,42 @@ test("OpenCode probes the pinned local harness and executes with tools denied", 
       events.map((event) => event.type).join(","),
       "harness_started,harness_finished",
     );
+  } finally {
+    fake.server.close();
+  }
+});
+
+test("OpenCode receives the same evaluation inputs for all three roles", async () => {
+  const fake = await fakeServer();
+  try {
+    const adapter = new OpenCodeAdapter("momentum/draft", fake.url);
+    const signal = new AbortController().signal;
+    for (const fixture of M18_FIXTURES) {
+      const execution = m18ExecutionInput(fixture, `opencode-${fixture.role}`);
+      const session = await adapter.start(execution, signal);
+      await adapter.execute(session, execution, {
+        signal,
+        authorize: async () => {},
+        emit: async () => {},
+      });
+      const prompt = fake.requests.findLast(({ path }) =>
+        path.endsWith("/message"),
+      ).body;
+      const payload = JSON.parse(prompt.parts[0].text);
+      assert.equal(payload.goal, fixture.scope.goal);
+      assert.equal(payload.quest, fixture.title);
+      assert.equal(payload.selectedQuestNotes, fixture.scope.questNotes);
+      assert.ok(prompt.system.includes(execution.companion.instructions));
+      assert.deepEqual(prompt.tools, { "*": false });
+      assert.deepEqual(
+        payload.sources,
+        fixture.sourceSnapshots.map(({ title, body }, index) => ({
+          reference: index + 1,
+          title,
+          body,
+        })),
+      );
+    }
   } finally {
     fake.server.close();
   }
