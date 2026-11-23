@@ -88,9 +88,7 @@ test("keeps People opt-in, bounded, stale-safe, and keyboard reachable", async (
   await workspaceScope.focus();
   await page.keyboard.press("Enter");
   await expect(workspaceInput).toBeFocused();
-  const secondOptionsResponse = page.waitForResponse(
-    "**/api/people/options",
-  );
+  const secondOptionsResponse = page.waitForResponse("**/api/people/options");
   await peopleScope.focus();
   await page.keyboard.press("Enter");
   await expect(peopleInput).toBeFocused();

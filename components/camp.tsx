@@ -1280,9 +1280,7 @@ function SearchDialog({
                 type="button"
                 className="secondary-button"
                 aria-pressed={searchScope === "workspace"}
-                onClick={(event) =>
-                  enterWorkspaceSearch(event.detail === 0)
-                }
+                onClick={(event) => enterWorkspaceSearch(event.detail === 0)}
               >
                 Workspace
               </button>
