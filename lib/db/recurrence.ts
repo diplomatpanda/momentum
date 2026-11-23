@@ -364,6 +364,11 @@ async function lockedRecurrence(tx: Sql, id: string) {
   return recurrenceRow(rows[0]);
 }
 
+function requireActiveRecurrence(recurrence: Recurrence) {
+  if (recurrence.state !== "active")
+    throw new WorkspaceError("This recurrence is inactive.", 409);
+}
+
 function assertReplayMatches(
   recurrence: Recurrence,
   result: Record<string, unknown>,
@@ -540,6 +545,8 @@ export type RecurrenceOccurrenceActionPreview = {
   originalScheduledOn: string;
   effectiveScheduledOn: string;
   effectiveDueOn: string;
+  proposedEffectiveScheduledOn: string | null;
+  proposedEffectiveDueOn: string | null;
   instanceVersion: number | null;
   fingerprint: string;
 };
@@ -773,13 +780,19 @@ async function insertReviewedOccurrence(
   scheduledOn = occurrence.effectiveScheduledOn,
   dueOn = occurrence.effectiveDueOn,
 ) {
+  const id = generatedRecurrenceRequestId([
+    OWNER,
+    occurrence.recurrenceId,
+    occurrence.occurrenceKey,
+    "occurrence",
+  ]);
   try {
     const rows = await tx`
       INSERT INTO recurrence_occurrences
         (id,owner_key,recurrence_id,occurrence_key,original_scheduled_on,
          effective_scheduled_on,effective_due_on,state)
       VALUES
-        (${randomUUID()},${OWNER},${occurrence.recurrenceId},${occurrence.occurrenceKey},
+        (${id},${OWNER},${occurrence.recurrenceId},${occurrence.occurrenceKey},
          ${occurrence.originalScheduledOn},${scheduledOn},${dueOn},${state})
       RETURNING *
     `;
@@ -965,6 +978,7 @@ export async function previewRecurrenceMaterialization(
     `;
     if (!rows[0]) throw new WorkspaceError("Recurrence not found.", 404);
     const recurrence = recurrenceRow(rows[0]);
+    requireActiveRecurrence(recurrence);
     const occurrence = await readActionOccurrence(tx, recurrence, key);
     if (occurrence.state !== "pending")
       throw new WorkspaceError(
@@ -1048,6 +1062,7 @@ export async function previewRecurrenceOccurrenceAction(
     if (!recurrenceRows[0])
       throw new WorkspaceError("Recurrence not found.", 404);
     const recurrence = recurrenceRow(recurrenceRows[0]);
+    requireActiveRecurrence(recurrence);
     const occurrence = await readActionOccurrence(tx, recurrence, key);
     const reference = await occurrenceReference(tx, recurrence, occurrence);
     if (input.action === "skip" && occurrence.state !== "pending")
@@ -1083,7 +1098,9 @@ export async function previewRecurrenceOccurrenceAction(
         "A pending reschedule cannot include an instance version.",
         400,
       );
-    if (requestedDate) safeEffectiveDueDate(reference.schedule, requestedDate);
+    const proposedDueOn = requestedDate
+      ? safeEffectiveDueDate(reference.schedule, requestedDate)
+      : null;
     const fingerprint = actionPreviewFingerprint(reference, occurrence, {
       action: input.action,
       reason,
@@ -1100,6 +1117,8 @@ export async function previewRecurrenceOccurrenceAction(
       originalScheduledOn: occurrence.originalScheduledOn,
       effectiveScheduledOn: occurrence.effectiveScheduledOn,
       effectiveDueOn: occurrence.effectiveDueOn,
+      proposedEffectiveScheduledOn: requestedDate ?? null,
+      proposedEffectiveDueOn: proposedDueOn,
       instanceVersion,
       fingerprint,
     };
@@ -1361,11 +1380,7 @@ export async function materializeRecurrenceOccurrence(
       throw new WorkspaceError("The recurrence changed. Review it again.", 409);
     if (candidate.version !== base.occurrenceVersion)
       throw new WorkspaceError("The occurrence changed. Review it again.", 409);
-    if (recurrence.state === "archived")
-      throw new WorkspaceError(
-        "An archived recurrence cannot be materialized.",
-        409,
-      );
+    requireActiveRecurrence(recurrence);
     if (candidate.state !== "pending")
       throw new WorkspaceError(
         "Only a pending occurrence can be materialized.",
@@ -1605,6 +1620,7 @@ export async function skipRecurrenceOccurrence(
       );
     if (recurrence.version !== base.recurrenceVersion)
       throw new WorkspaceError("The recurrence changed. Review it again.", 409);
+    requireActiveRecurrence(recurrence);
     if (occurrence.version !== base.occurrenceVersion)
       throw new WorkspaceError("The occurrence changed. Review it again.", 409);
     if (occurrence.state !== "pending")
@@ -1713,6 +1729,7 @@ export async function rescheduleRecurrenceOccurrence(
       );
     if (recurrence.version !== base.recurrenceVersion)
       throw new WorkspaceError("The recurrence changed. Review it again.", 409);
+    requireActiveRecurrence(recurrence);
     if (occurrence.version !== base.occurrenceVersion)
       throw new WorkspaceError("The occurrence changed. Review it again.", 409);
     if (occurrence.state === "skipped")

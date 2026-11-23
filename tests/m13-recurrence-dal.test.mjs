@@ -134,17 +134,17 @@ test(
         );
 
         await sql`UPDATE recurrences SET version=version+1 WHERE id=${created.recurrence.id}`;
-        await assert.rejects(
-          createRecurrence({
-            requestId,
-            mode: "project",
-            templateId,
-            templateVersion: 3,
-            schedule: daily(),
-            previewFingerprint: preview.fingerprint,
-          }),
-          /stale|changed|preview/i,
-        );
+        const replayAfterChange = await createRecurrence({
+          requestId,
+          mode: "project",
+          templateId,
+          templateVersion: 3,
+          schedule: daily(),
+          previewFingerprint: preview.fingerprint,
+        });
+        assert.equal(replayAfterChange.replayed, true);
+        assert.deepEqual(replayAfterChange.receipt, created.receipt);
+        assert.equal(replayAfterChange.recurrence.version, 2);
       } finally {
         loaded.restore();
       }

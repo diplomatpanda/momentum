@@ -38,6 +38,7 @@ export async function GET(
         recurrence: history.recurrence,
         occurrences: history.occurrences,
         events: history.events,
+        continuation: history.continuation,
       },
       {
         headers: { "Cache-Control": "no-store" },

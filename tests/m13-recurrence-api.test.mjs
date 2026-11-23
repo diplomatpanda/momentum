@@ -32,6 +32,8 @@ async function importRoutes(databaseUrl) {
     jiti.import(
       "../app/api/recurrences/[id]/occurrences/[key]/reschedule/route.ts",
     ),
+    jiti.import("../app/api/recurrences/[id]/preview-update/route.ts"),
+    jiti.import("../app/api/recurrences/[id]/update/route.ts"),
   ]);
   return {
     preview: modules[0],
@@ -41,6 +43,8 @@ async function importRoutes(databaseUrl) {
     occurrencePreview: modules[4],
     skip: modules[5],
     reschedule: modules[6],
+    seriesPreview: modules[7],
+    update: modules[8],
     restore() {
       if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = previousDatabaseUrl;
@@ -178,6 +182,35 @@ test(
         assert.equal(Number(before), 0);
 
         const createProject = command(projectPreview);
+        await sql.unsafe(`
+          CREATE FUNCTION m13_fixture_interrupt() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN RAISE EXCEPTION 'synthetic interruption before recurrence commit'; END;
+          $$;
+          CREATE TRIGGER m13_fixture_interrupt BEFORE INSERT ON recurrence_events
+          FOR EACH ROW EXECUTE FUNCTION m13_fixture_interrupt();
+        `);
+        try {
+          const error = await routes.occurrences.POST(
+            jsonRequest(endpoint, createProject, headers),
+            context(projectSeries, 0),
+          );
+          assert.equal(error.status, 503);
+          const [counts] = await sql`
+            SELECT
+              (SELECT count(*)::int FROM recurrence_occurrences) AS occurrences,
+              (SELECT count(*)::int FROM projects WHERE recurrence_id=${projectSeries}) AS projects,
+              (SELECT count(*)::int FROM quests WHERE recurrence_id=${projectSeries}) AS quests,
+              (SELECT count(*)::int FROM recurrence_receipts WHERE request_id=${createProject.requestId}) AS receipts
+          `;
+          assert.deepEqual(
+            { ...counts },
+            { occurrences: 0, projects: 0, quests: 0, receipts: 0 },
+          );
+        } finally {
+          await sql.unsafe(
+            "DROP TRIGGER m13_fixture_interrupt ON recurrence_events",
+          );
+        }
         const projects = await Promise.all(
           [createProject, { ...createProject, requestId: randomUUID() }].map(
             (body) =>
@@ -249,6 +282,65 @@ test(
             (date) => date.occurrenceKey === skipPreview.occurrenceKey,
           ),
         );
+
+        const replacement = randomUUID();
+        await sql`
+          INSERT INTO quest_templates (id,request_id,title,created_at,updated_at)
+          VALUES (${replacement},${randomUUID()},'Replacement quest',now(),now())
+        `;
+        const edit = {
+          recurrenceVersion: 1,
+          templateId: replacement,
+          templateVersion: 1,
+          schedule: { ...calendar, startDate: day(3), dueOffsetDays: 0 },
+          effectiveFrom: day(3),
+        };
+        const reviewedResponse = await routes.seriesPreview.POST(
+          jsonRequest(endpoint, edit, headers),
+          context(questSeries, 0),
+        );
+        const reviewed = await reviewedResponse.json();
+        assert.equal(reviewedResponse.status, 200, JSON.stringify(reviewed));
+        const editedResponse = await routes.update.POST(
+          jsonRequest(
+            endpoint,
+            {
+              ...edit,
+              requestId: randomUUID(),
+              previewFingerprint: reviewed.fingerprint,
+            },
+            headers,
+          ),
+          context(questSeries, 0),
+        );
+        const edited = await editedResponse.json();
+        assert.equal(editedResponse.status, 201, JSON.stringify(edited));
+        assert.equal(edited.recurrence.version, 2);
+
+        async function createFromDate(offset) {
+          const preview = await occurrencePreview(questSeries, offset);
+          const response = await routes.occurrences.POST(
+            jsonRequest(endpoint, command(preview), headers),
+            context(questSeries, offset),
+          );
+          const result = await response.json();
+          assert.equal(response.status, 201, JSON.stringify(result));
+          const [{ source_template_id }] = await sql`
+            SELECT source_template_id FROM quests WHERE id=${result.receipt.questIds[0]}
+          `;
+          return {
+            templateId: source_template_id,
+            dueOn: result.receipt.effectiveDueOn,
+          };
+        }
+        assert.deepEqual(await createFromDate(1), {
+          templateId: questTemplate,
+          dueOn: day(7),
+        });
+        assert.deepEqual(await createFromDate(3), {
+          templateId: replacement,
+          dueOn: day(3),
+        });
 
         const replay = await routes.occurrences.POST(
           jsonRequest(endpoint, createQuest, headers),

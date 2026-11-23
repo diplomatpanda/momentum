@@ -93,8 +93,15 @@ export async function recurrenceUnavailable() {
 }
 
 export function recurrenceError(error: unknown) {
-  if (error instanceof WorkspaceError)
-    return Response.json({ error: error.message }, { status: error.status });
+  if (
+    error instanceof Error &&
+    error.name === "WorkspaceError" &&
+    "status" in error
+  ) {
+    const { status } = error;
+    if (status === 400 || status === 404 || status === 409 || status === 429)
+      return Response.json({ error: error.message }, { status });
+  }
   if (
     error &&
     typeof error === "object" &&

@@ -19,7 +19,11 @@ async function importDal(databaseUrl) {
     else process.env.DATABASE_URL = previousDatabaseUrl;
   };
   try {
-    return { dalModule: await jiti.import("../lib/db/recurrence.ts"), restore };
+    return {
+      dalModule: await jiti.import("../lib/db/recurrence.ts"),
+      loadRuns: () => jiti.import("../lib/db/runs.ts"),
+      restore,
+    };
   } catch (error) {
     restore();
     throw error;
@@ -370,6 +374,91 @@ test(
           SELECT version AS "questVersion" FROM quests WHERE id=${questId}
         `;
         assert.equal(Number(questVersion), 2);
+
+        const agentId = "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a01";
+        const [{ agentVersion }] = await sql`
+          UPDATE agents SET enabled=true WHERE id=${agentId} RETURNING version AS "agentVersion"
+        `;
+        await sql`
+          INSERT INTO agent_grants (agent_id,capability_id,enabled)
+          VALUES (${agentId},'write_draft',true)
+          ON CONFLICT (agent_id,capability_id) DO UPDATE SET enabled=true
+        `;
+        const { assignSimulation, getRunPreflight } = await loaded.loadRuns();
+        await sql`
+          INSERT INTO worker_heartbeat (id,checked_at,harnesses) VALUES (1,now(),'[]'::jsonb)
+          ON CONFLICT (id) DO UPDATE SET checked_at=now(),harnesses='[]'::jsonb
+        `;
+        const assignment = {
+          requestId: randomUUID(),
+          questVersion: 2,
+          agentId,
+          agentVersion,
+          harnessId: "mock",
+          goal: "A synthetic draft for the recurrence fence",
+          includeQuestNotes: false,
+          capabilityIds: ["write_draft"],
+          items: [],
+          scenario: "draft",
+        };
+        const assignmentReview = await getRunPreflight(questId, {
+          action: { action: "assign" },
+          assignment,
+        });
+        const dateReview = await previewRecurrenceOccurrenceAction({
+          action: "reschedule",
+          recurrenceId,
+          occurrenceKey: "rec:2026-03-02",
+          effectiveScheduledOn: "2026-03-06",
+        });
+        const [queued, rescheduled] = await Promise.allSettled([
+          assignSimulation(questId, {
+            ...assignment,
+            preflightFingerprint: assignmentReview.fingerprint,
+          }),
+          rescheduleRecurrenceOccurrence({
+            requestId: randomUUID(),
+            recurrenceId,
+            recurrenceVersion: 1,
+            occurrenceKey: dateReview.occurrenceKey,
+            occurrenceVersion: 2,
+            instanceVersion: 2,
+            previewFingerprint: dateReview.fingerprint,
+            effectiveScheduledOn: "2026-03-06",
+          }),
+        ]);
+        assert.notEqual(queued.status, rescheduled.status);
+        const [committed] = await sql`
+          SELECT q.version AS "questVersion",o.version AS "occurrenceVersion",
+            (SELECT count(*)::int FROM recurrence_events WHERE recurrence_id=${recurrenceId}) AS "eventCount",
+            (SELECT count(*)::int FROM agent_runs WHERE quest_id=${questId} AND status='queued') AS "queuedCount"
+          FROM quests q JOIN recurrence_occurrences o ON o.instance_quest_id=q.id
+          WHERE q.id=${questId}
+        `;
+        assert.equal(committed.questVersion, 3);
+        if (queued.status === "fulfilled") {
+          assert.match(rescheduled.reason.message, /changed|active run/i);
+          assert.deepEqual(
+            { ...committed },
+            {
+              questVersion: 3,
+              occurrenceVersion: 2,
+              eventCount: 1,
+              queuedCount: 1,
+            },
+          );
+        } else {
+          assert.match(queued.reason.message, /quest changed/i);
+          assert.deepEqual(
+            { ...committed },
+            {
+              questVersion: 3,
+              occurrenceVersion: 3,
+              eventCount: 2,
+              queuedCount: 0,
+            },
+          );
+        }
       } finally {
         loaded.restore();
       }
