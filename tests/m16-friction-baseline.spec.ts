@@ -93,6 +93,7 @@ const repetitions = Math.max(
 
 const measuredPages = new WeakSet<Page>();
 const fullNavigationChanges = new WeakMap<Page, number>();
+const navigationPaths = new WeakMap<Page, string>();
 
 function percentile(values: number[], percentileValue: number) {
   const sorted = [...values].sort((left, right) => left - right);
@@ -182,9 +183,14 @@ function aggregate(
 
 async function installMeter(page: Page) {
   fullNavigationChanges.set(page, 0);
+  navigationPaths.set(page, "");
   page.on("framenavigated", (frame) => {
     if (frame !== page.mainFrame() || !measuredPages.has(page)) return;
+    const nextPath =
+      new URL(frame.url()).pathname + new URL(frame.url()).search;
+    if (nextPath === navigationPaths.get(page)) return;
     fullNavigationChanges.set(page, (fullNavigationChanges.get(page) ?? 0) + 1);
+    navigationPaths.set(page, nextPath);
   });
   await page.addInitScript(() => {
     type Meter = {
@@ -239,19 +245,16 @@ async function installMeter(page: Page) {
       },
       true,
     );
-    for (const method of ["pushState", "replaceState"] as const) {
-      const original = history[method];
-      history[method] = function (...args) {
-        if (meter.measuring) meter.navigationChanges += 1;
-        return original.apply(this, args);
-      };
-    }
   });
 }
 
 async function beginMeasurement(page: Page) {
   measuredPages.add(page);
   fullNavigationChanges.set(page, 0);
+  navigationPaths.set(
+    page,
+    new URL(page.url()).pathname + new URL(page.url()).search,
+  );
   await page.evaluate(() => {
     const meter = (
       window as Window & {
