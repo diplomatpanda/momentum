@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import {
   workspaceLabel,
   type Project,
@@ -106,8 +106,60 @@ const eventDate = new Intl.DateTimeFormat("en", {
   timeZone: "UTC",
 });
 
+const greetingPreferenceKey = "momentum:mute-companion-greeting";
+
+function subscribeGreetingPreference(onChange: () => void) {
+  function onStorage(event: StorageEvent) {
+    if (event.key === greetingPreferenceKey || event.key === null) onChange();
+  }
+
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(greetingPreferenceKey, onChange);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(greetingPreferenceKey, onChange);
+  };
+}
+
+function greetingMuted() {
+  try {
+    return window.localStorage.getItem(greetingPreferenceKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function CompanionGreeting() {
+  const savedMute = useSyncExternalStore(
+    subscribeGreetingPreference,
+    greetingMuted,
+    () => false,
+  );
+  const [temporaryMute, setTemporaryMute] = useState<boolean | null>(null);
+  const muted = temporaryMute ?? savedMute;
+
+  function toggleMute() {
+    try {
+      window.localStorage.setItem(greetingPreferenceKey, muted ? "0" : "1");
+      window.dispatchEvent(new Event(greetingPreferenceKey));
+      setTemporaryMute(null);
+    } catch {
+      setTemporaryMute(!muted);
+    }
+  }
+
+  return (
+    <div className="resume-welcome">
+      {!muted && <p>Welcome back. Here’s where you left off.</p>}
+      <button className="secondary-button" type="button" onClick={toggleMute}>
+        {muted ? "Unmute companion greeting" : "Mute companion greeting"}
+      </button>
+    </div>
+  );
+}
+
 export function ProjectResume({ view }: { view: ProjectOverview }) {
-  const { project, events, nextQuest, pendingReview } = view;
+  const { project, events, nextQuest, pendingReview, linkedSources } = view;
   const [edit, setEdit] = useState<{
     opener: HTMLElement;
     project: Project;
@@ -125,6 +177,10 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
   const router = useRouter();
   const mutation = useWorkspaceWrite();
   const checkpoint = project.checkpoint;
+  const activeSources = (linkedSources ?? [])
+    .filter((source) => source.status === "active")
+    .slice(0, 2);
+  const hasHistory = checkpoint !== null || events.length > 0;
   const resumedHere =
     project.state === "active" && resumedVersion === project.version;
   const endpoint = `/api/projects/${project.id}`;
@@ -186,6 +242,7 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           {mutation.error}
         </p>
       )}
+      {project.state !== "archived" && hasHistory && <CompanionGreeting />}
       {!checkpoint && (
         <p>
           {events.length === 0
@@ -224,6 +281,20 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           )}
         </div>
       )}
+      {project.state !== "archived" &&
+        hasHistory &&
+        activeSources.length > 0 && (
+          <div className="resume-sources">
+            <h3>Linked sources</h3>
+            <ul>
+              {activeSources.map((source) => (
+                <li key={source.id}>
+                  <Link href={`/library/${source.id}`}>{source.title}</Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       {events.length > 0 && (
         <>
           <h3>Recent activity</h3>
