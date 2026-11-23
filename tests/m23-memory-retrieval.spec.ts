@@ -196,7 +196,9 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
     ).quest;
     expect(sourceQuest?.id).toBeTruthy();
 
-    const all = await (await request.get("/api/library/memories")).json();
+    const allResponse = await request.get("/api/library/memories");
+    expect(allResponse.status()).toBe(200);
+    const all = await allResponse.json();
     expect(all.items.map((item: { id: string }) => item.id)).toEqual(
       expect.arrayContaining([leap.id, undated.id, invalid.id, multiple.id]),
     );
@@ -380,11 +382,11 @@ test("rejects foreign endpoints and keeps canonical source links through the res
       data: { kind: "quest", destinationId: quest.id, itemId: memory.id },
     });
     await sql`UPDATE projects SET owner_key='other' WHERE id=${project.id}`;
-    const foreignProject = await (
-      await request.get("/api/library/memories", {
-        params: { project: project.id },
-      })
-    ).json();
+    const foreignProjectResponse = await request.get("/api/library/memories", {
+      params: { project: project.id },
+    });
+    expect(foreignProjectResponse.status()).toBe(200);
+    const foreignProject = await foreignProjectResponse.json();
     expect(foreignProject.items).toEqual([]);
     const foreignParentSource = await (
       await request.get("/api/library/memories", {

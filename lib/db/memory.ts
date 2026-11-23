@@ -149,6 +149,12 @@ export async function retrieveMemories(
     c.original_url ILIKE ${pattern} ESCAPE '\\' OR
     ${tagTextMatch}
   )`;
+  const validDateTag = sql`
+    memory_tag ~ '^memory/date/[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+    AND CASE WHEN pg_input_is_valid(substring(memory_tag, 13), 'date')
+      THEN to_char(substring(memory_tag, 13)::date, 'YYYY-MM-DD') = substring(memory_tag, 13)
+      ELSE false END
+  `;
   const rows = await sql<MemoryRow[]>`
     SELECT c.id, c.title, c.body, c.user_comment, c.original_url, c.tags,
       c.captured_at, c.updated_at,
@@ -161,10 +167,7 @@ export async function retrieveMemories(
       ARRAY(
         SELECT substring(memory_tag, 13)
         FROM unnest(c.tags) AS memory_tag
-        WHERE memory_tag ~ '^memory/date/[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-          AND CASE WHEN pg_input_is_valid(substring(memory_tag, 13), 'date'::regtype)
-            THEN to_char(substring(memory_tag, 13)::date, 'YYYY-MM-DD') = substring(memory_tag, 13)
-            ELSE false END
+        WHERE ${validDateTag}
         ORDER BY substring(memory_tag, 13)
       ) AS memory_dates,
       ${Boolean(filters.project)} AND (
@@ -257,17 +260,11 @@ export async function retrieveMemories(
       ) = 1
       AND (
         SELECT count(*) FROM unnest(c.tags) AS memory_tag
-        WHERE memory_tag ~ '^memory/date/[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-          AND CASE WHEN pg_input_is_valid(substring(memory_tag, 13), 'date'::regtype)
-            THEN to_char(substring(memory_tag, 13)::date, 'YYYY-MM-DD') = substring(memory_tag, 13)
-            ELSE false END
+        WHERE ${validDateTag}
       ) = 1
       AND EXISTS (
         SELECT 1 FROM unnest(c.tags) AS memory_tag
-        WHERE memory_tag ~ '^memory/date/[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-          AND CASE WHEN pg_input_is_valid(substring(memory_tag, 13), 'date'::regtype)
-            THEN to_char(substring(memory_tag, 13)::date, 'YYYY-MM-DD') = substring(memory_tag, 13)
-            ELSE false END
+        WHERE ${validDateTag}
           ${filters.from ? sql`AND substring(memory_tag, 13) >= ${filters.from}` : sql``}
           ${filters.to ? sql`AND substring(memory_tag, 13) <= ${filters.to}` : sql``}
       )`
