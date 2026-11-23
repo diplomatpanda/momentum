@@ -78,7 +78,13 @@ test("sample board, project search and Library tabs", async ({ page }) => {
     .getByRole("group", { name: "Preview screen" })
     .getByRole("button", { name: "Library" })
     .click();
-  const tabs = page.getByRole("tablist");
+  const tabs = page.getByRole("tablist", { name: "Library views" });
+  await expect(tabs.getByRole("tab")).toHaveText([
+    "Discover",
+    "Browse",
+    "Notes",
+    "Archived",
+  ]);
   await tabs.getByRole("tab", { name: "Discover" }).focus();
   for (const tab of ["Browse", "Notes", "Archived"]) {
     await page.keyboard.press("ArrowRight");
