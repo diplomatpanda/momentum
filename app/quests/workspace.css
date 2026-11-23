@@ -515,6 +515,64 @@
   outline-offset: 4px;
 }
 
+.completion-trail {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 4px 0 2px 26px;
+  padding: 12px;
+  background: var(--surface-2);
+  border-left: 3px solid var(--plum-deep);
+  border-radius: 0 10px 10px 0;
+}
+
+.completion-trail h3,
+.completion-trail p {
+  margin: 0;
+}
+
+.completion-trail h3 {
+  font-size: 0.95rem;
+}
+
+.completion-trail-entry {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.completion-trail-list,
+.completion-trail-details {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding-left: 22px;
+}
+
+.completion-trail-list li,
+.completion-trail-details li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.completion-trail-list time,
+.completion-trail-details time,
+.completion-trail-meta {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.completion-trail-details {
+  margin-top: 6px;
+  padding-left: 18px;
+  list-style: circle;
+}
+
+.completion-trail code {
+  overflow-wrap: anywhere;
+}
+
 .workspace-shell :is(h1, h2, p, a, summary) {
   overflow-wrap: anywhere;
 }

@@ -5,6 +5,7 @@ import {
 } from "../../../../components/workspace-quests";
 import { isItemId } from "../../../../lib/db/http";
 import { getProjectOverview } from "../../../../lib/db/workspace";
+import { readMilestoneCompletionTrail } from "../../../../lib/db/completion-trail";
 import { WorkspaceLibraryLinks } from "../../../../components/workspace-library";
 
 export const dynamic = "force-dynamic";
@@ -23,8 +24,19 @@ export default async function ProjectRoute({
     return <WorkspaceUnavailable />;
   }
   if (!view) notFound();
+  const completionTrails = Object.fromEntries(
+    await Promise.all(
+      view.milestones.map(
+        async (milestone) =>
+          [
+            milestone.id,
+            (await readMilestoneCompletionTrail(id, milestone.id)) ?? [],
+          ] as const,
+      ),
+    ),
+  );
   return (
-    <ProjectPage key={id} view={view}>
+    <ProjectPage key={id} view={{ ...view, completionTrails }}>
       <WorkspaceLibraryLinks
         kind="project"
         destinationId={id}

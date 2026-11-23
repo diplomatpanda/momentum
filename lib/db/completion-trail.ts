@@ -1,4 +1,8 @@
 import { getDb } from "./client";
+import type {
+  CompletionTrailEvidence,
+  CompletionTrailRead,
+} from "../workspace";
 import {
   COMPLETION_TRAIL_SCHEMA_VERSION,
   encodeCompletionTrail,
@@ -288,29 +292,6 @@ export async function buildCompletionTrail(
   );
   return { trail, encoded };
 }
-
-export type CompletionTrailRead = {
-  eventId: string;
-  projectId: string;
-  milestoneId: string;
-  createdAt: string;
-  completedAt: string | null;
-  trail: CompletionTrail | null;
-  priorCompletion: boolean;
-  evidence: CompletionTrailEvidence | null;
-};
-
-export type HistoricalEvidenceStatus = {
-  status: "available" | "unavailable";
-  reason?: string;
-};
-
-export type CompletionTrailEvidence = {
-  quests: Record<string, HistoricalEvidenceStatus>;
-  runs: Record<string, HistoricalEvidenceStatus>;
-  artifacts: Record<string, HistoricalEvidenceStatus>;
-  provenance: Record<string, HistoricalEvidenceStatus>;
-};
 
 async function trailEvidence(tx: Tx, trail: CompletionTrail) {
   const evidence: CompletionTrailEvidence = {
