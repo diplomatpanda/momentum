@@ -102,7 +102,8 @@ textarea:focus-visible {
   color: var(--muted);
   font-weight: 700;
 }
-.memory-filters input {
+.memory-filters input,
+.memory-filters select {
   min-height: 42px;
   width: 100%;
   border: 1px solid var(--line);

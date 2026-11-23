@@ -214,12 +214,7 @@ export async function retrieveMemories(
             ))
         )
       ) AS quest_match,
-      ${Boolean(filters.person)} AND EXISTS (
-        SELECT 1 FROM person_relationships pr
-        JOIN people person ON person.id = pr.person_id AND person.owner_key = 'local'
-        WHERE pr.owner_key = 'local' AND pr.person_id = ${personParam}
-          AND pr.library_item_id = c.id AND pr.removed_at IS NULL
-      ) AS person_match,
+      ${Boolean(filters.person)} AS person_match,
       ${Boolean(query)} AND ${textMatch} AS text_match
     FROM content_items c
     WHERE c.owner_key = 'local' AND c.status = 'active' AND c.kind = 'Note'

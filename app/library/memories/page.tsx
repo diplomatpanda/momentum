@@ -65,6 +65,7 @@ export default async function MemoriesPage({
   } catch {
     // Keep the existing memory results usable if the selector source is down.
   }
+  const selectedPersonAvailable = people.some((option) => option.id === person);
   const query = new URLSearchParams({
     ...(q ? { q } : {}),
     ...(tag ? { tag } : {}),
@@ -109,6 +110,11 @@ export default async function MemoriesPage({
           Person
           <select name="person" defaultValue={person}>
             <option value="">All people</option>
+            {person && isItemId(person) && !selectedPersonAvailable && (
+              <option value={person} disabled>
+                Selected person unavailable
+              </option>
+            )}
             {people.map((option) => (
               <option key={option.id} value={option.id}>
                 {option.displayName}
@@ -135,7 +141,8 @@ export default async function MemoriesPage({
       </form>
       {!valid && (
         <p className="workspace-notice" role="alert">
-          Use valid project or quest IDs and inclusive YYYY-MM-DD dates.
+          Use valid project, quest, or person IDs and inclusive YYYY-MM-DD
+          dates.
         </p>
       )}
       {unavailable && (
