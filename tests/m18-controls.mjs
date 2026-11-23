@@ -34,6 +34,18 @@ const CODEX_VERSION = "fixture-1";
 const CODEX_MODEL = CODEX_WORKSTATION_MODEL;
 const REPEATS = 2;
 
+class CapturingMockAdapter extends MockAdapter {
+  constructor(calls) {
+    super();
+    this.calls = calls;
+  }
+
+  async execute(session, input, control) {
+    this.calls.push(input);
+    return super.execute(session, input, control);
+  }
+}
+
 function dbFixture(fixture) {
   const items = fixture.sourceSnapshots.map((item) => ({
     ...item,
@@ -204,7 +216,7 @@ async function readProof(
     SELECT sequence,type,payload FROM run_events WHERE run_id=${run.runId}
     ORDER BY sequence`;
   const [stored] = await sql`
-    SELECT scope,native_session_id,status,review_state,cleanup_pending
+    SELECT id,scope,native_session_id,status,review_state,cleanup_pending
     FROM agent_runs WHERE id=${run.runId}`;
   assert.equal(stored.status, "completed");
   assert.equal(stored.review_state, "pending");
@@ -228,8 +240,35 @@ async function readProof(
     createHash("sha256").update(artifact.body).digest("hex"),
   );
   const provenance = deriveRunProvenance(artifact.body, stored.scope);
-  assert.equal(provenance.sources.length, fixture.sourceSnapshots.length);
-  assert.equal(provenance.citations.length, fixture.sourceSnapshots.length);
+  const expectedSources = fixture.sourceSnapshots.map((item, index) => ({
+    index: index + 1,
+    id: item.id,
+    version: item.version,
+    title: item.title,
+    body: item.body,
+    checksum: createHash("sha256").update(item.body).digest("hex"),
+  }));
+  assert.deepEqual(provenance.sources, expectedSources);
+  assert.deepEqual(provenance.unknownMarkers, []);
+  assert.deepEqual(
+    provenance.citations
+      .map(({ sourceIndex }) => sourceIndex)
+      .sort((a, b) => a - b),
+    expectedSources.map(({ index }) => index),
+  );
+  assert.equal(
+    new Set(provenance.citations.map(({ sourceIndex }) => sourceIndex)).size,
+    expectedSources.length,
+  );
+  for (const citation of provenance.citations) {
+    const expected = expectedSources[citation.sourceIndex - 1];
+    assert.equal(citation.marker, `[source ${citation.sourceIndex}]`);
+    assert.equal(citation.sourceId, expected.id);
+    assert.equal(citation.sourceVersion, expected.version);
+    assert.equal(citation.sourceChecksum, expected.checksum);
+    assert.equal(citation.status, "authorized_reference");
+    assert.equal(citation.claimVerified, false);
+  }
   const report = createM18ComparableReport({
     fixture,
     momentumRunId: run.runId,
@@ -250,6 +289,25 @@ async function readProof(
   assert.equal(report.checks.sourceSnapshotsBound, fullObservation);
   assert.equal(report.checks.capabilitySetBound, fullObservation);
   assert.equal(report.artifact.present, true);
+  if (harness.id === "mock") assert.equal(stored.native_session_id, null);
+  else {
+    assert.ok(stored.native_session_id);
+    assert.notEqual(stored.native_session_id, stored.id);
+    assert.ok(report.identifiers.nativeSessionIdSha256);
+  }
+  const reportText = JSON.stringify(report);
+  for (const source of fixture.sourceSnapshots)
+    assert.equal(reportText.includes(source.body), false);
+  for (const forbidden of [
+    "https://",
+    "http://",
+    "Authorization:",
+    "Bearer ",
+    "sk-",
+    "C:\\",
+    "/Users/",
+  ])
+    assert.equal(reportText.includes(forbidden), false);
   return {
     report,
     artifact: artifact.body,
@@ -289,9 +347,10 @@ test(
         capabilities: ["read_library", "write_draft"],
       },
     ]);
+    const mockCalls = [];
     const mockWorker = createWorker(
       url,
-      new HarnessRegistry([new MockAdapter()]),
+      new HarnessRegistry([new CapturingMockAdapter(mockCalls)]),
     );
     const openAdapter = new OpenCodeAdapter("momentum/draft", wire.url);
     const openWorker = createWorker(url, new HarnessRegistry([openAdapter]));
@@ -346,6 +405,19 @@ test(
                   body,
                 })),
               );
+              assert.equal(relayInput.input.goal, storedFixture.scope.goal);
+              assert.equal(
+                relayInput.input.title,
+                storedFixture.scope.questTitle,
+              );
+              assert.equal(
+                relayInput.input.notes,
+                storedFixture.scope.questNotes,
+              );
+              assert.deepEqual(
+                relayInput.input.companion,
+                storedFixture.scope.companion,
+              );
               assert.equal("runId" in relayInput.input, false);
               assert.equal("capabilityIds" in relayInput.input, false);
               await beginWorkstationExecution(sql, CODEX_RUNNER_ID, relayInput);
@@ -373,7 +445,21 @@ test(
                 nativeSessionId: relayInput.requestId,
                 artifactBody: `Codex fixture ${fixture.role} ${references}`,
               });
+              const [terminal] = await sql`
+                SELECT state,result FROM workstation_requests
+                WHERE request_id=${relayInput.requestId}`;
+              assert.equal(terminal.state, "completed");
+              assert.equal(
+                terminal.result.artifactBody,
+                `Codex fixture ${fixture.role} ${references}`,
+              );
               await active;
+              const [acknowledged] = await sql`
+                SELECT state,payload,result FROM workstation_requests
+                WHERE request_id=${relayInput.requestId}`;
+              assert.equal(acknowledged.state, "completed");
+              assert.deepEqual(acknowledged.payload, {});
+              assert.equal(acknowledged.result, null);
             } else {
               await control.worker.runOnce();
             }
@@ -411,13 +497,53 @@ test(
               harness,
               elapsedMs,
               events,
-              control.id === "mock" ? run.input : undefined,
+              control.id === "mock" ? mockCalls.at(-1) : undefined,
               control.id === "mock"
                 ? "adapter-boundary"
                 : control.id === "opencode"
                   ? "opencode-wire"
                   : "codex-relay",
             );
+            if (control.id === "mock")
+              assert.equal(mockCalls.at(-1).runId, run.runId);
+            if (control.id === "opencode") {
+              const message = wire.messages.at(-1);
+              assert.equal(message.payload.goal, storedFixture.scope.goal);
+              assert.equal(
+                message.payload.quest,
+                storedFixture.scope.questTitle,
+              );
+              assert.equal(
+                message.payload.selectedQuestNotes,
+                storedFixture.scope.questNotes,
+              );
+              assert.deepEqual(
+                message.payload.sources,
+                storedFixture.scope.items.map(({ title, body }, index) => ({
+                  reference: index + 1,
+                  title,
+                  body,
+                })),
+              );
+              assert.ok(
+                message.request.system.includes(
+                  storedFixture.scope.companion.instructions,
+                ),
+              );
+              assert.ok(
+                message.request.system.includes(
+                  `You are ${storedFixture.scope.companion.name}, the Momentum ${storedFixture.scope.companion.role}.`,
+                ),
+              );
+              assert.ok(
+                message.request.system.includes(
+                  `Specialties: ${storedFixture.scope.companion.specialties.join(", ")}.`,
+                ),
+              );
+              assert.deepEqual(message.request.tools, { "*": false });
+              assert.equal("runId" in message.payload, false);
+              assert.equal("capabilityIds" in message.payload, false);
+            }
             samples.push({ ...proof, elapsedMs, finished });
           }
           reports.set(`${fixture.role}:${control.id}`, samples);
@@ -452,10 +578,15 @@ test(
         const mock = reports.get(`${fixture.role}:mock`)[0];
         const open = reports.get(`${fixture.role}:opencode`)[0];
         const codex = reports.get(`${fixture.role}:codex`)[0];
-        assert.notEqual(
-          mock.stored.native_session_id,
-          open.stored.native_session_id,
-        );
+        assert.equal(mock.stored.native_session_id, null);
+        assert.ok(open.stored.native_session_id);
+        assert.ok(codex.stored.native_session_id);
+        assert.deepEqual(open.report.input.observedCapabilityIds, []);
+        assert.deepEqual(codex.report.input.observedCapabilityIds, []);
+        assert.equal(open.report.input.observedScopeSha256, null);
+        assert.equal(codex.report.input.observedScopeSha256, null);
+        assert.notEqual(open.stored.native_session_id, mock.stored.id);
+        assert.notEqual(codex.stored.native_session_id, mock.stored.id);
         assert.notEqual(
           open.stored.native_session_id,
           codex.stored.native_session_id,

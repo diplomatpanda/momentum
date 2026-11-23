@@ -28,9 +28,17 @@ state, and separate Momentum/native session IDs for each run.
   does not claim full input observation or Codex CLI execution/subscription
   access.
 
-Crash, timeout, cancellation, duplicate delivery, restart, and permission
-revocation remain covered by the existing focused worker tests with their own
-fixtures. M18-02 still needs repeated controls against any approved real
-runtime, resource measurements, and the same evidence review before a harness
-can be considered role-qualified.
+For every control, the stored scope and artifact provenance are checked against
+the exact fixture source IDs, versions, body checksums, and complete unique
+`[source N]` index set. The comparable report is checked to contain no raw
+source bodies, URLs, bearer/secret-like strings, or local paths. Wire controls
+intentionally omit native payload capability IDs and Momentum run IDs; their
+reports keep those observations unknown and therefore do not claim full
+exact-scope input parity.
+
+Crash, timeout, cancellation, duplicate delivery, restart, malformed-output,
+and permission revocation remain covered by the existing focused worker tests
+with their own fixtures. M18-02 still needs repeated controls against any
+approved real runtime, resource measurements, and the same evidence review
+before a harness can be considered role-qualified.
 
