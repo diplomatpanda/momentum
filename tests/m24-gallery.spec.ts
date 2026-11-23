@@ -158,6 +158,42 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
       "Item 1 of 5",
     );
     await expect(gallery.locator("figcaption")).toContainText("First image");
+    await gallery.getByRole("button", { name: "Edit caption" }).click();
+    const captionEditor = gallery.getByRole("textbox", {
+      name: "Caption",
+      exact: true,
+    });
+    await expect(captionEditor).toBeFocused();
+    await captionEditor.fill("Owner caption");
+    await sql`
+      UPDATE content_item_attachments
+      SET caption = 'Newer caption', version = version + 1
+      WHERE content_item_id = ${item.id} AND source_key = 'embed:first'
+    `;
+    await gallery
+      .getByRole("button", { name: "Move Video fallback earlier" })
+      .click();
+    await expect(
+      gallery.getByText("The gallery changed elsewhere.", { exact: false }),
+    ).toBeVisible();
+    const saveCaption = gallery.getByRole("button", { name: "Save caption" });
+    await saveCaption.click();
+    await expect(
+      gallery.getByText("Current saved caption: Newer caption"),
+    ).toBeVisible();
+    await expect(captionEditor).toHaveValue("Owner caption");
+    await expect(captionEditor).toBeFocused();
+    await saveCaption.click();
+    await expect(
+      gallery.getByText("Caption saved.", { exact: true }),
+    ).toBeVisible();
+    await expect(gallery.locator(".media-gallery-position")).toHaveText(
+      "Item 1 of 5",
+    );
+    await expect(gallery.locator("figcaption")).toContainText("Owner caption");
+    await expect(
+      gallery.getByRole("button", { name: "Edit caption" }),
+    ).toBeFocused();
     await gallery.press("ArrowRight");
     await expect(gallery.locator(".media-gallery-position")).toHaveText(
       "Item 2 of 5",
@@ -210,6 +246,59 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
       .toBeGreaterThan(0);
     await expect(gallery).not.toContainText("Asset unavailable");
     await expect(image).not.toHaveCSS("animation-name", "media-gallery-fade");
+    const moveVideoEarlier = gallery.getByRole("button", {
+      name: "Move Video fallback earlier",
+    });
+    await moveVideoEarlier.click();
+    await expect(
+      gallery.getByText("Gallery order saved.", { exact: true }),
+    ).toBeVisible();
+    await expect(gallery.locator(".media-gallery-position")).toHaveText(
+      "Item 2 of 5",
+    );
+    await expect(
+      gallery.getByRole("button", { name: "Show gallery item 1" }),
+    ).toBeFocused();
+    await expect(
+      gallery.getByRole("button", { name: "Show gallery item 2" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(gallery.locator("figcaption")).toContainText("Owner caption");
+    await page.reload();
+    const reloadedGallery = page.locator("#media-gallery");
+    await expect(reloadedGallery.locator("figcaption")).toContainText(
+      "Video fallback",
+    );
+    await reloadedGallery
+      .getByRole("button", { name: "Show gallery item 2" })
+      .click();
+    await expect(reloadedGallery.locator("figcaption")).toContainText(
+      "Owner caption",
+    );
+    await page.route("**/api/library/*/attachments/reorder", async (route) => {
+      await route.fetch();
+      await route.abort("failed");
+    });
+    await reloadedGallery
+      .getByRole("button", { name: "Move Owner caption later" })
+      .click();
+    await expect(reloadedGallery.getByRole("status")).toContainText(
+      "Reload to verify the authoritative gallery order",
+    );
+    await page.unroute("**/api/library/*/attachments/reorder");
+    await page.reload();
+    await expect(
+      page.locator("#media-gallery").locator("figcaption"),
+    ).toContainText("Video fallback");
+    await sql`UPDATE content_items SET status='archived' WHERE id=${item.id}`;
+    await page.reload();
+    const archivedGallery = page.locator("#media-gallery");
+    await expect(archivedGallery).toBeVisible();
+    await expect(
+      archivedGallery.getByRole("button", { name: /Move (earlier|later)/ }),
+    ).toHaveCount(0);
+    await expect(
+      archivedGallery.getByRole("button", { name: "Edit caption" }),
+    ).toHaveCount(0);
     expect(testInfo.project.name).toMatch(/desktop|phone/);
   } finally {
     await sql.end();

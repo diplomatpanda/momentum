@@ -83,16 +83,20 @@ export default async function LibraryItemPage({
         />
       )}
       <LibraryMediaGallery
+        key={id}
         itemId={id}
         itemTitle={item.title}
+        canReorder={item.status === "active"}
         attachments={attachments.map((attachment) => ({
           id: attachment.id,
           contentItemId: attachment.contentItemId,
+          sourceKey: attachment.sourceKey,
           originalReference: attachment.originalReference,
           detectedMediaType: attachment.detectedMediaType,
           byteSize: attachment.byteSize,
           position: attachment.position,
           caption: attachment.caption,
+          version: attachment.version,
         }))}
       />
       {item.status === "active" && <LibrarySuggestionPanel itemId={id} />}

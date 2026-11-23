@@ -104,6 +104,77 @@
   text-align: right;
 }
 
+.media-gallery-caption-editor {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.media-gallery-caption-editor form {
+  display: grid;
+  gap: 8px;
+}
+
+.media-gallery-caption-editor label {
+  color: var(--ink);
+  font-weight: 750;
+}
+
+.media-gallery-caption-editor textarea {
+  width: 100%;
+  min-height: 74px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+
+.media-gallery-caption-editor > button,
+.media-gallery-caption-actions button {
+  min-height: 44px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 750;
+}
+
+.media-gallery-caption-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.media-gallery-caption-editor > span,
+.media-gallery-caption-status,
+.media-gallery-caption-current {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.media-gallery-caption-current {
+  overflow-wrap: anywhere;
+}
+
+.media-gallery-caption-status-success {
+  color: var(--plum);
+}
+
+.media-gallery-caption-status-conflict,
+.media-gallery-caption-status-unconfirmed,
+.media-gallery-caption-status-error {
+  color: var(--ink);
+}
+
 .media-gallery-control {
   display: grid;
   flex: 0 0 44px;
@@ -131,6 +202,39 @@
   flex-wrap: wrap;
 }
 
+.media-gallery-thumb {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+}
+
+.media-gallery-thumb-order {
+  display: flex;
+  gap: 4px;
+}
+
+.media-gallery-thumb-order button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.media-gallery-thumb-order button:disabled {
+  opacity: 0.45;
+}
+
+.media-gallery-order-status {
+  margin: 12px 0 0;
+  color: var(--muted);
+  text-align: center;
+}
+
 .media-gallery-thumbs button {
   min-width: 44px;
   min-height: 44px;
@@ -149,6 +253,9 @@
 
 .media-gallery-control:focus-visible,
 .media-gallery-thumbs button:focus-visible,
+.media-gallery-thumb-order button:focus-visible,
+.media-gallery-caption-editor button:focus-visible,
+.media-gallery-caption-editor textarea:focus-visible,
 .media-gallery-fallback a:focus-visible,
 .media-gallery-figure figcaption a:focus-visible,
 .media-gallery-heading a:focus-visible {

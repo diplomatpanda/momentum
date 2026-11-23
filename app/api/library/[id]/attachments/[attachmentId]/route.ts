@@ -1,8 +1,17 @@
 import {
   CANONICAL_ASSET_OWNER,
+  MAX_ATTACHMENT_VERSION,
   getContentItemAttachment,
+  updateContentItemAttachment,
 } from "../../../../../../lib/db/attachments";
-import { isItemId } from "../../../../../../lib/db/http";
+import {
+  isItemId,
+  mutationEntityResponse,
+  mutationError,
+  mutationNotFound,
+  readBoundedJson,
+  rejectCrossOriginWrite,
+} from "../../../../../../lib/db/http";
 import {
   AssetStorageError,
   detectMediaType,
@@ -75,5 +84,98 @@ export async function GET(_: Request, context: Context) {
       { error: "Asset delivery is unavailable." },
       { status: 503 },
     );
+  }
+}
+
+const MAX_CAPTION_LENGTH = 500;
+const MAX_CAPTION_BODY_BYTES = 4096;
+
+export async function PATCH(request: Request, context: Context) {
+  const rejected = rejectCrossOriginWrite(request);
+  if (rejected) return rejected;
+
+  const { id, attachmentId } = await context.params;
+  if (!isItemId(id) || !isItemId(attachmentId))
+    return mutationNotFound("Attachment unavailable for editing.");
+
+  if (
+    request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
+    "application/json"
+  )
+    return Response.json(
+      { error: "Send a JSON caption update." },
+      { status: 400 },
+    );
+
+  const { payload, tooLarge } = await readBoundedJson(
+    request,
+    MAX_CAPTION_BODY_BYTES,
+  );
+  if (tooLarge)
+    return Response.json(
+      { error: "Caption update is too large." },
+      { status: 413 },
+    );
+
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    Array.isArray(payload) ||
+    Object.keys(payload).length !== 2 ||
+    !("version" in payload) ||
+    !("caption" in payload)
+  )
+    return Response.json({ error: "Invalid caption update." }, { status: 400 });
+
+  const { version, caption } = payload;
+  if (
+    typeof version !== "number" ||
+    !Number.isSafeInteger(version) ||
+    version < 1 ||
+    version > MAX_ATTACHMENT_VERSION ||
+    (caption !== null &&
+      (typeof caption !== "string" ||
+        caption.length > MAX_CAPTION_LENGTH ||
+        caption.includes("\0")))
+  )
+    return Response.json(
+      { error: "Invalid caption or version." },
+      { status: 400 },
+    );
+
+  try {
+    const result = await updateContentItemAttachment({
+      itemId: id,
+      attachmentId,
+      ownerKey: CANONICAL_ASSET_OWNER,
+      version,
+      caption: caption === "" ? null : caption,
+    });
+    if (!result) return mutationNotFound("Attachment unavailable for editing.");
+    const {
+      id: savedId,
+      contentItemId,
+      caption: savedCaption,
+      version: savedVersion,
+    } = result.attachment;
+    return mutationEntityResponse({
+      key: "attachment",
+      value: {
+        id: savedId,
+        contentItemId,
+        caption: savedCaption,
+        version: savedVersion,
+      },
+      conflict: result.conflict,
+      conflictMessage:
+        "The attachment changed. Review its current caption before saving again.",
+      reason:
+        version === MAX_ATTACHMENT_VERSION &&
+        savedVersion === MAX_ATTACHMENT_VERSION
+          ? "This attachment has reached its version limit."
+          : undefined,
+    });
+  } catch (error) {
+    return mutationError(error, "library");
   }
 }
