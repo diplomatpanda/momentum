@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createDisposableDatabase } from "./disposable-database.mjs";
 import { HarnessRegistry } from "../worker-dist/worker/adapters/registry.js";
 import { createWorker } from "../worker-dist/worker/engine.js";
+import { MockAdapter } from "../worker-dist/worker/adapters/mock.js";
 
 function adapter(id, body) {
   const state = { starts: 0, executes: 0, cancels: 0 };
@@ -107,6 +108,37 @@ async function openHarnessDatabase(prefix) {
 async function closeHarnessDatabase({ close, worker }) {
   await close({ resources: worker ? [worker] : [] });
 }
+
+test(
+  "concurrent Mock workers settle one attempt and write one artifact",
+  { timeout: 45_000 },
+  async () => {
+    const database = await openHarnessDatabase("momentum_mock_concurrent");
+    const { sql, url, agentId } = database;
+    const first = createWorker(url, new HarnessRegistry([new MockAdapter()]));
+    const second = createWorker(url, new HarnessRegistry([new MockAdapter()]));
+    try {
+      const run = await seed(sql, agentId, "mock", "concurrent");
+      await sql`UPDATE agent_runs SET next_step=1,next_step_at=now() WHERE id=${run.runId}`;
+      const results = await Promise.all([first.runOnce(), second.runOnce()]);
+      assert.equal(results.filter(({ status }) => status === "completed").length, 1);
+      const settled = await waitFor(sql, run.runId, ({ status }) => status === "completed");
+      assert.equal(settled.review_state, "pending");
+      assert.equal(
+        (await sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`)[0].count,
+        "1",
+      );
+      assert.equal(
+        (await sql`SELECT count(*) FROM run_events WHERE run_id=${run.runId} AND type='simulation_completed'`)[0].count,
+        "1",
+      );
+    } finally {
+      await first.sql.end({ timeout: 5 });
+      await second.sql.end({ timeout: 5 });
+      await database.close();
+    }
+  },
+);
 
 test(
   "Library enrichment stores a reviewable result and denies a revoked draft grant",
