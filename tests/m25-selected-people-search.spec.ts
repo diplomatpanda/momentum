@@ -34,12 +34,16 @@ test("People search returns only explicitly selected local identities and opt-in
       [unselectedId, "local"],
       [foreignId, "synthetic-other"],
     ]) {
+      const contactJson =
+        id === unselectedId
+          ? sql.json(storedContacts)
+          : sql`to_jsonb(${JSON.stringify(storedContacts)}::text)`;
       await sql`
         INSERT INTO people
           (id, owner_key, request_id, display_name, normalized_display_name,
            organization, contact_channels, notes, created_at, updated_at)
         VALUES (${id}, ${owner}, ${randomUUID()}, ${sharedName}, ${sharedName.toLowerCase()},
-                'Fixture organization', ${JSON.stringify(storedContacts)}::jsonb,
+                'Fixture organization', ${contactJson},
                 ${notes}, now(), now())
       `;
       await sql`
@@ -85,6 +89,13 @@ test("People search returns only explicitly selected local identities and opt-in
     expect(contactMatch.headers()["cache-control"]).toContain("no-store");
     expect(await contactMatch.json()).toEqual({
       people: [{ ...identity, contactChannels: contacts }],
+    });
+    const arrayEncoding = await request.post(endpoint, {
+      data: { query: email, personIds: [unselectedId], includeContacts: true },
+    });
+    expect(arrayEncoding.status()).toBe(200);
+    expect(await arrayEncoding.json()).toEqual({
+      people: [{ ...identity, id: unselectedId, contactChannels: contacts }],
     });
     for (const query of [notes, extraStoredField]) {
       const hidden = await request.post(endpoint, {

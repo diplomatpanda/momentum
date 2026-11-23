@@ -577,61 +577,59 @@ export async function searchSelectedPeople(
 
   const term = normalizePersonText(query);
   const { sql } = getDb();
-  const contactColumns = includeContacts ? sql`, p.contact_channels` : sql``;
-  const contactMatch = includeContacts
-    ? sql`OR EXISTS (
-        SELECT 1 FROM jsonb_array_elements(
-          CASE WHEN jsonb_typeof(p.contact_channels) = 'array'
-               THEN p.contact_channels ELSE '[]'::jsonb END
-        ) AS channel(value)
-        WHERE jsonb_typeof(channel.value->'kind') = 'string'
-          AND jsonb_typeof(channel.value->'value') = 'string'
-          AND (
-            strpos(lower(channel.value->>'value'), ${term}) > 0
-            OR (jsonb_typeof(channel.value->'label') = 'string'
-                AND strpos(lower(channel.value->>'label'), ${term}) > 0)
-          )
-      )`
+  const identityMatches = sql`(
+    strpos(p.normalized_display_name, ${term}) > 0
+    OR strpos(lower(p.organization), ${term}) > 0
+    OR EXISTS (
+      SELECT 1 FROM person_aliases a
+      WHERE a.person_id = p.id AND a.owner_key = p.owner_key
+        AND strpos(a.normalized_alias, ${term}) > 0
+    )
+  )`;
+  const contactColumns = includeContacts
+    ? sql`, p.contact_channels, ${identityMatches} AS identity_matches`
     : sql``;
+  const identityFilter = includeContacts ? sql`` : sql`AND ${identityMatches}`;
   const matches = await sql<
     {
       id: string;
       display_name: string;
       organization: string | null;
       contact_channels?: unknown;
+      identity_matches?: boolean | null;
     }[]
   >`
     SELECT p.id, p.display_name, p.organization ${contactColumns}
     FROM people p
     WHERE p.owner_key = 'local' AND p.id = ANY(${personIds}::uuid[])
-      AND (
-        strpos(p.normalized_display_name, ${term}) > 0
-        OR strpos(lower(p.organization), ${term}) > 0
-        OR EXISTS (
-          SELECT 1 FROM person_aliases a
-          WHERE a.person_id = p.id AND a.owner_key = p.owner_key
-            AND strpos(a.normalized_alias, ${term}) > 0
-        )
-        ${contactMatch}
-      )
+      ${identityFilter}
     ORDER BY p.normalized_display_name, p.id
   `;
-  return matches.map((row) => ({
-    id: row.id,
-    displayName: row.display_name,
-    organization: row.organization,
-    ...(includeContacts
-      ? {
-          contactChannels: channels(row.contact_channels).map(
-            ({ kind, value, label }) => ({
-              kind,
-              value,
-              ...(typeof label === "string" ? { label } : {}),
-            }),
-          ),
-        }
-      : {}),
-  }));
+  return matches.flatMap<SelectedPersonSearchResult>((row) => {
+    const identity = {
+      id: row.id,
+      displayName: row.display_name,
+      organization: row.organization,
+    };
+    if (!includeContacts) return [identity];
+    // The existing People reader handles both array and string-encoded
+    // contact JSON. Only explicitly selected local rows reached this branch.
+    const contactChannels = channels(row.contact_channels).map(
+      ({ kind, value, label }) => ({
+        kind,
+        value,
+        ...(typeof label === "string" ? { label } : {}),
+      }),
+    );
+    const matchesContact = contactChannels.some(
+      ({ value, label }) =>
+        normalizePersonText(value).includes(term) ||
+        (label !== undefined && normalizePersonText(label).includes(term)),
+    );
+    return row.identity_matches || matchesContact
+      ? [{ ...identity, contactChannels }]
+      : [];
+  });
 }
 
 export async function updatePerson(id: string, input: UpdatePersonInput) {
