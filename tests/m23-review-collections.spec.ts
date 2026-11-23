@@ -252,7 +252,7 @@ test.describe("M23-03 manual review collections", () => {
   });
 });
 
-test("shows a retryable unavailable state when the detail database is not configured", async ({
+test("shows a retryable unavailable state on both collection routes without a database", async ({
   baseURL,
   page,
 }) => {
@@ -260,9 +260,15 @@ test("shows a retryable unavailable state when the detail database is not config
     !isLocalTestTarget(baseURL) || Boolean(process.env.DATABASE_URL),
     "Run this fixture against a local app without a configured database.",
   );
-  await page.goto(`/collections/${crypto.randomUUID()}`);
-  await expect(
-    page.getByRole("heading", { name: "Collections unavailable" }),
-  ).toBeVisible();
-  await expect(page.getByRole("link", { name: "Try again" })).toBeVisible();
+  for (const path of ["/collections", `/collections/${crypto.randomUUID()}`]) {
+    await page.goto(path);
+    await expect(
+      page.getByRole("heading", { name: "Collections unavailable" }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Try again" })).toHaveAttribute(
+      "href",
+      path,
+    );
+    await expect(page.getByText("No collections yet")).toHaveCount(0);
+  }
 });

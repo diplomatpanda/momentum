@@ -1,15 +1,14 @@
+import { CollectionsUnavailable } from "../../components/collections-unavailable";
 import { ReviewCollectionsIndex } from "../../components/review-collections-index";
-import type { ReviewCollectionSummary } from "../../lib/collections";
 import { listReviewCollections } from "../../lib/db/review-collections";
 
 export const dynamic = "force-dynamic";
 
 export default async function CollectionsPage() {
-  let collections: ReviewCollectionSummary[] = [];
   try {
-    collections = await listReviewCollections();
+    const collections = await listReviewCollections();
+    return <ReviewCollectionsIndex initial={collections} />;
   } catch {
-    // The client shows the empty state while the database is unavailable.
+    return <CollectionsUnavailable retryHref="/collections" />;
   }
-  return <ReviewCollectionsIndex initial={collections} />;
 }

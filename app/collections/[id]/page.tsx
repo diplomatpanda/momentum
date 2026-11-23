@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { CollectionsUnavailable } from "../../../components/collections-unavailable";
 import { ReviewCollection } from "../../../components/review-collection";
 import type {
   ReviewCollectionCandidate,
@@ -27,24 +28,7 @@ export default async function CollectionPage({
       listReviewCollectionCandidates(),
     ]);
   } catch {
-    return (
-      <section
-        className="collection-index"
-        aria-labelledby="collection-unavailable"
-      >
-        <span className="eyebrow">Manual review</span>
-        <h1 id="collection-unavailable">Collections unavailable</h1>
-        <p className="screen-description">
-          Workspace data could not be loaded. Try again in a moment.
-        </p>
-        <p className="form-error" role="alert">
-          Workspace unavailable. Try again in a moment.
-        </p>
-        <a className="secondary-button" href={`/collections/${id}`}>
-          Try again
-        </a>
-      </section>
-    );
+    return <CollectionsUnavailable retryHref={`/collections/${id}`} />;
   }
   if (!collection) notFound();
   return <ReviewCollection initial={collection} candidates={candidates} />;
