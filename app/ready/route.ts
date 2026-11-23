@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0036_gallery_occurrences')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts', '0036_gallery_occurrences')`,
     );
-    if (migration.length !== 29)
+    if (migration.length !== 31)
       throw new Error("Required migrations are not applied");
     await db.execute(sql`
       SELECT id, owner_key, mode, template_id, template_version, target_project_id,
@@ -179,6 +179,18 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT id, run_id, action, target, status FROM run_approvals LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, request_id, run_id, run_kind, proposal_version,
+        immutable_artifact_checksum, selection_fingerprint, selected_item_ids,
+        result, created_at FROM coordinator_apply_receipts LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, request_id, run_id, run_kind,
+        accepted_run_version, proposal_version, immutable_artifact_checksum,
+        selection_fingerprint, approval_fingerprint, selected_item_ids,
+        expected_items, result, result_checksum, created_at
+        FROM coordinator_apply_results LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, checked_at, status, harnesses FROM worker_heartbeat LIMIT 0`,

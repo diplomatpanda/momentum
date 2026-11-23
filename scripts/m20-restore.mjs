@@ -62,6 +62,8 @@ const EXPECTED_CORE_MIGRATIONS = Array.from(
     }`,
 );
 const MOVEMENT_MIGRATION = "0018_movement_assistant";
+const COORDINATOR_SCHEMA_MIGRATION = "0033_m17_coordinator_schema";
+const COORDINATOR_RECEIPT_MIGRATION = "0034_m17_coordinator_apply_receipts";
 const GROUPING_MIGRATION = "0019_quest_grouping";
 const NOTE_RELATIONS_MIGRATION = "0020_note_relations";
 const PEOPLE_MIGRATION = "0021_people_identity";
@@ -943,17 +945,46 @@ export async function assertDisposableDestination(
     LEDGER_MIGRATION,
   ];
   const portfolioMigrationIds = [...ledgerMigrationIds, PORTFOLIO_MIGRATION];
+  const coordinatorMigrationIds = [
+    ...portfolioMigrationIds,
+    COORDINATOR_SCHEMA_MIGRATION,
+    COORDINATOR_RECEIPT_MIGRATION,
+  ];
+  const coordinatorRecurrenceMigrationIds = [
+    ...portfolioMigrationIds,
+    RECURRENCE_MIGRATION,
+    COORDINATOR_SCHEMA_MIGRATION,
+    COORDINATOR_RECEIPT_MIGRATION,
+  ];
+  const coordinatorGalleryMigrationIds = [
+    ...coordinatorRecurrenceMigrationIds,
+    GALLERY_OCCURRENCE_MIGRATION,
+  ];
+  const coordinatorNoRecurrenceGalleryMigrationIds = [
+    ...coordinatorMigrationIds,
+    GALLERY_OCCURRENCE_MIGRATION,
+  ];
+  const hasCoordinatorSchema = [
+    coordinatorMigrationIds,
+    coordinatorRecurrenceMigrationIds,
+    coordinatorGalleryMigrationIds,
+    coordinatorNoRecurrenceGalleryMigrationIds,
+  ].some((ids) => canonicalJson(migrationIds) === canonicalJson(ids));
   const hasRecurrenceSchema =
     canonicalJson(migrationIds) ===
-    canonicalJson([
-      ...portfolioMigrationIds,
-      RECURRENCE_MIGRATION,
-      GALLERY_OCCURRENCE_MIGRATION,
-    ]);
+      canonicalJson([
+        ...portfolioMigrationIds,
+        RECURRENCE_MIGRATION,
+        GALLERY_OCCURRENCE_MIGRATION,
+      ]) ||
+    canonicalJson(migrationIds) ===
+      canonicalJson(coordinatorGalleryMigrationIds);
   const hasImportedGallerySchema =
     hasRecurrenceSchema ||
     canonicalJson(migrationIds) ===
-      canonicalJson([...portfolioMigrationIds, GALLERY_OCCURRENCE_MIGRATION]);
+      canonicalJson([...portfolioMigrationIds, GALLERY_OCCURRENCE_MIGRATION]) ||
+    canonicalJson(migrationIds) ===
+      canonicalJson(coordinatorNoRecurrenceGalleryMigrationIds);
   if (recurrence && !hasRecurrenceSchema)
     throw new Error(
       "recurrence restore requires the exact disposable 0028 and 0036 migration set",
@@ -964,7 +995,8 @@ export async function assertDisposableDestination(
     );
   const hasPortfolioSchema =
     canonicalJson(migrationIds) === canonicalJson(portfolioMigrationIds) ||
-    hasImportedGallerySchema;
+    hasImportedGallerySchema ||
+    hasCoordinatorSchema;
   const hasCollectionsSchema =
     canonicalJson(migrationIds) ===
       canonicalJson([...interactionsMigrationIds, COLLECTIONS_MIGRATION]) ||
@@ -995,7 +1027,8 @@ export async function assertDisposableDestination(
     !noteRelationMigrations &&
     !groupingNoteRelationMigrations &&
     !hasPeopleSchema &&
-    !hasLedgerOrPortfolioSchema
+    !hasLedgerOrPortfolioSchema &&
+    !hasCoordinatorSchema
   )
     throw new Error(
       "destination migration set is not the exact disposable set",
@@ -1005,7 +1038,10 @@ export async function assertDisposableDestination(
   const hasNoteRelationsSchema =
     noteRelationMigrations || groupingNoteRelationMigrations || hasPeopleSchema;
   const hasMovementSchema =
-    movementMigrations || hasGroupingSchema || hasNoteRelationsSchema;
+    movementMigrations ||
+    hasGroupingSchema ||
+    hasNoteRelationsSchema ||
+    hasCoordinatorSchema;
   const tables = await tx`
     SELECT table_name FROM information_schema.tables
     WHERE table_schema='public' AND table_type='BASE TABLE'
@@ -1029,6 +1065,9 @@ export async function assertDisposableDestination(
     ...(hasLedgerOrPortfolioSchema ? LEDGER_PUBLIC_TABLES : []),
     ...(hasPortfolioSchema ? PORTFOLIO_PUBLIC_TABLES : []),
     ...(hasRecurrenceSchema ? RECURRENCE_PUBLIC_TABLES : []),
+    ...(hasCoordinatorSchema
+      ? ["coordinator_apply_receipts", "coordinator_apply_results"]
+      : []),
     ...(hasImportedGallerySchema ? ["content_item_gallery_occurrences"] : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
@@ -1114,14 +1153,29 @@ export async function assertDisposableDestination(
       );
   }
   if (hasMovementSchema) {
-    const [assistantState] = await tx`
-      SELECT
-        (SELECT count(*) FROM assistant_requests) AS assistant_requests,
-        (SELECT count(*) FROM agent_runs WHERE run_kind='assistant_guide') AS assistant_runs
-    `;
+    const [assistantState] = hasCoordinatorSchema
+      ? await tx`
+          SELECT
+            (SELECT count(*) FROM assistant_requests) AS assistant_requests,
+            (SELECT count(*) FROM agent_runs
+              WHERE run_kind IN ('assistant_guide', 'assistant_guide_live',
+                'assistant_briefing', 'assistant_coordinator')) AS assistant_runs,
+            (SELECT count(*) FROM coordinator_apply_receipts) AS apply_receipts,
+            (SELECT count(*) FROM coordinator_apply_results) AS apply_results
+        `
+      : await tx`
+          SELECT
+            (SELECT count(*) FROM assistant_requests) AS assistant_requests,
+            (SELECT count(*) FROM agent_runs
+              WHERE run_kind IN ('assistant_guide', 'assistant_guide_live',
+                'assistant_briefing', 'assistant_coordinator')) AS assistant_runs
+        `;
     if (
       Number(assistantState.assistant_requests) !== 0 ||
-      Number(assistantState.assistant_runs) !== 0
+      Number(assistantState.assistant_runs) !== 0 ||
+      (hasCoordinatorSchema &&
+        (Number(assistantState.apply_receipts) !== 0 ||
+          Number(assistantState.apply_results) !== 0))
     )
       throw new Error(
         "destination contains durable Movement state outside the portable restore contract",
