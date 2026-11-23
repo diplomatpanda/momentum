@@ -71,16 +71,26 @@ test(
     await withDisposableDatabase("m13_recur_act", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
-        const { skipRecurrenceOccurrence, rescheduleRecurrenceOccurrence } =
-          loaded.dalModule;
+        const {
+          previewRecurrenceOccurrenceAction,
+          skipRecurrenceOccurrence,
+          rescheduleRecurrenceOccurrence,
+        } = loaded.dalModule;
         const seeded = await seedRecurrence(sql);
         const requestId = randomUUID();
+        const skipPreview = await previewRecurrenceOccurrenceAction({
+          action: "skip",
+          recurrenceId: seeded.recurrenceId,
+          occurrenceKey: seeded.occurrenceKey,
+          reason: "Owner reviewed: not needed this cycle.",
+        });
         const skipped = await skipRecurrenceOccurrence({
           requestId,
           recurrenceId: seeded.recurrenceId,
           recurrenceVersion: 1,
           occurrenceKey: seeded.occurrenceKey,
           occurrenceVersion: 1,
+          previewFingerprint: skipPreview.fingerprint,
           reason: "Owner reviewed: not needed this cycle.",
         });
         assert.equal(skipped.replayed, false);
@@ -91,6 +101,7 @@ test(
           recurrenceVersion: 1,
           occurrenceKey: seeded.occurrenceKey,
           occurrenceVersion: 1,
+          previewFingerprint: skipPreview.fingerprint,
           reason: "Owner reviewed: not needed this cycle.",
         });
         assert.equal(replay.replayed, true);
@@ -101,6 +112,7 @@ test(
             recurrenceVersion: 1,
             occurrenceKey: seeded.occurrenceKey,
             occurrenceVersion: 1,
+            previewFingerprint: skipPreview.fingerprint,
             reason: "Changed reason",
           }),
           /reused with different inputs/i,
@@ -119,12 +131,19 @@ test(
           effectiveDueOn: "2026-03-05",
         });
         const rescheduleRequest = randomUUID();
+        const reschedulePreview = await previewRecurrenceOccurrenceAction({
+          action: "reschedule",
+          recurrenceId: resched.recurrenceId,
+          occurrenceKey: resched.occurrenceKey,
+          effectiveScheduledOn: "2026-03-05",
+        });
         const moved = await rescheduleRecurrenceOccurrence({
           requestId: rescheduleRequest,
           recurrenceId: resched.recurrenceId,
           recurrenceVersion: 1,
           occurrenceKey: resched.occurrenceKey,
           occurrenceVersion: 1,
+          previewFingerprint: reschedulePreview.fingerprint,
           effectiveScheduledOn: "2026-03-05",
         });
         assert.equal(moved.occurrence.effectiveScheduledOn, "2026-03-05");
@@ -135,6 +154,7 @@ test(
           recurrenceVersion: 1,
           occurrenceKey: resched.occurrenceKey,
           occurrenceVersion: 1,
+          previewFingerprint: reschedulePreview.fingerprint,
           effectiveScheduledOn: "2026-03-05",
         });
         assert.equal(movedReplay.replayed, true);
@@ -145,6 +165,7 @@ test(
             recurrenceVersion: 1,
             occurrenceKey: resched.occurrenceKey,
             occurrenceVersion: 1,
+            previewFingerprint: reschedulePreview.fingerprint,
             effectiveScheduledOn: "2026-03-06",
           }),
           /occurrence changed/i,
@@ -173,7 +194,10 @@ test(
     await withDisposableDatabase("m13_recur_collision", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
-        const { rescheduleRecurrenceOccurrence } = loaded.dalModule;
+        const {
+          previewRecurrenceOccurrenceAction,
+          rescheduleRecurrenceOccurrence,
+        } = loaded.dalModule;
         const first = await seedRecurrence(sql, { occurrenceKey: "rec:first" });
         const secondId = randomUUID();
         await sql`
@@ -189,6 +213,12 @@ test(
           occurrenceId: secondId,
           occurrenceKey: "rec:second",
         };
+        const collisionPreview = await previewRecurrenceOccurrenceAction({
+          action: "reschedule",
+          recurrenceId: second.recurrenceId,
+          occurrenceKey: second.occurrenceKey,
+          effectiveScheduledOn: "2026-03-02",
+        });
         await assert.rejects(
           rescheduleRecurrenceOccurrence({
             requestId: randomUUID(),
@@ -196,6 +226,7 @@ test(
             recurrenceVersion: 1,
             occurrenceKey: second.occurrenceKey,
             occurrenceVersion: 1,
+            previewFingerprint: collisionPreview.fingerprint,
             effectiveScheduledOn: "2026-03-02",
           }),
           /effective occurrence date is already used/i,
@@ -225,7 +256,10 @@ test(
     await withDisposableDatabase("m13_recur_run", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
-        const { rescheduleRecurrenceOccurrence } = loaded.dalModule;
+        const {
+          previewRecurrenceOccurrenceAction,
+          rescheduleRecurrenceOccurrence,
+        } = loaded.dalModule;
         const now = "2026-03-01T12:00:00.000Z";
         const templateId = randomUUID();
         const recurrenceId = randomUUID();
@@ -275,6 +309,13 @@ test(
              'b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a01',${randomUUID()},
              'draft','running','{}'::jsonb)
         `;
+        const activePreview = await previewRecurrenceOccurrenceAction({
+          action: "reschedule",
+          recurrenceId,
+          occurrenceKey: "rec:2026-03-02",
+          effectiveScheduledOn: "2026-03-05",
+          instanceVersion: 1,
+        });
         await assert.rejects(
           rescheduleRecurrenceOccurrence({
             requestId: randomUUID(),
@@ -282,6 +323,7 @@ test(
             recurrenceVersion: 1,
             occurrenceKey: "rec:2026-03-02",
             occurrenceVersion: 1,
+            previewFingerprint: activePreview.fingerprint,
             effectiveScheduledOn: "2026-03-05",
             instanceVersion: 1,
           }),
@@ -298,12 +340,20 @@ test(
         assert.equal(receiptCount, 0);
         await sql`UPDATE agent_runs SET status='cancelled', updated_at=now()
           WHERE quest_id=${questId}`;
+        const clearPreview = await previewRecurrenceOccurrenceAction({
+          action: "reschedule",
+          recurrenceId,
+          occurrenceKey: "rec:2026-03-02",
+          effectiveScheduledOn: "2026-03-05",
+          instanceVersion: 1,
+        });
         const moved = await rescheduleRecurrenceOccurrence({
           requestId: randomUUID(),
           recurrenceId,
           recurrenceVersion: 1,
           occurrenceKey: "rec:2026-03-02",
           occurrenceVersion: 1,
+          previewFingerprint: clearPreview.fingerprint,
           effectiveScheduledOn: "2026-03-05",
           instanceVersion: 1,
         });
@@ -312,6 +362,170 @@ test(
           SELECT version AS "questVersion" FROM quests WHERE id=${questId}
         `;
         assert.equal(Number(questVersion), 2);
+      } finally {
+        loaded.restore();
+      }
+    });
+  },
+);
+
+test(
+  "actions require a fresh preview and reject invalid civil dates",
+  { skip: !runDisposable, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } = await import("./disposable-database.mjs");
+    await withDisposableDatabase("m13_recur_preview", async ({ sql, url }) => {
+      const loaded = await importDal(url);
+      try {
+        const {
+          previewRecurrenceOccurrenceAction,
+          rescheduleRecurrenceOccurrence,
+        } = loaded.dalModule;
+        const seeded = await seedRecurrence(sql);
+        const stale = await previewRecurrenceOccurrenceAction({
+          action: "reschedule",
+          recurrenceId: seeded.recurrenceId,
+          occurrenceKey: seeded.occurrenceKey,
+          effectiveScheduledOn: "2026-03-05",
+        });
+        await sql`
+          UPDATE recurrence_occurrences
+          SET effective_scheduled_on='2026-03-03', effective_due_on='2026-03-05',
+              version=version+1
+          WHERE id=${seeded.occurrenceId}
+        `;
+        await assert.rejects(
+          rescheduleRecurrenceOccurrence({
+            requestId: randomUUID(),
+            recurrenceId: seeded.recurrenceId,
+            recurrenceVersion: 1,
+            occurrenceKey: seeded.occurrenceKey,
+            occurrenceVersion: 2,
+            previewFingerprint: stale.fingerprint,
+            effectiveScheduledOn: "2026-03-05",
+          }),
+          /preview is stale/i,
+        );
+        await assert.rejects(
+          previewRecurrenceOccurrenceAction({
+            action: "reschedule",
+            recurrenceId: seeded.recurrenceId,
+            occurrenceKey: seeded.occurrenceKey,
+            effectiveScheduledOn: "2026-02-31",
+          }),
+          (error) => error?.status === 400 && /valid Gregorian civil date/i.test(error.message),
+        );
+      } finally {
+        loaded.restore();
+      }
+    });
+  },
+);
+
+test(
+  "project recurrence reschedule fences child cleanup and verifies provenance",
+  { skip: !runDisposable, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } = await import("./disposable-database.mjs");
+    await withDisposableDatabase("m13_recur_child", async ({ sql, url }) => {
+      const loaded = await importDal(url);
+      try {
+        const {
+          previewRecurrenceOccurrenceAction,
+          rescheduleRecurrenceOccurrence,
+        } = loaded.dalModule;
+        const now = "2026-03-01T12:00:00.000Z";
+        const templateId = randomUUID();
+        const recurrenceId = randomUUID();
+        const occurrenceId = randomUUID();
+        const projectId = randomUUID();
+        const generatedRequestId = randomUUID();
+        const childId = randomUUID();
+        await sql`
+          INSERT INTO project_templates
+            (id,owner_key,request_id,name,description,version,created_at,updated_at)
+          VALUES
+            (${templateId},'local',${randomUUID()},'Generated project','',3,${now},${now})
+        `;
+        await sql`
+          INSERT INTO recurrences
+            (id,owner_key,request_id,mode,template_id,template_kind,template_version,
+             timezone,start_date,frequency,interval,weekdays,due_offset_days,state,version)
+          VALUES
+            (${recurrenceId},'local',${randomUUID()},'project',${templateId},'project',3,
+             'UTC','2026-03-02','daily',1,'{}',2,'active',1)
+        `;
+        await sql.begin(async (tx) => {
+          await tx`
+            INSERT INTO projects
+              (id,owner_key,request_id,name,description,state,created_at,updated_at,version,
+               recurrence_id,recurrence_occurrence_key,recurrence_generated_request_id)
+            VALUES
+              (${projectId},'local',${generatedRequestId},'Generated project','', 'active',
+               ${now},${now},1,${recurrenceId},'rec:2026-03-02',${generatedRequestId})
+          `;
+          await tx`
+            INSERT INTO recurrence_occurrences
+              (id,owner_key,recurrence_id,occurrence_key,original_scheduled_on,
+               effective_scheduled_on,effective_due_on,state,version,instance_project_id,
+               generated_project_request_id)
+            VALUES
+              (${occurrenceId},'local',${recurrenceId},'rec:2026-03-02','2026-03-02',
+               '2026-03-02','2026-03-04','materialized',1,${projectId},${generatedRequestId})
+          `;
+          await tx`
+            INSERT INTO quests
+              (id,owner_key,request_id,project_id,title,notes,estimate_minutes,status,
+               created_at,updated_at,version)
+            VALUES
+              (${childId},'local',${randomUUID()},${projectId},'Child quest','',15,'ready',
+               ${now},${now},1)
+          `;
+        });
+        await sql`
+          INSERT INTO agent_runs
+            (id,owner_key,quest_id,agent_id,request_id,scenario,status,scope,
+             cleanup_pending,native_session_id)
+          VALUES
+            (${randomUUID()},'local',${childId},
+             'b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a01',${randomUUID()},
+             'draft','failed','{}'::jsonb,TRUE,'native-child-cleanup')
+        `;
+        const preview = await previewRecurrenceOccurrenceAction({
+          action: "reschedule",
+          recurrenceId,
+          occurrenceKey: "rec:2026-03-02",
+          effectiveScheduledOn: "2026-03-05",
+          instanceVersion: 1,
+        });
+        await assert.rejects(
+          rescheduleRecurrenceOccurrence({
+            requestId: randomUUID(),
+            recurrenceId,
+            recurrenceVersion: 1,
+            occurrenceKey: "rec:2026-03-02",
+            occurrenceVersion: 1,
+            previewFingerprint: preview.fingerprint,
+            effectiveScheduledOn: "2026-03-05",
+            instanceVersion: 1,
+          }),
+          /child quest with an active run/i,
+        );
+        await sql`UPDATE projects SET recurrence_generated_request_id=${randomUUID()}
+          WHERE id=${projectId}`;
+        await assert.rejects(
+          rescheduleRecurrenceOccurrence({
+            requestId: randomUUID(),
+            recurrenceId,
+            recurrenceVersion: 1,
+            occurrenceKey: "rec:2026-03-02",
+            occurrenceVersion: 1,
+            previewFingerprint: preview.fingerprint,
+            effectiveScheduledOn: "2026-03-05",
+            instanceVersion: 1,
+          }),
+          /provenance does not match/i,
+        );
       } finally {
         loaded.restore();
       }
