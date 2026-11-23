@@ -138,6 +138,11 @@ test(
         archivedList.items.find(({ id }) => id === legacyArchivedId).tags,
         [],
       );
+      const [{ id: prerequisiteMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0015_quest_prerequisites' RETURNING id`;
+      assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`INSERT INTO schema_migrations (id) VALUES (${prerequisiteMigration})`;
+      assert.equal((await fetch(base + "/ready")).status, 200);
       const ledgers = await control`DELETE FROM schema_migrations RETURNING id`;
       assert.deepEqual(
         ledgers.map(({ id }) => id).sort(),
@@ -156,6 +161,7 @@ test(
           "0012_library_previews_discover",
           "0013_workstation_relay",
           "0014_library_search_trigrams",
+          "0015_quest_prerequisites",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);
