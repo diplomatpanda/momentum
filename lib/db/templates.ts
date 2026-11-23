@@ -176,6 +176,17 @@ function validateTargetReference(input: TemplateReferenceInput) {
   }
 }
 
+function requireTargetProjectVersion(
+  currentVersion: number,
+  expectedVersion?: number | null,
+) {
+  if (expectedVersion != null && currentVersion !== expectedVersion)
+    throw new WorkspaceError(
+      "The target project changed. Review the latest version.",
+      409,
+    );
+}
+
 function requireApplyTargetVersion(input: ApplyTemplateInput) {
   validateTargetReference(input);
   if (input.targetProjectId && input.targetProjectVersion == null) {
@@ -388,10 +399,12 @@ export async function previewTemplate(
       if (!rows[0]) throw new WorkspaceError("Target project not found.", 404);
       if (["archived", "done"].includes(String(rows[0].state)))
         throw new WorkspaceError("Template target project is closed.", 409);
+      const currentVersion = Number(rows[0].version);
+      requireTargetProjectVersion(currentVersion, input.targetProjectVersion);
       target = {
         id: targetId,
         state: String(rows[0].state),
-        version: Number(rows[0].version),
+        version: currentVersion,
       };
     }
     const projectTemplate =
@@ -599,15 +612,9 @@ export async function applyTemplate(input: ApplyTemplateInput) {
       if (!rows[0]) throw new WorkspaceError("Target project not found.", 404);
       if (["archived", "done"].includes(String(rows[0].state)))
         throw new WorkspaceError("Template target project is closed.", 409);
-      if (
-        input.targetProjectVersion != null &&
-        Number(rows[0].version) !== input.targetProjectVersion
-      )
-        throw new WorkspaceError(
-          "The target project changed. Review the latest version.",
-          409,
-        );
-      targetProject = { id: targetId, version: Number(rows[0].version) };
+      const currentVersion = Number(rows[0].version);
+      requireTargetProjectVersion(currentVersion, input.targetProjectVersion);
+      targetProject = { id: targetId, version: currentVersion };
     }
     const projectProvenance =
       input.mode === "project"

@@ -413,6 +413,9 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
     });
     await expect(reopened.getByText("preview is stale")).toBeVisible();
     await reopened
+      .getByRole("button", { name: "Retry exact saved apply", exact: true })
+      .click();
+    await reopened
       .getByRole("button", { name: "Refresh preview", exact: true })
       .click();
     await expect(
@@ -425,9 +428,10 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
       .getByRole("button", { name: "Apply reviewed template", exact: true })
       .click();
     await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
-    expect(applyRequests).toHaveLength(2);
-    expect(applyRequests[1].requestId).not.toBe(applyRequests[0].requestId);
-    expect(applyRequests[1].questRequestIds).not.toEqual(
+    expect(applyRequests).toHaveLength(3);
+    expect(applyRequests[1]).toEqual(applyRequests[0]);
+    expect(applyRequests[2].requestId).not.toBe(applyRequests[0].requestId);
+    expect(applyRequests[2].questRequestIds).not.toEqual(
       applyRequests[0].questRequestIds,
     );
     const questId = new URL(page.url()).pathname.split("/").pop();
