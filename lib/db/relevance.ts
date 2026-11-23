@@ -120,7 +120,7 @@ export async function loadRelevanceSuggestion(
     relevanceDecisions,
   ] = await Promise.all([
     tx`SELECT CURRENT_TIMESTAMP AS now`,
-    tx`SELECT id,status,tags,updated_at FROM content_items WHERE owner_key='local'`,
+    tx`SELECT id,title,status,tags,updated_at FROM content_items WHERE owner_key='local'`,
     tx`SELECT id,state,updated_at,name,last_decision,next_action,checkpoint_at FROM projects WHERE owner_key='local'`,
     tx`SELECT project_id,item_id FROM project_library_items`,
     tx`SELECT quest_id,item_id FROM quest_library_items`,
