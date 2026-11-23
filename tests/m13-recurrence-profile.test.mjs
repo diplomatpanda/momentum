@@ -188,7 +188,7 @@ test("validator rejects receipt and profile wire tampering before restore", () =
   );
 
   const wrongVersion = copy(createSyntheticRecurrenceProfileFixture());
-  wrongVersion.version = 2;
+  wrongVersion.version = RECURRENCE_PROFILE_VERSION + 1;
   assert.throws(
     () => validateRecurrenceProfile(wrongVersion),
     /unsupported recurrence profile version/,
@@ -235,5 +235,115 @@ test("validator binds event payload hash and event type to the command receipt",
   assert.throws(
     () => validateRecurrenceProfile(alteredType),
     /event type does not match/,
+  );
+});
+
+test("validator preserves an exact historical template pin", () => {
+  const profile = copy(createSyntheticRecurrenceProfileFixture());
+  const root = record(profile, "template_root");
+  const child = record(profile, "template_child");
+  const occurrence = record(profile, "recurrence_occurrence");
+  const receipt = record(profile, "recurrence_receipt");
+  const event = record(profile, "recurrence_event");
+  const historicalRoot = { ...root, version: 2 };
+  const historicalChild = { ...child, version: 1, rootTemplateVersion: 2 };
+  profile.records.splice(1, 0, {
+    type: "template_root",
+    id: root.id,
+    record: historicalRoot,
+  });
+  profile.records.splice(3, 0, {
+    type: "template_child",
+    id: child.id,
+    record: historicalChild,
+  });
+  const historicalRootRequest = deterministicGeneratedRequestId({
+    ownerKey: "local",
+    recurrenceId: occurrence.recurrenceId,
+    occurrenceKey: occurrence.occurrenceKey,
+    occurrenceId: occurrence.id,
+    processKind: "project",
+    templateId: root.id,
+    templateVersion: 2,
+  });
+  const historicalChildRequest = deterministicGeneratedRequestId({
+    ownerKey: "local",
+    recurrenceId: occurrence.recurrenceId,
+    occurrenceKey: occurrence.occurrenceKey,
+    occurrenceId: occurrence.id,
+    processKind: "project-child",
+    templateId: root.id,
+    templateVersion: 2,
+    childTemplateId: child.id,
+    childTemplateVersion: 1,
+    childPosition: 0,
+  });
+  occurrence.generatedProjectRequestId = historicalRootRequest;
+  occurrence.generatedChildRequestIds = [historicalChildRequest];
+  occurrence.workspace.generatedProject.requestId = historicalRootRequest;
+  occurrence.workspace.generatedChildren[0].requestId = historicalChildRequest;
+  receipt.result.generatedRequestIds = [
+    historicalRootRequest,
+    historicalChildRequest,
+  ];
+  event.templateVersion = 2;
+  rehash(profile);
+  validateRecurrenceProfile(profile);
+});
+
+test("validator fails closed when an occurrence pin has no exact template root", () => {
+  const profile = copy(createSyntheticRecurrenceProfileFixture());
+  const event = record(profile, "recurrence_event");
+  event.templateVersion = 99;
+  rehash(profile);
+  assert.throws(
+    () => validateRecurrenceProfile(profile),
+    /event template pin is unresolved|occurrence template pin is unresolved/,
+  );
+});
+
+test("template apply receipts and workspace closure are included in the wire contract", () => {
+  const profile = copy(createSyntheticRecurrenceProfileFixture());
+  const normalizedPayload = {
+    mode: "project",
+    templateId: "00000000-0000-4000-8000-000000000001",
+    templateVersion: 3,
+  };
+  profile.records.splice(2, 0, {
+    type: "template_apply_receipt",
+    id: "00000000-0000-4000-8000-000000000012",
+    record: {
+      ownerKey: "local",
+      requestId: "00000000-0000-4000-8000-000000000012",
+      mode: "project",
+      projectTemplateId: "00000000-0000-4000-8000-000000000001",
+      questTemplateId: null,
+      templateVersion: 3,
+      payloadHash: sha256(canonicalJson(normalizedPayload)),
+      normalizedPayload,
+      targetProjectId: null,
+      targetProjectVersion: null,
+      projectId: "00000000-0000-4000-8000-000000000007",
+      questIds: ["00000000-0000-4000-8000-000000000009"],
+      createdAt: "2026-03-02T12:00:00.000Z",
+    },
+  });
+  rehash(profile);
+  validateRecurrenceProfile(profile);
+
+  const malformed = copy(profile);
+  record(malformed, "recurrence_occurrence").workspace.sourceLinks = [
+    {
+      id: "project:tampered",
+      targetType: "project",
+      targetId: "00000000-0000-4000-8000-000000000007",
+      itemId: "00000000-0000-4000-8000-000000000009",
+      createdAt: "2026-03-02T12:00:00.000Z",
+    },
+  ];
+  rehash(malformed);
+  assert.throws(
+    () => validateRecurrenceProfile(malformed),
+    /sourceLinks|source link/,
   );
 });
