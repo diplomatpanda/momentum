@@ -1219,7 +1219,10 @@ export function SimulationRun({ runId }: { runId: string }) {
             : "Draft only"}
         </p>
         <p className="simulation-muted">
-          Capabilities · {scope.capabilityIds.map(capabilityLabel).join(", ")}
+          Capabilities ·{" "}
+          {Array.isArray(scope.capabilityIds)
+            ? scope.capabilityIds.map(capabilityLabel).join(", ") || "None"
+            : "Not recorded"}
         </p>
         {accepted && scope.companion && (
           <details className="simulation-context-preview">
