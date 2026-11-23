@@ -4,22 +4,28 @@
 
 This is a review-only contract for the recurrence half of M13-02. It does not
 add UI, SQL, routes, a scheduler, a worker, or autonomous run assignment.
-Held migration allocation: **0028**, immediately after the proposed M13-03
-reservation 0027. This review reserves the number for recurrence, but adds no
-SQL and does not claim that the migration is applied. Recheck the migration
-inventory against main before implementation; renumber if 0027 or 0028 is
-claimed by another merged change.
+Provisional migration allocation: **0028**, immediately after the held M13-03
+portfolio reservation 0027. This review reserves the number for recurrence,
+but adds no SQL and does not claim that the migration is applied. Before
+integration, inspect the authoritative `schema_migrations` ledger and public
+table inventory on the reviewed mainline; preserve 0027 for portfolio and use
+0028 only if it is still unclaimed. Renumber this proposal if either slot has
+been claimed by another merged change.
 
-The held template implementation on `m13-templates` (review head `1e27d03`)
-already supplies the contract recurrence must reuse:
+The released template foundation at `f89fbf6` (including migration
+`0023_workspace_templates`) already supplies the contract recurrence must
+reuse:
 
 - owner-scoped project and quest templates with stable IDs and versions;
 - preview before apply, including target-project version checks;
 - source-template ID, kind, and version on created entities;
 - composite owner/id references and a durable apply receipt with normalized
   payload hashing and replay protection;
-- transaction-local insertion through the existing workspace helpers and
-  project-event history.
+- transaction-local insertion through the existing `insertProjectTx` and
+  `insertQuestTx` workspace helpers and project-event history;
+- owner/version-aware `readProjectTemplate` and `readQuestTemplate` reads with
+  optional `FOR UPDATE`, plus owner/version-checked target-project locks in
+  the apply transaction.
 
 Its accepted template ADR intentionally leaves schedules and recurrence out of
 scope. This proposal adds only the next bounded layer over that foundation.
@@ -45,14 +51,34 @@ reviewed mainline:
 4. **M12-02/03 write and source behavior remains intact.** Checkpoint/event
    history, linked Library references, and project/quest optimistic versions
    must continue through the existing typed paths.
-5. **Migration inventory is refreshed.** Confirm that 0027 remains the M13-03
-   reservation and 0028 remains held for this recurrence design on current
-   main. If another merged change claims either number, renumber this proposal
-   before making a migration.
+5. **Migration inventory is refreshed.** Confirm from the actual reviewed
+   mainline ledger that the shipped template inventory includes `0023` and
+   that 0027 remains the held M13-03 portfolio reservation; 0028 must still be
+   unclaimed before this design can reserve it for recurrence. Do not infer
+   readiness from a filename or a stale branch list.
 
-M13-03 portfolio planning, M17 Movement, M19 Discover, M20 portability, and
-M22 weekly selection are not prerequisites. They may consume recurrence fields
-  later but must not be pulled into this slice.
+M13-03 portfolio planning, M17 Movement, M19 Discover, and M22 weekly selection
+are not prerequisites for the schema or transaction fixture implementation.
+M20 portability is a release gate for owner execution: recurrence/template
+records, generated instances, receipts, and events must be recoverable
+losslessly before any owner-facing create, materialize, skip, or reschedule
+command is enabled. The isolated schema and transaction fixtures may be built
+behind that gate, but they do not authorize live owner execution.
+
+### M20 recovery gate for owner execution
+
+The shipped M20 restore contract currently accepts the exact template schema
+inventory while requiring `project_templates`, `quest_templates`, and
+`template_apply_receipts` to be empty because the portable bundle has no
+template record contract. Recurrence cannot treat that empty-template rule as
+permission to run: enabling owner execution requires a later M20 contract
+that round-trips, without omission or synthesis, the template IDs/versions and
+child order, recurrence schedule/timezone/state/version, occurrence keys and
+states, generated source provenance, command receipts, and recurrence events.
+The restored rows and versions must compare equal on replay, including skipped
+and rescheduled history. Until that lossless extension is released, only
+disposable schema/transaction fixtures may exercise the recurrence code path;
+production routes remain disabled.
 
 ## Civil schedule model
 
@@ -221,13 +247,14 @@ instances even after a lost response.
 
 ### Transaction-local template materialization
 
-Recurrence materialization reuses the held template normalization and the
-transaction-local `insertProjectTx`/`insertQuestTx` workspace helpers, but it
-does not call the public `applyTemplate` function, its route, or another
-independent `sql.begin`. `applyTemplate` owns a separate template receipt and
-cannot atomically attach recurrence provenance. The recurrence implementation
-must provide an internal `materializeOccurrenceTx(tx, ...)` primitive that
-accepts the already-open transaction and returns the created/replayed IDs.
+Recurrence materialization reuses the released template normalization and the
+transaction-local `insertProjectTx`/`insertQuestTx` workspace helpers from
+`f89fbf6`, but it does not call the public `applyTemplate` function, its route,
+or another independent `sql.begin`. `applyTemplate` owns a separate template
+receipt and cannot atomically attach recurrence provenance. The recurrence
+implementation must provide an internal `materializeOccurrenceTx(tx, ...)`
+primitive that accepts the already-open transaction and returns the
+created/replayed IDs.
 
 One enclosing transaction owns the complete occurrence command: exact receipt
 replay check, recurrence/template/target locks, template read, generated
@@ -236,7 +263,16 @@ state/version update, recurrence event, and recurrence receipt. A template
 version or target CAS failure rolls back every generated row. A lost response
 therefore retries the same receipt, not a second template application.
 
-The current held template slice has no prerequisite, parent-quest, or milestone
+The lock and read predicates must match the released helpers: every template,
+child-template, target-project, recurrence, occurrence, receipt, and event
+lookup includes the owner key; every supplied template, target, recurrence,
+occurrence, and instance version is re-read while its row is locked. Template
+reads use the `readProjectTemplate`/`readQuestTemplate` owner-and-version
+checks with `FOR UPDATE` in the write path, and generated rows use
+`insertProjectTx`/`insertQuestTx` on the already-open transaction. A missing or
+foreign-owner row is not substituted with another ID.
+
+The released template slice has no prerequisite, parent-quest, or milestone
 metadata. M13-02 recurrence must materialize that boundary explicitly: generated
 quests have no dependency edges, and the materializer must not infer edges from
 template order, notes, titles, or blocked text. A recurrence preview and apply
@@ -272,11 +308,16 @@ The API names below are proposed boundaries only:
    after an owner confirms its key. The request includes recurrence version,
    occurrence key, and request ID. The server rechecks the pinned template,
    target project, and occurrence fingerprint in the same transaction.
-4. `POST /api/recurrences/:id/occurrences/:key/skip` records an explicit skip
-   for a pending occurrence. It does not create or delete a project/quest.
+4. `POST /api/recurrences/:id/occurrences/:key/skip` records an explicit,
+   owner-reviewed skip from a fresh preview for a pending occurrence. It does
+   not create or delete a project/quest. Reusing the exact skip request replays
+   its receipt; changed reason, key, or version requires a new review and
+   returns a conflict.
 5. `POST /api/recurrences/:id/occurrences/:key/reschedule` records an
-   explicit one-off date change. It includes occurrence version, recurrence
-   version, and (when already materialized) the current instance version.
+   explicit, owner-reviewed one-off date change. It includes occurrence
+   version, recurrence version, and (when already materialized) the current
+   instance version. Archived or done target projects are rejected before any
+   receipt, event, or date write.
 6. `POST /api/recurrences/:id/preview-update` previews a series update. It
    accepts a `RecurrenceUpdate` candidate and returns the normalized candidate,
    a bounded list of future keys from `effectiveFrom`, the existing occurrence
@@ -336,10 +377,13 @@ Rescheduling a materialized instance changes only the recurrence due/schedule
 metadata through the typed quest update boundary; it does not alter title,
 notes, status, project, or source-template provenance.
 
-Skip is valid only before materialization. Skipping leaves all prior instances
-intact and records `recurrence_occurrence_skipped` with the request ID,
+Skip is valid only before materialization and after the owner reviews the
+current occurrence preview. Skipping leaves all prior instances intact and
+records `recurrence_occurrence_skipped` with the request ID,
 original/effective scheduled dates, effective due date, template version, and
-reason. Once a quest exists,
+reason. Repeating the exact reviewed request returns its original receipt;
+changing its reason, occurrence version, or key returns a review-required
+conflict. Once a quest exists,
 the owner uses the ordinary quest status/archive controls; “skip” must not hide
 or delete that canonical quest.
 
@@ -395,6 +439,30 @@ the recurrence or occurrence change.
 - A receipt, recurrence/occurrence row, source-template version check,
   target-project version check, generated rows, and history events commit
   atomically. A crash rolls back all of them; a retry is safe.
+
+### Generated request-ID domain
+
+Generated project and quest rows need stable request IDs so a retry after a
+lost response reuses the same workspace helper inputs without reusing the
+caller’s command receipt. Derive each generated ID as a UUID-v4-encoded digest
+of this canonical, domain-separated tuple:
+
+```text
+momentum:m13:generated-request:v1
+ownerKey | recurrenceId | occurrenceKey | processKind
+templateId | templateVersion | childTemplateId | childTemplateVersion
+childPosition
+```
+
+Use a deterministic canonical encoding, hash it with SHA-256, take the first
+16 bytes, and set the UUID version and variant bits to v4/RFC 4122. `processKind`
+is distinct for the project instance and quest instance paths; a project root
+uses a null child template/position, while each ordered quest child includes
+its template ID, template version, and position. Owner, recurrence, and
+occurrence values are always included, so equal child positions in different
+domains cannot collide. The caller’s command `requestId` remains the sole key
+for `recurrence_receipts`; it is never replaced by or derived from a generated
+row request ID.
 
 ### Series update preview/apply
 
@@ -479,7 +547,10 @@ run review commands with direct client-side writes.
 ## Provisional 0028 field/table options
 
 No SQL is created in this proposal. The implementation PR must choose and
-document the final schema after reconciling the held 0023 template migration.
+document the final schema after reconciling the shipped `0023_workspace_templates`
+inventory from `f89fbf6` and the held 0027 portfolio reservation. Before
+integration, compare the actual migration ledger and public table inventory on
+main; do not infer that 0028 is available from this document alone.
 
 Recommended additive shape:
 
@@ -576,11 +647,17 @@ and remain unchanged.
    events. Reusing a request ID with changed dates, template ID/version, or
    recurrence version returns 409 without partial rows. The test also asserts
    originalScheduledOn stays immutable while effectiveScheduledOn and
-   effectiveDueOn change only on a successful reschedule.
-5. **Skip history.** A pending occurrence can be skipped once, remains visible
-   as skipped, creates no instance, and leaves previous instances intact.
-   Repeated skip is a replay or explicit already-settled conflict, never a
-   second event.
+   effectiveDueOn change only on a successful reschedule, and that generated
+   UUID-v4 request IDs are stable for the same owner/occurrence/process domain
+   while remaining distinct from the caller's command receipt.
+5. **Review-required skip/reuse.** A skip only succeeds from an owner-confirmed
+   fresh preview of the current occurrence key, occurrence version, and reason.
+   The exact reviewed request replays its original receipt; a changed reason,
+   occurrence key/version, or reuse of a settled occurrence requires a fresh
+   preview and returns the named review-required or already-settled conflict.
+   A pending occurrence can be skipped once, remains visible as skipped, creates
+   no instance, and leaves previous instances intact; it never becomes an
+   implicit materialization or second event.
 6. **Reschedule history.** A pending occurrence can be moved to a non-colliding
    civil date; a materialized instance can be rescheduled through current typed
    versioned editing; old and new dates plus request ID remain in history.
@@ -599,17 +676,26 @@ and remain unchanged.
    event/receipt identity; changing the template, version, or date under the
    same request ID returns 409 with no write. Prior occurrence rows and
    provenance remain unchanged.
-9. **Active-run race.** Run admission and reschedule are exercised concurrently
-   for queued, running, awaiting-approval, and completed-pending states. One
-   transaction wins the quest lock; the other returns a truthful stale or
-   `active_run` conflict, with no date/version drift or duplicate event.
+9. **Active-run race and target state.** Run admission and reschedule are
+   exercised concurrently for queued, running, awaiting-approval, and
+   completed-pending states. One transaction wins the quest lock; the other
+   returns a truthful stale or `active_run` conflict, with no date/version drift
+   or duplicate event. A reschedule targeting an archived or done project is
+   rejected before any receipt, event, date, or version write.
 10. **Template and dependency boundaries.** A recurrence pins its template
    version, does not mutate after template edits, and the current no-prereq
    template shape materializes no inferred graph edges. A future dependency
    extension is tested only for same-bundle endpoints under the documented
    sorted endpoint lock order. Applying a template or generating an occurrence
    never starts a run or assigns a companion.
-11. **Responsive canonical review.** The eventual UI has an empty state,
+11. **Database failure and atomic replay.** Inject a database failure after
+   each materialization phase, including after generated project/quest rows and
+   after the event or receipt is prepared but before commit. Assert that the
+   single transaction rolls back the occurrence, generated rows, event, and
+   receipt together, leaving no partial bundle. After recovery, retrying the
+   same command succeeds with the same receipt and generated UUID-v4 request
+   IDs; a later exact replay remains idempotent.
+12. **Responsive canonical review.** The eventual UI has an empty state,
    preview/confirm, skip and reschedule conflict recovery at 393px and desktop
    widths, keyboard-reachable controls, no overflow, and links back to the
    existing project/quest/run detail routes.
@@ -622,3 +708,11 @@ and remain unchanged.
    interval maximum.
 3. Confirm that missed occurrences require explicit owner selection and are
    never generated in a burst by a worker.
+4. Confirm that owner execution remains disabled until M20 can recover the full
+   recurrence/template record and history set losslessly, while schema and
+   transaction fixtures may proceed behind that gate.
+5. Approve deterministic UUID-v4-encoded generated request IDs with separate
+   owner/recurrence/occurrence/process and template-child domains, independent
+   of command receipt IDs.
+6. Confirm the `f89fbf6` helper/lock contract and the actual mainline
+   0027/0028 migration inventory before integration.
