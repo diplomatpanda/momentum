@@ -31,3 +31,14 @@ plain sanitized target context plus a bounded source occurrence window. It
 reports source checksum/version drift as stale, never returns a full source
 body, and never returns a target href for unresolved or ambiguous rows. Archive
 and rename preserve canonical IDs and links.
+
+### M23-01 release evidence
+
+Release `306c944` applied `0020_note_relations` on the private deployment.
+Readiness verifies the migration and the canonical note relation table.
+Disposable PostgreSQL and Chromium checks covered stable relation replay,
+forward and backward navigation, stale and archived states, and bounded
+source context. The prior image passed a retained-schema rollback rehearsal
+that created, renamed and archived fixture notes while preserving their
+canonical relation. Pre-release and post-release operational backup restores
+also passed. [Note relation checks](../../tests/m23-note-relations-dal.spec.ts)
