@@ -21,3 +21,23 @@ node --test tests/vault-inventory.test.mjs
 Compare both aggregate reports, the two private fingerprints and the file manifest against the acquisition checksums. Check unreadable files and Markdown coverage separately. Matching runs can reproduce the same exclusion or parse failure. Preserve the source bytes for any syntax or file that needs later review.
 
 An inventory can count a query, tag or checkbox in a file. Understanding why the owner used a dashboard also requires tracing its source and confirming the decision it supported.
+
+## M26-01 local dry run
+
+The dry run consumes a copied snapshot and a mapping manifest, then writes a
+private JSON manifest and an aggregate-only portable report. It never writes
+workspace records or copies attachment bytes:
+
+```sh
+node scripts/vault/dry-run.mjs --snapshot "$SNAPSHOT" --pilot docs/vault-audit/pilot.json --private-output "$EVIDENCE/dry-private.json" --portable-output "$EVIDENCE/dry-aggregate.json"
+```
+
+Private records use typed deterministic source keys. Explicit note/task IDs are
+preferred; otherwise normalized relative paths and checkbox text/toggle spans
+are retained as a reviewable fallback. Duplicate IDs, path collisions,
+ambiguous aliases, missing heading/block targets, duplicate task text and
+changed unkeyed tasks remain visible. A prior private manifest can be supplied
+with `--prior-manifest`; only a unique explicit-ID plus unchanged-checksum move
+is proposed as a rename. Attachments are represented by source-relative path,
+size and SHA-256 only. Portable output contains schema/tool, counts and status
+totals, with no source names, content, paths, hashes, batch IDs or timestamps.

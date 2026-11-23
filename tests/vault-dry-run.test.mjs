@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { cp, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+import { tmpdir } from "node:os";
+
+const repo = path.resolve(import.meta.dirname, "..");
+const fixture = path.join(repo, "tests", "fixtures", "vault-inventory");
+const pilot = path.join(repo, "docs", "vault-audit", "pilot.json");
+const cli = path.join(repo, "scripts", "vault", "dry-run.mjs");
+
+async function run(vault, root, suffix, prior = null) {
+  const privateOutput = path.join(root, `private-${suffix}.json`);
+  const portableOutput = path.join(root, `portable-${suffix}.json`);
+  const args = [
+    cli,
+    "--snapshot",
+    vault,
+    "--pilot",
+    pilot,
+    "--private-output",
+    privateOutput,
+    "--portable-output",
+    portableOutput,
+  ];
+  if (prior) args.push("--prior-manifest", prior);
+  execFileSync(process.execPath, args, { cwd: repo, stdio: "pipe" });
+  return {
+    privateOutput,
+    portableOutput,
+    privateReport: JSON.parse(await readFile(privateOutput, "utf8")),
+    portableReport: JSON.parse(await readFile(portableOutput, "utf8")),
+  };
+}
+
+test("M26 pilot is byte-stable twice and keeps attachment evidence private", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-dry-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = await run(fixture, root, "first");
+  const second = await run(fixture, root, "second");
+  assert.deepEqual(first.privateReport, second.privateReport);
+  assert.deepEqual(first.portableReport, second.portableReport);
+  assert.equal(first.privateReport.statuses.ambiguous, 2);
+  assert.equal(first.privateReport.statuses.hashedAttachments, 1);
+  assert.equal(
+    first.privateReport.attachments[0].sha256,
+    "018bec67a07633bea3c096f12539d091e6f69a42e76341d9cec174e50fdbc74c",
+  );
+  assert.match(JSON.stringify(first.portableReport), /"counts"/);
+  assert.doesNotMatch(
+    JSON.stringify(first.portableReport),
+    /Project Alpha|Shared Source|tiny\.png|momentum-m26/,
+  );
+});
+
+test("prior manifest proposes only checksum-backed explicit-ID renames", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-rename-"));
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  await writeFile(
+    path.join(vault, "stable.md"),
+    "---\nid: Stable-Note\n---\nA stable note.\n",
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = await run(vault, root, "first");
+  await rename(path.join(vault, "stable.md"), path.join(vault, "renamed.md"));
+  const second = await run(vault, root, "second", first.privateOutput);
+  assert.equal(second.privateReport.renameCandidates.length, 1);
+  assert.equal(second.privateReport.renameCandidates[0].status, "proposed");
+  assert.equal(second.privateReport.renameCandidates[0].from, "stable.md");
+  assert.equal(second.privateReport.renameCandidates[0].to, "renamed.md");
+});
+
+test("changed unkeyed tasks stay unresolved and duplicate explicit IDs collide", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-review-"));
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  await writeFile(
+    path.join(vault, "duplicate-a.md"),
+    "---\nid: same-id\n---\nA\n",
+  );
+  await writeFile(
+    path.join(vault, "duplicate-b.md"),
+    "---\nid: same-id\n---\nB\n",
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const first = await run(vault, root, "first");
+  const project = path.join(vault, "projects", "Project Alpha.md");
+  const original = await readFile(project, "utf8");
+  await writeFile(
+    project,
+    original.replace("Draft the first migration task", "Changed task text"),
+  );
+  const second = await run(vault, root, "second", first.privateOutput);
+  assert.ok(
+    second.privateReport.collisions.some(
+      (item) => item.type === "note-id" && item.id === "same-id",
+    ),
+  );
+  assert.ok(
+    second.privateReport.unresolved.some(
+      (item) => item.reason === "changed-unkeyed-task",
+    ),
+  );
+});
+
+test("typed note and task IDs survive inert Markdown filtering", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-typed-"));
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  await writeFile(
+    path.join(vault, "typed.md"),
+    "---\nid: Note-42\n---\n# Heading\n\n- [ ] Real task ^task-42\n\n<!--\n- [ ] Fake task ^fake\n[[Fake Link]]\n-->\n\nSee [[typed#^task-42]].\n",
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = await run(vault, root, "typed");
+  assert.ok(
+    result.privateReport.records.some(
+      (record) => record.key === "note:id:note-42",
+    ),
+  );
+  assert.ok(
+    result.privateReport.records.some(
+      (record) => record.key === "task:id:task-42",
+    ),
+  );
+  assert.ok(
+    !result.privateReport.records.some(
+      (record) => record.task?.text === "Fake task",
+    ),
+  );
+  assert.ok(
+    result.privateReport.relationships.some(
+      (relationship) =>
+        relationship.fragment === "^task-42" &&
+        relationship.status === "resolved",
+    ),
+  );
+});
+
+test("rejects output paths inside the snapshot", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-safety-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const result = await import("node:child_process").then(({ spawnSync }) =>
+    spawnSync(
+      process.execPath,
+      [
+        cli,
+        "--snapshot",
+        fixture,
+        "--pilot",
+        pilot,
+        "--private-output",
+        path.join(fixture, "private.json"),
+        "--portable-output",
+        path.join(root, "portable.json"),
+      ],
+      { cwd: repo, encoding: "utf8" },
+    ),
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /output-inside-snapshot/);
+});
