@@ -54,6 +54,10 @@ test("shows available trail links, then truthful unavailable history on phone an
   expect(done.status()).toBe(200);
   const doneQuest = (await done.json()).quest as Quest;
   try {
+    await page.goto(`/quests/projects/${project.id}`);
+    const trail = page.getByRole("region", { name: "Completion trail" });
+    await expect(trail).toHaveCount(0);
+
     const completion = await request.patch(
       `/api/projects/${project.id}/milestones/${milestone.id}`,
       { data: { version: milestone.version, completed: true } },
@@ -61,8 +65,7 @@ test("shows available trail links, then truthful unavailable history on phone an
     expect(completion.status()).toBe(200);
     milestone = (await completion.json()).milestone as Milestone;
 
-    await page.goto(`/quests/projects/${project.id}`);
-    const trail = page.getByRole("region", { name: "Completion trail" });
+    await page.reload();
     await expect(trail).toBeVisible();
     await expect(
       trail.getByRole("link", { name: quest.id.slice(0, 8) }),

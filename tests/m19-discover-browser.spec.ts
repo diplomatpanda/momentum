@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import {
   expect,
   test,
@@ -268,6 +269,7 @@ test.describe("M19-02 Hideout timely connection", () => {
           configurable: true,
         });
       });
+      await page.emulateMedia({ reducedMotion: "reduce" });
 
       await page.goto("/");
       let card = page.getByRole("region", { name: "A saved source may help" });
@@ -285,6 +287,50 @@ test.describe("M19-02 Hideout timely connection", () => {
       const otherProject =
         selected?.id === first.id ? secondProject : firstProject;
       card = await expectConnectionSurface(page, selected!, selectedProject.id);
+      await test.step("Keep the suggestion usable at narrow widths with reduced motion", async () => {
+        const viewport = await page.evaluate(() => ({
+          width: innerWidth,
+          height: innerHeight,
+        }));
+        for (const width of [320, 393, 768, 1024, 1440]) {
+          await page.setViewportSize({ width, height: viewport.height });
+          await expect(card).toBeVisible();
+          await expect
+            .poll(() =>
+              page.evaluate(() => document.documentElement.scrollWidth),
+            )
+            .toBeLessThanOrEqual(width);
+        }
+        await page.setViewportSize({ width: 320, height: viewport.height });
+        await card.getByRole("link", { name: "Open", exact: true }).focus();
+        await page.keyboard.press("Tab");
+        const keep = card.getByRole("button", { name: "Keep", exact: true });
+        await expect(keep).toBeFocused();
+        await expect(keep).toHaveCSS("outline-style", "solid");
+        expect(
+          await keep.evaluate((button) => {
+            const style = getComputedStyle(button);
+            return (
+              matchMedia("(prefers-reduced-motion: reduce)").matches &&
+              [style.transitionDuration, style.animationDuration].every(
+                (durations) =>
+                  durations.split(",").every((value) => {
+                    const duration = Number.parseFloat(value);
+                    return value.trim().endsWith("ms")
+                      ? duration <= 1
+                      : duration <= 0.001;
+                  }),
+              )
+            );
+          }),
+        ).toBe(true);
+        const { violations } = await new AxeBuilder({ page })
+          .include(".connection-suggestion")
+          .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+          .analyze();
+        expect(violations.map(({ id }) => id)).toEqual([]);
+        await page.setViewportSize(viewport);
+      });
       const expectUnrelatedFallback = async () => {
         await expect(page.locator(".connection-suggestion")).toHaveCount(0);
         const fallback = page.locator(".library-suggestion");
