@@ -170,11 +170,20 @@ test.describe("M17-02 local factual briefing", () => {
         await expect(
           briefing.getByText("Pending review", { exact: true }),
         ).toHaveCount(0);
-        await expect(
-          page
-            .getByRole("region", { name: "At camp" })
-            .getByRole("link", { name: reviewQuest.title, exact: true }),
-        ).toBeVisible();
+        const reviewAtCamp = page
+          .getByRole("region", { name: "At camp" })
+          .getByRole("link")
+          .filter({
+            has: page.getByRole("heading", {
+              name: reviewQuest.title,
+              exact: true,
+            }),
+          });
+        await expect(reviewAtCamp).toBeVisible();
+        await expect(reviewAtCamp).toHaveAttribute(
+          "href",
+          `/runs/${pendingReview.runId}`,
+        );
 
         const previousAction = nextAction;
         nextAction = `Compare the revised source sample at ${width}px.`;
