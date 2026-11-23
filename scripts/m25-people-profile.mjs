@@ -4,6 +4,7 @@ export const PEOPLE_PROFILE_ID = "m25.people-recovery";
 export const PEOPLE_PROFILE_VERSION = 1;
 export const PEOPLE_PROFILE_RECORD_TYPES = Object.freeze([
   "person",
+  "person_alias",
   "person_version",
   "person_source_tuple",
 ]);
@@ -40,6 +41,16 @@ const PERSON_VERSION_FIELDS = [
   "notes",
   "aliases",
   "recordedAt",
+];
+const PERSON_ALIAS_FIELDS = [
+  "id",
+  "ownerKey",
+  "personId",
+  "alias",
+  "normalizedAlias",
+  "sourceItemId",
+  "sourceItemVersion",
+  "createdAt",
 ];
 const SOURCE_TUPLE_FIELDS = [
   "id",
@@ -247,6 +258,44 @@ function normalizePersonVersion(value) {
   };
 }
 
+function normalizePersonAlias(value) {
+  exactKeys(value, PERSON_ALIAS_FIELDS, "person_alias");
+  owner(value.ownerKey, "person_alias.ownerKey");
+  const aliasId = id(value.id, "person_alias.id");
+  const personId = id(value.personId, "person_alias.personId");
+  text(value.alias, "person_alias.alias", { empty: false });
+  text(value.normalizedAlias, "person_alias.normalizedAlias", { empty: false });
+  const sourceItemId =
+    value.sourceItemId === null
+      ? null
+      : id(value.sourceItemId, "person_alias.sourceItemId");
+  const sourceItemVersion =
+    value.sourceItemVersion === null
+      ? null
+      : positiveInteger(
+          value.sourceItemVersion,
+          "person_alias.sourceItemVersion",
+        );
+  if ((sourceItemId === null) !== (sourceItemVersion === null))
+    fail(
+      "invalid_record",
+      "person_alias source item ID and version must be both null or both present",
+    );
+  if (sourceItemId !== null)
+    fail(
+      "unsupported_alias_provenance",
+      "person_alias source provenance requires a historical checksum",
+    );
+  return {
+    ...value,
+    id: aliasId,
+    personId,
+    sourceItemId,
+    sourceItemVersion,
+    createdAt: timestamp(value.createdAt, "person_alias.createdAt"),
+  };
+}
+
 function normalizeSourceTuple(
   value,
   currentSources,
@@ -332,6 +381,11 @@ function sortRecords(records) {
     (left, right) =>
       order.get(left.type) - order.get(right.type) ||
       left.record.personId?.localeCompare(right.record.personId ?? "") ||
+      (left.type === "person_alias" && right.type === "person_alias"
+        ? left.record.normalizedAlias.localeCompare(
+            right.record.normalizedAlias,
+          ) || left.id.localeCompare(right.id)
+        : 0) ||
       (left.record.version ?? 0) - (right.record.version ?? 0) ||
       left.id.localeCompare(right.id),
   );
@@ -398,10 +452,21 @@ function validateHistoryLinkage(people, versions) {
   }
 }
 
+function validateAliasUniqueness(aliases) {
+  const keys = new Set();
+  for (const alias of aliases) {
+    const key = `${alias.personId}:${alias.normalizedAlias}`;
+    if (keys.has(key))
+      fail("duplicate_alias", "person alias is duplicated for a person");
+    keys.add(key);
+  }
+}
+
 export function encodePeopleProfile({
   ownerKey = OWNER_KEY,
   personIds,
   people,
+  personAliases = [],
   personVersions,
   sourceTuples,
   currentSources,
@@ -436,6 +501,13 @@ export function encodePeopleProfile({
   for (const version of normalizedVersions)
     if (!selected.has(version.personId))
       fail("selection_incomplete", "person version is outside the selection");
+  if (!Array.isArray(personAliases))
+    fail("invalid_selection", "person aliases must be an array");
+  const normalizedAliases = personAliases.map(normalizePersonAlias);
+  validateAliasUniqueness(normalizedAliases);
+  for (const alias of normalizedAliases)
+    if (!selected.has(alias.personId))
+      fail("selection_incomplete", "person alias is outside the selection");
   const normalizedSources = (sourceTuples ?? []).map((source) =>
     normalizeSourceTuple(source, currentSources ?? []),
   );
@@ -455,6 +527,7 @@ export function encodePeopleProfile({
     );
   const records = sortRecords([
     ...normalizedPeople.map((value) => record("person", value)),
+    ...normalizedAliases.map((value) => record("person_alias", value)),
     ...normalizedVersions.map((value) => record("person_version", value)),
     ...normalizedSources.map((value) => record("person_source_tuple", value)),
   ]);
@@ -505,6 +578,7 @@ export function validatePeopleProfile(bundle) {
     fail("invalid_bundle", "records must be an array");
   const seen = new Set();
   const people = [];
+  const personAliases = [];
   const personVersions = [];
   for (const row of bundle.records) {
     exactKeys(
@@ -532,15 +606,18 @@ export function validatePeopleProfile(bundle) {
     const normalized =
       row.type === "person"
         ? normalizePerson(row.record)
-        : row.type === "person_version"
-          ? normalizePersonVersion(row.record)
-          : normalizeSourceTuple(row.record, [], { requireCurrent: false });
+        : row.type === "person_alias"
+          ? normalizePersonAlias(row.record)
+          : row.type === "person_version"
+            ? normalizePersonVersion(row.record)
+            : normalizeSourceTuple(row.record, [], { requireCurrent: false });
     if (canonicalJson(normalized) !== canonicalJson(row.record))
       fail(
         "noncanonical_record",
         "People record is not canonically normalized",
       );
     if (row.type === "person") people.push(normalized);
+    if (row.type === "person_alias") personAliases.push(normalized);
     if (row.type === "person_version") personVersions.push(normalized);
     const selectedPersonId =
       row.type === "person" ? row.record.id : row.record.personId;
@@ -556,6 +633,7 @@ export function validatePeopleProfile(bundle) {
       );
   }
   validateHistoryLinkage(people, personVersions);
+  validateAliasUniqueness(personAliases);
   const personIds = new Set(people.map((person) => person.id));
   if (
     personIds.size !== selected.length ||

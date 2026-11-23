@@ -11,6 +11,7 @@ import {
 const personId = "11111111-1111-4111-8111-111111111111";
 const personVersionId = "22222222-2222-4222-8222-222222222222";
 const latestPersonVersionId = "66666666-6666-4666-8666-666666666666";
+const aliasId = "77777777-7777-4777-8777-777777777777";
 const sourceTupleId = "33333333-3333-4333-8333-333333333333";
 const sourceItemId = "44444444-4444-4444-8444-444444444444";
 const requestId = "55555555-5555-4555-8555-555555555555";
@@ -282,7 +283,7 @@ test("rejects tampering and unsupported People families", () => {
   });
 
   const unsupported = structuredClone(bundle);
-  unsupported.records[0].type = "person_alias";
+  unsupported.records[0].type = "future_family";
   assert.throws(() => validatePeopleProfile(unsupported), {
     code: "unsupported_record_type",
   });
@@ -294,5 +295,60 @@ test("rejects tampering and unsupported People families", () => {
   missingParent.recordsSha256 = recordsDigest(missingParent.records);
   assert.throws(() => validatePeopleProfile(missingParent), {
     code: "missing_person_parent",
+  });
+});
+
+test("preserves unsourced alias identity and rejects unverifiable alias provenance", () => {
+  const alias = {
+    id: aliasId,
+    ownerKey: "local",
+    personId,
+    alias: "A. Person",
+    normalizedAlias: "a. person",
+    sourceItemId: null,
+    sourceItemVersion: null,
+    createdAt: "2026-11-23T12:02:00.123Z",
+  };
+  const bundle = encodePeopleProfile({
+    ...fixture(),
+    personAliases: [alias],
+    includePrivateContacts: true,
+  });
+  assert.deepEqual(
+    bundle.records.map(({ type, id }) => ({ type, id })),
+    [
+      { type: "person", id: personId },
+      { type: "person_alias", id: aliasId },
+      { type: "person_version", id: personVersionId },
+      { type: "person_version", id: latestPersonVersionId },
+      { type: "person_source_tuple", id: sourceTupleId },
+    ],
+  );
+  assert.equal(
+    bundle.records.find(({ type }) => type === "person_alias").record.createdAt,
+    "2026-11-23T12:02:00.123000Z",
+  );
+  assert.equal(validatePeopleProfile(bundle), bundle);
+
+  assert.throws(
+    () =>
+      encodePeopleProfile({
+        ...fixture(),
+        personAliases: [alias, { ...alias, id: latestPersonVersionId }],
+        includePrivateContacts: true,
+      }),
+    { code: "duplicate_alias" },
+  );
+
+  const sourced = structuredClone(bundle);
+  const sourcedRow = sourced.records.find(
+    ({ type }) => type === "person_alias",
+  );
+  sourcedRow.record.sourceItemId = sourceItemId;
+  sourcedRow.record.sourceItemVersion = 1;
+  sourcedRow.recordSha256 = digest(canonical(sourcedRow.record));
+  sourced.recordsSha256 = recordsDigest(sourced.records);
+  assert.throws(() => validatePeopleProfile(sourced), {
+    code: "unsupported_alias_provenance",
   });
 });
