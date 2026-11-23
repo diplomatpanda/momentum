@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
+import { buildDraftPrompt } from "../scripts/workstation-executor.mjs";
 import { MOCK_HARNESS } from "../worker-dist/lib/harness.js";
 import { MockAdapter } from "../worker-dist/worker/adapters/mock.js";
 import {
@@ -64,10 +65,13 @@ test("the real MockAdapter boundary produces comparable redacted reports", async
         elapsedMs: Date.now() - started,
         artifactBody: result.body,
         events,
-        coverage: {
-          kind: "adapter-boundary",
-          note: "Existing MockAdapter executed the bounded fixture input.",
+        checks: {
+          inputComparable: true,
+          sourceSnapshotsBound: true,
+          capabilitySetBound: true,
+          outputShapeChecked: false,
         },
+        coverage: { kind: "adapter-boundary" },
       }),
     );
   }
@@ -75,7 +79,7 @@ test("the real MockAdapter boundary produces comparable redacted reports", async
   assert.equal(reports.length, 3);
   for (const report of reports) {
     assert.equal(report.fixtureRevision, M18_FIXTURE_REVISION);
-    assert.equal(report.nativeSessionId, null);
+    assert.equal(report.identifiers.nativeSessionIdSha256, null);
     assert.equal(report.harness.id, "mock");
     assert.equal(report.input.realisticTimeoutMs, M18_REALISTIC_TIMEOUT_MS);
     assert.equal(report.input.testWatchdogMs, M18_TEST_WATCHDOG_MS);
@@ -86,6 +90,9 @@ test("the real MockAdapter boundary produces comparable redacted reports", async
     assert.equal(report.usage.inputTokens, "unknown");
     assert.equal(report.usage.outputTokens, "unknown");
     assert.equal(report.artifact.present, true);
+    assert.equal(report.checks.inputComparable, true);
+    assert.equal(report.checks.sourceSnapshotsBound, true);
+    assert.equal(report.checks.capabilitySetBound, true);
     assert.equal(report.checks.rawBodiesOmitted, true);
     assert.equal(report.checks.urlsOmitted, true);
     assert.equal(report.checks.promptsOmitted, true);
@@ -99,17 +106,47 @@ test("the real MockAdapter boundary produces comparable redacted reports", async
     harness: { ...MOCK_HARNESS, model: "fixture-model", version: "fixture-1" },
     outcome: "completed",
     artifactBody: "different redacted artifact",
-    coverage: {
-      kind: "scope-only",
-      note: "Comparison-only serialization check.",
-    },
+    coverage: { kind: "scope-only" },
   });
   assert.deepEqual(alternate.input, first.input);
-  assert.notEqual(alternate.momentumRunId, alternate.nativeSessionId);
+  assert.notEqual(
+    alternate.identifiers.momentumRunIdSha256,
+    alternate.identifiers.nativeSessionIdSha256,
+  );
+  assert.equal(alternate.checks.inputComparable, false);
   assert.ok(
     !JSON.stringify(first).includes(M18_FIXTURES[0].sourceSnapshots[0].body),
   );
   assert.ok(!JSON.stringify(first).includes(M18_COMPANION.instructions));
+});
+
+test("metadata sentinels cannot leak bodies, URLs, secrets, or paths", () => {
+  const fixture = M18_FIXTURES[0];
+  const sentinels = [
+    "https://private.example.invalid/fixture-secret",
+    "sk-live-fixture-secret",
+    "C:\\private\\fixture\\source.txt",
+    "fixture body must stay out of reports",
+  ];
+  const report = createM18ComparableReport({
+    fixture,
+    momentumRunId: "run-with-private-sentinel",
+    nativeSessionId: "native-with-private-sentinel",
+    harness: {
+      ...MOCK_HARNESS,
+      model: sentinels[0],
+      version: sentinels[2],
+    },
+    outcome: "failed",
+    artifactBody: sentinels.join(" "),
+    coverage: { kind: "scope-only" },
+  });
+  const serialized = JSON.stringify(report);
+  for (const sentinel of sentinels) assert.ok(!serialized.includes(sentinel));
+  assert.equal(report.harness.model, null);
+  assert.equal(report.harness.version, null);
+  assert.match(report.identifiers.momentumRunIdSha256, /^[a-f0-9]{64}$/);
+  assert.match(report.identifiers.nativeSessionIdSha256, /^[a-f0-9]{64}$/);
 });
 
 test("the fast watchdog records an explicit cancellation checkpoint", async () => {
@@ -136,18 +173,65 @@ test("the fast watchdog records an explicit cancellation checkpoint", async () =
     outcome: "cancelled",
     elapsedMs: Date.now() - started,
     cancellation: { requested: true, acknowledged: true },
-    coverage: {
-      kind: "scope-only",
-      note: "Hermetic watchdog control; worker cancellation proof remains M18-02.",
-    },
+    coverage: { kind: "scope-only" },
   });
   assert.equal(report.outcome, "cancelled");
   assert.deepEqual(report.cancellation, {
     requested: true,
     acknowledged: true,
   });
-  assert.equal(report.nativeSessionId, "opaque-native-session");
+  assert.match(report.identifiers.nativeSessionIdSha256, /^[a-f0-9]{64}$/);
   await delay(0);
+});
+
+test("Codex payload parity reaches the existing prompt boundary for every role", () => {
+  const instructions = new Set();
+  for (const fixture of M18_FIXTURES) {
+    const input = m18ExecutionInput(fixture, `codex-${fixture.role}`);
+    const prompt = buildDraftPrompt({
+      companion: input.companion,
+      title: input.scope.questTitle,
+      goal: input.scope.goal,
+      notes: input.scope.questNotes,
+      sources: input.scope.items.map(({ title, body }) => ({ title, body })),
+      revisionFeedback: input.scope.revisionNote,
+    });
+    const [instruction, payloadText] = prompt.split("\n\n", 2);
+    const payload = JSON.parse(payloadText);
+    instructions.add(instruction);
+    assert.equal(payload.companion.instructions, M18_COMPANION.instructions);
+    assert.equal(payload.goal, fixture.goal);
+    assert.deepEqual(
+      payload.sources,
+      fixture.sourceSnapshots.map(({ title, body }, index) => ({
+        reference: index + 1,
+        title,
+        body,
+      })),
+    );
+    const parity = createM18ComparableReport({
+      fixture,
+      momentumRunId: input.runId,
+      nativeSessionId: `native-${fixture.role}`,
+      harness: {
+        id: "codex",
+        name: "Codex",
+        simulated: false,
+        model: "gpt-6-luna",
+        version: "fixture-codex",
+      },
+      outcome: "completed",
+      checks: {
+        inputComparable: true,
+        sourceSnapshotsBound: true,
+        capabilitySetBound: true,
+        outputShapeChecked: false,
+      },
+      coverage: { kind: "codex-payload-parity" },
+    });
+    assert.equal(parity.coverage.kind, "codex-payload-parity");
+  }
+  assert.equal(instructions.size, 1);
 });
 
 test("scope serialization preserves the same inputs while keeping IDs distinct", () => {

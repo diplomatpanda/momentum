@@ -17,17 +17,23 @@ remain five sources and 32 KiB of serialized scope.
 
 Each comparable report contains only allowlisted metadata and check results:
 fixture revision and role, separate opaque `momentumRunId` and
-`nativeSessionId`, harness/model/version, input and source checksums, source and
-capability counts, timing, outcome, cancellation acknowledgement, event type
-summary, artifact presence/checksum/size, usage counts (or `unknown`), coverage
-kind, and pass/fail checks. Reports deliberately omit source bodies, URLs,
+`nativeSessionId` fingerprints, canonical harness labels, bounded model/version
+metadata, input and source checksums, source and capability counts, timing,
+outcome, cancellation acknowledgement, event type summary, artifact
+presence/checksum/size, usage counts (or `unknown`), coverage kind, and
+fail-closed pass/fail checks. Reports deliberately omit source bodies, URLs,
 prompts, and artifact text. Hashes provide comparability without copying
-untrusted or private content into evaluation evidence.
+untrusted or private content into evaluation evidence. Provider labels and
+metadata are allowlisted and bounded; unsupported or unsafe values are omitted.
 
-M18-01 tests call the existing `MockAdapter` through `HarnessAdapter` and use a
-small test-only interruptible control to prove the watchdog/cancellation record.
-The existing OpenCode adapter tests remain the credential-free wire-boundary
-coverage; M18-01 does not add a provider, registry entry, candidate probe, or
+M18-01 tests call the existing `MockAdapter` through `HarnessAdapter`, use a
+small test-only interruptible control to prove the watchdog/cancellation record,
+and pass all three fixtures through the existing Codex `buildDraftPrompt`
+function. The Codex check is payload parity only: it proves selected snapshots,
+the shared instructions, and each role's goal reach the native prompt boundary;
+it does not prove a live Codex runtime, credentials, cancellation, or recovery.
+The existing OpenCode adapter tests remain credential-free wire-boundary
+coverage. M18-01 does not add a provider, registry entry, candidate probe, or
 live model call. Actual OpenCode/Codex control reliability, repeated timing,
 duplicate delivery, restart, and provider qualification remain M18-02 work.
 

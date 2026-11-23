@@ -195,17 +195,55 @@ export function m18ExecutionInput(fixture: M18Fixture, runId: string) {
 export type M18Outcome =
   "completed" | "cancelled" | "timed_out" | "failed" | "blocked";
 
-export type M18Coverage = "adapter-boundary" | "wire-boundary" | "scope-only";
+export type M18Coverage =
+  "adapter-boundary" | "wire-boundary" | "codex-payload-parity" | "scope-only";
+
+export const M18_HARNESS_LABELS = {
+  mock: { name: "Local simulation", simulated: true },
+  opencode: { name: "OpenCode", simulated: false },
+  "opencode-go": { name: "OpenCode Go", simulated: false },
+  codex: { name: "Codex", simulated: false },
+  cursor: { name: "Cursor", simulated: false },
+} as const;
+
+type M18HarnessId = keyof typeof M18_HARNESS_LABELS;
+
+const M18_EVENT_TYPES = [
+  "harness_started",
+  "harness_step",
+  "harness_finished",
+] as const;
+
+function isM18HarnessId(value: unknown): value is M18HarnessId {
+  return typeof value === "string" && value in M18_HARNESS_LABELS;
+}
+
+function safeMetadata(value: string | null | undefined) {
+  if (
+    value == null ||
+    value.length === 0 ||
+    value.length > 100 ||
+    !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(value) ||
+    /(?:secret|token|password|bearer|api[-_]?key)/i.test(value) ||
+    value.includes("://") ||
+    value.includes("\\") ||
+    value.startsWith("/")
+  )
+    return null;
+  return value;
+}
 
 export type M18ComparableReport = {
   schemaVersion: 1;
   fixtureRevision: typeof M18_FIXTURE_REVISION;
   fixtureId: M18Fixture["id"];
   role: M18Role;
-  momentumRunId: string;
-  nativeSessionId: string | null;
+  identifiers: {
+    momentumRunIdSha256: string;
+    nativeSessionIdSha256: string | null;
+  };
   harness: {
-    id: string;
+    id: M18HarnessId;
     name: string;
     simulated: boolean;
     model: string | null;
@@ -240,7 +278,7 @@ export type M18ComparableReport = {
     urlsOmitted: true;
     promptsOmitted: true;
   };
-  coverage: { kind: M18Coverage; note: string };
+  coverage: { kind: M18Coverage };
 };
 
 export type M18ReportInput = {
@@ -273,6 +311,14 @@ function sha256(value: string) {
 export function createM18ComparableReport(
   input: M18ReportInput,
 ): M18ComparableReport {
+  if (!isM18HarnessId(input.harness.id))
+    throw new Error("M18 reports require a known harness label.");
+  const harnessLabel = M18_HARNESS_LABELS[input.harness.id];
+  if (
+    input.harness.name !== harnessLabel.name ||
+    input.harness.simulated !== harnessLabel.simulated
+  )
+    throw new Error("M18 reports require canonical harness metadata.");
   const scopeForHash = {
     companion: input.fixture.scope.companion,
     goal: input.fixture.scope.goal,
@@ -285,20 +331,29 @@ export function createM18ComparableReport(
     ({ id, version, title, body }) => ({ id, version, title, body }),
   );
   const artifactBody = input.artifactBody ?? null;
-  const eventTypes = (input.events ?? []).map(({ type }) => type);
+  const eventTypes = (input.events ?? [])
+    .map(({ type }) => type)
+    .filter((type): type is (typeof M18_EVENT_TYPES)[number] =>
+      M18_EVENT_TYPES.includes(type as (typeof M18_EVENT_TYPES)[number]),
+    );
   return {
     schemaVersion: 1,
     fixtureRevision: M18_FIXTURE_REVISION,
     fixtureId: input.fixture.id,
     role: input.fixture.role,
-    momentumRunId: input.momentumRunId,
-    nativeSessionId: input.nativeSessionId,
+    identifiers: {
+      momentumRunIdSha256: sha256(`momentum-run:${input.momentumRunId}`),
+      nativeSessionIdSha256:
+        input.nativeSessionId === null
+          ? null
+          : sha256(`native-session:${input.nativeSessionId}`),
+    },
     harness: {
       id: input.harness.id,
-      name: input.harness.name,
-      simulated: input.harness.simulated,
-      model: input.harness.model ?? null,
-      version: input.harness.version ?? null,
+      name: harnessLabel.name,
+      simulated: harnessLabel.simulated,
+      model: safeMetadata(input.harness.model),
+      version: safeMetadata(input.harness.version),
     },
     input: {
       scopeSha256: sha256(stableJson(scopeForHash)),
@@ -328,14 +383,14 @@ export function createM18ComparableReport(
     },
     events: { types: eventTypes, count: eventTypes.length },
     checks: {
-      inputComparable: input.checks?.inputComparable ?? true,
-      sourceSnapshotsBound: input.checks?.sourceSnapshotsBound ?? true,
-      capabilitySetBound: input.checks?.capabilitySetBound ?? true,
+      inputComparable: input.checks?.inputComparable ?? false,
+      sourceSnapshotsBound: input.checks?.sourceSnapshotsBound ?? false,
+      capabilitySetBound: input.checks?.capabilitySetBound ?? false,
       outputShapeChecked: input.checks?.outputShapeChecked ?? false,
       rawBodiesOmitted: true,
       urlsOmitted: true,
       promptsOmitted: true,
     },
-    coverage: input.coverage,
+    coverage: { kind: input.coverage.kind },
   };
 }
