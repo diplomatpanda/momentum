@@ -91,7 +91,7 @@ parallel first tasks and release evidence. Each linked brief records its scope a
 | [M9 · Web performance (complete)](docs/planning/m09-performance.md) | Benchmark tooling and Unraid evidence delivered. Optimization and deployment deferred after the controls failed. |
 | [M10 · Maintainability](docs/planning/m10-maintainability.md) | **Complete.** Verify durable capture through reconnect and update, and recover stale run reviews. |
 | [M11 · PWA and offline work](docs/planning/m11-offline-work.md) | **Complete.** Read selected projects and quests offline alongside the capture outbox. |
-| [M12 · Project continuity](docs/planning/m12-project-continuity.md) | Reopen a project and understand its goal, current state and next action. |
+| [M12 · Project continuity (complete)](docs/planning/m12-project-continuity.md) | **Complete.** Reopen a project to see its goal, state, checkpoint, linked sources, milestones, and next eligible quest. |
 | [M13 · Quest planning](docs/planning/m13-quest-planning.md) | Break down work, repeat useful routines and plan across projects. |
 | [M15 · UX and accessibility](docs/planning/m15-ux-accessibility.md) | Complete five core journeys with touch, keyboard or assistive technology. |
 | [M16 · Everyday friction](docs/planning/m16-friction.md) | Capture, resume and review in fewer steps with meaningful decisions preserved. |
@@ -111,7 +111,7 @@ M8's [coverage matrix](docs/vault-audit/workflow-map.md) identifies the
 workflow checks for each M26 batch. The staged migration previously used M14.
 
 M27 delivered the shared maintenance work. M10 verified capture durability and
-stale review recovery. M11 shipped read-only offline copies. M12 extends project continuity.
+stale review recovery. M11 shipped read-only offline copies. M12 shipped the factual project overview and checkpoint conflict recovery.
 
 ## Priority rule
 

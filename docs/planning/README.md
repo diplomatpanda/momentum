@@ -4,7 +4,7 @@ These briefs start from the M6 release at `f44c9e7`. Treat each exit scenario as
 
 ## Where to begin
 
-M8 delivered its verified inventory and synthetic handoff. M9 delivered its benchmark tooling and Unraid evidence. M27 delivered shared maintenance and verification. M10 shipped capture recovery and stale review handling. M11 shipped read-only offline copies of selected work. M12 is the next project continuity milestone. M21-01 and the M26-01 synthetic import dry run can start independently.
+M8 delivered its verified inventory and synthetic handoff. M9 delivered its benchmark tooling and Unraid evidence. M27 delivered shared maintenance and verification. M10 shipped capture recovery and stale review handling. M11 shipped read-only offline copies of selected work. M12 shipped the factual project overview and checkpoint conflict recovery. M13 can extend quest eligibility with prerequisites. M21-01 and the M26-01 synthetic import dry run can proceed independently.
 
 | Brief | First reviewable task | Dependency or handoff |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ M8 delivered its verified inventory and synthetic handoff. M9 delivered its benc
 | [M9 · Performance](m09-performance.md) | Complete at the owner's direction. | The controls still exceeded 15% variation. Resume M9-03 when both Unraid controls pass. |
 | [M10 · Maintainability](m10-maintainability.md) | Complete. Durable capture and stale review recovery are live. | M11 reuses the capture and update checks. |
 | [M11 · PWA and offline work](m11-offline-work.md) | Complete. Selected project and quest copies and the offline reader are live. | M15 and M16 can use the verified offline states. |
-| [M12 · Project continuity](m12-project-continuity.md) | Specify and test a factual project overview from current records. | Use current quest eligibility first. M13 extends eligibility with prerequisites. |
+| [M12 · Project continuity](m12-project-continuity.md) | Factual project overview and checkpoint conflict recovery are live on private Unraid. | M13 extends the existing quest eligibility with prerequisites. |
 | [M13 · Quest planning](m13-quest-planning.md) | Introduce prerequisite links and reject cycles. | Portfolio uses M12's overview. Later M13 slices add routines and batch planning. |
 | [M15 · UX and accessibility](m15-ux-accessibility.md) | Record the five current journeys at phone and desktop sizes. | Start now, then cover the additional offline and planning states as M11–M13 land. |
 | [M16 · Everyday friction](m16-friction.md) | Count actions and screen changes on repeatable journeys. | Use M15's journey evidence. Confirm measurable gains without skipping review or losing context. |
@@ -32,7 +32,7 @@ M8 delivered its verified inventory and synthetic handoff. M9 delivered its benc
 
 [M8's audit](../vault-audit/README.md) supplies the verified inventory and a baseline synthetic pilot. Its coverage matrix adds acceptance cases for M22–M25 and names the affected batches. M26 is the staged migration previously labeled M14. Reserve M14 for historical references.
 
-- **Ready from shipped M6:** measurement, outbox characterization, PWA baselining, the project overview, the current UX audit, synthetic harness fixtures and the agent preflight. Use private rehearsal data or synthetic fixtures as each brief specifies. A performance claim needs a stable control on the same revision and runtime.
+- **Ready from shipped M6:** measurement, outbox characterization, PWA baselining, the current UX audit, synthetic harness fixtures and the agent preflight. Use private rehearsal data or synthetic fixtures as each brief specifies. A performance claim needs a stable control on the same revision and runtime.
 - Rehearse identities, links and attachment checks with the baseline pilot. Add the expanded cases before switching their workflows. Prove isolated recovery before widening batches.
 - Use the next unused ID for new milestones and link the brief here and in the roadmap. Recheck ID uniqueness against main before merging. Name the affected batch and the testable reason it depends on the new work. A finding can also close with a source-preservation decision or an addition to an existing brief.
 
