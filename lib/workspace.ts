@@ -50,6 +50,10 @@ export type Quest = {
   version: number;
   prerequisites: QuestPrerequisite[];
   prerequisiteBlocked: boolean;
+  parentQuestId: string | null;
+  parentQuestTitle: string | null;
+  milestoneId: string | null;
+  milestoneTitle: string | null;
 };
 
 export type QuestPrerequisite = {
@@ -101,6 +105,7 @@ export type QuestView = {
   quest: Quest;
   projects: Project[];
   projectQuests: Quest[];
+  projectMilestones: Milestone[];
 };
 
 export function workspaceLabel(value: string) {

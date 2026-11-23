@@ -36,6 +36,7 @@ milestone, quest, quest prerequisite, source link, project event, companion,
 attempt, run event, artifact, attachment. Project events retain chronological order by project,
 timestamp, and ID. Run events preserve sequence and canonical review evidence;
 the M13 prerequisite record preserves active or removed relationship state.
+For records carrying an inner `id`, the envelope ID must match it exactly.
 
 The allowlist preserves stable IDs, request IDs, original content and source
 fields, archive state/times, versions, checkpoints, project events, actual
@@ -66,6 +67,11 @@ types, byte size, gallery position and caption. Distinct source keys and
 positions preserve intentional duplicate references while the manifest lists
 one physical file per checksum.
 
+Grouping-enabled synthetic records add `parentQuestId` and `milestoneId` to
+every quest record. The parent is emitted before its child, and both links are
+validated against the same project before restore. Older bundles may omit both
+fields and remain valid.
+
 ## Synthetic proof
 
 Run:
@@ -87,3 +93,7 @@ Use `node scripts/m20-export.mjs --fixture --media --out <new-bundle-directory>`
 for the media-enabled synthetic gallery. It contains three ordered references
 (JPEG, HEIC, and an intentional duplicate JPEG), captions and source refs, but
 only two checksum-addressed byte files.
+
+`createSyntheticGroupingFixture()` and
+`exportSyntheticGroupingFixture()` exercise the optional quest grouping
+projection without reading a live workspace.

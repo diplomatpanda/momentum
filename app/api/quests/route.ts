@@ -37,7 +37,13 @@ export async function POST(request: Request) {
       !isItemId(payload.projectId)) ||
     (payload.blockedReason !== undefined &&
       payload.blockedReason !== null &&
-      typeof payload.blockedReason !== "string")
+      typeof payload.blockedReason !== "string") ||
+    (payload.parentQuestId !== undefined &&
+      payload.parentQuestId !== null &&
+      !isItemId(payload.parentQuestId)) ||
+    (payload.milestoneId !== undefined &&
+      payload.milestoneId !== null &&
+      !isItemId(payload.milestoneId))
   )
     return Response.json(
       { error: "Provide a request ID, quest title and valid optional fields." },
@@ -51,6 +57,8 @@ export async function POST(request: Request) {
       projectId: payload.projectId ?? null,
       estimateMinutes: payload.estimateMinutes ?? null,
       blockedReason: payload.blockedReason ?? null,
+      parentQuestId: payload.parentQuestId ?? null,
+      milestoneId: payload.milestoneId ?? null,
     });
     return Response.json({ quest }, { status: 201 });
   } catch (error) {
