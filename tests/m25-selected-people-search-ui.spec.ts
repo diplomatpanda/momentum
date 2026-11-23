@@ -14,6 +14,33 @@ function id() {
   return crypto.randomUUID();
 }
 
+test("one Escape closes a populated search and returns focus", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const opener = page.getByRole("button", { name: "Search", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Search" });
+  await opener.click();
+  await dialog
+    .getByPlaceholder("Search Library, projects, quests…")
+    .fill("draft");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+
+  await opener.click();
+  await dialog.getByRole("button", { name: "People", exact: true }).click();
+  const peopleInput = dialog.getByPlaceholder("Search selected People…");
+  await peopleInput.fill("draft");
+  await peopleInput.dispatchEvent("compositionstart", { bubbles: true });
+  await dialog.dispatchEvent("cancel", { cancelable: true });
+  await expect(dialog).toBeVisible();
+  await peopleInput.dispatchEvent("compositionend", { bubbles: true });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+});
+
 test("keeps People opt-in, bounded, stale-safe, and keyboard reachable", async ({
   page,
   request,

@@ -487,11 +487,30 @@ function useDialogFocus(
           'button, input, textarea, [tabindex="0"]',
         );
     first?.focus();
+    let composing = false;
+    const startComposition = () => {
+      composing = true;
+    };
+    const endComposition = () => {
+      composing = false;
+    };
     const onCancel = (event: Event) => {
       event.preventDefault();
-      onClose();
+      if (!composing) onClose();
     };
-    const onTab = (event: KeyboardEvent) => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.isComposing &&
+        !composing &&
+        !event.defaultPrevented
+      ) {
+        // A populated native search input clears itself on Escape before the
+        // dialog gets a cancel event. Honor the dialog's close shortcut.
+        event.preventDefault();
+        onClose();
+        return;
+      }
       if (event.key !== "Tab") return;
       const controls = [
         ...dialog.querySelectorAll<HTMLElement>(
@@ -510,10 +529,14 @@ function useDialogFocus(
       }
     };
     dialog.addEventListener("cancel", onCancel);
-    dialog.addEventListener("keydown", onTab);
+    dialog.addEventListener("keydown", onKeyDown);
+    dialog.addEventListener("compositionstart", startComposition);
+    dialog.addEventListener("compositionend", endComposition);
     return () => {
       dialog.removeEventListener("cancel", onCancel);
-      dialog.removeEventListener("keydown", onTab);
+      dialog.removeEventListener("keydown", onKeyDown);
+      dialog.removeEventListener("compositionstart", startComposition);
+      dialog.removeEventListener("compositionend", endComposition);
       if (dialog.open) dialog.close();
       opener?.focus();
     };
