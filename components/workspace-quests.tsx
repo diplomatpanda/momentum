@@ -544,7 +544,7 @@ export function ProjectPage({
             </button>
           )}
         </div>
-        <ProjectGroupingSummary quests={quests} />
+        <ProjectGroupingSummary quests={quests} milestones={milestones} />
         <QuestViews quests={quests} />
       </section>
       {edit && (
@@ -579,9 +579,35 @@ export function ProjectPage({
   );
 }
 
-function ProjectGroupingSummary({ quests }: { quests: Quest[] }) {
+function disambiguatedTargetTitle(
+  title: string,
+  id: string,
+  counts: Map<string, number>,
+) {
+  return counts.get(title)! > 1 ? `${title} · ${id.slice(0, 8)}` : title;
+}
+
+function ProjectGroupingSummary({
+  quests,
+  milestones,
+}: {
+  quests: Quest[];
+  milestones: Milestone[];
+}) {
   if (!quests.some((quest) => quest.milestoneId || quest.parentQuestId))
     return null;
+  const questTitleCounts = new Map<string, number>();
+  for (const quest of quests)
+    questTitleCounts.set(
+      quest.title,
+      (questTitleCounts.get(quest.title) ?? 0) + 1,
+    );
+  const milestoneTitleCounts = new Map<string, number>();
+  for (const milestone of milestones)
+    milestoneTitleCounts.set(
+      milestone.title,
+      (milestoneTitleCounts.get(milestone.title) ?? 0) + 1,
+    );
   const groups = new Map<string, { label: string; count: number }>();
   for (const quest of quests) {
     const key = `${quest.milestoneId ?? ""}:${quest.parentQuestId ?? ""}`;
@@ -591,8 +617,20 @@ function ProjectGroupingSummary({ quests }: { quests: Quest[] }) {
       continue;
     }
     const labels = [
-      quest.milestoneTitle ? `Milestone: ${quest.milestoneTitle}` : null,
-      quest.parentQuestTitle ? `Parent: ${quest.parentQuestTitle}` : null,
+      quest.milestoneTitle && quest.milestoneId
+        ? `Milestone: ${disambiguatedTargetTitle(
+            quest.milestoneTitle,
+            quest.milestoneId,
+            milestoneTitleCounts,
+          )}`
+        : null,
+      quest.parentQuestTitle && quest.parentQuestId
+        ? `Parent: ${disambiguatedTargetTitle(
+            quest.parentQuestTitle,
+            quest.parentQuestId,
+            questTitleCounts,
+          )}`
+        : null,
     ].filter((label): label is string => Boolean(label));
     const label = labels.join(" · ") || "Ungrouped";
     groups.set(key, { label, count: 1 });
@@ -840,6 +878,18 @@ function QuestGroupingPanel({
   const mutation = useWorkspaceWrite();
   const [parentQuestId, setParentQuestId] = useState(quest.parentQuestId ?? "");
   const [milestoneId, setMilestoneId] = useState(quest.milestoneId ?? "");
+  const parentTitleCounts = new Map<string, number>();
+  for (const candidate of candidates)
+    parentTitleCounts.set(
+      candidate.title,
+      (parentTitleCounts.get(candidate.title) ?? 0) + 1,
+    );
+  const milestoneTitleCounts = new Map<string, number>();
+  for (const milestone of milestones)
+    milestoneTitleCounts.set(
+      milestone.title,
+      (milestoneTitleCounts.get(milestone.title) ?? 0) + 1,
+    );
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     void mutation.save(async () => {
@@ -874,7 +924,11 @@ function QuestGroupingPanel({
                 .filter((candidate) => candidate.id !== quest.id)
                 .map((candidate) => (
                   <option key={candidate.id} value={candidate.id}>
-                    {candidate.title}
+                    {disambiguatedTargetTitle(
+                      candidate.title,
+                      candidate.id,
+                      parentTitleCounts,
+                    )}
                   </option>
                 ))}
             </select>
@@ -889,7 +943,11 @@ function QuestGroupingPanel({
               <option value="">No milestone</option>
               {milestones.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.title}
+                  {disambiguatedTargetTitle(
+                    item.title,
+                    item.id,
+                    milestoneTitleCounts,
+                  )}
                 </option>
               ))}
             </select>
