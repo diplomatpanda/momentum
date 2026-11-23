@@ -154,6 +154,13 @@ At `369d3a7`, the supplemental Linux run passed all 20 desktop and phone
 checks, including disconnected capture, Undo, stale assignment, cancellation,
 review history, and unavailable runner diagnostics.
 
+The M16 runtime shipped in Unraid release `9a03578`. Both standard release
+gates passed on that revision. All seven services were healthy after the
+deployment, the PostgreSQL restore drill passed, and read-only browser checks
+opened Hideout and switched between the Quests board and list at 393px and
+1440px. Capture and review decisions were exercised in the disposable
+fixtures.
+
 ## Work packages
 
 1. **M16-01, friction audit.** Produce a ranked table from five synthetic journeys. Record only aggregate counts per journey and viewport. Delete temporary observation sheets after the counts are checked. The first PR adds measurement fixtures and acceptance thresholds without changing behavior.
