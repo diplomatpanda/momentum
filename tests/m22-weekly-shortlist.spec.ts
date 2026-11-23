@@ -278,9 +278,12 @@ test.describe("M22 weekly shortlist contract", () => {
       version: 1,
       quests: [descriptor(beta), descriptor(alpha)],
     };
+    let holdRefresh = false;
+    const refresh = Promise.withResolvers<void>();
     const installWeeklyMock = async (target: typeof page) => {
       await target.route("**/api/weekly-shortlist**", async (route) => {
         if (route.request().method() === "GET") {
+          if (holdRefresh) await refresh.promise;
           await route.fulfill({ json: { week: remote } });
           return;
         }
@@ -340,7 +343,19 @@ test.describe("M22 weekly shortlist contract", () => {
       await expect(
         secondWeek.getByRole("link", { name: "UI Alpha", exact: true }),
       ).toHaveCount(0);
+
+      holdRefresh = true;
+      await secondWeek.getByRole("button", { name: "Refresh" }).click();
+      await expect(secondWeek.getByText("Loading weekly list…")).toBeVisible();
+      await expect(
+        secondWeek.getByRole("button", { name: "Save list" }),
+      ).toBeDisabled();
+      refresh.resolve();
+      await expect(secondWeek.getByRole("alert")).toContainText(
+        "Your draft is preserved",
+      );
     } finally {
+      refresh.resolve();
       await second.close();
       await secondContext.close();
       const latest = (

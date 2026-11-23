@@ -30,10 +30,11 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
-  const [refreshToken, setRefreshToken] = useState(0);
+  const operation = useRef<"loading" | "saving" | null>(null);
   const date = useMemo(() => localCivilDate(), []);
   const load = useCallback(async () => {
+    if (operation.current) return;
+    operation.current = "loading";
     setLoading(true);
     try {
       const response = await fetch(
@@ -61,6 +62,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
         error instanceof Error ? error.message : "Weekly list unavailable.",
       );
     } finally {
+      operation.current = null;
       setLoading(false);
     }
   }, [date]);
@@ -68,7 +70,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timer);
-  }, [load, refreshToken]);
+  }, [load]);
 
   const addable = workspace.quests.filter((quest) => !draft.includes(quest.id));
   const dirty = !sameIds(draft, pristine);
@@ -108,8 +110,8 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   }
 
   async function save() {
-    if (!week || saving || savingRef.current) return;
-    savingRef.current = true;
+    if (!week || operation.current) return;
+    operation.current = "saving";
     setSaving(true);
     setNotice(null);
     try {
@@ -154,7 +156,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
           : "Weekly list could not be saved.",
       );
     } finally {
-      savingRef.current = false;
+      operation.current = null;
       setSaving(false);
     }
   }
@@ -176,7 +178,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
           <button
             className="secondary-button"
             type="button"
-            onClick={() => setRefreshToken((value) => value + 1)}
+            onClick={() => void load()}
             disabled={loading || saving}
           >
             Refresh
@@ -185,7 +187,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
             className="primary-button"
             type="button"
             onClick={() => void save()}
-            disabled={!week || saving}
+            disabled={!week || loading || saving}
           >
             {saving ? "Saving…" : "Save list"}
           </button>
