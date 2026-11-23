@@ -281,6 +281,55 @@
   margin-top: 16px;
 }
 
+.template-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.template-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.template-card h3 {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+  font-size: 1rem;
+}
+
+.template-card p {
+  margin: 0;
+}
+
+.template-preview {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.template-preview ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 24px;
+}
+
+.template-preview li {
+  padding-left: 4px;
+  overflow-wrap: anywhere;
+}
+
 .weekly-shortlist {
   display: grid;
   gap: 14px;
@@ -696,6 +745,15 @@
 
   .workspace-actions button {
     flex: 1 1 140px;
+  }
+
+  .template-card {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .template-card .secondary-button {
+    justify-content: center;
   }
 
   .workspace-list .workspace-quest-card {
