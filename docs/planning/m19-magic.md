@@ -60,6 +60,20 @@ alternate event or checkpoint reasons cannot immediately repeat the same
 source. A changed source version produces a new eligible signal while an
 unrelated source remains eligible.
 
+#### M19-01 and M19-02 release evidence
+
+Private Unraid release `85b39f4` applied `0022_relevance_suggestions` and
+enabled the evidence-linked connection on Hideout. The exact release passed
+422 browser checks, 34 storage checks, and 31 worker checks on disposable
+Unraid. The [Discover fixtures](../../tests/m19-discover-browser.spec.ts)
+verified the evidence links, saved decisions, cooldown, stale evidence,
+and the unrelated Library fallback over keyboard and touch.
+
+Read-only live smoke passed on private HTTP and HTTPS at 393px and 1440px.
+All seven services were healthy. Backup restore drills passed before and
+after deployment. The rollback rehearsal verified that the previous image
+could run against 0022 while preserving a disposable Discover decision.
+
 ### M19-03 project return
 
 The existing project Resume section presents the saved checkpoint, next
