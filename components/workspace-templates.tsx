@@ -250,6 +250,7 @@ type ApplyIntent = {
     templateVersion: number;
     targetProjectId: string | null;
     targetProjectVersion: number | null;
+    children: PreviewBody["creates"]["quests"];
     childTemplateIds: string[];
   };
 };
@@ -280,6 +281,10 @@ function TemplatePreview({
   >(null);
   const applyRequest = useRef<ApplyIntent | null>(null);
   const router = useRouter();
+  const close = useCallback(() => {
+    if (applyFailure === "ambiguous") return;
+    onClose();
+  }, [applyFailure, onClose]);
   const loadPreview = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -327,6 +332,7 @@ function TemplatePreview({
       templateVersion,
       targetProjectId,
       targetProjectVersion,
+      children,
       childTemplateIds,
     } as const;
     const prior = applyRequest.current;
@@ -399,7 +405,7 @@ function TemplatePreview({
     <Dialog
       title="Review template preview"
       opener={opener}
-      onClose={onClose}
+      onClose={close}
       wide
       initialFocus="select, button"
     >
@@ -479,7 +485,7 @@ function TemplatePreview({
         <button
           className="secondary-button"
           type="button"
-          onClick={onClose}
+          onClick={close}
           disabled={applying}
         >
           Cancel
