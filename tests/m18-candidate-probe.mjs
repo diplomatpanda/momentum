@@ -19,6 +19,11 @@ test("M18 candidates are pinned to official source revisions", () => {
     M18_CANDIDATES.octop.revision,
     "cd17e8d3551a22e6757f11e030879420243c089f",
   );
+  assert.equal(M18_CANDIDATES.octop.artifact.startup, "octop run");
+  assert.equal(
+    M18_CANDIDATES.octop.artifact.dependencyPins,
+    "lower-bounds-only",
+  );
   for (const candidate of Object.values(M18_CANDIDATES)) {
     assert.match(candidate.source, /^https:\/\/github\.com\/.+\.git$/);
     assert.match(candidate.revision, /^[0-9a-f]{40}$/);

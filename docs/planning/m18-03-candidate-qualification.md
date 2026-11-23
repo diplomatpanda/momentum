@@ -15,6 +15,10 @@ The Hermes Linux/amd64 Docker manifest is pinned to
 The official Octop wheel was fetched to a disposable temp directory for
 metadata inspection and hashed
 `e9c27d11508f1f091d84c2edc425cf6dbe943f28eb584c85af74ad24e6203b8e`.
+Its entry point is `octop = octop.cli.main:cli`; the supported server command
+is `octop run`, and the liveness endpoint is `GET /api/health`. The wheel's
+dependency metadata specifies Python `>=3.12` and lower bounds only (no lock
+file or exact dependency pins).
 
 The source revisions are immutable pins obtained from the official release
 tags. No candidate source, binary, image, credentials, model, or provider
@@ -58,6 +62,17 @@ has Python `3.11`, and no dependency installation was attempted. If the daemon
 is unavailable at probe time, the report says so explicitly. Consequently both
 candidates remain `defer` for every role. This is a precise evidence gap, not a
 claim that either runtime failed its protocol.
+
+As a no-install package smoke check, the wheel was placed on `PYTHONPATH` in a
+disposable temp directory. `python -m octop.cli.main --version` returned
+`octop v1.0.3b5` under host Python `3.11.7`, but the supported server command
+`python -m octop.cli.main run --help` failed before startup with
+`ModuleNotFoundError: No module named 'langchain_core'`. The packaged launcher
+also calls `OctopServer.start()`, invokes plugin loading with
+`install_deps=True`, and writes state below `OCTOP_HOME`; reproducing a server
+would therefore require an exact Python 3.12 environment plus resolving the
+unlocked dependency graph. No such installation was attempted under the
+no-secrets/no-network boundary.
 
 To reproduce the credential-free proof:
 

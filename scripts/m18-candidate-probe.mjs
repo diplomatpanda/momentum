@@ -49,6 +49,10 @@ export const M18_CANDIDATES = Object.freeze({
       sha256:
         "e9c27d11508f1f091d84c2edc425cf6dbe943f28eb584c85af74ad24e6203b8e",
       requiresPython: ">=3.12",
+      startup: "octop run",
+      health: "GET /api/health",
+      dependencyPins: "lower-bounds-only",
+      greenfieldDatabase: "sqlite-deferred-until-setup",
     }),
     protocol: Object.freeze({
       transport: "http+websocket",

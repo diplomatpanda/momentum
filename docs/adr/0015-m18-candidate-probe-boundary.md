@@ -22,11 +22,14 @@ The workstation has Docker tooling, but no completed reviewed candidate runtime
 boundary. The digest-pinned Hermes image was attempted but did not finish
 pulling (the manifest contains a roughly 1.6 GB compressed layer). Octop's
 official wheel requires Python `>=3.12` and many external dependencies, while
-the host has Python `3.11`; no dependency installation was attempted. A
-protocol double provides useful, repeatable fixture evidence for input scoping
-and reconciliation without fabricating runtime evidence. Reports therefore
-use `defer` for both candidates until an operator supplies a completed exact
-artifact and passes the disposable-sandbox rehearsal.
+the host has Python `3.11`. The wheel's supported `octop run` command failed
+under a no-install smoke check at `ModuleNotFoundError: langchain_core`, and
+the packaged launcher loads installed plugins with `install_deps=True`. No
+dependency installation was attempted because the wheel provides no exact lock
+set. A protocol double provides useful, repeatable fixture evidence for input
+scoping and reconciliation without fabricating runtime evidence. Reports
+therefore use `defer` for both candidates until an operator supplies a completed
+exact artifact and passes the disposable-sandbox rehearsal.
 
 ## Safety constraints
 
