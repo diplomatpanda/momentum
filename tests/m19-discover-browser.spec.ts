@@ -244,6 +244,7 @@ test.describe("M19-02 Hideout timely connection", () => {
     let second = await capture(request, "M19 linked source two");
     const firstProject = await createActiveProject(request);
     const secondProject = await createActiveProject(request);
+    const unrelated = await capture(request, "M19 unrelated Library fallback");
     try {
       await link(request, first.id, firstProject.id);
       await link(request, second.id, secondProject.id);
@@ -270,6 +271,16 @@ test.describe("M19-02 Hideout timely connection", () => {
       const otherProject =
         selected?.id === first.id ? secondProject : firstProject;
       card = await expectConnectionSurface(page, selected!, selectedProject.id);
+      const expectUnrelatedFallback = async () => {
+        await expect(page.locator(".connection-suggestion")).toHaveCount(0);
+        const fallback = page.locator(".library-suggestion");
+        await expect(fallback).toHaveCount(1);
+        for (const item of [first, second]) {
+          await expect(
+            fallback.locator(`a[href="/library/${item.id}"]`),
+          ).toHaveCount(0);
+        }
+      };
 
       const useTouch = testInfo.project.name === "phone";
       const dismiss = card.getByRole("button", {
@@ -297,9 +308,7 @@ test.describe("M19-02 Hideout timely connection", () => {
       else await page.keyboard.press("Enter");
       await expect(page.locator(".connection-suggestion")).toHaveCount(0);
       await page.reload();
-      await expect(
-        page.locator(".connection-suggestion, .library-suggestion"),
-      ).toHaveCount(0);
+      await expectUnrelatedFallback();
 
       const current = (
         await (await request.get(`/api/library/${selected!.id}`)).json()
@@ -316,12 +325,11 @@ test.describe("M19-02 Hideout timely connection", () => {
       else await page.keyboard.press("Enter");
       await expect(page.locator(".connection-suggestion")).toHaveCount(0);
       await page.reload();
-      await expect(
-        page.locator(".connection-suggestion, .library-suggestion"),
-      ).toHaveCount(0);
+      await expectUnrelatedFallback();
     } finally {
       await archiveItem(request, first);
       await archiveItem(request, second);
+      await archiveItem(request, unrelated);
       await archiveProject(request, firstProject);
       await archiveProject(request, secondProject);
     }
