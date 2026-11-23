@@ -20,7 +20,12 @@ function RelationRow({
   direction: "forward" | "backlink";
 }) {
   const relation = view.relation;
-  const resolved = relation.targetStatus === "resolved" ? view.target : null;
+  const resolved =
+    relation.targetStatus === "resolved"
+      ? direction === "forward"
+        ? view.target
+        : view.source
+      : null;
   return (
     <li className="note-graph-row">
       <span className="note-graph-copy">
