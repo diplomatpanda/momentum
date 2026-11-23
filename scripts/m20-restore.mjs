@@ -59,6 +59,7 @@ const PEOPLE_MIGRATION = "0021_people_identity";
 const RELEVANCE_MIGRATION = "0022_relevance_suggestions";
 const TEMPLATES_MIGRATION = "0023_workspace_templates";
 const INTERACTIONS_MIGRATION = "0024_people_interactions";
+const COLLECTIONS_MIGRATION = "0025_review_collections";
 const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
@@ -116,6 +117,11 @@ const INTERACTIONS_PUBLIC_TABLES = [
   "person_interaction_sources",
   "person_relationships",
   "person_relationship_removals",
+];
+const COLLECTIONS_PUBLIC_TABLES = [
+  "review_collections",
+  "review_collection_members",
+  "review_collection_action_receipts",
 ];
 const EMPTY_OPERATIONAL_TABLES = [
   "run_approvals",
@@ -881,28 +887,28 @@ async function assertDisposableDestination(tx, state) {
     ...templateMigrationIds,
     INTERACTIONS_MIGRATION,
   ];
+  const hasCollectionsSchema =
+    canonicalJson(migrationIds) ===
+    canonicalJson([...interactionsMigrationIds, COLLECTIONS_MIGRATION]);
   const hasInteractionsSchema =
-    canonicalJson(migrationIds) === canonicalJson(interactionsMigrationIds);
+    canonicalJson(migrationIds) === canonicalJson(interactionsMigrationIds) ||
+    hasCollectionsSchema;
   const hasTemplateSchema =
     canonicalJson(migrationIds) === canonicalJson(templateMigrationIds) ||
     hasInteractionsSchema;
   const hasRelevanceSchema =
     canonicalJson(migrationIds) === canonicalJson(relevanceMigrationIds) ||
-    hasTemplateSchema ||
-    hasInteractionsSchema;
+    hasTemplateSchema;
   const hasPeopleSchema =
     canonicalJson(migrationIds) === canonicalJson(peopleMigrationIds) ||
-    hasRelevanceSchema ||
-    hasInteractionsSchema;
+    hasRelevanceSchema;
   if (
     !coreMigrations &&
     !movementMigrations &&
     !groupingMigrations &&
     !noteRelationMigrations &&
     !groupingNoteRelationMigrations &&
-    !hasPeopleSchema &&
-    !hasTemplateSchema &&
-    !hasInteractionsSchema
+    !hasPeopleSchema
   )
     throw new Error(
       "destination migration set is not the exact disposable set",
@@ -920,25 +926,37 @@ async function assertDisposableDestination(tx, state) {
   `;
   const actualTables = tables.map((row) => String(row.table_name));
   const expectedTables = [
-    ...(hasInteractionsSchema
+    ...(hasTemplateSchema
       ? TEMPLATES_PUBLIC_TABLES
-      : hasTemplateSchema
-        ? TEMPLATES_PUBLIC_TABLES
-        : hasNoteRelationsSchema
-          ? NOTE_RELATIONS_PUBLIC_TABLES
-          : hasGroupingSchema
-            ? GROUPING_PUBLIC_TABLES
-            : hasMovementSchema
-              ? MOVEMENT_PUBLIC_TABLES
-              : EXPECTED_PUBLIC_TABLES),
+      : hasNoteRelationsSchema
+        ? NOTE_RELATIONS_PUBLIC_TABLES
+        : hasGroupingSchema
+          ? GROUPING_PUBLIC_TABLES
+          : hasMovementSchema
+            ? MOVEMENT_PUBLIC_TABLES
+            : EXPECTED_PUBLIC_TABLES),
     ...(hasPeopleSchema ? PEOPLE_PUBLIC_TABLES : []),
     ...(hasRelevanceSchema ? ["discover_relevance_decisions"] : []),
     ...(hasInteractionsSchema ? INTERACTIONS_PUBLIC_TABLES : []),
+    ...(hasCollectionsSchema ? COLLECTIONS_PUBLIC_TABLES : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
       "destination schema inventory is not the exact disposable schema",
     );
+  if (hasCollectionsSchema) {
+    const [collectionState] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM review_collections
+        UNION ALL SELECT 1 FROM review_collection_members
+        UNION ALL SELECT 1 FROM review_collection_action_receipts
+      ) AS present
+    `;
+    if (collectionState?.present !== false)
+      throw new Error(
+        "destination contains durable review collection state outside the portable restore contract",
+      );
+  }
   if (hasMovementSchema) {
     const [assistantState] = await tx`
       SELECT

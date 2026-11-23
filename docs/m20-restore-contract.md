@@ -25,7 +25,7 @@ the transaction capability private and issues only an opaque begin/name/nonce
 handle after attestation. A raw SQL client, spoofed handle, `DATABASE_URL` fallback, stale nonce, or implicit production
 selection is rejected. The attested destination name must use the
 `momentum_m20_` fixture prefix; the exact public table inventory and migration
-set (`0001` through `0017`, then the supported `0018`–`0023` combinations)
+set (`0001` through `0017`, then the supported `0018`–`0025` combinations)
 are checked on every initial/replay transaction. Canonical
 seeded companion identities are checked, grants and unrelated operational
 tables, and clean weekly tables must be empty. M24 asset tables must be empty
@@ -52,6 +52,14 @@ These checks run for both initial restores and replays, before asset
 provisioning or workspace-row writes. Partial or unknown template inventories,
 template rows, receipts, and template provenance are rejected; restore does not
 copy or synthesize provenance.
+
+The `0024_people_interactions` destination requires the full template schema,
+including its empty-template and provenance checks. It adds five interaction
+and relationship tables that must be empty. The `0025_review_collections`
+destination adds the collection, membership, and action receipt tables to
+that exact inventory. All three must be empty. Preflight rejects existing
+interaction or collection state before assets or workspace rows are written.
+Portable records for this state require a later bundle contract.
 
 The M17 additive `0018_movement_assistant` schema is accepted only when its
 `assistant_requests` table and `assistant_guide` runs are empty. Its canonical

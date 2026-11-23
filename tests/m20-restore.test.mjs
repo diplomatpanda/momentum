@@ -29,6 +29,14 @@ async function tempDirectory() {
   return mkdtemp(join(tmpdir(), "momentum-m20-restore-"));
 }
 
+async function removeCollectionsSchema(sql) {
+  await sql`DROP TABLE IF EXISTS review_collection_action_receipts`;
+  await sql`DROP TABLE IF EXISTS review_collection_members`;
+  await sql`DROP TABLE IF EXISTS review_collections`;
+  await sql`ALTER TABLE content_items DROP CONSTRAINT IF EXISTS content_items_owner_id_unique`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0025_review_collections'`;
+}
+
 async function removeTemplateSchema(sql) {
   await sql`DROP TABLE IF EXISTS template_apply_receipts`;
   await sql`DROP TABLE IF EXISTS quest_templates`;
@@ -51,6 +59,7 @@ async function removeTemplateSchema(sql) {
 }
 
 async function removeRelevanceSchema(sql) {
+  await removeCollectionsSchema(sql);
   await sql`DROP TABLE IF EXISTS person_relationship_removals`;
   await sql`DROP TABLE IF EXISTS person_relationships`;
   await sql`DROP TABLE IF EXISTS person_interaction_sources`;
@@ -1336,6 +1345,53 @@ test(
 );
 
 test(
+  "0025 restore rejects an existing collection before provisioning bytes",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "collection-target");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticGroupingMediaFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_collections",
+        async (database) => {
+          const id = randomUUID();
+          await database.sql`
+            INSERT INTO review_collections (id, request_id, name)
+            VALUES (${id}, ${randomUUID()}, 'Synthetic review collection')
+          `;
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: database.restoreSandbox,
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /durable review collection state outside the portable restore contract/,
+          );
+          const [retained] = await database.sql`
+            SELECT name FROM review_collections WHERE id=${id}
+          `;
+          assert.equal(retained.name, "Synthetic review collection");
+          assert.equal(
+            (await database.sql`SELECT count(*)::int AS count FROM projects`)[0]
+              .count,
+            0,
+          );
+          await assert.rejects(() => readFile(assetRoot), { code: "ENOENT" });
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "0024 restore rejects existing interaction state before provisioning bytes",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
   async () => {
@@ -1349,6 +1405,7 @@ test(
       await withDisposableDatabase(
         "momentum_m20_interactions",
         async (database) => {
+          await removeCollectionsSchema(database.sql);
           const personId = randomUUID();
           await database.sql`
             INSERT INTO people
@@ -1503,7 +1560,7 @@ test(
 );
 
 test(
-  "v3 restore on empty 0023 preserves relations and media, replays equal rows, and rejects drift",
+  "v3 restore on empty 0025 preserves relations and media, replays equal rows, and rejects drift",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
   async () => {
     const { withDisposableDatabase } =
@@ -1518,7 +1575,7 @@ test(
         async (database) => {
           const installed = await database.sql`
             SELECT id FROM schema_migrations
-            WHERE id IN ('0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions')
+            WHERE id IN ('0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections')
             ORDER BY id
           `;
           assert.deepEqual(
@@ -1528,6 +1585,7 @@ test(
               "0022_relevance_suggestions",
               "0023_workspace_templates",
               "0024_people_interactions",
+              "0025_review_collections",
             ],
           );
           const [empty] = await database.sql`
@@ -1541,7 +1599,10 @@ test(
               (SELECT count(*)::int FROM person_interaction_versions) AS interaction_versions,
               (SELECT count(*)::int FROM person_interaction_sources) AS interaction_sources,
               (SELECT count(*)::int FROM person_relationships) AS relationships,
-              (SELECT count(*)::int FROM person_relationship_removals) AS removals
+              (SELECT count(*)::int FROM person_relationship_removals) AS removals,
+              (SELECT count(*)::int FROM review_collections) AS collections,
+              (SELECT count(*)::int FROM review_collection_members) AS collection_members,
+              (SELECT count(*)::int FROM review_collection_action_receipts) AS collection_receipts
           `;
           assert.deepEqual(
             { ...empty },
@@ -1556,6 +1617,9 @@ test(
               interaction_sources: 0,
               relationships: 0,
               removals: 0,
+              collections: 0,
+              collection_members: 0,
+              collection_receipts: 0,
             },
           );
           const first = await restoreToDisposable({

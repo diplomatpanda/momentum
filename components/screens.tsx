@@ -609,6 +609,13 @@ export function LibraryScreen({
         eyebrow="Saved material"
         title="Library"
         description="Notes, links, and ideas kept within reach."
+        action={
+          realOnly ? (
+            <Link className="secondary-button" href="/collections">
+              Review collections
+            </Link>
+          ) : undefined
+        }
       />
       {realOnly && (
         <p className="library-memory-entry">

@@ -1,0 +1,268 @@
+import { expect, test } from "@playwright/test";
+import postgres from "postgres";
+import { isLocalTestTarget } from "./local-test-target";
+
+type Item = {
+  id: string;
+  title: string;
+  version: number;
+  status: "active" | "archived";
+};
+
+type Member = {
+  id: string;
+  itemId: string;
+  memberStatus: "active" | "removed";
+  decision: string;
+  version: number;
+};
+
+type Collection = {
+  id: string;
+  version: number;
+  members: Member[];
+  status: "active" | "archived";
+};
+
+test.describe("M23-03 manual review collections", () => {
+  test.beforeEach(async ({ baseURL }) => {
+    test.skip(
+      !isLocalTestTarget(baseURL) ||
+        !process.env.TEST_DATABASE_URL ||
+        process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
+      "Use a disposable local database.",
+    );
+  });
+
+  test("keeps canonical items reviewable across desktop and phone widths", async ({
+    page,
+    request,
+  }) => {
+    const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 1 });
+    const items: Item[] = [];
+    let collectionId: string | undefined;
+    try {
+      for (const title of [
+        "M23 guide one",
+        "M23 guide two",
+        "M23 guide three",
+      ]) {
+        const created = await request.post("/api/library", {
+          data: {
+            text: title + " " + crypto.randomUUID(),
+            requestId: crypto.randomUUID(),
+          },
+        });
+        expect(created.status()).toBe(201);
+        const createdItem = (await created.json()).item as Item;
+        const renamed = await request.patch(`/api/library/${createdItem.id}`, {
+          data: {
+            version: createdItem.version,
+            title,
+            context: "M23 synthetic collection fixture",
+          },
+        });
+        expect(renamed.status()).toBe(200);
+        items.push((await renamed.json()).item as Item);
+      }
+
+      const createdCollection = await request.post("/api/collections", {
+        data: { name: "M23 manual guide", requestId: crypto.randomUUID() },
+      });
+      expect(createdCollection.status()).toBe(200);
+      let collection = (await createdCollection.json())
+        .collection as Collection;
+      collectionId = collection.id;
+
+      const mutate = async (payload: Record<string, unknown>) => {
+        const response = await request.post(
+          `/api/collections/${collection.id}/actions`,
+          {
+            data: {
+              requestId: crypto.randomUUID(),
+              collectionVersion: collection.version,
+              ...payload,
+            },
+          },
+        );
+        expect(response.status()).toBe(200);
+        collection = (await response.json()).collection as Collection;
+        return collection;
+      };
+
+      await mutate({
+        action: "add",
+        itemId: items[0].id,
+        itemVersion: items[0].version,
+      });
+      await mutate({
+        action: "add",
+        itemId: items[1].id,
+        itemVersion: items[1].version,
+      });
+      await mutate({
+        action: "add",
+        itemId: items[2].id,
+        itemVersion: items[2].version,
+      });
+
+      const firstMember = collection.members.find(
+        (member) => member.itemId === items[0].id,
+      )!;
+      const replayRequestId = crypto.randomUUID();
+      const replayPayload = {
+        requestId: replayRequestId,
+        action: "decision",
+        collectionVersion: collection.version,
+        itemId: items[0].id,
+        itemVersion: items[0].version,
+        memberVersion: firstMember.version,
+        decision: "accepted",
+      };
+      const firstDecision = await request.post(
+        `/api/collections/${collection.id}/actions`,
+        { data: replayPayload },
+      );
+      expect(firstDecision.status()).toBe(200);
+      const firstDecisionBody = await firstDecision.json();
+      collection = firstDecisionBody.collection as Collection;
+      const [receipt] = await sql`
+        SELECT octet_length(result::text)::int AS bytes
+        FROM review_collection_action_receipts
+        WHERE collection_id = ${collection.id} AND request_id = ${replayRequestId}
+      `;
+      expect(Number(receipt.bytes)).toBeLessThan(200);
+      const replay = await request.post(
+        `/api/collections/${collection.id}/actions`,
+        { data: replayPayload },
+      );
+      expect(replay.status()).toBe(200);
+      expect(await replay.json()).toEqual(firstDecisionBody);
+      const mismatchedReplay = await request.post(
+        `/api/collections/${collection.id}/actions`,
+        { data: { ...replayPayload, decision: "deferred" } },
+      );
+      expect(mismatchedReplay.status()).toBe(409);
+
+      await page.goto(`/collections/${collection.id}`);
+      await expect(
+        page.getByRole("heading", { name: "M23 manual guide" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: "M23 guide one" }),
+      ).toHaveAttribute("href", `/library/${items[0].id}`);
+      const memberList = page.getByRole("list", { name: "Collection items" });
+      const acceptedMetadata = memberList.getByText(
+        /saved version \d+ · accepted$/,
+      );
+      await expect(acceptedMetadata).toHaveCount(1);
+
+      const secondRow = memberList.getByRole("listitem").filter({
+        has: page.getByRole("link", { name: items[1].title, exact: true }),
+      });
+      const secondAccept = secondRow.getByRole("button", {
+        name: "Accept",
+        exact: true,
+      });
+      await secondAccept.focus();
+      await expect(secondAccept).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(acceptedMetadata).toHaveCount(2);
+
+      await secondRow
+        .getByRole("button", { name: `Move ${items[1].title} up` })
+        .click();
+      await expect(memberList.getByRole("link")).toHaveText([
+        items[1].title,
+        items[0].title,
+        items[2].title,
+      ]);
+
+      const beforeReplay = (
+        await (await request.get(`/api/collections/${collection.id}`)).json()
+      ).collection as Collection;
+      const replayAfterMutation = await request.post(
+        `/api/collections/${collection.id}/actions`,
+        { data: replayPayload },
+      );
+      expect(replayAfterMutation.status()).toBe(200);
+      expect((await replayAfterMutation.json()).collection.version).toBe(
+        beforeReplay.version,
+      );
+
+      collection = (
+        await (await request.get(`/api/collections/${collection.id}`)).json()
+      ).collection;
+      const acceptedMember = collection.members.find(
+        (member) => member.itemId === items[0].id,
+      )!;
+      const removed = await request.post(
+        `/api/collections/${collection.id}/actions`,
+        {
+          data: {
+            requestId: crypto.randomUUID(),
+            action: "remove",
+            collectionVersion: collection.version,
+            itemId: items[0].id,
+            memberVersion: acceptedMember.version,
+          },
+        },
+      );
+      expect(removed.status()).toBe(200);
+      collection = (await removed.json()).collection as Collection;
+      expect(
+        collection.members.find((member) => member.itemId === items[0].id),
+      ).toMatchObject({
+        memberStatus: "removed",
+        decision: "accepted",
+      });
+
+      await page.reload();
+      await page.getByRole("button", { name: "Archive collection" }).click();
+      await expect(
+        page.getByText("This collection is read-only until you restore it."),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Restore collection" }).click();
+      await expect(page.getByText("Active", { exact: true })).toBeVisible();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+        ),
+      ).toBe(true);
+
+      for (const item of items) {
+        const current = (
+          await (await request.get(`/api/library/${item.id}`)).json()
+        ).item as Item;
+        expect(current.title).toBe(item.title);
+        expect(current.version).toBe(item.version);
+        const archived = await request.patch(`/api/library/${item.id}`, {
+          data: { version: current.version, status: "archived" },
+        });
+        expect(archived.status()).toBe(200);
+      }
+    } finally {
+      if (collectionId) {
+        await sql`DELETE FROM review_collection_action_receipts WHERE collection_id=${collectionId}`;
+        await sql`DELETE FROM review_collection_members WHERE collection_id=${collectionId}`;
+        await sql`DELETE FROM review_collections WHERE id=${collectionId}`;
+      }
+      await sql.end();
+    }
+  });
+});
+
+test("shows a retryable unavailable state when the detail database is not configured", async ({
+  baseURL,
+  page,
+}) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) || Boolean(process.env.DATABASE_URL),
+    "Run this fixture against a local app without a configured database.",
+  );
+  await page.goto(`/collections/${crypto.randomUUID()}`);
+  await expect(
+    page.getByRole("heading", { name: "Collections unavailable" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Try again" })).toBeVisible();
+});
