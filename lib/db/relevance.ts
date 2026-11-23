@@ -7,6 +7,7 @@ import {
 import type { HideoutConnectionSuggestion } from "../hideout";
 import { shouldHideRelevanceSuggestion } from "../relevance-decisions";
 import { selectDiscoverItem } from "./discover";
+import { loadNext } from "./hideout-selection";
 import { getDb } from "./client";
 import { WorkspaceError } from "../workspace";
 
@@ -288,11 +289,12 @@ export async function decideRelevanceSuggestion(
   sourceItemVersion: number,
 ) {
   const { sql } = getDb();
-  await sql.begin(async (tx) => {
+  await sql.begin("isolation level repeatable read", async (tx) => {
     const [source] = await tx`
       SELECT id,version,status
       FROM content_items
       WHERE id=${sourceItemId} AND owner_key='local'
+      FOR UPDATE
     `;
     if (!source || String(source.status) !== "active")
       throw new WorkspaceError("The saved source is no longer available.", 409);
@@ -301,18 +303,47 @@ export async function decideRelevanceSuggestion(
         "The saved source changed. Refresh before deciding.",
         409,
       );
-    if (!signalId.split("|").includes(`library:${sourceItemId}`))
-      throw new WorkspaceError(
-        "This suggestion is no longer current. Refresh before deciding.",
-        409,
-      );
-    if (
-      !evidenceFingerprint.includes(
-        `library:${sourceItemId}:v${sourceItemVersion}:`,
+    const [replay] = await tx`
+      SELECT signal_id,request_id,source_item_id,source_item_version,decision,
+             evidence_fingerprint
+      FROM discover_relevance_decisions
+      WHERE owner_key='local' AND request_id=${requestId}
+      FOR UPDATE
+    `;
+    if (replay) {
+      if (
+        String(replay.signal_id) !== signalId ||
+        String(replay.request_id) !== requestId ||
+        String(replay.source_item_id) !== sourceItemId ||
+        Number(replay.source_item_version) !== sourceItemVersion ||
+        String(replay.decision) !== decision ||
+        String(replay.evidence_fingerprint) !== evidenceFingerprint
       )
+        throw new WorkspaceError(
+          "This request ID belongs to another relevance decision.",
+          409,
+        );
+      return;
+    }
+
+    const next = await loadNext(tx);
+    const currentDiscover = await selectDiscoverItem(
+      tx,
+      next?.projectId ?? null,
+    );
+    const current = await loadRelevanceSuggestion(
+      tx,
+      currentDiscover?.id ?? null,
+    );
+    if (
+      !current ||
+      current.id !== signalId ||
+      current.evidenceFingerprint !== evidenceFingerprint ||
+      current.sourceItemId !== sourceItemId ||
+      current.sourceItemVersion !== sourceItemVersion
     )
       throw new WorkspaceError(
-        "This suggestion evidence changed. Refresh before deciding.",
+        "This suggestion is no longer current. Refresh before deciding.",
         409,
       );
     await tx`

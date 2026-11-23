@@ -47,17 +47,58 @@ async function createActiveProject(
   return (await active.json()).project as Project;
 }
 
-async function touchSource(request: APIRequestContext, item: LibraryItem) {
+async function touchSource(
+  request: APIRequestContext,
+  item: LibraryItem,
+  tags: string[] = [],
+) {
   const response = await request.patch(`/api/library/${item.id}`, {
     data: {
       version: item.version,
       title: item.title,
       context: null,
-      tags: [],
+      tags,
     },
   });
   expect(response.status()).toBe(200);
   return (await response.json()).item as LibraryItem;
+}
+
+type DecisionPayload = {
+  signalId: string;
+  evidenceFingerprint: string;
+  sourceItemId: string;
+  sourceItemVersion: number;
+  requestId: string;
+  decision: "kept" | "snoozed" | "dismissed";
+};
+
+async function captureDecisionPayload(page: Page): Promise<DecisionPayload> {
+  let payload: DecisionPayload | null = null;
+  await page.route("**/api/hideout/relevance", async (route) => {
+    payload = route.request().postDataJSON() as DecisionPayload;
+    await route.abort();
+  });
+  await page.goto("/");
+  const card = page.getByRole("region", { name: "A saved source may help" });
+  await expect(card).toBeVisible();
+  await card.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect.poll(() => payload).not.toBeNull();
+  await page.unroute("**/api/hideout/relevance");
+  if (!payload) throw new Error("Decision request was not captured.");
+  return payload;
+}
+
+async function createSignalFixture(request: APIRequestContext) {
+  const first = await capture(request, "M19 exact source one");
+  const second = await capture(request, "M19 exact source two");
+  const discover = await capture(request, "M19 current discover source");
+  const taggedFirst = await touchSource(request, first, ["m19-shared"]);
+  const taggedSecond = await touchSource(request, second, ["m19-shared"]);
+  const project = await createActiveProject(request);
+  await link(request, taggedFirst.id, project.id);
+  await link(request, taggedSecond.id, project.id);
+  return { first: taggedFirst, second: taggedSecond, discover, project };
 }
 
 async function link(
@@ -218,6 +259,81 @@ test.describe("M19-02 Hideout timely connection", () => {
       await archiveItem(request, second);
       await archiveProject(request, firstProject);
       await archiveProject(request, secondProject);
+    }
+  });
+
+  test("accepts the exact canonical signal and replays only the exact receipt", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createSignalFixture(request);
+    try {
+      const payload = await captureDecisionPayload(page);
+      const success = await request.post("/api/hideout/relevance", {
+        data: payload,
+      });
+      expect(success.status()).toBe(200);
+      const replay = await request.post("/api/hideout/relevance", {
+        data: payload,
+      });
+      expect(replay.status()).toBe(200);
+      const altered = await request.post("/api/hideout/relevance", {
+        data: { ...payload, decision: "kept" },
+      });
+      expect(altered.status()).toBe(409);
+    } finally {
+      await archiveItem(request, fixture.first);
+      await archiveItem(request, fixture.second);
+      await archiveItem(request, fixture.discover);
+      await archiveProject(request, fixture.project);
+    }
+  });
+
+  test("rejects half-matching and stale-related-evidence decisions", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createSignalFixture(request);
+    try {
+      const halfMatching = await captureDecisionPayload(page);
+      const forged = await request.post("/api/hideout/relevance", {
+        data: { ...halfMatching, signalId: `${halfMatching.signalId}|forged` },
+      });
+      expect(forged.status()).toBe(409);
+      const halfFingerprint = await request.post("/api/hideout/relevance", {
+        data: {
+          ...halfMatching,
+          evidenceFingerprint: `${halfMatching.evidenceFingerprint}|forged`,
+        },
+      });
+      expect(halfFingerprint.status()).toBe(409);
+
+      const relatedId = [fixture.first.id, fixture.second.id].find(
+        (id) => id !== halfMatching.sourceItemId,
+      );
+      expect(relatedId).toBeTruthy();
+      const related =
+        relatedId === fixture.first.id ? fixture.first : fixture.second;
+      await touchSource(request, related, ["m19-shared", "changed"]);
+      const stale = await request.post("/api/hideout/relevance", {
+        data: halfMatching,
+      });
+      expect(stale.status()).toBe(409);
+
+      const source =
+        halfMatching.sourceItemId === fixture.first.id
+          ? fixture.first
+          : fixture.second;
+      await archiveItem(request, source);
+      const archived = await request.post("/api/hideout/relevance", {
+        data: halfMatching,
+      });
+      expect(archived.status()).toBe(409);
+    } finally {
+      await archiveItem(request, fixture.first);
+      await archiveItem(request, fixture.second);
+      await archiveItem(request, fixture.discover);
+      await archiveProject(request, fixture.project);
     }
   });
 });
