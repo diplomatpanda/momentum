@@ -1,5 +1,6 @@
 import type { CapabilityId } from "./agent-policy";
 import type { CompanionInstructions, HarnessOption } from "./harness";
+import type { RunComparison, RunProvenance } from "./run-provenance";
 
 export const RUN_COMMANDS = [
   "approve",
@@ -107,6 +108,8 @@ export type RunDetail = {
     createdAt: string;
   }[];
   artifact: { body: string; checksum: string; createdAt: string } | null;
+  provenance: RunProvenance | null;
+  comparison: RunComparison | null;
   approval: {
     id: string;
     action: string;

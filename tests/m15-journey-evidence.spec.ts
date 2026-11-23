@@ -662,8 +662,16 @@ test.describe("M15-01 journey evidence", () => {
         capabilityIds: ["write_draft", "read_library"],
         scenario: "draft" as const,
       };
-      const assigned = await request.post(`/api/quests/${quest.id}/runs`, {
+      const path = `/api/quests/${quest.id}/runs`;
+      const preview = await request.post(`${path}/preflight`, {
         data: assignment,
+      });
+      expect(preview.ok()).toBeTruthy();
+      const { preflight } = (await preview.json()) as {
+        preflight: { fingerprint: string };
+      };
+      const assigned = await request.post(path, {
+        data: { ...assignment, preflightFingerprint: preflight.fingerprint },
       });
       expect(assigned.status()).toBe(201);
       const runId = ((await assigned.json()) as { run: { id: string } }).run.id;
@@ -687,7 +695,7 @@ test.describe("M15-01 journey evidence", () => {
             page.getByRole("heading", { name: "Durable artifact" }),
           ).toBeVisible();
           await expect(
-            page.getByText("Selected library context"),
+            page.getByText("Supplied Library sources", { exact: true }),
           ).toBeVisible();
           await expect(
             page.getByRole("button", { name: "Accept result" }),

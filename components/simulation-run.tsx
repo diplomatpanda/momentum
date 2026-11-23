@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { Dialog, requestId } from "./camp";
+import { RunArtifact } from "./run-artifact";
 import {
   CODEX_HARNESS,
   CURSOR_HARNESS,
@@ -1052,7 +1053,8 @@ export function SimulationRun({ runId }: { runId: string }) {
         </p>
       </section>
     );
-  const { run, events, artifact, approval, recovery } = payload;
+  const { run, events, artifact, approval, recovery, comparison, provenance } =
+    payload;
   const scope = run.scope;
   const accepted = scope.acceptedPreflight;
   const isReview =
@@ -1278,7 +1280,7 @@ export function SimulationRun({ runId }: { runId: string }) {
             <pre>{scope.questNotes}</pre>
           </div>
         )}
-        {scope.items.length > 0 && (
+        {scope.items.length > 0 && !provenance?.sources.length && (
           <div className="simulation-context-preview">
             <strong>Selected library context</strong>
             {scope.items.map((item) => (
@@ -1292,15 +1294,64 @@ export function SimulationRun({ runId }: { runId: string }) {
           </div>
         )}
       </div>
-      {artifact && (
+      {(artifact || comparison) && (
         <div className="simulation-run-card">
           <div className="simulation-card-heading">
-            <h2>Durable artifact</h2>
+            <h2>{comparison ? "Compare revision" : "Durable artifact"}</h2>
             <span className="simulation-readonly">Read-only</span>
           </div>
-          <pre className="simulation-artifact">{artifact.body}</pre>
-          {artifact.checksum && (
-            <p className="simulation-muted">Checksum: {artifact.checksum}</p>
+          {comparison ? (
+            <>
+              <div className="simulation-context-preview">
+                <strong>Owner feedback</strong>
+                <pre>{comparison.feedback}</pre>
+              </div>
+              <div className="simulation-comparison">
+                <section aria-labelledby="original-draft-title">
+                  <h3 id="original-draft-title">Original draft</h3>
+                  <p className="simulation-muted">
+                    {comparison.previous.run.companionName} ·{" "}
+                    {comparison.previous.run.harnessName}
+                    {comparison.previous.run.model
+                      ? ` · ${comparison.previous.run.model}`
+                      : ""}
+                    {comparison.previous.run.harnessVersion
+                      ? ` · v${comparison.previous.run.harnessVersion}`
+                      : ""}
+                    {` · ${runStatusLabel("completed", comparison.previous.decision.state)}`}
+                  </p>
+                  <RunArtifact
+                    {...comparison.previous.artifact}
+                    provenance={comparison.previous.provenance}
+                    id={comparison.previous.run.id}
+                  />
+                </section>
+                <section aria-labelledby="revised-draft-title">
+                  <h3 id="revised-draft-title">Revised draft</h3>
+                  <p className="simulation-muted">
+                    {scope.companion?.name ?? run.agentName} · {run.harnessName}
+                    {run.model ? ` · ${run.model}` : ""}
+                    {run.harnessVersion ? ` · v${run.harnessVersion}` : ""}
+                    {` · ${runStatusLabel(run.status, run.reviewState)}`}
+                  </p>
+                  {artifact ? (
+                    <RunArtifact
+                      {...artifact}
+                      provenance={provenance}
+                      id={run.id}
+                    />
+                  ) : (
+                    <p className="simulation-muted">
+                      A revised draft will appear here when it’s saved.
+                    </p>
+                  )}
+                </section>
+              </div>
+            </>
+          ) : (
+            artifact && (
+              <RunArtifact {...artifact} provenance={provenance} id={run.id} />
+            )
           )}
         </div>
       )}

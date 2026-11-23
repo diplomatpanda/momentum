@@ -27,11 +27,13 @@ import type {
   ScopeItem,
 } from "../runs";
 import { WorkspaceError } from "../workspace";
+import { deriveRunProvenance } from "../run-provenance";
 import { getDb } from "./client";
 import { getHarnessAvailability } from "./harnesses";
 import { requireRunQueueSlot } from "./run-admission";
 import { recordProjectEvent } from "./project-events";
 import { readRunOutput } from "./run-output";
+import { readRunComparison } from "./run-comparison";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
@@ -216,11 +218,15 @@ export async function getRunDetail(id: string): Promise<RunDetail | null> {
       LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key='local'
       WHERE r.id=${id} AND a.owner_key='local' AND r.owner_key='local'`;
     if (!run) return null;
-    const [output, [approval], workerAvailable] = await Promise.all([
-      readRunOutput(tx, id),
-      tx`SELECT id,action,target,status,created_at,decided_at FROM run_approvals WHERE run_id=${id}`,
-      workerIsAvailable(tx),
-    ]);
+    const scope = run.scope as RunScope;
+    const [output, comparison, [approval], workerAvailable] = await Promise.all(
+      [
+        readRunOutput(tx, id),
+        run.previous_run_id ? readRunComparison(tx, id) : null,
+        tx`SELECT id,action,target,status,created_at,decided_at FROM run_approvals WHERE run_id=${id}`,
+        workerIsAvailable(tx),
+      ],
+    );
     const current = summary(run);
     let recovery: RunDetail["recovery"] = null;
     if (retryableStatus(current.status)) {
@@ -251,9 +257,13 @@ export async function getRunDetail(id: string): Promise<RunDetail | null> {
       };
     }
     return {
-      run: { ...current, scope: run.scope as RunScope },
+      run: { ...current, scope },
       ...output,
       recovery,
+      comparison,
+      provenance: output.artifact
+        ? deriveRunProvenance(output.artifact.body, scope)
+        : null,
       approval: approval
         ? {
             id: String(approval.id),
