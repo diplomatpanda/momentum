@@ -8,9 +8,9 @@ test(
   "0028 recurrence schema enforces owner scope, effective dates, replay identity, and history fences",
   { skip: !runDisposable },
   async () => {
-    const { withDisposableDatabase } =
-      await import("./disposable-database.mjs");
-    await withDisposableDatabase("momentum_m13_recurrence", async ({ sql }) => {
+    const { withRecurrenceDatabase } =
+      await import("./m13-recurrence-fixture.mjs");
+    await withRecurrenceDatabase("momentum_m13_recurrence", async ({ sql }) => {
       const now = "2026-03-01T12:00:00.000Z";
       const projectTemplateId = randomUUID();
       const questTemplateId = randomUUID();

@@ -17,6 +17,14 @@ handoff are integrated.
 Owner execution remains disabled. No scheduler, worker, route, provider, or
 live write is authorized by this document.
 
+The draft SQL is kept at `migrations/held/0028_recurrence.sql`, outside the
+default migration runner. The disposable recurrence fixture applies that file
+explicitly, records `schema_migrations.id = '0028_recurrence'` for schema
+assertions, and creates the separate `m13-recurrence-v1` runtime marker.
+Recurrence routes require that marker and otherwise return a private `503` with
+`Cache-Control: no-store`; an old migration-ledger row alone cannot enable
+routes. This marker is not a production enablement or a recovery profile.
+
 ## Required predecessor handoff
 
 Before implementation, the integration branch must provide all of the

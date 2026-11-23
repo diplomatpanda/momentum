@@ -70,8 +70,9 @@ test(
   "materialization creates one project bundle with stable provenance and replay",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withDisposableDatabase } = await import("./disposable-database.mjs");
-    await withDisposableDatabase("m13_recur_mat", async ({ sql, url }) => {
+    const { withRecurrenceDatabase } =
+      await import("./m13-recurrence-fixture.mjs");
+    await withRecurrenceDatabase("m13_recur_mat", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const {
@@ -94,10 +95,14 @@ test(
         });
         assert.equal(created.replayed, false);
         assert.equal(created.receipt.state, "materialized");
-        assert.match(created.receipt.generatedProjectRequestId, /^[0-9a-f]{8}-[0-9a-f]{4}-4/);
+        assert.match(
+          created.receipt.generatedProjectRequestId,
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4/,
+        );
         assert.equal(created.receipt.questIds.length, 2);
-        const [{ occurrenceState, occurrenceVersion, projectId, projectRequestId }] =
-          await sql`
+        const [
+          { occurrenceState, occurrenceVersion, projectId, projectRequestId },
+        ] = await sql`
             SELECT state AS "occurrenceState", version AS "occurrenceVersion",
                    instance_project_id AS "projectId",
                    generated_project_request_id AS "projectRequestId"
@@ -106,7 +111,10 @@ test(
         assert.equal(occurrenceState, "materialized");
         assert.equal(Number(occurrenceVersion), 2);
         assert.equal(String(projectId), created.receipt.projectId);
-        assert.equal(String(projectRequestId), created.receipt.generatedProjectRequestId);
+        assert.equal(
+          String(projectRequestId),
+          created.receipt.generatedProjectRequestId,
+        );
         const projectRows = await sql`
           SELECT recurrence_id AS "recurrenceId",
                  recurrence_occurrence_key AS "occurrenceKey",
@@ -176,45 +184,49 @@ test(
   "materialization rejects stale preview and closed or foreign target before writes",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withDisposableDatabase } = await import("./disposable-database.mjs");
-    await withDisposableDatabase("m13_recur_mat_guard", async ({ sql, url }) => {
-      const loaded = await importDal(url);
-      try {
-        const {
-          materializeRecurrenceOccurrence,
-          previewRecurrenceMaterialization,
-        } = loaded.dalModule;
-        const seeded = await seedProjectOccurrence(sql);
-        const preview = await previewRecurrenceMaterialization({
-          recurrenceId: seeded.recurrenceId,
-          occurrenceKey: "rec:2026-03-02",
-        });
-        await sql`UPDATE project_templates SET version=4 WHERE id=${seeded.templateId}`;
-        await assert.rejects(
-          materializeRecurrenceOccurrence({
-            requestId: randomUUID(),
+    const { withRecurrenceDatabase } =
+      await import("./m13-recurrence-fixture.mjs");
+    await withRecurrenceDatabase(
+      "m13_recur_mat_guard",
+      async ({ sql, url }) => {
+        const loaded = await importDal(url);
+        try {
+          const {
+            materializeRecurrenceOccurrence,
+            previewRecurrenceMaterialization,
+          } = loaded.dalModule;
+          const seeded = await seedProjectOccurrence(sql);
+          const preview = await previewRecurrenceMaterialization({
             recurrenceId: seeded.recurrenceId,
-            recurrenceVersion: 1,
             occurrenceKey: "rec:2026-03-02",
-            occurrenceVersion: 1,
-            previewFingerprint: preview.fingerprint,
-          }),
-          /template not found or changed|template changed/i,
-        );
-        const [{ projects, quests, events, receipts }] = await sql`
+          });
+          await sql`UPDATE project_templates SET version=4 WHERE id=${seeded.templateId}`;
+          await assert.rejects(
+            materializeRecurrenceOccurrence({
+              requestId: randomUUID(),
+              recurrenceId: seeded.recurrenceId,
+              recurrenceVersion: 1,
+              occurrenceKey: "rec:2026-03-02",
+              occurrenceVersion: 1,
+              previewFingerprint: preview.fingerprint,
+            }),
+            /template not found or changed|template changed/i,
+          );
+          const [{ projects, quests, events, receipts }] = await sql`
           SELECT
             (SELECT count(*) FROM projects WHERE recurrence_id=${seeded.recurrenceId})::int AS projects,
             (SELECT count(*) FROM quests WHERE recurrence_id=${seeded.recurrenceId})::int AS quests,
             (SELECT count(*) FROM recurrence_events WHERE recurrence_id=${seeded.recurrenceId})::int AS events,
             (SELECT count(*) FROM recurrence_receipts)::int AS receipts
         `;
-        assert.equal(projects, 0);
-        assert.equal(quests, 0);
-        assert.equal(events, 0);
-        assert.equal(receipts, 0);
-      } finally {
-        loaded.restore();
-      }
-    });
+          assert.equal(projects, 0);
+          assert.equal(quests, 0);
+          assert.equal(events, 0);
+          assert.equal(receipts, 0);
+        } finally {
+          loaded.restore();
+        }
+      },
+    );
   },
 );

@@ -67,8 +67,9 @@ test(
   "recurrence actions skip and reschedule use owner CAS and durable replay",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withDisposableDatabase } = await import("./disposable-database.mjs");
-    await withDisposableDatabase("m13_recur_act", async ({ sql, url }) => {
+    const { withRecurrenceDatabase } =
+      await import("./m13-recurrence-fixture.mjs");
+    await withRecurrenceDatabase("m13_recur_act", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const {
@@ -190,17 +191,22 @@ test(
   "reschedule rejects effective-date collision atomically",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withDisposableDatabase } = await import("./disposable-database.mjs");
-    await withDisposableDatabase("m13_recur_collision", async ({ sql, url }) => {
-      const loaded = await importDal(url);
-      try {
-        const {
-          previewRecurrenceOccurrenceAction,
-          rescheduleRecurrenceOccurrence,
-        } = loaded.dalModule;
-        const first = await seedRecurrence(sql, { occurrenceKey: "rec:first" });
-        const secondId = randomUUID();
-        await sql`
+    const { withRecurrenceDatabase } =
+      await import("./m13-recurrence-fixture.mjs");
+    await withRecurrenceDatabase(
+      "m13_recur_collision",
+      async ({ sql, url }) => {
+        const loaded = await importDal(url);
+        try {
+          const {
+            previewRecurrenceOccurrenceAction,
+            rescheduleRecurrenceOccurrence,
+          } = loaded.dalModule;
+          const first = await seedRecurrence(sql, {
+            occurrenceKey: "rec:first",
+          });
+          const secondId = randomUUID();
+          await sql`
           INSERT INTO recurrence_occurrences
             (id,owner_key,recurrence_id,occurrence_key,original_scheduled_on,
              effective_scheduled_on,effective_due_on,state,version)
@@ -208,43 +214,44 @@ test(
             (${secondId},'local',${first.recurrenceId},'rec:second','2026-03-03',
              '2026-03-03','2026-03-05','pending',1)
         `;
-        const second = {
-          recurrenceId: first.recurrenceId,
-          occurrenceId: secondId,
-          occurrenceKey: "rec:second",
-        };
-        const collisionPreview = await previewRecurrenceOccurrenceAction({
-          action: "reschedule",
-          recurrenceId: second.recurrenceId,
-          occurrenceKey: second.occurrenceKey,
-          effectiveScheduledOn: "2026-03-02",
-        });
-        await assert.rejects(
-          rescheduleRecurrenceOccurrence({
-            requestId: randomUUID(),
+          const second = {
+            recurrenceId: first.recurrenceId,
+            occurrenceId: secondId,
+            occurrenceKey: "rec:second",
+          };
+          const collisionPreview = await previewRecurrenceOccurrenceAction({
+            action: "reschedule",
             recurrenceId: second.recurrenceId,
-            recurrenceVersion: 1,
             occurrenceKey: second.occurrenceKey,
-            occurrenceVersion: 1,
-            previewFingerprint: collisionPreview.fingerprint,
             effectiveScheduledOn: "2026-03-02",
-          }),
-          /effective occurrence date is already used/i,
-        );
-        const [{ version, eventCount, receiptCount }] = await sql`
+          });
+          await assert.rejects(
+            rescheduleRecurrenceOccurrence({
+              requestId: randomUUID(),
+              recurrenceId: second.recurrenceId,
+              recurrenceVersion: 1,
+              occurrenceKey: second.occurrenceKey,
+              occurrenceVersion: 1,
+              previewFingerprint: collisionPreview.fingerprint,
+              effectiveScheduledOn: "2026-03-02",
+            }),
+            /effective occurrence date is already used/i,
+          );
+          const [{ version, eventCount, receiptCount }] = await sql`
           SELECT o.version,
             (SELECT count(*) FROM recurrence_events WHERE recurrence_id=${second.recurrenceId})::int AS "eventCount",
             (SELECT count(*) FROM recurrence_receipts)::int AS "receiptCount"
           FROM recurrence_occurrences o WHERE o.id=${second.occurrenceId}
         `;
-        assert.equal(Number(version), 1);
-        assert.equal(eventCount, 0);
-        assert.equal(receiptCount, 0);
-        assert.ok(first.occurrenceId);
-      } finally {
-        loaded.restore();
-      }
-    });
+          assert.equal(Number(version), 1);
+          assert.equal(eventCount, 0);
+          assert.equal(receiptCount, 0);
+          assert.ok(first.occurrenceId);
+        } finally {
+          loaded.restore();
+        }
+      },
+    );
   },
 );
 
@@ -252,8 +259,9 @@ test(
   "materialized quest reschedule fences active runs and keeps the instance CAS",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withDisposableDatabase } = await import("./disposable-database.mjs");
-    await withDisposableDatabase("m13_recur_run", async ({ sql, url }) => {
+    const { withRecurrenceDatabase } =
+      await import("./m13-recurrence-fixture.mjs");
+    await withRecurrenceDatabase("m13_recur_run", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const {
@@ -373,8 +381,9 @@ test(
   "actions require a fresh preview and reject invalid civil dates",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withDisposableDatabase } = await import("./disposable-database.mjs");
-    await withDisposableDatabase("m13_recur_preview", async ({ sql, url }) => {
+    const { withRecurrenceDatabase } =
+      await import("./m13-recurrence-fixture.mjs");
+    await withRecurrenceDatabase("m13_recur_preview", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const {
@@ -413,7 +422,9 @@ test(
             occurrenceKey: seeded.occurrenceKey,
             effectiveScheduledOn: "2026-02-31",
           }),
-          (error) => error?.status === 400 && /valid Gregorian civil date/i.test(error.message),
+          (error) =>
+            error?.status === 400 &&
+            /valid Gregorian civil date/i.test(error.message),
         );
       } finally {
         loaded.restore();
@@ -426,8 +437,9 @@ test(
   "project recurrence reschedule fences child cleanup and verifies provenance",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withDisposableDatabase } = await import("./disposable-database.mjs");
-    await withDisposableDatabase("m13_recur_child", async ({ sql, url }) => {
+    const { withRecurrenceDatabase } =
+      await import("./m13-recurrence-fixture.mjs");
+    await withRecurrenceDatabase("m13_recur_child", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const {
