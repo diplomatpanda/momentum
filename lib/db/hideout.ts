@@ -1,6 +1,7 @@
 import { getDb } from "./client";
 import { selectDiscoverItem } from "./discover";
 import type {
+  HideoutBriefing,
   HideoutQuest,
   HideoutSuggestion,
   HideoutTrail,
@@ -53,7 +54,8 @@ async function loadNext(tx: HideoutTransaction) {
            q.project_id, p.name AS project_name
     FROM quests q
     LEFT JOIN projects p ON p.id = q.project_id
-    WHERE q.status IN ('in_progress', 'ready')
+    WHERE q.owner_key='local'
+      AND q.status IN ('in_progress', 'ready')
       AND NOT COALESCE(q.blocked_reason ~ '[^[:space:]]', FALSE)
       AND NOT EXISTS (
         SELECT 1 FROM quest_prerequisites qp
@@ -61,13 +63,13 @@ async function loadNext(tx: HideoutTransaction) {
         WHERE qp.quest_id=q.id AND qp.owner_key='local' AND qp.removed_at IS NULL
           AND prerequisite.status <> 'done'
       )
-      AND (q.project_id IS NULL OR p.state IN ('idea', 'exploring', 'active'))
+      AND (q.project_id IS NULL OR (p.owner_key='local' AND p.state IN ('idea', 'exploring', 'active')))
       AND NOT EXISTS (
-        SELECT 1 FROM agent_runs r WHERE r.quest_id=q.id
+        SELECT 1 FROM agent_runs r WHERE r.owner_key='local' AND r.quest_id=q.id
           AND r.status IN ('queued','running','awaiting_approval')
       )
       AND COALESCE((
-        SELECT r.status FROM agent_runs r WHERE r.quest_id=q.id
+        SELECT r.status FROM agent_runs r WHERE r.owner_key='local' AND r.quest_id=q.id
         ORDER BY r.created_at DESC, r.id DESC
         LIMIT 1
       ), '') <> 'blocked'
@@ -88,13 +90,14 @@ async function loadAttention(tx: HideoutTransaction, nextId: string | null) {
     LEFT JOIN LATERAL (
       SELECT r.id, r.status, r.error_message, r.review_state
       FROM agent_runs r
-      WHERE r.quest_id=q.id
+      WHERE r.owner_key='local' AND r.quest_id=q.id
       ORDER BY r.created_at DESC, r.id DESC
       LIMIT 1
     ) r ON r.status IN ('blocked','awaiting_approval')
       OR (r.status='completed' AND r.review_state='pending')
-    WHERE q.status IN ('review', 'in_progress', 'ready')
-      AND ((r.id IS NOT NULL AND r.status <> 'blocked') OR q.project_id IS NULL OR p.state IN ('idea', 'exploring', 'active'))
+    WHERE q.owner_key='local'
+      AND q.status IN ('review', 'in_progress', 'ready')
+      AND ((r.id IS NOT NULL AND r.status <> 'blocked') OR q.project_id IS NULL OR (p.owner_key='local' AND p.state IN ('idea', 'exploring', 'active')))
       AND (${nextId}::uuid IS NULL OR q.id <> ${nextId})
       AND (
         r.id IS NOT NULL OR
@@ -125,7 +128,7 @@ async function loadTrail(tx: HideoutTransaction, next: HideoutQuest | null) {
   const rows = await tx`
     SELECT id, title, completed_at
     FROM project_milestones
-    WHERE project_id = ${next.projectId}
+    WHERE owner_key='local' AND project_id = ${next.projectId}
     ORDER BY position, id
   `;
   const trail: HideoutTrail = {
@@ -140,10 +143,7 @@ async function loadTrail(tx: HideoutTransaction, next: HideoutQuest | null) {
   return trail;
 }
 
-async function loadProjectContinuity(
-  tx: HideoutTransaction,
-  next: HideoutQuest | null,
-) {
+async function loadProjectContinuity(tx: HideoutTransaction) {
   const projects = await tx`
     SELECT p.id,p.name,p.state,p.checkpoint_at,p.last_decision,p.next_action,
            latest_event.created_at AS latest_activity_at
@@ -169,7 +169,6 @@ async function loadProjectContinuity(
   `;
   if (!projects[0]) return null;
   const project = projects[0];
-  if (next?.projectId === String(project.id)) return null;
   const [nextQuests, reviews] = await Promise.all([
     tx`
       SELECT q.id,q.title,q.status
@@ -266,6 +265,59 @@ async function loadProjectContinuity(
   };
 }
 
+function buildBriefing(
+  continuity: Awaited<ReturnType<typeof loadProjectContinuity>>,
+  attention: HideoutQuest[],
+): HideoutBriefing {
+  const blocker = attention.find(
+    (item) => item.blockedReason || item.attentionRun?.kind === "blocked",
+  );
+  const checkpoint = continuity?.checkpoint
+    ? {
+        projectId: continuity.projectId,
+        ...continuity.checkpoint,
+      }
+    : null;
+  const nextAction = continuity
+    ? continuity.checkpoint?.nextAction.trim()
+      ? {
+          href: `/quests/projects/${continuity.projectId}`,
+          label: continuity.checkpoint.nextAction.trim(),
+          source: "checkpoint" as const,
+        }
+      : continuity.nextQuest
+        ? {
+            href: `/quests/${continuity.nextQuest.id}`,
+            label: continuity.nextQuest.title,
+            source: "quest" as const,
+          }
+        : null
+    : null;
+  return {
+    project: continuity
+      ? {
+          id: continuity.projectId,
+          name: continuity.projectName,
+          state: continuity.projectState,
+        }
+      : null,
+    checkpoint,
+    blocker: blocker
+      ? {
+          id: blocker.id,
+          title: blocker.title,
+          projectId: blocker.projectId,
+          reason:
+            blocker.blockedReason ??
+            blocker.attentionRun?.reason ??
+            "This quest is blocked.",
+        }
+      : null,
+    nextAction,
+    review: continuity?.review ?? null,
+  };
+}
+
 async function loadSuggestion(
   tx: HideoutTransaction,
   projectId: string | null,
@@ -282,7 +334,7 @@ export async function getHideoutView(): Promise<HideoutView> {
       loadAttention(tx, next?.id ?? null),
       loadTrail(tx, next),
       loadSuggestion(tx, next?.projectId ?? null),
-      loadProjectContinuity(tx, next),
+      loadProjectContinuity(tx),
     ]);
     const attentionQuestIds = new Set(attention.map((item) => item.id));
     const attentionRunIds = new Set(
@@ -295,6 +347,7 @@ export async function getHideoutView(): Promise<HideoutView> {
           ...continuity,
           nextQuest:
             continuity.nextQuest &&
+            next?.id !== continuity.nextQuest.id &&
             !attentionQuestIds.has(continuity.nextQuest.id)
               ? continuity.nextQuest
               : null,
@@ -314,7 +367,11 @@ export async function getHideoutView(): Promise<HideoutView> {
       attention,
       trail,
       suggestion,
-      continuity: dedupedContinuity,
+      continuity:
+        next?.projectId === dedupedContinuity?.projectId
+          ? null
+          : dedupedContinuity,
+      briefing: buildBriefing(dedupedContinuity, attention),
     };
   });
 }
