@@ -12,6 +12,13 @@ import {
   coordinatorEffectiveProposal,
   // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
 } from "./coordinator-edit.ts";
+import {
+  coordinatorEditPayloadChecksum,
+  coordinatorSelectionFingerprint,
+  selectionDescriptor,
+  validateCoordinatorProposal,
+  // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
+} from "../coordinator-codec.ts";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
@@ -45,7 +52,7 @@ export type CoordinatorOwnerReview = {
     id: string;
     requestId: string;
     question: string;
-    scope: CoordinatorPersistenceScope;
+    scope: CoordinatorPersistenceScope | Record<string, unknown>;
   };
   selection: {
     proposalVersion: number;
@@ -249,11 +256,86 @@ export async function readCoordinatorOwnerReviewInTransaction(
     FROM run_artifacts
     WHERE run_id = ${run.run_id}
   `;
-  const recipe = recipeFromRows(
-    run as Row,
-    events as Row[],
-    artifact as Row | undefined,
-  );
+  const normalizedEvents = (events as Row[]).map((event) => {
+    const base = {
+      sequence: Number(event.sequence),
+      type: String(event.type),
+      payload: event.payload,
+    };
+    return event.request_id == null
+      ? base
+      : { ...base, requestId: String(event.request_id) };
+  });
+  const recipe =
+    run.destination === "opencode"
+      ? null
+      : recipeFromRows(
+          run as Row,
+          events as Row[],
+          artifact as Row | undefined,
+        );
+  if (run.destination === "opencode") {
+    const body = String(artifact?.body ?? "");
+    const checksum = String(artifact?.checksum ?? "");
+    if (sha256(body) !== checksum)
+      integrity("Coordinator artifact checksum does not match its body.");
+    let proposal;
+    try {
+      proposal = validateCoordinatorProposal(JSON.parse(body));
+    } catch {
+      integrity("Coordinator OpenCode artifact is malformed.");
+    }
+    const edits = [
+      ...proposal.projectEdits,
+      ...proposal.questEdits,
+      ...proposal.prerequisiteEdits,
+    ];
+    const selection = selectionDescriptor({
+      runId: String(run.run_id),
+      proposalVersion: 1,
+      immutableArtifactChecksum: checksum,
+      items: edits.map((edit) => ({
+        itemId: edit.itemId,
+        kind: edit.kind,
+        targetId: edit.targetId,
+        expectedVersion: edit.expectedVersion,
+        payloadChecksum: coordinatorEditPayloadChecksum(edit),
+      })),
+    });
+    return {
+      run: {
+        id: String(run.run_id),
+        requestId: String(run.attempt_request_id),
+        status: String(run.status),
+        reviewState: run.review_state == null ? null : String(run.review_state),
+        version: Number(run.run_version),
+        scenario: String(run.scenario),
+        adapterId: coordinatorAdapter(run as Row),
+        createdAt: dateValue(run as Row, "run_created_at"),
+        finishedAt: nullableDateValue(run as Row, "run_finished_at"),
+      },
+      request: {
+        id: String(run.assistant_request_id_row),
+        requestId: String(run.logical_request_id),
+        question: String(run.question),
+        scope: run.request_scope as Record<string, unknown>,
+      },
+      selection: {
+        proposalVersion: 1,
+        immutableArtifactChecksum: checksum,
+        selectionFingerprint: coordinatorSelectionFingerprint(selection),
+        sourceRefs: proposal.sourceRefs,
+      },
+      artifact: { body, checksum },
+      proposal: {
+        proposal,
+        proposalVersion: 1,
+        selectionFingerprint: coordinatorSelectionFingerprint(selection),
+      },
+      events: normalizedEvents as CoordinatorPersistenceRecipe["events"],
+    };
+  }
+  if (!recipe) integrity("Coordinator review recipe is invalid.");
   const scope = recipe.request.scope;
   const effective = coordinatorEffectiveProposal(
     recipe.artifact.body,

@@ -350,14 +350,18 @@ async function readPendingReview(tx: Tx, input: CoordinatorAcceptanceInput) {
   const scope = requestScope as Record<string, unknown>;
   const runScopeValue = runScope as Record<string, unknown>;
   const { kind: runKind, ...runScopeFields } = runScopeValue;
+  const liveScope = scope.kind === "assistant_coordinator";
   const review = await readCoordinatorOwnerReviewInTransaction(tx, input.runId);
   if (!review) fail("integrity", "Coordinator review recipe is invalid.");
   if (
     review.selection.proposalVersion !== input.proposalVersion ||
-    scope.immutableArtifactChecksum !== input.immutableArtifactChecksum ||
+    review.selection.immutableArtifactChecksum !==
+      input.immutableArtifactChecksum ||
     review.selection.selectionFingerprint !== input.selectionFingerprint ||
     runKind !== "assistant_coordinator" ||
-    canonicalJson(runScopeFields) !== canonicalJson(scope)
+    (liveScope
+      ? canonicalJson(runScopeValue) !== canonicalJson(scope)
+      : canonicalJson(runScopeFields) !== canonicalJson(scope))
   )
     fail("conflict", "Coordinator approval identity is stale.");
   if (
@@ -401,12 +405,13 @@ export async function readCoordinatorAcceptedProofInTransaction(
   const accepted = events.filter((event) => String(event.type) === "accepted");
   if (accepted.length !== 1 || accepted[0] !== events[events.length - 1])
     fail("integrity", "Coordinator acceptance event chain is invalid.");
+  const live = run.destination === "opencode";
   if (
-    events.length < 3 ||
+    (!live && events.length < 3) ||
     Number(events[0].sequence) !== 1 ||
     String(events[0].type) !== "queued" ||
-    Number(events[1].sequence) !== 2 ||
-    String(events[1].type) !== "assistant_completed"
+    (!live && Number(events[1].sequence) !== 2) ||
+    (!live && String(events[1].type) !== "assistant_completed")
   )
     fail("integrity", "Coordinator base event chain is invalid.");
   const proof = eventProof(accepted[0] as Row);
@@ -440,10 +445,12 @@ export async function readCoordinatorAcceptedProofInTransaction(
     fail("integrity", "Coordinator accepted scope is malformed.");
   const { kind, ...runScopeFields } = runScope as Record<string, unknown>;
   const scope = requestScope as Record<string, unknown>;
+  const liveScope = scope.kind === "assistant_coordinator";
   if (
     kind !== "assistant_coordinator" ||
-    canonicalJson(runScopeFields) !== canonicalJson(scope) ||
-    scope.immutableArtifactChecksum !== proof.immutableArtifactChecksum ||
+    (liveScope
+      ? canonicalJson(runScope) !== canonicalJson(scope)
+      : canonicalJson(runScopeFields) !== canonicalJson(scope)) ||
     !run.body
   )
     fail("integrity", "Coordinator accepted scope identity is invalid.");
