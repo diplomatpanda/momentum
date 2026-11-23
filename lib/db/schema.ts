@@ -46,6 +46,29 @@ export const contentItems = pgTable(
 
 export type ContentItem = typeof contentItems.$inferSelect;
 
+export const contentAssetBlobs = pgTable(
+  "content_asset_blobs",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    checksumSha256: text("checksum_sha256").notNull(),
+    byteSize: bigint("byte_size", { mode: "number" }).notNull(),
+    state: text("state").notNull(),
+    stagingName: text("staging_name"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.ownerKey, table.checksumSha256] }),
+  }),
+);
+
+export type ContentAssetBlob = typeof contentAssetBlobs.$inferSelect;
+
 export const contentItemAttachments = pgTable(
   "content_item_attachments",
   {

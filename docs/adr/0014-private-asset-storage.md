@@ -1,20 +1,23 @@
-# 0013 — Private immutable asset storage
+# 0014 — Private immutable asset storage
 
 ## Decision
 
 M24 attachment metadata is stored in `content_item_attachments` and points to
 an immutable blob addressed only by its lowercase SHA-256 checksum. The blob
-root is an explicit `MOMENTUM_ASSET_ROOT` private volume; it is never
+root is an explicit `MOMENTUM_ASSET_ROOT` private volume that the application
+service exclusively owns for writing; it is never
 `app/static`, `public`, a browser cache, a service worker cache, or an agent
 workspace. If the root is not configured, the app still boots but attachment
 delivery fails closed.
 
 Publication writes bounded bytes to a generated staging filename, flushes the
 file, atomically renames it into the checksum directory, and verifies the
-published checksum before metadata can be committed. Retries reuse an already
-verified immutable blob. Source files must be regular, single-link files with
-no symbolic-link ancestors. Original source references are normalized metadata
-only and never participate in blob lookup.
+published checksum before metadata can be committed. A small owner/checksum
+ledger records `staged` and `published` states so an interrupted retry leaves
+an inspectable staged, published or unreferenced result. Retries reuse an
+already verified immutable blob. Source files must be regular, single-link
+files with no symbolic-link ancestors. Original source references are
+normalized metadata only and never participate in blob lookup.
 
 Only PNG and JPEG attachments are eligible for inline delivery. HEIC, video,
 PDF and unknown content use an opaque checksum filename and download fallback,

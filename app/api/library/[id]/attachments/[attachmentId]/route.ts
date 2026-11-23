@@ -1,5 +1,8 @@
 import { getContentItem } from "../../../../../../lib/db/library";
-import { getContentItemAttachment } from "../../../../../../lib/db/attachments";
+import {
+  CANONICAL_ASSET_OWNER,
+  getContentItemAttachment,
+} from "../../../../../../lib/db/attachments";
 import { isItemId } from "../../../../../../lib/db/http";
 import {
   AssetStorageError,
@@ -19,7 +22,11 @@ export async function GET(_: Request, context: Context) {
     // Reading archived items is intentional: archive is reversible and sources stay readable.
     if (!(await getContentItem(id, "all")))
       return Response.json({ error: "Attachment not found." }, { status: 404 });
-    const attachment = await getContentItemAttachment(id, attachmentId);
+    const attachment = await getContentItemAttachment(
+      id,
+      attachmentId,
+      CANONICAL_ASSET_OWNER,
+    );
     if (!attachment)
       return Response.json({ error: "Attachment not found." }, { status: 404 });
     const bytes = await readPublishedAsset(attachment.checksumSha256);

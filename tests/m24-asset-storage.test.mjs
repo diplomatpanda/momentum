@@ -13,7 +13,9 @@ const {
   normalizeOriginalReference,
   publishAssetBytes,
   publishAssetFile,
+  publishStagedAsset,
   readPublishedAsset,
+  stageAssetBytes,
 } = await import("../lib/asset-storage.ts");
 
 const fixtures = [
@@ -48,7 +50,10 @@ test("M24 publishes immutable checksum blobs and classifies, but never removes, 
   process.env.MOMENTUM_ASSET_ROOT = root;
   process.env.MOMENTUM_ASSET_MAX_BYTES = "64";
   const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  const published = await publishAssetBytes(bytes);
+  const staged = await stageAssetBytes(bytes);
+  assert.equal(staged.state, "staged");
+  assert.deepEqual((await classifyAssetBlobs([])).staged, [staged.checksum]);
+  const published = await publishStagedAsset(staged);
   assert.equal(published.checksum, checksumForBytes(bytes));
   assert.deepEqual(
     Buffer.from(await readPublishedAsset(published.checksum)),
@@ -61,12 +66,23 @@ test("M24 publishes immutable checksum blobs and classifies, but never removes, 
     Buffer.from(await readPublishedAsset(published.checksum)),
     Buffer.from(bytes),
   );
+  await writeFile(published.path, Buffer.from("tampered"));
+  await assert.rejects(
+    () => readPublishedAsset(published.checksum),
+    /checksum|identity/i,
+  );
+  await assert.rejects(() => classifyAssetBlobs([]), /checksum|identity/i);
 });
 
 test("M24 rejects traversal, oversized, missing, symlink and hard-linked sources", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "momentum-m24-sources-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   process.env.MOMENTUM_ASSET_ROOT = path.join(root, "assets");
+  process.env.MOMENTUM_ASSET_MAX_BYTES = String(512 * 1024 * 1024 + 1);
+  await assert.rejects(
+    () => publishAssetBytes(Uint8Array.from([1])),
+    /between/i,
+  );
   process.env.MOMENTUM_ASSET_MAX_BYTES = "4";
   assert.throws(
     () => normalizeOriginalReference("../outside.png"),

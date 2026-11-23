@@ -1,20 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-  mkdir,
-  open,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  lstat,
-} from "node:fs/promises";
+import { mkdir, open, readdir, rename, rm, lstat } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 
 export const DEFAULT_ASSET_MAX_BYTES = 50 * 1024 * 1024;
+export const MAX_ASSET_MAX_BYTES = 512 * 1024 * 1024;
 const SHA256 = /^[a-f0-9]{64}$/;
 const SOURCE_KEY = /^[^\x00-\x1f\x7f/\\]{1,200}$/;
 const SAFE_INLINE_TYPES = new Set(["image/png", "image/jpeg"]);
+const STAGING_NAME = /^\.asset-([a-f0-9]{64})-([0-9a-f-]+)\.tmp$/;
+const noFollow =
+  typeof (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW === "number"
+    ? (fsConstants as { O_NOFOLLOW: number }).O_NOFOLLOW
+    : 0;
 
 export type AssetStorageErrorCode =
   | "asset-root-missing"
@@ -52,10 +50,10 @@ export function assetMaxBytes(): number {
   const configured = process.env.MOMENTUM_ASSET_MAX_BYTES?.trim();
   if (!configured) return DEFAULT_ASSET_MAX_BYTES;
   const value = Number(configured);
-  if (!Number.isSafeInteger(value) || value < 1)
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_ASSET_MAX_BYTES)
     throw new AssetStorageError(
       "asset-root-invalid",
-      "MOMENTUM_ASSET_MAX_BYTES must be a positive integer.",
+      `MOMENTUM_ASSET_MAX_BYTES must be between 1 and ${MAX_ASSET_MAX_BYTES} bytes.`,
     );
   return value;
 }
@@ -151,7 +149,11 @@ export function blobPath(checksum: string, root = requireRoot()): string {
       "asset-checksum-mismatch",
       "Invalid SHA-256 checksum.",
     );
-  return path.join(root, checksum.slice(0, 2), checksum);
+  return path.join(
+    /* turbopackIgnore: true */ root,
+    checksum.slice(0, 2),
+    checksum,
+  );
 }
 
 async function assertNoSymlinkAncestors(target: string) {
@@ -211,14 +213,45 @@ async function ensureBlobParent(root: string, checksum: string) {
   await assertNoSymlinkAncestors(path.join(root, checksum.slice(0, 2)));
 }
 
-async function verifyBlob(
+type Fingerprint = {
+  dev: number;
+  ino: number;
+  nlink: number;
+  size: number;
+};
+
+function fingerprint(entry: {
+  dev: number;
+  ino: number;
+  nlink: number;
+  size: number;
+}): Fingerprint {
+  return {
+    dev: entry.dev,
+    ino: entry.ino,
+    nlink: entry.nlink,
+    size: entry.size,
+  };
+}
+
+function sameFingerprint(left: Fingerprint, right: Fingerprint) {
+  return (
+    left.dev === right.dev &&
+    left.ino === right.ino &&
+    left.nlink === right.nlink &&
+    left.size === right.size
+  );
+}
+
+async function openVerifiedFile(
   filePath: string,
-  checksum: string,
+  checksum: string | undefined,
   maxBytes: number,
 ) {
-  let entry;
+  await assertNoSymlinkAncestors(filePath);
+  let pathEntry;
   try {
-    entry = await lstat(filePath);
+    pathEntry = await lstat(filePath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
       throw new AssetStorageError(
@@ -227,34 +260,122 @@ async function verifyBlob(
       );
     throw error;
   }
-  if (entry.isSymbolicLink())
+  if (pathEntry.isSymbolicLink())
     throw new AssetStorageError(
       "asset-source-symlink",
-      "Managed asset cannot be a symbolic link.",
+      "Managed asset paths cannot contain symbolic links.",
     );
-  if (!entry.isFile() || entry.nlink !== 1)
+  if (!pathEntry.isFile() || pathEntry.nlink !== 1)
     throw new AssetStorageError(
       "asset-invalid-blob",
       "Managed asset must be a private regular file.",
     );
-  if (entry.size > maxBytes)
+  if (pathEntry.size > maxBytes)
     throw new AssetStorageError(
       "asset-too-large",
       "Managed asset exceeds the byte limit.",
     );
-  const bytes = await readFile(filePath);
-  if (bytes.length !== entry.size || checksumForBytes(bytes) !== checksum)
+  let handle;
+  try {
+    handle = await open(filePath, fsConstants.O_RDONLY | noFollow);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ELOOP")
+      throw new AssetStorageError(
+        "asset-source-symlink",
+        "Managed asset cannot be a symbolic link.",
+      );
+    throw error;
+  }
+  let opened: Fingerprint;
+  try {
+    opened = fingerprint(await handle.stat());
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    throw error;
+  }
+  const expected = fingerprint(pathEntry);
+  if (!sameFingerprint(opened, expected) || opened.nlink !== 1) {
+    await handle.close();
     throw new AssetStorageError(
-      "asset-checksum-mismatch",
-      "Managed asset checksum does not match its address.",
+      "asset-invalid-blob",
+      "Managed asset identity could not be verified.",
     );
-  return bytes;
+  }
+  if (opened.size > maxBytes) {
+    await handle.close();
+    throw new AssetStorageError(
+      "asset-too-large",
+      "Managed asset exceeds the byte limit.",
+    );
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const digest = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1));
+  try {
+    while (true) {
+      const result = await handle.read(chunk, 0, chunk.length, null);
+      if (!result.bytesRead) break;
+      total += result.bytesRead;
+      if (total > maxBytes)
+        throw new AssetStorageError(
+          "asset-too-large",
+          "Managed asset exceeds the byte limit.",
+        );
+      const part = Buffer.from(chunk.subarray(0, result.bytesRead));
+      chunks.push(part);
+      digest.update(part);
+    }
+    const afterRead = fingerprint(await handle.stat());
+    await handle.close();
+    if (
+      !sameFingerprint(opened, afterRead) ||
+      total !== opened.size ||
+      (checksum !== undefined && digest.digest("hex") !== checksum)
+    )
+      throw new AssetStorageError(
+        "asset-checksum-mismatch",
+        "Managed asset identity or checksum does not match its address.",
+      );
+  } catch (error) {
+    await handle.close().catch(() => undefined);
+    throw error;
+  }
+  return Buffer.concat(chunks, total);
 }
 
-export async function publishAssetBytes(
+export type StagedAsset = {
+  checksum: string;
+  byteSize: number;
+  path: string;
+  stagingName: string | null;
+  state: "staged" | "published";
+};
+
+export function stagingNameForChecksum(checksum: string) {
+  if (!SHA256.test(checksum))
+    throw new AssetStorageError(
+      "asset-checksum-mismatch",
+      "Invalid SHA-256 checksum.",
+    );
+  return `.asset-${checksum}-${randomUUID()}.tmp`;
+}
+
+function validateStagingName(stagingName: string, checksum: string) {
+  const match = STAGING_NAME.exec(stagingName);
+  if (!match || match[1] !== checksum)
+    throw new AssetStorageError(
+      "asset-source-invalid",
+      "Invalid managed staging name.",
+    );
+}
+
+export async function stageAssetBytes(
   bytes: Uint8Array,
   expectedChecksum?: string,
-) {
+  requestedStagingName?: string,
+): Promise<StagedAsset> {
   const root = requireRoot();
   const maxBytes = assetMaxBytes();
   if (bytes.byteLength > maxBytes)
@@ -273,8 +394,14 @@ export async function publishAssetBytes(
   await ensureBlobParent(root, checksum);
   const destination = blobPath(checksum, root);
   try {
-    await verifyBlob(destination, checksum, maxBytes);
-    return { checksum, byteSize: bytes.byteLength, path: destination };
+    await openVerifiedFile(destination, checksum, maxBytes);
+    return {
+      checksum,
+      byteSize: bytes.byteLength,
+      path: destination,
+      stagingName: null,
+      state: "published",
+    };
   } catch (error) {
     if (!(error instanceof AssetStorageError) || error.code !== "asset-missing")
       throw error;
@@ -282,7 +409,9 @@ export async function publishAssetBytes(
   const staging = path.join(root, ".staging");
   await mkdir(staging, { recursive: true, mode: 0o700 });
   await assertNoSymlinkAncestors(staging);
-  const temporary = path.join(staging, `.asset-${randomUUID()}.tmp`);
+  const stagingName = requestedStagingName ?? stagingNameForChecksum(checksum);
+  validateStagingName(stagingName, checksum);
+  const temporary = path.join(staging, stagingName);
   try {
     const handle = await open(
       temporary,
@@ -291,22 +420,61 @@ export async function publishAssetBytes(
     );
     await handle.writeFile(bytes);
     await syncFile(handle);
-    await rename(temporary, destination);
-    await syncDirectory(path.dirname(destination));
-    await syncDirectory(root);
-    await verifyBlob(destination, checksum, maxBytes);
+    return {
+      checksum,
+      byteSize: bytes.byteLength,
+      path: destination,
+      stagingName,
+      state: "staged",
+    };
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
   }
-  return { checksum, byteSize: bytes.byteLength, path: destination };
 }
 
-export async function publishAssetFile(
-  sourcePath: string,
+export async function publishStagedAsset(
+  publication: StagedAsset,
+): Promise<StagedAsset> {
+  if (publication.state === "published") {
+    await openVerifiedFile(
+      publication.path,
+      publication.checksum,
+      assetMaxBytes(),
+    );
+    return publication;
+  }
+  if (!publication.stagingName)
+    throw new AssetStorageError(
+      "asset-source-invalid",
+      "Staged asset has no staging name.",
+    );
+  const root = requireRoot();
+  validateStagingName(publication.stagingName, publication.checksum);
+  await assertNoSymlinkAncestors(root);
+  const stagingPath = path.join(root, ".staging", publication.stagingName);
+  await openVerifiedFile(stagingPath, publication.checksum, assetMaxBytes());
+  await rename(stagingPath, publication.path);
+  await syncDirectory(path.dirname(publication.path));
+  await syncDirectory(root);
+  await openVerifiedFile(
+    publication.path,
+    publication.checksum,
+    assetMaxBytes(),
+  );
+  return { ...publication, stagingName: null, state: "published" };
+}
+
+export async function publishAssetBytes(
+  bytes: Uint8Array,
   expectedChecksum?: string,
 ) {
-  const source = path.resolve(sourcePath);
+  const staged = await stageAssetBytes(bytes, expectedChecksum);
+  return publishStagedAsset(staged);
+}
+
+async function readSourceFile(source: string) {
+  const maxBytes = assetMaxBytes();
   await assertNoSymlinkAncestors(source);
   let entry;
   try {
@@ -327,25 +495,36 @@ export async function publishAssetFile(
       "asset-source-hardlink",
       "Hard-linked source assets are not accepted.",
     );
-  if (entry.size > assetMaxBytes())
+  if (entry.size > maxBytes)
     throw new AssetStorageError(
       "asset-too-large",
       "Source asset exceeds the configured byte limit.",
     );
-  const bytes = await readFile(source);
-  if (bytes.length !== entry.size)
-    throw new AssetStorageError(
-      "asset-source-invalid",
-      "Source asset changed while being read.",
-    );
+  return openVerifiedFile(source, undefined, maxBytes).catch((error) => {
+    if (
+      error instanceof AssetStorageError &&
+      error.code === "asset-checksum-mismatch"
+    )
+      throw new AssetStorageError(
+        "asset-source-invalid",
+        "Source asset changed while being read.",
+      );
+    throw error;
+  });
+}
+
+export async function publishAssetFile(
+  sourcePath: string,
+  expectedChecksum?: string,
+) {
+  const bytes = await readSourceFile(path.resolve(sourcePath));
   return publishAssetBytes(bytes, expectedChecksum);
 }
 
 export async function readPublishedAsset(checksum: string) {
   const root = requireRoot();
   const filePath = blobPath(checksum, root);
-  await assertNoSymlinkAncestors(filePath);
-  return verifyBlob(filePath, checksum, assetMaxBytes());
+  return openVerifiedFile(filePath, checksum, assetMaxBytes());
 }
 
 export async function hasPublishedAsset(checksum: string) {
@@ -370,21 +549,85 @@ export async function classifyAssetBlobs(
   referencedChecksums: Iterable<string>,
 ) {
   const root = assetRoot();
-  if (!root) return { referenced: [], unreferenced: [] };
+  if (!root) return { referenced: [], unreferenced: [], staged: [] };
+  await assertNoSymlinkAncestors(root);
   const referenced = new Set(referencedChecksums);
   const blobs: string[] = [];
-  const groups = await readdir(root, { withFileTypes: true }).catch(() => []);
-  for (const group of groups) {
-    if (!group.isDirectory() || !/^[a-f0-9]{2}$/.test(group.name)) continue;
-    const entries = await readdir(path.join(root, group.name), {
+  const staged: string[] = [];
+  let groups;
+  try {
+    groups = await readdir(/* turbopackIgnore: true */ root, {
       withFileTypes: true,
     });
-    for (const entry of entries)
-      if (entry.isFile() && SHA256.test(entry.name)) blobs.push(entry.name);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return { referenced: [], unreferenced: [], staged: [] };
+    throw error;
+  }
+  for (const group of groups) {
+    if (group.isSymbolicLink())
+      throw new AssetStorageError(
+        "asset-source-symlink",
+        "Managed asset directories cannot be symbolic links.",
+      );
+    if (group.name === ".staging") {
+      await assertNoSymlinkAncestors(
+        path.join(/* turbopackIgnore: true */ root, group.name),
+      );
+      const entries = await readdir(
+        path.join(/* turbopackIgnore: true */ root, group.name),
+        {
+          withFileTypes: true,
+        },
+      );
+      for (const entry of entries) {
+        if (entry.isSymbolicLink())
+          throw new AssetStorageError(
+            "asset-source-symlink",
+            "Managed staging cannot contain symbolic links.",
+          );
+        const match = STAGING_NAME.exec(entry.name);
+        if (match) {
+          await openVerifiedFile(
+            path.join(/* turbopackIgnore: true */ root, group.name, entry.name),
+            match[1],
+            assetMaxBytes(),
+          );
+          staged.push(match[1]);
+        }
+      }
+      continue;
+    }
+    if (!group.isDirectory() || !/^[a-f0-9]{2}$/.test(group.name)) continue;
+    await assertNoSymlinkAncestors(
+      path.join(/* turbopackIgnore: true */ root, group.name),
+    );
+    const entries = await readdir(
+      path.join(/* turbopackIgnore: true */ root, group.name),
+      {
+        withFileTypes: true,
+      },
+    );
+    for (const entry of entries) {
+      if (entry.isSymbolicLink())
+        throw new AssetStorageError(
+          "asset-source-symlink",
+          "Managed asset cannot be a symbolic link.",
+        );
+      if (!entry.isFile() || !SHA256.test(entry.name)) continue;
+      await openVerifiedFile(
+        path.join(/* turbopackIgnore: true */ root, group.name, entry.name),
+        entry.name,
+        assetMaxBytes(),
+      );
+      blobs.push(entry.name);
+    }
   }
   blobs.sort();
+  staged.sort();
   return {
     referenced: blobs.filter((checksum) => referenced.has(checksum)),
     unreferenced: blobs.filter((checksum) => !referenced.has(checksum)),
+    staged,
   };
 }
