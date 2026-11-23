@@ -38,7 +38,7 @@ async function readWeek(
   const rows = await tx`
     SELECT
       w.version,
-      m.quest_id,
+      q.id AS quest_id,
       q.title AS quest_title,
       q.status AS quest_status,
       p.id AS project_id,

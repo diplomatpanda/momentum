@@ -287,6 +287,20 @@
   list-style: none;
 }
 
+.weekly-shortlist-remote {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.weekly-shortlist-remote strong {
+  color: var(--ink);
+}
+
 .weekly-shortlist-item {
   display: flex;
   align-items: start;

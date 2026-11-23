@@ -2,6 +2,21 @@ import { expect, test } from "@playwright/test";
 import { mondayForCivilDate, parseCivilDate } from "../lib/weekly-shortlist";
 import { isLocalTestTarget } from "./local-test-target";
 
+function uniquePastMonday() {
+  const date = new Date();
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCDate(
+    date.getUTCDate() -
+      ((date.getUTCDay() + 6) % 7) -
+      (1 + (Number.parseInt(crypto.randomUUID().slice(0, 8), 16) % 50000)) * 7,
+  );
+  return [
+    date.getUTCFullYear(),
+    String(date.getUTCMonth() + 1).padStart(2, "0"),
+    String(date.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+}
+
 test.describe("M22 weekly shortlist contract", () => {
   test("normalizes civil dates to Monday without timezone assumptions", () => {
     expect(parseCivilDate("2026-01-05")).toBe("2026-01-05");
@@ -59,8 +74,19 @@ test.describe("M22 weekly shortlist contract", () => {
         ).json()
       ).quest;
     const alpha = await quest("Alpha");
-    const beta = await quest("Beta");
-    const date = "2026-01-05";
+    const sourceResponse = await request.post("/api/library", {
+      data: {
+        requestId: crypto.randomUUID(),
+        text: `M22 source ${crypto.randomUUID()}`,
+      },
+    });
+    const source = (await sourceResponse.json()).item;
+    const betaResponse = await request.post(`/api/library/${source.id}/quest`, {
+      data: { title: "Beta", projectId: project.id },
+    });
+    const beta = (await betaResponse.json()).quest;
+    const date = uniquePastMonday();
+    let target: { id: string; version: number; name: string } | null = null;
     try {
       const initial = await request.get(`/api/weekly-shortlist?date=${date}`);
       expect((await initial.json()).week.version).toBe(0);
@@ -76,29 +102,249 @@ test.describe("M22 weekly shortlist contract", () => {
         200, 409,
       ]);
       const first = simultaneous.find((response) => response.status() === 200)!;
-      const saved = (await first.json()).week;
+      let saved = (await first.json()).week;
       expect(saved.quests.length).toBeGreaterThan(0);
       expect(saved.quests[0]).toMatchObject({
         project: { id: project.id, name: project.name },
       });
-      expect(saved.quests.map((item: { id: string }) => item.id)).toEqual(
-        saved.quests.length === 2 ? [beta.id, alpha.id] : [alpha.id],
-      );
       const stale = simultaneous.find((response) => response.status() === 409)!;
       expect(
         (await stale.json()).week.quests.map((item: { id: string }) => item.id),
       ).toEqual(saved.quests.map((item: { id: string }) => item.id));
+
+      const normalized = await request.put(
+        `/api/weekly-shortlist?date=${date}`,
+        {
+          data: {
+            expectedVersion: saved.version,
+            questIds: [beta.id, alpha.id],
+          },
+        },
+      );
+      expect(normalized.ok()).toBeTruthy();
+      saved = (await normalized.json()).week;
+      expect(saved.quests.map((item: { id: string }) => item.id)).toEqual([
+        beta.id,
+        alpha.id,
+      ]);
+      expect(
+        saved.quests.find((item: { id: string }) => item.id === beta.id),
+      ).toMatchObject({
+        source: { id: source.id, title: source.title, status: "active" },
+      });
+      const unchangedBeta = (
+        await (await request.get(`/api/quests/${beta.id}`)).json()
+      ).quest;
+      const unchangedAlpha = (
+        await (await request.get(`/api/quests/${alpha.id}`)).json()
+      ).quest;
+      expect(unchangedBeta).toMatchObject({
+        status: beta.status,
+        version: beta.version,
+      });
+      expect(unchangedAlpha).toMatchObject({
+        status: alpha.status,
+        version: alpha.version,
+      });
       const latestAlpha = (
         await (await request.get(`/api/quests/${alpha.id}`)).json()
       ).quest;
       expect(latestAlpha.status).toBe("ready");
+
+      const betaBeforeLifecycle = (
+        await (await request.get(`/api/quests/${beta.id}`)).json()
+      ).quest;
+      const completed = await request.patch(`/api/quests/${beta.id}`, {
+        data: { version: betaBeforeLifecycle.version, status: "done" },
+      });
+      expect(completed.ok()).toBeTruthy();
+      const completedQuest = (await completed.json()).quest;
+      const completedWeek = (
+        await (await request.get(`/api/weekly-shortlist?date=${date}`)).json()
+      ).week;
+      expect(
+        completedWeek.quests.find(
+          (item: { id: string }) => item.id === beta.id,
+        ),
+      ).toMatchObject({
+        status: "done",
+        source: { id: source.id },
+        project: { id: project.id },
+      });
+
+      const archived = await request.patch(`/api/projects/${project.id}`, {
+        data: { version: project.version, state: "archived" },
+      });
+      expect(archived.ok()).toBeTruthy();
+      const archivedProject = (await archived.json()).project;
+      const archivedWeek = (
+        await (await request.get(`/api/weekly-shortlist?date=${date}`)).json()
+      ).week;
+      expect(
+        archivedWeek.quests.find((item: { id: string }) => item.id === beta.id)
+          .project,
+      ).toMatchObject({
+        id: project.id,
+        state: "archived",
+      });
+
+      const restored = await request.patch(`/api/projects/${project.id}`, {
+        data: { version: archivedProject.version, action: "restore" },
+      });
+      expect(restored.ok()).toBeTruthy();
+      const targetResponse = await request.post("/api/projects", {
+        data: {
+          requestId: crypto.randomUUID(),
+          name: `M22 target ${crypto.randomUUID()}`,
+        },
+      });
+      const createdTarget = (await targetResponse.json()).project;
+      target = createdTarget;
+      const moved = await request.patch(`/api/quests/${beta.id}`, {
+        data: { version: completedQuest.version, projectId: createdTarget.id },
+      });
+      expect(moved.ok()).toBeTruthy();
+      const movedWeek = (
+        await (await request.get(`/api/weekly-shortlist?date=${date}`)).json()
+      ).week;
+      expect(
+        movedWeek.quests.find((item: { id: string }) => item.id === beta.id)
+          .project,
+      ).toMatchObject({
+        id: createdTarget.id,
+        name: createdTarget.name,
+      });
     } finally {
       const latest = (
         await (await request.get(`/api/projects/${project.id}`)).json()
       ).project;
-      await request.patch(`/api/projects/${project.id}`, {
-        data: { version: latest.version, state: "archived" },
+      if (latest.state !== "archived")
+        await request.patch(`/api/projects/${project.id}`, {
+          data: { version: latest.version, state: "archived" },
+        });
+      if (target) {
+        const latestTarget = (
+          await (await request.get(`/api/projects/${target.id}`)).json()
+        ).project;
+        if (latestTarget.state !== "archived")
+          await request.patch(`/api/projects/${target.id}`, {
+            data: { version: latestTarget.version, state: "archived" },
+          });
+      }
+    }
+  });
+
+  test("reorders with keyboard and preserves a stale draft across two browsers", async ({
+    request,
+    browser,
+    page,
+    baseURL,
+  }) => {
+    test.skip(
+      !isLocalTestTarget(baseURL),
+      "Run UI checks on a local database.",
+    );
+    const projectResponse = await request.post("/api/projects", {
+      data: {
+        requestId: crypto.randomUUID(),
+        name: `M22 UI ${crypto.randomUUID()}`,
+      },
+    });
+    const project = (await projectResponse.json()).project;
+    const create = async (title: string) =>
+      (
+        await (
+          await request.post("/api/quests", {
+            data: {
+              requestId: crypto.randomUUID(),
+              title,
+              projectId: project.id,
+            },
+          })
+        ).json()
+      ).quest;
+    const beta = await create("UI Beta");
+    const alpha = await create("UI Alpha");
+    const descriptor = (quest: typeof beta) => ({
+      id: quest.id,
+      title: quest.title,
+      status: quest.status,
+      project: { id: project.id, name: project.name, state: "active" },
+      source: null,
+    });
+    let remote = {
+      ownerKey: "local" as const,
+      weekStart: "2026-01-05",
+      version: 1,
+      quests: [descriptor(beta), descriptor(alpha)],
+    };
+    const installWeeklyMock = async (target: typeof page) => {
+      await target.route("**/api/weekly-shortlist**", async (route) => {
+        if (route.request().method() === "GET") {
+          await route.fulfill({ json: { week: remote } });
+          return;
+        }
+        const body = JSON.parse(route.request().postData() ?? "{}");
+        if (body.expectedVersion !== remote.version) {
+          await route.fulfill({
+            status: 409,
+            json: { error: "changed", week: remote },
+          });
+          return;
+        }
+        remote = {
+          ...remote,
+          version: remote.version + 1,
+          quests: body.questIds.map((id: string) =>
+            [descriptor(beta), descriptor(alpha)].find(
+              (quest) => quest.id === id,
+            ),
+          ),
+        };
+        await route.fulfill({ json: { week: remote } });
       });
+    };
+    const secondContext = await browser.newContext({ baseURL });
+    const second = await secondContext.newPage();
+    await installWeeklyMock(page);
+    await installWeeklyMock(second);
+    try {
+      await page.goto("/quests");
+      await second.goto("/quests");
+      await expect(
+        page.getByRole("heading", { name: "Weekly quests" }),
+      ).toBeVisible();
+      await expect(
+        second.getByRole("heading", { name: "Weekly quests" }),
+      ).toBeVisible();
+      const firstMove = page.getByRole("button", { name: "Move down" }).first();
+      await firstMove.focus();
+      await firstMove.press("Enter");
+      await page.getByRole("button", { name: "Save list" }).click();
+      await expect(page.getByRole("alert")).toContainText("saved", {
+        ignoreCase: true,
+      });
+
+      await second.getByRole("button", { name: "Remove" }).last().click();
+      await second.getByRole("button", { name: "Save list" }).click();
+      await expect(second.getByRole("alert")).toContainText(
+        "draft is preserved",
+      );
+      await expect(second.getByText("Saved version 2")).toBeVisible();
+      await expect(second.getByRole("link", { name: "UI Beta" })).toBeVisible();
+      await expect(second.getByRole("link", { name: "UI Alpha" })).toHaveCount(
+        0,
+      );
+    } finally {
+      await second.close();
+      await secondContext.close();
+      const latest = (
+        await (await request.get(`/api/projects/${project.id}`)).json()
+      ).project;
+      if (latest.state !== "archived")
+        await request.patch(`/api/projects/${project.id}`, {
+          data: { version: latest.version, state: "archived" },
+        });
     }
   });
 });

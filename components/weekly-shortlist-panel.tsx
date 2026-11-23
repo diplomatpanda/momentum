@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Quest, Workspace } from "../lib/workspace";
 import {
   localCivilDate,
@@ -13,9 +13,19 @@ function titleFor(id: string, quests: Quest[]) {
   return quests.find((quest) => quest.id === id)?.title ?? "Unknown quest";
 }
 
+function sameIds(left: string[], right: string[]) {
+  return (
+    left.length === right.length &&
+    left.every((id, index) => id === right[index])
+  );
+}
+
 export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   const [week, setWeek] = useState<WeeklyWeek | null>(null);
   const [draft, setDraft] = useState<string[]>([]);
+  const [pristine, setPristine] = useState<string[]>([]);
+  const draftRef = useRef<string[]>([]);
+  const pristineRef = useRef<string[]>([]);
   const [selected, setSelected] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -31,11 +41,20 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       );
       if (!response.ok) throw new Error("Weekly list could not be loaded.");
       const body = (await response.json()) as { week: WeeklyWeek };
+      const nextPristine = body.week.quests.map((q) => q.id);
+      const dirty = !sameIds(draftRef.current, pristineRef.current);
       setWeek(body.week);
-      setDraft((current) =>
-        current.length ? current : body.week.quests.map((q) => q.id),
-      );
-      setNotice(null);
+      pristineRef.current = nextPristine;
+      setPristine(nextPristine);
+      if (!dirty) {
+        draftRef.current = nextPristine;
+        setDraft(nextPristine);
+        setNotice(null);
+      } else {
+        setNotice(
+          `Saved list refreshed to version ${body.week.version}. Your draft is preserved below.`,
+        );
+      }
     } catch (error) {
       setNotice(
         error instanceof Error ? error.message : "Weekly list unavailable.",
@@ -51,6 +70,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   }, [load, refreshToken]);
 
   const addable = workspace.quests.filter((quest) => !draft.includes(quest.id));
+  const dirty = !sameIds(draft, pristine);
   const canonicalById = new Map(
     (week?.quests ?? []).map((quest) => [quest.id, quest]),
   );
@@ -71,6 +91,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       if (index < 0 || target < 0 || target >= current.length) return current;
       const next = [...current];
       [next[index], next[target]] = [next[target], next[index]];
+      draftRef.current = next;
       return next;
     });
   }
@@ -97,6 +118,9 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       };
       if (response.status === 409 && body.week) {
         setWeek(body.week);
+        const nextPristine = body.week.quests.map((quest) => quest.id);
+        pristineRef.current = nextPristine;
+        setPristine(nextPristine);
         setNotice(
           "This week changed elsewhere. Your draft is preserved; review the saved list and retry.",
         );
@@ -105,7 +129,11 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       if (!response.ok || !body.week)
         throw new Error(body.error ?? "Weekly list could not be saved.");
       setWeek(body.week);
-      setDraft(body.week.quests.map((quest) => quest.id));
+      const nextPristine = body.week.quests.map((quest) => quest.id);
+      pristineRef.current = nextPristine;
+      setPristine(nextPristine);
+      draftRef.current = nextPristine;
+      setDraft(nextPristine);
       setNotice("Weekly list saved.");
     } catch (error) {
       setNotice(
@@ -158,6 +186,16 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       {loading && <p role="status">Loading weekly list…</p>}
       {!loading && week && (
         <>
+          {dirty && (
+            <div className="weekly-shortlist-remote" role="status">
+              <strong>Saved version {week.version}</strong>
+              <span>
+                {week.quests.length
+                  ? `Saved order: ${week.quests.map((quest) => quest.title).join(" → ")}`
+                  : "Saved list is empty."}
+              </span>
+            </div>
+          )}
           <div className="weekly-shortlist-add">
             <label htmlFor="weekly-quest-add">Add quest</label>
             <select
@@ -177,7 +215,11 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
               type="button"
               disabled={!selected}
               onClick={() => {
-                setDraft((current) => [...current, selected]);
+                setDraft((current) => {
+                  const next = [...current, selected];
+                  draftRef.current = next;
+                  return next;
+                });
                 setSelected("");
               }}
             >
@@ -248,9 +290,13 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
                         type="button"
                         className="secondary-button"
                         onClick={() =>
-                          setDraft((current) =>
-                            current.filter((questId) => questId !== id),
-                          )
+                          setDraft((current) => {
+                            const next = current.filter(
+                              (questId) => questId !== id,
+                            );
+                            draftRef.current = next;
+                            return next;
+                          })
                         }
                       >
                         Remove
