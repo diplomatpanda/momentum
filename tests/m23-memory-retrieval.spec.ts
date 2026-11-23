@@ -5,7 +5,8 @@ import {
   type APIRequestContext,
   type Page,
 } from "@playwright/test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import postgres, { type Sql } from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
 
 test.beforeEach(async ({ baseURL }) => {
@@ -66,6 +67,10 @@ async function archive(request: APIRequestContext, item: LibraryItem) {
   }
 }
 
+async function safeArchive(request: APIRequestContext, item: LibraryItem) {
+  await archive(request, item).catch(() => undefined);
+}
+
 async function createProject(request: APIRequestContext) {
   const response = await request.post("/api/projects", {
     data: {
@@ -90,17 +95,22 @@ async function createQuest(
 }
 
 async function removeWorkspaceFixture(
-  request: APIRequestContext,
+  sql: Sql<Record<string, unknown>>,
   project: { id: string; version: number },
-  quest: { id: string; version: number },
+  quests: { id: string; version: number }[],
 ) {
-  const { getDb } = await import("../lib/db/client");
-  const { sql } = getDb();
-  await sql`DELETE FROM quest_library_items WHERE quest_id=${quest.id}`;
+  for (const quest of quests)
+    await sql`DELETE FROM quest_library_items WHERE quest_id=${quest.id}`;
   await sql`DELETE FROM project_library_items WHERE project_id=${project.id}`;
-  await sql`DELETE FROM quests WHERE id=${quest.id}`;
+  for (const quest of quests)
+    await sql`DELETE FROM quests WHERE id=${quest.id}`;
   await sql`DELETE FROM projects WHERE id=${project.id}`;
-  void request;
+}
+
+function fixtureSql() {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is required for memory fixtures.");
+  return postgres(url, { max: 1, prepare: false });
 }
 
 async function expectAccessible(page: Page) {
@@ -164,6 +174,8 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
   const quest = await createQuest(request, project.id);
   const capItems: LibraryItem[] = [];
   let literal: LibraryItem | undefined;
+  const sql = fixtureSql();
+  let sourceQuest: { id: string; version: number } | undefined;
   try {
     await archive(request, archived);
     await request.post("/api/workspace-links", {
@@ -172,13 +184,30 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
     await request.post("/api/workspace-links", {
       data: { kind: "quest", destinationId: quest.id, itemId: leap.id },
     });
+    sourceQuest = (
+      await (
+        await request.post(`/api/library/${leap.id}/quest`, {
+          data: {
+            title: `Source quest ${randomUUID()}`,
+            projectId: project.id,
+          },
+        })
+      ).json()
+    ).quest;
+    expect(sourceQuest?.id).toBeTruthy();
 
     const all = await (await request.get("/api/library/memories")).json();
     expect(all.items.map((item: { id: string }) => item.id)).toEqual(
       expect.arrayContaining([leap.id, undated.id, invalid.id, multiple.id]),
     );
-    expect(all.items.map((item: { id: string }) => item.id)).not.toEqual(
-      expect.arrayContaining([unclassified.id, link.id, archived.id]),
+    expect(all.items.map((item: { id: string }) => item.id)).not.toContain(
+      unclassified.id,
+    );
+    expect(all.items.map((item: { id: string }) => item.id)).not.toContain(
+      link.id,
+    );
+    expect(all.items.map((item: { id: string }) => item.id)).not.toContain(
+      archived.id,
     );
     expect(
       all.items.find((item: { id: string }) => item.id === invalid.id),
@@ -221,6 +250,15 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
     expect(
       projectMatches.items[0].reasons.map(({ kind }: { kind: string }) => kind),
     ).toEqual(["project", "quest"]);
+    if (!sourceQuest) throw new Error("Source quest fixture was not created.");
+    const sourceQuestMatches = await (
+      await request.get("/api/library/memories", {
+        params: { quest: sourceQuest.id },
+      })
+    ).json();
+    expect(
+      sourceQuestMatches.items.map((item: { id: string }) => item.id),
+    ).toEqual([leap.id]);
 
     literal = await tag(
       request,
@@ -272,15 +310,19 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
       ).status(),
     ).toBe(400);
   } finally {
-    await archive(request, leap);
-    await archive(request, undated);
-    await archive(request, invalid);
-    await archive(request, multiple);
-    await archive(request, unclassified);
-    await archive(request, link);
-    if (literal) await archive(request, literal);
-    for (const item of capItems) await archive(request, item);
-    await removeWorkspaceFixture(request, project, quest);
+    await safeArchive(request, leap);
+    await safeArchive(request, undated);
+    await safeArchive(request, invalid);
+    await safeArchive(request, multiple);
+    await safeArchive(request, unclassified);
+    await safeArchive(request, link);
+    if (literal) await safeArchive(request, literal);
+    for (const item of capItems) await safeArchive(request, item);
+    await removeWorkspaceFixture(sql, project, [
+      quest,
+      ...(sourceQuest ? [sourceQuest] : []),
+    ]);
+    await sql.end();
   }
 });
 
@@ -300,24 +342,36 @@ test("rejects foreign endpoints and keeps canonical source links through the res
   const source = await capture(request, `Source note [[${memory.title}]]`);
   const project = await createProject(request);
   const quest = await createQuest(request, project.id);
-  const { getDb } = await import("../lib/db/client");
-  const { createNoteRelation } = await import("../lib/db/note-relations");
-  const { sql } = getDb();
-  const relation = await createNoteRelation({
+  const sourceQuestResponse = await request.post(
+    `/api/library/${memory.id}/quest`,
+    {
+      data: {
+        title: `Canonical source quest ${randomUUID()}`,
+        projectId: project.id,
+      },
+    },
+  );
+  expect(sourceQuestResponse.status()).toBe(201);
+  const sourceQuest = (await sourceQuestResponse.json()).quest as {
+    id: string;
+    version: number;
+  };
+  const sql = fixtureSql();
+  const relation = {
+    id: randomUUID(),
     requestId: randomUUID(),
     callerId: `m23-memory-${randomUUID()}`,
-    sourceItemId: source.id,
-    sourceVersion: source.version,
-    sourceChecksum: "0".repeat(64),
-    occurrenceLocator: "line:1:0",
-    rawTarget: memory.title,
-    rawFragment: null,
-    rawLabel: null,
-    relationType: "link",
-    targetItemId: memory.id,
-    targetStatus: "resolved",
-    anchorStatus: "none",
-  });
+    checksum: createHash("sha256").update(source.body, "utf8").digest("hex"),
+  };
+  await sql`INSERT INTO note_relations
+    (id, owner_key, request_id, caller_id, source_item_id, source_version,
+     source_checksum, occurrence_locator, raw_target, raw_fragment, raw_label,
+     relation_type, target_item_id, target_status, anchor_status,
+     target_candidate_ids, relation_status, created_at, updated_at, version)
+    VALUES (${relation.id}, 'local', ${relation.requestId}, ${relation.callerId},
+      ${source.id}, ${source.version}, ${relation.checksum}, 'line:1:0',
+      ${memory.title}, NULL, NULL, 'link', ${memory.id}, 'resolved', 'none',
+      ARRAY[]::uuid[], 'active', now(), now(), 1)`;
   try {
     await request.post("/api/workspace-links", {
       data: { kind: "project", destinationId: project.id, itemId: memory.id },
@@ -332,6 +386,12 @@ test("rejects foreign endpoints and keeps canonical source links through the res
       })
     ).json();
     expect(foreignProject.items).toEqual([]);
+    const foreignParentSource = await (
+      await request.get("/api/library/memories", {
+        params: { quest: sourceQuest.id },
+      })
+    ).json();
+    expect(foreignParentSource.items).toEqual([]);
     await sql`UPDATE projects SET owner_key='local' WHERE id=${project.id}`;
     await sql`UPDATE quests SET owner_key='other' WHERE id=${quest.id}`;
     const foreignQuest = await (
@@ -358,8 +418,17 @@ test("rejects foreign endpoints and keeps canonical source links through the res
     await expect(
       page.getByRole("heading", { name: "Memories", level: 1 }),
     ).toBeVisible();
-    await page.getByLabel("Text", { exact: true }).fill("Canonical memory");
-    await page.getByLabel("Text", { exact: true }).press("Enter");
+    const textFilter = page.getByLabel("Text", { exact: true });
+    for (const width of [320, 393, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expectNoHorizontalOverflow(page);
+    }
+    await textFilter.focus();
+    expect(
+      await textFilter.evaluate((element) => element.matches(":focus-visible")),
+    ).toBe(true);
+    await textFilter.fill("Canonical memory");
+    await textFilter.press("Enter");
     await expect(
       page.getByRole("link", { name: memory.title, exact: true }),
     ).toBeVisible();
@@ -393,8 +462,9 @@ test("rejects foreign endpoints and keeps canonical source links through the res
     await expectAccessible(page);
   } finally {
     await sql`DELETE FROM note_relations WHERE id=${relation.id}`;
-    await removeWorkspaceFixture(request, project, quest);
-    await archive(request, memory);
-    await archive(request, source);
+    await removeWorkspaceFixture(sql, project, [quest, sourceQuest]);
+    await safeArchive(request, memory);
+    await safeArchive(request, source);
+    await sql.end();
   }
 });

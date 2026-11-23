@@ -41,7 +41,10 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 export function parseMemoryDate(value: string | null | undefined) {
   if (!value || !ISO_DATE.test(value)) return null;
   const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
+  if (year < 1 || year > 9999) return null;
+  const date = new Date(0);
+  date.setUTCHours(0, 0, 0, 0);
+  date.setUTCFullYear(year, month - 1, day);
   return date.getUTCFullYear() === year &&
     date.getUTCMonth() === month - 1 &&
     date.getUTCDate() === day
@@ -159,7 +162,9 @@ export async function retrieveMemories(
         SELECT substring(memory_tag, 13)
         FROM unnest(c.tags) AS memory_tag
         WHERE memory_tag ~ '^memory/date/[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-          AND to_char(to_date(substring(memory_tag, 13), 'YYYY-MM-DD'), 'YYYY-MM-DD') = substring(memory_tag, 13)
+          AND CASE WHEN pg_input_is_valid(substring(memory_tag, 13), 'date'::regtype)
+            THEN to_char(substring(memory_tag, 13)::date, 'YYYY-MM-DD') = substring(memory_tag, 13)
+            ELSE false END
         ORDER BY substring(memory_tag, 13)
       ) AS memory_dates,
       ${Boolean(filters.project)} AND (
@@ -182,10 +187,18 @@ export async function retrieveMemories(
         EXISTS (
           SELECT 1 FROM quests q
           WHERE q.id = ${questParam} AND q.owner_key = 'local' AND q.source_item_id = c.id
+            AND (q.project_id IS NULL OR EXISTS (
+              SELECT 1 FROM projects parent_project
+              WHERE parent_project.id = q.project_id AND parent_project.owner_key = 'local'
+            ))
         ) OR EXISTS (
           SELECT 1 FROM quest_library_items ql
           JOIN quests q ON q.id = ql.quest_id AND q.owner_key = 'local'
           WHERE q.id = ${questParam} AND ql.item_id = c.id
+            AND (q.project_id IS NULL OR EXISTS (
+              SELECT 1 FROM projects parent_project
+              WHERE parent_project.id = q.project_id AND parent_project.owner_key = 'local'
+            ))
         )
       ) AS quest_match,
       ${Boolean(query)} AND ${textMatch} AS text_match
@@ -220,10 +233,18 @@ export async function retrieveMemories(
         EXISTS (
           SELECT 1 FROM quests q
           WHERE q.id = ${questParam} AND q.owner_key = 'local' AND q.source_item_id = c.id
+            AND (q.project_id IS NULL OR EXISTS (
+              SELECT 1 FROM projects parent_project
+              WHERE parent_project.id = q.project_id AND parent_project.owner_key = 'local'
+            ))
         ) OR EXISTS (
           SELECT 1 FROM quest_library_items ql
           JOIN quests q ON q.id = ql.quest_id AND q.owner_key = 'local'
           WHERE q.id = ${questParam} AND ql.item_id = c.id
+            AND (q.project_id IS NULL OR EXISTS (
+              SELECT 1 FROM projects parent_project
+              WHERE parent_project.id = q.project_id AND parent_project.owner_key = 'local'
+            ))
         )
       )`
           : sql``
@@ -237,12 +258,16 @@ export async function retrieveMemories(
       AND (
         SELECT count(*) FROM unnest(c.tags) AS memory_tag
         WHERE memory_tag ~ '^memory/date/[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-          AND to_char(to_date(substring(memory_tag, 13), 'YYYY-MM-DD'), 'YYYY-MM-DD') = substring(memory_tag, 13)
+          AND CASE WHEN pg_input_is_valid(substring(memory_tag, 13), 'date'::regtype)
+            THEN to_char(substring(memory_tag, 13)::date, 'YYYY-MM-DD') = substring(memory_tag, 13)
+            ELSE false END
       ) = 1
       AND EXISTS (
         SELECT 1 FROM unnest(c.tags) AS memory_tag
         WHERE memory_tag ~ '^memory/date/[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-          AND to_char(to_date(substring(memory_tag, 13), 'YYYY-MM-DD'), 'YYYY-MM-DD') = substring(memory_tag, 13)
+          AND CASE WHEN pg_input_is_valid(substring(memory_tag, 13), 'date'::regtype)
+            THEN to_char(substring(memory_tag, 13)::date, 'YYYY-MM-DD') = substring(memory_tag, 13)
+            ELSE false END
           ${filters.from ? sql`AND substring(memory_tag, 13) >= ${filters.from}` : sql``}
           ${filters.to ? sql`AND substring(memory_tag, 13) <= ${filters.to}` : sql``}
       )`
