@@ -40,6 +40,7 @@ export function HideoutHome({
         <div className="home-grid">
           <div className="home-main">
             <NextQuest quest={view.next} onCapture={openCapture} />
+            <MovementEntry />
             {view.continuity && (
               <ProjectContinuity continuity={view.continuity} />
             )}
@@ -55,6 +56,28 @@ export function HideoutHome({
         </div>
       )}
     </>
+  );
+}
+
+function MovementEntry() {
+  return (
+    <section
+      className="section-block movement-entry"
+      aria-labelledby="movement-entry-title"
+    >
+      <div className="section-title">
+        <h2 id="movement-entry-title">
+          <CampIcon name="spark" /> Movement
+        </h2>
+        <Link href="/movement">
+          Open guide <span aria-hidden="true">›</span>
+        </Link>
+      </div>
+      <p>
+        Ask a grounded question from selected project checkpoints or Library
+        facts.
+      </p>
+    </section>
   );
 }
 

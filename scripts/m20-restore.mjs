@@ -16,7 +16,7 @@ const RESTORE_ORDER = [
   "artifact",
 ];
 
-const EXPECTED_MIGRATIONS = Array.from(
+const EXPECTED_CORE_MIGRATIONS = Array.from(
   { length: 17 },
   (_, index) =>
     `${String(index + 1).padStart(4, "0")}_${
@@ -41,6 +41,7 @@ const EXPECTED_MIGRATIONS = Array.from(
       ][index]
     }`,
 );
+const MOVEMENT_MIGRATION = "0018_movement_assistant";
 const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
@@ -68,6 +69,10 @@ const EXPECTED_PUBLIC_TABLES = [
   "workstation_events",
   "workstation_requests",
   "workstation_runners",
+];
+const MOVEMENT_PUBLIC_TABLES = [
+  ...EXPECTED_PUBLIC_TABLES,
+  "assistant_requests",
 ];
 const EMPTY_OPERATIONAL_TABLES = [
   "content_asset_blobs",
@@ -327,6 +332,15 @@ export async function buildRestorePlan(bundleDirectory) {
   );
   if (unsupported.length)
     throw new Error(`unsupported restore record type: ${unsupported[0].type}`);
+  const unsupportedAttempts = rows.filter(
+    (row) =>
+      row.type === "attempt" &&
+      !["quest", "library_enrichment"].includes(row.record.runKind),
+  );
+  if (unsupportedAttempts.length)
+    throw new Error(
+      `unsupported restore run kind: ${unsupportedAttempts[0].record.runKind}`,
+    );
   const pendingAttachments = grouped(rows, "attachment").map((row) => ({
     id: row.id,
     path: row.record.path,
@@ -422,6 +436,18 @@ const SEEDED_AGENTS = [
   specialties,
   version: 1,
 }));
+const MOVEMENT_AGENT = {
+  ownerKey: "local",
+  id: "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a06",
+  templateId: "movement",
+  name: "Movement",
+  role: "Workspace guide",
+  purpose: "Answers questions from selected Momentum records.",
+  instructions:
+    "Use only the supplied project checkpoints and Library facts. Cite each useful claim and say when evidence is missing.",
+  specialties: ["Workspace guidance", "Source grounding"],
+  version: 1,
+};
 
 async function assertDisposableDestination(tx, state) {
   if (!/^momentum_m20_[a-z0-9_]+$/i.test(state.name))
@@ -439,6 +465,18 @@ async function assertDisposableDestination(tx, state) {
   `;
   if (!attestation)
     throw new Error("disposable restore attestation is missing or stale");
+  const migrations = await tx`SELECT id FROM schema_migrations ORDER BY id`;
+  const migrationIds = migrations.map((row) => String(row.id));
+  const coreMigrations =
+    canonicalJson(migrationIds) === canonicalJson(EXPECTED_CORE_MIGRATIONS);
+  const movementMigrations =
+    canonicalJson(migrationIds) ===
+    canonicalJson([...EXPECTED_CORE_MIGRATIONS, MOVEMENT_MIGRATION]);
+  if (!coreMigrations && !movementMigrations)
+    throw new Error(
+      "destination migration set is not the exact disposable set",
+    );
+  const hasMovementSchema = movementMigrations;
   const tables = await tx`
     SELECT table_name FROM information_schema.tables
     WHERE table_schema='public' AND table_type='BASE TABLE'
@@ -447,19 +485,31 @@ async function assertDisposableDestination(tx, state) {
   const actualTables = tables.map((row) => String(row.table_name));
   if (
     canonicalJson(actualTables) !==
-    canonicalJson([...EXPECTED_PUBLIC_TABLES].sort())
+    canonicalJson(
+      [
+        ...(hasMovementSchema
+          ? MOVEMENT_PUBLIC_TABLES
+          : EXPECTED_PUBLIC_TABLES),
+      ].sort(),
+    )
   )
     throw new Error(
       "destination schema inventory is not the exact disposable schema",
     );
-  const migrations = await tx`SELECT id FROM schema_migrations ORDER BY id`;
-  if (
-    canonicalJson(migrations.map((row) => String(row.id))) !==
-    canonicalJson(EXPECTED_MIGRATIONS)
-  )
-    throw new Error(
-      "destination migration set is not the exact disposable set",
-    );
+  if (hasMovementSchema) {
+    const [assistantState] = await tx`
+      SELECT
+        (SELECT count(*) FROM assistant_requests) AS assistant_requests,
+        (SELECT count(*) FROM agent_runs WHERE run_kind='assistant_guide') AS assistant_runs
+    `;
+    if (
+      Number(assistantState.assistant_requests) !== 0 ||
+      Number(assistantState.assistant_runs) !== 0
+    )
+      throw new Error(
+        "destination contains durable Movement state outside the portable restore contract",
+      );
+  }
   const agents = await tx`
     SELECT id,owner_key,template_id,name,role,purpose,instructions,specialties,version
     FROM agents ORDER BY template_id
@@ -475,19 +525,41 @@ async function assertDisposableDestination(tx, state) {
     specialties: row.specialties ?? [],
     version: Number(row.version),
   }));
-  if (
-    canonicalJson(actualAgents) !==
-    canonicalJson(
-      [...SEEDED_AGENTS]
-        .map((agent) => ({ ownerKey: "local", ...agent }))
-        .sort((a, b) => a.templateId.localeCompare(b.templateId)),
-    )
-  )
+  const expectedAgents = [
+    ...SEEDED_AGENTS.map((agent) => ({ ownerKey: "local", ...agent })),
+    ...(hasMovementSchema ? [MOVEMENT_AGENT] : []),
+  ].sort((a, b) => a.templateId.localeCompare(b.templateId));
+  if (canonicalJson(actualAgents) !== canonicalJson(expectedAgents))
     throw new Error(
       "destination seeded companion identity set is not canonical",
     );
-  const [grants] = await tx`SELECT count(*) AS count FROM agent_grants`;
-  if (Number(grants.count) !== 0)
+  const grants = await tx`
+    SELECT agent_id,capability_id,enabled
+    FROM agent_grants ORDER BY agent_id,capability_id
+  `;
+  const expectedGrants = hasMovementSchema
+    ? [
+        {
+          agentId: MOVEMENT_AGENT.id,
+          capabilityId: "read_library",
+          enabled: true,
+        },
+        {
+          agentId: MOVEMENT_AGENT.id,
+          capabilityId: "write_draft",
+          enabled: true,
+        },
+      ]
+    : [];
+  if (
+    canonicalJson(
+      grants.map((row) => ({
+        agentId: String(row.agent_id),
+        capabilityId: String(row.capability_id),
+        enabled: Boolean(row.enabled),
+      })),
+    ) !== canonicalJson(expectedGrants)
+  )
     throw new Error("destination contains noncanonical grants");
   const [operational] = await tx`
     SELECT

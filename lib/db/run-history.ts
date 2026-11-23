@@ -23,7 +23,7 @@ export type RunHistoryFilters = {
 
 export type RunHistoryRecord = {
   id: string;
-  runKind: "quest" | "library_enrichment";
+  runKind: "quest" | "library_enrichment" | "assistant_guide";
   targetId: string;
   targetTitle: string;
   targetHref: string;
@@ -80,14 +80,23 @@ function harnessName(id: string) {
 function rowToRecord(row: Row): RunHistoryRecord {
   const runKind = String(row.run_kind) as RunHistoryRecord["runKind"];
   const targetId = String(
-    runKind === "quest" ? row.quest_id : row.content_item_id,
+    runKind === "quest"
+      ? row.quest_id
+      : runKind === "library_enrichment"
+        ? row.content_item_id
+        : row.assistant_request_id,
   );
   return {
     id: String(row.id),
     runKind,
     targetId,
     targetTitle: String(row.target_title ?? "Untitled run"),
-    targetHref: `/${runKind === "quest" ? "quests" : "library"}/${targetId}`,
+    targetHref:
+      runKind === "quest"
+        ? `/quests/${targetId}`
+        : runKind === "library_enrichment"
+          ? `/library/${targetId}`
+          : `/movement?request=${targetId}`,
     agentId: String(row.agent_id),
     agentName: String(row.agent_name),
     harnessId: String(row.adapter_id),
@@ -135,14 +144,15 @@ export async function getRunHistory(
   const offset = (page - 1) * PAGE_SIZE;
   const [rows, countRows, agentRows] = await Promise.all([
     sql`
-      SELECT r.id,r.run_kind,r.quest_id,r.content_item_id,r.agent_id,a.name AS agent_name,
+      SELECT r.id,r.run_kind,r.quest_id,r.content_item_id,r.assistant_request_id,r.agent_id,a.name AS agent_name,
              r.adapter_id,r.model,r.status,r.review_state,r.scope,r.previous_run_id,
              r.created_at,r.started_at,r.finished_at,
-             COALESCE(q.title,c.title,r.scope->>'questTitle','Untitled run') AS target_title
+             COALESCE(q.title,c.title,ar.question,r.scope->>'questTitle','Untitled run') AS target_title
       FROM agent_runs r
       JOIN agents a ON a.id=r.agent_id
       LEFT JOIN quests q ON q.id=r.quest_id
       LEFT JOIN content_items c ON c.id=r.content_item_id
+      LEFT JOIN assistant_requests ar ON ar.id=r.assistant_request_id
       ${where}
       ORDER BY r.created_at DESC,r.id DESC
       LIMIT ${PAGE_SIZE} OFFSET ${offset}

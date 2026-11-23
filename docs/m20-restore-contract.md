@@ -14,11 +14,19 @@ the transaction capability private and issues only an opaque begin/name/nonce
 handle after attestation. A raw SQL client, spoofed handle, `DATABASE_URL` fallback, stale nonce, or implicit production
 selection is rejected. The attested destination name must use the
 `momentum_m20_` fixture prefix; the exact public table inventory and migrations
-`0001` through `0017` are checked on every initial/replay transaction. Canonical
+`0001` through `0017` (or the empty assistant extension `0018`) are checked on
+every initial/replay transaction. Canonical
 seeded companion identities are checked, grants and unrelated operational
 tables, clean M24 asset tables, and clean weekly tables must be empty, and all
 product tables must be empty or exactly equal to the bundle for an idempotent
 replay.
+
+The M17 additive `0018_movement_assistant` schema is accepted only when its
+`assistant_requests` table and `assistant_guide` runs are empty. Its canonical
+Movement identity and two grants are part of the destination attestation, but
+Movement request history is outside this portable bundle and is never silently
+discarded or merged. Bundles containing `assistant_guide` attempts are rejected
+before any destination work.
 
 The restore transaction inserts content, projects, milestones, quests,
 prerequisites, source links, project events, attempts, review run events, and

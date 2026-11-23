@@ -41,4 +41,3 @@ and permission revocation remain covered by the existing focused worker tests
 with their own fixtures. M18-02 still needs repeated controls against any
 approved real runtime, resource measurements, and the same evidence review
 before a harness can be considered role-qualified.
-

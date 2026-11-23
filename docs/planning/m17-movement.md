@@ -33,6 +33,14 @@ M17 branch is merged, extend this allowlist and the readiness schema checks in
 the M17 implementation change set; that is a separate next step from this
 rollback-compatibility patch.
 
+This M17 runtime change set is that extension: the current worker and readiness
+checks recognize `assistant_guide` alongside the two existing run kinds, while
+quest assignment and companion-grant commands continue to exclude Movement.
+The workstation relay intentionally remains limited to quest and Library
+enrichment runs; Movement uses the local MockAdapter boundary in this slice.
+Unknown future kinds still take the global active/cleanup fence and remain
+read-only in the prior runtime.
+
 ### Release and rollback sequencing
 
 For a normal release, stop admission, let queued supported attempts drain or

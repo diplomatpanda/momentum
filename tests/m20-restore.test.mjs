@@ -166,6 +166,35 @@ test("rehashed cyclic attempt tamper is rejected before restore", async () => {
   }
 });
 
+test("portable restore rejects unsupported Movement attempts", async () => {
+  const root = await tempDirectory();
+  try {
+    const bundle = join(root, "movement");
+    await exportSyntheticFixture(bundle);
+    const rows = (await readFile(join(bundle, "records.jsonl"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    for (const row of rows.filter((entry) => entry.type === "attempt")) {
+      row.record.runKind = "assistant_guide";
+      row.recordSha256 = digest(
+        canonicalJson({
+          type: row.type,
+          id: row.id,
+          record: row.record,
+        }),
+      );
+    }
+    await rewriteRecords(bundle, rows);
+    await assert.rejects(
+      () => buildRestorePlan(bundle),
+      /unsupported restore run kind: assistant_guide/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("database restore rejects an arbitrary SQL client instead of granting mutation", async () => {
   await assert.rejects(
     () =>

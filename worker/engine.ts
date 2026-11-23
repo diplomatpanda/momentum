@@ -10,14 +10,23 @@ import {
   type LiveExecutionOptions,
 } from "./live-execution";
 import { parseScope, scopedPermissions } from "./scope";
-import type { WorkerResult } from "./types";
-import {
-  isSupportedRunKind,
-  SUPPORTED_RUN_KINDS,
-} from "../lib/supported-run-kinds";
+import type { RunScope, WorkerResult } from "./types";
 
 // Keep the deployment's existing advisory lock across the migration.
 const WORKER_LOCK = "momentum:simulation-worker";
+const CURRENT_WORKER_RUN_KINDS = [
+  "quest",
+  "library_enrichment",
+  "assistant_guide",
+] as const;
+
+function isCurrentWorkerRunKind(
+  value: unknown,
+): value is (typeof CURRENT_WORKER_RUN_KINDS)[number] {
+  return CURRENT_WORKER_RUN_KINDS.includes(
+    value as (typeof CURRENT_WORKER_RUN_KINDS)[number],
+  );
+}
 
 type Candidate = { id: string };
 type RunRow = {
@@ -30,6 +39,84 @@ type RunRow = {
   version: number;
   scope: unknown;
 };
+
+async function processAssistantCandidate(
+  sql: Sql,
+  candidate: Candidate,
+  adapter: HarnessAdapter,
+): Promise<WorkerResult> {
+  const [run] = await sql<
+    (RunRow & { assistant_request_id: string; question: string })[]
+  >`
+    SELECT r.*, ar.question
+    FROM agent_runs r JOIN assistant_requests ar ON ar.id=r.assistant_request_id AND ar.owner_key=r.owner_key
+    WHERE r.id=${candidate.id} AND r.run_kind='assistant_guide' AND r.owner_key='local'
+      AND r.status IN ('queued','running') AND r.next_step_at <= now()
+    FOR UPDATE OF r`;
+  if (!run) return { processed: false, status: "idle" };
+  const scope = parseScope(run.scope) as RunScope | null;
+  const denied = scope
+    ? await scopedPermissions(
+        sql,
+        run,
+        scope,
+        null,
+        adapter.descriptor.capabilities,
+      )
+    : "The saved Movement scope is invalid.";
+  if (denied) {
+    await sql`UPDATE agent_runs SET status='failed',error_message=${denied},finished_at=now(),updated_at=now(),version=version+1 WHERE id=${run.id} AND version=${run.version}`;
+    await appendEvent(sql, run.id, "assistant_failed", { reason: denied });
+    return {
+      processed: true,
+      runId: run.id,
+      status: "failed",
+      nextStep: run.next_step,
+    };
+  }
+  if (run.next_step === 0) {
+    await appendEvent(sql, run.id, "run_started", {
+      kind: "assistant_guide",
+      simulated: true,
+    });
+    await sql`UPDATE agent_runs SET status='running',next_step=1,started_at=COALESCE(started_at,now()),next_step_at=now(),updated_at=now(),version=version+1 WHERE id=${run.id} AND version=${run.version}`;
+    await appendEvent(sql, run.id, "checkpoint", { nextStep: 1 });
+    return { processed: true, runId: run.id, status: "running", nextStep: 1 };
+  }
+  const signal = AbortSignal.timeout(1000);
+  const input = {
+    runId: run.id,
+    scope: scope!,
+    companion: {
+      name: "Movement",
+      role: "Workspace guide",
+      instructions: "Use only the supplied context.",
+      specialties: ["Workspace guidance"],
+    },
+  };
+  const session = await adapter.start(input, signal);
+  const artifact = await adapter.execute(session, input, {
+    signal,
+    authorize: async () => {},
+    emit: async () => {},
+  });
+  const checksum = crypto
+    .createHash("sha256")
+    .update(artifact.body)
+    .digest("hex");
+  await sql`INSERT INTO run_artifacts(id,run_id,body,checksum,created_at) VALUES(${crypto.randomUUID()},${run.id},${artifact.body},${checksum},now())`;
+  await appendEvent(sql, run.id, "assistant_completed", {
+    kind: "assistant_guide",
+    assistantRequestId: run.assistant_request_id,
+  });
+  await sql`UPDATE agent_runs SET status='completed',review_state='pending',finished_at=now(),next_step_at=now(),updated_at=now(),version=version+1 WHERE id=${run.id} AND version=${run.version}`;
+  return {
+    processed: true,
+    runId: run.id,
+    status: "completed",
+    nextStep: run.next_step,
+  };
+}
 
 async function processCandidate(
   sql: Sql,
@@ -233,30 +320,38 @@ async function runOnce(
           (Candidate & { adapter_id: string; run_kind: string })[]
         >`
         SELECT id,adapter_id,run_kind FROM agent_runs
-        WHERE owner_key='local'
-          AND (status='running' OR cleanup_pending)
+        WHERE owner_key='local' AND (status='running' OR cleanup_pending)
         ORDER BY CASE
-            WHEN run_kind IN (${SUPPORTED_RUN_KINDS[0]},${SUPPORTED_RUN_KINDS[1]}) THEN 1
+            WHEN run_kind IN (${CURRENT_WORKER_RUN_KINDS[0]},${CURRENT_WORKER_RUN_KINDS[1]},${CURRENT_WORKER_RUN_KINDS[2]}) THEN 1
             ELSE 0
           END,
           CASE WHEN status='running' THEN 0 ELSE 1 END,next_step_at,created_at,id
         LIMIT 1
       `;
-        if (active && !isSupportedRunKind(active.run_kind))
+        if (active && !isCurrentWorkerRunKind(active.run_kind))
           return { processed: false, status: "idle" };
         const [candidate] = active
           ? [active]
           : await tx<(Candidate & { adapter_id: string })[]>`
         SELECT id,adapter_id FROM agent_runs
-        WHERE status='queued' AND owner_key='local'
-          AND run_kind IN ('quest','library_enrichment') AND next_step_at<=now()
+        WHERE status='queued' AND owner_key='local' AND next_step_at<=now()
+          AND run_kind IN (${CURRENT_WORKER_RUN_KINDS[0]},${CURRENT_WORKER_RUN_KINDS[1]},${CURRENT_WORKER_RUN_KINDS[2]})
         ORDER BY next_step_at,created_at,id LIMIT 1
       `;
         if (!candidate || stopping.aborted)
           return { processed: false, status: "idle" };
+        const mock = registry.get("mock");
+        const [kind] =
+          await tx`SELECT run_kind FROM agent_runs WHERE id=${candidate.id}`;
+        if (
+          kind?.run_kind === "assistant_guide" &&
+          candidate.adapter_id === "mock"
+        )
+          return mock
+            ? processAssistantCandidate(tx, candidate, mock)
+            : { processed: false, status: "idle" };
         if (candidate.adapter_id !== "mock")
           return claimLive(tx, candidate.id, registry);
-        const mock = registry.get("mock");
         if (!mock) return { processed: false, status: "idle" };
         return processCandidate(tx, candidate, mock);
       },

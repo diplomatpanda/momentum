@@ -100,6 +100,7 @@ async function integrationChecks() {
         [
           ...playwright,
           "tests/preflight-api.spec.ts",
+          "tests/m17-movement.spec.ts",
           "tests/run-recovery.spec.ts",
           "tests/simulation-workflow.spec.ts",
           "tests/cursor-availability.spec.ts",
