@@ -410,12 +410,29 @@ test("retrieves memories only through an active direct person relationship", asy
       label: "Linked to the selected person",
     });
 
-    await request.delete(
+    await page.goto("/library/memories");
+    await page.getByLabel("Person", { exact: true }).selectOption(person.id);
+    await page.getByRole("button", { name: "Filter memories" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(`/library/memories\\?.*person=${person.id}`),
+    );
+    await expect(page.getByText("Linked to the selected person")).toBeVisible();
+    await expect(page.getByRole("link", { name: unlinked.title })).toHaveCount(
+      0,
+    );
+    await expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+
+    const removed = await request.delete(
       `/api/people/${person.id}/relationships/${relationship.id}`,
       {
         data: { requestId: randomUUID(), version: relationship.version },
       },
     );
+    expect(removed.status()).toBe(200);
     expect(
       (
         await (
@@ -446,11 +463,21 @@ test("retrieves memories only through an active direct person relationship", asy
       page.getByText("No memories matched.", { exact: false }),
     ).toBeVisible();
   } finally {
-    await safeArchive(request, unlinked);
-    await safeArchive(request, linked);
-    await sql`DELETE FROM person_relationships WHERE person_id=${person.id}`;
-    await sql`DELETE FROM people WHERE id=${person.id}`;
-    await sql.end();
+    try {
+      await safeArchive(request, unlinked);
+      await safeArchive(request, linked);
+      await sql.begin(async (tx) => {
+        await tx`DELETE FROM person_relationship_removals AS removal
+          USING person_relationships AS relationship
+          WHERE removal.relationship_id=relationship.id
+            AND removal.owner_key='local' AND relationship.owner_key='local'
+            AND relationship.person_id=${person.id}`;
+        await tx`DELETE FROM person_relationships WHERE owner_key='local' AND person_id=${person.id}`;
+        await tx`DELETE FROM people WHERE owner_key='local' AND id=${person.id}`;
+      });
+    } finally {
+      await sql.end();
+    }
   }
 });
 
