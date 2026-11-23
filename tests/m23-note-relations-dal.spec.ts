@@ -4,7 +4,9 @@ import { isLocalTestTarget } from "./local-test-target";
 
 test.beforeEach(async ({ baseURL }) => {
   test.skip(
-    !process.env.DATABASE_URL || !isLocalTestTarget(baseURL),
+    !process.env.TEST_DATABASE_URL ||
+      process.env.DATABASE_URL !== process.env.TEST_DATABASE_URL ||
+      !isLocalTestTarget(baseURL),
     "Run DAL proofs against a disposable local database.",
   );
 });
