@@ -122,13 +122,15 @@ async function readSuggestions(
       AND (q.source_item_id IS NULL OR c.status = 'active')
       AND NOT EXISTS (
         SELECT 1 FROM agent_runs r
-        WHERE r.quest_id = q.id
+        WHERE r.owner_key = 'local'
+          AND r.quest_id = q.id
           AND r.status IN ('queued', 'running', 'awaiting_approval')
       )
       AND COALESCE((
         SELECT r_latest.status
         FROM agent_runs r_latest
-        WHERE r_latest.quest_id = q.id
+        WHERE r_latest.owner_key = 'local'
+          AND r_latest.quest_id = q.id
         ORDER BY r_latest.created_at DESC, r_latest.id DESC
         LIMIT 1
       ), '') <> 'blocked'

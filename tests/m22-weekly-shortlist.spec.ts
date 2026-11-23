@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import postgres from "postgres";
 import { mondayForCivilDate, parseCivilDate } from "../lib/weekly-shortlist";
 import { isLocalTestTarget } from "./local-test-target";
 
@@ -130,6 +131,162 @@ test.describe("M22 weekly shortlist contract", () => {
       if (latest.state !== "archived")
         await request.patch(`/api/projects/${project.id}`, {
           data: { version: latest.version, state: "archived" },
+        });
+    }
+  });
+
+  test("does not let a non-local run suppress a local suggestion", async ({
+    request,
+    baseURL,
+  }) => {
+    test.skip(
+      !isLocalTestTarget(baseURL) || !process.env.DATABASE_URL,
+      "Run against a disposable local database with DATABASE_URL.",
+    );
+    const projectResponse = await request.post("/api/projects", {
+      data: {
+        requestId: crypto.randomUUID(),
+        name: `M22 owner scope ${crypto.randomUUID()}`,
+      },
+    });
+    const project = (await projectResponse.json()).project;
+    const questResponse = await request.post("/api/quests", {
+      data: {
+        requestId: crypto.randomUUID(),
+        title: "Owner scoped candidate",
+        projectId: project.id,
+      },
+    });
+    const quest = (await questResponse.json()).quest;
+    const sql = postgres(process.env.DATABASE_URL!, {
+      max: 1,
+      prepare: false,
+      onnotice: () => {},
+    });
+    const agentId = crypto.randomUUID();
+    const runId = crypto.randomUUID();
+    try {
+      await sql`
+        INSERT INTO agents
+          (id, owner_key, template_id, name, role, purpose, instructions, specialties)
+        VALUES
+          (${agentId}, 'other-owner', ${`m22-${agentId}`}, 'Other agent',
+           'Fixture', 'Fixture', '', '{}')
+      `;
+      await sql`
+        INSERT INTO agent_runs
+          (id, owner_key, quest_id, agent_id, request_id, scenario, status)
+        VALUES
+          (${runId}, 'other-owner', ${quest.id}, ${agentId},
+           ${crypto.randomUUID()}, 'draft', 'running')
+      `;
+      const body = await (
+        await request.get(`/api/weekly-shortlist?date=${uniquePastMonday()}`)
+      ).json();
+      expect(body.suggestions.map((item: { id: string }) => item.id)).toContain(
+        quest.id,
+      );
+    } finally {
+      await sql`DELETE FROM agent_runs WHERE id=${runId}`;
+      await sql`DELETE FROM agents WHERE id=${agentId}`;
+      await sql.end({ timeout: 5 });
+      const latest = (
+        await (await request.get(`/api/projects/${project.id}`)).json()
+      ).project;
+      if (latest.state !== "archived")
+        await request.patch(`/api/projects/${project.id}`, {
+          data: { version: latest.version, state: "archived" },
+        });
+    }
+  });
+
+  test("reports completed prerequisites and excludes archived project work", async ({
+    request,
+    baseURL,
+  }) => {
+    test.skip(
+      !isLocalTestTarget(baseURL),
+      "Run API checks on a disposable local database.",
+    );
+    const projectResponse = await request.post("/api/projects", {
+      data: {
+        requestId: crypto.randomUUID(),
+        name: `M22 reasons ${crypto.randomUUID()}`,
+      },
+    });
+    const project = (await projectResponse.json()).project;
+    const create = async (projectId: string, title: string) =>
+      (
+        await (
+          await request.post("/api/quests", {
+            data: {
+              requestId: crypto.randomUUID(),
+              title,
+              projectId,
+            },
+          })
+        ).json()
+      ).quest;
+    const prerequisite = await create(project.id, "Completed prerequisite");
+    const dependent = await create(project.id, "Ready after prerequisite");
+    const archivedProjectResponse = await request.post("/api/projects", {
+      data: {
+        requestId: crypto.randomUUID(),
+        name: `M22 archived ${crypto.randomUUID()}`,
+      },
+    });
+    const archivedProject = (await archivedProjectResponse.json()).project;
+    const archivedQuest = await create(
+      archivedProject.id,
+      "Archived candidate",
+    );
+    try {
+      const link = await request.post(
+        `/api/quests/${dependent.id}/prerequisites`,
+        {
+          data: {
+            requestId: crypto.randomUUID(),
+            prerequisiteQuestId: prerequisite.id,
+          },
+        },
+      );
+      expect(link.status()).toBe(201);
+      const completed = await request.patch(`/api/quests/${prerequisite.id}`, {
+        data: { version: prerequisite.version, status: "done" },
+      });
+      expect(completed.ok()).toBeTruthy();
+      const archived = await request.patch(
+        `/api/projects/${archivedProject.id}`,
+        { data: { version: archivedProject.version, state: "archived" } },
+      );
+      expect(archived.ok()).toBeTruthy();
+      const body = await (
+        await request.get(`/api/weekly-shortlist?date=${uniquePastMonday()}`)
+      ).json();
+      const dependentSuggestion = body.suggestions.find(
+        (item: { id: string }) => item.id === dependent.id,
+      );
+      expect(dependentSuggestion).toMatchObject({
+        reason: "Prerequisites are complete.",
+        project: { id: project.id },
+      });
+      expect(
+        body.suggestions.map((item: { id: string }) => item.id),
+      ).not.toContain(archivedQuest.id);
+    } finally {
+      const latest = (
+        await (await request.get(`/api/projects/${project.id}`)).json()
+      ).project;
+      if (latest.state !== "archived")
+        await request.patch(`/api/projects/${project.id}`, {
+          data: { version: latest.version, state: "archived" },
+        });
+      const latestArchived = (
+        await (await request.get(`/api/projects/${archivedProject.id}`)).json()
+      ).project;
+      if (latestArchived.state !== "archived")
+        await request.patch(`/api/projects/${archivedProject.id}`, {
+          data: { version: latestArchived.version, state: "archived" },
         });
     }
   });
