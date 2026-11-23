@@ -513,7 +513,11 @@ export function ProjectPage({
       </section>
       <ProjectResume view={view} />
       <OfflineSnapshotControls kind="project" id={project.id} />
-      <MilestonePanel project={project} milestones={milestones} />
+      <MilestonePanel
+        project={project}
+        milestones={milestones}
+        milestoneProgress={view.milestoneProgress}
+      />
       {children}
       <section
         className="workspace-panel"
@@ -568,9 +572,11 @@ export function ProjectPage({
 function MilestonePanel({
   project,
   milestones,
+  milestoneProgress,
 }: {
   project: Project;
   milestones: Milestone[];
+  milestoneProgress: ProjectOverview["milestoneProgress"];
 }) {
   const router = useRouter();
   const mutation = useWorkspaceWrite();
@@ -585,9 +591,17 @@ function MilestonePanel({
     (milestone) => milestone.id === edit?.milestone?.id,
   );
   return (
-    <section className="workspace-panel">
+    <section className="workspace-panel" aria-labelledby="milestones-heading">
       <div className="workspace-heading">
-        <h2>Milestones</h2>
+        <div>
+          <h2 id="milestones-heading">Milestones</h2>
+          {milestoneProgress.total > 0 && (
+            <p className="workspace-subtitle" role="status">
+              {milestoneProgress.completed} of {milestoneProgress.total}{" "}
+              complete
+            </p>
+          )}
+        </div>
         {!archived && (
           <button
             className="secondary-button"
