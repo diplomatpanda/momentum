@@ -600,7 +600,8 @@ function TemplatePreview({
       );
       onPendingIntent(null);
       setHasSavedIntent(false);
-      if (result.projectId) router.push(`/quests/projects/${result.projectId}`);
+      if (mode === "project" && result.projectId)
+        router.push(`/quests/projects/${result.projectId}`);
       else if (result.questIds?.[0])
         router.push(`/quests/${result.questIds[0]}`);
       else router.refresh();
