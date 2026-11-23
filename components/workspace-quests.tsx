@@ -2,7 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   PROJECT_STATES,
   workspaceLabel,
@@ -240,11 +246,25 @@ function SourceIssueNotice({
 function QuestViews({
   quests,
   projects = [],
+  milestones = [],
 }: {
   quests: Quest[];
   projects?: Project[];
+  milestones?: Milestone[];
 }) {
   const [view, setView] = useState<"board" | "list">("board");
+  const parentTitleCounts = titleCounts(
+    quests.map((quest) => ({ id: quest.id, title: quest.title })),
+  );
+  const milestoneTitleCounts = titleCounts(
+    milestones.length
+      ? milestones
+      : quests.flatMap((quest) =>
+          quest.milestoneId && quest.milestoneTitle
+            ? [{ id: quest.milestoneId, title: quest.milestoneTitle }]
+            : [],
+        ),
+  );
   return (
     <>
       <div className="workspace-toolbar">
@@ -276,7 +296,13 @@ function QuestViews({
         <ul className="workspace-list">
           {quests.map((quest) => (
             <li key={quest.id}>
-              <QuestCard quest={quest} projects={projects} showStatus />
+              <QuestCard
+                quest={quest}
+                projects={projects}
+                parentTitleCounts={parentTitleCounts}
+                milestoneTitleCounts={milestoneTitleCounts}
+                showStatus
+              />
             </li>
           ))}
         </ul>
@@ -293,7 +319,12 @@ function QuestViews({
                 <ul>
                   {lane.map((quest) => (
                     <li key={quest.id}>
-                      <QuestCard quest={quest} projects={projects} />
+                      <QuestCard
+                        quest={quest}
+                        projects={projects}
+                        parentTitleCounts={parentTitleCounts}
+                        milestoneTitleCounts={milestoneTitleCounts}
+                      />
                     </li>
                   ))}
                 </ul>
@@ -309,10 +340,14 @@ function QuestViews({
 function QuestCard({
   quest,
   projects,
+  parentTitleCounts,
+  milestoneTitleCounts,
   showStatus,
 }: {
   quest: Quest;
   projects: Project[];
+  parentTitleCounts?: Map<string, number>;
+  milestoneTitleCounts?: Map<string, number>;
   showStatus?: boolean;
 }) {
   const project = projects.find(({ id }) => id === quest.projectId);
@@ -320,6 +355,26 @@ function QuestCard({
     <Link className="workspace-quest-card" href={`/quests/${quest.id}`}>
       <strong>{quest.title}</strong>
       {project && <span>{project.name}</span>}
+      {quest.parentQuestTitle && quest.parentQuestId && (
+        <span>
+          Parent:{" "}
+          {disambiguatedTargetTitle(
+            quest.parentQuestTitle,
+            quest.parentQuestId,
+            parentTitleCounts ?? new Map(),
+          )}
+        </span>
+      )}
+      {quest.milestoneTitle && quest.milestoneId && (
+        <span>
+          Milestone:{" "}
+          {disambiguatedTargetTitle(
+            quest.milestoneTitle,
+            quest.milestoneId,
+            milestoneTitleCounts ?? new Map(),
+          )}
+        </span>
+      )}
       {showStatus && <span>{workspaceLabel(quest.status)}</span>}
       {quest.estimateMinutes !== null && (
         <span>{quest.estimateMinutes} min</span>
@@ -627,7 +682,8 @@ export function ProjectPage({
             </button>
           )}
         </div>
-        <QuestViews quests={quests} />
+        <ProjectGroupingSummary quests={quests} milestones={milestones} />
+        <QuestViews quests={quests} milestones={milestones} />
       </section>
       {edit && (
         <WorkspaceForm
@@ -658,6 +714,81 @@ export function ProjectPage({
         />
       )}
     </div>
+  );
+}
+
+function disambiguatedTargetTitle(
+  title: string,
+  id: string,
+  counts: Map<string, number>,
+) {
+  return counts.get(title)! > 1 ? `${title} · ${id.slice(0, 8)}` : title;
+}
+
+function titleCounts(items: Array<{ id: string; title: string }>) {
+  const counts = new Map<string, number>();
+  for (const item of items)
+    counts.set(item.title, (counts.get(item.title) ?? 0) + 1);
+  return counts;
+}
+
+function ProjectGroupingSummary({
+  quests,
+  milestones,
+}: {
+  quests: Quest[];
+  milestones: Milestone[];
+}) {
+  if (!quests.some((quest) => quest.milestoneId || quest.parentQuestId))
+    return null;
+  const questTitleCounts = titleCounts(
+    quests.map((quest) => ({ id: quest.id, title: quest.title })),
+  );
+  const milestoneTitleCounts = titleCounts(milestones);
+  const groups = new Map<string, { label: string; count: number }>();
+  for (const quest of quests) {
+    const key = `${quest.milestoneId ?? ""}:${quest.parentQuestId ?? ""}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.count += 1;
+      continue;
+    }
+    const labels = [
+      quest.milestoneTitle && quest.milestoneId
+        ? `Milestone: ${disambiguatedTargetTitle(
+            quest.milestoneTitle,
+            quest.milestoneId,
+            milestoneTitleCounts,
+          )}`
+        : null,
+      quest.parentQuestTitle && quest.parentQuestId
+        ? `Parent: ${disambiguatedTargetTitle(
+            quest.parentQuestTitle,
+            quest.parentQuestId,
+            questTitleCounts,
+          )}`
+        : null,
+    ].filter((label): label is string => Boolean(label));
+    const label = labels.join(" · ") || "Ungrouped";
+    groups.set(key, { label, count: 1 });
+  }
+  return (
+    <section
+      className="workspace-grouping-summary"
+      aria-labelledby="project-grouping-heading"
+    >
+      <h3 id="project-grouping-heading">Grouping</h3>
+      <ul>
+        {[...groups.entries()].map(([key, { label, count }]) => (
+          <li key={key}>
+            <strong>{label}</strong>
+            <span>
+              {count} {count === 1 ? "quest" : "quests"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -794,7 +925,7 @@ export function QuestPage({
   view: QuestView;
   children?: ReactNode;
 }) {
-  const { quest, projects, projectQuests } = view;
+  const { quest, projects, projectQuests, projectMilestones } = view;
   const project = projects.find(({ id }) => id === quest.projectId);
   const [edit, setEdit] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setEdit(null), []);
@@ -844,6 +975,13 @@ export function QuestPage({
           </p>
         )}
       </section>
+      <QuestGroupingPanel
+        key={`${quest.version}:${quest.parentQuestId ?? ""}:${quest.milestoneId ?? ""}`}
+        quest={quest}
+        candidates={projectQuests}
+        milestones={projectMilestones}
+        editable={project?.state !== "archived"}
+      />
       <QuestPrerequisitePanel
         quest={quest}
         candidates={projectQuests}
@@ -859,6 +997,110 @@ export function QuestPage({
         />
       )}
     </div>
+  );
+}
+
+function QuestGroupingPanel({
+  quest,
+  candidates,
+  milestones,
+  editable,
+}: {
+  quest: Quest;
+  candidates: Quest[];
+  milestones: Milestone[];
+  editable: boolean;
+}) {
+  const router = useRouter();
+  const mutation = useWorkspaceWrite();
+  const [parentQuestId, setParentQuestId] = useState(quest.parentQuestId ?? "");
+  const [milestoneId, setMilestoneId] = useState(quest.milestoneId ?? "");
+  const parentTitleCounts = titleCounts(
+    candidates.map((candidate) => ({
+      id: candidate.id,
+      title: candidate.title,
+    })),
+  );
+  const milestoneTitleCounts = titleCounts(milestones);
+  const save = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void mutation.save(async () => {
+      await workspaceWrite(`/api/quests/${quest.id}`, "PATCH", {
+        version: quest.version,
+        parentQuestId: parentQuestId || null,
+        milestoneId: milestoneId || null,
+      });
+      router.refresh();
+    });
+  };
+  return (
+    <section
+      className="workspace-panel"
+      aria-labelledby="quest-grouping-heading"
+    >
+      <h2 id="quest-grouping-heading">Quest grouping</h2>
+      <p className="workspace-subtitle">
+        Keep related work together without changing its status or run.
+      </p>
+      {editable ? (
+        <form className="workspace-grouping-form" onSubmit={save}>
+          <label>
+            Parent quest
+            <select
+              value={parentQuestId}
+              disabled={mutation.pending}
+              onChange={(event) => setParentQuestId(event.currentTarget.value)}
+            >
+              <option value="">No parent quest</option>
+              {candidates
+                .filter((candidate) => candidate.id !== quest.id)
+                .map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {disambiguatedTargetTitle(
+                      candidate.title,
+                      candidate.id,
+                      parentTitleCounts,
+                    )}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Milestone
+            <select
+              value={milestoneId}
+              disabled={mutation.pending}
+              onChange={(event) => setMilestoneId(event.currentTarget.value)}
+            >
+              <option value="">No milestone</option>
+              {milestones.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {disambiguatedTargetTitle(
+                    item.title,
+                    item.id,
+                    milestoneTitleCounts,
+                  )}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="primary-button"
+            type="submit"
+            disabled={mutation.pending}
+          >
+            {mutation.pending ? "Saving…" : "Save grouping"}
+          </button>
+        </form>
+      ) : (
+        <p>Restore the project before changing grouping.</p>
+      )}
+      {mutation.error && (
+        <p className="workspace-notice" role="alert">
+          {mutation.error}
+        </p>
+      )}
+    </section>
   );
 }
 

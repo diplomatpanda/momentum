@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping')`,
     );
-    if (migration.length !== 18)
+    if (migration.length !== 19)
       throw new Error("Required migrations are not applied");
     await db.execute(
       sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version FROM content_items LIMIT 0`,
@@ -18,7 +18,7 @@ export async function GET() {
       sql`SELECT id, name, state, last_decision, next_action, checkpoint_at, version FROM projects LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT id, project_id, title, status, version FROM quests LIMIT 0`,
+      sql`SELECT id, project_id, parent_quest_id, milestone_id, title, status, version FROM quests LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, project_id, quest_id, prerequisite_quest_id, removed_at, version FROM quest_prerequisites LIMIT 0`,
