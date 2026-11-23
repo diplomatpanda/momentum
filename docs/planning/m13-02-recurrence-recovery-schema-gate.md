@@ -34,6 +34,12 @@ two existing SQL shapes to the profile without writing or enabling runtime
 recovery. A missing or stale pinned template and any non-`local` owner scope
 are rejected before a profile is produced.
 
+The proof fixture uses the currently documented profile request-ID tuple. A
+command-produced row whose generated IDs were derived with a different tuple
+(for example, an occurrence database ID or a different child process label)
+fails profile validation rather than being silently rewritten; reconciling
+that runtime/profile generator is a separate held compatibility task.
+
 ## Required predecessor handoff
 
 Before implementation, the integration branch must provide all of the
