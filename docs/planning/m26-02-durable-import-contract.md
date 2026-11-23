@@ -180,10 +180,11 @@ operation is never reported as applied. An already committed receipt returns
 the prior result; a different payload for the same key is a conflict.
 
 The migration also enforces the batch boundary in the database: each receipt's
-`(batch_id, entry_id)` and `(batch_id, sequence)` must resolve to the same
-ledger batch and sequence. Receipt rows are append-only; a database trigger
-rejects direct `UPDATE` and `DELETE` attempts. Drizzle mirrors these foreign
-keys and composite uniqueness for query-time type/schema parity. Semantic
+single `(batch_id, entry_id, sequence)` foreign key must resolve to the exact
+ledger entry and sequence, preventing a same-batch entry/sequence mix-up.
+Receipt rows are append-only; a database trigger rejects direct `UPDATE` and
+`DELETE` attempts. Drizzle mirrors this foreign key and composite uniqueness
+for query-time type/schema parity. Semantic
 limits remain DAL-only: the synthetic plan validator bounds entry count,
 candidate count, mapping keys/bytes, and the allowed JSON object shapes before
 persisting them; JSONB itself is not treated as an unbounded approval surface.

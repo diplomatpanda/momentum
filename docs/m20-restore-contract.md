@@ -84,6 +84,10 @@ before ordered attachment references. Replay compares attachment metadata and
 reuses immutable bytes. Mismatch fails before the transaction and cannot
 create a new database reference. No production restore, vault read, or
 ambient `MOMENTUM_ASSET_ROOT` fallback is allowed.
+The destination advisory fence is held through the locked destination
+comparison: divergent state fails before media publication, while an equal
+replay may verify or repair its already-authorized immutable bytes before
+returning.
 
 The M13 prerequisite schema has no prerequisite-specific event table or event
 payload contract. This slice therefore restores the versioned prerequisite row

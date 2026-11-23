@@ -1580,10 +1580,6 @@ export async function restoreToDisposable({
       throw new Error(
         "note relation bundle requires the 0020_note_relations migration",
       );
-    // Keep the advisory destination fence while publishing bytes. A second
-    // restore may pass the initial empty preflight, but it cannot provision
-    // until this transaction has committed and revalidated the destination.
-    const provisionedMedia = await provisionMedia(plan, assetRoot);
     await companionIdentity(tx, plan.rows);
     const counts = await destinationCounts(tx, {
       includeNoteRelations: destination.hasNoteRelationsSchema,
@@ -1612,11 +1608,14 @@ export async function restoreToDisposable({
     const actualMedia = await existingMediaRows(tx);
     const actualBlobs = await existingMediaBlobs(tx);
     if (hasRows(counts)) {
-      if (
-        equalRows(plan.orderedRows, actual) &&
-        equalMediaRows(plan.mediaAttachments, actualMedia) &&
-        equalMediaBlobs(plan.mediaAttachments, actualBlobs)
-      )
+      const rowsEqual = equalRows(plan.orderedRows, actual);
+      const mediaEqual = equalMediaRows(plan.mediaAttachments, actualMedia);
+      const blobsEqual = equalMediaBlobs(plan.mediaAttachments, actualBlobs);
+      if (rowsEqual && mediaEqual && blobsEqual) {
+        // Replay verification/repair remains allowed, but only after the
+        // locked destination has been proven equal. Divergent state fails
+        // before any filesystem publication.
+        const provisionedMedia = await provisionMedia(plan, assetRoot);
         return {
           mode: "replay",
           counts: plan.counts,
@@ -1627,10 +1626,15 @@ export async function restoreToDisposable({
             : 0,
           mediaChecksums: provisionedMedia.map((entry) => entry.checksumSha256),
         };
+      }
       throw new Error(
-        `destination is nonempty or conflicts with the bundle (${equalRows(plan.orderedRows, actual) ? "media attachment or blob mismatch" : firstRowMismatch(plan.orderedRows, actual)})`,
+        `destination is nonempty or conflicts with the bundle (${rowsEqual ? "media attachment or blob mismatch" : firstRowMismatch(plan.orderedRows, actual)})`,
       );
     }
+    // Keep the advisory destination fence while publishing bytes. A second
+    // restore may pass the initial empty preflight, but it cannot provision
+    // until this transaction has revalidated the still-empty destination.
+    const provisionedMedia = await provisionMedia(plan, assetRoot);
     for (const row of plan.orderedRows)
       await insertRow(tx, row, {
         hasGroupingSchema: destination.hasGroupingSchema,

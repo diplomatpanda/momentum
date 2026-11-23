@@ -72,7 +72,8 @@ CREATE TABLE import_ledger_entries (
   CONSTRAINT import_ledger_relation_shape CHECK (
     canonical_relation_id IS NULL OR entry_kind = 'link'
   ),
-  UNIQUE (batch_id, id)
+  UNIQUE (batch_id, id),
+  UNIQUE (batch_id, id, sequence)
 );
 
 CREATE INDEX import_ledger_batch_status_idx
@@ -117,13 +118,9 @@ CREATE TABLE import_operation_receipts (
   UNIQUE (batch_id, operation, entry_id),
   UNIQUE (batch_id, operation, sequence),
   UNIQUE (request_id),
-  CONSTRAINT import_receipts_entry_batch_fk
-    FOREIGN KEY (batch_id, entry_id)
-    REFERENCES import_ledger_entries(batch_id, id)
-    ON DELETE RESTRICT,
-  CONSTRAINT import_receipts_sequence_batch_fk
-    FOREIGN KEY (batch_id, sequence)
-    REFERENCES import_ledger_entries(batch_id, sequence)
+  CONSTRAINT import_receipts_entry_sequence_batch_fk
+    FOREIGN KEY (batch_id, entry_id, sequence)
+    REFERENCES import_ledger_entries(batch_id, id, sequence)
     ON DELETE RESTRICT
 );
 

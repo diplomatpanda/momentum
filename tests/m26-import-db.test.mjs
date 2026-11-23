@@ -42,6 +42,7 @@ test(
       const batchA = randomUUID();
       const batchB = randomUUID();
       const entryA = randomUUID();
+      const entryA2 = randomUUID();
       const entryB = randomUUID();
       const batchValues = (id, suffix) => [
         id,
@@ -65,18 +66,19 @@ test(
              ${batchValues(id, suffix)[4]}, '{}'::jsonb, ${"f".repeat(64)})
         `;
       }
-      const insertEntry = async (id, batchId, sourceKey) => {
+      const insertEntry = async (id, batchId, sequence, sourceKey) => {
         await database.sql`
           INSERT INTO import_ledger_entries
             (id, batch_id, sequence, source_key, entry_kind, source_path,
              source_checksum, planned_fingerprint, decision)
           VALUES
-            (${id}, ${batchId}, 1, ${sourceKey}, 'project', 'projects/test.md',
+            (${id}, ${batchId}, ${sequence}, ${sourceKey}, 'project', 'projects/test.md',
              ${"1".repeat(64)}, ${"2".repeat(64)}, 'create')
         `;
       };
-      await insertEntry(entryA, batchA, "vault:projects/A.md");
-      await insertEntry(entryB, batchB, "vault:projects/B.md");
+      await insertEntry(entryA, batchA, 1, "vault:projects/A.md");
+      await insertEntry(entryA2, batchA, 2, "vault:projects/A-2.md");
+      await insertEntry(entryB, batchB, 1, "vault:projects/B.md");
 
       const receiptValues = (batchId, entryId, sequence, requestId) => ({
         id: randomUUID(),
@@ -96,7 +98,7 @@ test(
              ${crossBatch.entryId}, 'apply', ${crossBatch.requestId},
              'created', ${"3".repeat(64)})
         `,
-        /import_receipts_entry_batch_fk|foreign key/i,
+        /import_receipts_entry_sequence_batch_fk|foreign key/i,
       );
       const wrongSequence = receiptValues(batchA, entryA, 2, randomUUID());
       await assert.rejects(

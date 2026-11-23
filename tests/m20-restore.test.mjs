@@ -1046,6 +1046,49 @@ test(
 );
 
 test(
+  "divergent media restore rejects before publishing orphan bytes",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "divergent-media");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticMediaFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_media_divergent",
+        async (database) => {
+          const now = new Date("2026-01-01T00:00:00Z");
+          await database.sql`
+            INSERT INTO projects
+              (id, owner_key, request_id, name, description, state,
+               last_decision, next_action, created_at, updated_at, version)
+            VALUES
+              ('00000000-0000-4000-8000-000000000001', 'local', ${randomUUID()},
+               'Divergent existing project', 'Existing state', 'paused', '', '',
+               ${now}, ${now}, 1)
+          `;
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: database.restoreSandbox,
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /destination is nonempty or conflicts with the bundle/,
+          );
+          await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "media restore provisions verified private bytes before references and proves mismatch has no new refs",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
   async () => {

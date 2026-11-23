@@ -846,6 +846,9 @@ export const importLedgerEntries = pgTable(
     batchSequenceUnique: unique(
       "import_ledger_entries_batch_sequence_unique",
     ).on(table.batchId, table.sequence),
+    batchEntrySequenceUnique: unique(
+      "import_ledger_entries_batch_entry_sequence_unique",
+    ).on(table.batchId, table.id, table.sequence),
     batchFk: foreignKey({
       name: "import_ledger_entries_batch_fk",
       columns: [table.batchId],
@@ -929,15 +932,14 @@ export const importOperationReceipts = pgTable(
       columns: [table.batchId],
       foreignColumns: [importBatches.id],
     }),
-    entryBatchFk: foreignKey({
-      name: "import_receipts_entry_batch_fk",
-      columns: [table.batchId, table.entryId],
-      foreignColumns: [importLedgerEntries.batchId, importLedgerEntries.id],
-    }),
-    sequenceBatchFk: foreignKey({
-      name: "import_receipts_sequence_batch_fk",
-      columns: [table.batchId, table.sequence],
-      foreignColumns: [importLedgerEntries.batchId, importLedgerEntries.sequence],
+    entrySequenceBatchFk: foreignKey({
+      name: "import_receipts_entry_sequence_batch_fk",
+      columns: [table.batchId, table.entryId, table.sequence],
+      foreignColumns: [
+        importLedgerEntries.batchId,
+        importLedgerEntries.id,
+        importLedgerEntries.sequence,
+      ],
     }),
     operationEntryIdx: unique(
       "import_receipts_batch_operation_entry_idx",
