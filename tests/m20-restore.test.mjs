@@ -1008,6 +1008,66 @@ test(
 );
 
 test(
+  "0024 restore retains the 0023 template and provenance preflight gates",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "interaction-template-target");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticGroupingMediaFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_interaction_templates",
+        async (database) => {
+          const templateId = randomUUID();
+          await database.sql`
+            INSERT INTO project_templates
+              (id, request_id, name, created_at, updated_at)
+            VALUES
+              (${templateId}, ${randomUUID()}, 'Synthetic template', now(), now())
+          `;
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: database.restoreSandbox,
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /workspace template state outside the portable restore contract/,
+          );
+          await database.sql`DELETE FROM project_templates WHERE id=${templateId}`;
+          await database.sql`
+            INSERT INTO projects
+              (id, request_id, name, state, source_template_id,
+               source_template_kind, source_template_version, created_at,
+               updated_at)
+            VALUES
+              (${randomUUID()}, ${randomUUID()}, 'Synthetic project', 'idea',
+               ${templateId}, 'project', 1, now(), now())
+          `;
+          await assert.rejects(
+            async () =>
+              restoreToDisposable({
+                sandbox: await database.openRestoreSandbox(),
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /workspace template provenance outside the portable restore contract/,
+          );
+          await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "0022 restore rejects existing Discover decisions before provisioning bytes",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
   async () => {

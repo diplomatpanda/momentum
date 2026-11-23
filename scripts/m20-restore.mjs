@@ -877,10 +877,11 @@ async function assertDisposableDestination(tx, state) {
     ...templateMigrationIds,
     INTERACTIONS_MIGRATION,
   ];
-  const hasTemplateSchema =
-    canonicalJson(migrationIds) === canonicalJson(templateMigrationIds);
   const hasInteractionsSchema =
     canonicalJson(migrationIds) === canonicalJson(interactionsMigrationIds);
+  const hasTemplateSchema =
+    canonicalJson(migrationIds) === canonicalJson(templateMigrationIds) ||
+    hasInteractionsSchema;
   const hasRelevanceSchema =
     canonicalJson(migrationIds) === canonicalJson(relevanceMigrationIds) ||
     hasTemplateSchema ||
@@ -948,6 +949,21 @@ async function assertDisposableDestination(tx, state) {
         "destination contains durable Movement state outside the portable restore contract",
       );
   }
+  if (hasInteractionsSchema) {
+    const [interactionState] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM person_interactions
+        UNION ALL SELECT 1 FROM person_interaction_versions
+        UNION ALL SELECT 1 FROM person_interaction_sources
+        UNION ALL SELECT 1 FROM person_relationships
+        UNION ALL SELECT 1 FROM person_relationship_removals
+      ) AS present
+    `;
+    if (interactionState?.present !== false)
+      throw new Error(
+        "destination contains durable M25 interaction state outside the portable restore contract",
+      );
+  }
   if (hasPeopleSchema) {
     const [peopleState] = await tx`
       SELECT EXISTS (
@@ -962,21 +978,6 @@ async function assertDisposableDestination(tx, state) {
     if (peopleState?.present !== false)
       throw new Error(
         "destination contains durable People state outside the portable restore contract",
-      );
-  }
-  if (hasInteractionsSchema) {
-    const [interactionState] = await tx`
-      SELECT EXISTS (
-        SELECT 1 FROM person_interactions
-        UNION ALL SELECT 1 FROM person_interaction_versions
-        UNION ALL SELECT 1 FROM person_interaction_sources
-        UNION ALL SELECT 1 FROM person_relationships
-        UNION ALL SELECT 1 FROM person_relationship_removals
-      ) AS present
-    `;
-    if (interactionState?.present !== false)
-      throw new Error(
-        "destination contains durable M25 interaction state outside the portable restore contract",
       );
   }
   if (hasRelevanceSchema) {

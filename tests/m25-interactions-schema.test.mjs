@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const runDisposable = Boolean(process.env.TEST_DATABASE_URL);
@@ -14,13 +15,21 @@ test(
       "momentum_m25_interactions",
       async ({ sql, url }) => {
         process.env.DATABASE_URL = url;
+        const { createJiti } = await import("jiti");
+        const jiti = createJiti(import.meta.url, {
+          alias: {
+            "server-only": fileURLToPath(
+              new URL("./fixtures/server-only-empty.mjs", import.meta.url),
+            ),
+          },
+        });
         const {
           createInteraction,
           createRelationship,
           getInteraction,
           removeRelationship,
           updateInteraction,
-        } = await import("../lib/db/people-interactions.ts");
+        } = await jiti.import("../lib/db/people-interactions.ts");
         const now = new Date().toISOString();
         const personId = randomUUID();
         const itemId = randomUUID();
@@ -146,6 +155,18 @@ test(
             }),
           /supplied together/i,
         );
+        await assert.rejects(
+          () =>
+            createInteraction({
+              requestId: randomUUID(),
+              personId,
+              occurredAt: "2026-11-23T15:00:00.000Z",
+              summary: "Invalid civil date.",
+              channel: "call",
+              followUpOn: "2026-02-30",
+            }),
+          /ISO date/i,
+        );
 
         const preserved = await updateInteraction(created.interaction.id, {
           version: 1,
@@ -154,6 +175,24 @@ test(
         assert.equal(preserved.conflict, false);
         assert.equal(preserved.interaction.version, 2);
         assert.equal(preserved.interaction.sourceItemId, itemId);
+        await assert.rejects(
+          () =>
+            updateInteraction(created.interaction.id, {
+              version: 2,
+              sourceItemId: null,
+              sourceItemVersion: 1,
+            }),
+          /supplied together/i,
+        );
+        await assert.rejects(
+          () =>
+            updateInteraction(created.interaction.id, {
+              version: 2,
+              sourceItemId: itemId,
+              sourceItemVersion: null,
+            }),
+          /supplied together/i,
+        );
         const updated = await updateInteraction(created.interaction.id, {
           version: 2,
           sourceItemId: null,
@@ -185,7 +224,7 @@ test(
               requestId: relationshipRequest,
               personId,
               targetKind: "library",
-              targetId: itemId,
+              targetId: randomUUID(),
             }),
           /different relationship/i,
         );

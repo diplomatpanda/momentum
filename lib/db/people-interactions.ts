@@ -124,10 +124,19 @@ function iso(value: unknown, label: string) {
 
 function dateOnly(value: string | null | undefined) {
   if (value === undefined || value === null || value === "") return null;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value))
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match)
     throw new InteractionInputError("followUpOn must be an ISO date.");
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  if (Number.isNaN(parsed.getTime()))
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  )
     throw new InteractionInputError("followUpOn must be an ISO date.");
   return value;
 }
@@ -157,8 +166,13 @@ function sourcePair(
     throw new InteractionInputError(
       "sourceItemId and sourceItemVersion must be supplied together.",
     );
-  if (input.sourceItemId === null || input.sourceItemVersion === null)
+  if (input.sourceItemId === null || input.sourceItemVersion === null) {
+    if (input.sourceItemId !== null || input.sourceItemVersion !== null)
+      throw new InteractionInputError(
+        "sourceItemId and sourceItemVersion must be supplied together.",
+      );
     return { id: null, version: null } as const;
+  }
   if (
     typeof input.sourceItemId !== "string" ||
     !input.sourceItemId.trim() ||
@@ -636,10 +650,9 @@ async function readRelationship(
 
 export async function createRelationship(input: CreateRelationshipInput) {
   const ownerKey = owner(input.ownerKey);
+  const column = targetColumn(input.targetKind);
   const { sql } = getDb();
   return sql.begin(async (tx) => {
-    await requirePerson(tx, input.personId, ownerKey, true);
-    await requireTarget(tx, ownerKey, input.targetKind, input.targetId, true);
     const [replayed] =
       await tx`SELECT * FROM person_relationships WHERE request_id=${input.requestId} AND owner_key=${ownerKey}`;
     if (replayed) {
@@ -654,6 +667,8 @@ export async function createRelationship(input: CreateRelationshipInput) {
         );
       return { relationship: current, created: false as const };
     }
+    await requirePerson(tx, input.personId, ownerKey, true);
+    await requireTarget(tx, ownerKey, input.targetKind, input.targetId, true);
     const duplicate =
       column === "library_item_id"
         ? await tx`SELECT * FROM person_relationships WHERE owner_key=${ownerKey} AND person_id=${input.personId} AND library_item_id=${input.targetId} AND removed_at IS NULL`
