@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS weekly_weeks (
   owner_key TEXT NOT NULL DEFAULT 'local' CHECK (owner_key = 'local'),
   week_start DATE NOT NULL,
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+  CHECK (EXTRACT(ISODOW FROM week_start) = 1),
   PRIMARY KEY (owner_key, week_start)
 );
 

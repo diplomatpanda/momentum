@@ -321,15 +321,17 @@ test.describe("M22 weekly shortlist contract", () => {
       await firstMove.focus();
       await firstMove.press("Enter");
       await page.getByRole("button", { name: "Save list" }).click();
-      await expect(page.getByRole("alert")).toContainText("saved", {
+      await expect(
+        page.locator(".weekly-shortlist").getByRole("alert"),
+      ).toContainText("saved", {
         ignoreCase: true,
       });
 
       await second.getByRole("button", { name: "Remove" }).last().click();
       await second.getByRole("button", { name: "Save list" }).click();
-      await expect(second.getByRole("alert")).toContainText(
-        "draft is preserved",
-      );
+      await expect(
+        second.locator(".weekly-shortlist").getByRole("alert"),
+      ).toContainText("draft is preserved");
       await expect(second.getByText("Saved version 2")).toBeVisible();
       await expect(second.getByRole("link", { name: "UI Beta" })).toBeVisible();
       await expect(second.getByRole("link", { name: "UI Alpha" })).toHaveCount(

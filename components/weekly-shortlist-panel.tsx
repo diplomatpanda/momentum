@@ -30,6 +30,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const date = useMemo(() => localCivilDate(), []);
   const load = useCallback(async () => {
@@ -80,7 +81,17 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       title: titleFor(id, workspace.quests),
       status:
         workspace.quests.find((quest) => quest.id === id)?.status ?? "ready",
-      project: null,
+      project: (() => {
+        const projectId = workspace.quests.find(
+          (quest) => quest.id === id,
+        )?.projectId;
+        const project = workspace.projects.find(
+          (item) => item.id === projectId,
+        );
+        return project
+          ? { id: project.id, name: project.name, state: project.state }
+          : null;
+      })(),
       source: null,
     };
 
@@ -97,7 +108,8 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   }
 
   async function save() {
-    if (!week || saving) return;
+    if (!week || saving || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setNotice(null);
     try {
@@ -142,6 +154,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
           : "Weekly list could not be saved.",
       );
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -164,7 +177,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
             className="secondary-button"
             type="button"
             onClick={() => setRefreshToken((value) => value + 1)}
-            disabled={loading}
+            disabled={loading || saving}
           >
             Refresh
           </button>
@@ -201,6 +214,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
             <select
               id="weekly-quest-add"
               value={selected}
+              disabled={loading || saving}
               onChange={(event) => setSelected(event.target.value)}
             >
               <option value="">Choose a quest</option>
@@ -213,7 +227,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
             <button
               className="secondary-button"
               type="button"
-              disabled={!selected}
+              disabled={!selected || saving}
               onClick={() => {
                 setDraft((current) => {
                   const next = [...current, selected];
@@ -232,6 +246,11 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
             <ol className="weekly-shortlist-list">
               {draft.map((id, index) => {
                 const quest = questFor(id);
+                const knownWorkspaceQuest = workspace.quests.find(
+                  (item) => item.id === id,
+                );
+                const knownSourceId =
+                  quest.source?.id ?? knownWorkspaceQuest?.sourceItemId;
                 return (
                   <li key={id} className="weekly-shortlist-item">
                     <div className="weekly-shortlist-copy">
@@ -261,6 +280,10 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
                             {quest.source.status === "archived" &&
                               " · archived"}
                           </>
+                        ) : knownSourceId ? (
+                          <Link href={`/library/${knownSourceId}`}>
+                            Source (details loading)
+                          </Link>
                         ) : (
                           "No source linked"
                         )}
@@ -274,7 +297,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
                         type="button"
                         className="secondary-button"
                         onClick={() => move(id, -1)}
-                        disabled={index === 0}
+                        disabled={index === 0 || saving}
                       >
                         Move up
                       </button>
@@ -282,13 +305,14 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
                         type="button"
                         className="secondary-button"
                         onClick={() => move(id, 1)}
-                        disabled={index === draft.length - 1}
+                        disabled={index === draft.length - 1 || saving}
                       >
                         Move down
                       </button>
                       <button
                         type="button"
                         className="secondary-button"
+                        disabled={saving}
                         onClick={() =>
                           setDraft((current) => {
                             const next = current.filter(
