@@ -80,7 +80,7 @@ async function assertOutputTarget(exportRoot, output) {
   return destination;
 }
 
-async function readPublishedAsset(assetRoot, attachment) {
+export async function readPublishedAsset(assetRoot, attachment) {
   if (!safeAttachmentPath(attachment.path))
     fail("unsafe_attachment_path", "attachment path is not canonical");
   const checksum = attachment.sha256;

@@ -1,4 +1,5 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, asc, eq, lt, sql } from "drizzle-orm";
 import {
   AssetStorageError,
   MAX_ASSET_MAX_BYTES,
@@ -23,6 +24,8 @@ import {
 export const CANONICAL_ASSET_OWNER = "local";
 const SYNTHETIC_ATTACHMENT_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const MAX_GALLERY_POSITION = 2_147_483_647;
+export const MAX_ATTACHMENT_VERSION = 2_147_483_647;
 
 export type CreateAttachmentInput = {
   itemId: string;
@@ -46,6 +49,42 @@ export function canonicalSyntheticAttachmentSourceKey(attachmentId: string) {
   return `m26:attachment:${attachmentId.toLowerCase()}`;
 }
 
+export type GalleryExpectedRow = {
+  id: string;
+  version: number;
+  sourceKey: string;
+  position: number;
+};
+
+export type GalleryNextOrder = {
+  id: string;
+  position: number;
+};
+
+export type ReorderGalleryResult = {
+  attachments: ContentItemAttachment[];
+  fingerprint: string;
+  conflict: boolean;
+};
+
+/** Hash only the ordered, mutable gallery identity used by M26 snapshots. */
+export function galleryFingerprint(
+  rows: readonly Pick<
+    ContentItemAttachment,
+    "id" | "sourceKey" | "version" | "position"
+  >[],
+) {
+  const tuples = rows.map((row) => [
+    row.id,
+    row.sourceKey,
+    row.version,
+    row.position,
+  ]);
+  return createHash("sha256")
+    .update(JSON.stringify(tuples), "utf8")
+    .digest("hex");
+}
+
 function validateInput(input: CreateAttachmentInput) {
   validateSourceKey(input.sourceKey);
   const originalReference = normalizeOriginalReference(input.originalReference);
@@ -57,7 +96,11 @@ function validateInput(input: CreateAttachmentInput) {
     input.byteSize > MAX_ASSET_MAX_BYTES
   )
     throw new Error("Invalid asset byte size.");
-  if (!Number.isInteger(input.position) || input.position < 0)
+  if (
+    !Number.isSafeInteger(input.position) ||
+    input.position < 0 ||
+    input.position > MAX_GALLERY_POSITION
+  )
     throw new Error("Invalid asset position.");
   if (!input.detectedMediaType || input.detectedMediaType.includes("\0"))
     throw new Error("Invalid detected media type.");
@@ -66,6 +109,21 @@ function validateInput(input: CreateAttachmentInput) {
   if (input.caption?.includes("\0"))
     throw new Error("Invalid attachment caption.");
   return { ...input, originalReference };
+}
+
+function attachmentMatchesInput(
+  row: ContentItemAttachment,
+  input: ReturnType<typeof validateInput>,
+) {
+  return (
+    row.originalReference === input.originalReference &&
+    row.sourceMediaType === (input.sourceMediaType ?? null) &&
+    row.detectedMediaType === input.detectedMediaType &&
+    row.checksumSha256 === input.checksumSha256 &&
+    row.byteSize === input.byteSize &&
+    row.position === input.position &&
+    row.caption === (input.caption ?? null)
+  );
 }
 
 function validateOwner(ownerKey = CANONICAL_ASSET_OWNER) {
@@ -237,93 +295,82 @@ export async function createContentItemAttachment(
       "Attachment metadata media type does not match its published bytes.",
     );
   const { db } = getDb();
-  const [item] = await db
-    .select({ id: contentItems.id })
-    .from(contentItems)
-    .where(
-      and(
-        eq(contentItems.id, valid.itemId),
-        eq(contentItems.ownerKey, CANONICAL_ASSET_OWNER),
-      ),
-    )
-    .limit(1);
-  if (!item) throw new Error("Library item not found.");
-  const [existing] = await db
-    .select()
-    .from(contentItemAttachments)
-    .where(
-      and(
-        eq(contentItemAttachments.ownerKey, CANONICAL_ASSET_OWNER),
-        eq(contentItemAttachments.contentItemId, valid.itemId),
-        eq(contentItemAttachments.sourceKey, valid.sourceKey),
-      ),
-    )
-    .limit(1);
-  if (existing) {
-    const same =
-      existing.originalReference === valid.originalReference &&
-      existing.sourceMediaType === (valid.sourceMediaType ?? null) &&
-      existing.detectedMediaType === valid.detectedMediaType &&
-      existing.checksumSha256 === valid.checksumSha256 &&
-      existing.byteSize === valid.byteSize &&
-      existing.position === valid.position &&
-      existing.caption === (valid.caption ?? null);
-    if (!same)
+  return db.transaction(async (tx) => {
+    // Reorder locks the parent before children. Keep creation in that same
+    // order so a child cannot appear between the reorder snapshot and apply.
+    const [item] = await tx
+      .select({ id: contentItems.id })
+      .from(contentItems)
+      .where(
+        and(
+          eq(contentItems.id, valid.itemId),
+          eq(contentItems.ownerKey, CANONICAL_ASSET_OWNER),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!item) throw new Error("Library item not found.");
+    const [existing] = await tx
+      .select()
+      .from(contentItemAttachments)
+      .where(
+        and(
+          eq(contentItemAttachments.ownerKey, CANONICAL_ASSET_OWNER),
+          eq(contentItemAttachments.contentItemId, valid.itemId),
+          eq(contentItemAttachments.sourceKey, valid.sourceKey),
+        ),
+      )
+      .limit(1);
+    if (existing) {
+      if (!attachmentMatchesInput(existing, valid))
+        throw new Error(
+          "Attachment source key already exists with different metadata.",
+        );
+      return existing;
+    }
+    const [row] = await tx
+      .insert(contentItemAttachments)
+      .values({
+        id: crypto.randomUUID(),
+        ownerKey: CANONICAL_ASSET_OWNER,
+        contentItemId: valid.itemId,
+        sourceKey: valid.sourceKey,
+        originalReference: valid.originalReference,
+        sourceMediaType: valid.sourceMediaType ?? null,
+        detectedMediaType: valid.detectedMediaType,
+        checksumSha256: valid.checksumSha256,
+        byteSize: valid.byteSize,
+        position: valid.position,
+        caption: valid.caption ?? null,
+        version: 1,
+      })
+      .onConflictDoNothing({
+        target: [
+          contentItemAttachments.ownerKey,
+          contentItemAttachments.contentItemId,
+          contentItemAttachments.sourceKey,
+        ],
+      })
+      .returning();
+    if (row) return row;
+    const [retry] = await tx
+      .select()
+      .from(contentItemAttachments)
+      .where(
+        and(
+          eq(contentItemAttachments.ownerKey, CANONICAL_ASSET_OWNER),
+          eq(contentItemAttachments.contentItemId, valid.itemId),
+          eq(contentItemAttachments.sourceKey, valid.sourceKey),
+        ),
+      )
+      .limit(1);
+    if (!retry) throw new Error("Attachment was not created.");
+    if (!attachmentMatchesInput(retry, valid))
       throw new Error(
         "Attachment source key already exists with different metadata.",
       );
-    return existing;
-  }
-  const [row] = await db
-    .insert(contentItemAttachments)
-    .values({
-      id: crypto.randomUUID(),
-      ownerKey: CANONICAL_ASSET_OWNER,
-      contentItemId: valid.itemId,
-      sourceKey: valid.sourceKey,
-      originalReference: valid.originalReference,
-      sourceMediaType: valid.sourceMediaType ?? null,
-      detectedMediaType: valid.detectedMediaType,
-      checksumSha256: valid.checksumSha256,
-      byteSize: valid.byteSize,
-      position: valid.position,
-      caption: valid.caption ?? null,
-      version: 1,
-    })
-    .onConflictDoNothing({
-      target: [
-        contentItemAttachments.ownerKey,
-        contentItemAttachments.contentItemId,
-        contentItemAttachments.sourceKey,
-      ],
-    })
-    .returning();
-  if (row) return row;
-  const [retry] = await db
-    .select()
-    .from(contentItemAttachments)
-    .where(
-      and(
-        eq(contentItemAttachments.ownerKey, CANONICAL_ASSET_OWNER),
-        eq(contentItemAttachments.contentItemId, valid.itemId),
-        eq(contentItemAttachments.sourceKey, valid.sourceKey),
-      ),
-    )
-    .limit(1);
-  if (!retry) throw new Error("Attachment was not created.");
-  const same =
-    retry.originalReference === valid.originalReference &&
-    retry.sourceMediaType === (valid.sourceMediaType ?? null) &&
-    retry.detectedMediaType === valid.detectedMediaType &&
-    retry.checksumSha256 === valid.checksumSha256 &&
-    retry.byteSize === valid.byteSize &&
-    retry.position === valid.position &&
-    retry.caption === (valid.caption ?? null);
-  if (!same)
-    throw new Error(
-      "Attachment source key already exists with different metadata.",
-    );
-  return retry;
+    return retry;
+  });
 }
 
 export async function publishAndCreateContentItemAttachment(
@@ -434,6 +481,217 @@ export async function listContentItemAttachments(
     );
 }
 
+function validateGalleryRows(
+  rows: readonly GalleryExpectedRow[],
+  label: string,
+) {
+  if (!Array.isArray(rows)) throw new Error(`Invalid ${label}.`);
+  const ids = new Set<string>();
+  const positions = new Set<number>();
+  for (const row of rows) {
+    if (
+      !row ||
+      typeof row.id !== "string" ||
+      row.id.length === 0 ||
+      ids.has(row.id) ||
+      !Number.isSafeInteger(row.version) ||
+      row.version < 1 ||
+      row.version > MAX_ATTACHMENT_VERSION ||
+      typeof row.sourceKey !== "string" ||
+      !Number.isSafeInteger(row.position) ||
+      row.position < 0 ||
+      row.position > MAX_GALLERY_POSITION ||
+      positions.has(row.position)
+    )
+      throw new Error(`Invalid ${label}.`);
+    validateSourceKey(row.sourceKey);
+    ids.add(row.id);
+    positions.add(row.position);
+  }
+  return { ids, positions };
+}
+
+function validateGalleryOrder(rows: readonly GalleryNextOrder[]) {
+  if (!Array.isArray(rows)) throw new Error("Invalid gallery order.");
+  const ids = new Set<string>();
+  const positions = new Set<number>();
+  for (const row of rows) {
+    if (
+      !row ||
+      typeof row.id !== "string" ||
+      row.id.length === 0 ||
+      ids.has(row.id) ||
+      !Number.isSafeInteger(row.position) ||
+      row.position < 0 ||
+      row.position > MAX_GALLERY_POSITION ||
+      positions.has(row.position)
+    )
+      throw new Error("Invalid gallery order.");
+    ids.add(row.id);
+    positions.add(row.position);
+  }
+  return { ids, positions };
+}
+
+/**
+ * Reorder one owner's complete gallery under a parent-plus-children lock.
+ * The parent lock also makes the foreign-key child-insert path wait, so the
+ * child set cannot change between the locked snapshot and the two-phase move.
+ */
+export async function reorderGallery(input: {
+  itemId: string;
+  expectedRows: readonly GalleryExpectedRow[];
+  nextOrder: readonly GalleryNextOrder[];
+  ownerKey?: string;
+}): Promise<ReorderGalleryResult | null> {
+  const ownerKey = validateOwner(input.ownerKey);
+  const expected = validateGalleryRows(input.expectedRows, "gallery rows");
+  const next = validateGalleryOrder(input.nextOrder);
+  if (expected.ids.size !== next.ids.size)
+    throw new Error("Gallery order must contain the expected attachment set.");
+  for (const id of expected.ids) {
+    if (!next.ids.has(id))
+      throw new Error(
+        "Gallery order must contain the expected attachment set.",
+      );
+  }
+
+  const { db } = getDb();
+  return db.transaction(async (tx) => {
+    // M20 restore and future M26 writers must keep attachment inserts/edits in
+    // a transaction that honors this parent lock. The FK's parent key-share
+    // check also blocks direct child inserts until this snapshot commits.
+    const [item] = await tx
+      .select({ id: contentItems.id, status: contentItems.status })
+      .from(contentItems)
+      .where(
+        and(
+          eq(contentItems.id, input.itemId),
+          eq(contentItems.ownerKey, ownerKey),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!item || item.status !== "active") return null;
+
+    const current = await tx
+      .select()
+      .from(contentItemAttachments)
+      .where(
+        and(
+          eq(contentItemAttachments.ownerKey, ownerKey),
+          eq(contentItemAttachments.contentItemId, input.itemId),
+        ),
+      )
+      .orderBy(asc(contentItemAttachments.id))
+      .for("update");
+    const currentById = new Map(current.map((row) => [row.id, row]));
+    let matches = current.length === expected.ids.size;
+    if (matches) {
+      for (const row of input.expectedRows) {
+        const actual = currentById.get(row.id);
+        if (
+          !actual ||
+          actual.version !== row.version ||
+          actual.sourceKey !== row.sourceKey ||
+          actual.position !== row.position
+        ) {
+          matches = false;
+          break;
+        }
+      }
+    }
+    const currentOrdered = [...current].sort(
+      (left, right) =>
+        left.position - right.position ||
+        left.createdAt.getTime() - right.createdAt.getTime() ||
+        left.id.localeCompare(right.id),
+    );
+    if (!matches) {
+      return {
+        attachments: currentOrdered,
+        fingerprint: galleryFingerprint(currentOrdered),
+        conflict: true,
+      };
+    }
+
+    const nextPosition = new Map(
+      input.nextOrder.map((row) => [row.id, row.position]),
+    );
+    const changed = current.filter(
+      (row) => row.position !== nextPosition.get(row.id),
+    );
+    if (changed.length > 0) {
+      if (changed.some((row) => row.version >= MAX_ATTACHMENT_VERSION))
+        throw new Error("Gallery attachment version would overflow.");
+      const occupied = new Set([
+        ...current.map((row) => row.position),
+        ...input.nextOrder.map((row) => row.position),
+      ]);
+      const temporaryPositions: number[] = [];
+      for (
+        let candidate = MAX_GALLERY_POSITION;
+        candidate >= 0 && temporaryPositions.length < changed.length;
+        candidate -= 1
+      ) {
+        if (!occupied.has(candidate)) {
+          temporaryPositions.push(candidate);
+          occupied.add(candidate);
+        }
+      }
+      if (temporaryPositions.length !== changed.length)
+        throw new Error("No free temporary gallery position is available.");
+      for (const [index, row] of changed.entries()) {
+        await tx
+          .update(contentItemAttachments)
+          .set({
+            position: temporaryPositions[index],
+            version: sql`${contentItemAttachments.version} + 1`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(contentItemAttachments.id, row.id),
+              eq(contentItemAttachments.ownerKey, ownerKey),
+              eq(contentItemAttachments.contentItemId, input.itemId),
+            ),
+          );
+      }
+      for (const row of changed) {
+        await tx
+          .update(contentItemAttachments)
+          .set({ position: nextPosition.get(row.id)! })
+          .where(
+            and(
+              eq(contentItemAttachments.id, row.id),
+              eq(contentItemAttachments.ownerKey, ownerKey),
+              eq(contentItemAttachments.contentItemId, input.itemId),
+            ),
+          );
+      }
+    }
+    const result = await tx
+      .select()
+      .from(contentItemAttachments)
+      .where(
+        and(
+          eq(contentItemAttachments.ownerKey, ownerKey),
+          eq(contentItemAttachments.contentItemId, input.itemId),
+        ),
+      )
+      .orderBy(
+        asc(contentItemAttachments.position),
+        asc(contentItemAttachments.createdAt),
+        asc(contentItemAttachments.id),
+      );
+    return {
+      attachments: result,
+      fingerprint: galleryFingerprint(result),
+      conflict: false,
+    };
+  });
+}
+
 export async function updateContentItemAttachment(input: {
   itemId: string;
   attachmentId: string;
@@ -445,27 +703,49 @@ export async function updateContentItemAttachment(input: {
   const ownerKey = validateOwner(input.ownerKey);
   if (input.caption?.includes("\0"))
     throw new Error("Invalid attachment update.");
-  const [row] = await db
-    .update(contentItemAttachments)
-    .set({
-      ...(input.caption === undefined ? {} : { caption: input.caption }),
-      version: sql`${contentItemAttachments.version} + 1`,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(contentItemAttachments.id, input.attachmentId),
-        eq(contentItemAttachments.ownerKey, ownerKey),
-        eq(contentItemAttachments.contentItemId, input.itemId),
-        eq(contentItemAttachments.version, input.version),
-      ),
-    )
-    .returning();
-  if (row) return { attachment: row, conflict: false };
-  const current = await getContentItemAttachment(
-    input.itemId,
-    input.attachmentId,
-    ownerKey,
-  );
-  return current ? { attachment: current, conflict: true } : null;
+  return db.transaction(async (tx) => {
+    // Caption edits take the same parent-then-child order as reorder/create.
+    const [item] = await tx
+      .select({ id: contentItems.id, status: contentItems.status })
+      .from(contentItems)
+      .where(
+        and(
+          eq(contentItems.id, input.itemId),
+          eq(contentItems.ownerKey, ownerKey),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!item || item.status !== "active") return null;
+    const [row] = await tx
+      .update(contentItemAttachments)
+      .set({
+        ...(input.caption === undefined ? {} : { caption: input.caption }),
+        version: sql`${contentItemAttachments.version} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(contentItemAttachments.id, input.attachmentId),
+          eq(contentItemAttachments.ownerKey, ownerKey),
+          eq(contentItemAttachments.contentItemId, input.itemId),
+          eq(contentItemAttachments.version, input.version),
+          lt(contentItemAttachments.version, MAX_ATTACHMENT_VERSION),
+        ),
+      )
+      .returning();
+    if (row) return { attachment: row, conflict: false };
+    const [current] = await tx
+      .select()
+      .from(contentItemAttachments)
+      .where(
+        and(
+          eq(contentItemAttachments.id, input.attachmentId),
+          eq(contentItemAttachments.ownerKey, ownerKey),
+          eq(contentItemAttachments.contentItemId, input.itemId),
+        ),
+      )
+      .limit(1);
+    return current ? { attachment: current, conflict: true } : null;
+  });
 }

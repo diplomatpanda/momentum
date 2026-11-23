@@ -39,6 +39,52 @@ export function readJsonBody(request: Request) {
   return request.json().catch(() => null);
 }
 
+type BodyResult = { payload: unknown; tooLarge: boolean };
+
+export async function readBoundedJson(
+  request: Request,
+  maxBytes: number,
+): Promise<BodyResult> {
+  const contentLength = request.headers.get("content-length");
+  if (
+    contentLength !== null &&
+    (!/^\d+$/.test(contentLength) || Number(contentLength) > maxBytes)
+  )
+    return { payload: null, tooLarge: true };
+  if (!request.body) return { payload: null, tooLarge: false };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      byteLength += next.value.byteLength;
+      if (byteLength > maxBytes) {
+        await reader.cancel();
+        return { payload: null, tooLarge: true };
+      }
+      chunks.push(next.value);
+    }
+  } catch {
+    return { payload: null, tooLarge: false };
+  }
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return {
+      payload: JSON.parse(new TextDecoder().decode(bytes)),
+      tooLarge: false,
+    };
+  } catch {
+    return { payload: null, tooLarge: false };
+  }
+}
+
 export function mutationNotFound(message: string) {
   return Response.json({ error: message }, { status: 404 });
 }

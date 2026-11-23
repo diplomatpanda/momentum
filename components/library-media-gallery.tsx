@@ -3,19 +3,72 @@
 /* The private attachment route is a same-origin, opaque asset endpoint. */
 /* eslint-disable @next/next/no-img-element */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, Download, ImageOff } from "lucide-react";
 
 export type LibraryGalleryAttachment = {
   id: string;
   contentItemId: string;
+  sourceKey: string;
   originalReference: string;
   detectedMediaType: string;
   byteSize: number;
   position: number;
   caption: string | null;
+  version: number;
 };
+
+type CaptionAttachment = Pick<
+  LibraryGalleryAttachment,
+  "id" | "contentItemId" | "caption" | "version"
+>;
+
+type CaptionDraft = { value: string; version: number; reviewCurrent?: true };
+
+type CaptionNotice = {
+  attachmentId: string;
+  kind: "success" | "conflict" | "error" | "unconfirmed";
+  text: string;
+};
+
+function orderAttachments(attachments: LibraryGalleryAttachment[]) {
+  return [...attachments].sort(
+    (left, right) =>
+      left.position - right.position || left.id.localeCompare(right.id),
+  );
+}
+
+function mergeAttachmentRows(
+  current: LibraryGalleryAttachment[],
+  incoming: LibraryGalleryAttachment[],
+) {
+  const currentById = new Map(
+    current.map((attachment) => [attachment.id, attachment]),
+  );
+  return orderAttachments(
+    incoming.map((attachment) => {
+      const previous = currentById.get(attachment.id);
+      if (!previous || attachment.version >= previous.version)
+        return attachment;
+      // A delayed reorder response may carry an older caption version. Keep
+      // its position, but never let it overwrite a newer caption.
+      return {
+        ...attachment,
+        caption: previous.caption,
+        version: previous.version,
+      };
+    }),
+  );
+}
+
+function mergeCaptionAttachment(
+  current: LibraryGalleryAttachment,
+  incoming: CaptionAttachment,
+) {
+  if (incoming.version < current.version) return current;
+  return { ...current, caption: incoming.caption, version: incoming.version };
+}
 
 function inlineImage(mediaType: string) {
   return mediaType === "image/png" || mediaType === "image/jpeg";
@@ -33,17 +86,261 @@ export function LibraryMediaGallery({
   itemId,
   itemTitle,
   attachments,
+  canReorder = true,
 }: {
   itemId: string;
   itemTitle: string;
   attachments: LibraryGalleryAttachment[];
+  canReorder?: boolean;
 }) {
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [orderedAttachments, setOrderedAttachments] = useState(() =>
+    orderAttachments(attachments),
+  );
+  const [activeId, setActiveId] = useState<string | null>(
+    orderedAttachments[0]?.id ?? null,
+  );
   const [unavailable, setUnavailable] = useState<Record<string, boolean>>({});
-  if (!attachments.length) return null;
-  const active = attachments[Math.min(activeIndex, attachments.length - 1)];
+  const [reorderingId, setReorderingId] = useState<string | null>(null);
+  const [orderMessage, setOrderMessage] = useState<string | null>(null);
+  const [editingCaptionId, setEditingCaptionId] = useState<string | null>(null);
+  const [captionDrafts, setCaptionDrafts] = useState<
+    Record<string, CaptionDraft>
+  >({});
+  const [captionSavingId, setCaptionSavingId] = useState<string | null>(null);
+  const [captionNotice, setCaptionNotice] = useState<CaptionNotice | null>(
+    null,
+  );
+  const focusAfterCaption = useRef<{
+    id: string;
+    target: "edit" | "input";
+  } | null>(null);
+  const captionInputRefs = useRef<Record<string, HTMLTextAreaElement | null>>(
+    {},
+  );
+  const captionEditRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const latestAttachments = useRef(orderedAttachments);
+  const focusAfterOrder = useRef<string | null>(null);
+  useEffect(() => {
+    latestAttachments.current = orderedAttachments;
+  }, [orderedAttachments]);
+  useEffect(() => {
+    const id = focusAfterOrder.current;
+    if (!id) return;
+    focusAfterOrder.current = null;
+    document
+      .getElementById(`gallery-select-${id}`)
+      ?.focus({ preventScroll: true });
+  }, [orderedAttachments]);
+  useEffect(() => {
+    const focus = focusAfterCaption.current;
+    if (!focus || captionSavingId) return;
+    focusAfterCaption.current = null;
+    const element =
+      focus.target === "input"
+        ? captionInputRefs.current[focus.id]
+        : captionEditRefs.current[focus.id];
+    element?.focus({ preventScroll: true });
+  }, [captionSavingId, editingCaptionId, orderedAttachments]);
+  if (!orderedAttachments.length) return null;
+  const selectedId =
+    activeId &&
+    orderedAttachments.some((attachment) => attachment.id === activeId)
+      ? activeId
+      : orderedAttachments[0].id;
+  const activeIndex = Math.max(
+    0,
+    orderedAttachments.findIndex((attachment) => attachment.id === selectedId),
+  );
+  const active = orderedAttachments[activeIndex];
   const setIndex = (index: number) =>
-    setActiveIndex((index + attachments.length) % attachments.length);
+    setActiveId(
+      orderedAttachments[
+        (index + orderedAttachments.length) % orderedAttachments.length
+      ].id,
+    );
+  const moveAttachment = async (id: string, direction: -1 | 1) => {
+    if (!canReorder || reorderingId) return;
+    const currentIndex = orderedAttachments.findIndex(
+      (attachment) => attachment.id === id,
+    );
+    const nextIndex = currentIndex + direction;
+    if (
+      currentIndex < 0 ||
+      nextIndex < 0 ||
+      nextIndex >= orderedAttachments.length
+    )
+      return;
+    const nextOrder = [...orderedAttachments];
+    [nextOrder[currentIndex], nextOrder[nextIndex]] = [
+      nextOrder[nextIndex],
+      nextOrder[currentIndex],
+    ];
+    focusAfterOrder.current = id;
+    setReorderingId(id);
+    setOrderMessage(null);
+    try {
+      const response = await fetch(
+        `/api/library/${encodeURIComponent(itemId)}/attachments/reorder`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            expectedRows: orderedAttachments.map(
+              ({ id: attachmentId, sourceKey, position, version }) => ({
+                id: attachmentId,
+                sourceKey,
+                position,
+                version,
+              }),
+            ),
+            nextOrder: nextOrder.map(({ id: attachmentId }, position) => ({
+              id: attachmentId,
+              position,
+            })),
+          }),
+        },
+      );
+      const payload = (await response.json()) as {
+        error?: string;
+        gallery?: { attachments?: LibraryGalleryAttachment[] };
+      };
+      const galleryAttachments = payload.gallery?.attachments;
+      if (!galleryAttachments) throw new Error("gallery-unavailable");
+      setOrderedAttachments((current) =>
+        mergeAttachmentRows(current, galleryAttachments),
+      );
+      setOrderMessage(
+        response.status === 409
+          ? "The gallery changed elsewhere. The current order is loaded; try again."
+          : response.ok
+            ? "Gallery order saved."
+            : (payload.error ?? "Gallery order was not saved."),
+      );
+    } catch {
+      focusAfterOrder.current = null;
+      setOrderMessage(
+        "The save could not be confirmed. Reload to verify the authoritative gallery order.",
+      );
+    } finally {
+      setReorderingId(null);
+    }
+  };
+  const startCaptionEdit = (id: string) => {
+    const attachment = latestAttachments.current.find(
+      (candidate) => candidate.id === id,
+    );
+    if (!attachment || !canReorder || captionSavingId) return;
+    setCaptionDrafts((current) =>
+      id in current
+        ? current
+        : {
+            ...current,
+            [id]: {
+              value: attachment.caption ?? "",
+              version: attachment.version,
+            },
+          },
+    );
+    setEditingCaptionId(id);
+    setCaptionNotice(null);
+    focusAfterCaption.current = { id, target: "input" };
+  };
+  const cancelCaptionEdit = (id: string) => {
+    setCaptionDrafts((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    setEditingCaptionId(null);
+    setCaptionNotice(null);
+    focusAfterCaption.current = { id, target: "edit" };
+  };
+  const saveCaption = async (id: string) => {
+    const draft = captionDrafts[id];
+    if (!draft || !canReorder || captionSavingId) return;
+    const { value, version } = draft;
+    setCaptionSavingId(id);
+    setCaptionNotice(null);
+    try {
+      const response = await fetch(
+        `/api/library/${encodeURIComponent(itemId)}/attachments/${encodeURIComponent(id)}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ version, caption: value }),
+        },
+      );
+      const payload = (await response.json()) as {
+        error?: string;
+        attachment?: CaptionAttachment;
+      };
+      if (!payload.attachment) {
+        throw new Error(payload.error ?? "Caption was not saved.");
+      }
+      const saved = payload.attachment;
+      setOrderedAttachments((current) =>
+        current.map((candidate) =>
+          candidate.id === id
+            ? mergeCaptionAttachment(candidate, saved)
+            : candidate,
+        ),
+      );
+      const current = latestAttachments.current.find(
+        (candidate) => candidate.id === id,
+      );
+      const savedIsCurrent =
+        !current ||
+        saved.version > current.version ||
+        (saved.version === current.version &&
+          saved.caption === (value || null));
+      if (response.status === 409 || (response.ok && !savedIsCurrent)) {
+        setCaptionDrafts((drafts) => ({
+          ...drafts,
+          [id]: {
+            value,
+            version: Math.max(saved.version, current?.version ?? 0),
+            reviewCurrent: true,
+          },
+        }));
+        setCaptionNotice({
+          attachmentId: id,
+          kind: "conflict",
+          text: "This gallery item changed. Your draft is kept below. Review the current caption before saving again.",
+        });
+        focusAfterCaption.current = { id, target: "input" };
+      } else if (response.ok) {
+        setCaptionDrafts((drafts) => {
+          const next = { ...drafts };
+          delete next[id];
+          return next;
+        });
+        setEditingCaptionId(null);
+        setCaptionNotice({
+          attachmentId: id,
+          kind: "success",
+          text: "Caption saved.",
+        });
+        focusAfterCaption.current = { id, target: "edit" };
+      } else {
+        throw new Error(payload.error ?? "Caption was not saved.");
+      }
+    } catch (error) {
+      const unconfirmed =
+        error instanceof TypeError || error instanceof SyntaxError;
+      setCaptionNotice({
+        attachmentId: id,
+        kind: unconfirmed ? "unconfirmed" : "error",
+        text: unconfirmed
+          ? "Caption save could not be confirmed. Your draft is still here; reload to verify the saved caption."
+          : error instanceof Error
+            ? error.message
+            : "Caption save could not be confirmed. Your draft is still here; reload to verify the saved caption.",
+      });
+      focusAfterCaption.current = { id, target: "input" };
+    } finally {
+      setCaptionSavingId(null);
+    }
+  };
   const attachmentUrl = `/api/library/${encodeURIComponent(itemId)}/attachments/${encodeURIComponent(active.id)}`;
   const unavailableActive = unavailable[active.id] === true;
   const canInline = inlineImage(active.detectedMediaType) && !unavailableActive;
@@ -54,7 +351,15 @@ export function LibraryMediaGallery({
       id="media-gallery"
       tabIndex={0}
       aria-labelledby="media-gallery-title"
+      aria-busy={reorderingId !== null}
       onKeyDown={(event) => {
+        if (
+          event.target instanceof HTMLTextAreaElement ||
+          event.target instanceof HTMLInputElement ||
+          event.target instanceof HTMLButtonElement ||
+          event.target instanceof HTMLAnchorElement
+        )
+          return;
         if (event.key === "ArrowLeft") {
           event.preventDefault();
           setIndex(activeIndex - 1);
@@ -77,8 +382,9 @@ export function LibraryMediaGallery({
         </Link>
       </div>
       <p className="media-gallery-context">
-        {attachments.length} {attachments.length === 1 ? "item" : "items"} in
-        source order for {itemTitle}.
+        {orderedAttachments.length}{" "}
+        {orderedAttachments.length === 1 ? "item" : "items"} in source order for{" "}
+        {itemTitle}.
       </p>
       <div className="media-gallery-stage" aria-live="polite">
         <button
@@ -86,7 +392,7 @@ export function LibraryMediaGallery({
           className="media-gallery-control"
           aria-label="Previous gallery item"
           onClick={() => setIndex(activeIndex - 1)}
-          disabled={attachments.length < 2}
+          disabled={orderedAttachments.length < 2}
         >
           <ChevronLeft aria-hidden="true" />
         </button>
@@ -133,37 +439,153 @@ export function LibraryMediaGallery({
               Source note · {active.originalReference}
             </Link>
           </figcaption>
+          {canReorder && (
+            <div className="media-gallery-caption-editor">
+              {editingCaptionId === active.id ? (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void saveCaption(active.id);
+                  }}
+                >
+                  <label htmlFor={`gallery-caption-input-${active.id}`}>
+                    Caption
+                  </label>
+                  <textarea
+                    id={`gallery-caption-input-${active.id}`}
+                    ref={(element) => {
+                      captionInputRefs.current[active.id] = element;
+                    }}
+                    value={
+                      captionDrafts[active.id]?.value ?? active.caption ?? ""
+                    }
+                    maxLength={500}
+                    rows={3}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setCaptionDrafts((current) => ({
+                        ...current,
+                        [active.id]: { ...current[active.id], value },
+                      }));
+                    }}
+                    aria-describedby={`gallery-caption-help-${active.id}`}
+                    disabled={captionSavingId === active.id}
+                  />
+                  <span id={`gallery-caption-help-${active.id}`}>
+                    Up to 500 characters. Leave blank to remove the caption.
+                  </span>
+                  {captionDrafts[active.id]?.reviewCurrent && (
+                    <p className="media-gallery-caption-current" role="status">
+                      Current saved caption: {active.caption || "(none)"}
+                    </p>
+                  )}
+                  <div className="media-gallery-caption-actions">
+                    <button
+                      type="submit"
+                      disabled={captionSavingId === active.id}
+                    >
+                      {captionSavingId === active.id
+                        ? "Saving…"
+                        : "Save caption"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => cancelCaptionEdit(active.id)}
+                      disabled={captionSavingId === active.id}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  ref={(element) => {
+                    captionEditRefs.current[active.id] = element;
+                  }}
+                  id={`gallery-caption-edit-${active.id}`}
+                  type="button"
+                  onClick={() => startCaptionEdit(active.id)}
+                  disabled={captionSavingId !== null}
+                >
+                  Edit caption
+                </button>
+              )}
+              {captionNotice?.attachmentId === active.id && (
+                <p
+                  className={`media-gallery-caption-status media-gallery-caption-status-${captionNotice.kind}`}
+                  role={captionNotice.kind === "error" ? "alert" : "status"}
+                >
+                  {captionNotice.text}
+                </p>
+              )}
+            </div>
+          )}
         </figure>
         <button
           type="button"
           className="media-gallery-control"
           aria-label="Next gallery item"
           onClick={() => setIndex(activeIndex + 1)}
-          disabled={attachments.length < 2}
+          disabled={orderedAttachments.length < 2}
         >
           <ChevronRight aria-hidden="true" />
         </button>
       </div>
       <div className="media-gallery-position" aria-live="polite">
-        Item {activeIndex + 1} of {attachments.length}
+        Item {activeIndex + 1} of {orderedAttachments.length}
       </div>
-      {attachments.length > 1 && (
+      {canReorder && orderMessage && (
+        <p className="media-gallery-order-status" role="status">
+          {orderMessage}
+        </p>
+      )}
+      {canReorder && orderedAttachments.length > 1 && (
         <div
           className="media-gallery-thumbs"
           role="group"
-          aria-label="Gallery items"
+          aria-label="Gallery items and order controls"
         >
-          {attachments.map((attachment, index) => (
-            <button
-              type="button"
-              aria-pressed={index === activeIndex}
-              aria-label={`Show gallery item ${index + 1}`}
-              key={attachment.id}
-              onClick={() => setIndex(index)}
-            >
-              {index + 1}
-            </button>
-          ))}
+          {orderedAttachments.map((attachment, index) => {
+            const label =
+              attachment.caption?.trim() || `gallery item ${index + 1}`;
+            const moving = reorderingId === attachment.id;
+            return (
+              <div className="media-gallery-thumb" key={attachment.id}>
+                <button
+                  id={`gallery-select-${attachment.id}`}
+                  type="button"
+                  className="media-gallery-thumb-select"
+                  aria-pressed={index === activeIndex}
+                  aria-label={`Show gallery item ${index + 1}`}
+                  onClick={() => setIndex(index)}
+                >
+                  {index + 1}
+                </button>
+                <div className="media-gallery-thumb-order">
+                  <button
+                    type="button"
+                    aria-label={`Move ${label} earlier`}
+                    onClick={() => void moveAttachment(attachment.id, -1)}
+                    disabled={moving || reorderingId !== null || index === 0}
+                  >
+                    Move earlier
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Move ${label} later`}
+                    onClick={() => void moveAttachment(attachment.id, 1)}
+                    disabled={
+                      moving ||
+                      reorderingId !== null ||
+                      index === orderedAttachments.length - 1
+                    }
+                  >
+                    Move later
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </section>
