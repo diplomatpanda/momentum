@@ -13,6 +13,10 @@ import { fileURLToPath } from "node:url";
 export const FORMAT = "momentum-portable-export";
 export const SCHEMA_VERSION = 3;
 export const LEGACY_SCHEMA_VERSION = 2;
+export const COMPLETION_TRAIL_SCHEMA_VERSION = 1;
+export const COMPLETION_TRAIL_MAX_BYTES = 64 * 1024;
+export const COMPLETION_TRAIL_MAX_QUESTS = 24;
+export const COMPLETION_TRAIL_MAX_DECISIONS = 8;
 export const RECORD_ORDER = [
   "project",
   "content_item",
@@ -227,11 +231,35 @@ const REVIEW_FIELDS = ["type", "at", "note", "resultRunId"];
 const ATTACHMENT_REF_FIELDS = ["type", "id", "field"];
 const EVENT_PAYLOAD_FIELDS = {
   project_created: ["name"],
-  checkpoint_saved: ["lastDecision", "nextAction"],
+  checkpoint_saved: [],
+  milestone_updated: ["milestoneId", "title", "completed"],
+  simulation_accepted: ["title", "questId", "runId"],
+  run_accepted: ["title", "questId", "runId"],
+  quest_updated: [
+    "questId",
+    "title",
+    "status",
+    "projectId",
+    "parentQuestId",
+    "milestoneId",
+  ],
+  quest_moved_in: [
+    "questId",
+    "title",
+    "status",
+    "projectId",
+    "parentQuestId",
+    "milestoneId",
+  ],
+  quest_moved_out: ["questId", "title"],
 };
 const RUN_EVENT_PAYLOAD_FIELDS = {
-  changes_requested: ["command", "note", "resultRunId"],
   accepted: ["command"],
+  discarded: ["command"],
+  changes_requested: ["command", "note", "resultRunId"],
+  retry_requested: ["command", "resultRunId"],
+  retry: ["command"],
+  revise: ["command"],
 };
 const TIMESTAMP_FIELDS = new Set([
   "checkpointAt",
@@ -262,6 +290,9 @@ const ids = {
   prerequisiteEvent: "00000000-0000-4000-8000-00000000000d",
   priorReviewEvent: "00000000-0000-4000-8000-00000000000e",
   acceptedReviewEvent: "00000000-0000-4000-8000-00000000000f",
+  completionEvent: "00000000-0000-4000-8000-000000000011",
+  questCompletionEvent: "00000000-0000-4000-8000-000000000012",
+  legacyCompletionEvent: "00000000-0000-4000-8000-000000000013",
   noteSource: "00000000-0000-4000-8000-000000000030",
   noteTarget: "00000000-0000-4000-8000-000000000031",
   noteCandidate: "00000000-0000-4000-8000-000000000032",
@@ -332,6 +363,272 @@ function assertIso(value, label) {
     Number.isNaN(Date.parse(value))
   )
     throw new Error(`${label} must be an exact UTC ISO timestamp`);
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const COMPLETION_DECISION_TYPES = new Set([
+  "accepted",
+  "discarded",
+  "changes_requested",
+  "retry_requested",
+  "retry",
+  "revise",
+]);
+
+function assertUuid(value, label) {
+  if (typeof value !== "string" || !UUID_PATTERN.test(value))
+    throw new Error(`${label} must be a UUID`);
+}
+
+function assertString(value, label, { nonEmpty = false } = {}) {
+  if (typeof value !== "string" || (nonEmpty && value.length === 0))
+    throw new Error(`${label} must be a${nonEmpty ? " non-empty" : ""} string`);
+}
+
+function assertPositiveInteger(value, label) {
+  if (!Number.isSafeInteger(value) || value < 1)
+    throw new Error(`${label} must be a positive integer`);
+}
+
+function assertTransition(value, label, { nullable = false } = {}) {
+  assertExactKeys(value, ["from", "to"], label);
+  if (nullable) {
+    if (value.from !== null && typeof value.from !== "string")
+      throw new Error(`${label}.from must be a string or null`);
+    if (value.to !== null && typeof value.to !== "string")
+      throw new Error(`${label}.to must be a string or null`);
+  } else {
+    assertString(value.from, `${label}.from`);
+    assertString(value.to, `${label}.to`);
+  }
+}
+
+function validateCompletionTrailPayload(value, label = "completionTrail") {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error(`${label} must be an object`);
+  const trail = value;
+  const trailKeys = [
+    "schemaVersion",
+    "completionEventId",
+    "milestoneId",
+    "milestoneVersion",
+    "completedAt",
+    "project",
+    "quests",
+    "omitted",
+  ];
+  if (Object.hasOwn(trail, "checkpoint")) trailKeys.push("checkpoint");
+  assertExactKeys(trail, trailKeys, label);
+  if (trail.schemaVersion !== COMPLETION_TRAIL_SCHEMA_VERSION)
+    throw new Error(`${label} schema version is unsupported`);
+  assertUuid(trail.completionEventId, `${label}.completionEventId`);
+  assertUuid(trail.milestoneId, `${label}.milestoneId`);
+  assertPositiveInteger(trail.milestoneVersion, `${label}.milestoneVersion`);
+  assertIso(trail.completedAt, `${label}.completedAt`);
+  assertExactKeys(trail.project, ["id", "version"], `${label}.project`);
+  assertUuid(trail.project.id, `${label}.project.id`);
+  assertPositiveInteger(trail.project.version, `${label}.project.version`);
+  if (Object.hasOwn(trail, "checkpoint")) {
+    assertExactKeys(
+      trail.checkpoint,
+      ["projectVersion", "savedAt", "lastDecision", "nextAction"],
+      `${label}.checkpoint`,
+    );
+    assertPositiveInteger(
+      trail.checkpoint.projectVersion,
+      `${label}.checkpoint.projectVersion`,
+    );
+    assertIso(trail.checkpoint.savedAt, `${label}.checkpoint.savedAt`);
+    assertString(trail.checkpoint.lastDecision, `${label}.checkpoint.lastDecision`);
+    assertString(trail.checkpoint.nextAction, `${label}.checkpoint.nextAction`);
+  }
+  if (!Array.isArray(trail.quests))
+    throw new Error(`${label}.quests must be an array`);
+  if (trail.quests.length > COMPLETION_TRAIL_MAX_QUESTS)
+    throw new Error(`${label}.quests exceeds the retained quest limit`);
+  const questIds = new Set();
+  for (const [index, quest] of trail.quests.entries()) {
+    const questLabel = `${label}.quests[${index}]`;
+    const questKeys = ["id", "version", "status", "membership", "decisions"];
+    for (const optional of ["completionEventId", "acceptedArtifact", "provenance"])
+      if (Object.hasOwn(quest, optional)) questKeys.push(optional);
+    assertExactKeys(quest, questKeys, questLabel);
+    assertUuid(quest.id, `${questLabel}.id`);
+    if (questIds.has(quest.id)) throw new Error(`${label} has duplicate quest IDs`);
+    questIds.add(quest.id);
+    assertPositiveInteger(quest.version, `${questLabel}.version`);
+    if (quest.status !== "done") throw new Error(`${questLabel}.status must be done`);
+    assertExactKeys(
+      quest.membership,
+      ["milestoneId", "projectId"],
+      `${questLabel}.membership`,
+    );
+    assertUuid(quest.membership.milestoneId, `${questLabel}.membership.milestoneId`);
+    assertUuid(quest.membership.projectId, `${questLabel}.membership.projectId`);
+    if (!Array.isArray(quest.decisions))
+      throw new Error(`${questLabel}.decisions must be an array`);
+    if (quest.decisions.length > COMPLETION_TRAIL_MAX_DECISIONS)
+      throw new Error(`${questLabel}.decisions exceeds the retained decision limit`);
+    const decisionIds = new Set();
+    for (const [decisionIndex, decision] of quest.decisions.entries()) {
+      const decisionLabel = `${questLabel}.decisions[${decisionIndex}]`;
+      const decisionKeys = ["eventId", "runId", "type", "at"];
+      if (Object.hasOwn(decision, "requestId")) decisionKeys.push("requestId");
+      assertExactKeys(decision, decisionKeys, decisionLabel);
+      assertUuid(decision.eventId, `${decisionLabel}.eventId`);
+      if (decisionIds.has(decision.eventId))
+        throw new Error(`${questLabel} has duplicate decision IDs`);
+      decisionIds.add(decision.eventId);
+      assertUuid(decision.runId, `${decisionLabel}.runId`);
+      if (!COMPLETION_DECISION_TYPES.has(decision.type))
+        throw new Error(`${decisionLabel}.type is unsupported`);
+      assertIso(decision.at, `${decisionLabel}.at`);
+      if (Object.hasOwn(decision, "requestId"))
+        assertUuid(decision.requestId, `${decisionLabel}.requestId`);
+    }
+    if (Object.hasOwn(quest, "completionEventId"))
+      assertUuid(quest.completionEventId, `${questLabel}.completionEventId`);
+    if (Object.hasOwn(quest, "acceptedArtifact")) {
+      assertExactKeys(
+        quest.acceptedArtifact,
+        ["runId", "checksum", "createdAt"],
+        `${questLabel}.acceptedArtifact`,
+      );
+      assertUuid(quest.acceptedArtifact.runId, `${questLabel}.acceptedArtifact.runId`);
+      if (!/^[a-f0-9]{64}$/.test(quest.acceptedArtifact.checksum))
+        throw new Error(`${questLabel}.acceptedArtifact.checksum is invalid`);
+      assertIso(quest.acceptedArtifact.createdAt, `${questLabel}.acceptedArtifact.createdAt`);
+    }
+    if (Object.hasOwn(quest, "provenance")) {
+      if (quest.provenance.status === "recorded") {
+        assertExactKeys(
+          quest.provenance,
+          ["status", "sourceIds"],
+          `${questLabel}.provenance`,
+        );
+        if (!Array.isArray(quest.provenance.sourceIds))
+          throw new Error(`${questLabel}.provenance.sourceIds must be an array`);
+        for (const sourceId of quest.provenance.sourceIds)
+          assertUuid(sourceId, `${questLabel}.provenance.sourceIds[]`);
+        if (
+          new Set(quest.provenance.sourceIds).size !==
+          quest.provenance.sourceIds.length
+        )
+          throw new Error(`${questLabel}.provenance.sourceIds are duplicated`);
+        const sorted = [...quest.provenance.sourceIds].sort();
+        if (canonicalJson(sorted) !== canonicalJson(quest.provenance.sourceIds))
+          throw new Error(`${questLabel}.provenance.sourceIds are not ordered`);
+      } else if (quest.provenance.status === "missing") {
+        assertExactKeys(
+          quest.provenance,
+          ["status", "reason"],
+          `${questLabel}.provenance`,
+        );
+        assertString(quest.provenance.reason, `${questLabel}.provenance.reason`, {
+          nonEmpty: true,
+        });
+      } else {
+        throw new Error(`${questLabel}.provenance.status is unsupported`);
+      }
+    }
+  }
+  assertExactKeys(trail.omitted, ["completedQuestCount", "decisionCount"], `${label}.omitted`);
+  if (
+    !Number.isSafeInteger(trail.omitted.completedQuestCount) ||
+    trail.omitted.completedQuestCount < 0 ||
+    !Number.isSafeInteger(trail.omitted.decisionCount) ||
+    trail.omitted.decisionCount < 0
+  )
+    throw new Error(`${label}.omitted counters are invalid`);
+}
+
+function validateProjectEventPayload(eventType, payload) {
+  if (eventType === "checkpoint_saved") {
+    if (Object.keys(payload).length === 0) return;
+    assertExactKeys(payload, ["lastDecision", "nextAction"], `project_event.${eventType}.payload`);
+    assertString(payload.lastDecision, `project_event.${eventType}.payload.lastDecision`);
+    assertString(payload.nextAction, `project_event.${eventType}.payload.nextAction`);
+    return;
+  }
+  const allowed = EVENT_PAYLOAD_FIELDS[eventType];
+  if (!allowed)
+    throw new Error(`unsupported project event type ${eventType}`);
+  if (eventType === "milestone_updated") {
+    const keys = [...allowed];
+    if (Object.hasOwn(payload, "completionTrail")) keys.push("completionTrail");
+    assertExactKeys(payload, keys, `project_event.${eventType}.payload`);
+    assertUuid(payload.milestoneId, `project_event.${eventType}.payload.milestoneId`);
+    assertTransition(payload.title, `project_event.${eventType}.payload.title`);
+    assertExactKeys(payload.completed, ["from", "to"], `project_event.${eventType}.payload.completed`);
+    if (typeof payload.completed.from !== "boolean" || typeof payload.completed.to !== "boolean")
+      throw new Error(`project_event.${eventType}.payload.completed must contain booleans`);
+    if (Object.hasOwn(payload, "completionTrail")) {
+      if (!(!payload.completed.from && payload.completed.to))
+        throw new Error("completionTrail requires a false-to-true milestone transition");
+      validateCompletionTrailPayload(payload.completionTrail);
+      const bytes = Buffer.byteLength(JSON.stringify(payload), "utf8");
+      if (bytes > COMPLETION_TRAIL_MAX_BYTES)
+        throw new Error(
+          `milestone_updated payload exceeds the ${COMPLETION_TRAIL_MAX_BYTES}-byte limit`,
+        );
+    }
+    return;
+  }
+  if (["quest_updated", "quest_moved_in"].includes(eventType)) {
+    assertExactKeys(payload, allowed, `project_event.${eventType}.payload`);
+    assertUuid(payload.questId, `project_event.${eventType}.payload.questId`);
+    assertTransition(payload.title, `project_event.${eventType}.payload.title`);
+    assertTransition(payload.status, `project_event.${eventType}.payload.status`);
+    for (const key of ["projectId", "parentQuestId", "milestoneId"])
+      assertTransition(payload[key], `project_event.${eventType}.payload.${key}`, { nullable: true });
+    return;
+  }
+  if (eventType === "quest_moved_out") {
+    assertExactKeys(payload, allowed, `project_event.${eventType}.payload`);
+    assertUuid(payload.questId, `project_event.${eventType}.payload.questId`);
+    assertString(payload.title, `project_event.${eventType}.payload.title`);
+    return;
+  }
+  assertExactKeys(payload, allowed, `project_event.${eventType}.payload`);
+  if (eventType === "project_created")
+    assertString(payload.name, `project_event.${eventType}.payload.name`);
+  if (["simulation_accepted", "run_accepted"].includes(eventType)) {
+    assertString(payload.title, `project_event.${eventType}.payload.title`);
+    assertUuid(payload.questId, `project_event.${eventType}.payload.questId`);
+    assertUuid(payload.runId, `project_event.${eventType}.payload.runId`);
+  }
+}
+
+function validateRunEventPayload(type, payload) {
+  if (!RUN_EVENT_PAYLOAD_FIELDS[type])
+    throw new Error(`unsupported run event type ${type}`);
+  const commandTypes = {
+    accepted: "accept",
+    discarded: "discard",
+    retry: "retry",
+    revise: "revise",
+  };
+  if (Object.hasOwn(commandTypes, type)) {
+    const allowed = Object.hasOwn(payload, "note")
+      ? ["command", "note"]
+      : ["command"];
+    assertExactKeys(payload, allowed, `run_event.${type}.payload`);
+    if (payload.command !== commandTypes[type])
+      throw new Error(`run_event.${type}.payload.command is invalid`);
+    if (Object.hasOwn(payload, "note")) assertString(payload.note, `run_event.${type}.payload.note`);
+    return;
+  }
+  const command = type === "changes_requested" ? "revise" : "retry";
+  const allowed = Object.hasOwn(payload, "note")
+    ? ["command", "note", "resultRunId"]
+    : ["command", "resultRunId"];
+  assertExactKeys(payload, allowed, `run_event.${type}.payload`);
+  if (payload.command !== command)
+    throw new Error(`run_event.${type}.payload.command is invalid`);
+  if (type === "changes_requested" && (typeof payload.note !== "string" || !payload.note.trim()))
+    throw new Error(`run_event.${type}.payload.note is required`);
+  if (Object.hasOwn(payload, "note")) assertString(payload.note, `run_event.${type}.payload.note`);
+  assertUuid(payload.resultRunId, `run_event.${type}.payload.resultRunId`);
 }
 
 function validateTimestamps(value, path = "record") {
@@ -754,6 +1051,106 @@ export function createSyntheticFixture() {
       },
     ],
   };
+}
+
+export function createSyntheticCompletionTrailFixture({ regroup = false } = {}) {
+  const fixture = createSyntheticFixture();
+  const project = fixture.projects[0];
+  const milestone = fixture.milestones[0];
+  const quest = fixture.quests.find((row) => row.id === ids.quest);
+  const acceptedArtifact = fixture.artifacts.find(
+    (row) => row.runId === ids.run,
+  );
+  const acceptedRunEvent = fixture.runEvents.find(
+    (row) => row.runId === ids.run && row.type === "accepted",
+  );
+  const legacyCompletion = {
+    id: ids.legacyCompletionEvent,
+    projectId: ids.project,
+    eventType: "milestone_updated",
+    payload: {
+      milestoneId: ids.milestone,
+      title: { from: milestone.title, to: milestone.title },
+      completed: { from: false, to: true },
+    },
+    createdAt: "2026-01-03T03:04:05.123456Z",
+  };
+  const questCompletion = {
+    id: ids.questCompletionEvent,
+    projectId: ids.project,
+    eventType: "simulation_accepted",
+    payload: { title: quest.title, questId: ids.quest, runId: ids.run },
+    createdAt: "2026-01-03T04:04:05.123456Z",
+  };
+  const completion = {
+    id: ids.completionEvent,
+    projectId: ids.project,
+    eventType: "milestone_updated",
+    payload: {
+      milestoneId: ids.milestone,
+      title: { from: milestone.title, to: milestone.title },
+      completed: { from: false, to: true },
+      completionTrail: {
+        schemaVersion: COMPLETION_TRAIL_SCHEMA_VERSION,
+        completionEventId: ids.completionEvent,
+        milestoneId: ids.milestone,
+        milestoneVersion: 2,
+        completedAt: timestamps.accepted,
+        project: { id: ids.project, version: project.version },
+        checkpoint: {
+          projectVersion: project.version,
+          savedAt: project.checkpointAt,
+          lastDecision: project.lastDecision,
+          nextAction: project.nextAction,
+        },
+        quests: [
+          {
+            id: ids.quest,
+            version: quest.version,
+            status: "done",
+            membership: { milestoneId: ids.milestone, projectId: ids.project },
+            completionEventId: ids.questCompletionEvent,
+            decisions: [
+              {
+                eventId: ids.acceptedReviewEvent,
+                runId: ids.run,
+                requestId: acceptedRunEvent.requestId,
+                type: "accepted",
+                at: acceptedRunEvent.createdAt,
+              },
+            ],
+            acceptedArtifact: {
+              runId: ids.run,
+              checksum: acceptedArtifact.bodySha256,
+              createdAt: acceptedArtifact.createdAt,
+            },
+            provenance: { status: "recorded", sourceIds: [ids.item] },
+          },
+        ],
+        omitted: { completedQuestCount: 0, decisionCount: 0 },
+      },
+    },
+    createdAt: timestamps.accepted,
+  };
+  fixture.milestones[0] = {
+    ...milestone,
+    completedAt: timestamps.accepted,
+    version: 2,
+  };
+  fixture.projectEvents.push(legacyCompletion, questCompletion, completion);
+  if (regroup) {
+    fixture.projects[0] = { ...project, state: "archived", version: project.version + 1 };
+    fixture.prerequisites = [];
+    const index = fixture.quests.findIndex((row) => row.id === ids.quest);
+    fixture.quests[index] = {
+      ...fixture.quests[index],
+      projectId: null,
+      title: "Regrouped historical quest",
+      status: "ready",
+      version: fixture.quests[index].version + 1,
+    };
+  }
+  return fixture;
 }
 
 function mediaAttachment({
@@ -1527,26 +1924,10 @@ function validateRecord(record, recordOrder) {
           throw new Error("invalid source preview checksum");
   }
   if (record.type === "project_event") {
-    const allowed = EVENT_PAYLOAD_FIELDS[record.record.eventType];
-    if (!allowed)
-      throw new Error(
-        `unsupported project event type ${record.record.eventType}`,
-      );
-    assertExactKeys(
-      record.record.payload,
-      allowed,
-      `project_event.${record.record.eventType}.payload`,
-    );
+    validateProjectEventPayload(record.record.eventType, record.record.payload);
   }
   if (record.type === "run_event") {
-    const allowed = RUN_EVENT_PAYLOAD_FIELDS[record.record.type];
-    if (!allowed)
-      throw new Error(`unsupported run event type ${record.record.type}`);
-    assertExactKeys(
-      record.record.payload,
-      allowed,
-      `run_event.${record.record.type}.payload`,
-    );
+    validateRunEventPayload(record.record.type, record.record.payload);
     if (!Number.isInteger(record.record.sequence) || record.record.sequence < 1)
       throw new Error("run event sequence must be a positive integer");
   }
@@ -1594,6 +1975,112 @@ function validateRecord(record, recordOrder) {
       )
     )
       throw new Error("attachment source type is unsupported");
+  }
+}
+
+function validateCompletionTrailReferences(eventRow, trail, byType) {
+  const event = eventRow.record;
+  if (trail.completionEventId !== eventRow.id)
+    throw new Error("completion trail event identity is broken");
+  if (trail.milestoneId !== event.payload.milestoneId)
+    throw new Error("completion trail milestone identity is broken");
+  if (trail.project.id !== event.projectId)
+    throw new Error("completion trail project identity is broken");
+  const project = byType.get(`project:${event.projectId}`);
+  if (!project) throw new Error("completion trail project reference is broken");
+  const milestone = byType.get(`milestone:${trail.milestoneId}`);
+  if (!milestone || milestone.record.projectId !== event.projectId)
+    throw new Error("completion trail milestone reference is broken");
+  for (const quest of trail.quests) {
+    const questRow = byType.get(`quest:${quest.id}`);
+    if (!questRow) throw new Error("completion trail quest reference is broken");
+    if (
+      quest.membership.projectId !== trail.project.id ||
+      quest.membership.milestoneId !== trail.milestoneId
+    )
+      throw new Error("completion trail historical membership is broken");
+    const decisions = [];
+    for (const decision of quest.decisions) {
+      const eventRef = byType.get(`run_event:${decision.eventId}`);
+      if (!eventRef) throw new Error("completion trail decision reference is broken");
+      const run = byType.get(`attempt:${decision.runId}`);
+      if (!run || run.record.questId !== quest.id)
+        throw new Error("completion trail run reference is broken");
+      if (
+        eventRef.record.runId !== decision.runId ||
+        eventRef.record.type !== decision.type ||
+        eventRef.record.createdAt !== decision.at
+      )
+        throw new Error("completion trail decision identity is broken");
+      if (
+        Object.hasOwn(decision, "requestId") &&
+        eventRef.record.requestId !== decision.requestId
+      )
+        throw new Error("completion trail decision request is broken");
+      decisions.push({
+        at: decision.at,
+        sequence: eventRef.record.sequence,
+        eventId: decision.eventId,
+      });
+    }
+    for (let index = 1; index < decisions.length; index += 1) {
+      const previous = decisions[index - 1];
+      const current = decisions[index];
+      if (
+        previous.at > current.at ||
+        (previous.at === current.at &&
+          (previous.sequence > current.sequence ||
+            (previous.sequence === current.sequence &&
+              previous.eventId > current.eventId)))
+      )
+        throw new Error("completion trail decisions are out of order");
+    }
+    if (Object.hasOwn(quest, "completionEventId")) {
+      const completion = byType.get(`project_event:${quest.completionEventId}`);
+      if (!completion)
+        throw new Error("completion trail quest event reference is broken");
+      if (
+        !["simulation_accepted", "quest_updated", "quest_moved_in"].includes(
+          completion.record.eventType,
+        ) || completion.record.projectId !== trail.project.id
+      )
+        throw new Error("completion trail quest event scope is broken");
+      const payload = completion.record.payload;
+      if (payload.questId !== quest.id)
+        throw new Error("completion trail quest event identity is broken");
+      if (
+        ["quest_updated", "quest_moved_in"].includes(completion.record.eventType) &&
+        payload.status.to !== "done"
+      )
+        throw new Error("completion trail quest event does not prove completion");
+    }
+    if (Object.hasOwn(quest, "acceptedArtifact")) {
+      const artifact = [...byType.values()].find(
+        (row) =>
+          row.type === "artifact" &&
+          row.record.runId === quest.acceptedArtifact.runId,
+      );
+      if (!artifact || artifact.record.runId !== quest.acceptedArtifact.runId)
+        throw new Error("completion trail artifact reference is broken");
+      if (
+        artifact.record.bodySha256 !== quest.acceptedArtifact.checksum ||
+        artifact.record.createdAt !== quest.acceptedArtifact.createdAt
+      )
+        throw new Error("completion trail artifact identity is broken");
+      const artifactRun = byType.get(`attempt:${artifact.record.runId}`);
+      if (
+        !artifactRun ||
+        artifactRun.record.questId !== quest.id ||
+        artifactRun.record.reviewState !== "accepted"
+      )
+        throw new Error("completion trail artifact run scope is broken");
+    }
+    if (quest.provenance?.status === "recorded") {
+      for (const sourceId of quest.provenance.sourceIds) {
+        if (!byType.has(`content_item:${sourceId}`))
+          throw new Error("completion trail provenance reference is broken");
+      }
+    }
   }
 }
 
@@ -1722,8 +2209,19 @@ function validateReferences(rows) {
         !has("content_item", record.itemId))
     )
       throw new Error("source link reference is broken");
-    if (row.type === "project_event" && !has("project", record.projectId))
-      throw new Error("event project reference is broken");
+    if (row.type === "project_event") {
+      if (!has("project", record.projectId))
+        throw new Error("event project reference is broken");
+      if (
+        record.eventType === "milestone_updated" &&
+        Object.hasOwn(record.payload, "completionTrail")
+      )
+        validateCompletionTrailReferences(
+          row,
+          record.payload.completionTrail,
+          byType,
+        );
+    }
     if (
       row.type === "attempt" &&
       (!has("companion", record.agentId) ||
@@ -1842,7 +2340,14 @@ function validateOrder(rows, recordOrder) {
 
 export async function exportSyntheticFixture(
   outputDirectory,
-  { generatedAt, media = false, grouping = false, noteRelations = false } = {},
+  {
+    generatedAt,
+    media = false,
+    grouping = false,
+    noteRelations = false,
+    completionTrail = false,
+    regroup = false,
+  } = {},
 ) {
   const output = resolve(outputDirectory);
   await assertSafeAncestors(output);
@@ -1857,7 +2362,9 @@ export async function exportSyntheticFixture(
       if (error?.code !== "ENOENT") throw error;
     }
   }
-  const fixture = noteRelations
+  const fixture = completionTrail
+    ? createSyntheticCompletionTrailFixture({ regroup })
+    : noteRelations
     ? createSyntheticNoteRelationFixture({ grouping, media })
     : grouping
       ? media
@@ -1899,6 +2406,17 @@ export async function exportSyntheticFixture(
     flag: "wx",
   });
   return validateBundle(output);
+}
+
+export async function exportSyntheticCompletionTrailFixture(
+  outputDirectory,
+  { generatedAt, regroup = false } = {},
+) {
+  return exportSyntheticFixture(outputDirectory, {
+    generatedAt,
+    completionTrail: true,
+    regroup,
+  });
 }
 
 export async function exportSyntheticMediaFixture(

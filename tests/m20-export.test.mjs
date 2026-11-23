@@ -13,6 +13,8 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   canonicalJson,
+  COMPLETION_TRAIL_MAX_BYTES,
+  exportSyntheticCompletionTrailFixture,
   exportSyntheticFixture,
   validateBundle,
 } from "../scripts/m20-export.mjs";
@@ -126,6 +128,221 @@ test("synthetic M20 export is deterministic, lossless, and database-free", async
   } finally {
     if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = previousDatabaseUrl;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("completion trail fixture preserves legacy events, historical fields, and decision ordering", async () => {
+  const root = await tempDirectory();
+  try {
+    const first = join(root, "first");
+    const second = join(root, "second");
+    await exportSyntheticCompletionTrailFixture(first, {
+      generatedAt: "2026-01-10T00:00:00.000000Z",
+    });
+    await exportSyntheticCompletionTrailFixture(second, {
+      generatedAt: "2026-01-11T00:00:00.000000Z",
+    });
+    const firstRecords = await readFile(join(first, "records.jsonl"), "utf8");
+    const secondRecords = await readFile(join(second, "records.jsonl"), "utf8");
+    assert.equal(firstRecords, secondRecords);
+    const rows = firstRecords
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const legacy = rows.find(
+      (row) => row.type === "project_event" &&
+        row.record.eventType === "milestone_updated" &&
+        !Object.hasOwn(row.record.payload, "completionTrail"),
+    );
+    assert.ok(legacy, "legacy milestone event is retained without a trail");
+    const completion = rows.find(
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
+    );
+    assert.ok(completion, "completion event exists");
+    const trail = completion.record.payload.completionTrail;
+    assert.equal(trail.completionEventId, completion.id);
+    assert.equal(trail.quests[0].status, "done");
+    assert.equal(Object.hasOwn(trail.quests[0].decisions[0], "sequence"), false);
+    const acceptedEvent = rows.find(
+      (row) => row.type === "run_event" && row.record.type === "accepted",
+    );
+    assert.equal(trail.quests[0].decisions[0].eventId, acceptedEvent.id);
+    assert.equal(acceptedEvent.record.sequence, 1);
+    assert.equal(trail.omitted.completedQuestCount, 0);
+    assert.equal(trail.omitted.decisionCount, 0);
+    assert.ok(
+      Buffer.byteLength(JSON.stringify(completion.record.payload), "utf8") <=
+        COMPLETION_TRAIL_MAX_BYTES,
+    );
+    const regrouped = join(root, "regrouped");
+    const regroupedResult = await exportSyntheticCompletionTrailFixture(regrouped, {
+      regroup: true,
+    });
+    assert.equal(regroupedResult.counts.project_event, 5);
+    const regroupedRows = (await readFile(join(regrouped, "records.jsonl"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const regroupedQuest = regroupedRows.find(
+      (row) => row.type === "quest" && row.id === trail.quests[0].id,
+    );
+    assert.equal(regroupedQuest.record.projectId, null);
+    const regroupedCompletion = regroupedRows.find(
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+    );
+    assert.deepEqual(
+      regroupedCompletion.record.payload.completionTrail.quests[0].membership,
+      trail.quests[0].membership,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("completion trail validation rejects malformed and dangling nested references", async () => {
+  const root = await tempDirectory();
+  try {
+    const malformed = join(root, "malformed");
+    await exportSyntheticCompletionTrailFixture(malformed);
+    await mutateRecord(
+      malformed,
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        record.payload.completionTrail = null;
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(malformed),
+      /completionTrail must be an object/,
+    );
+
+    const missingQuest = join(root, "missing-quest");
+    await exportSyntheticCompletionTrailFixture(missingQuest);
+    await mutateRecord(
+      missingQuest,
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        record.payload.completionTrail.quests[0].id = "00000000-0000-4000-8000-000000000099";
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(missingQuest),
+      /completion trail quest reference is broken/,
+    );
+
+    const wrongRun = join(root, "wrong-run");
+    await exportSyntheticCompletionTrailFixture(wrongRun);
+    await mutateRecord(
+      wrongRun,
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        record.payload.completionTrail.quests[0].decisions[0].runId =
+          "00000000-0000-4000-8000-000000000099";
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(wrongRun),
+      /completion trail run reference is broken/,
+    );
+
+    const wrongMembership = join(root, "wrong-membership");
+    await exportSyntheticCompletionTrailFixture(wrongMembership);
+    await mutateRecord(
+      wrongMembership,
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        record.payload.completionTrail.quests[0].membership.milestoneId =
+          "00000000-0000-4000-8000-000000000099";
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(wrongMembership),
+      /completion trail historical membership is broken/,
+    );
+
+    const wrongArtifact = join(root, "wrong-artifact");
+    await exportSyntheticCompletionTrailFixture(wrongArtifact);
+    await mutateRecord(
+      wrongArtifact,
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        record.payload.completionTrail.quests[0].acceptedArtifact.checksum =
+          "0".repeat(64);
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(wrongArtifact),
+      /completion trail artifact identity is broken/,
+    );
+
+    const missingProvenance = join(root, "missing-provenance");
+    await exportSyntheticCompletionTrailFixture(missingProvenance);
+    await mutateRecord(
+      missingProvenance,
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        record.payload.completionTrail.quests[0].provenance.sourceIds = [
+          "00000000-0000-4000-8000-000000000099",
+        ];
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(missingProvenance),
+      /completion trail provenance reference is broken/,
+    );
+
+    const overQuestCap = join(root, "over-quest-cap");
+    await exportSyntheticCompletionTrailFixture(overQuestCap);
+    await mutateRecord(
+      overQuestCap,
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        record.payload.completionTrail.quests = Array.from({ length: 25 }, () =>
+          record.payload.completionTrail.quests[0],
+        );
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(overQuestCap),
+      /retained quest limit/,
+    );
+
+    const overDecisionCap = join(root, "over-decision-cap");
+    await exportSyntheticCompletionTrailFixture(overDecisionCap);
+    await mutateRecord(
+      overDecisionCap,
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        record.payload.completionTrail.quests[0].decisions = Array.from(
+          { length: 9 },
+          () => record.payload.completionTrail.quests[0].decisions[0],
+        );
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(overDecisionCap),
+      /retained decision limit/,
+    );
+
+    const oversized = join(root, "oversized");
+    await exportSyntheticCompletionTrailFixture(oversized);
+    await mutateRecord(
+      oversized,
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        record.payload.completionTrail.checkpoint.lastDecision = "é".repeat(
+          COMPLETION_TRAIL_MAX_BYTES,
+        );
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(oversized),
+      /payload exceeds.*byte limit/,
+    );
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

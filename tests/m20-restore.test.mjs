@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   canonicalJson,
+  exportSyntheticCompletionTrailFixture,
   exportSyntheticFixture,
   exportSyntheticGroupingFixture,
   exportSyntheticGroupingMediaFixture,
@@ -106,6 +107,36 @@ test("dry-run rejects an unsupported schema before any destination work", async 
       () => dryRunRestore(bundle),
       /unsupported manifest contract/,
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("completion trail restore plan preserves immutable payload and legacy event", async () => {
+  const root = await tempDirectory();
+  try {
+    const bundle = join(root, "completion-trail");
+    await exportSyntheticCompletionTrailFixture(bundle);
+    const plan = await buildRestorePlan(bundle);
+    const events = plan.rows.filter((row) => row.type === "project_event");
+    assert.equal(events.length, 5);
+    const legacy = events.find(
+      (row) =>
+        row.record.eventType === "milestone_updated" &&
+        !Object.hasOwn(row.record.payload, "completionTrail"),
+    );
+    assert.ok(legacy);
+    const completion = events.find((row) =>
+      Object.hasOwn(row.record.payload, "completionTrail"),
+    );
+    assert.ok(completion);
+    assert.equal(
+      completion.record.payload.completionTrail.completionEventId,
+      completion.id,
+    );
+    const dryRun = await dryRunRestore(bundle);
+    assert.equal(dryRun.mode, "dry_run");
+    assert.equal(dryRun.counts.project_event, 5);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -488,6 +519,47 @@ test("database restore rejects an arbitrary SQL client instead of granting mutat
     /factory-issued disposable sandbox/,
   );
 });
+
+test(
+  "completion trail restore replays the immutable event payload",
+  { skip: !process.env.TEST_DATABASE_URL },
+  async () => {
+    const { withDisposableDatabase } = await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "completion-trail");
+      await exportSyntheticCompletionTrailFixture(bundle);
+      await withDisposableDatabase("momentum_m20_completion_trail", async (database) => {
+        const first = await restoreToDisposable({
+          sandbox: database.restoreSandbox,
+          bundleDirectory: bundle,
+          disposable: true,
+        });
+        assert.equal(first.mode, "restored");
+        const replay = await restoreToDisposable({
+          sandbox: database.restoreSandbox,
+          bundleDirectory: bundle,
+          disposable: true,
+        });
+        assert.equal(replay.mode, "replay");
+        const [row] = await database.sql`
+          SELECT payload
+          FROM project_events
+          WHERE event_type='milestone_updated'
+            AND payload ? 'completionTrail'
+        `;
+        assert.equal(row.payload.completionTrail.schemaVersion, 1);
+        assert.equal(
+          row.payload.completionTrail.quests[0].membership.projectId,
+          "00000000-0000-4000-8000-000000000001",
+        );
+        assert.equal(row.payload.completionTrail.quests[0].status, "done");
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("database restore rejects a structural sandbox spoof before begin", async () => {
   let called = false;
