@@ -48,16 +48,22 @@ type RelationshipGroups = {
   projects: RelatedWork[];
   quests: RelatedWork[];
 };
-type TargetOption = { id: string; title: string };
+type TargetOption = {
+  id: string;
+  title: string;
+  unavailableReason?: string;
+};
 type InteractionDraft = {
   occurredAt: string;
   channel: string;
   summary: string;
   followUpOn: string;
   sourceItemId: string;
+  sourceItemVersion: number | null;
 };
 type InteractionForm = {
   mode: "create" | "edit";
+  requestId?: string;
   interactionId?: string;
   version?: number;
   draft: InteractionDraft;
@@ -74,8 +80,10 @@ type PersonDetail = {
   linkKind: "library" | "project" | "quest";
   linkTargetId: string;
   linkError: string | null;
+  status: string | null;
   linking: boolean;
   removingId: string | null;
+  removingBusy: boolean;
 };
 type Candidate = {
   id: string;
@@ -180,6 +188,7 @@ function blankInteractionDraft(): InteractionDraft {
     summary: "",
     followUpOn: "",
     sourceItemId: "",
+    sourceItemVersion: null,
   };
 }
 
@@ -190,6 +199,7 @@ function interactionDraftFor(item: Interaction): InteractionDraft {
     summary: item.summary,
     followUpOn: item.followUpOn ?? "",
     sourceItemId: item.sourceItemId ?? "",
+    sourceItemVersion: item.sourceItemVersion,
   };
 }
 
@@ -207,8 +217,10 @@ function emptyPersonDetail(): PersonDetail {
     linkKind: "library",
     linkTargetId: "",
     linkError: null,
+    status: null,
     linking: false,
     removingId: null,
+    removingBusy: false,
   };
 }
 
@@ -449,6 +461,7 @@ function PersonDetailPanel({
   onLinkKindChange,
   onLinkTargetChange,
   onLink,
+  onRetryTargets,
   onRemoveRequest,
   onRemoveCancel,
   onRemoveConfirm,
@@ -471,12 +484,17 @@ function PersonDetailPanel({
   onLinkKindChange: (kind: "library" | "project" | "quest") => void;
   onLinkTargetChange: (targetId: string) => void;
   onLink: () => void;
+  onRetryTargets: () => void;
   onRemoveRequest: (relationship: RelatedWork) => void;
   onRemoveCancel: () => void;
   onRemoveConfirm: (relationship: RelatedWork) => void;
 }) {
   const form = detail.form;
   const options = targets[detail.linkKind];
+  const removeConfirmRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (detail.removingId) removeConfirmRef.current?.focus();
+  }, [detail.removingId]);
   const sourceTitle = (sourceId: string | null) =>
     sources.find((source) => source.id === sourceId)?.title ?? "Library note";
   return (
@@ -494,6 +512,11 @@ function PersonDetailPanel({
         <div className="editor-callout editor-conflict" role="alert">
           {detail.error}
         </div>
+      )}
+      {detail.status && (
+        <p className="form-note" role="status" aria-live="polite">
+          {detail.status}
+        </p>
       )}
       {!detail.loading && !detail.error && (
         <div className="people-detail-grid">
@@ -561,13 +584,16 @@ function PersonDetailPanel({
                   event.preventDefault();
                   onSave();
                 }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") onCancel();
+                }}
               >
                 <h5>
                   {form.mode === "create"
                     ? "New interaction"
                     : "Edit interaction"}
                 </h5>
-                {form.error && (
+                {form.error && !form.conflict && (
                   <div className="demo-callout" role="alert">
                     {form.error}
                   </div>
@@ -651,11 +677,28 @@ function PersonDetailPanel({
                 <select
                   id={`interaction-source-${person.id}`}
                   value={form.draft.sourceItemId}
-                  onChange={(event) =>
-                    onDraftChange("sourceItemId", event.target.value)
-                  }
+                  onChange={(event) => {
+                    const sourceItemId = event.target.value;
+                    onDraftChange("sourceItemId", sourceItemId);
+                    onDraftChange(
+                      "sourceItemVersion",
+                      sourceItemId
+                        ? (sources.find((item) => item.id === sourceItemId)
+                            ?.version ?? null)
+                        : null,
+                    );
+                  }}
                 >
                   <option value="">No source note</option>
+                  {form.draft.sourceItemId &&
+                    !sources.some(
+                      (source) => source.id === form.draft.sourceItemId,
+                    ) && (
+                      <option value={form.draft.sourceItemId}>
+                        Selected source unavailable · v
+                        {form.draft.sourceItemVersion ?? "?"}
+                      </option>
+                    )}
                   {sources
                     .filter((source) => source.kind === "Note")
                     .map((source) => (
@@ -702,9 +745,16 @@ function PersonDetailPanel({
               Link this person to existing Library notes, projects, or quests.
             </p>
             {targetsError && (
-              <p className="form-note" role="alert">
+              <div className="form-note" role="alert">
                 {targetsError}
-              </p>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={onRetryTargets}
+                >
+                  Retry target list
+                </button>
+              </div>
             )}
             <div className="people-link-form">
               <label htmlFor={`relationship-kind-${person.id}`}>
@@ -734,8 +784,15 @@ function PersonDetailPanel({
               >
                 <option value="">Choose a target</option>
                 {options.map((option) => (
-                  <option key={option.id} value={option.id}>
+                  <option
+                    key={option.id}
+                    value={option.id}
+                    disabled={Boolean(option.unavailableReason)}
+                  >
                     {option.title}
+                    {option.unavailableReason
+                      ? ` · ${option.unavailableReason}`
+                      : ""}
                   </option>
                 ))}
               </select>
@@ -776,9 +833,13 @@ function PersonDetailPanel({
                             <button
                               type="button"
                               className="secondary-button"
+                              ref={removeConfirmRef}
+                              disabled={detail.removingBusy}
                               onClick={() => onRemoveConfirm(relationship)}
                             >
-                              Confirm remove
+                              {detail.removingBusy
+                                ? "Removing…"
+                                : "Confirm remove"}
                             </button>
                             <button
                               type="button"
@@ -830,6 +891,8 @@ export function PeopleView() {
   >({ library: [], project: [], quest: [] });
   const [targetsLoaded, setTargetsLoaded] = useState(false);
   const [targetsError, setTargetsError] = useState<string | null>(null);
+  const targetLoadSequence = useRef(0);
+  const detailLoadSequence = useRef<Record<string, number>>({});
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -872,6 +935,7 @@ export function PeopleView() {
   );
 
   const loadTargets = useCallback(async () => {
+    const sequence = ++targetLoadSequence.current;
     try {
       const [library, archivedLibrary, workspaceResponse] = await Promise.all([
         readLibrary(),
@@ -881,9 +945,13 @@ export function PeopleView() {
       if (!workspaceResponse.ok)
         throw new Error("Workspace targets unavailable.");
       const workspace = (await workspaceResponse.json()) as {
-        projects: Array<{ id: string; name: string }>;
-        quests: Array<{ id: string; title: string }>;
+        projects: Array<{ id: string; name: string; state?: string }>;
+        quests: Array<{ id: string; title: string; projectId?: string | null }>;
       };
+      if (sequence !== targetLoadSequence.current) return;
+      const projectStates = new Map(
+        workspace.projects.map((project) => [project.id, project.state]),
+      );
       setSources([...library, ...archivedLibrary]);
       setTargets({
         library: library.map((item) => ({
@@ -893,21 +961,31 @@ export function PeopleView() {
         project: workspace.projects.map((project) => ({
           id: project.id,
           title: project.name,
+          ...(project.state === "archived"
+            ? { unavailableReason: "Archived" }
+            : {}),
         })),
         quest: workspace.quests.map((quest) => ({
           id: quest.id,
           title: quest.title,
+          ...(quest.projectId &&
+          projectStates.get(quest.projectId) === "archived"
+            ? { unavailableReason: "Archived" }
+            : {}),
         })),
       });
       setTargetsLoaded(true);
       setTargetsError(null);
     } catch {
+      if (sequence !== targetLoadSequence.current) return;
       setTargetsError("Canonical targets could not be loaded.");
     }
   }, []);
 
   const loadPersonDetails = useCallback(
     async (personId: string) => {
+      const sequence = (detailLoadSequence.current[personId] ?? 0) + 1;
+      detailLoadSequence.current[personId] = sequence;
       updateDetail(personId, (current) => ({
         ...current,
         loading: true,
@@ -932,6 +1010,7 @@ export function PeopleView() {
         const relationshipsBody = (await relationshipsResponse.json()) as {
           relationships: RelationshipGroups;
         };
+        if (detailLoadSequence.current[personId] !== sequence) return;
         updateDetail(personId, (current) => ({
           ...current,
           loading: false,
@@ -941,6 +1020,7 @@ export function PeopleView() {
         }));
         if (!targetsLoaded) void loadTargets();
       } catch {
+        if (detailLoadSequence.current[personId] !== sequence) return;
         updateDetail(personId, (current) => ({
           ...current,
           loading: false,
@@ -967,6 +1047,7 @@ export function PeopleView() {
       ...current,
       form: {
         mode: interaction ? "edit" : "create",
+        ...(interaction ? {} : { requestId: createBrowserRequestId() }),
         ...(interaction
           ? { interactionId: interaction.id, version: interaction.version }
           : {}),
@@ -1019,38 +1100,79 @@ export function PeopleView() {
       );
       return;
     }
+    const sourceItemId = form.draft.sourceItemId || null;
+    const sourceItemVersion = sourceItemId
+      ? form.draft.sourceItemVersion
+      : null;
+    if (
+      sourceItemId &&
+      (typeof sourceItemVersion !== "number" ||
+        !Number.isSafeInteger(sourceItemVersion) ||
+        sourceItemVersion < 1)
+    ) {
+      updateDetail(personId, (current) =>
+        current.form
+          ? {
+              ...current,
+              form: {
+                ...current.form,
+                error:
+                  "The selected source is unavailable. Choose it again before saving.",
+              },
+            }
+          : current,
+      );
+      return;
+    }
     updateDetail(personId, (current) =>
       current.form
         ? { ...current, form: { ...current.form, saving: true, error: null } }
         : current,
     );
-    const source = form.draft.sourceItemId
-      ? sources.find((item) => item.id === form.draft.sourceItemId)
-      : null;
     const payload: Record<string, unknown> = {
       occurredAt: isoDateTime(form.draft.occurredAt),
       summary: form.draft.summary,
       channel: form.draft.channel,
       followUpOn: form.draft.followUpOn || null,
-      sourceItemId: source?.id ?? null,
-      sourceItemVersion: source?.version ?? null,
+      sourceItemId,
+      sourceItemVersion,
     };
-    if (form.mode === "create") payload.requestId = createBrowserRequestId();
+    if (form.mode === "create")
+      payload.requestId = form.requestId ?? createBrowserRequestId();
     else payload.version = form.version;
-    const response = await fetch(
-      form.mode === "create"
-        ? `/api/people/${personId}/interactions`
-        : `/api/people/${personId}/interactions/${form.interactionId}`,
-      {
-        method: form.mode === "create" ? "POST" : "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      },
-    );
-    const body = (await response.json().catch(() => ({}))) as {
-      error?: string;
-      interaction?: Interaction;
-    };
+    let response: Response;
+    let body: { error?: string; interaction?: Interaction } = {};
+    try {
+      response = await fetch(
+        form.mode === "create"
+          ? `/api/people/${personId}/interactions`
+          : `/api/people/${personId}/interactions/${form.interactionId}`,
+        {
+          method: form.mode === "create" ? "POST" : "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      );
+      body = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        interaction?: Interaction;
+      };
+    } catch {
+      updateDetail(personId, (current) =>
+        current.form
+          ? {
+              ...current,
+              form: {
+                ...current.form,
+                saving: false,
+                error:
+                  "The interaction could not be confirmed. Try saving again.",
+              },
+            }
+          : current,
+      );
+      return;
+    }
     if (!response.ok) {
       updateDetail(personId, (current) =>
         current.form
@@ -1116,19 +1238,31 @@ export function PeopleView() {
       ...current,
       linking: true,
       linkError: null,
+      status: null,
     }));
-    const response = await fetch(`/api/people/${personId}/relationships`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        requestId: createBrowserRequestId(),
-        targetKind: detail.linkKind,
-        targetId: detail.linkTargetId,
-      }),
-    });
-    const body = (await response.json().catch(() => ({}))) as {
-      error?: string;
-    };
+    let response: Response;
+    let body: { error?: string } = {};
+    try {
+      response = await fetch(`/api/people/${personId}/relationships`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          requestId: createBrowserRequestId(),
+          targetKind: detail.linkKind,
+          targetId: detail.linkTargetId,
+        }),
+      });
+      body = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+    } catch {
+      updateDetail(personId, (current) => ({
+        ...current,
+        linking: false,
+        linkError: "The canonical link could not be confirmed. Try again.",
+      }));
+      return;
+    }
     if (!response.ok) {
       updateDetail(personId, (current) => ({
         ...current,
@@ -1154,31 +1288,52 @@ export function PeopleView() {
     updateDetail(personId, (current) => ({
       ...current,
       removingId: relationship.id,
+      removingBusy: true,
+      linkError: null,
+      status: null,
     }));
-    const response = await fetch(
-      `/api/people/${personId}/relationships/${relationship.id}`,
-      {
-        method: "DELETE",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          requestId: createBrowserRequestId(),
-          version: relationship.version,
-        }),
-      },
-    );
-    const body = (await response.json().catch(() => ({}))) as {
-      error?: string;
-    };
+    let response: Response;
+    let body: { error?: string } = {};
+    try {
+      response = await fetch(
+        `/api/people/${personId}/relationships/${relationship.id}`,
+        {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            requestId: createBrowserRequestId(),
+            version: relationship.version,
+          }),
+        },
+      );
+      body = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+    } catch {
+      updateDetail(personId, (current) => ({
+        ...current,
+        removingId: null,
+        removingBusy: false,
+        linkError: "The canonical link could not be confirmed. Try again.",
+      }));
+      return;
+    }
     if (!response.ok) {
       updateDetail(personId, (current) => ({
         ...current,
         removingId: null,
+        removingBusy: false,
         linkError: body.error ?? "The canonical link could not be removed.",
       }));
       return;
     }
     await loadPersonDetails(personId);
-    updateDetail(personId, (current) => ({ ...current, removingId: null }));
+    updateDetail(personId, (current) => ({
+      ...current,
+      removingId: null,
+      removingBusy: false,
+      status: "Canonical link removed.",
+    }));
   };
 
   const beginCreate = () =>
@@ -1481,16 +1636,21 @@ export function PeopleView() {
                     }))
                   }
                   onLink={() => void linkRelationship(person.id)}
+                  onRetryTargets={() => void loadTargets()}
                   onRemoveRequest={(relationship) =>
                     updateDetail(person.id, (current) => ({
                       ...current,
                       removingId: relationship.id,
+                      removingBusy: false,
+                      linkError: null,
+                      status: null,
                     }))
                   }
                   onRemoveCancel={() =>
                     updateDetail(person.id, (current) => ({
                       ...current,
                       removingId: null,
+                      removingBusy: false,
                     }))
                   }
                   onRemoveConfirm={(relationship) =>

@@ -11,6 +11,7 @@
   --line: #34314d;
   --plum: #c59bea;
   --plum-deep: #7c5da5;
+  --accent: #c59bea;
   --gold: #f2c96c;
   --green: #93d5c2;
   --sans:
@@ -214,7 +215,8 @@ textarea:focus-visible {
   overflow-wrap: anywhere;
 }
 .text-button {
-  min-height: 36px;
+  min-height: 44px;
+  padding: 0 0.25rem;
   margin-left: 0.4rem;
   border: 0;
   background: transparent;
