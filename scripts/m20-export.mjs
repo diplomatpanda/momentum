@@ -143,6 +143,23 @@ const RECORD_FIELDS = {
   attachment: ["id", "path", "sha256", "size", "mediaType", "sourceRefs"],
 };
 
+const MEDIA_ATTACHMENT_FIELDS = [
+  "id",
+  "path",
+  "sha256",
+  "size",
+  "mediaType",
+  "sourceRefs",
+  "sourceKey",
+  "originalReference",
+  "sourceMediaType",
+  "detectedMediaType",
+  "checksumSha256",
+  "byteSize",
+  "position",
+  "caption",
+];
+
 const SCOPE_FIELDS = [
   "kind",
   "contentItemId",
@@ -694,6 +711,110 @@ export function createSyntheticFixture() {
   };
 }
 
+function mediaAttachment({
+  id,
+  bytes,
+  sourceKey,
+  originalReference,
+  position,
+  caption,
+  sourceRefs,
+  sourceMediaType = null,
+}) {
+  const checksum = sha256(bytes);
+  const detectedMediaType = detectFixtureMediaType(bytes);
+  return {
+    id,
+    path: `attachments/${checksum}`,
+    sha256: checksum,
+    size: bytes.length,
+    mediaType: detectedMediaType,
+    sourceRefs,
+    sourceKey,
+    originalReference,
+    sourceMediaType,
+    detectedMediaType,
+    checksumSha256: checksum,
+    byteSize: bytes.length,
+    position,
+    caption,
+    bytes,
+  };
+}
+
+export function createSyntheticMediaFixture() {
+  const fixture = createSyntheticFixture();
+  const jpeg = Buffer.from([255, 216, 255, 224, 77, 50, 52]);
+  const heic = Buffer.from([
+    0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99, 77, 50, 52,
+  ]);
+  fixture.attachments = [
+    mediaAttachment({
+      id: "00000000-0000-4000-8000-000000000020",
+      bytes: jpeg,
+      sourceKey: "note:synthetic-gallery:0",
+      originalReference: "attachments/gallery.jpg",
+      position: 0,
+      caption: "A caption with <special> & characters",
+      sourceRefs: [{ type: "content_item", id: ids.item, field: "gallery[0]" }],
+      sourceMediaType: "image/jpeg",
+    }),
+    mediaAttachment({
+      id: "00000000-0000-4000-8000-000000000021",
+      bytes: heic,
+      sourceKey: "note:synthetic-gallery:1",
+      originalReference: "attachments/gallery.heic",
+      position: 1,
+      caption: null,
+      sourceRefs: [{ type: "content_item", id: ids.item, field: "gallery[1]" }],
+      sourceMediaType: "image/heic",
+    }),
+    mediaAttachment({
+      id: "00000000-0000-4000-8000-000000000022",
+      bytes: jpeg,
+      sourceKey: "note:synthetic-gallery:2",
+      originalReference: "attachments/gallery.jpg",
+      position: 2,
+      caption: "Intentional duplicate reference",
+      sourceRefs: [{ type: "content_item", id: ids.item, field: "gallery[2]" }],
+      sourceMediaType: "image/jpeg",
+    }),
+  ];
+  return fixture;
+}
+
+function detectFixtureMediaType(bytes) {
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  )
+    return "image/jpeg";
+  if (
+    bytes.length >= 12 &&
+    Buffer.from(bytes.subarray(4, 8)).toString() === "ftyp"
+  ) {
+    const brand = Buffer.from(bytes.subarray(8, 12)).toString();
+    return ["heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(brand)
+      ? "image/heic"
+      : "video/mp4";
+  }
+  if (
+    bytes.length >= 8 &&
+    Buffer.from(bytes.subarray(0, 8)).equals(
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    )
+  )
+    return "image/png";
+  if (
+    bytes.length >= 5 &&
+    Buffer.from(bytes.subarray(0, 5)).toString() === "%PDF-"
+  )
+    return "application/pdf";
+  return "application/octet-stream";
+}
+
 function makeRecords(fixture) {
   const rows = [];
   const add = (type, record) => rows.push({ type, id: record.id, record });
@@ -764,6 +885,55 @@ function safeAttachmentPath(path) {
   if (path.split("/").some((part) => !part || part === "." || part === ".."))
     return false;
   return /^attachments\/[a-f0-9]{64}$/.test(path);
+}
+
+function validateMediaAttachmentRecord(record) {
+  const media = record.sourceKey !== undefined;
+  if (!media) return false;
+  assertExactKeys(record, MEDIA_ATTACHMENT_FIELDS, "media attachment");
+  if (
+    typeof record.sourceKey !== "string" ||
+    !/^[^\x00-\x1f\x7f/\\]{1,200}$/.test(record.sourceKey)
+  )
+    throw new Error("invalid media attachment source key");
+  if (
+    typeof record.originalReference !== "string" ||
+    !record.originalReference.trim() ||
+    record.originalReference.includes("\\") ||
+    record.originalReference.includes("\0") ||
+    record.originalReference.startsWith("/") ||
+    /^[a-z][a-z0-9+.-]*:/i.test(record.originalReference) ||
+    record.originalReference.split("/").some((part) => !part || part === "..")
+  )
+    throw new Error("invalid media attachment original reference");
+  if (
+    record.sourceMediaType !== null &&
+    (typeof record.sourceMediaType !== "string" ||
+      record.sourceMediaType.length < 1 ||
+      record.sourceMediaType.length > 127)
+  )
+    throw new Error("invalid media attachment source media type");
+  if (
+    typeof record.detectedMediaType !== "string" ||
+    record.detectedMediaType.length < 1 ||
+    record.detectedMediaType.length > 127 ||
+    record.detectedMediaType.includes("\0")
+  )
+    throw new Error("invalid media attachment detected media type");
+  if (
+    record.checksumSha256 !== record.sha256 ||
+    record.byteSize !== record.size ||
+    record.mediaType !== record.detectedMediaType ||
+    !/^[a-f0-9]{64}$/.test(record.checksumSha256) ||
+    !Number.isSafeInteger(record.byteSize) ||
+    record.byteSize < 0 ||
+    record.byteSize > 512 * 1024 * 1024 ||
+    !Number.isInteger(record.position) ||
+    record.position < 0 ||
+    (record.caption !== null && typeof record.caption !== "string")
+  )
+    throw new Error("invalid media attachment metadata");
+  return true;
 }
 
 function isWithin(root, candidate) {
@@ -877,7 +1047,11 @@ function validateRecord(record) {
     ["type", "id", "record", "recordSha256"],
     `${record.type} envelope`,
   );
-  assertExactKeys(record.record, RECORD_FIELDS[record.type], record.type);
+  if (
+    record.type !== "attachment" ||
+    !validateMediaAttachmentRecord(record.record)
+  )
+    assertExactKeys(record.record, RECORD_FIELDS[record.type], record.type);
   if (
     sha256(
       canonicalJson({
@@ -987,7 +1161,8 @@ function validateRecord(record) {
       throw new Error("artifact provenance unknownMarkers must be strings");
   }
   if (record.type === "attachment") {
-    assertExactKeys(record.record, RECORD_FIELDS.attachment, "attachment");
+    if (!validateMediaAttachmentRecord(record.record))
+      assertExactKeys(record.record, RECORD_FIELDS.attachment, "attachment");
     record.record.sourceRefs.forEach((ref) =>
       assertExactKeys(ref, ATTACHMENT_REF_FIELDS, "attachment.sourceRefs[]"),
     );
@@ -1013,6 +1188,8 @@ function validateReferences(rows) {
   });
   const has = (type, id) => id === null || byType.has(`${type}:${id}`);
   const runEventSequences = new Set();
+  const mediaSourceKeys = new Set();
+  const mediaPositions = new Set();
   for (const row of rows.filter((entry) => entry.type === "attempt")) {
     const seen = new Set();
     let current = row;
@@ -1113,10 +1290,30 @@ function validateReferences(rows) {
         throw new Error("duplicate run event sequence");
       runEventSequences.add(sequenceKey);
     }
-    if (row.type === "attachment")
+    if (row.type === "attachment") {
       for (const ref of record.sourceRefs)
         if (!has(ref.type, ref.id))
           throw new Error("attachment source reference is broken");
+      if (record.sourceKey !== undefined) {
+        const contentRefs = record.sourceRefs.filter(
+          (ref) => ref.type === "content_item",
+        );
+        if (!contentRefs.length)
+          throw new Error(
+            "media attachment requires a content source reference",
+          );
+        for (const ref of contentRefs) {
+          const key = `${ref.id}\0${record.sourceKey}`;
+          const position = `${ref.id}\0${record.position}`;
+          if (mediaSourceKeys.has(key))
+            throw new Error("duplicate media attachment source key");
+          if (mediaPositions.has(position))
+            throw new Error("duplicate media attachment position");
+          mediaSourceKeys.add(key);
+          mediaPositions.add(position);
+        }
+      }
+    }
     if (row.type === "artifact") {
       for (const source of record.provenance.sources)
         if (
@@ -1176,7 +1373,7 @@ function validateOrder(rows) {
 
 export async function exportSyntheticFixture(
   outputDirectory,
-  { generatedAt } = {},
+  { generatedAt, media = false } = {},
 ) {
   const output = resolve(outputDirectory);
   await assertSafeAncestors(output);
@@ -1191,7 +1388,9 @@ export async function exportSyntheticFixture(
       if (error?.code !== "ENOENT") throw error;
     }
   }
-  const fixture = createSyntheticFixture();
+  const fixture = media
+    ? createSyntheticMediaFixture()
+    : createSyntheticFixture();
   if (generatedAt) fixture.generatedAt = generatedAt;
   const rows = makeRecords(fixture);
   const recordsBytes = Buffer.from(
@@ -1204,6 +1403,7 @@ export async function exportSyntheticFixture(
   const attachmentsDirectory = join(output, "attachments");
   await mkdir(attachmentsDirectory, { recursive: true });
   await assertConfinedDirectory(output, attachmentsDirectory);
+  const writtenAttachmentPaths = new Set();
   for (const attachment of fixture.attachments) {
     if (!safeAttachmentPath(attachment.path))
       throw new Error("synthetic attachment path is unsafe");
@@ -1211,7 +1411,10 @@ export async function exportSyntheticFixture(
     if (!isWithin(output, attachmentPath))
       throw new Error("synthetic attachment escapes output");
     await assertConfinedNewFile(output, attachmentPath);
-    await writeFile(attachmentPath, attachment.bytes, { flag: "wx" });
+    if (!writtenAttachmentPaths.has(attachment.path)) {
+      await writeFile(attachmentPath, attachment.bytes, { flag: "wx" });
+      writtenAttachmentPaths.add(attachment.path);
+    }
   }
   const manifest = manifestFor(fixture, rows, sha256(recordsBytes));
   const manifestPath = join(output, "manifest.json");
@@ -1221,6 +1424,13 @@ export async function exportSyntheticFixture(
     flag: "wx",
   });
   return validateBundle(output);
+}
+
+export async function exportSyntheticMediaFixture(
+  outputDirectory,
+  options = {},
+) {
+  return exportSyntheticFixture(outputDirectory, { ...options, media: true });
 }
 
 export async function validateBundle(
@@ -1321,18 +1531,17 @@ export async function validateBundle(
   const attachmentsDirectory = join(bundle, "attachments");
   await assertConfinedDirectory(bundle, attachmentsDirectory);
   for (const attachment of manifest.attachments) {
-    assertExactKeys(
-      attachment,
-      RECORD_FIELDS.attachment,
-      "manifest attachment",
-    );
+    if (!validateMediaAttachmentRecord(attachment))
+      assertExactKeys(
+        attachment,
+        RECORD_FIELDS.attachment,
+        "manifest attachment",
+      );
     if (
       !safeAttachmentPath(attachment.path) ||
       attachment.path !== `attachments/${attachment.sha256}`
     )
       throw new Error("unsafe attachment path");
-    if (attachmentPaths.has(attachment.path))
-      throw new Error("duplicate attachment path");
     attachmentPaths.add(attachment.path);
     const attachmentPath = join(bundle, attachment.path);
     if (!isWithin(bundle, attachmentPath))
@@ -1341,6 +1550,11 @@ export async function validateBundle(
     const bytes = await readFile(attachmentPath);
     if (bytes.length !== attachment.size || sha256(bytes) !== attachment.sha256)
       throw new Error("attachment bytes checksum mismatch");
+    if (
+      attachment.sourceKey !== undefined &&
+      detectFixtureMediaType(bytes) !== attachment.detectedMediaType
+    )
+      throw new Error("attachment detected media type mismatch");
     const row = byType.get(`attachment:${attachment.id}`);
     if (!row || canonicalJson(row.record) !== canonicalJson(attachment))
       throw new Error("attachment metadata mismatch");
@@ -1369,6 +1583,7 @@ if (
 ) {
   const args = process.argv.slice(2);
   const fixture = args.includes("--fixture");
+  const media = args.includes("--media");
   const outIndex = args.indexOf("--out");
   const output = outIndex >= 0 ? args[outIndex + 1] : undefined;
   if (!fixture || !output) {
@@ -1377,7 +1592,7 @@ if (
     );
     process.exitCode = 2;
   } else {
-    exportSyntheticFixture(output)
+    exportSyntheticFixture(output, { media })
       .then((result) => console.log(JSON.stringify(result)))
       .catch((error) => {
         console.error(error instanceof Error ? error.message : error);
