@@ -3,8 +3,12 @@ import test from "node:test";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url);
-const { normalizeCoordinatorArtifact, validateMovementDraftBody } =
-  await jiti.import("../lib/movement-execution.ts");
+const {
+  MOVEMENT_MISSING_EVIDENCE,
+  normalizeCoordinatorArtifact,
+  validateMovementDraftBody,
+} = await jiti.import("../lib/movement-execution.ts");
+const { parseScope } = await jiti.import("../worker/scope.ts");
 const {
   canonicalJson,
   canonicalQuestSourceProjection,
@@ -50,7 +54,7 @@ test("live Movement prose requires bounded source markers", () => {
       ...scope,
       kind: "assistant_briefing",
     }),
-    /without source citations/,
+    /uncited Movement line/,
   );
   assert.match(
     validateMovementDraftBody("Unsupported [source 2]", {
@@ -58,6 +62,69 @@ test("live Movement prose requires bounded source markers", () => {
       kind: "assistant_guide_live",
     }),
     /outside the confirmed Movement scope/,
+  );
+  assert.match(
+    validateMovementDraftBody("Grounded [source 1]\nUncited continuation", {
+      ...scope,
+      kind: "assistant_guide_live",
+    }),
+    /uncited Movement line/,
+  );
+  assert.equal(
+    validateMovementDraftBody(MOVEMENT_MISSING_EVIDENCE, {
+      ...scope,
+      kind: "assistant_briefing",
+    }),
+    null,
+  );
+  assert.match(
+    validateMovementDraftBody("Grounded [source 01]", {
+      ...scope,
+      kind: "assistant_guide_live",
+    }),
+    /outside the confirmed Movement scope/,
+  );
+});
+
+test("persisted Movement scopes reject malformed or mode-incompatible sources", () => {
+  const liveScope = {
+    ...scope,
+    kind: "assistant_guide_live",
+    movement: {
+      ...scope.movement,
+      target: null,
+    },
+    guideSources: [
+      {
+        ...source,
+        kind: "run",
+        href: "/runs/10000000-0000-4000-8000-000000000006",
+      },
+    ],
+  };
+  assert.ok(parseScope(liveScope));
+  assert.equal(
+    parseScope({
+      ...liveScope,
+      kind: "assistant_coordinator",
+    }),
+    null,
+  );
+  assert.equal(
+    parseScope({
+      ...liveScope,
+      guideSources: [{ ...liveScope.guideSources[0], id: "not-a-uuid" }],
+    }),
+    null,
+  );
+  assert.equal(
+    parseScope({
+      ...liveScope,
+      guideSources: [
+        { ...liveScope.guideSources[0], checksum: "A".repeat(64) },
+      ],
+    }),
+    null,
   );
 });
 

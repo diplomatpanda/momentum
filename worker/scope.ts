@@ -24,6 +24,71 @@ function companion(value: unknown): CompanionInstructions | undefined {
     };
 }
 
+const UUID_V4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SHA256 = /^[0-9a-f]{64}$/;
+const MOVEMENT_SOURCE_KINDS = [
+  "library",
+  "project",
+  "project_checkpoint",
+  "quest",
+  "run",
+] as const;
+
+function sourceAllowedForKind(runKind: RunScope["kind"], sourceKind: string) {
+  if (runKind === "assistant_coordinator")
+    return (
+      sourceKind === "library" ||
+      sourceKind === "project_checkpoint" ||
+      sourceKind === "quest"
+    );
+  if (runKind === "assistant_guide_live" || runKind === "assistant_briefing")
+    return MOVEMENT_SOURCE_KINDS.includes(
+      sourceKind as (typeof MOVEMENT_SOURCE_KINDS)[number],
+    );
+  return sourceKind === "library" || sourceKind === "project_checkpoint";
+}
+
+function parseGuideSources(value: unknown, runKind: RunScope["kind"]) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 5) return null;
+  const sources = value.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry))
+      return null;
+    const row = entry as Record<string, unknown>;
+    if (
+      typeof row.kind !== "string" ||
+      !sourceAllowedForKind(runKind, row.kind) ||
+      !UUID_V4.test(String(row.id)) ||
+      !Number.isSafeInteger(row.version) ||
+      Number(row.version) < 1 ||
+      typeof row.checksum !== "string" ||
+      !SHA256.test(row.checksum) ||
+      typeof row.title !== "string" ||
+      typeof row.body !== "string" ||
+      Buffer.byteLength(row.body, "utf8") > 32_768 ||
+      (runKind !== "assistant_guide" && typeof row.href !== "string") ||
+      (row.href !== undefined && typeof row.href !== "string")
+    )
+      return null;
+    return {
+      kind: row.kind as NonNullable<RunScope["guideSources"]>[number]["kind"],
+      id: String(row.id).toLowerCase(),
+      version: Number(row.version),
+      checksum: row.checksum,
+      title: row.title,
+      body: row.body,
+      ...(typeof row.href === "string" ? { href: row.href } : {}),
+    };
+  });
+  return sources.some((source) => source === null)
+    ? null
+    : sources.filter(
+        (source): source is NonNullable<RunScope["guideSources"]>[number] =>
+          source !== null,
+      );
+}
+
 export function parseScope(value: unknown): RunScope | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
@@ -57,6 +122,9 @@ export function parseScope(value: unknown): RunScope | null {
         : isMovementLiveRunKind(record.kind)
           ? record.kind
           : "quest";
+  const guideSources = parseGuideSources(record.guideSources, kind);
+  if (guideSources === null || (isMovementLiveRunKind(kind) && !guideSources))
+    return null;
   const movement =
     record.movement && typeof record.movement === "object"
       ? (record.movement as Record<string, unknown>)
@@ -116,29 +184,7 @@ export function parseScope(value: unknown): RunScope | null {
     items: record.items as RunScope["items"],
     capabilityIds: record.capabilityIds,
     companion: companion(record.companion),
-    ...(Array.isArray(record.guideSources)
-      ? {
-          guideSources: record.guideSources.filter(
-            (source): source is NonNullable<RunScope["guideSources"]>[number] =>
-              Boolean(source) &&
-              typeof source === "object" &&
-              ((source as Record<string, unknown>).kind === "library" ||
-                (source as Record<string, unknown>).kind ===
-                  "project_checkpoint" ||
-                (source as Record<string, unknown>).kind === "project" ||
-                (source as Record<string, unknown>).kind === "quest" ||
-                (source as Record<string, unknown>).kind === "run") &&
-              typeof (source as Record<string, unknown>).id === "string" &&
-              typeof (source as Record<string, unknown>).version === "number" &&
-              typeof (source as Record<string, unknown>).checksum ===
-                "string" &&
-              typeof (source as Record<string, unknown>).title === "string" &&
-              typeof (source as Record<string, unknown>).body === "string" &&
-              ((source as Record<string, unknown>).href === undefined ||
-                typeof (source as Record<string, unknown>).href === "string"),
-          ),
-        }
-      : {}),
+    ...(guideSources ? { guideSources } : {}),
     ...(isMovementLiveRunKind(kind) && movement
       ? {
           movement: {

@@ -13,6 +13,8 @@ export const MOVEMENT_LIVE_RUN_KINDS = [
 ] as const;
 
 export type MovementLiveRunKind = (typeof MOVEMENT_LIVE_RUN_KINDS)[number];
+export const MOVEMENT_MISSING_EVIDENCE =
+  "Evidence missing: the selected sources do not establish this.";
 
 export function isMovementLiveRunKind(
   value: unknown,
@@ -22,6 +24,14 @@ export function isMovementLiveRunKind(
 
 export function movementSources(scope: RunScope) {
   return scope.guideSources ?? [];
+}
+
+export function movementScopesMatch(left: unknown, right: unknown) {
+  try {
+    return canonicalJson(left) === canonicalJson(right);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -34,14 +44,24 @@ export function validateMovementDraftBody(body: string, scope: RunScope) {
     return "The runner returned an empty or oversized Movement draft.";
   const sources = movementSources(scope);
   const marker = /\[source\s+([^\]]+)\]/gi;
-  const markers = [...body.matchAll(marker)];
-  for (const match of markers) {
-    const index = Number(match[1].trim());
-    if (!Number.isSafeInteger(index) || index < 1 || index > sources.length)
-      return "The runner cited a source outside the confirmed Movement scope.";
+  const validMarker = /^([1-9][0-9]*)$/;
+  for (const line of body.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed === MOVEMENT_MISSING_EVIDENCE) continue;
+    const markers = [...trimmed.matchAll(marker)];
+    if (!markers.length) return "The runner returned an uncited Movement line.";
+    for (const match of markers) {
+      const value = match[1].trim();
+      const parsed = validMarker.test(value) ? Number(value) : NaN;
+      if (
+        !Number.isSafeInteger(parsed) ||
+        parsed < 1 ||
+        parsed > sources.length
+      )
+        return "The runner cited a source outside the confirmed Movement scope.";
+    }
   }
-  if (sources.length > 0 && markers.length === 0)
-    return "The runner returned a Movement answer without source citations.";
   return null;
 }
 

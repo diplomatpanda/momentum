@@ -19,6 +19,7 @@ import {
 import {
   isMovementLiveRunKind,
   normalizeCoordinatorArtifact,
+  movementScopesMatch,
   validateMovementDraftBody,
 } from "../lib/movement-execution";
 
@@ -83,16 +84,46 @@ async function lockRun(tx: Sql, id: string) {
     `;
     if (run)
       await tx`SELECT id FROM library_suggestions WHERE run_id=${id} AND owner_key='local' FOR UPDATE`;
-    return run ? { run, quest: null, project: null, item: item ?? null } : null;
+    return run
+      ? {
+          run,
+          quest: null,
+          project: null,
+          item: item ?? null,
+          requestMismatch: false,
+        }
+      : null;
   }
   if (isMovementLiveRunKind(pointer.run_kind)) {
     const [run] = await tx<LiveRun[]>`
       SELECT *,next_step_at<=now() AS due FROM agent_runs
       WHERE id=${id} AND owner_key='local' AND run_kind=${pointer.run_kind} FOR UPDATE
     `;
-    if (run)
-      await tx`SELECT id FROM assistant_requests WHERE id=${run.assistant_request_id} AND owner_key='local' FOR UPDATE`;
-    return run ? { run, quest: null, project: null, item: null } : null;
+    const [request] = run
+      ? await tx<{ scope: unknown; kind: string; destination: string }[]>`
+          SELECT scope,kind,destination FROM assistant_requests
+          WHERE id=${run.assistant_request_id} AND owner_key='local' FOR UPDATE
+        `
+      : [];
+    const expectedKind =
+      pointer.run_kind === "assistant_guide_live"
+        ? "guide_live"
+        : pointer.run_kind === "assistant_briefing"
+          ? "briefing"
+          : "coordinator";
+    return run
+      ? {
+          run,
+          quest: null,
+          project: null,
+          item: null,
+          requestMismatch:
+            !request ||
+            request.kind !== expectedKind ||
+            request.destination !== "opencode" ||
+            !movementScopesMatch(run.scope, request.scope),
+        }
+      : null;
   }
   const [quest] = await tx<Quest[]>`
     SELECT q.id,q.project_id,q.title,q.status,q.blocked_reason FROM quests q
@@ -110,7 +141,7 @@ async function lockRun(tx: Sql, id: string) {
       WHERE id=${id} AND owner_key='local' AND run_kind='quest' FOR UPDATE
   `;
   if (!run) return null;
-  return { run, quest, project, item: null };
+  return { run, quest, project, item: null, requestMismatch: false };
 }
 
 type Context = NonNullable<Awaited<ReturnType<typeof lockRun>>>;
@@ -132,7 +163,7 @@ type Outcome =
 
 async function validate(
   tx: Sql,
-  { run, quest, project, item }: Context,
+  { run, quest, project, item, requestMismatch }: Context,
   adapter: HarnessAdapter,
 ) {
   if (run.run_kind === "library_enrichment") {
@@ -235,6 +266,7 @@ async function validate(
       !run.assistant_request_id ||
       !scope.movement ||
       scope.movement.destination !== "opencode" ||
+      requestMismatch ||
       !["opencode", "opencode-go"].includes(run.adapter_id) ||
       adapter.descriptor.id !== run.adapter_id
     )
