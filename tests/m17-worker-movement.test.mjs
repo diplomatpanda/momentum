@@ -148,7 +148,15 @@ test("coordinator output is canonical and cannot cite outside scope", () => {
         checksum: source.checksum,
       },
     ],
-    projectEdits: [],
+    projectEdits: [
+      {
+        itemId: "10000000-0000-4000-8000-00000000000a",
+        targetId: null,
+        expectedVersion: null,
+        kind: "project",
+        payload: { name: "Garden plan" },
+      },
+    ],
     questEdits: [],
     prerequisiteEdits: [],
     recommendations: { assignments: [], equipment: [] },
@@ -160,6 +168,13 @@ test("coordinator output is canonical and cannot cite outside scope", () => {
   assert.equal("error" in normalized, false);
   if (!("error" in normalized))
     assert.equal(normalized.body, canonicalJson(proposal));
+  assert.match(
+    normalizeCoordinatorArtifact(
+      JSON.stringify({ ...proposal, projectEdits: [] }),
+      scope,
+    ).error,
+    /empty proposal/,
+  );
 
   const outside = {
     ...proposal,
@@ -173,6 +188,133 @@ test("coordinator output is canonical and cannot cite outside scope", () => {
   assert.match(
     normalizeCoordinatorArtifact(JSON.stringify(outside), scope).error,
     /outside the confirmed scope/,
+  );
+});
+
+test("new-project and standalone coordinator targets stay mode-bounded", () => {
+  const projectId = "10000000-0000-4000-8000-000000000002";
+  const questId = "10000000-0000-4000-8000-000000000003";
+  const newProjectWithExistingEdit = {
+    contractVersion: 1,
+    kind: "assistant_coordinator_proposal",
+    goal: scope.goal,
+    sourceRefs: [],
+    projectEdits: [
+      {
+        itemId: "10000000-0000-4000-8000-00000000000a",
+        targetId: projectId,
+        expectedVersion: 4,
+        kind: "project",
+        payload: { checkpoint: { lastDecision: "x", nextAction: "y" } },
+      },
+    ],
+    questEdits: [],
+    prerequisiteEdits: [],
+    recommendations: { assignments: [], equipment: [] },
+  };
+  assert.match(
+    normalizeCoordinatorArtifact(
+      JSON.stringify(newProjectWithExistingEdit),
+      scope,
+    ).error,
+    /new-project plan/,
+  );
+
+  const quest = canonicalQuestSourceProjection({
+    kind: "quest",
+    id: questId,
+    version: 3,
+    projectId: null,
+    title: "Standalone quest",
+    notes: "Notes",
+    estimateMinutes: null,
+    status: "ready",
+    blockedReason: null,
+    parentQuestId: null,
+    milestoneId: null,
+  });
+  const questSource = {
+    kind: "quest",
+    id: questId,
+    version: 3,
+    title: quest.title,
+    body: canonicalJson(quest),
+    checksum: coordinatorSourceChecksum("quest", quest),
+  };
+  const standaloneScope = {
+    ...scope,
+    movement: {
+      ...scope.movement,
+      target: { kind: "standalone" },
+    },
+    guideSources: [questSource],
+  };
+  const standaloneNewQuest = {
+    contractVersion: 1,
+    kind: "assistant_coordinator_proposal",
+    goal: standaloneScope.goal,
+    sourceRefs: [],
+    projectEdits: [],
+    questEdits: [
+      {
+        itemId: "10000000-0000-4000-8000-00000000000b",
+        targetId: null,
+        expectedVersion: null,
+        kind: "quest",
+        payload: { title: "A standalone task" },
+      },
+    ],
+    prerequisiteEdits: [],
+    recommendations: { assignments: [], equipment: [] },
+  };
+  assert.equal(
+    "error" in
+      normalizeCoordinatorArtifact(
+        JSON.stringify(standaloneNewQuest),
+        standaloneScope,
+      ),
+    false,
+  );
+  const standaloneExisting = {
+    ...standaloneNewQuest,
+    questEdits: [
+      {
+        ...standaloneNewQuest.questEdits[0],
+        itemId: "10000000-0000-4000-8000-00000000000c",
+        targetId: questId,
+        expectedVersion: 3,
+        payload: { notes: "Refined standalone notes." },
+      },
+    ],
+    sourceRefs: [
+      {
+        kind: "quest",
+        id: questId,
+        version: 3,
+        checksum: questSource.checksum,
+      },
+    ],
+  };
+  assert.equal(
+    "error" in
+      normalizeCoordinatorArtifact(
+        JSON.stringify(standaloneExisting),
+        standaloneScope,
+      ),
+    false,
+  );
+  const linked = {
+    ...standaloneNewQuest,
+    questEdits: [
+      {
+        ...standaloneNewQuest.questEdits[0],
+        payload: { title: "Linked", projectId },
+      },
+    ],
+  };
+  assert.match(
+    normalizeCoordinatorArtifact(JSON.stringify(linked), standaloneScope).error,
+    /standalone quest/,
   );
 });
 

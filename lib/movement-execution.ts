@@ -138,8 +138,90 @@ export function normalizeCoordinatorArtifact(
     return {
       error: "The coordinator cited a source outside the confirmed scope.",
     };
+  if (
+    proposal.projectEdits.length === 0 &&
+    proposal.questEdits.length === 0 &&
+    proposal.prerequisiteEdits.length === 0
+  )
+    return { error: "The coordinator returned an empty proposal." };
   const target = scope.movement?.target;
-  if (target?.kind === "existing_project") {
+  if (!target)
+    return { error: "The coordinator scope is missing its reviewed target." };
+  if (target.kind === "new_project") {
+    const projectEdits = proposal.projectEdits.filter(
+      (edit) => edit.kind === "project",
+    );
+    if (
+      projectEdits.length !== 1 ||
+      proposal.projectEdits.length !== 1 ||
+      projectEdits[0].targetId !== null
+    )
+      return {
+        error:
+          "A new-project plan must contain exactly one proposed new project.",
+      };
+    const projectId = projectEdits[0].itemId;
+    const newQuestIds = new Set(proposal.questEdits.map((edit) => edit.itemId));
+    if (
+      proposal.questEdits.some(
+        (edit) =>
+          edit.targetId !== null ||
+          (edit.payload as Record<string, unknown>).projectId !== projectId,
+      ) ||
+      proposal.prerequisiteEdits.some((edit) => {
+        const payload = edit.payload as Record<string, unknown>;
+        return (
+          edit.targetId !== null ||
+          payload.action !== "add" ||
+          payload.projectId !== projectId ||
+          typeof payload.questId !== "string" ||
+          typeof payload.prerequisiteQuestId !== "string" ||
+          !newQuestIds.has(payload.questId) ||
+          !newQuestIds.has(payload.prerequisiteQuestId)
+        );
+      }) ||
+      proposal.recommendations.assignments.some(
+        ({ questId }) => !newQuestIds.has(questId),
+      )
+    )
+      return {
+        error:
+          "A new-project plan may contain only new project, quest, and prerequisite additions.",
+      };
+  } else if (target.kind === "standalone") {
+    const approvedStandalone = new Map(
+      [...approvedQuestSources(scope)].filter(
+        ([, value]) => value.projectId === null,
+      ),
+    );
+    const proposedQuestIds = new Set(
+      proposal.questEdits.map((edit) => edit.itemId),
+    );
+    if (
+      proposal.projectEdits.length > 0 ||
+      proposal.prerequisiteEdits.length > 0 ||
+      proposal.questEdits.some((edit) => {
+        const payload = edit.payload as Record<string, unknown>;
+        if (edit.targetId) {
+          const approved = approvedStandalone.get(edit.targetId);
+          return (
+            !approved ||
+            edit.expectedVersion !== approved.version ||
+            (payload.projectId !== undefined && payload.projectId !== null)
+          );
+        }
+        return payload.projectId !== undefined && payload.projectId !== null;
+      }) ||
+      proposal.recommendations.assignments.some(
+        ({ questId }) =>
+          !approvedStandalone.has(questId) && !proposedQuestIds.has(questId),
+      )
+    )
+      return {
+        error:
+          "A standalone plan may contain only standalone quest additions or reviewed refinements.",
+      };
+  } else if (target.kind === "existing_project") {
     const projectId = target.projectId;
     const approvedQuests = approvedQuestSources(scope);
     const proposalQuestIds = new Set(
@@ -193,17 +275,6 @@ export function normalizeCoordinatorArtifact(
       return {
         error:
           "The coordinator proposed an edit outside the confirmed project.",
-      };
-  } else if (target?.kind === "standalone") {
-    const projectEdit = proposal.projectEdits.length > 0;
-    const linkedQuest = proposal.questEdits.some(
-      (edit) =>
-        edit.kind === "quest" &&
-        typeof (edit.payload as Record<string, unknown>).projectId === "string",
-    );
-    if (projectEdit || linkedQuest)
-      return {
-        error: "The coordinator proposed a project edit for a standalone plan.",
       };
   }
   const canonical = canonicalJson(proposal);
