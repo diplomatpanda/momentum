@@ -4,7 +4,16 @@ import { MovementGuide } from "../../components/movement-guide";
 import { getAssistantRequestHistory } from "../../lib/db/assistant";
 
 export const dynamic = "force-dynamic";
-export default async function MovementPage() {
+export default async function MovementPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const selectedValue = params.request;
+  const selectedRequestId = Array.isArray(selectedValue)
+    ? selectedValue[0]
+    : selectedValue;
   let requests: Awaited<ReturnType<typeof getAssistantRequestHistory>> = [];
   try {
     requests = await getAssistantRequestHistory();
@@ -22,7 +31,10 @@ export default async function MovementPage() {
         title="Movement"
         description="Ask one grounded question using only the Momentum records you select."
       />
-      <MovementGuide initialRequests={requests} />
+      <MovementGuide
+        initialRequests={requests}
+        selectedRequestId={selectedRequestId}
+      />
     </section>
   );
 }

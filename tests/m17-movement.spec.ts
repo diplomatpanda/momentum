@@ -123,6 +123,11 @@ test("Movement guide replays one request, cites selected evidence, and never wri
         (entry: { runId: string }) => entry.runId === run.id,
       ),
     ).toBeTruthy();
+    const selectedPage = await request.get(
+      `/movement?request=${body.requestId}`,
+    );
+    expect(selectedPage.ok()).toBeTruthy();
+    expect(await selectedPage.text()).toContain(body.question);
   } finally {
     const latest = await request.get(`/api/projects/${project.id}`);
     if (latest.ok()) {

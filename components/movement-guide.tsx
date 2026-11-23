@@ -33,8 +33,10 @@ type Preflight = {
 
 export function MovementGuide({
   initialRequests,
+  selectedRequestId,
 }: {
   initialRequests: RequestRow[];
+  selectedRequestId?: string;
 }) {
   const [question, setQuestion] = useState("");
   const [sourceText, setSourceText] = useState("");
@@ -43,6 +45,13 @@ export function MovementGuide({
   const [notice, setNotice] = useState<string | null>(null);
   const router = useRouter();
   const requestId = useState(() => crypto.randomUUID())[0];
+  const selectedRequest = selectedRequestId
+    ? requests.find(
+        (entry) =>
+          entry.id === selectedRequestId ||
+          entry.requestId === selectedRequestId,
+      )
+    : undefined;
   async function preview() {
     const sources = sourceText.trim()
       ? sourceText.split(",").map((value) => {
@@ -180,6 +189,21 @@ export function MovementGuide({
       </section>
       <aside className="panel movement-history">
         <h2>Request history</h2>
+        {selectedRequest && (
+          <div className="movement-selected" aria-live="polite">
+            <strong>Selected request</strong>
+            <span>{selectedRequest.question}</span>
+            <span>{selectedRequest.status ?? "Saved"}</span>
+            {selectedRequest.runId && (
+              <Link
+                className="secondary-button"
+                href={`/runs/${selectedRequest.runId}`}
+              >
+                Open result
+              </Link>
+            )}
+          </div>
+        )}
         {requests.length ? (
           <ul>
             {requests.map((entry) => (

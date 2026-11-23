@@ -139,7 +139,7 @@ test(
         [],
       );
       const [{ id: prerequisiteMigration }] =
-        await control`DELETE FROM schema_migrations WHERE id = '0015_quest_prerequisites' RETURNING id`;
+        await control`DELETE FROM schema_migrations WHERE id = '0018_movement_assistant' RETURNING id`;
       assert.equal((await fetch(base + "/ready")).status, 503);
       await control`INSERT INTO schema_migrations (id) VALUES (${prerequisiteMigration})`;
       assert.equal((await fetch(base + "/ready")).status, 200);
@@ -162,6 +162,9 @@ test(
           "0013_workstation_relay",
           "0014_library_search_trigrams",
           "0015_quest_prerequisites",
+          "0016_media_attachments",
+          "0017_weekly_shortlist",
+          "0018_movement_assistant",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);
