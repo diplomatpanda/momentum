@@ -1,0 +1,219 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { createJiti } from "jiti";
+import { withDisposableDatabase } from "./disposable-database.mjs";
+
+const canUseDatabase = Boolean(process.env.TEST_DATABASE_URL);
+const root = fileURLToPath(new URL("../", import.meta.url));
+
+async function importRoutes(databaseUrl) {
+  const previousDatabaseUrl = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = databaseUrl;
+  const jiti = createJiti(fileURLToPath(import.meta.url), {
+    interopDefault: true,
+    moduleCache: false,
+    alias: {
+      "@": root,
+      "server-only": "next/dist/compiled/server-only/empty.js",
+    },
+  });
+  const modules = await Promise.all([
+    jiti.import("../app/api/recurrences/preview/route.ts"),
+    jiti.import("../app/api/recurrences/route.ts"),
+    jiti.import("../app/api/recurrences/[id]/route.ts"),
+    jiti.import("../app/api/recurrences/[id]/occurrences/route.ts"),
+    jiti.import("../app/api/recurrences/[id]/occurrences/[key]/preview/route.ts"),
+    jiti.import("../app/api/recurrences/[id]/occurrences/[key]/skip/route.ts"),
+    jiti.import("../app/api/recurrences/[id]/occurrences/[key]/reschedule/route.ts"),
+  ]);
+  return {
+    preview: modules[0],
+    collection: modules[1],
+    detail: modules[2],
+    occurrences: modules[3],
+    occurrencePreview: modules[4],
+    skip: modules[5],
+    reschedule: modules[6],
+    restore() {
+      if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousDatabaseUrl;
+    },
+  };
+}
+
+function jsonRequest(url, body, headers = {}) {
+  return new Request(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+}
+
+function schedule() {
+  return {
+    timezone: "UTC",
+    startDate: "2026-03-02",
+    endDate: null,
+    frequency: "daily",
+    interval: 1,
+    dueOffsetDays: 2,
+  };
+}
+
+test(
+  "recurrence API exposes reviewed create/materialize/skip/reschedule and history",
+  { skip: !canUseDatabase, timeout: 120_000 },
+  async () => {
+    await withDisposableDatabase("m13_recur_api", async ({ sql, url }) => {
+      const routes = await importRoutes(url);
+      try {
+        const now = "2026-03-01T12:00:00.000Z";
+        const templateId = randomUUID();
+        await sql`
+          INSERT INTO project_templates
+            (id,owner_key,request_id,name,description,version,created_at,updated_at)
+          VALUES
+            (${templateId},'local',${randomUUID()},'API project','',3,${now},${now})
+        `;
+        const previewResponse = await routes.preview.POST(
+          jsonRequest("http://momentum.test/api/recurrences/preview", {
+            mode: "project",
+            templateId,
+            templateVersion: 3,
+            schedule: schedule(),
+            evaluationDate: "2026-03-01",
+            count: 2,
+          }),
+        );
+        assert.equal(previewResponse.status, 200);
+        const preview = await previewResponse.json();
+        const requestId = randomUUID();
+        const createResponse = await routes.collection.POST(
+          jsonRequest("http://momentum.test/api/recurrences", {
+            requestId,
+            mode: "project",
+            templateId,
+            templateVersion: 3,
+            schedule: schedule(),
+            previewFingerprint: preview.fingerprint,
+          }, { origin: "http://momentum.test", host: "momentum.test" }),
+        );
+        assert.equal(createResponse.status, 201);
+        const created = await createResponse.json();
+        const recurrenceId = created.recurrence.id;
+        const occurrenceRows = [
+          ["rec:2026-03-02", "2026-03-02", "2026-03-04"],
+          ["rec:2026-03-03", "2026-03-03", "2026-03-05"],
+          ["rec:2026-03-04", "2026-03-04", "2026-03-06"],
+        ];
+        for (const [key, original, due] of occurrenceRows)
+          await sql`
+            INSERT INTO recurrence_occurrences
+              (id,owner_key,recurrence_id,occurrence_key,original_scheduled_on,
+               effective_scheduled_on,effective_due_on,state,version)
+            VALUES
+              (${randomUUID()},'local',${recurrenceId},${key},${original},
+               ${original},${due},'pending',1)
+          `;
+        const materializePreviewResponse = await routes.occurrencePreview.GET(
+          new Request("http://momentum.test/api/recurrences/" + recurrenceId),
+          { params: Promise.resolve({ id: recurrenceId, key: "rec:2026-03-02" }) },
+        );
+        assert.equal(materializePreviewResponse.status, 200);
+        const materializePreview = await materializePreviewResponse.json();
+        const materializeResponse = await routes.occurrences.POST(
+          jsonRequest("http://momentum.test/api/recurrences/" + recurrenceId, {
+            requestId: randomUUID(),
+            occurrenceKey: "rec:2026-03-02",
+            recurrenceVersion: 1,
+            occurrenceVersion: 1,
+            previewFingerprint: materializePreview.fingerprint,
+          }, { origin: "http://momentum.test", host: "momentum.test" }),
+          { params: Promise.resolve({ id: recurrenceId }) },
+        );
+        assert.equal(materializeResponse.status, 201);
+        const materialized = await materializeResponse.json();
+        const replay = await routes.occurrences.POST(
+          jsonRequest("http://momentum.test/api/recurrences/" + recurrenceId, {
+            requestId: materialized.receipt.requestId,
+            occurrenceKey: "rec:2026-03-02",
+            recurrenceVersion: 1,
+            occurrenceVersion: 1,
+            previewFingerprint: materializePreview.fingerprint,
+          }, { origin: "http://momentum.test", host: "momentum.test" }),
+          { params: Promise.resolve({ id: recurrenceId }) },
+        );
+        assert.equal(replay.status, 200);
+        assert.equal((await replay.json()).replayed, true);
+
+        const skipPreviewResponse = await routes.occurrencePreview.POST(
+          jsonRequest("http://momentum.test/api/recurrences/" + recurrenceId, {
+            action: "skip",
+            reason: "Owner reviewed this occurrence.",
+          }),
+          { params: Promise.resolve({ id: recurrenceId, key: "rec:2026-03-03" }) },
+        );
+        const skipPreview = await skipPreviewResponse.json();
+        const skipResponse = await routes.skip.POST(
+          jsonRequest("http://momentum.test/api/recurrences/" + recurrenceId, {
+            requestId: randomUUID(),
+            recurrenceVersion: 1,
+            occurrenceVersion: 1,
+            previewFingerprint: skipPreview.fingerprint,
+            reason: "Owner reviewed this occurrence.",
+          }, { origin: "http://momentum.test", host: "momentum.test" }),
+          { params: Promise.resolve({ id: recurrenceId, key: "rec:2026-03-03" }) },
+        );
+        assert.equal(skipResponse.status, 200);
+
+        const movePreviewResponse = await routes.occurrencePreview.POST(
+          jsonRequest("http://momentum.test/api/recurrences/" + recurrenceId, {
+            action: "reschedule",
+            effectiveScheduledOn: "2026-03-06",
+          }),
+          { params: Promise.resolve({ id: recurrenceId, key: "rec:2026-03-04" }) },
+        );
+        const movePreview = await movePreviewResponse.json();
+        const moveResponse = await routes.reschedule.POST(
+          jsonRequest("http://momentum.test/api/recurrences/" + recurrenceId, {
+            requestId: randomUUID(),
+            recurrenceVersion: 1,
+            occurrenceVersion: 1,
+            previewFingerprint: movePreview.fingerprint,
+            effectiveScheduledOn: "2026-03-06",
+          }, { origin: "http://momentum.test", host: "momentum.test" }),
+          { params: Promise.resolve({ id: recurrenceId, key: "rec:2026-03-04" }) },
+        );
+        assert.equal(moveResponse.status, 200);
+
+        const historyResponse = await routes.detail.GET(
+          new Request("http://momentum.test/api/recurrences/" + recurrenceId),
+          { params: Promise.resolve({ id: recurrenceId }) },
+        );
+        assert.equal(historyResponse.status, 200);
+        const history = await historyResponse.json();
+        assert.equal(history.occurrences.length, 3);
+        assert.equal(history.events.length, 3);
+        assert.deepEqual(
+          history.occurrences.map((item) => item.state),
+          ["materialized", "skipped", "pending"],
+        );
+        const crossOrigin = await routes.collection.POST(
+          jsonRequest("http://momentum.test/api/recurrences", {
+            requestId: randomUUID(),
+            mode: "project",
+            templateId,
+            templateVersion: 3,
+            schedule: schedule(),
+            previewFingerprint: preview.fingerprint,
+          }, { origin: "https://evil.example", host: "momentum.test" }),
+        );
+        assert.equal(crossOrigin.status, 403);
+      } finally {
+        routes.restore();
+      }
+    });
+  },
+);
