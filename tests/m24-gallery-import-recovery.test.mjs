@@ -6,7 +6,6 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createSyntheticMediaFixture, sha256 } from "../scripts/m20-export.mjs";
-import { GALLERY_OCCURRENCE_MIGRATION } from "../scripts/m24-gallery-occurrence-storage.mjs";
 import { makeMediaPortableProjection } from "../scripts/m24-media-portable-profile.mjs";
 import { readSelectedMediaGallery } from "../scripts/m24-media-portable-read.mjs";
 import { restoreMediaPortableToDisposable } from "../scripts/m24-media-portable-restore.mjs";
@@ -62,21 +61,6 @@ async function inventory(snapshot, root, name, prior) {
     approvedSnapshot: manifest.source,
   });
   return { plan, privateOutput };
-}
-
-async function enableGalleryFixture(sql) {
-  const applied =
-    await sql`SELECT id FROM schema_migrations WHERE id=${GALLERY_OCCURRENCE_MIGRATION}`;
-  if (applied.length) return;
-  const file = new URL(
-    `../migrations/held/${GALLERY_OCCURRENCE_MIGRATION}.sql`,
-    import.meta.url,
-  );
-  const migration = await readFile(file, "utf8");
-  await sql.begin(async (tx) => {
-    await tx.unsafe(migration);
-    await tx`INSERT INTO schema_migrations(id) VALUES (${GALLERY_OCCURRENCE_MIGRATION})`;
-  });
 }
 
 function projectSelectedFixture(plan) {
@@ -219,7 +203,6 @@ test(
     await withDisposableDatabase(
       "momentum_m20_m24_src",
       async ({ sql, restoreSandbox }) => {
-        await enableGalleryFixture(sql);
         const importFixture = () =>
           restoreMediaPortableToDisposable({
             sandbox: restoreSandbox,
@@ -245,7 +228,6 @@ test(
         await withDisposableDatabase(
           "momentum_m20_m24_dst",
           async (destination) => {
-            await enableGalleryFixture(destination.sql);
             const restored = await restoreMediaPortableToDisposable({
               sandbox: destination.restoreSandbox,
               projection: exported,

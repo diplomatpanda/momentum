@@ -30,6 +30,9 @@ async function tempDirectory() {
 }
 
 async function removeLedgerSchema(sql) {
+  await sql`DROP TABLE IF EXISTS content_item_gallery_occurrences`;
+  await sql`ALTER TABLE content_item_attachments DROP CONSTRAINT IF EXISTS content_item_attachments_owner_item_id_unique`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0036_gallery_occurrences'`;
   await sql`DROP TABLE IF EXISTS quest_events`;
   await sql`DROP TABLE IF EXISTS portfolio_batch_receipts`;
   await sql`DROP INDEX IF EXISTS projects_portfolio_order_idx`;

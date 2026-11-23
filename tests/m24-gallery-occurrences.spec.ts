@@ -1,34 +1,11 @@
 import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
 import postgres from "postgres";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { publishAssetBytes } from "../lib/asset-storage";
 import { isLocalTestTarget } from "./local-test-target";
-
-async function applyHeldGallerySchema(sql: postgres.Sql) {
-  await sql`SELECT pg_advisory_lock(hashtext('momentum:m24-held-gallery'))`;
-  try {
-    const [{ exists }] = await sql`
-      SELECT to_regclass('public.content_item_gallery_occurrences') IS NOT NULL AS exists
-    `;
-    if (!exists) {
-      await sql.unsafe(
-        await readFile(
-          join(
-            process.cwd(),
-            "migrations",
-            "held",
-            "0036_gallery_occurrences.sql",
-          ),
-          "utf8",
-        ),
-      );
-    }
-  } finally {
-    await sql`SELECT pg_advisory_unlock(hashtext('momentum:m24-held-gallery'))`;
-  }
-}
 
 test("M24 imported occurrence gallery stays accessible at narrow and wide widths", async ({
   page,
@@ -47,7 +24,6 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
     prepare: false,
   });
   try {
-    await applyHeldGallerySchema(sql);
     const itemResponse = await request.post("/api/library", {
       data: { requestId: randomUUID(), text: `M24 occurrence ${randomUUID()}` },
     });
@@ -70,6 +46,7 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
       INSERT INTO content_asset_blobs
         (owner_key, checksum_sha256, byte_size, state, published_at)
       VALUES ('local', ${image.checksum}, ${pngBytes.byteLength}, 'published', now())
+      ON CONFLICT (owner_key, checksum_sha256) DO NOTHING
     `;
     const attachmentId = randomUUID();
     const secondAttachmentId = randomUUID();
@@ -92,7 +69,7 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
         (owner_key, occurrence_key, content_item_id, source_version,
          source_checksum_sha256, occurrence_locator, source_position,
          raw_reference, raw_pipe, status, attachment_id)
-      VALUES ('local', 'occurrence:first', ${item.id}, 1, ${"c".repeat(64)},
+      VALUES ('local', ${`${item.id}:first`}, ${item.id}, 1, ${"c".repeat(64)},
               'line:1:0', 0, '![[images/first.png]]', NULL, 'resolved', ${attachmentId})
     `;
     await sql`
@@ -100,7 +77,7 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
         (owner_key, occurrence_key, content_item_id, source_version,
          source_checksum_sha256, occurrence_locator, source_position,
          raw_reference, raw_pipe, status)
-      VALUES ('local', 'occurrence:missing', ${item.id}, 1, ${"c".repeat(64)},
+      VALUES ('local', ${`${item.id}:missing`}, ${item.id}, 1, ${"c".repeat(64)},
               'line:2:0', 1, '![[images/missing.png|Unresolved source]]',
               'Unresolved source', 'unresolved')
     `;
@@ -109,11 +86,12 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
         (owner_key, occurrence_key, content_item_id, source_version,
          source_checksum_sha256, occurrence_locator, source_position,
          raw_reference, raw_pipe, alt_text, confirmed_width, status, attachment_id)
-      VALUES ('local', 'occurrence:second', ${item.id}, 1, ${"c".repeat(64)},
+      VALUES ('local', ${`${item.id}:second`}, ${item.id}, 1, ${"c".repeat(64)},
               'line:3:0', 2, '![[images/second.png]]', NULL, 'Second alt', 120,
               'resolved', ${secondAttachmentId})
     `;
 
+    await page.emulateMedia({ reducedMotion: "reduce" });
     for (const width of [320, 393, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/library/${item.id}#media-gallery`);
@@ -153,9 +131,14 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
           )
           .toBeLessThanOrEqual(120);
       }
-      await gallery
-        .getByRole("button", { name: "Show gallery item 2" })
-        .click();
+      const showPlaceholder = gallery.getByRole("button", {
+        name: "Show gallery item 2",
+      });
+      if (test.info().project.name === "phone") await showPlaceholder.tap();
+      else {
+        await showPlaceholder.focus();
+        await page.keyboard.press("Enter");
+      }
       const placeholder = gallery.locator(
         ".media-gallery-occurrence-placeholder",
       );
@@ -180,6 +163,12 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
         (element) => element.getBoundingClientRect().width,
       );
       expect(placeholderWidth).toBeLessThanOrEqual(width);
+      if (width !== 320) {
+        const report = await new AxeBuilder({ page })
+          .include("#media-gallery")
+          .analyze();
+        expect(report.violations).toEqual([]);
+      }
     }
   } finally {
     await sql.end();

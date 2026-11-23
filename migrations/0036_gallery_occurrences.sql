@@ -1,5 +1,4 @@
--- M24 imported gallery occurrence records. This migration is intentionally
--- held and is not applied by scripts/migrate.mjs until M26 enables imports.
+-- M24 imported gallery occurrence records. Empty until an approved import.
 ALTER TABLE content_item_attachments
   ADD CONSTRAINT content_item_attachments_owner_item_id_unique
   UNIQUE (owner_key, content_item_id, id);

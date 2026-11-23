@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
@@ -25,14 +24,6 @@ test(
     await withDisposableDatabase(
       "m24_gallery_occurrences",
       async ({ sql, url }) => {
-        const heldMigration = await readFile(
-          new URL(
-            "../migrations/held/0036_gallery_occurrences.sql",
-            import.meta.url,
-          ),
-          "utf8",
-        );
-        await sql.unsafe(heldMigration);
         const previous = process.env.DATABASE_URL;
         process.env.DATABASE_URL = url;
         try {

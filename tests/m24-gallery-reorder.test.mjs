@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -82,15 +81,6 @@ test(
     await withDisposableDatabase(
       "m24_gallery_reserved",
       async ({ sql, url }) => {
-        await sql.unsafe(
-          await readFile(
-            new URL(
-              "../migrations/held/0036_gallery_occurrences.sql",
-              import.meta.url,
-            ),
-            "utf8",
-          ),
-        );
         const previous = process.env.DATABASE_URL;
         process.env.DATABASE_URL = url;
         try {
@@ -149,6 +139,8 @@ test(
     const { withDisposableDatabase } =
       await import("./disposable-database.mjs");
     await withDisposableDatabase("m24_gallery", async ({ sql, url }) => {
+      await sql`DROP TABLE content_item_gallery_occurrences`;
+      await sql`DELETE FROM schema_migrations WHERE id='0036_gallery_occurrences'`;
       const previous = process.env.DATABASE_URL;
       process.env.DATABASE_URL = url;
       try {

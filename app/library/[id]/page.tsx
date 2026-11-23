@@ -8,7 +8,6 @@ import { LibraryItemPreview } from "../../../components/library-item-preview";
 import { LibraryMediaGallery } from "../../../components/library-media-gallery";
 import { listContentItemAttachments } from "../../../lib/db/attachments";
 import {
-  isMissingGalleryOccurrencesTable,
   listGalleryOccurrences,
   type GalleryOccurrenceView,
 } from "../../../lib/db/gallery-occurrences";
@@ -75,8 +74,8 @@ export default async function LibraryItemPage({
   let occurrenceReadError = false;
   try {
     occurrences = await listGalleryOccurrences(id);
-  } catch (error) {
-    if (!isMissingGalleryOccurrencesTable(error)) occurrenceReadError = true;
+  } catch {
+    occurrenceReadError = true;
   }
   return (
     <>

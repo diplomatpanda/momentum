@@ -4,33 +4,13 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import {
-  GALLERY_OCCURRENCE_MIGRATION,
-  readGalleryOccurrenceRows,
-} from "../scripts/m24-gallery-occurrence-storage.mjs";
+import { readGalleryOccurrenceRows } from "../scripts/m24-gallery-occurrence-storage.mjs";
 import { sha256 } from "../scripts/m20-export.mjs";
 import { readSelectedProjectGraph } from "../scripts/m20-project-export-read.mjs";
 import { makeMediaPortableProjection } from "../scripts/m24-media-portable-profile.mjs";
 import { readSelectedMediaGallery } from "../scripts/m24-media-portable-read.mjs";
 import { restoreMediaPortableToDisposable } from "../scripts/m24-media-portable-restore.mjs";
 import { importedGalleryFixture } from "./m24-imported-media-fixture.mjs";
-
-async function applyHeldMigration(sql) {
-  const applied =
-    await sql`SELECT id FROM schema_migrations WHERE id=${GALLERY_OCCURRENCE_MIGRATION}`;
-  if (applied.length) return;
-  const source = await readFile(
-    new URL(
-      `../migrations/held/${GALLERY_OCCURRENCE_MIGRATION}.sql`,
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  await sql.begin(async (tx) => {
-    await tx.unsafe(source);
-    await tx`INSERT INTO schema_migrations (id) VALUES (${GALLERY_OCCURRENCE_MIGRATION})`;
-  });
-}
 
 test(
   "M24 all-placeholder recovery needs no asset bytes and remains reachable only through the named profile",
@@ -45,7 +25,6 @@ test(
       await withDisposableDatabase(
         "momentum_m20_m24_empty",
         async ({ sql, restoreSandbox }) => {
-          await applyHeldMigration(sql);
           const restore = () =>
             restoreMediaPortableToDisposable({
               sandbox: restoreSandbox,
@@ -109,7 +88,6 @@ test(
               attachments,
               assetRoot,
             });
-          await applyHeldMigration(sql);
           await assert.rejects(
             () => restore(input.fixture.attachments.slice(1)),
             /bytes do not match profile/,

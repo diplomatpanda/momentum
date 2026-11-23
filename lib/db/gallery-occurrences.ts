@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { getDb } from "./client";
 import {
   contentItemAttachments,
@@ -17,13 +17,38 @@ export type GalleryOccurrenceStatus =
   (typeof GALLERY_OCCURRENCE_STATUSES)[number];
 export const MAX_GALLERY_OCCURRENCES = 2_000;
 
-export function isMissingGalleryOccurrencesTable(error: unknown) {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "42P01"
-  );
+type GalleryQuery = Pick<ReturnType<typeof getDb>["db"], "execute" | "select">;
+
+async function hasGalleryTable(db: GalleryQuery) {
+  const [state] = await db.execute<{
+    has_table: boolean;
+    was_migrated: boolean;
+  }>(sql`
+    SELECT to_regclass('public.content_item_gallery_occurrences') IS NOT NULL AS has_table,
+           EXISTS (SELECT 1 FROM schema_migrations WHERE id = '0036_gallery_occurrences') AS was_migrated
+  `);
+  if (state.was_migrated && !state.has_table)
+    throw new Error("Gallery occurrence storage is unavailable.");
+  return state.has_table;
+}
+
+/** Call while holding the Library item write lock. */
+export async function reservedGalleryPositions(
+  db: GalleryQuery,
+  itemId: string,
+) {
+  if (!(await hasGalleryTable(db))) return new Set<number>();
+  const rows = await db
+    .select({ position: contentItemGalleryOccurrences.sourcePosition })
+    .from(contentItemGalleryOccurrences)
+    .where(
+      and(
+        eq(contentItemGalleryOccurrences.ownerKey, "local"),
+        eq(contentItemGalleryOccurrences.contentItemId, itemId),
+        ne(contentItemGalleryOccurrences.status, "resolved"),
+      ),
+    );
+  return new Set(rows.map(({ position }) => position));
 }
 
 export type CreateGalleryOccurrenceInput = {
@@ -284,6 +309,7 @@ export async function listGalleryOccurrences(
 ) {
   if (ownerKey !== "local") return [] as GalleryOccurrenceView[];
   const { db } = getDb();
+  if (!(await hasGalleryTable(db))) return [];
   const rows = await db
     .select({
       occurrence: contentItemGalleryOccurrences,

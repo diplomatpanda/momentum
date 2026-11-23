@@ -392,8 +392,6 @@ async function sourceRevision(tx) {
     .map((file) => file.slice(0, -4))
     .filter((id) => id <= latest)
     .sort();
-  if (latest === GALLERY_OCCURRENCE_MIGRATION && !expected.includes(latest))
-    expected.push(latest);
   if (
     !SUPPORTED_SOURCE_MIGRATIONS.has(latest) ||
     canonicalJson(expected) !== canonicalJson(applied)
