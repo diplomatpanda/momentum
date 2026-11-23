@@ -206,3 +206,95 @@ test("sets next quest to null for archived projects and keeps overview fields", 
     await archiveProject(request, project);
   }
 });
+
+test("shows milestone progress and canonical Library links on an archived project", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(
+    request,
+    `M12 context ${crypto.randomUUID()}`,
+  );
+  const sourceResponse = await request.post("/api/library", {
+    data: {
+      requestId: crypto.randomUUID(),
+      text: "Canonical project source",
+    },
+  });
+  expect(sourceResponse.status()).toBe(201);
+  const source = (await sourceResponse.json()).item as {
+    id: string;
+    version: number;
+  };
+  try {
+    const firstResponse = await request.post(
+      `/api/projects/${project.id}/milestones`,
+      { data: { requestId: crypto.randomUUID(), title: "Finished context" } },
+    );
+    const secondResponse = await request.post(
+      `/api/projects/${project.id}/milestones`,
+      { data: { requestId: crypto.randomUUID(), title: "Open context" } },
+    );
+    expect(firstResponse.status()).toBe(201);
+    expect(secondResponse.status()).toBe(201);
+    const first = (await firstResponse.json()).milestone as {
+      id: string;
+      version: number;
+    };
+    expect(
+      (
+        await request.patch(
+          `/api/projects/${project.id}/milestones/${first.id}`,
+          { data: { version: first.version, completed: true } },
+        )
+      ).ok(),
+    ).toBeTruthy();
+    expect(
+      (
+        await request.post("/api/workspace-links", {
+          data: {
+            kind: "project",
+            destinationId: project.id,
+            itemId: source.id,
+          },
+        })
+      ).ok(),
+    ).toBeTruthy();
+    const archived = await request.patch(`/api/projects/${project.id}`, {
+      data: { version: project.version, state: "archived" },
+    });
+    expect(archived.ok()).toBeTruthy();
+
+    await page.goto(`/quests/projects/${project.id}`);
+    const milestones = page.getByRole("region", { name: "Milestones" });
+    await expect(milestones.getByRole("status")).toHaveText("1 of 2 complete");
+    await expect(milestones.getByText("Finished context")).toBeVisible();
+    await expect(
+      milestones.getByText("Complete", { exact: true }),
+    ).toBeVisible();
+    await expect(milestones.getByText("Open context")).toBeVisible();
+    await expect(milestones.getByText("Open", { exact: true })).toBeVisible();
+    await expect(
+      milestones.getByRole("button", { name: "Add milestone" }),
+    ).toHaveCount(0);
+    await expect(
+      milestones.locator("input[type=checkbox]").first(),
+    ).toBeDisabled();
+
+    const library = page.getByRole("region", { name: "Library" });
+    const sourceLink = library.getByRole("link", {
+      name: "Canonical project source",
+    });
+    await expect(sourceLink).toHaveAttribute("href", `/library/${source.id}`);
+    await expect(
+      library.getByRole("button", { name: /Remove link/ }),
+    ).toHaveCount(0);
+    await sourceLink.click();
+    await expect(page).toHaveURL(new RegExp(`/library/${source.id}$`));
+  } finally {
+    await request.patch(`/api/library/${source.id}`, {
+      data: { version: source.version, status: "archived" },
+    });
+    await archiveProject(request, project);
+  }
+});
