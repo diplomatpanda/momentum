@@ -14,6 +14,19 @@ import type { RunScope, WorkerResult } from "./types";
 
 // Keep the deployment's existing advisory lock across the migration.
 const WORKER_LOCK = "momentum:simulation-worker";
+const CURRENT_WORKER_RUN_KINDS = [
+  "quest",
+  "library_enrichment",
+  "assistant_guide",
+] as const;
+
+function isCurrentWorkerRunKind(
+  value: unknown,
+): value is (typeof CURRENT_WORKER_RUN_KINDS)[number] {
+  return CURRENT_WORKER_RUN_KINDS.includes(
+    value as (typeof CURRENT_WORKER_RUN_KINDS)[number],
+  );
+}
 
 type Candidate = { id: string };
 type RunRow = {
@@ -303,17 +316,26 @@ async function runOnce(
       `;
         if (!lock?.locked) return { processed: false, status: "idle" };
         await heartbeat(tx, "idle", registry.connections());
-        const [active] = await tx<(Candidate & { adapter_id: string })[]>`
-        SELECT id,adapter_id FROM agent_runs
+        const [active] = await tx<
+          (Candidate & { adapter_id: string; run_kind: string })[]
+        >`
+        SELECT id,adapter_id,run_kind FROM agent_runs
         WHERE owner_key='local' AND (status='running' OR cleanup_pending)
-        ORDER BY CASE WHEN status='running' THEN 0 ELSE 1 END,next_step_at,created_at,id
+        ORDER BY CASE
+            WHEN run_kind IN (${CURRENT_WORKER_RUN_KINDS[0]},${CURRENT_WORKER_RUN_KINDS[1]},${CURRENT_WORKER_RUN_KINDS[2]}) THEN 1
+            ELSE 0
+          END,
+          CASE WHEN status='running' THEN 0 ELSE 1 END,next_step_at,created_at,id
         LIMIT 1
       `;
+        if (active && !isCurrentWorkerRunKind(active.run_kind))
+          return { processed: false, status: "idle" };
         const [candidate] = active
           ? [active]
           : await tx<(Candidate & { adapter_id: string })[]>`
         SELECT id,adapter_id FROM agent_runs
         WHERE status='queued' AND owner_key='local' AND next_step_at<=now()
+          AND run_kind IN (${CURRENT_WORKER_RUN_KINDS[0]},${CURRENT_WORKER_RUN_KINDS[1]},${CURRENT_WORKER_RUN_KINDS[2]})
         ORDER BY next_step_at,created_at,id LIMIT 1
       `;
         if (!candidate || stopping.aborted)

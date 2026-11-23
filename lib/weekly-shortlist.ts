@@ -1,0 +1,70 @@
+import type { QuestStatus } from "./workspace";
+import type { LibraryReference } from "./workspace-library";
+
+export type WeeklyProjectReference = {
+  id: string;
+  name: string;
+  state: string;
+};
+
+export type WeeklyQuest = {
+  id: string;
+  title: string;
+  status: QuestStatus;
+  project: WeeklyProjectReference | null;
+  source: LibraryReference | null;
+};
+
+export type WeeklySuggestion = WeeklyQuest & {
+  reason: string;
+};
+
+export type WeeklyWeek = {
+  ownerKey: "local";
+  weekStart: string;
+  version: number;
+  quests: WeeklyQuest[];
+};
+
+const CIVIL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Validate a Gregorian civil date without applying the server timezone. */
+export function parseCivilDate(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const match = CIVIL_DATE.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const candidate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    candidate.getUTCFullYear() !== year ||
+    candidate.getUTCMonth() !== month - 1 ||
+    candidate.getUTCDate() !== day
+  )
+    return null;
+  return value;
+}
+
+/** Return the Monday for a valid civil date, using UTC only as date arithmetic. */
+export function mondayForCivilDate(value: string): string {
+  const [year, month, day] = value.split("-").map(Number);
+  const candidate = new Date(Date.UTC(year, month - 1, day));
+  const offset = (candidate.getUTCDay() + 6) % 7;
+  candidate.setUTCDate(candidate.getUTCDate() - offset);
+  return [
+    candidate.getUTCFullYear(),
+    String(candidate.getUTCMonth() + 1).padStart(2, "0"),
+    String(candidate.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+}
+
+export function localCivilDate() {
+  const now = new Date();
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-");
+}

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium } from "@playwright/test";
 
@@ -58,6 +61,7 @@ async function integrationChecks() {
     await import("../tests/disposable-database.mjs");
   const database = await createDisposableDatabase("momentum_verify");
   const { sql, url } = database;
+  let assetRoot;
   try {
     const [version] = await sql`SHOW server_version_num`;
     assert.equal(Math.floor(Number(version.server_version_num) / 10000), 17);
@@ -65,9 +69,11 @@ async function integrationChecks() {
     npm("run", "test:storage");
     npm("run", "test:worker");
 
+    assetRoot = await mkdtemp(join(tmpdir(), "momentum-verify-assets-"));
     const browserEnv = {
       DATABASE_URL: url,
       TEST_DATABASE_URL: url,
+      MOMENTUM_ASSET_ROOT: assetRoot,
       MOMENTUM_OPENCODE_MODEL: "",
       MOMENTUM_WORKSTATION_RUNNER_ID: "",
     };
@@ -94,6 +100,7 @@ async function integrationChecks() {
         [
           ...playwright,
           "tests/preflight-api.spec.ts",
+          "tests/m17-movement.spec.ts",
           "tests/run-recovery.spec.ts",
           "tests/simulation-workflow.spec.ts",
           "tests/cursor-availability.spec.ts",
@@ -106,7 +113,11 @@ async function integrationChecks() {
       );
     });
   } finally {
-    await database.close();
+    try {
+      await database.close();
+    } finally {
+      if (assetRoot) await rm(assetRoot, { recursive: true });
+    }
   }
 }
 
@@ -121,6 +132,7 @@ try {
       "test:adapters",
       "test:relay",
       "test:previews",
+      "test:assets",
     ]) {
       npm("run", check);
     }

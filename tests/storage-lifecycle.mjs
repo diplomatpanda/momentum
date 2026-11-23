@@ -143,6 +143,11 @@ test(
       assert.equal((await fetch(base + "/ready")).status, 503);
       await control`INSERT INTO schema_migrations (id) VALUES (${prerequisiteMigration})`;
       assert.equal((await fetch(base + "/ready")).status, 200);
+      const [{ id: weeklyMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0017_weekly_shortlist' RETURNING id`;
+      assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`INSERT INTO schema_migrations (id) VALUES (${weeklyMigration})`;
+      assert.equal((await fetch(base + "/ready")).status, 200);
       const ledgers = await control`DELETE FROM schema_migrations RETURNING id`;
       assert.deepEqual(
         ledgers.map(({ id }) => id).sort(),

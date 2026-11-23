@@ -66,7 +66,7 @@ export async function GET(_: Request, context: Context) {
       SELECT a.id,a.name,a.role,a.instructions,a.specialties,a.version,
         ARRAY(SELECT g.capability_id FROM agent_grants g
           WHERE g.agent_id=a.id AND g.enabled ORDER BY g.capability_id) AS capabilities
-      FROM agents a WHERE a.owner_key='local' AND a.enabled
+      FROM agents a WHERE a.owner_key='local' AND a.template_id <> 'movement' AND a.enabled
       ORDER BY a.name,a.id
     `;
     return Response.json(
@@ -246,7 +246,7 @@ export async function POST(request: Request, context: Context) {
       if (Number(item.version) !== Number(payload.itemVersion))
         conflict("The Library item changed. Refresh the suggestion preview.");
       const [agent] =
-        await tx`SELECT id,name,role,instructions,specialties,version,enabled FROM agents WHERE id=${agentId} AND owner_key='local' FOR UPDATE`;
+        await tx`SELECT id,name,role,instructions,specialties,version,enabled FROM agents WHERE id=${agentId} AND owner_key='local' AND template_id <> 'movement' FOR UPDATE`;
       if (
         !agent?.enabled ||
         Number(agent.version) !== Number(payload.agentVersion)

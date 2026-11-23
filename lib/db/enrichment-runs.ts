@@ -87,14 +87,19 @@ function runFromRow(row: Row): EnrichmentRunDetail["run"] {
 
 export async function getRunKind(
   id: string,
-): Promise<"quest" | "library_enrichment" | "assistant_guide" | null> {
+): Promise<
+  "quest" | "library_enrichment" | "assistant_guide" | "unsupported" | null
+> {
   const { sql } = getDb();
   const [row] =
     await sql`SELECT run_kind FROM agent_runs WHERE id=${id} AND owner_key='local'`;
-  return row
-    ? (String(row.run_kind) as
-        "quest" | "library_enrichment" | "assistant_guide")
-    : null;
+  if (!row) return null;
+  const kind = String(row.run_kind);
+  return kind === "quest" ||
+    kind === "library_enrichment" ||
+    kind === "assistant_guide"
+    ? (kind as "quest" | "library_enrichment" | "assistant_guide")
+    : "unsupported";
 }
 
 export async function getEnrichmentRunDetail(

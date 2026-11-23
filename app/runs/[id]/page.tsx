@@ -5,6 +5,7 @@ import { SimulationRun } from "../../../components/simulation-run";
 import { isItemId } from "../../../lib/db/http";
 import { getRunKind } from "../../../lib/db/enrichment-runs";
 import { MovementRun } from "../../../components/movement-run";
+import { UnsupportedRun } from "../../../components/unsupported-run";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,9 @@ export default async function RunPage({
 }) {
   const { id } = await params;
   if (!isItemId(id)) notFound();
-  let kind: "quest" | "library_enrichment" | "assistant_guide" | null = null;
+  let kind:
+    "quest" | "library_enrichment" | "assistant_guide" | "unsupported" | null =
+    null;
   try {
     kind = await getRunKind(id);
   } catch {
@@ -30,6 +33,8 @@ export default async function RunPage({
       </nav>
       {kind === "assistant_guide" ? (
         <MovementRun runId={id} />
+      ) : kind === "unsupported" ? (
+        <UnsupportedRun runId={id} />
       ) : kind === "library_enrichment" ? (
         <LibraryEnrichmentRun runId={id} />
       ) : (

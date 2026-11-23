@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+const {
+  AssetStorageError,
+  classifyAssetBlobs,
+  checksumForBytes,
+  detectMediaType,
+  isSafeInlineMediaType,
+  normalizeOriginalReference,
+  publishAssetBytes,
+  publishAssetFile,
+  publishStagedAsset,
+  readPublishedAsset,
+  stageAssetBytes,
+  stagingNameForChecksum,
+} = await import("../lib/asset-storage.ts");
+
+const fixtures = [
+  ["png", Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]), "image/png"],
+  ["jpeg", Uint8Array.from([255, 216, 255, 224]), "image/jpeg"],
+  [
+    "heic",
+    Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99]),
+    "image/heic",
+  ],
+  [
+    "mp4",
+    Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109]),
+    "video/mp4",
+  ],
+  ["pdf", Uint8Array.from([37, 80, 68, 70, 45]), "application/pdf"],
+];
+
+test("M24 metadata fixtures detect supported media and preserve safe delivery policy", () => {
+  for (const [, bytes, mediaType] of fixtures)
+    assert.equal(detectMediaType(bytes), mediaType);
+  assert.equal(isSafeInlineMediaType("image/png"), true);
+  assert.equal(isSafeInlineMediaType("image/jpeg"), true);
+  assert.equal(isSafeInlineMediaType("image/heic"), false);
+  assert.equal(isSafeInlineMediaType("video/mp4"), false);
+  assert.equal(isSafeInlineMediaType("application/pdf"), false);
+});
+
+test("M24 publishes immutable checksum blobs and classifies, but never removes, orphans", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "momentum-m24-assets-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = root;
+  process.env.MOMENTUM_ASSET_MAX_BYTES = "64";
+  const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const staged = await stageAssetBytes(bytes);
+  assert.equal(staged.state, "staged");
+  assert.deepEqual((await classifyAssetBlobs([])).staged, [staged.checksum]);
+  const published = await publishStagedAsset(staged);
+  assert.equal(published.checksum, checksumForBytes(bytes));
+  assert.deepEqual(
+    Buffer.from(await readPublishedAsset(published.checksum)),
+    Buffer.from(bytes),
+  );
+  await publishAssetBytes(bytes, published.checksum);
+  const classification = await classifyAssetBlobs([]);
+  assert.deepEqual(classification.unreferenced, [published.checksum]);
+  assert.deepEqual(
+    Buffer.from(await readPublishedAsset(published.checksum)),
+    Buffer.from(bytes),
+  );
+  await writeFile(published.path, Buffer.from("tampered"));
+  await assert.rejects(
+    () => readPublishedAsset(published.checksum),
+    /checksum|identity/i,
+  );
+  await assert.rejects(() => classifyAssetBlobs([]), /checksum|identity/i);
+});
+
+test("M24 rejects traversal, oversized, missing, symlink and hard-linked sources", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "momentum-m24-sources-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = path.join(root, "assets");
+  process.env.MOMENTUM_ASSET_MAX_BYTES = String(512 * 1024 * 1024 + 1);
+  await assert.rejects(
+    () => publishAssetBytes(Uint8Array.from([1])),
+    /between/i,
+  );
+  process.env.MOMENTUM_ASSET_MAX_BYTES = "4";
+  assert.throws(
+    () => normalizeOriginalReference("../outside.png"),
+    AssetStorageError,
+  );
+  await assert.rejects(
+    () => publishAssetFile(path.join(root, "missing.bin")),
+    /missing/i,
+  );
+  const source = path.join(root, "source.bin");
+  await writeFile(source, Buffer.from([1, 2, 3, 4, 5]));
+  await assert.rejects(() => publishAssetFile(source), /exceeds/i);
+  process.env.MOMENTUM_ASSET_MAX_BYTES = "64";
+  const alias = path.join(root, "alias.bin");
+  await link(source, alias);
+  await assert.rejects(() => publishAssetFile(source), /hard-linked/i);
+  await rm(alias);
+  const sourceChecksum = checksumForBytes(Buffer.from([1, 2, 3, 4, 5]));
+  await assert.rejects(
+    () => publishAssetFile(source),
+    /expected source checksum/i,
+  );
+  await publishAssetFile(source, sourceChecksum);
+  const linkRoot = path.join(root, "linked");
+  try {
+    await symlink(root, linkRoot, "junction");
+    await assert.rejects(
+      () => publishAssetFile(path.join(linkRoot, "source.bin")),
+      /symbolic/i,
+    );
+  } catch (error) {
+    if (error?.code !== "EPERM") throw error;
+  }
+});
+
+test("M24 publication replays valid stages and tolerates concurrent publish", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "momentum-m24-replay-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = root;
+  process.env.MOMENTUM_ASSET_MAX_BYTES = "64";
+  const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 42]);
+  const checksum = checksumForBytes(bytes);
+  const stagingName = stagingNameForChecksum(checksum);
+  const partialBytes = Uint8Array.from([1, 2, 3]);
+  const partialChecksum = checksumForBytes(partialBytes);
+  const partialName = `.asset-${partialChecksum}-${randomUUID()}.partial`;
+  await mkdir(path.join(root, ".staging"), { recursive: true });
+  await writeFile(path.join(root, ".staging", partialName), partialBytes);
+  const [staged, replayed] = await Promise.all([
+    stageAssetBytes(bytes, checksum, stagingName),
+    stageAssetBytes(bytes, checksum, stagingName),
+  ]);
+  assert.equal(replayed.stagingName, stagingName);
+  assert.deepEqual((await classifyAssetBlobs([])).unreferencedStaging, [
+    partialName,
+  ]);
+  const published = await Promise.all([
+    publishStagedAsset(staged),
+    publishStagedAsset(replayed),
+  ]);
+  assert.deepEqual(
+    published.map((entry) => entry.state),
+    ["published", "published"],
+  );
+  assert.ok(published.every((entry) => entry.path === staged.path));
+  const stalePathReplay = await publishStagedAsset({
+    ...staged,
+    path: path.join(root, "attacker-controlled-path"),
+  });
+  assert.equal(stalePathReplay.path, staged.path);
+  assert.deepEqual(
+    Buffer.from(await readPublishedAsset(checksum)),
+    Buffer.from(bytes),
+  );
+});

@@ -16,6 +16,38 @@ import { useCamp } from "./camp";
 import { useOfflineShellReady } from "./use-offline-shell-ready";
 
 const emptyDraft = { text: "", context: "", requestKey: null as string | null };
+const undoStorageKey = "momentum:standalone-capture-undo";
+
+type CaptureUndoTarget = { id: string; version: number };
+
+function readUndoTarget(): CaptureUndoTarget | null {
+  try {
+    const raw = window.sessionStorage.getItem(undoStorageKey);
+    if (!raw) return null;
+    const target = JSON.parse(raw) as Partial<CaptureUndoTarget> | null;
+    if (
+      typeof target?.id !== "string" ||
+      !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(target.id) ||
+      typeof target.version !== "number" ||
+      !Number.isSafeInteger(target.version) ||
+      target.version < 1
+    )
+      return null;
+    return { id: target.id, version: target.version };
+  } catch {
+    return null;
+  }
+}
+
+function rememberUndoTarget(target: CaptureUndoTarget | null) {
+  try {
+    if (target)
+      window.sessionStorage.setItem(undoStorageKey, JSON.stringify(target));
+    else window.sessionStorage.removeItem(undoStorageKey);
+  } catch {
+    // The mounted capture can still offer Undo when session storage is blocked.
+  }
+}
 
 export function StandaloneCapture({
   sharedFromAndroid = false,
@@ -32,10 +64,9 @@ export function StandaloneCapture({
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [outbox, setOutbox] = useState<CaptureOutboxRecord[]>([]);
-  const [savedCapture, setSavedCapture] = useState<{
-    id: string;
-    version: number;
-  } | null>(null);
+  const [savedCapture, setSavedCapture] = useState<CaptureUndoTarget | null>(
+    null,
+  );
   const { captureSyncResult, syncQueuedCaptures } = useCamp();
   const offlineShell = useOfflineShellReady();
 
@@ -73,6 +104,12 @@ export function StandaloneCapture({
             ? "This capture needs a manual retry."
             : "A queued draft is ready to retry.",
         );
+      } else if (!sharedFromAndroid) {
+        const previousCapture = readUndoTarget();
+        if (previousCapture) {
+          setSavedCapture(previousCapture);
+          setStatus("Saved to Library.");
+        }
       } else if (shareId && sharedDraft) {
         const { text, url, title } = sharedDraft;
         const values = [
@@ -104,7 +141,9 @@ export function StandaloneCapture({
           ? emptyDraft
           : { ...current, requestKey: null };
       });
-      setSavedCapture({ id: item.id, version: item.version ?? 1 });
+      const target = { id: item.id, version: item.version ?? 1 };
+      rememberUndoTarget(target);
+      setSavedCapture(target);
       setError(null);
     },
     [],
@@ -187,15 +226,15 @@ export function StandaloneCapture({
       const current = records.find(
         (record) => record.requestId === conflict.requestId,
       );
+      const acknowledgement = result.acknowledged.find(
+        ({ record }) => record.requestId === conflict.requestId,
+      );
       if (current?.status === "conflict") {
         setStatus(
           "The server still reports a conflict. The draft is unchanged.",
         );
-      } else if (
-        result.acknowledged.some(
-          ({ record }) => record.requestId === conflict.requestId,
-        )
-      ) {
+      } else if (acknowledgement) {
+        acknowledge(acknowledgement.record, acknowledgement.item);
         setStatus("Queued capture saved to Library.");
       } else {
         setStatus(
@@ -231,6 +270,7 @@ export function StandaloneCapture({
     setStatus(null);
     setError(null);
     setSavedCapture(null);
+    rememberUndoTarget(null);
     try {
       const outcome = await submitCapture(record);
       if (outcome.status === "saved") {
@@ -306,6 +346,7 @@ export function StandaloneCapture({
       return;
     }
     setSavedCapture(null);
+    rememberUndoTarget(null);
     setStatus("Capture archived. Undo complete.");
   }
 
@@ -388,13 +429,21 @@ export function StandaloneCapture({
             {status && (
               <>
                 {savedCapture && (
-                  <button
-                    type="button"
-                    className="toast-undo"
-                    onClick={() => void undoSavedCapture()}
-                  >
-                    Undo
-                  </button>
+                  <>
+                    <Link
+                      className="button button-primary"
+                      href={`/quests?new=quest&sourceItemId=${encodeURIComponent(savedCapture.id)}`}
+                    >
+                      Make quest
+                    </Link>
+                    <button
+                      type="button"
+                      className="toast-undo"
+                      onClick={() => void undoSavedCapture()}
+                    >
+                      Undo
+                    </button>
+                  </>
                 )}
                 {conflict && (
                   <button

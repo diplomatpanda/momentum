@@ -790,7 +790,7 @@ export async function commandSimulation(id: string, input: Command) {
       return { id: payload.resultRunId ?? id };
     }
     const [pointer] =
-      await tx`SELECT quest_id FROM agent_runs WHERE id=${id} AND owner_key='local'`;
+      await tx`SELECT quest_id FROM agent_runs WHERE id=${id} AND owner_key='local' AND run_kind='quest'`;
     if (!pointer) missing("Simulation not found.");
     const locked = await lockQuest(tx, String(pointer.quest_id));
     const [run] = await tx`SELECT * FROM agent_runs WHERE id=${id} FOR UPDATE`;

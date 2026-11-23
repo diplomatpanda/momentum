@@ -24,6 +24,18 @@ export async function GET() {
       sql`SELECT id, project_id, quest_id, prerequisite_quest_id, removed_at, version FROM quest_prerequisites LIMIT 0`,
     );
     await db.execute(
+      sql`SELECT owner_key, checksum_sha256, byte_size, state, staging_name FROM content_asset_blobs LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, content_item_id, source_key, checksum_sha256, position, version FROM content_item_attachments LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT owner_key, week_start, version FROM weekly_weeks LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT owner_key, week_start, quest_id, position FROM weekly_quest_memberships LIMIT 0`,
+    );
+    await db.execute(
       sql`SELECT id, project_id, position, completed_at, version FROM project_milestones LIMIT 0`,
     );
     await db.execute(

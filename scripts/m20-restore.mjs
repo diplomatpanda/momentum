@@ -1,0 +1,907 @@
+import { canonicalJson, provenance, validateBundle } from "./m20-export.mjs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const RESTORE_ORDER = [
+  "content_item",
+  "project",
+  "milestone",
+  "quest",
+  "quest_prerequisite",
+  "source_link",
+  "project_event",
+  "companion",
+  "attempt",
+  "run_event",
+  "artifact",
+];
+
+const EXPECTED_CORE_MIGRATIONS = Array.from(
+  { length: 17 },
+  (_, index) =>
+    `${String(index + 1).padStart(4, "0")}_${
+      [
+        "content_items",
+        "content_item_originals",
+        "content_item_tags",
+        "workspace",
+        "workspace_library",
+        "project_checkpoints",
+        "agents",
+        "agent_grants",
+        "agent_runs",
+        "harness_execution",
+        "library_enrichment",
+        "library_previews_discover",
+        "workstation_relay",
+        "library_search_trigrams",
+        "quest_prerequisites",
+        "media_attachments",
+        "weekly_shortlist",
+      ][index]
+    }`,
+);
+const MOVEMENT_MIGRATION = "0018_movement_assistant";
+const EXPECTED_PUBLIC_TABLES = [
+  "agent_grants",
+  "agent_runs",
+  "agents",
+  "content_asset_blobs",
+  "content_items",
+  "content_item_attachments",
+  "library_discover_decisions",
+  "library_item_previews",
+  "library_suggestions",
+  "project_events",
+  "project_library_items",
+  "project_milestones",
+  "projects",
+  "quest_library_items",
+  "quest_prerequisites",
+  "quests",
+  "run_approvals",
+  "run_artifacts",
+  "run_events",
+  "schema_migrations",
+  "worker_heartbeat",
+  "weekly_quest_memberships",
+  "weekly_weeks",
+  "workstation_events",
+  "workstation_requests",
+  "workstation_runners",
+];
+const MOVEMENT_PUBLIC_TABLES = [
+  ...EXPECTED_PUBLIC_TABLES,
+  "assistant_requests",
+];
+const EMPTY_OPERATIONAL_TABLES = [
+  "content_asset_blobs",
+  "content_item_attachments",
+  "run_approvals",
+  "worker_heartbeat",
+  "library_suggestions",
+  "library_item_previews",
+  "library_discover_decisions",
+  "workstation_runners",
+  "workstation_requests",
+  "workstation_events",
+  "weekly_weeks",
+  "weekly_quest_memberships",
+];
+
+function rowKey(row) {
+  return `${row.type}:${row.id}`;
+}
+
+function iso(value) {
+  return value == null
+    ? null
+    : value instanceof Date
+      ? value.toISOString()
+      : String(value);
+}
+
+function number(value) {
+  return Number(value);
+}
+
+function mapDbRows(type, rows) {
+  return rows.map((row) => {
+    const record =
+      type === "content_item"
+        ? {
+            id: String(row.id),
+            requestId: String(row.request_id),
+            kind: String(row.kind),
+            title: String(row.title),
+            body: String(row.body),
+            originalUrl:
+              row.original_url == null ? null : String(row.original_url),
+            userComment:
+              row.user_comment == null ? null : String(row.user_comment),
+            originalBody:
+              row.original_body == null ? null : String(row.original_body),
+            originalUserComment:
+              row.original_user_comment == null
+                ? null
+                : String(row.original_user_comment),
+            tags: row.tags ?? [],
+            status: String(row.status),
+            capturedAt: iso(row.captured_at),
+            archivedAt: iso(row.archived_at),
+            createdAt: iso(row.created_at),
+            updatedAt: iso(row.updated_at),
+            version: number(row.version),
+          }
+        : type === "project"
+          ? {
+              id: String(row.id),
+              requestId: String(row.request_id),
+              name: String(row.name),
+              description: String(row.description),
+              state: String(row.state),
+              archivedFromState:
+                row.archived_from_state == null
+                  ? null
+                  : String(row.archived_from_state),
+              lastDecision: String(row.last_decision),
+              nextAction: String(row.next_action),
+              checkpointAt: iso(row.checkpoint_at),
+              createdAt: iso(row.created_at),
+              updatedAt: iso(row.updated_at),
+              version: number(row.version),
+            }
+          : type === "milestone"
+            ? {
+                id: String(row.id),
+                requestId: String(row.request_id),
+                projectId: String(row.project_id),
+                title: String(row.title),
+                position: number(row.position),
+                completedAt: iso(row.completed_at),
+                version: number(row.version),
+              }
+            : type === "quest"
+              ? {
+                  id: String(row.id),
+                  requestId: String(row.request_id),
+                  projectId:
+                    row.project_id == null ? null : String(row.project_id),
+                  title: String(row.title),
+                  notes: String(row.notes),
+                  estimateMinutes:
+                    row.estimate_minutes == null
+                      ? null
+                      : number(row.estimate_minutes),
+                  status: String(row.status),
+                  blockedReason:
+                    row.blocked_reason == null
+                      ? null
+                      : String(row.blocked_reason),
+                  sourceItemId:
+                    row.source_item_id == null
+                      ? null
+                      : String(row.source_item_id),
+                  createdAt: iso(row.created_at),
+                  updatedAt: iso(row.updated_at),
+                  version: number(row.version),
+                }
+              : type === "quest_prerequisite"
+                ? {
+                    id: String(row.id),
+                    requestId: String(row.request_id),
+                    projectId: String(row.project_id),
+                    questId: String(row.quest_id),
+                    prerequisiteQuestId: String(row.prerequisite_quest_id),
+                    version: number(row.version),
+                    createdAt: iso(row.created_at),
+                    removedAt: iso(row.removed_at),
+                    removeRequestId:
+                      row.remove_request_id == null
+                        ? null
+                        : String(row.remove_request_id),
+                  }
+                : type === "source_link"
+                  ? row.target_type === "project"
+                    ? {
+                        id: `project:${row.project_id}:item:${row.item_id}`,
+                        targetType: "project",
+                        targetId: String(row.project_id),
+                        itemId: String(row.item_id),
+                        createdAt: iso(row.created_at),
+                      }
+                    : {
+                        id: `quest:${row.quest_id}:item:${row.item_id}`,
+                        targetType: "quest",
+                        targetId: String(row.quest_id),
+                        itemId: String(row.item_id),
+                        createdAt: iso(row.created_at),
+                      }
+                  : type === "project_event"
+                    ? {
+                        id: String(row.id),
+                        projectId: String(row.project_id),
+                        eventType: String(row.event_type),
+                        payload: row.payload,
+                        createdAt: iso(row.created_at),
+                      }
+                    : type === "attempt"
+                      ? {
+                          id: String(row.id),
+                          requestId: String(row.request_id),
+                          previousRunId:
+                            row.previous_run_id == null
+                              ? null
+                              : String(row.previous_run_id),
+                          runKind: String(row.run_kind),
+                          questId:
+                            row.quest_id == null ? null : String(row.quest_id),
+                          contentItemId:
+                            row.content_item_id == null
+                              ? null
+                              : String(row.content_item_id),
+                          agentId: String(row.agent_id),
+                          scenario: String(row.scenario),
+                          status: String(row.status),
+                          reviewState:
+                            row.review_state == null
+                              ? null
+                              : String(row.review_state),
+                          adapterId: String(row.adapter_id),
+                          model: row.model == null ? null : String(row.model),
+                          harnessVersion:
+                            row.harness_version == null
+                              ? null
+                              : String(row.harness_version),
+                          scope: row.scope,
+                          reviewDecisions: [],
+                          version: number(row.version),
+                          createdAt: iso(row.created_at),
+                          updatedAt: iso(row.updated_at),
+                          startedAt: iso(row.started_at),
+                          finishedAt: iso(row.finished_at),
+                        }
+                      : type === "run_event"
+                        ? {
+                            id: String(row.id),
+                            runId: String(row.run_id),
+                            sequence: number(row.sequence),
+                            type: String(row.type),
+                            payload: row.payload,
+                            requestId:
+                              row.request_id == null
+                                ? null
+                                : String(row.request_id),
+                            createdAt: iso(row.created_at),
+                          }
+                        : {
+                            id: String(row.id),
+                            runId: String(row.run_id),
+                            body: String(row.body),
+                            bodySha256: String(row.checksum),
+                            createdAt: iso(row.created_at),
+                            provenance: {
+                              sources: [],
+                              citations: [],
+                              unknownMarkers: [],
+                            },
+                          };
+    return { type, id: record.id, record };
+  });
+}
+
+function grouped(rows, type) {
+  return rows.filter((row) => row.type === type);
+}
+
+function byStableId(a, b) {
+  return a.id.localeCompare(b.id);
+}
+
+function sortAttempts(rows) {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const visiting = new Set();
+  const visited = new Set();
+  const ordered = [];
+  const visit = (row) => {
+    if (visited.has(row.id)) return;
+    if (visiting.has(row.id))
+      throw new Error("attempt previousRunId chain is cyclic");
+    visiting.add(row.id);
+    if (row.record.previousRunId !== null) {
+      const previous = byId.get(row.record.previousRunId);
+      if (!previous)
+        throw new Error("attempt previousRunId predecessor is missing");
+      visit(previous);
+    }
+    visiting.delete(row.id);
+    visited.add(row.id);
+    ordered.push(row);
+  };
+  [...rows].sort(byStableId).forEach(visit);
+  return ordered;
+}
+
+export async function buildRestorePlan(bundleDirectory) {
+  const validated = await validateBundle(bundleDirectory, {
+    includeRecords: true,
+  });
+  const rows = validated.rows;
+  const unsupported = rows.filter(
+    (row) => !RESTORE_ORDER.includes(row.type) && row.type !== "attachment",
+  );
+  if (unsupported.length)
+    throw new Error(`unsupported restore record type: ${unsupported[0].type}`);
+  const unsupportedAttempts = rows.filter(
+    (row) =>
+      row.type === "attempt" &&
+      !["quest", "library_enrichment"].includes(row.record.runKind),
+  );
+  if (unsupportedAttempts.length)
+    throw new Error(
+      `unsupported restore run kind: ${unsupportedAttempts[0].record.runKind}`,
+    );
+  const pendingAttachments = grouped(rows, "attachment").map((row) => ({
+    id: row.id,
+    path: row.record.path,
+    sha256: row.record.sha256,
+    sourceRefs: row.record.sourceRefs,
+    status: "pending_m24_attachment_contract",
+  }));
+  const orderedRows = RESTORE_ORDER.flatMap((type) => {
+    const typeRows = grouped(rows, type);
+    if (type === "attempt") return sortAttempts(typeRows);
+    return [...typeRows].sort((a, b) =>
+      type === "run_event"
+        ? a.record.runId.localeCompare(b.record.runId) ||
+          a.record.sequence - b.record.sequence ||
+          byStableId(a, b)
+        : byStableId(a, b),
+    );
+  }).filter((row) => row.type !== "companion");
+  return {
+    bundle: validated.bundle,
+    manifest: validated.manifest,
+    rows,
+    orderedRows,
+    pendingAttachments,
+    counts: validated.counts,
+  };
+}
+
+export async function dryRunRestore(bundleDirectory) {
+  const plan = await buildRestorePlan(bundleDirectory);
+  return {
+    mode: "dry_run",
+    schemaVersion: plan.manifest.schemaVersion,
+    counts: plan.counts,
+    restoreOrder: RESTORE_ORDER,
+    pendingAttachments: plan.pendingAttachments,
+  };
+}
+
+const SEEDED_AGENTS = [
+  [
+    "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a01",
+    "scout",
+    "Scout",
+    "Research companion",
+    "Finds and compares useful sources.",
+    "Compare the supplied evidence and identify uncertainty and missing sources.",
+    ["Source comparison", "Research summaries"],
+  ],
+  [
+    "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a02",
+    "patch",
+    "Patch",
+    "Build companion",
+    "Turns clear ideas into working drafts.",
+    "Explain technical tradeoffs and suggest a practical next step.",
+    ["Technical analysis", "Planning"],
+  ],
+  [
+    "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a03",
+    "muse",
+    "Muse",
+    "Writing companion",
+    "Helps shape a thoughtful first draft.",
+    "Develop a clear draft grounded in the supplied brief.",
+    ["Drafting", "Editing"],
+  ],
+  [
+    "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a04",
+    "sage",
+    "Sage",
+    "Planning companion",
+    "Helps turn scattered thoughts into a gentle next step.",
+    "Distill the supplied material into a useful reference.",
+    ["Synthesis", "Knowledge organization"],
+  ],
+  [
+    "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a05",
+    "pip",
+    "Pip",
+    "Triage companion",
+    "Keeps small tasks moving without adding noise.",
+    "Break the work into clear, manageable next steps.",
+    ["Checklists", "Task breakdown"],
+  ],
+].map(([id, templateId, name, role, purpose, instructions, specialties]) => ({
+  id,
+  templateId,
+  name,
+  role,
+  purpose,
+  instructions,
+  specialties,
+  version: 1,
+}));
+const MOVEMENT_AGENT = {
+  ownerKey: "local",
+  id: "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a06",
+  templateId: "movement",
+  name: "Movement",
+  role: "Workspace guide",
+  purpose: "Answers questions from selected Momentum records.",
+  instructions:
+    "Use only the supplied project checkpoints and Library facts. Cite each useful claim and say when evidence is missing.",
+  specialties: ["Workspace guidance", "Source grounding"],
+  version: 1,
+};
+
+async function assertDisposableDestination(tx, state) {
+  if (!/^momentum_m20_[a-z0-9_]+$/i.test(state.name))
+    throw new Error(
+      "restore requires an explicitly named disposable M20 destination",
+    );
+  const [database] = await tx`SELECT current_database() AS name`;
+  if (String(database?.name) !== state.name)
+    throw new Error(
+      "destination identity does not match the explicit disposable target",
+    );
+  const [attestation] = await tx`
+    SELECT nonce FROM pg_temp.momentum_restore_attestation
+    WHERE nonce=${state.nonce}
+  `;
+  if (!attestation)
+    throw new Error("disposable restore attestation is missing or stale");
+  const migrations = await tx`SELECT id FROM schema_migrations ORDER BY id`;
+  const migrationIds = migrations.map((row) => String(row.id));
+  const coreMigrations =
+    canonicalJson(migrationIds) === canonicalJson(EXPECTED_CORE_MIGRATIONS);
+  const movementMigrations =
+    canonicalJson(migrationIds) ===
+    canonicalJson([...EXPECTED_CORE_MIGRATIONS, MOVEMENT_MIGRATION]);
+  if (!coreMigrations && !movementMigrations)
+    throw new Error(
+      "destination migration set is not the exact disposable set",
+    );
+  const hasMovementSchema = movementMigrations;
+  const tables = await tx`
+    SELECT table_name FROM information_schema.tables
+    WHERE table_schema='public' AND table_type='BASE TABLE'
+    ORDER BY table_name
+  `;
+  const actualTables = tables.map((row) => String(row.table_name));
+  if (
+    canonicalJson(actualTables) !==
+    canonicalJson(
+      [
+        ...(hasMovementSchema
+          ? MOVEMENT_PUBLIC_TABLES
+          : EXPECTED_PUBLIC_TABLES),
+      ].sort(),
+    )
+  )
+    throw new Error(
+      "destination schema inventory is not the exact disposable schema",
+    );
+  if (hasMovementSchema) {
+    const [assistantState] = await tx`
+      SELECT
+        (SELECT count(*) FROM assistant_requests) AS assistant_requests,
+        (SELECT count(*) FROM agent_runs WHERE run_kind='assistant_guide') AS assistant_runs
+    `;
+    if (
+      Number(assistantState.assistant_requests) !== 0 ||
+      Number(assistantState.assistant_runs) !== 0
+    )
+      throw new Error(
+        "destination contains durable Movement state outside the portable restore contract",
+      );
+  }
+  const agents = await tx`
+    SELECT id,owner_key,template_id,name,role,purpose,instructions,specialties,version
+    FROM agents ORDER BY template_id
+  `;
+  const actualAgents = agents.map((row) => ({
+    ownerKey: String(row.owner_key),
+    id: String(row.id),
+    templateId: String(row.template_id),
+    name: String(row.name),
+    role: String(row.role),
+    purpose: String(row.purpose),
+    instructions: String(row.instructions),
+    specialties: row.specialties ?? [],
+    version: Number(row.version),
+  }));
+  const expectedAgents = [
+    ...SEEDED_AGENTS.map((agent) => ({ ownerKey: "local", ...agent })),
+    ...(hasMovementSchema ? [MOVEMENT_AGENT] : []),
+  ].sort((a, b) => a.templateId.localeCompare(b.templateId));
+  if (canonicalJson(actualAgents) !== canonicalJson(expectedAgents))
+    throw new Error(
+      "destination seeded companion identity set is not canonical",
+    );
+  const grants = await tx`
+    SELECT agent_id,capability_id,enabled
+    FROM agent_grants ORDER BY agent_id,capability_id
+  `;
+  const expectedGrants = hasMovementSchema
+    ? [
+        {
+          agentId: MOVEMENT_AGENT.id,
+          capabilityId: "read_library",
+          enabled: true,
+        },
+        {
+          agentId: MOVEMENT_AGENT.id,
+          capabilityId: "write_draft",
+          enabled: true,
+        },
+      ]
+    : [];
+  if (
+    canonicalJson(
+      grants.map((row) => ({
+        agentId: String(row.agent_id),
+        capabilityId: String(row.capability_id),
+        enabled: Boolean(row.enabled),
+      })),
+    ) !== canonicalJson(expectedGrants)
+  )
+    throw new Error("destination contains noncanonical grants");
+  const [operational] = await tx`
+    SELECT
+      (SELECT count(*) FROM content_asset_blobs) AS content_asset_blobs,
+      (SELECT count(*) FROM content_item_attachments) AS content_item_attachments,
+      (SELECT count(*) FROM run_approvals) AS run_approvals,
+      (SELECT count(*) FROM worker_heartbeat) AS worker_heartbeat,
+      (SELECT count(*) FROM library_suggestions) AS library_suggestions,
+      (SELECT count(*) FROM library_item_previews) AS library_item_previews,
+      (SELECT count(*) FROM library_discover_decisions) AS library_discover_decisions,
+      (SELECT count(*) FROM workstation_runners) AS workstation_runners,
+      (SELECT count(*) FROM workstation_requests) AS workstation_requests,
+      (SELECT count(*) FROM workstation_events) AS workstation_events,
+      (SELECT count(*) FROM weekly_weeks) AS weekly_weeks,
+      (SELECT count(*) FROM weekly_quest_memberships) AS weekly_quest_memberships
+  `;
+  if (
+    EMPTY_OPERATIONAL_TABLES.some((table) => Number(operational[table]) !== 0)
+  )
+    throw new Error("destination contains noncanonical operational rows");
+}
+
+async function destinationCounts(tx) {
+  const [row] = await tx`
+    SELECT
+      (SELECT count(*) FROM content_items) AS content_items,
+      (SELECT count(*) FROM projects) AS projects,
+      (SELECT count(*) FROM project_milestones) AS project_milestones,
+      (SELECT count(*) FROM quests) AS quests,
+      (SELECT count(*) FROM quest_prerequisites) AS quest_prerequisites,
+      (SELECT count(*) FROM project_library_items) AS project_library_items,
+      (SELECT count(*) FROM quest_library_items) AS quest_library_items,
+      (SELECT count(*) FROM project_events) AS project_events,
+      (SELECT count(*) FROM agent_runs) AS agent_runs,
+      (SELECT count(*) FROM run_events) AS run_events,
+      (SELECT count(*) FROM run_artifacts) AS run_artifacts
+  `;
+  return Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [key, Number(value)]),
+  );
+}
+
+function hasRows(counts) {
+  return Object.values(counts).some((count) => count > 0);
+}
+
+async function companionIdentity(tx, rows) {
+  for (const row of grouped(rows, "companion")) {
+    const [existing] = await tx`
+      SELECT id,template_id,name,role,purpose,instructions,specialties,version
+      FROM agents WHERE id=${row.record.id} AND owner_key='local'
+    `;
+    if (!existing)
+      throw new Error(`canonical companion is missing: ${row.record.id}`);
+    const actual = {
+      id: String(existing.id),
+      templateId: String(existing.template_id),
+      name: String(existing.name),
+      role: String(existing.role),
+      purpose: String(existing.purpose),
+      instructions: String(existing.instructions),
+      specialties: existing.specialties ?? [],
+      version: Number(existing.version),
+    };
+    const expected = {
+      id: row.record.id,
+      templateId: row.record.templateId,
+      name: row.record.name,
+      role: row.record.role,
+      purpose: row.record.purpose,
+      instructions: row.record.instructions,
+      specialties: row.record.specialties,
+      version: row.record.version,
+    };
+    if (canonicalJson(actual) !== canonicalJson(expected))
+      throw new Error(
+        `canonical companion identity mismatch: ${row.record.id}`,
+      );
+  }
+}
+
+async function existingRows(tx) {
+  const rows = [];
+  rows.push(
+    ...mapDbRows(
+      "content_item",
+      await tx`SELECT id,request_id,kind,title,body,original_url,user_comment,original_body,original_user_comment,tags,status,to_char(captured_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS captured_at,to_char(archived_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM content_items WHERE owner_key='local'`,
+    ),
+  );
+  rows.push(
+    ...mapDbRows(
+      "project",
+      await tx`SELECT id,request_id,name,description,state,archived_from_state,last_decision,next_action,to_char(checkpoint_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS checkpoint_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM projects WHERE owner_key='local'`,
+    ),
+  );
+  rows.push(
+    ...mapDbRows(
+      "milestone",
+      await tx`SELECT id,request_id,project_id,title,position,to_char(completed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS completed_at,version FROM project_milestones WHERE owner_key='local'`,
+    ),
+  );
+  rows.push(
+    ...mapDbRows(
+      "quest",
+      await tx`SELECT id,request_id,project_id,title,notes,estimate_minutes,status,blocked_reason,source_item_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM quests WHERE owner_key='local'`,
+    ),
+  );
+  rows.push(
+    ...mapDbRows(
+      "quest_prerequisite",
+      await tx`SELECT id,request_id,project_id,quest_id,prerequisite_quest_id,version,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(removed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS removed_at,remove_request_id FROM quest_prerequisites WHERE owner_key='local'`,
+    ),
+  );
+  rows.push(
+    ...mapDbRows(
+      "source_link",
+      (
+        await tx`SELECT project_id,item_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,'project' AS target_type FROM project_library_items`
+      ).concat(
+        await tx`SELECT quest_id,item_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,'quest' AS target_type FROM quest_library_items`,
+      ),
+    ),
+  );
+  rows.push(
+    ...mapDbRows(
+      "project_event",
+      await tx`SELECT id,project_id,event_type,payload,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at FROM project_events WHERE owner_key='local'`,
+    ),
+  );
+  const attemptRows = mapDbRows(
+    "attempt",
+    await tx`SELECT id,request_id,previous_run_id,run_kind,quest_id,content_item_id,agent_id,scenario,status,review_state,adapter_id,model,harness_version,scope,version,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,to_char(started_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS started_at,to_char(finished_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS finished_at FROM agent_runs WHERE owner_key='local'`,
+  );
+  const runEventRows = mapDbRows(
+    "run_event",
+    await tx`SELECT id,run_id,sequence,type,payload,request_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at FROM run_events`,
+  );
+  for (const attempt of attemptRows) {
+    attempt.record.reviewDecisions = runEventRows
+      .filter(
+        (event) =>
+          event.record.runId === attempt.id &&
+          ["changes_requested", "accepted"].includes(event.record.type),
+      )
+      .sort((a, b) => a.record.sequence - b.record.sequence)
+      .map((event) => ({
+        type: event.record.type,
+        at: event.record.createdAt,
+        note:
+          typeof event.record.payload.note === "string"
+            ? event.record.payload.note
+            : null,
+        resultRunId:
+          typeof event.record.payload.resultRunId === "string"
+            ? event.record.payload.resultRunId
+            : null,
+      }));
+  }
+  rows.push(...attemptRows);
+  rows.push(...runEventRows);
+  const artifacts = mapDbRows(
+    "artifact",
+    await tx`SELECT id,run_id,body,checksum,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at FROM run_artifacts`,
+  );
+  const attemptsById = new Map(attemptRows.map((row) => [row.id, row]));
+  for (const artifact of artifacts) {
+    const attempt = attemptsById.get(artifact.record.runId);
+    if (!attempt)
+      throw new Error(
+        `artifact attempt reference is broken: ${artifact.record.runId}`,
+      );
+    artifact.record.provenance = provenance(
+      artifact.record.body,
+      attempt.record.scope,
+    );
+  }
+  rows.push(...artifacts);
+  return rows;
+}
+
+function comparableRecord(row) {
+  return normalizeDatabaseValue(row.record);
+}
+
+function normalizeDatabaseValue(value, key = "") {
+  if (Array.isArray(value))
+    return value.map((entry) => normalizeDatabaseValue(entry));
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value).map(([childKey, childValue]) => [
+        childKey,
+        normalizeDatabaseValue(childValue, childKey),
+      ]),
+    );
+  if (
+    typeof value === "string" &&
+    /^(?:checkpointAt|createdAt|updatedAt|capturedAt|archivedAt|completedAt|startedAt|finishedAt|at)$/i.test(
+      key,
+    ) &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)
+  ) {
+    const [whole, fraction = ""] = value.slice(0, -1).split(".");
+    return `${whole}.${fraction.padEnd(6, "0").slice(0, 6)}Z`;
+  }
+  return value;
+}
+
+function equalRows(expected, actual) {
+  const actualByKey = new Map(
+    actual.map(rowKey).map((key, index) => [key, actual[index]]),
+  );
+  if (actual.length !== expected.length) return false;
+  return expected.every(
+    (row) =>
+      canonicalJson(comparableRecord(row)) ===
+      canonicalJson(
+        comparableRecord(
+          actualByKey.get(rowKey(row)) ?? { record: null, type: row.type },
+        ),
+      ),
+  );
+}
+
+function firstRowMismatch(expected, actual) {
+  const actualByKey = new Map(actual.map((row) => [rowKey(row), row]));
+  for (const row of expected) {
+    const counterpart = actualByKey.get(rowKey(row));
+    if (!counterpart) return `${rowKey(row)} missing`;
+    const expectedRecord = comparableRecord(row);
+    const actualRecord = comparableRecord(counterpart);
+    const keys = new Set([
+      ...Object.keys(expectedRecord ?? {}),
+      ...Object.keys(actualRecord ?? {}),
+    ]);
+    const differing = [...keys].filter(
+      (key) =>
+        canonicalJson(expectedRecord?.[key]) !==
+        canonicalJson(actualRecord?.[key]),
+    );
+    if (differing.length) return `${rowKey(row)} fields=${differing.join(",")}`;
+  }
+  return actual.length !== expected.length ? "row count mismatch" : "unknown";
+}
+
+async function insertRow(tx, row) {
+  const r = row.record;
+  switch (row.type) {
+    case "content_item":
+      return tx`INSERT INTO content_items(id,owner_key,request_id,kind,title,body,original_url,user_comment,original_body,original_user_comment,tags,status,captured_at,archived_at,created_at,updated_at,version)
+        VALUES(${r.id},'local',${r.requestId},${r.kind},${r.title},${r.body},${r.originalUrl},${r.userComment},${r.originalBody},${r.originalUserComment},${r.tags},${r.status},${r.capturedAt}::text::timestamptz,${r.archivedAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
+    case "project":
+      return tx`INSERT INTO projects(id,owner_key,request_id,name,description,state,archived_from_state,last_decision,next_action,checkpoint_at,created_at,updated_at,version)
+        VALUES(${r.id},'local',${r.requestId},${r.name},${r.description},${r.state},${r.archivedFromState},${r.lastDecision},${r.nextAction},${r.checkpointAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
+    case "milestone":
+      return tx`INSERT INTO project_milestones(id,owner_key,request_id,project_id,title,position,completed_at,version)
+        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.position},${r.completedAt}::text::timestamptz,${r.version})`;
+    case "quest":
+      return tx`INSERT INTO quests(id,owner_key,request_id,project_id,title,notes,estimate_minutes,status,blocked_reason,created_at,updated_at,version,source_item_id)
+        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.notes},${r.estimateMinutes},${r.status},${r.blockedReason},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version},${r.sourceItemId})`;
+    case "quest_prerequisite":
+      return tx`INSERT INTO quest_prerequisites(id,owner_key,request_id,project_id,quest_id,prerequisite_quest_id,version,created_at,removed_at,remove_request_id)
+        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.questId},${r.prerequisiteQuestId},${r.version},${r.createdAt}::text::timestamptz,${r.removedAt}::text::timestamptz,${r.removeRequestId})`;
+    case "source_link":
+      if (r.targetType === "project")
+        return tx`INSERT INTO project_library_items(project_id,item_id,created_at) VALUES(${r.targetId},${r.itemId},${r.createdAt}::text::timestamptz)`;
+      return tx`INSERT INTO quest_library_items(quest_id,item_id,created_at) VALUES(${r.targetId},${r.itemId},${r.createdAt}::text::timestamptz)`;
+    case "project_event":
+      return tx`INSERT INTO project_events(id,owner_key,project_id,event_type,payload,created_at)
+        VALUES(${r.id},'local',${r.projectId},${r.eventType},${JSON.stringify(r.payload)}::text::jsonb,${r.createdAt}::text::timestamptz)`;
+    case "attempt":
+      return tx`INSERT INTO agent_runs(id,owner_key,quest_id,run_kind,content_item_id,agent_id,request_id,previous_run_id,scenario,adapter_id,model,harness_version,started_at,finished_at,status,review_state,scope,version,created_at,updated_at)
+        VALUES(${r.id},'local',${r.questId},${r.runKind},${r.contentItemId},${r.agentId},${r.requestId},${r.previousRunId},${r.scenario},${r.adapterId},${r.model},${r.harnessVersion},${r.startedAt}::text::timestamptz,${r.finishedAt}::text::timestamptz,${r.status},${r.reviewState},${JSON.stringify(r.scope)}::text::jsonb,${r.version},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz)`;
+    case "run_event":
+      return tx`INSERT INTO run_events(id,run_id,sequence,type,payload,request_id,created_at)
+        VALUES(${r.id},${r.runId},${r.sequence},${r.type},${JSON.stringify(r.payload)}::text::jsonb,${r.requestId},${r.createdAt}::text::timestamptz)`;
+    case "artifact":
+      return tx`INSERT INTO run_artifacts(id,run_id,body,checksum,created_at)
+        VALUES(${r.id},${r.runId},${r.body},${r.bodySha256},${r.createdAt}::text::timestamptz)`;
+    default:
+      throw new Error(`unsupported restore record type: ${row.type}`);
+  }
+}
+
+export async function restoreToDisposable({
+  sandbox,
+  bundleDirectory,
+  disposable = false,
+}) {
+  if (!disposable) throw new Error("restore requires disposable:true");
+  const { requireRestoreSandboxCapability } =
+    await import("../tests/disposable-database.mjs");
+  const state = requireRestoreSandboxCapability(sandbox);
+  const plan = await buildRestorePlan(bundleDirectory);
+  return state.begin(async (tx) => {
+    await tx`
+      SELECT pg_advisory_xact_lock(
+        hashtextextended(${`momentum:m20:restore:${state.name}`}, 0)
+      )
+    `;
+    await assertDisposableDestination(tx, state);
+    await companionIdentity(tx, plan.rows);
+    const counts = await destinationCounts(tx);
+    const actual = await existingRows(tx);
+    if (hasRows(counts)) {
+      if (equalRows(plan.orderedRows, actual))
+        return {
+          mode: "replay",
+          counts: plan.counts,
+          pendingAttachments: plan.pendingAttachments,
+        };
+      throw new Error(
+        `destination is nonempty or conflicts with the bundle (${firstRowMismatch(plan.orderedRows, actual)})`,
+      );
+    }
+    for (const row of plan.orderedRows) await insertRow(tx, row);
+    return {
+      mode: "restored",
+      counts: plan.counts,
+      restoredRecords: plan.orderedRows.length,
+      pendingAttachments: plan.pendingAttachments,
+    };
+  });
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  const args = process.argv.slice(2);
+  const bundleIndex = args.indexOf("--bundle");
+  const bundle = bundleIndex >= 0 ? args[bundleIndex + 1] : undefined;
+  if (!args.includes("--dry-run") || !bundle) {
+    console.error(
+      "Usage: node scripts/m20-restore.mjs --dry-run --bundle <validated-bundle>",
+    );
+    process.exitCode = 2;
+  } else {
+    dryRunRestore(bundle)
+      .then((result) => console.log(JSON.stringify(result)))
+      .catch((error) => {
+        console.error(error instanceof Error ? error.message : error);
+        process.exitCode = 1;
+      });
+  }
+}
