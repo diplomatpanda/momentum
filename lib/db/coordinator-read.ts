@@ -105,9 +105,15 @@ function coordinatorDestination(row: Row): "mock" | "opencode" {
 
 function dateValue(row: Row, key: string): string {
   const value = row[key];
-  if (!(value instanceof Date) || Number.isNaN(value.getTime()))
+  const time =
+    typeof value === "string"
+      ? Date.parse(value)
+      : Object.prototype.toString.call(value) === "[object Date]"
+        ? Date.prototype.getTime.call(value)
+        : NaN;
+  if (!Number.isFinite(time))
     throw new CoordinatorReadError(`Coordinator row has an invalid ${key}.`);
-  return value.toISOString();
+  return new Date(time).toISOString();
 }
 
 function nullableDateValue(row: Row, key: string): string | null {
