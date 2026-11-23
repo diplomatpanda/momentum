@@ -20,6 +20,7 @@ async function importSeries(databaseUrl) {
     const module = await jiti.import("../lib/db/recurrence-series.ts");
     return {
       ...module,
+      recurrence: await jiti.import("../lib/db/recurrence.ts"),
       restore() {
         if (previous === undefined) delete process.env.DATABASE_URL;
         else process.env.DATABASE_URL = previous;
@@ -48,8 +49,8 @@ test(
   { skip: !canUseDatabase, timeout: 120_000 },
   async () => {
     await withRecurrenceDatabase("m13_recur_series", async ({ sql, url }) => {
-      const recurrence = await import("../lib/db/recurrence.ts");
       const series = await importSeries(url);
+      const recurrence = series.recurrence;
       const now = "2026-03-01T12:00:00.000Z";
       const templateId = randomUUID();
       const replacementTemplateId = randomUUID();
@@ -80,6 +81,14 @@ test(
         schedule: daily(),
         previewFingerprint: preview.fingerprint,
       });
+      await sql`
+        INSERT INTO recurrence_occurrences
+          (id,owner_key,recurrence_id,occurrence_key,original_scheduled_on,
+           effective_scheduled_on,effective_due_on,state,version)
+        VALUES
+          (${randomUUID()},'local',${created.recurrence.id},'2026-03-02',
+           '2026-03-02','2026-03-02','2026-03-02','pending',1)
+      `;
       const updatePreview = await series.previewRecurrenceSeriesUpdate({
         recurrenceId: created.recurrence.id,
         recurrenceVersion: created.recurrence.version,
@@ -88,7 +97,7 @@ test(
         schedule: daily("2026-04-10"),
         effectiveFrom: "2026-04-10",
       });
-      assert.equal(updatePreview.greatestOriginalScheduledOn, null);
+      assert.equal(updatePreview.greatestOriginalScheduledOn, "2026-03-02");
       assert.equal(updatePreview.effectiveFrom, "2026-04-10");
       assert.equal(
         updatePreview.occurrences[0].originalScheduledOn,
@@ -120,11 +129,25 @@ test(
       });
       assert.equal(replay.replayed, true);
       assert.equal(replay.receipt.requestId, requestId);
+      await assert.rejects(
+        () =>
+          series.updateRecurrenceSeries({
+            recurrenceId: created.recurrence.id,
+            requestId,
+            recurrenceVersion: created.recurrence.version,
+            templateId,
+            templateVersion: 1,
+            schedule: daily("2026-04-10"),
+            effectiveFrom: "2026-04-10",
+            previewFingerprint: updatePreview.fingerprint,
+          }),
+        /request ID was reused with different inputs/,
+      );
       assert.equal(
         (
           await sql`SELECT count(*)::int AS count FROM recurrence_occurrences WHERE recurrence_id=${created.recurrence.id}`
         )[0].count,
-        0,
+        1,
       );
       const events = await sql`
         SELECT event_type, occurrence_id, details->>'effectiveFrom' AS effective_from
