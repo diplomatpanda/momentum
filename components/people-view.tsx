@@ -8,6 +8,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
+import { createBrowserRequestId } from "../lib/browser-request-id";
 
 type ContactChannel = { kind: string; value: string; label?: string };
 type Person = {
@@ -389,7 +390,7 @@ export function PeopleView() {
     const contactChannels = channelsFromDraft(editor.draft.contactChannels);
     const payload: Record<string, unknown> =
       editor.mode === "create"
-        ? { requestId: crypto.randomUUID(), displayName }
+        ? { requestId: createBrowserRequestId(), displayName }
         : { version: editor.version };
     if (editor.mode === "create") {
       if (editor.draft.aliases.trim()) payload.aliases = aliases;
@@ -450,7 +451,7 @@ export function PeopleView() {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        requestId: crypto.randomUUID(),
+        requestId: createBrowserRequestId(),
         version: candidate.version,
         decision,
       }),
