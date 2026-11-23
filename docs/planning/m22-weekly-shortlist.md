@@ -51,3 +51,16 @@ is still required. Prior membership, order, version, project, source, status,
 and run history remain intact. Week arithmetic is civil-date based, including
 the year boundary. Hideout links quietly to `/quests#weekly-shortlist` while
 the four camp buttons remain unchanged.
+
+### Release evidence
+
+M22 shipped on private Unraid in Momentum `bb0ade1`. The release includes
+`0017_weekly_shortlist`, the owner’s ordered selection, up to three explained
+candidates, and explicit carry-forward. The focused test run passed 16 browser
+checks for desktop and phone, including stale edits and week rollover. The
+integrated release passed both verification gates. Read-only live checks
+confirmed the current and previous week response, and the weekly panel opened
+at 393 and 1440 pixels. The operations pin was merged through
+`server_manager` PR #44 at `d4594dc` after health and restore verification.
+
+Acceptance of any real Obsidian weekly-planning batch remains part of M26.
