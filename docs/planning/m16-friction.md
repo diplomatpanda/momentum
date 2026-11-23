@@ -68,6 +68,51 @@ npm test -- tests/m16-friction-baseline.spec.ts --workers=1
 The test writes only the aggregate attachment
 `m16-friction-baseline.json`; temporary observation sheets are not created.
 
+### M16-05 after measurement
+
+The same `m16-friction-baseline.spec.ts` driver has an explicit after mode;
+without `MOMENTUM_M16_AFTER=1` it retains the M16-01 journey setup, counts,
+thresholds, and baseline output. After mode repeats the same five journeys,
+three repetitions, and phone/desktop projects, then adds two real follow-on
+segments: the one-click **Make quest** action from the saved-capture
+acknowledgement and the project Resume **Open full review** shortcut. The
+existing capture disconnect/offline recovery, stale checkpoint conflict,
+review revision, and cleanup paths remain in the same run; cancellation and
+disconnected-run checks are covered by the targeted workflow fixtures below.
+
+Set `MOMENTUM_M16_EVIDENCE_DIR` to a disposable output directory. The first
+pass writes `m16-friction-baseline-desktop.json` and
+`m16-friction-baseline-phone.json`; the second pass reads those exact files
+and writes matching `m16-friction-after-*.json` files containing a per-
+journey before/after comparison. No counts are checked into this document or
+invented when the baseline artifact is missing.
+
+With a disposable PostgreSQL database, local production server, and
+deterministic mock worker running at port 3206, the portable Linux invocation
+is:
+
+```sh
+set -eu
+EVIDENCE_DIR="$PWD/output/m16-after"
+rm -rf "$EVIDENCE_DIR"
+mkdir -p "$EVIDENCE_DIR"
+COMMON="MOMENTUM_M16_EVIDENCE=1 MOMENTUM_WORKER_TEST=1 MOMENTUM_M16_REPETITIONS=3 MOMENTUM_M16_EVIDENCE_DIR=$EVIDENCE_DIR BASE_URL=http://127.0.0.1:3206 DATABASE_URL=$DISPOSABLE_URL TEST_DATABASE_URL=$DISPOSABLE_URL"
+env $COMMON npm test -- tests/m16-friction-baseline.spec.ts --workers=1
+env $COMMON MOMENTUM_M16_AFTER=1 npm test -- tests/m16-friction-baseline.spec.ts --workers=1
+```
+
+Run the focused transport/state checks against the same disposable stack:
+
+```sh
+env MOMENTUM_WORKER_TEST=1 DATABASE_URL="$DISPOSABLE_URL" TEST_DATABASE_URL="$DISPOSABLE_URL" BASE_URL=http://127.0.0.1:3206 npm test -- tests/m16-capture-to-quest.spec.ts tests/simulation-workflow.spec.ts --workers=1
+```
+
+The first fixture covers disconnected capture and reversible draft/Undo
+behavior; the workflow fixture covers cancellation, retry, stale run versions,
+and unavailable/approval transitions. The lead should attach the generated
+JSON artifacts and record the aggregate after results beside the preserved
+M16-01 table.
+
 ## Work packages
 
 1. **M16-01, friction audit.** Produce a ranked table from five synthetic journeys. Record only aggregate counts per journey and viewport. Delete temporary observation sheets after the counts are checked. The first PR adds measurement fixtures and acceptance thresholds without changing behavior.
