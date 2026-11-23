@@ -1,16 +1,18 @@
 # M13-03 portfolio recovery profile (held)
 
-This profile records the recovery work required before the portfolio schema is
-accepted by the readable M20 export/restore contract. It is documentation for
-the later portability slice, not a change to the current M20 validator or
-disposable restore allowlist.
+This profile records the recovery work required before nonempty portfolio
+state is accepted by the readable M20 export/restore contract. The current
+slice adds only a narrow empty-0027 compatibility fence: default portfolio
+fields, receipts, and quest events must remain empty, and no portfolio record
+is exported or restored.
 
 ## Migration order
 
 `0027_portfolio` remains ordered after the reserved `0024`, `0025`, and `0026`
 migrations. The M13-03 implementation may be exercised against a database that
-has the portfolio migration, but this slice does not claim that `0027` is a
-portable restore destination.
+has the portfolio migration, but only an empty/default `0027` destination is a
+portable restore target in this slice. Nondefault fields, receipts, and quest
+events remain refused before any asset or workspace writes.
 
 The application readiness check for the held port must require the exact
 `0027_portfolio` ledger marker and probe `projects`/`quests` priority and target
@@ -39,8 +41,9 @@ existing contracts; this profile must not silently copy or synthesize them.
 
 ## Required gates before acceptance
 
-Add a new versioned export/restore contract and fixture together. Verify an
-empty pre-0027 target, a full 0027 target, equal replay, changed receipt
+The empty/default 0027 target is covered by the narrow compatibility fence.
+The remaining profile must add a new versioned export/restore contract and
+fixture together. Verify a full 0027 target, equal replay, changed receipt
 payload rejection, stale/partial batch history, and a target with nonempty
-portfolio tables before any asset or workspace writes. Update the exact
-disposable migration/table inventory only in that later portability change.
+portfolio tables before any asset or workspace writes. Extend the disposable
+migration/table inventory only when that full profile is explicitly reviewed.

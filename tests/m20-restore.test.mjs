@@ -30,6 +30,23 @@ async function tempDirectory() {
 }
 
 async function removeLedgerSchema(sql) {
+  await sql`DROP TABLE IF EXISTS quest_events`;
+  await sql`DROP TABLE IF EXISTS portfolio_batch_receipts`;
+  await sql`DROP INDEX IF EXISTS projects_portfolio_order_idx`;
+  await sql`DROP INDEX IF EXISTS quests_portfolio_order_idx`;
+  await sql`ALTER TABLE projects
+    DROP CONSTRAINT IF EXISTS projects_priority_check,
+    DROP CONSTRAINT IF EXISTS projects_target_window_check,
+    DROP COLUMN IF EXISTS priority,
+    DROP COLUMN IF EXISTS target_start_date,
+    DROP COLUMN IF EXISTS target_end_date`;
+  await sql`ALTER TABLE quests
+    DROP CONSTRAINT IF EXISTS quests_priority_check,
+    DROP CONSTRAINT IF EXISTS quests_target_window_check,
+    DROP COLUMN IF EXISTS priority,
+    DROP COLUMN IF EXISTS target_start_date,
+    DROP COLUMN IF EXISTS target_end_date`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0027_portfolio'`;
   await sql`DROP TABLE IF EXISTS import_operation_receipts`;
   await sql`DROP TABLE IF EXISTS import_blob_leases`;
   await sql`DROP TABLE IF EXISTS import_ledger_entries`;
@@ -1535,6 +1552,152 @@ test(
           await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
         },
       );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "0027 restore accepts an empty portfolio destination with legacy defaults",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "portfolio-empty-target");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticNoteRelationFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_portfolio_empty",
+        async (database) => {
+          const [migration] = await database.sql`
+            SELECT id FROM schema_migrations WHERE id = '0027_portfolio'
+          `;
+          assert.equal(migration.id, "0027_portfolio");
+          const selectedExport = await buildRestorePlan(bundle);
+          assert.equal(selectedExport.manifest.schemaVersion, 3);
+          const [state] = await database.sql`
+            SELECT
+              (SELECT count(*)::int FROM portfolio_batch_receipts) AS receipts,
+              (SELECT count(*)::int FROM quest_events) AS events,
+              (SELECT count(*)::int FROM projects WHERE priority <> 0 OR target_start_date IS NOT NULL OR target_end_date IS NOT NULL) AS project_values,
+              (SELECT count(*)::int FROM quests WHERE priority <> 0 OR target_start_date IS NOT NULL OR target_end_date IS NOT NULL) AS quest_values
+          `;
+          assert.deepEqual(
+            { ...state },
+            { receipts: 0, events: 0, project_values: 0, quest_values: 0 },
+          );
+          const result = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+            assetRoot,
+          });
+          assert.equal(result.mode, "restored");
+          const [after] = await database.sql`
+            SELECT
+              (SELECT count(*)::int FROM portfolio_batch_receipts) AS receipts,
+              (SELECT count(*)::int FROM quest_events) AS events,
+              (SELECT count(*)::int FROM projects WHERE priority <> 0 OR target_start_date IS NOT NULL OR target_end_date IS NOT NULL) AS project_values,
+              (SELECT count(*)::int FROM quests WHERE priority <> 0 OR target_start_date IS NOT NULL OR target_end_date IS NOT NULL) AS quest_values
+          `;
+          assert.deepEqual(
+            { ...after },
+            { receipts: 0, events: 0, project_values: 0, quest_values: 0 },
+          );
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "0027 restore rejects nondefault fields, receipts, and quest events before asset writes",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 180_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const cases = [
+      {
+        suffix: "fields",
+        setup: async (database) => {
+          const [project] = await database.sql`
+            INSERT INTO projects (id, request_id, name, priority, target_start_date, created_at, updated_at)
+            VALUES (${randomUUID()}, ${randomUUID()}, 'Portfolio divergence', 4, '2026-12-01', now(), now())
+            RETURNING id
+          `;
+          await database.sql`
+            INSERT INTO quests (id, request_id, project_id, title, target_end_date, created_at, updated_at)
+            VALUES (${randomUUID()}, ${randomUUID()}, ${project.id}, 'Portfolio quest divergence', '2026-12-31', now(), now())
+          `;
+        },
+        error: /portfolio state outside the empty 0027 portability contract/,
+      },
+      {
+        suffix: "receipt",
+        setup: async (database) => {
+          await database.sql`
+            INSERT INTO portfolio_batch_receipts
+              (owner_key, request_id, fingerprint, http_status, result_json)
+            VALUES ('local', ${randomUUID()}, ${"1".repeat(64)}, 200, '{}'::jsonb)
+          `;
+        },
+        error: /portfolio state outside the empty 0027 portability contract/,
+      },
+      {
+        suffix: "event",
+        setup: async (database) => {
+          const [quest] = await database.sql`
+            INSERT INTO quests (id, request_id, title, created_at, updated_at)
+            VALUES (${randomUUID()}, ${randomUUID()}, 'Standalone event divergence', now(), now())
+            RETURNING id
+          `;
+          await database.sql`
+            INSERT INTO quest_events
+              (id, owner_key, quest_id, sequence, event_type, payload, request_id)
+            VALUES (${randomUUID()}, 'local', ${quest.id}, 1, 'quest_created', '{}'::jsonb, ${randomUUID()})
+          `;
+        },
+        error: /portfolio state outside the empty 0027 portability contract/,
+      },
+    ];
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "portfolio-nonempty-target");
+      await exportSyntheticFixture(bundle);
+      for (const entry of cases) {
+        await withDisposableDatabase(
+          `momentum_m20_portfolio_${entry.suffix}`,
+          async (database) => {
+            await entry.setup(database);
+            const assetRoot = join(root, `${entry.suffix}-assets`);
+            await assert.rejects(
+              () =>
+                restoreToDisposable({
+                  sandbox: database.restoreSandbox,
+                  bundleDirectory: bundle,
+                  disposable: true,
+                  assetRoot,
+                }),
+              entry.error,
+            );
+            await assert.rejects(
+              () => readFile(assetRoot),
+              /ENOENT|directory/i,
+            );
+            assert.equal(
+              (
+                await database.sql`SELECT count(*)::int AS count FROM projects`
+              )[0].count,
+              entry.suffix === "fields" ? 1 : 0,
+            );
+          },
+        );
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
