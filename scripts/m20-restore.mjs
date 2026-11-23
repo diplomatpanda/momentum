@@ -1077,6 +1077,18 @@ function equalRows(expected, actual) {
   );
 }
 
+function legacyRowsFromGroupingProjection(rows) {
+  return rows.map((row) => {
+    if (row.type !== "quest") return row;
+    const record = Object.fromEntries(
+      Object.entries(row.record).filter(
+        ([key]) => key !== "parentQuestId" && key !== "milestoneId",
+      ),
+    );
+    return { ...row, record };
+  });
+}
+
 function firstRowMismatch(expected, actual) {
   const actualByKey = new Map(actual.map((row) => [rowKey(row), row]));
   for (const row of expected) {
@@ -1263,7 +1275,26 @@ export async function restoreToDisposable({
       );
     await companionIdentity(tx, plan.rows);
     const counts = await destinationCounts(tx);
-    const actual = await existingRows(tx, { includeGrouping: plan.grouping });
+    const projectedActual = await existingRows(tx, {
+      includeGrouping: destination.hasGroupingSchema,
+    });
+    const groupedEdges = projectedActual.filter(
+      (row) =>
+        row.type === "quest" &&
+        ((row.record.parentQuestId !== undefined &&
+          row.record.parentQuestId !== null) ||
+          (row.record.milestoneId !== undefined &&
+            row.record.milestoneId !== null)),
+    );
+    if (!plan.grouping && groupedEdges.length)
+      throw new Error(
+        "legacy bundle cannot replay against destination with grouped quest edges",
+      );
+    const actual = plan.grouping
+      ? projectedActual
+      : destination.hasGroupingSchema
+        ? legacyRowsFromGroupingProjection(projectedActual)
+        : projectedActual;
     const actualMedia = await existingMediaRows(tx);
     const actualBlobs = await existingMediaBlobs(tx);
     if (hasRows(counts)) {

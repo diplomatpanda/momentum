@@ -791,6 +791,14 @@ export function createSyntheticMediaFixture() {
 
 export function createSyntheticGroupingFixture() {
   const fixture = createSyntheticFixture();
+  return withSyntheticGrouping(fixture);
+}
+
+export function createSyntheticGroupingMediaFixture() {
+  return withSyntheticGrouping(createSyntheticMediaFixture());
+}
+
+function withSyntheticGrouping(fixture) {
   fixture.quests = fixture.quests.map((quest) => ({
     ...quest,
     parentQuestId: quest.id === ids.quest ? ids.prerequisiteQuest : null,
@@ -1121,6 +1129,8 @@ function validateRecord(record) {
     (record.type !== "quest" || !validateQuestGroupingRecord(record.record))
   )
     assertExactKeys(record.record, RECORD_FIELDS[record.type], record.type);
+  if (Object.hasOwn(record.record, "id") && record.id !== record.record.id)
+    throw new Error(`${record.type} envelope ID does not match record ID`);
   if (
     sha256(
       canonicalJson({
@@ -1491,7 +1501,9 @@ export async function exportSyntheticFixture(
     }
   }
   const fixture = grouping
-    ? createSyntheticGroupingFixture()
+    ? media
+      ? createSyntheticGroupingMediaFixture()
+      : createSyntheticGroupingFixture()
     : media
       ? createSyntheticMediaFixture()
       : createSyntheticFixture();

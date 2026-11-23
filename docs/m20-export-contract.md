@@ -36,6 +36,7 @@ milestone, quest, quest prerequisite, source link, project event, companion,
 attempt, run event, artifact, attachment. Project events retain chronological order by project,
 timestamp, and ID. Run events preserve sequence and canonical review evidence;
 the M13 prerequisite record preserves active or removed relationship state.
+For records carrying an inner `id`, the envelope ID must match it exactly.
 
 The allowlist preserves stable IDs, request IDs, original content and source
 fields, archive state/times, versions, checkpoints, project events, actual

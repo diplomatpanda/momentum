@@ -13,6 +13,9 @@ validator requires every quest in such a bundle to include both fields, checks
 same-project references and acyclic parent order, and the disposable target
 must include migration `0019_quest_grouping`. Older bundles without grouping
 fields remain accepted on both the pre-0019 and grouped disposable schemas.
+On a grouped target, a legacy bundle reads the grouping columns during replay:
+non-null parent or milestone edges reject the replay, while an all-null legacy
+projection is accepted. Envelope IDs must match identity-bearing record IDs.
 
 Database restore is exposed only as `restoreToDisposable({ sandbox,
 bundleDirectory, disposable: true })`, where `sandbox` is issued by the

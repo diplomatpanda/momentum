@@ -207,6 +207,88 @@ test("grouping validation rejects parent cycles and child-before-parent order", 
   }
 });
 
+test("portable validation rejects envelope identity drift before restore planning", async () => {
+  const root = await tempDirectory();
+  try {
+    const bundle = join(root, "identity");
+    await exportSyntheticFixture(bundle);
+    const rows = (await readFile(join(bundle, "records.jsonl"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const project = rows.find((row) => row.type === "project");
+    project.id = "00000000-0000-4000-8000-000000000099";
+    project.recordSha256 = digest(
+      canonicalJson({
+        type: project.type,
+        id: project.id,
+        record: project.record,
+      }),
+    );
+    await rewriteRecords(bundle, rows);
+    await assert.rejects(
+      () => buildRestorePlan(bundle),
+      /envelope ID does not match record ID/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("grouping validation rejects cross-project parent and milestone references", async () => {
+  const root = await tempDirectory();
+  try {
+    const parentBundle = join(root, "parent-project");
+    await exportSyntheticGroupingFixture(parentBundle);
+    const parentRows = (
+      await readFile(join(parentBundle, "records.jsonl"), "utf8")
+    )
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const child = parentRows.find(
+      (row) => row.type === "quest" && row.record.parentQuestId !== null,
+    );
+    child.record.projectId = null;
+    child.recordSha256 = digest(
+      canonicalJson({ type: child.type, id: child.id, record: child.record }),
+    );
+    await rewriteRecords(parentBundle, parentRows);
+    await assert.rejects(
+      () => buildRestorePlan(parentBundle),
+      /quest parent must stay in the same project/,
+    );
+
+    const milestoneBundle = join(root, "milestone-project");
+    await exportSyntheticGroupingFixture(milestoneBundle);
+    const milestoneRows = (
+      await readFile(join(milestoneBundle, "records.jsonl"), "utf8")
+    )
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const milestoneChild = milestoneRows.find(
+      (row) => row.type === "quest" && row.record.parentQuestId !== null,
+    );
+    milestoneChild.record.parentQuestId = null;
+    milestoneChild.record.projectId = null;
+    milestoneChild.recordSha256 = digest(
+      canonicalJson({
+        type: milestoneChild.type,
+        id: milestoneChild.id,
+        record: milestoneChild.record,
+      }),
+    );
+    await rewriteRecords(milestoneBundle, milestoneRows);
+    await assert.rejects(
+      () => buildRestorePlan(milestoneBundle),
+      /quest milestone must stay in the same project/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("restore plan topologically orders child attempts before stable UUID ties", async () => {
   const root = await tempDirectory();
   try {
@@ -541,6 +623,97 @@ test(
           assert.equal(replay.mode, "replay");
         },
       );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "legacy replay reads grouped columns, rejects grouped-first conflicts, and permits null legacy replay",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const groupedBundle = join(root, "grouped");
+      const legacyBundle = join(root, "legacy");
+      await exportSyntheticGroupingFixture(groupedBundle);
+      await exportSyntheticFixture(legacyBundle);
+      await withDisposableDatabase(
+        "momentum_m20_grouped_first",
+        async (database) => {
+          await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: groupedBundle,
+            disposable: true,
+          });
+          const groupedConflictSandbox = await database.openRestoreSandbox();
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: groupedConflictSandbox,
+                bundleDirectory: legacyBundle,
+                disposable: true,
+              }),
+            /legacy bundle cannot replay against destination with grouped quest edges/,
+          );
+        },
+      );
+      await withDisposableDatabase(
+        "momentum_m20_legacy_null",
+        async (database) => {
+          await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: legacyBundle,
+            disposable: true,
+          });
+          const replay = await restoreToDisposable({
+            sandbox: await database.openRestoreSandbox(),
+            bundleDirectory: legacyBundle,
+            disposable: true,
+          });
+          assert.equal(replay.mode, "replay");
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "grouped media restore rejects a pre-0019 target before provisioning bytes",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "grouped-media");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticFixture(bundle, { grouping: true, media: true });
+      await withDisposableDatabase("momentum_m20_pre0019", async (database) => {
+        await database.sql`ALTER TABLE quests DROP COLUMN parent_quest_id CASCADE`;
+        await database.sql`ALTER TABLE quests DROP COLUMN milestone_id CASCADE`;
+        await database.sql`DELETE FROM schema_migrations WHERE id = '0019_quest_grouping'`;
+        await assert.rejects(
+          () =>
+            restoreToDisposable({
+              sandbox: database.restoreSandbox,
+              bundleDirectory: bundle,
+              disposable: true,
+              assetRoot,
+            }),
+          /grouped quest bundle requires the 0019_quest_grouping migration/,
+        );
+        await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
+        const [counts] = await database.sql`
+          SELECT count(*) AS attachments FROM content_item_attachments
+        `;
+        assert.equal(Number(counts.attachments), 0);
+      });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
