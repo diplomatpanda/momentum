@@ -3,6 +3,7 @@ import { isItemId, rejectCrossOriginWrite } from "@/lib/db/http";
 import {
   isFingerprint,
   isOccurrenceKey,
+  isOccurrenceVersion,
   isPositiveVersion,
   isRecord,
   oversizedRecurrenceBody,
@@ -29,7 +30,7 @@ export async function POST(
     !isRecord(payload) ||
     !isItemId(payload.requestId) ||
     !isPositiveVersion(payload.recurrenceVersion) ||
-    !isPositiveVersion(payload.occurrenceVersion) ||
+    !isOccurrenceVersion(payload.occurrenceVersion) ||
     !isFingerprint(payload.previewFingerprint) ||
     typeof payload.effectiveScheduledOn !== "string" ||
     (payload.instanceVersion !== undefined &&

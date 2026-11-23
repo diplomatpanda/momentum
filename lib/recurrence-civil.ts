@@ -414,6 +414,7 @@ export function calculateOccurrences(input: {
   evaluationDate: string;
   count?: number;
   horizonDays?: number;
+  excludeDates?: ReadonlySet<string>;
 }): CivilPreview {
   const schedule = normalizeCivilSchedule(input.schedule);
   const evaluationDate =
@@ -438,7 +439,9 @@ export function calculateOccurrences(input: {
     boundedHorizonEnd,
   );
   const candidates = selectPreviewDates(
-    candidateDates(schedule, horizonStart, horizonEnd),
+    candidateDates(schedule, horizonStart, horizonEnd).filter(
+      (date) => !input.excludeDates?.has(date),
+    ),
     evaluationDate,
     count,
   ).map((originalScheduledOn) => ({

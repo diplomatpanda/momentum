@@ -118,3 +118,7 @@ export function isPositiveVersion(value: unknown): value is number {
     Number(value) <= 2147483647
   );
 }
+
+export function isOccurrenceVersion(value: unknown): value is number | null {
+  return value === null || isPositiveVersion(value);
+}

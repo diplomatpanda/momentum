@@ -34,54 +34,7 @@ export function rejectCrossOriginWrite(request: Request) {
 
 type MutationDomain = "library" | "workspace";
 
-/** Read a bounded JSON request body without parsing attacker-controlled excess. */
-export async function readBoundedJson(
-  request: Request,
-  maxBytes: number,
-): Promise<{ payload: unknown; tooLarge: boolean }> {
-  const contentLength = request.headers.get("content-length");
-  if (
-    contentLength !== null &&
-    (!/^\d+$/.test(contentLength) || Number(contentLength) > maxBytes)
-  )
-    return { payload: null, tooLarge: true };
-  if (!request.body) return { payload: null, tooLarge: false };
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let byteLength = 0;
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      byteLength += next.value.byteLength;
-      if (byteLength > maxBytes) {
-        await reader.cancel();
-        return { payload: null, tooLarge: true };
-      }
-      chunks.push(next.value);
-    }
-  } catch {
-    return { payload: null, tooLarge: false };
-  }
-  const bytes = new Uint8Array(byteLength);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    return {
-      payload: JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-      ),
-      tooLarge: false,
-    };
-  } catch {
-    return { payload: null, tooLarge: false };
-  }
-}
-
-/** Compatibility wrapper for routes that still use the legacy parser. */
+/** Read a JSON request body without allowing parser failures to escape a route. */
 export function readJsonBody(request: Request) {
   return request.json().catch(() => null);
 }

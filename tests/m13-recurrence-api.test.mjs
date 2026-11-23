@@ -68,6 +68,202 @@ function schedule() {
 }
 
 test(
+  "real recurrence routes settle calendar dates without pre-seeded occurrences",
+  { skip: !canUseDatabase, timeout: 120_000 },
+  async () => {
+    await withRecurrenceDatabase("m13_calendar_api", async ({ sql, url }) => {
+      const routes = await importRoutes(url);
+      const endpoint = "http://momentum.test/api/recurrences";
+      const headers = { origin: "http://momentum.test", host: "momentum.test" };
+      const day = (offset) => {
+        const date = new Date();
+        date.setUTCDate(date.getUTCDate() + offset);
+        return date.toISOString().slice(0, 10);
+      };
+      const calendar = { ...schedule(), startDate: day(-1) };
+      try {
+        const projectTemplate = randomUUID();
+        const questTemplate = randomUUID();
+        await sql`
+          INSERT INTO project_templates (id,request_id,name,created_at,updated_at)
+          VALUES (${projectTemplate},${randomUUID()},'Recurring project',now(),now())
+        `;
+        await sql`
+          INSERT INTO quest_templates (id,request_id,project_template_id,title,created_at,updated_at)
+          VALUES
+            (${randomUUID()},${randomUUID()},${projectTemplate},'Recurring child',now(),now()),
+            (${questTemplate},${randomUUID()},NULL,'Recurring quest',now(),now())
+        `;
+
+        async function create(mode, templateId) {
+          const body = {
+            mode,
+            templateId,
+            templateVersion: 1,
+            schedule: calendar,
+          };
+          const preview = await routes.preview.POST(
+            jsonRequest(endpoint + "/preview", {
+              ...body,
+              evaluationDate: day(0),
+            }),
+          );
+          assert.equal(preview.status, 200);
+          const response = await routes.collection.POST(
+            jsonRequest(
+              endpoint,
+              {
+                ...body,
+                requestId: randomUUID(),
+                previewFingerprint: (await preview.json()).fingerprint,
+              },
+              headers,
+            ),
+          );
+          const created = await response.json();
+          assert.equal(response.status, 201, JSON.stringify(created));
+          return created.recurrence.id;
+        }
+
+        function context(id, offset) {
+          return {
+            params: Promise.resolve({ id, key: `${id}:${day(offset)}` }),
+          };
+        }
+
+        async function occurrencePreview(id, offset, body) {
+          const response = body
+            ? await routes.occurrencePreview.POST(
+                jsonRequest(endpoint, body),
+                context(id, offset),
+              )
+            : await routes.occurrencePreview.GET(
+                new Request(endpoint),
+                context(id, offset),
+              );
+          const value = await response.json();
+          assert.equal(response.status, 200, JSON.stringify(value));
+          return value;
+        }
+
+        function command(preview) {
+          return {
+            requestId: randomUUID(),
+            recurrenceVersion: preview.recurrenceVersion,
+            occurrenceKey: preview.occurrenceKey,
+            occurrenceVersion: preview.occurrenceVersion,
+            previewFingerprint: preview.fingerprint,
+          };
+        }
+
+        const projectSeries = await create("project", projectTemplate);
+        const questSeries = await create("quest", questTemplate);
+        const projectPreview = await occurrencePreview(projectSeries, 0);
+        const questPreview = await occurrencePreview(questSeries, 0);
+        const skip = { action: "skip", reason: "Reviewed for this date" };
+        const skipPreview = await occurrencePreview(questSeries, -1, skip);
+        const move = { action: "reschedule", effectiveScheduledOn: day(5) };
+        const movePreview = await occurrencePreview(questSeries, 1, move);
+        for (const preview of [
+          projectPreview,
+          questPreview,
+          skipPreview,
+          movePreview,
+        ]) {
+          assert.equal(preview.occurrenceId, null);
+          assert.equal(preview.occurrenceVersion, null);
+        }
+        const [{ count: before }] =
+          await sql`SELECT count(*) FROM recurrence_occurrences`;
+        assert.equal(Number(before), 0);
+
+        const createProject = command(projectPreview);
+        const projects = await Promise.all(
+          [createProject, { ...createProject, requestId: randomUUID() }].map(
+            (body) =>
+              routes.occurrences.POST(
+                jsonRequest(endpoint, body, headers),
+                context(projectSeries, 0),
+              ),
+          ),
+        );
+        assert.deepEqual(
+          projects.map(({ status }) => status).sort(),
+          [201, 409],
+        );
+        const createdProject = await projects
+          .find(({ status }) => status === 201)
+          .json();
+        assert.ok(createdProject.receipt.projectId);
+        assert.equal(createdProject.receipt.questIds.length, 1);
+
+        const createQuest = command(questPreview);
+        const quest = await routes.occurrences.POST(
+          jsonRequest(endpoint, createQuest, headers),
+          context(questSeries, 0),
+        );
+        const questResult = await quest.json();
+        assert.equal(quest.status, 201, JSON.stringify(questResult));
+        assert.equal(questResult.receipt.projectId, null);
+        assert.equal(questResult.receipt.questIds.length, 1);
+
+        const skipResponse = await routes.skip.POST(
+          jsonRequest(
+            endpoint,
+            { ...command(skipPreview), reason: skip.reason },
+            headers,
+          ),
+          context(questSeries, -1),
+        );
+        assert.equal(skipResponse.status, 200);
+        assert.equal((await skipResponse.json()).receipt.state, "skipped");
+        const moveResponse = await routes.reschedule.POST(
+          jsonRequest(
+            endpoint,
+            { ...command(movePreview), effectiveScheduledOn: day(5) },
+            headers,
+          ),
+          context(questSeries, 1),
+        );
+        const moved = await moveResponse.json();
+        assert.equal(moveResponse.status, 200, JSON.stringify(moved));
+        assert.equal(moved.receipt.originalScheduledOn, day(1));
+        assert.equal(moved.receipt.effectiveDueOn, day(7));
+        assert.equal(moved.receipt.state, "pending");
+
+        const detailResponse = await routes.detail.GET(
+          new Request(endpoint),
+          context(questSeries, 0),
+        );
+        const detail = await detailResponse.json();
+        assert.equal(detailResponse.status, 200, JSON.stringify(detail));
+        assert.ok(
+          detail.dates.some(
+            (date) =>
+              date.occurrenceKey === movePreview.occurrenceKey &&
+              date.effectiveScheduledOn === day(5),
+          ),
+        );
+        assert.ok(
+          !detail.dates.some(
+            (date) => date.occurrenceKey === skipPreview.occurrenceKey,
+          ),
+        );
+
+        const replay = await routes.occurrences.POST(
+          jsonRequest(endpoint, createQuest, headers),
+          context(questSeries, 0),
+        );
+        assert.equal(replay.status, 200);
+        assert.deepEqual((await replay.json()).receipt, questResult.receipt);
+      } finally {
+        routes.restore();
+      }
+    });
+  },
+);
+
+test(
   "recurrence API exposes reviewed create/materialize/skip/reschedule and history",
   { skip: !canUseDatabase, timeout: 120_000 },
   async () => {

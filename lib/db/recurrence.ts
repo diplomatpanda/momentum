@@ -11,12 +11,15 @@ import { generatedRecurrenceRequestId } from "../recurrence-generated-request.mj
 import {
   calculateOccurrences,
   CivilScheduleError,
+  civilDateInTimezone,
   effectiveDueDate,
   normalizeCivilSchedule,
+  RECURRENCE_LIMITS,
   type CivilPreview,
   type CivilSchedule,
   type CivilScheduleInput,
 } from "../recurrence-civil";
+import { civilDaysBetween } from "../civil-date";
 
 type Row = Record<string, unknown>;
 type Sql = ReturnType<typeof getDb>["sql"];
@@ -25,6 +28,21 @@ const OWNER = "local";
 const MAX_INT32 = 2147483647;
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export {
+  OWNER,
+  type Sql,
+  hash,
+  uuid,
+  positiveVersion,
+  recurrenceRow,
+  normalizeReference,
+  normalizedReference,
+  readTemplate,
+  readTarget,
+  existingReceipt,
+  lockedRecurrence,
+};
 
 export type RecurrenceMode = "project" | "quest";
 
@@ -285,6 +303,7 @@ async function readTarget(
   tx: Sql,
   reference: ReturnType<typeof normalizeReference>,
   lock: "share" | "update",
+  requirePinnedVersion = true,
 ) {
   if (!reference.targetProjectId) return null;
   const clause = lock === "update" ? tx`FOR UPDATE` : tx``;
@@ -297,7 +316,10 @@ async function readTarget(
   if (!rows[0]) throw new WorkspaceError("Target project not found.", 404);
   if (["archived", "done"].includes(String(rows[0].state)))
     throw new WorkspaceError("Template target project is closed.", 409);
-  if (Number(rows[0].version) !== reference.targetProjectVersion)
+  if (
+    requirePinnedVersion &&
+    Number(rows[0].version) !== reference.targetProjectVersion
+  )
     throw new WorkspaceError(
       "The target project changed. Review the latest version.",
       409,
@@ -351,11 +373,15 @@ function assertReplayMatches(
   const expectedFingerprint = referenceFingerprint(reference);
   if (
     String(result.recurrenceId) !== recurrence.id ||
-    Number(result.recurrenceVersion) !== recurrence.version ||
+    Number(result.recurrenceVersion) !== 1 ||
     recurrence.requestId !== String(result.requestId) ||
     String(result.previewFingerprint) !== expectedFingerprint ||
     String(normalizedPayload.previewFingerprint) !== expectedFingerprint ||
-    hash(normalizedReference(recurrence)) !== expectedFingerprint
+    hash(
+      normalizedReference(
+        normalizedPayload as ReturnType<typeof normalizeReference>,
+      ),
+    ) !== expectedFingerprint
   )
     throw new WorkspaceError(
       "The recurrence row changed after its receipt.",
@@ -482,7 +508,7 @@ type OccurrenceActionBase = {
   recurrenceId: string;
   recurrenceVersion: number;
   occurrenceKey: string;
-  occurrenceVersion: number;
+  occurrenceVersion: number | null;
   previewFingerprint: string;
 };
 
@@ -507,10 +533,10 @@ export type RecurrenceOccurrenceActionPreviewInput = {
 export type RecurrenceOccurrenceActionPreview = {
   action: "skip" | "reschedule";
   recurrenceId: string;
-  occurrenceId: string;
+  occurrenceId: string | null;
   occurrenceKey: string;
   recurrenceVersion: number;
-  occurrenceVersion: number;
+  occurrenceVersion: number | null;
   originalScheduledOn: string;
   effectiveScheduledOn: string;
   effectiveDueOn: string;
@@ -561,10 +587,10 @@ function actionBase(input: OccurrenceActionBase) {
       "recurrence version",
     ),
     occurrenceKey: occurrenceKey(input.occurrenceKey),
-    occurrenceVersion: positiveVersion(
-      input.occurrenceVersion,
-      "occurrence version",
-    ),
+    occurrenceVersion:
+      input.occurrenceVersion === null
+        ? null
+        : positiveVersion(input.occurrenceVersion, "occurrence version"),
     previewFingerprint: actionFingerprint(input.previewFingerprint),
   };
 }
@@ -594,9 +620,61 @@ function occurrenceRow(row: Row) {
   };
 }
 
+type SavedOccurrence = ReturnType<typeof occurrenceRow>;
+type ActionOccurrence = Omit<SavedOccurrence, "id" | "version"> & {
+  id: string | null;
+  version: number | null;
+};
+
+function prospectiveOccurrence(
+  recurrence: Recurrence,
+  key: string,
+): ActionOccurrence {
+  const original = key.slice(recurrence.id.length + 1);
+  if (
+    key !== `${recurrence.id}:${original}` ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(original)
+  )
+    throw new WorkspaceError("Occurrence not found.", 404);
+  const today = civilDateInTimezone(new Date(), recurrence.schedule.timezone);
+  let distance: number;
+  try {
+    distance = civilDaysBetween(today, original);
+  } catch {
+    throw new WorkspaceError("Occurrence not found.", 404);
+  }
+  if (
+    distance < -RECURRENCE_LIMITS.missedLookbackDays ||
+    distance > RECURRENCE_LIMITS.maxPreviewHorizonDays
+  )
+    throw new WorkspaceError("Occurrence is outside the review window.", 409);
+  const [date] = calculateOccurrences({
+    recurrenceId: recurrence.id,
+    schedule: recurrence.schedule,
+    evaluationDate: original,
+    count: 1,
+    horizonDays: 0,
+  }).upcoming;
+  if (!date) throw new WorkspaceError("Occurrence not found.", 404);
+  return {
+    id: null,
+    version: null,
+    recurrenceId: recurrence.id,
+    occurrenceKey: key,
+    originalScheduledOn: date.originalScheduledOn,
+    effectiveScheduledOn: date.effectiveScheduledOn,
+    effectiveDueOn: date.effectiveDueOn,
+    state: "pending",
+    instanceProjectId: null,
+    instanceQuestId: null,
+    generatedProjectRequestId: null,
+    generatedQuestRequestId: null,
+  };
+}
+
 function actionPreviewPayload(
   recurrence: Recurrence,
-  occurrence: ReturnType<typeof occurrenceRow>,
+  occurrence: ActionOccurrence,
   input: {
     action: "skip" | "reschedule";
     reason?: string;
@@ -626,39 +704,94 @@ function actionPreviewPayload(
 
 function actionPreviewFingerprint(
   recurrence: Recurrence,
-  occurrence: ReturnType<typeof occurrenceRow>,
+  occurrence: ActionOccurrence,
   input: Parameters<typeof actionPreviewPayload>[2],
 ) {
   return hash(actionPreviewPayload(recurrence, occurrence, input));
 }
 
-async function lockActionOccurrence(
-  tx: Sql,
-  recurrenceId: string,
-  key: string,
-) {
-  const rows = await tx`
-    SELECT * FROM recurrence_occurrences
-    WHERE owner_key=${OWNER} AND recurrence_id=${recurrenceId}
-      AND occurrence_key=${key}
-    FOR UPDATE
-  `;
-  if (!rows[0]) throw new WorkspaceError("Occurrence not found.", 404);
-  return occurrenceRow(rows[0]);
-}
-
 async function readActionOccurrence(
   tx: Sql,
-  recurrenceId: string,
+  recurrence: Recurrence,
   key: string,
-) {
+  lock = false,
+): Promise<ActionOccurrence> {
   const rows = await tx`
     SELECT * FROM recurrence_occurrences
-    WHERE owner_key=${OWNER} AND recurrence_id=${recurrenceId}
+    WHERE owner_key=${OWNER} AND recurrence_id=${recurrence.id}
       AND occurrence_key=${key}
+    ${lock ? tx`FOR UPDATE` : tx``}
   `;
-  if (!rows[0]) throw new WorkspaceError("Occurrence not found.", 404);
-  return occurrenceRow(rows[0]);
+  return rows[0]
+    ? occurrenceRow(rows[0])
+    : prospectiveOccurrence(recurrence, key);
+}
+
+async function occurrenceReference(
+  tx: Sql,
+  recurrence: Recurrence,
+  occurrence: ActionOccurrence,
+): Promise<Recurrence> {
+  if (occurrence.id === null) return recurrence;
+  // The first reviewed action pins this date independently of later series edits.
+  const [event] = await tx`
+    SELECT template_id,template_version,details FROM recurrence_events
+    WHERE owner_key=${OWNER} AND recurrence_id=${recurrence.id} AND occurrence_id=${occurrence.id}
+    ORDER BY occurrence_version,id LIMIT 1
+  `;
+  if (!event) return recurrence;
+  const details = event.details as {
+    targetProjectId?: string | null;
+    targetProjectVersion?: number | null;
+  };
+  return {
+    ...recurrence,
+    templateId: String(event.template_id),
+    templateVersion: Number(event.template_version),
+    targetProjectId:
+      details.targetProjectId === undefined
+        ? recurrence.targetProjectId
+        : details.targetProjectId,
+    targetProjectVersion:
+      details.targetProjectVersion === undefined
+        ? recurrence.targetProjectVersion
+        : details.targetProjectVersion,
+    schedule: {
+      ...recurrence.schedule,
+      dueOffsetDays: civilDaysBetween(
+        occurrence.effectiveScheduledOn,
+        occurrence.effectiveDueOn,
+      ),
+    },
+  };
+}
+
+async function insertReviewedOccurrence(
+  tx: Sql,
+  occurrence: ActionOccurrence,
+  state: "pending" | "skipped",
+  scheduledOn = occurrence.effectiveScheduledOn,
+  dueOn = occurrence.effectiveDueOn,
+) {
+  try {
+    const rows = await tx`
+      INSERT INTO recurrence_occurrences
+        (id,owner_key,recurrence_id,occurrence_key,original_scheduled_on,
+         effective_scheduled_on,effective_due_on,state)
+      VALUES
+        (${randomUUID()},${OWNER},${occurrence.recurrenceId},${occurrence.occurrenceKey},
+         ${occurrence.originalScheduledOn},${scheduledOn},${dueOn},${state})
+      RETURNING *
+    `;
+    return occurrenceRow(rows[0]);
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505")
+      throw new WorkspaceError(
+        "The effective occurrence date is already used.",
+        409,
+      );
+    throw error;
+  }
 }
 
 type MaterializationChild = {
@@ -760,7 +893,7 @@ async function readMaterializationTemplate(
 
 function materializationPreviewPayload(
   recurrence: Recurrence,
-  occurrence: ReturnType<typeof occurrenceRow>,
+  occurrence: ActionOccurrence,
   template: MaterializationTemplate,
 ) {
   return {
@@ -785,7 +918,7 @@ function materializationPreviewPayload(
 
 function materializationPreviewFingerprint(
   recurrence: Recurrence,
-  occurrence: ReturnType<typeof occurrenceRow>,
+  occurrence: ActionOccurrence,
   template: MaterializationTemplate,
 ) {
   return hash(materializationPreviewPayload(recurrence, occurrence, template));
@@ -809,10 +942,10 @@ export type RecurrenceMaterializationPreviewInput = {
 
 export type RecurrenceMaterializationPreview = {
   recurrenceId: string;
-  occurrenceId: string;
+  occurrenceId: string | null;
   occurrenceKey: string;
   recurrenceVersion: number;
-  occurrenceVersion: number;
+  occurrenceVersion: number | null;
   originalScheduledOn: string;
   effectiveScheduledOn: string;
   effectiveDueOn: string;
@@ -832,14 +965,20 @@ export async function previewRecurrenceMaterialization(
     `;
     if (!rows[0]) throw new WorkspaceError("Recurrence not found.", 404);
     const recurrence = recurrenceRow(rows[0]);
-    const occurrence = await readActionOccurrence(tx, recurrence.id, key);
+    const occurrence = await readActionOccurrence(tx, recurrence, key);
     if (occurrence.state !== "pending")
       throw new WorkspaceError(
         "Only a pending occurrence can be materialized.",
         409,
       );
-    const template = await readMaterializationTemplate(tx, recurrence, "share");
-    await readTarget(tx, recurrenceReference(recurrence), "share");
+    const reference = await occurrenceReference(tx, recurrence, occurrence);
+    const template = await readMaterializationTemplate(tx, reference, "share");
+    const target = await readTarget(
+      tx,
+      recurrenceReference(reference),
+      "share",
+      false,
+    );
     return {
       recurrenceId: recurrence.id,
       occurrenceId: occurrence.id,
@@ -850,7 +989,7 @@ export async function previewRecurrenceMaterialization(
       effectiveScheduledOn: occurrence.effectiveScheduledOn,
       effectiveDueOn: occurrence.effectiveDueOn,
       fingerprint: materializationPreviewFingerprint(
-        recurrence,
+        { ...reference, targetProjectVersion: target?.version ?? null },
         occurrence,
         template,
       ),
@@ -860,7 +999,7 @@ export async function previewRecurrenceMaterialization(
 
 async function readMaterializedInstanceVersion(
   tx: Sql,
-  occurrence: ReturnType<typeof occurrenceRow>,
+  occurrence: ActionOccurrence,
 ) {
   if (occurrence.instanceQuestId) {
     const rows = await tx`
@@ -909,7 +1048,8 @@ export async function previewRecurrenceOccurrenceAction(
     if (!recurrenceRows[0])
       throw new WorkspaceError("Recurrence not found.", 404);
     const recurrence = recurrenceRow(recurrenceRows[0]);
-    const occurrence = await readActionOccurrence(tx, recurrence.id, key);
+    const occurrence = await readActionOccurrence(tx, recurrence, key);
+    const reference = await occurrenceReference(tx, recurrence, occurrence);
     if (input.action === "skip" && occurrence.state !== "pending")
       throw new WorkspaceError(
         "Only a pending occurrence can be skipped.",
@@ -943,8 +1083,8 @@ export async function previewRecurrenceOccurrenceAction(
         "A pending reschedule cannot include an instance version.",
         400,
       );
-    if (requestedDate) safeEffectiveDueDate(recurrence.schedule, requestedDate);
-    const fingerprint = actionPreviewFingerprint(recurrence, occurrence, {
+    if (requestedDate) safeEffectiveDueDate(reference.schedule, requestedDate);
+    const fingerprint = actionPreviewFingerprint(reference, occurrence, {
       action: input.action,
       reason,
       effectiveScheduledOn: requestedDate,
@@ -968,9 +1108,8 @@ export async function previewRecurrenceOccurrenceAction(
 
 async function lockMaterializedQuest(
   tx: Sql,
-  occurrence: ReturnType<typeof occurrenceRow>,
+  occurrence: ActionOccurrence,
   instanceVersion: number | null,
-  targetProjectId: string | null,
 ) {
   if (!occurrence.instanceQuestId) return null;
   if (instanceVersion == null)
@@ -1010,14 +1149,6 @@ async function lockMaterializedQuest(
   if (runRows[0])
     throw new WorkspaceError("The materialized quest has an active run.", 409);
   if (rows[0].project_id != null) {
-    if (
-      targetProjectId == null ||
-      String(rows[0].project_id) !== targetProjectId
-    )
-      throw new WorkspaceError(
-        "The materialized quest project does not match the recurrence target.",
-        409,
-      );
     const projectRows = await tx`
       SELECT id,state FROM projects
       WHERE owner_key=${OWNER} AND id=${rows[0].project_id}
@@ -1027,19 +1158,35 @@ async function lockMaterializedQuest(
       throw new WorkspaceError("Materialized target project not found.", 409);
     if (["archived", "done"].includes(String(projectRows[0].state)))
       throw new WorkspaceError("Materialized target project is closed.", 409);
-  } else if (targetProjectId != null) {
-    throw new WorkspaceError(
-      "The materialized quest project does not match the recurrence target.",
-      409,
-    );
   }
   return Number(rows[0].version);
 }
 
+async function prelockMaterializedQuests(
+  tx: Sql,
+  recurrenceId: string,
+  key: string,
+) {
+  // Run admission acquires the quest row before the project row. A recurrence
+  // reschedule takes the same fence up front, in ID order for a project bundle.
+  const rows = await tx`
+    SELECT q.id FROM recurrence_occurrences o
+    JOIN quests q ON q.owner_key=o.owner_key
+      AND (q.id=o.instance_quest_id OR q.project_id=o.instance_project_id OR
+        (o.instance_project_id IS NOT NULL AND q.recurrence_id=o.recurrence_id
+          AND q.recurrence_occurrence_key=o.occurrence_key))
+    WHERE o.owner_key=${OWNER} AND o.recurrence_id=${recurrenceId} AND o.occurrence_key=${key}
+      AND o.state='materialized'
+    ORDER BY q.id FOR UPDATE OF q
+  `;
+  return rows.map((row) => String(row.id));
+}
+
 async function lockMaterializedProject(
   tx: Sql,
-  occurrence: ReturnType<typeof occurrenceRow>,
+  occurrence: ActionOccurrence,
   instanceVersion: number | null,
+  lockedQuestIds: string[],
 ) {
   if (!occurrence.instanceProjectId) return;
   if (instanceVersion == null)
@@ -1073,32 +1220,39 @@ async function lockMaterializedProject(
     );
   if (["archived", "done"].includes(String(rows[0].state)))
     throw new WorkspaceError("Materialized target project is closed.", 409);
-  await tx`
+  const children = await tx`
     SELECT q.id
     FROM quests q
-    WHERE q.owner_key=${OWNER} AND q.project_id=${occurrence.instanceProjectId}
-    ORDER BY q.id
-    FOR UPDATE
+    WHERE q.owner_key=${OWNER} AND (q.project_id=${occurrence.instanceProjectId}
+      OR (q.recurrence_id=${occurrence.recurrenceId}
+        AND q.recurrence_occurrence_key=${occurrence.occurrenceKey}))
   `;
+  const locked = new Set(lockedQuestIds);
+  const childIds = children.map((child) => String(child.id));
+  if (childIds.some((id) => !locked.has(id)))
+    throw new WorkspaceError(
+      "The materialized project quests changed. Review again.",
+      409,
+    );
   const openChildRuns = await tx`
     SELECT r.id
     FROM agent_runs r
-    JOIN quests q ON q.owner_key=${OWNER} AND q.id=r.quest_id
-    WHERE q.owner_key=${OWNER} AND q.project_id=${occurrence.instanceProjectId}
+    WHERE r.owner_key=${OWNER} AND r.quest_id=ANY(${childIds}::uuid[])
       AND ${openRunPredicate(tx, "r")}
-    FOR UPDATE OF r
+    LIMIT 1
   `;
   if (openChildRuns[0])
     throw new WorkspaceError(
       "A materialized project has a child quest with an active run.",
       409,
     );
+  return childIds;
 }
 
-async function actionReplay(
+function actionReplay(
   replayRecord: NonNullable<Awaited<ReturnType<typeof existingReceipt>>>,
   recurrence: Recurrence,
-  occurrence: ReturnType<typeof occurrenceRow>,
+  occurrence: ActionOccurrence,
   normalizedPayload: Record<string, unknown>,
   payloadHash: string,
 ) {
@@ -1107,12 +1261,8 @@ async function actionReplay(
     hash(replayRecord.normalizedPayload) !== payloadHash ||
     String(result.recurrenceId) !== recurrence.id ||
     String(result.requestId) !== String(normalizedPayload.requestId) ||
-    Number(result.recurrenceVersion) !== recurrence.version ||
     String(result.occurrenceId) !== occurrence.id ||
-    Number(result.occurrenceVersion) !== occurrence.version ||
-    String(result.state) !== occurrence.state ||
-    String(result.effectiveScheduledOn) !== occurrence.effectiveScheduledOn ||
-    String(result.effectiveDueOn) !== occurrence.effectiveDueOn
+    String(result.occurrenceKey) !== occurrence.occurrenceKey
   )
     throw new WorkspaceError(
       "The recurrence occurrence changed after its receipt.",
@@ -1172,44 +1322,15 @@ async function insertOccurrenceActionReceipt(
        ${occurrence.originalScheduledOn},${fields.previousEffectiveScheduledOn ?? null},
        ${occurrence.effectiveScheduledOn},${fields.previousEffectiveDueOn ?? null},
        ${occurrence.effectiveDueOn},${recurrence.templateId},${recurrence.mode},
-       ${recurrence.templateVersion},${payloadHash},${JSON.stringify(fields.details)}::jsonb)
+       ${recurrence.templateVersion},${payloadHash},${JSON.stringify({
+         ...fields.details,
+         targetProjectId: recurrence.targetProjectId,
+         targetProjectVersion: recurrence.targetProjectVersion,
+       })}::jsonb)
   `;
 }
 
 export type MaterializeRecurrenceOccurrenceInput = OccurrenceActionBase;
-
-async function materializationReplay(
-  replayRecord: NonNullable<Awaited<ReturnType<typeof existingReceipt>>>,
-  recurrence: Recurrence,
-  occurrence: ReturnType<typeof occurrenceRow>,
-  normalizedPayload: Record<string, unknown>,
-  payloadHash: string,
-) {
-  const result = replayRecord.result;
-  if (
-    hash(replayRecord.normalizedPayload) !== payloadHash ||
-    String(result.requestId) !== String(normalizedPayload.requestId) ||
-    String(result.recurrenceId) !== recurrence.id ||
-    Number(result.recurrenceVersion) !== recurrence.version ||
-    String(result.occurrenceId) !== occurrence.id ||
-    Number(result.occurrenceVersion) !== occurrence.version ||
-    occurrence.state !== "materialized" ||
-    String(result.projectId ?? "") !==
-      String(occurrence.instanceProjectId ?? "") ||
-    String(result.generatedProjectRequestId ?? "") !==
-      String(occurrence.generatedProjectRequestId ?? "") ||
-    String(result.generatedQuestRequestId ?? "") !==
-      String(occurrence.generatedQuestRequestId ?? "") ||
-    !Array.isArray(result.questIds) ||
-    (occurrence.instanceQuestId != null &&
-      !result.questIds.map(String).includes(occurrence.instanceQuestId))
-  )
-    throw new WorkspaceError(
-      "The materialized recurrence occurrence changed after its receipt.",
-      409,
-    );
-  return { replayed: true, receipt: result, occurrence, recurrence };
-}
 
 export async function materializeRecurrenceOccurrence(
   input: MaterializeRecurrenceOccurrenceInput,
@@ -1222,46 +1343,45 @@ export async function materializeRecurrenceOccurrence(
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${OWNER}:${base.requestId}`}, 280))`;
     const replayRecord = await existingReceipt(tx, base.requestId, payloadHash);
     const recurrence = await lockedRecurrence(tx, base.recurrenceId);
-    const occurrence = await lockActionOccurrence(
+    const candidate = await readActionOccurrence(
       tx,
-      recurrence.id,
+      recurrence,
       base.occurrenceKey,
+      true,
     );
     if (replayRecord)
-      return materializationReplay(
+      return actionReplay(
         replayRecord,
         recurrence,
-        occurrence,
+        candidate,
         normalizedPayload,
         payloadHash,
       );
     if (recurrence.version !== base.recurrenceVersion)
       throw new WorkspaceError("The recurrence changed. Review it again.", 409);
-    if (occurrence.version !== base.occurrenceVersion)
+    if (candidate.version !== base.occurrenceVersion)
       throw new WorkspaceError("The occurrence changed. Review it again.", 409);
     if (recurrence.state === "archived")
       throw new WorkspaceError(
         "An archived recurrence cannot be materialized.",
         409,
       );
-    if (occurrence.state !== "pending")
+    if (candidate.state !== "pending")
       throw new WorkspaceError(
         "Only a pending occurrence can be materialized.",
         409,
       );
-    const template = await readMaterializationTemplate(
-      tx,
-      recurrence,
-      "update",
-    );
+    const reference = await occurrenceReference(tx, recurrence, candidate);
+    const template = await readMaterializationTemplate(tx, reference, "update");
     const target = await readTarget(
       tx,
-      recurrenceReference(recurrence),
+      recurrenceReference(reference),
       "update",
+      false,
     );
     const expectedPreviewFingerprint = materializationPreviewFingerprint(
-      recurrence,
-      occurrence,
+      { ...reference, targetProjectVersion: target?.version ?? null },
+      candidate,
       template,
     );
     if (base.previewFingerprint !== expectedPreviewFingerprint)
@@ -1269,10 +1389,14 @@ export async function materializeRecurrenceOccurrence(
         "The recurrence occurrence preview is stale. Review it again.",
         409,
       );
+    // A reviewed calendar date and all its generated work commit together.
+    const occurrenceId =
+      candidate.id ??
+      (await insertReviewedOccurrence(tx, candidate, "pending")).id;
     const recurrenceProvenance: TemplateProvenance = {
-      id: recurrence.templateId,
+      id: reference.templateId,
       kind: recurrence.mode,
-      version: recurrence.templateVersion,
+      version: reference.templateVersion,
     };
     let projectId: string | null = null;
     let questIds: string[] = [];
@@ -1283,7 +1407,7 @@ export async function materializeRecurrenceOccurrence(
       generatedProjectRequestId = generatedRecurrenceRequestId([
         OWNER,
         recurrence.id,
-        occurrence.id,
+        occurrenceId,
         "project",
       ]);
       const projectResult = await insertProjectTx(
@@ -1307,7 +1431,7 @@ export async function materializeRecurrenceOccurrence(
         const childRequestId = generatedRecurrenceRequestId([
           OWNER,
           recurrence.id,
-          occurrence.id,
+          occurrenceId,
           "project-child",
           child.id,
           String(child.version),
@@ -1339,7 +1463,7 @@ export async function materializeRecurrenceOccurrence(
         await tx`
           UPDATE quests
           SET recurrence_id=${recurrence.id},
-              recurrence_occurrence_key=${occurrence.occurrenceKey},
+              recurrence_occurrence_key=${candidate.occurrenceKey},
               recurrence_generated_request_id=${childRequestId},
               updated_at=now()
           WHERE owner_key=${OWNER} AND id=${childResult.entity.id}
@@ -1348,7 +1472,7 @@ export async function materializeRecurrenceOccurrence(
       await tx`
         UPDATE projects
         SET recurrence_id=${recurrence.id},
-            recurrence_occurrence_key=${occurrence.occurrenceKey},
+            recurrence_occurrence_key=${candidate.occurrenceKey},
             recurrence_generated_request_id=${generatedProjectRequestId},
             updated_at=now()
         WHERE owner_key=${OWNER} AND id=${projectId}
@@ -1357,7 +1481,7 @@ export async function materializeRecurrenceOccurrence(
       generatedQuestRequestId = generatedRecurrenceRequestId([
         OWNER,
         recurrence.id,
-        occurrence.id,
+        occurrenceId,
         "quest",
         template.id,
         String(template.version),
@@ -1390,7 +1514,7 @@ export async function materializeRecurrenceOccurrence(
       await tx`
         UPDATE quests
         SET recurrence_id=${recurrence.id},
-            recurrence_occurrence_key=${occurrence.occurrenceKey},
+            recurrence_occurrence_key=${candidate.occurrenceKey},
             recurrence_generated_request_id=${generatedQuestRequestId},
             updated_at=now()
         WHERE owner_key=${OWNER} AND id=${questResult.entity.id}
@@ -1404,7 +1528,7 @@ export async function materializeRecurrenceOccurrence(
           generated_project_request_id=${generatedProjectRequestId},
           generated_quest_request_id=${generatedQuestRequestId},
           version=version+1, updated_at=now()
-      WHERE owner_key=${OWNER} AND id=${occurrence.id}
+      WHERE owner_key=${OWNER} AND id=${occurrenceId}
       RETURNING *
     `;
     const updated = occurrenceRow(updatedRows[0]);
@@ -1432,7 +1556,7 @@ export async function materializeRecurrenceOccurrence(
       payloadHash,
       normalizedPayload,
       result,
-      recurrence,
+      { ...reference, targetProjectVersion: target?.version ?? null },
       updated,
       {
         instanceVersion,
@@ -1465,10 +1589,11 @@ export async function skipRecurrenceOccurrence(
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${OWNER}:${base.requestId}`}, 280))`;
     const replayRecord = await existingReceipt(tx, base.requestId, payloadHash);
     const recurrence = await lockedRecurrence(tx, base.recurrenceId);
-    const occurrence = await lockActionOccurrence(
+    const occurrence = await readActionOccurrence(
       tx,
-      recurrence.id,
+      recurrence,
       base.occurrenceKey,
+      true,
     );
     if (replayRecord)
       return actionReplay(
@@ -1487,8 +1612,9 @@ export async function skipRecurrenceOccurrence(
         "Only a pending occurrence can be skipped.",
         409,
       );
+    const reference = await occurrenceReference(tx, recurrence, occurrence);
     const expectedPreviewFingerprint = actionPreviewFingerprint(
-      recurrence,
+      reference,
       occurrence,
       { action: "skip", reason },
     );
@@ -1497,13 +1623,19 @@ export async function skipRecurrenceOccurrence(
         "The recurrence occurrence preview is stale. Review it again.",
         409,
       );
-    const updatedRows = await tx`
-      UPDATE recurrence_occurrences
-      SET state='skipped', version=version+1, updated_at=now()
-      WHERE owner_key=${OWNER} AND id=${occurrence.id}
-      RETURNING *
-    `;
-    const updated = occurrenceRow(updatedRows[0]);
+    const updated =
+      occurrence.id === null
+        ? await insertReviewedOccurrence(tx, occurrence, "skipped")
+        : occurrenceRow(
+            (
+              await tx`
+          UPDATE recurrence_occurrences
+          SET state='skipped', version=version+1, updated_at=now()
+          WHERE owner_key=${OWNER} AND id=${occurrence.id}
+          RETURNING *
+        `
+            )[0],
+          );
     const result = {
       requestId: base.requestId,
       recurrenceId: recurrence.id,
@@ -1524,7 +1656,7 @@ export async function skipRecurrenceOccurrence(
       payloadHash,
       normalizedPayload,
       result,
-      recurrence,
+      reference,
       updated,
       { details: { reason } },
     );
@@ -1557,31 +1689,21 @@ export async function rescheduleRecurrenceOccurrence(
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${OWNER}:${base.requestId}`}, 280))`;
     const replayRecord = await existingReceipt(tx, base.requestId, payloadHash);
+    const lockedQuestIds = replayRecord
+      ? []
+      : await prelockMaterializedQuests(
+          tx,
+          base.recurrenceId,
+          base.occurrenceKey,
+        );
     const recurrence = await lockedRecurrence(tx, base.recurrenceId);
-    const occurrence = await lockActionOccurrence(
+    const occurrence = await readActionOccurrence(
       tx,
-      recurrence.id,
+      recurrence,
       base.occurrenceKey,
+      true,
     );
-    if (replayRecord) {
-      if (occurrence.state === "materialized") {
-        const receiptInstanceVersion =
-          replayRecord.result.instanceVersion == null
-            ? null
-            : positiveVersion(
-                replayRecord.result.instanceVersion,
-                "receipt instance version",
-              );
-        if (occurrence.instanceQuestId)
-          await lockMaterializedQuest(
-            tx,
-            occurrence,
-            receiptInstanceVersion,
-            recurrence.targetProjectId,
-          );
-        else
-          await lockMaterializedProject(tx, occurrence, receiptInstanceVersion);
-      }
+    if (replayRecord)
       return actionReplay(
         replayRecord,
         recurrence,
@@ -1589,7 +1711,6 @@ export async function rescheduleRecurrenceOccurrence(
         normalizedPayload,
         payloadHash,
       );
-    }
     if (recurrence.version !== base.recurrenceVersion)
       throw new WorkspaceError("The recurrence changed. Review it again.", 409);
     if (occurrence.version !== base.occurrenceVersion)
@@ -1607,6 +1728,7 @@ export async function rescheduleRecurrenceOccurrence(
         400,
       );
     let materializedQuestVersion: number | null = null;
+    let materializedProjectQuests: string[] | undefined;
     if (occurrence.state === "materialized") {
       if (!occurrence.instanceQuestId && !occurrence.instanceProjectId)
         throw new WorkspaceError(
@@ -1618,18 +1740,23 @@ export async function rescheduleRecurrenceOccurrence(
           tx,
           occurrence,
           instanceVersion,
-          recurrence.targetProjectId,
         );
       else {
-        await lockMaterializedProject(tx, occurrence, instanceVersion);
+        materializedProjectQuests = await lockMaterializedProject(
+          tx,
+          occurrence,
+          instanceVersion,
+          lockedQuestIds,
+        );
       }
     }
+    const reference = await occurrenceReference(tx, recurrence, occurrence);
     const effectiveDueOn = safeEffectiveDueDate(
-      recurrence.schedule,
+      reference.schedule,
       effectiveScheduledOn,
     );
     const expectedPreviewFingerprint = actionPreviewFingerprint(
-      recurrence,
+      reference,
       occurrence,
       {
         action: "reschedule",
@@ -1648,7 +1775,7 @@ export async function rescheduleRecurrenceOccurrence(
       SELECT 1 FROM recurrence_occurrences
       WHERE owner_key=${OWNER} AND recurrence_id=${recurrence.id}
         AND effective_scheduled_on=${effectiveScheduledOn}
-        AND state IN ('pending','materialized') AND id <> ${occurrence.id}
+        AND state IN ('pending','materialized') AND id IS DISTINCT FROM ${occurrence.id}::uuid
       LIMIT 1
     `;
     if (collision[0])
@@ -1665,15 +1792,38 @@ export async function rescheduleRecurrenceOccurrence(
       `;
       materializedQuestVersion = Number(questRows[0].version);
     }
-    let updatedRows;
-    try {
-      updatedRows = await tx`
-        UPDATE recurrence_occurrences
-        SET effective_scheduled_on=${effectiveScheduledOn},
-            effective_due_on=${effectiveDueOn}, version=version+1, updated_at=now()
-        WHERE owner_key=${OWNER} AND id=${occurrence.id}
-        RETURNING *
+    if (materializedProjectQuests) {
+      await tx`
+        UPDATE projects SET version=version+1,updated_at=now()
+        WHERE owner_key=${OWNER} AND id=${occurrence.instanceProjectId}
       `;
+      await tx`
+        UPDATE quests SET version=version+1,updated_at=now()
+        WHERE owner_key=${OWNER} AND id=ANY(${materializedProjectQuests}::uuid[])
+      `;
+    }
+    let updated;
+    try {
+      updated =
+        occurrence.id === null
+          ? await insertReviewedOccurrence(
+              tx,
+              occurrence,
+              "pending",
+              effectiveScheduledOn,
+              effectiveDueOn,
+            )
+          : occurrenceRow(
+              (
+                await tx`
+            UPDATE recurrence_occurrences
+            SET effective_scheduled_on=${effectiveScheduledOn},
+                effective_due_on=${effectiveDueOn}, version=version+1, updated_at=now()
+            WHERE owner_key=${OWNER} AND id=${occurrence.id}
+            RETURNING *
+          `
+              )[0],
+            );
     } catch (error) {
       if (String((error as { code?: string }).code) === "23505")
         throw new WorkspaceError(
@@ -1687,7 +1837,6 @@ export async function rescheduleRecurrenceOccurrence(
         );
       throw error;
     }
-    const updated = occurrenceRow(updatedRows[0]);
     const result = {
       requestId: base.requestId,
       recurrenceId: recurrence.id,
@@ -1696,9 +1845,10 @@ export async function rescheduleRecurrenceOccurrence(
       recurrenceVersion: recurrence.version,
       occurrenceVersion: updated.version,
       instanceVersion:
-        materializedQuestVersion == null
-          ? instanceVersion
-          : materializedQuestVersion,
+        materializedQuestVersion ??
+        (materializedProjectQuests && instanceVersion != null
+          ? instanceVersion + 1
+          : instanceVersion),
       state: updated.state,
       originalScheduledOn: updated.originalScheduledOn,
       previousEffectiveScheduledOn: occurrence.effectiveScheduledOn,
@@ -1713,7 +1863,7 @@ export async function rescheduleRecurrenceOccurrence(
       payloadHash,
       normalizedPayload,
       result,
-      recurrence,
+      reference,
       updated,
       {
         previousEffectiveScheduledOn: occurrence.effectiveScheduledOn,
@@ -1916,6 +2066,7 @@ export async function getRecurrenceHistory(
     if (!recurrenceRows[0])
       throw new WorkspaceError("Recurrence not found.", 404);
     const recurrence = recurrenceRow(recurrenceRows[0]);
+    const dates = cursor ? [] : await upcomingRecurrenceDates(tx, recurrence);
     const occurrenceRows = await tx`
       SELECT * FROM recurrence_occurrences
       WHERE owner_key=${OWNER} AND recurrence_id=${recurrenceId}
@@ -1957,9 +2108,59 @@ export async function getRecurrenceHistory(
         : null;
     return {
       recurrence,
+      dates,
       occurrences: occurrences.map(occurrenceRow),
       events: events.map(recurrenceEventRow),
       continuation: { nextCursor },
     };
   });
+}
+
+async function upcomingRecurrenceDates(tx: Sql, recurrence: Recurrence) {
+  if (recurrence.state !== "active") return [];
+  const today = civilDateInTimezone(new Date(), recurrence.schedule.timezone);
+  const stored = await tx`
+    SELECT * FROM recurrence_occurrences
+    WHERE owner_key=${OWNER} AND recurrence_id=${recurrence.id}
+      AND (original_scheduled_on BETWEEN ${today}::date - ${RECURRENCE_LIMITS.missedLookbackDays}::int
+          AND ${today}::date + ${RECURRENCE_LIMITS.defaultPreviewHorizonDays}::int
+        OR (state='pending' AND effective_scheduled_on BETWEEN
+          ${today}::date - ${RECURRENCE_LIMITS.missedLookbackDays}::int
+          AND ${today}::date + ${RECURRENCE_LIMITS.defaultPreviewHorizonDays}::int))
+  `;
+  const excludeDates = new Set(
+    stored.map((row) => dateOnly(row.original_scheduled_on)),
+  );
+  const { occurrences } = calculateOccurrences({
+    recurrenceId: recurrence.id,
+    schedule: recurrence.schedule,
+    evaluationDate: today,
+    excludeDates,
+  });
+  const pending = stored
+    .filter((row) => row.state === "pending")
+    .map(occurrenceRow);
+  return [...occurrences, ...pending]
+    .map(
+      ({
+        occurrenceKey,
+        originalScheduledOn,
+        effectiveScheduledOn,
+        effectiveDueOn,
+      }) => ({
+        occurrenceKey,
+        originalScheduledOn,
+        effectiveScheduledOn,
+        effectiveDueOn,
+        timing:
+          effectiveScheduledOn < today
+            ? "missed"
+            : effectiveScheduledOn === today
+              ? "today"
+              : "upcoming",
+      }),
+    )
+    .sort((left, right) =>
+      left.effectiveScheduledOn.localeCompare(right.effectiveScheduledOn),
+    );
 }
