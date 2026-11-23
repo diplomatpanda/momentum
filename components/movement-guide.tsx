@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { createBrowserRequestId } from "../lib/browser-request-id";
 
 type RequestRow = {
   id: string;
@@ -44,7 +45,7 @@ export function MovementGuide({
   const [requests, setRequests] = useState(initialRequests);
   const [notice, setNotice] = useState<string | null>(null);
   const router = useRouter();
-  const requestId = useState(() => crypto.randomUUID())[0];
+  const [requestId] = useState(createBrowserRequestId);
   const selectedRequest = selectedRequestId
     ? requests.find(
         (entry) =>

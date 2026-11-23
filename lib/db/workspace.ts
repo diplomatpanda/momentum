@@ -15,7 +15,11 @@ import { nextActionableQuest, WorkspaceError } from "../workspace";
 import { recordProjectEvent } from "./project-events";
 import { mapQuestRow } from "./workspace-projections";
 import { getWorkspaceLibrary } from "./workspace-library";
-import { readQuestPrerequisites } from "./quest-prerequisites";
+import {
+  lockQuestEndpoints,
+  lockQuestGraph,
+  readQuestPrerequisites,
+} from "./quest-prerequisites";
 
 type Row = Record<string, unknown>;
 
@@ -99,7 +103,11 @@ export async function getWorkspace(): Promise<Workspace> {
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [projects, quests] = await Promise.all([
       tx`SELECT * FROM projects ORDER BY updated_at DESC, id`,
-      tx`SELECT * FROM quests ORDER BY updated_at DESC, id`,
+      tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+         FROM quests q
+         LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+         LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+         ORDER BY q.updated_at DESC, q.id`,
     ]);
     const mapped = quests.map(mapQuestRow);
     const edges = await readQuestPrerequisites(
@@ -124,12 +132,15 @@ export async function getProjectOverview(
         await Promise.all([
           tx`SELECT * FROM projects WHERE id = ${id} AND owner_key='local'`,
           tx`SELECT * FROM project_milestones WHERE project_id = ${id} AND owner_key='local' ORDER BY position, id`,
-          tx`SELECT q.*,r.id AS active_run_id,
+          tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title,
+              r.id AS active_run_id,
               (SELECT r_latest.status FROM agent_runs r_latest
                WHERE r_latest.quest_id=q.id AND r_latest.owner_key='local'
                ORDER BY r_latest.created_at DESC, r_latest.id DESC
                LIMIT 1) AS latest_run_status
           FROM quests q
+          LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+          LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
           LEFT JOIN agent_runs r ON r.quest_id=q.id AND r.owner_key='local' AND (
             r.status IN ('queued','running','awaiting_approval')
             OR (r.status='completed' AND r.review_state='pending')
@@ -226,13 +237,24 @@ export async function getQuestView(id: string): Promise<QuestView | null> {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [quests, projects] = await Promise.all([
-      tx`SELECT * FROM quests WHERE id = ${id}`,
+      tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+         FROM quests q
+         LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+         LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+         WHERE q.id = ${id}`,
       tx`SELECT * FROM projects ORDER BY updated_at DESC, id`,
     ]);
     if (!quests[0]) return null;
     const mapped = mapQuestRow(quests[0]);
+    const milestones = mapped.projectId
+      ? await tx`SELECT * FROM project_milestones WHERE project_id=${mapped.projectId} ORDER BY position,id`
+      : [];
     const projectQuests = mapped.projectId
-      ? await tx`SELECT * FROM quests WHERE project_id=${mapped.projectId} ORDER BY title,id`
+      ? await tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+          FROM quests q
+          LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+          LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+          WHERE q.project_id=${mapped.projectId} ORDER BY q.title,q.id`
       : [];
     const mappedProjectQuests = projectQuests.map(mapQuestRow);
     const edges = await readQuestPrerequisites(tx, [
@@ -249,6 +271,7 @@ export async function getQuestView(id: string): Promise<QuestView | null> {
       quest: addPrerequisites([mapped], edges)[0],
       projects: projects.map(project),
       projectQuests: [...byQuest.values()],
+      projectMilestones: milestones.map(milestone),
     };
   });
 }
@@ -286,6 +309,8 @@ export type CreateQuestInput = {
   projectId?: string | null;
   estimateMinutes?: number | null;
   blockedReason?: string | null;
+  parentQuestId?: string | null;
+  milestoneId?: string | null;
 };
 export async function createQuest(input: CreateQuestInput) {
   const { sql } = getDb();
@@ -293,11 +318,46 @@ export async function createQuest(input: CreateQuestInput) {
   const id = crypto.randomUUID();
   return sql.begin(async (tx) => {
     const existing =
-      await tx`SELECT * FROM quests WHERE request_id = ${input.requestId}`;
+      await tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+        FROM quests q
+        LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+        LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+        WHERE q.request_id = ${input.requestId}`;
     if (existing[0]) return mapQuestRow(existing[0]);
+    if ((input.parentQuestId || input.milestoneId) && !input.projectId)
+      throw new WorkspaceError(
+        "Parent quests and milestones require a project.",
+        409,
+      );
     if (input.projectId) {
+      await lockQuestGraph(tx, [input.projectId]);
+      if (input.parentQuestId) {
+        const [parent] = await tx`
+          SELECT project_id FROM quests
+          WHERE id=${input.parentQuestId} AND owner_key='local' FOR UPDATE
+        `;
+        if (!parent) throw new WorkspaceError("Parent quest not found.", 404);
+        if (String(parent.project_id) !== input.projectId)
+          throw new WorkspaceError(
+            "Parent quests must stay in the same project.",
+            409,
+          );
+      }
+      if (input.milestoneId) {
+        const [target] = await tx`
+          SELECT m.project_id FROM project_milestones m
+          JOIN projects p ON p.id=m.project_id AND p.owner_key='local'
+          WHERE m.id=${input.milestoneId} AND m.owner_key='local' FOR UPDATE OF m
+        `;
+        if (!target) throw new WorkspaceError("Milestone not found.", 404);
+        if (String(target.project_id) !== input.projectId)
+          throw new WorkspaceError(
+            "Milestones must stay in the same project.",
+            409,
+          );
+      }
       const p =
-        await tx`SELECT state FROM projects WHERE id = ${input.projectId} FOR UPDATE`;
+        await tx`SELECT state FROM projects WHERE id = ${input.projectId} AND owner_key='local' FOR UPDATE`;
       if (!p[0]) throw new WorkspaceError("Project not found.", 404);
       if (p[0].state === "archived")
         throw new WorkspaceError(
@@ -306,17 +366,29 @@ export async function createQuest(input: CreateQuestInput) {
         );
     }
     const inserted =
-      await tx`INSERT INTO quests (id, request_id, project_id, title, notes, estimate_minutes, blocked_reason, created_at, updated_at) VALUES (${id}, ${input.requestId}, ${input.projectId ?? null}, ${input.title}, ${input.notes ?? ""}, ${input.estimateMinutes ?? null}, ${input.blockedReason?.trim() || null}, ${now}, ${now}) ON CONFLICT (request_id) DO NOTHING RETURNING *`;
+      await tx`INSERT INTO quests (id, request_id, project_id, title, notes, estimate_minutes, blocked_reason, parent_quest_id, milestone_id, created_at, updated_at) VALUES (${id}, ${input.requestId}, ${input.projectId ?? null}, ${input.title}, ${input.notes ?? ""}, ${input.estimateMinutes ?? null}, ${input.blockedReason?.trim() || null}, ${input.parentQuestId ?? null}, ${input.milestoneId ?? null}, ${now}, ${now}) ON CONFLICT (request_id) DO NOTHING RETURNING *`;
     if (inserted[0]) {
       if (input.projectId)
         await recordProjectEvent(tx, input.projectId, "quest_created", {
           questId: id,
           title: input.title,
         });
-      return mapQuestRow(inserted[0]);
+      const [created] = await tx`
+        SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+        FROM quests q
+        LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+        LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+        WHERE q.id=${id}
+      `;
+      return mapQuestRow(created);
     }
-    const retry =
-      await tx`SELECT * FROM quests WHERE request_id = ${input.requestId}`;
+    const retry = await tx`
+      SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+      FROM quests q
+      LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+      LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+      WHERE q.request_id = ${input.requestId}
+    `;
     if (!retry[0])
       throw new WorkspaceError("Quest request could not be completed.", 409);
     return mapQuestRow(retry[0]);
@@ -425,36 +497,102 @@ export type UpdateQuestInput = {
   estimateMinutes?: number | null;
   status?: QuestStatus;
   blockedReason?: string | null;
+  parentQuestId?: string | null;
+  milestoneId?: string | null;
 };
 export async function updateQuest(id: string, input: UpdateQuestInput) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
-    const current =
-      await tx`SELECT q.*, p.state AS project_state FROM quests q LEFT JOIN projects p ON p.id=q.project_id WHERE q.id=${id} FOR UPDATE OF q`;
-    if (!current[0]) return null;
-    if (Number(current[0].version) !== input.version)
-      return { conflict: true as const, quest: mapQuestRow(current[0]) };
-    const sourceProjectId = current[0].project_id
-      ? String(current[0].project_id)
+    const [observed] = await tx`
+      SELECT q.*, p.state AS project_state
+      FROM quests q LEFT JOIN projects p ON p.id=q.project_id
+      WHERE q.id=${id} AND q.owner_key='local'
+    `;
+    if (!observed) return null;
+    const observedProjectId = observed.project_id
+      ? String(observed.project_id)
       : null;
-    const targetProjectId =
-      input.projectId === undefined || input.projectId === null
-        ? null
-        : input.projectId;
-    const projectIds = [sourceProjectId, targetProjectId]
+    const observedParentId = observed.parent_quest_id
+      ? String(observed.parent_quest_id)
+      : null;
+    const requestedParentId =
+      input.parentQuestId === undefined
+        ? observedParentId
+        : input.parentQuestId;
+    const requestedProjectId =
+      input.projectId === undefined ? observedProjectId : input.projectId;
+    await lockQuestGraph(
+      tx,
+      [observedProjectId, requestedProjectId].filter((value): value is string =>
+        Boolean(value),
+      ),
+    );
+    await lockQuestEndpoints(
+      tx,
+      [id, requestedParentId].filter((value): value is string =>
+        Boolean(value),
+      ),
+    );
+    const [current] = await tx`
+      SELECT q.*, p.state AS project_state,
+        parent.title AS parent_quest_title, m.title AS milestone_title
+      FROM quests q
+      LEFT JOIN projects p ON p.id=q.project_id
+      LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+      LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+      WHERE q.id=${id} AND q.owner_key='local' FOR UPDATE OF q
+    `;
+    if (!current) return null;
+    if (Number(current.version) !== input.version)
+      return { conflict: true as const, quest: mapQuestRow(current) };
+    const sourceProjectId = current.project_id
+      ? String(current.project_id)
+      : null;
+    const nextProjectId =
+      input.projectId === undefined ? sourceProjectId : input.projectId;
+    const parentQuestId =
+      input.parentQuestId === undefined
+        ? current.parent_quest_id
+          ? String(current.parent_quest_id)
+          : null
+        : input.parentQuestId;
+    const milestoneId =
+      input.milestoneId === undefined
+        ? current.milestone_id
+          ? String(current.milestone_id)
+          : null
+        : input.milestoneId;
+    if (parentQuestId === id)
+      throw new WorkspaceError("A quest cannot be its own parent.", 409);
+    const parent = parentQuestId
+      ? (await lockQuestEndpoints(tx, [parentQuestId])).get(parentQuestId)
+      : undefined;
+    if (parentQuestId && !parent)
+      throw new WorkspaceError("Parent quest not found.", 404);
+    let targetMilestone: Row | undefined;
+    if (milestoneId) {
+      const rows = await tx`
+        SELECT m.id,m.project_id,m.title FROM project_milestones m
+        JOIN projects p ON p.id=m.project_id AND p.owner_key='local'
+        WHERE m.id=${milestoneId} AND m.owner_key='local' FOR UPDATE OF m
+      `;
+      if (!rows[0]) throw new WorkspaceError("Milestone not found.", 404);
+      targetMilestone = rows[0];
+    }
+    const projectIds = [sourceProjectId, nextProjectId]
       .filter((value): value is string => Boolean(value))
       .sort();
     const lockedProjects: Row[] = [];
     for (const projectId of projectIds) {
       const rows =
-        await tx`SELECT id, state FROM projects WHERE id = ${projectId} FOR UPDATE`;
+        await tx`SELECT id,state FROM projects WHERE id=${projectId} AND owner_key='local' FOR UPDATE`;
       if (rows[0]) lockedProjects.push(rows[0]);
     }
     const sourceProject = lockedProjects.find(
       (row) => String(row.id) === sourceProjectId,
     );
     const targetProject = lockedProjects.find(
-      (row) => String(row.id) === targetProjectId,
+      (row) => String(row.id) === nextProjectId,
     );
     if (sourceProject?.state === "archived")
       throw new WorkspaceError(
@@ -463,23 +601,46 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
       );
     if (!sourceProject && sourceProjectId)
       throw new WorkspaceError("Project not found.", 404);
-    if (!targetProject && targetProjectId)
+    if (!targetProject && nextProjectId)
       throw new WorkspaceError("Project not found.", 404);
     if (targetProject?.state === "archived")
       throw new WorkspaceError(
         "Restore the project before moving a quest there.",
         409,
       );
-    const nextTitle = input.title ?? String(current[0].title);
-    const nextNotes = input.notes ?? String(current[0].notes);
-    const nextProjectId =
-      input.projectId === undefined ? sourceProjectId : input.projectId;
+    if (
+      parent &&
+      (!nextProjectId || String(parent.project_id) !== nextProjectId)
+    )
+      throw new WorkspaceError(
+        "Parent quests must stay in the same project.",
+        409,
+      );
+    if (
+      targetMilestone &&
+      (!nextProjectId || String(targetMilestone.project_id) !== nextProjectId)
+    )
+      throw new WorkspaceError(
+        "Milestones must stay in the same project.",
+        409,
+      );
     if (nextProjectId !== sourceProjectId) {
+      const [grouping] = await tx`
+        SELECT 1 FROM quests child
+        WHERE child.owner_key='local' AND (
+          (child.id=${id} AND (child.parent_quest_id IS NOT NULL OR child.milestone_id IS NOT NULL))
+          OR child.parent_quest_id=${id}
+        ) LIMIT 1
+      `;
+      if (grouping)
+        throw new WorkspaceError(
+          "Remove this quest’s parent, children, and milestone links before moving it.",
+          409,
+        );
       const [incident] = await tx`
         SELECT 1 FROM quest_prerequisites
         WHERE owner_key='local' AND removed_at IS NULL
-          AND (quest_id=${id} OR prerequisite_quest_id=${id})
-        LIMIT 1
+          AND (quest_id=${id} OR prerequisite_quest_id=${id}) LIMIT 1
       `;
       if (incident)
         throw new WorkspaceError(
@@ -487,12 +648,31 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
           409,
         );
     }
+    if (parentQuestId) {
+      const cycle = await tx`
+        WITH RECURSIVE ancestors(id) AS (
+          SELECT ${parentQuestId}::uuid
+          UNION
+          SELECT q.parent_quest_id
+          FROM quests q JOIN ancestors a ON a.id=q.id
+          WHERE q.owner_key='local' AND q.parent_quest_id IS NOT NULL
+        )
+        SELECT 1 FROM ancestors WHERE id=${id}::uuid LIMIT 1
+      `;
+      if (cycle.length)
+        throw new WorkspaceError(
+          "This parent quest would create a cycle.",
+          409,
+        );
+    }
+    const nextTitle = input.title ?? String(current.title);
+    const nextNotes = input.notes ?? String(current.notes);
     const nextEstimate =
       input.estimateMinutes === undefined
-        ? current[0].estimate_minutes
+        ? current.estimate_minutes
         : input.estimateMinutes;
-    const nextStatus = input.status ?? String(current[0].status);
-    if (nextStatus !== current[0].status || nextProjectId !== sourceProjectId) {
+    const nextStatus = input.status ?? String(current.status);
+    if (nextStatus !== current.status || nextProjectId !== sourceProjectId) {
       const [unresolved] = await tx`
         SELECT 1 FROM agent_runs
         WHERE quest_id=${id} AND (
@@ -508,23 +688,46 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
     }
     const nextBlockedReason =
       input.blockedReason === undefined
-        ? current[0].blocked_reason
+        ? current.blocked_reason
         : input.blockedReason?.trim() || null;
+    const currentParent = current.parent_quest_id
+      ? String(current.parent_quest_id)
+      : null;
+    const currentMilestone = current.milestone_id
+      ? String(current.milestone_id)
+      : null;
     if (
-      nextTitle === current[0].title &&
-      nextNotes === current[0].notes &&
+      nextTitle === current.title &&
+      nextNotes === current.notes &&
       nextProjectId === sourceProjectId &&
-      nextEstimate === current[0].estimate_minutes &&
-      nextStatus === current[0].status &&
-      nextBlockedReason === current[0].blocked_reason
+      parentQuestId === currentParent &&
+      milestoneId === currentMilestone &&
+      nextEstimate === current.estimate_minutes &&
+      nextStatus === current.status &&
+      nextBlockedReason === current.blocked_reason
     )
-      return { conflict: false as const, quest: mapQuestRow(current[0]) };
-    const rows =
-      await tx`UPDATE quests SET title=${nextTitle}, notes=${nextNotes}, project_id=${nextProjectId}, estimate_minutes=${nextEstimate}, status=${nextStatus}, blocked_reason=${nextBlockedReason}, updated_at=${new Date().toISOString()}, version=version+1 WHERE id=${id} AND version=${input.version} RETURNING *`;
+      return { conflict: false as const, quest: mapQuestRow(current) };
+    const rows = await tx`
+      UPDATE quests SET title=${nextTitle},notes=${nextNotes},project_id=${nextProjectId},
+        parent_quest_id=${parentQuestId},milestone_id=${milestoneId},
+        estimate_minutes=${nextEstimate},status=${nextStatus},blocked_reason=${nextBlockedReason},
+        updated_at=${new Date().toISOString()},version=version+1
+      WHERE id=${id} AND version=${input.version} RETURNING *
+    `;
     if (!rows[0])
       return {
         conflict: true as const,
-        quest: mapQuestRow((await tx`SELECT * FROM quests WHERE id=${id}`)[0]),
+        quest: mapQuestRow(
+          (
+            await tx`
+              SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+              FROM quests q
+              LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+              LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+              WHERE q.id=${id}
+            `
+          )[0],
+        ),
       };
     const projectId = rows[0].project_id ? String(rows[0].project_id) : null;
     if (sourceProjectId && sourceProjectId !== projectId)
@@ -539,12 +742,21 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
         sourceProjectId !== projectId ? "quest_moved_in" : "quest_updated",
         {
           questId: id,
-          title: { from: current[0].title, to: nextTitle },
-          status: { from: current[0].status, to: nextStatus },
+          title: { from: current.title, to: nextTitle },
+          status: { from: current.status, to: nextStatus },
           projectId: { from: sourceProjectId, to: projectId },
+          parentQuestId: { from: currentParent, to: parentQuestId },
+          milestoneId: { from: currentMilestone, to: milestoneId },
         },
       );
-    return { conflict: false as const, quest: mapQuestRow(rows[0]) };
+    const [fresh] = await tx`
+      SELECT q.*,parent.title AS parent_quest_title,m.title AS milestone_title
+      FROM quests q
+      LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+      LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+      WHERE q.id=${id}
+    `;
+    return { conflict: false as const, quest: mapQuestRow(fresh) };
   });
 }
 

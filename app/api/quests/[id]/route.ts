@@ -54,7 +54,13 @@ export async function PATCH(
       !isItemId(payload.projectId)) ||
     (payload.blockedReason !== undefined &&
       payload.blockedReason !== null &&
-      typeof payload.blockedReason !== "string")
+      typeof payload.blockedReason !== "string") ||
+    (payload.parentQuestId !== undefined &&
+      payload.parentQuestId !== null &&
+      !isItemId(payload.parentQuestId)) ||
+    (payload.milestoneId !== undefined &&
+      payload.milestoneId !== null &&
+      !isItemId(payload.milestoneId))
   )
     return Response.json(
       { error: "Provide a valid quest update and version." },

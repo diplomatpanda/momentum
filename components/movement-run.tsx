@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { createBrowserRequestId } from "../lib/browser-request-id";
 
 type Detail = {
   run: {
@@ -149,7 +150,7 @@ export function MovementRun({ runId }: { runId: string }) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         action,
-        requestId: crypto.randomUUID(),
+        requestId: createBrowserRequestId(),
         version: detail.run.version,
       }),
     });
@@ -170,7 +171,7 @@ export function MovementRun({ runId }: { runId: string }) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         action: "cancel",
-        requestId: crypto.randomUUID(),
+        requestId: createBrowserRequestId(),
         version: detail.run.version,
       }),
     });

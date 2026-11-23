@@ -26,6 +26,10 @@ export type LibraryFixtureHandler = (
 ) => LibraryFixtureResponse | Promise<LibraryFixtureResponse>;
 
 const OUTBOX_DATABASE = "momentum-capture-outbox";
+const browserModulePaths = {
+  "/outbox-module.js": "lib/capture-outbox.ts",
+  "/browser-request-id": "lib/browser-request-id.ts",
+} as const;
 
 function readRequestBody(request: IncomingMessage) {
   return new Promise<string>((resolveBody, reject) => {
@@ -59,7 +63,7 @@ function writeResponse(
 export class M10LoopbackFixture {
   private readonly upstream: string;
   private readonly serviceWorkerSource: string;
-  private readonly outboxModuleSource: string;
+  private readonly browserModules: ReadonlyMap<string, string>;
   private readonly server = createServer((request, response) => {
     void this.handle(request, response);
   });
@@ -105,11 +109,11 @@ export class M10LoopbackFixture {
   private constructor(
     upstream: string,
     serviceWorkerSource: string,
-    outboxModuleSource: string,
+    browserModules: ReadonlyMap<string, string>,
   ) {
     this.upstream = upstream.replace(/\/$/, "");
     this.serviceWorkerSource = serviceWorkerSource;
-    this.outboxModuleSource = outboxModuleSource;
+    this.browserModules = browserModules;
   }
 
   static async create(
@@ -124,20 +128,23 @@ export class M10LoopbackFixture {
       resolve(process.cwd(), "public/service-worker.js"),
       "utf8",
     );
-    const outboxTypeScript = await readFile(
-      resolve(process.cwd(), "lib/capture-outbox.ts"),
-      "utf8",
+    // Serve the native import graph used by the browser's outbox fixture.
+    const browserModules = await Promise.all(
+      Object.entries(browserModulePaths).map(async ([route, file]) => {
+        const source = await readFile(resolve(process.cwd(), file), "utf8");
+        const compiledSource = ts.transpileModule(source, {
+          compilerOptions: {
+            module: ts.ModuleKind.ESNext,
+            target: ts.ScriptTarget.ES2022,
+          },
+        }).outputText;
+        return [route, compiledSource] as const;
+      }),
     );
-    const outboxModuleSource = ts.transpileModule(outboxTypeScript, {
-      compilerOptions: {
-        module: ts.ModuleKind.ESNext,
-        target: ts.ScriptTarget.ES2022,
-      },
-    }).outputText;
     const fixture = new M10LoopbackFixture(
       upstream,
       serviceWorkerSource,
-      outboxModuleSource,
+      new Map(browserModules),
     );
     await new Promise<void>((resolveListen, reject) => {
       fixture.server.once("error", reject);
@@ -217,8 +224,9 @@ export class M10LoopbackFixture {
         });
         return;
       }
-      if (requestUrl.pathname === "/outbox-module.js") {
-        writeResponse(response, 200, this.outboxModuleSource, {
+      const browserModule = this.browserModules.get(requestUrl.pathname);
+      if (browserModule !== undefined) {
+        writeResponse(response, 200, browserModule, {
           "content-type": "application/javascript; charset=utf-8",
           "cache-control": "no-store",
         });
