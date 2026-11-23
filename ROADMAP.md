@@ -104,7 +104,7 @@ parallel first tasks and release evidence. Each linked brief records its scope a
 | [M23 · Linked notes, memory, and review collections](docs/planning/m23-linked-notes-and-collections.md) | Note links, person-linked Memories, and manual review collections are live. Generated collections and portable recovery remain open. |
 | [M24 · Media library and galleries](docs/planning/m24-media-galleries.md) | Browse ordered galleries and recover the original media from their source notes. |
 | [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | People records, identity review, dated interactions, and related work links are live. Follow-up and privacy controls, migration, and portable recovery remain open. |
-| [M26 · Vault migration](docs/planning/m26-vault-migration.md) | Import and verify selected families in reversible batches. |
+| [M26 · Vault migration](docs/planning/m26-vault-migration.md) | Synthetic dry run and durable ledger are live. Canonical batch apply, rollback and accepted pilot recovery remain open. |
 | [M27 · Code quality and agent maintainability](docs/planning/m27-maintainability.md) | **Complete.** Reduce duplication, clarify shared boundaries, and make verification easier for maintainers and agents. |
 
 M8's [coverage matrix](docs/vault-audit/workflow-map.md) identifies the

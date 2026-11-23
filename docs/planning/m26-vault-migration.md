@@ -22,3 +22,26 @@ The baseline dry run uses synthetic data and can start independently. Build the 
 A synthetic project with two tasks, a shared note, an ambiguous link and an embedded image imports twice with stable IDs and one copy of each source. The report identifies the ambiguity, and image bytes match the manifest. An interrupted apply resumes to the same result. A later user edit survives batch rollback, an unrelated Library item keeps its links, and the original vault files retain their checksums. Keep real manifests and source paths out of portable test evidence.
 
 For broader batches, verify the relevant matrix cases and account for every included source and planned exclusion. An original kept for retrieval can satisfy preservation. A workflow can switch only after its native behavior passes.
+
+## M26-02 ledger release evidence
+
+Private Unraid release `e790290` applied `0026_synthetic_import_ledger`
+through Momentum PR #119 and the exact source pin in server_manager PR #55.
+The synthetic ledger binds batches, source entries, blob leases and operation
+receipts. PostgreSQL rejects a receipt that points to another entry or
+sequence, and prevents receipt updates and deletes.
+
+Exact disposable verification passed 433 primary browser checks, 23
+worker-backed browser checks, one queue check, two database-unavailable
+browser checks, 60 storage checks and 31 worker checks. The previous image
+passed a retained-schema rehearsal with a seeded synthetic batch, entry,
+receipt and blob lease. Restore accepted the exact empty ledger schema and
+rejected existing ledger state before publishing assets.
+
+All seven live services passed health. Read-only browser smoke checked
+existing workflows at 393px and 1440px over private HTTP and HTTPS. Backup
+restore drills passed before and after the release.
+
+Canonical apply, workspace-aware rollback and recovery of an accepted pilot
+remain separate release gates. Owner acceptance is required for each real
+migration batch.
