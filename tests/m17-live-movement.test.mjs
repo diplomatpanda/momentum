@@ -76,6 +76,7 @@ test(
       process.env.MOMENTUM_ENABLE_MOVEMENT_LIVE = "1";
       const jiti = imports();
       const { getDb } = await jiti.import("../lib/db/client.ts");
+      const { GET: ready } = await jiti.import("../app/ready/route.ts");
       const { movementPost } = await jiti.import(
         "../lib/db/movement-live-http.ts",
       );
@@ -92,6 +93,13 @@ test(
       const context = "Water the synthetic seedlings on Tuesday.";
       const contentMarker = "unselected synthetic note";
       try {
+        assert.equal((await ready()).status, 200);
+        await sql`ALTER TABLE run_events DISABLE TRIGGER m17_coordinator_acceptance_event_guard`;
+        try {
+          assert.equal((await ready()).status, 503);
+        } finally {
+          await sql`ALTER TABLE run_events ENABLE TRIGGER m17_coordinator_acceptance_event_guard`;
+        }
         await sql`INSERT INTO worker_heartbeat(id,checked_at,status,harnesses)
         VALUES(1,now(),'idle',${sql.json([{ ...OPENCODE_GO_HARNESS, available: true, version: "fixture.1", model }])})`;
         await sql`INSERT INTO content_items(id,request_id,kind,title,body,captured_at,created_at,updated_at)

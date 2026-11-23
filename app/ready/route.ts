@@ -192,6 +192,17 @@ export async function GET() {
         expected_items, result, result_checksum, created_at
         FROM coordinator_apply_results LIMIT 0`,
     );
+    const movementGuards = await db.execute(sql`
+      SELECT 1 FROM pg_trigger
+      WHERE NOT tgisinternal AND tgenabled IN ('O', 'A') AND (
+        (tgrelid = 'public.run_events'::regclass AND tgname = 'm17_coordinator_acceptance_event_guard')
+        OR (tgrelid = 'public.agent_runs'::regclass AND tgname = 'm17_coordinator_accepted_run_guard')
+        OR (tgrelid = 'public.coordinator_apply_results'::regclass
+          AND tgname IN ('coordinator_apply_results_no_update', 'coordinator_apply_results_no_delete'))
+      )
+    `);
+    if (movementGuards.length !== 4)
+      throw new Error("Movement schema guards are unavailable");
     await db.execute(
       sql`SELECT id, checked_at, status, harnesses FROM worker_heartbeat LIMIT 0`,
     );
