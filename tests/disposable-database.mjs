@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import postgres from "postgres";
+import { createDisposableRestoreSandbox } from "../scripts/m20-restore.mjs";
 
 const execute = promisify(execFile);
 const migrationScript = fileURLToPath(
@@ -56,15 +57,16 @@ export async function createDisposableDatabase(
   database.pathname = `/${name}`;
   const admin = postgres(adminUrl.href, { max: 1, onnotice: () => {} });
   let sql;
+  let restoreNonce;
   let created = false;
 
   try {
     await admin.unsafe(`CREATE DATABASE ${quoteIdentifier(name)}`);
     created = true;
     sql = postgres(database.href, {
-      max: 2,
-      prepare: false,
       ...sqlOptions,
+      max: 1,
+      prepare: false,
     });
     if (migrate) {
       await execute(process.execPath, [migrationScript], {
@@ -72,6 +74,11 @@ export async function createDisposableDatabase(
         windowsHide: true,
       });
     }
+    restoreNonce = randomUUID();
+    await sql.unsafe(
+      "CREATE TEMP TABLE momentum_restore_attestation (nonce TEXT PRIMARY KEY) ON COMMIT PRESERVE ROWS",
+    );
+    await sql`INSERT INTO momentum_restore_attestation (nonce) VALUES (${restoreNonce})`;
   } catch (error) {
     const cleanupErrors = [];
     await endClient(sql, cleanupErrors);
@@ -88,6 +95,11 @@ export async function createDisposableDatabase(
     if (cleanupErrors.length) error.cleanupErrors = cleanupErrors;
     throw error;
   }
+  const restoreSandbox = createDisposableRestoreSandbox({
+    sql,
+    name,
+    nonce: restoreNonce,
+  });
 
   const handle = {
     admin,
@@ -95,6 +107,7 @@ export async function createDisposableDatabase(
     database,
     url: database.href,
     name,
+    restoreSandbox,
     closed: false,
     async close({ resources = [] } = {}) {
       if (handle.closed) return;

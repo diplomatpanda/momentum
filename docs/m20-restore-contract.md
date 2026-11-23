@@ -7,13 +7,16 @@ credential-free preflight and reports restore counts, topological insertion
 order, and explicit `pending_m24_attachment_contract` entries. It does not
 open a database or write attachments.
 
-Database restore is exposed only as `restoreToDisposable({ sql,
-bundleDirectory, destinationName, disposable: true })`. The SQL client is
-passed explicitly; no `DATABASE_URL` fallback exists. The destination name must
-match the `momentum_m20_` fixture prefix, its required schema must exist, and
-all product tables must be empty or exactly equal to the bundle for an
-idempotent replay. Companion identity is checked against the canonical seeded
-ID and identity fields.
+Database restore is exposed only as `restoreToDisposable({ sandbox,
+bundleDirectory, disposable: true })`, where `sandbox` is issued by the
+disposable test factory in the same process after migration. A raw SQL client,
+spoofed handle, `DATABASE_URL` fallback, stale nonce, or implicit production
+selection is rejected. The attested destination name must use the
+`momentum_m20_` fixture prefix; the exact public table inventory and migrations
+`0001` through `0015` are checked on every initial/replay transaction. Canonical
+seeded companion identities are checked, grants and unrelated operational
+tables must be empty, and all product tables must be empty or exactly equal to
+the bundle for an idempotent replay.
 
 The restore transaction inserts content, projects, milestones, quests,
 prerequisites, source links, project events, attempts, review run events, and

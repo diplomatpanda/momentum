@@ -365,7 +365,7 @@ function sourceChecksum(source) {
   return sha256(source.body);
 }
 
-function provenance(body, scope) {
+export function provenance(body, scope) {
   const sources = scope.items.map((item) => ({
     id: item.id,
     version: item.version,
@@ -1231,6 +1231,15 @@ export async function validateBundle(
   await assertSafeAncestors(bundle);
   await assertSafeEntry(bundle, { directory: true });
   await assertSafeTree(bundle);
+  const rootEntries = await readdir(bundle);
+  if (
+    rootEntries.some(
+      (name) =>
+        !["manifest.json", "records.jsonl", "attachments"].includes(name),
+    ) ||
+    rootEntries.length !== 3
+  )
+    throw new Error("bundle contains an unlisted root entry");
   const manifestPath = join(bundle, "manifest.json");
   await assertConfinedFile(bundle, manifestPath);
   const manifestBytes = await readFile(manifestPath);

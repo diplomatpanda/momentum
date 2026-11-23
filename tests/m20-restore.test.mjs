@@ -107,6 +107,77 @@ test("dry-run rejects an unsupported schema before any destination work", async 
   }
 });
 
+test("restore plan topologically orders child attempts before stable UUID ties", async () => {
+  const root = await tempDirectory();
+  try {
+    const bundle = join(root, "reordered");
+    await exportSyntheticFixture(bundle);
+    const rows = (await readFile(join(bundle, "records.jsonl"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const attempts = rows.filter((row) => row.type === "attempt");
+    assert.equal(attempts.length, 2);
+    const predecessor = attempts.find(
+      (row) => row.record.previousRunId === null,
+    );
+    const child = attempts.find((row) => row.record.previousRunId !== null);
+    const positions = attempts.map((row) => rows.indexOf(row));
+    [rows[positions[0]], rows[positions[1]]] = [
+      rows[positions[1]],
+      rows[positions[0]],
+    ];
+    await rewriteRecords(bundle, rows);
+    const plan = await buildRestorePlan(bundle);
+    const ordered = plan.orderedRows
+      .filter((row) => row.type === "attempt")
+      .map((row) => row.id);
+    assert.equal(ordered[0], predecessor.id);
+    assert.equal(ordered[1], child.id);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rehashed cyclic attempt tamper is rejected before restore", async () => {
+  const root = await tempDirectory();
+  try {
+    const bundle = join(root, "cyclic");
+    await exportSyntheticFixture(bundle);
+    const rows = (await readFile(join(bundle, "records.jsonl"), "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const attempt = rows.find(
+      (row) => row.type === "attempt" && row.record.previousRunId === null,
+    );
+    attempt.record.previousRunId = attempt.id;
+    attempt.recordSha256 = digest(
+      canonicalJson({
+        type: attempt.type,
+        id: attempt.id,
+        record: attempt.record,
+      }),
+    );
+    await rewriteRecords(bundle, rows);
+    await assert.rejects(() => buildRestorePlan(bundle), /cyclic/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("database restore rejects an arbitrary SQL client instead of granting mutation", async () => {
+  await assert.rejects(
+    () =>
+      restoreToDisposable({
+        sql: { begin: async () => undefined },
+        bundleDirectory: "not-read",
+        disposable: true,
+      }),
+    /factory-issued disposable sandbox/,
+  );
+});
+
 test(
   "disposable restore is transactional, reports pending attachments, and replays equal state",
   { skip: !process.env.TEST_DATABASE_URL },
@@ -119,18 +190,16 @@ test(
       await exportSyntheticFixture(goodBundle);
       await withDisposableDatabase("momentum_m20_restore", async (database) => {
         const first = await restoreToDisposable({
-          sql: database.sql,
+          sandbox: database.restoreSandbox,
           bundleDirectory: goodBundle,
-          destinationName: database.name,
           disposable: true,
         });
         assert.equal(first.mode, "restored");
         assert.equal(first.pendingAttachments.length, 1);
         assert.equal(first.restoredRecords, 16);
         const replay = await restoreToDisposable({
-          sql: database.sql,
+          sandbox: database.restoreSandbox,
           bundleDirectory: goodBundle,
-          destinationName: database.name,
           disposable: true,
         });
         assert.equal(replay.mode, "replay");
@@ -154,6 +223,37 @@ test(
             artifacts: 2,
           },
         );
+        const mutatedBundle = join(root, "mutated");
+        await exportSyntheticFixture(mutatedBundle);
+        const mutatedRows = (
+          await readFile(join(mutatedBundle, "records.jsonl"), "utf8")
+        )
+          .trimEnd()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        const project = mutatedRows.find((row) => row.type === "project");
+        project.record.name = "Mutated same stable ID";
+        project.recordSha256 = digest(
+          canonicalJson({
+            type: project.type,
+            id: project.id,
+            record: project.record,
+          }),
+        );
+        await rewriteRecords(mutatedBundle, mutatedRows);
+        await assert.rejects(
+          () =>
+            restoreToDisposable({
+              sandbox: database.restoreSandbox,
+              bundleDirectory: mutatedBundle,
+              disposable: true,
+            }),
+          /nonempty or conflicts/,
+        );
+        const [projectAfterConflict] = await database.sql`
+          SELECT name FROM projects
+        `;
+        assert.equal(projectAfterConflict.name, "Portable recovery project");
       });
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -198,21 +298,46 @@ test(
           await assert.rejects(
             () =>
               restoreToDisposable({
-                sql: database.sql,
+                sandbox: database.restoreSandbox,
                 bundleDirectory: badBundle,
-                destinationName: database.name,
                 disposable: true,
               }),
             /duplicate key|project_milestones/,
           );
           const [afterFailure] = await database.sql`
-          SELECT count(*) AS count FROM projects
-        `;
-          assert.equal(Number(afterFailure.count), 0);
+            SELECT
+              (SELECT count(*) FROM content_items) AS content_items,
+              (SELECT count(*) FROM projects) AS projects,
+              (SELECT count(*) FROM project_milestones) AS milestones,
+              (SELECT count(*) FROM quests) AS quests,
+              (SELECT count(*) FROM quest_prerequisites) AS prerequisites,
+              (SELECT count(*) FROM project_events) AS project_events,
+              (SELECT count(*) FROM agent_runs) AS agent_runs,
+              (SELECT count(*) FROM run_events) AS run_events,
+              (SELECT count(*) FROM run_artifacts) AS artifacts
+          `;
+          assert.deepEqual(
+            Object.fromEntries(
+              Object.entries(afterFailure).map(([key, value]) => [
+                key,
+                Number(value),
+              ]),
+            ),
+            {
+              content_items: 0,
+              projects: 0,
+              milestones: 0,
+              quests: 0,
+              prerequisites: 0,
+              project_events: 0,
+              agent_runs: 0,
+              run_events: 0,
+              artifacts: 0,
+            },
+          );
           const retry = await restoreToDisposable({
-            sql: database.sql,
+            sandbox: database.restoreSandbox,
             bundleDirectory: goodBundle,
-            destinationName: database.name,
             disposable: true,
           });
           assert.equal(retry.mode, "restored");

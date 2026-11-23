@@ -1,4 +1,4 @@
-import { canonicalJson, validateBundle } from "./m20-export.mjs";
+import { canonicalJson, provenance, validateBundle } from "./m20-export.mjs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,19 +16,81 @@ const RESTORE_ORDER = [
   "artifact",
 ];
 
-const TARGET_TABLES = [
-  "content_items",
-  "projects",
-  "project_milestones",
-  "quests",
-  "quest_prerequisites",
-  "project_library_items",
-  "quest_library_items",
-  "project_events",
+const EXPECTED_MIGRATIONS = Array.from(
+  { length: 15 },
+  (_, index) =>
+    `${String(index + 1).padStart(4, "0")}_${
+      [
+        "content_items",
+        "content_item_originals",
+        "content_item_tags",
+        "workspace",
+        "workspace_library",
+        "project_checkpoints",
+        "agents",
+        "agent_grants",
+        "agent_runs",
+        "harness_execution",
+        "library_enrichment",
+        "library_previews_discover",
+        "workstation_relay",
+        "library_search_trigrams",
+        "quest_prerequisites",
+      ][index]
+    }`,
+);
+const EXPECTED_PUBLIC_TABLES = [
+  "agent_grants",
   "agent_runs",
-  "run_events",
+  "agents",
+  "content_items",
+  "library_discover_decisions",
+  "library_item_previews",
+  "library_suggestions",
+  "project_events",
+  "project_library_items",
+  "project_milestones",
+  "projects",
+  "quest_library_items",
+  "quest_prerequisites",
+  "quests",
+  "run_approvals",
   "run_artifacts",
+  "run_events",
+  "schema_migrations",
+  "worker_heartbeat",
+  "workstation_events",
+  "workstation_requests",
+  "workstation_runners",
 ];
+const EMPTY_OPERATIONAL_TABLES = [
+  "run_approvals",
+  "worker_heartbeat",
+  "library_suggestions",
+  "library_item_previews",
+  "library_discover_decisions",
+  "workstation_runners",
+  "workstation_requests",
+  "workstation_events",
+];
+const SANDBOXES = new WeakMap();
+
+/** Factory-only capability; callers cannot turn an arbitrary SQL client into a restore target. */
+export function createDisposableRestoreSandbox({ sql, name, nonce }) {
+  if (!sql || typeof sql.begin !== "function")
+    throw new Error("restore sandbox requires a transaction-capable client");
+  if (
+    typeof name !== "string" ||
+    typeof nonce !== "string" ||
+    nonce.length < 16
+  )
+    throw new Error(
+      "restore sandbox requires an attested database name and nonce",
+    );
+  const sandbox = Object.freeze({ name });
+  SANDBOXES.set(sandbox, { sql, name, nonce });
+  return sandbox;
+}
 
 function rowKey(row) {
   return `${row.type}:${row.id}`;
@@ -235,6 +297,34 @@ function grouped(rows, type) {
   return rows.filter((row) => row.type === type);
 }
 
+function byStableId(a, b) {
+  return a.id.localeCompare(b.id);
+}
+
+function sortAttempts(rows) {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const visiting = new Set();
+  const visited = new Set();
+  const ordered = [];
+  const visit = (row) => {
+    if (visited.has(row.id)) return;
+    if (visiting.has(row.id))
+      throw new Error("attempt previousRunId chain is cyclic");
+    visiting.add(row.id);
+    if (row.record.previousRunId !== null) {
+      const previous = byId.get(row.record.previousRunId);
+      if (!previous)
+        throw new Error("attempt previousRunId predecessor is missing");
+      visit(previous);
+    }
+    visiting.delete(row.id);
+    visited.add(row.id);
+    ordered.push(row);
+  };
+  [...rows].sort(byStableId).forEach(visit);
+  return ordered;
+}
+
 export async function buildRestorePlan(bundleDirectory) {
   const validated = await validateBundle(bundleDirectory, {
     includeRecords: true,
@@ -252,9 +342,17 @@ export async function buildRestorePlan(bundleDirectory) {
     sourceRefs: row.record.sourceRefs,
     status: "pending_m24_attachment_contract",
   }));
-  const orderedRows = RESTORE_ORDER.flatMap((type) =>
-    grouped(rows, type),
-  ).filter((row) => row.type !== "companion");
+  const orderedRows = RESTORE_ORDER.flatMap((type) => {
+    const typeRows = grouped(rows, type);
+    if (type === "attempt") return sortAttempts(typeRows);
+    return [...typeRows].sort((a, b) =>
+      type === "run_event"
+        ? a.record.runId.localeCompare(b.record.runId) ||
+          a.record.sequence - b.record.sequence ||
+          byStableId(a, b)
+        : byStableId(a, b),
+    );
+  }).filter((row) => row.type !== "companion");
   return {
     bundle: validated.bundle,
     manifest: validated.manifest,
@@ -276,36 +374,150 @@ export async function dryRunRestore(bundleDirectory) {
   };
 }
 
-async function assertDisposableDestination(tx, destinationName) {
+const SEEDED_AGENTS = [
+  [
+    "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a01",
+    "scout",
+    "Scout",
+    "Research companion",
+    "Finds and compares useful sources.",
+    "Compare the supplied evidence and identify uncertainty and missing sources.",
+    ["Source comparison", "Research summaries"],
+  ],
+  [
+    "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a02",
+    "patch",
+    "Patch",
+    "Build companion",
+    "Turns clear ideas into working drafts.",
+    "Explain technical tradeoffs and suggest a practical next step.",
+    ["Technical analysis", "Planning"],
+  ],
+  [
+    "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a03",
+    "muse",
+    "Muse",
+    "Writing companion",
+    "Helps shape a thoughtful first draft.",
+    "Develop a clear draft grounded in the supplied brief.",
+    ["Drafting", "Editing"],
+  ],
+  [
+    "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a04",
+    "sage",
+    "Sage",
+    "Planning companion",
+    "Helps turn scattered thoughts into a gentle next step.",
+    "Distill the supplied material into a useful reference.",
+    ["Synthesis", "Knowledge organization"],
+  ],
+  [
+    "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a05",
+    "pip",
+    "Pip",
+    "Triage companion",
+    "Keeps small tasks moving without adding noise.",
+    "Break the work into clear, manageable next steps.",
+    ["Checklists", "Task breakdown"],
+  ],
+].map(([id, templateId, name, role, purpose, instructions, specialties]) => ({
+  id,
+  templateId,
+  name,
+  role,
+  purpose,
+  instructions,
+  specialties,
+  version: 1,
+}));
+
+async function assertDisposableDestination(tx, sandbox) {
+  const state = SANDBOXES.get(sandbox);
+  if (!state)
+    throw new Error("restore requires a factory-issued disposable sandbox");
   if (
-    typeof destinationName !== "string" ||
-    !/^momentum_m20_[a-z0-9_]+$/i.test(destinationName)
+    sandbox.name !== state.name ||
+    !/^momentum_m20_[a-z0-9_]+$/i.test(state.name)
   )
     throw new Error(
       "restore requires an explicitly named disposable M20 destination",
     );
   const [database] = await tx`SELECT current_database() AS name`;
-  if (String(database?.name) !== destinationName)
+  if (String(database?.name) !== state.name)
     throw new Error(
       "destination identity does not match the explicit disposable target",
     );
-  const [schema] = await tx`
-    SELECT
-      to_regclass('public.content_items') AS content_items,
-      to_regclass('public.projects') AS projects,
-      to_regclass('public.project_milestones') AS project_milestones,
-      to_regclass('public.quests') AS quests,
-      to_regclass('public.quest_prerequisites') AS quest_prerequisites,
-      to_regclass('public.project_library_items') AS project_library_items,
-      to_regclass('public.quest_library_items') AS quest_library_items,
-      to_regclass('public.project_events') AS project_events,
-      to_regclass('public.agent_runs') AS agent_runs,
-      to_regclass('public.run_events') AS run_events,
-      to_regclass('public.run_artifacts') AS run_artifacts,
-      to_regclass('public.agents') AS agents
+  const [attestation] = await tx`
+    SELECT nonce FROM pg_temp.momentum_restore_attestation
+    WHERE nonce=${state.nonce}
   `;
-  for (const table of TARGET_TABLES.concat("agents"))
-    if (!schema?.[table]) throw new Error(`destination is missing ${table}`);
+  if (!attestation)
+    throw new Error("disposable restore attestation is missing or stale");
+  const tables = await tx`
+    SELECT table_name FROM information_schema.tables
+    WHERE table_schema='public' AND table_type='BASE TABLE'
+    ORDER BY table_name
+  `;
+  const actualTables = tables.map((row) => String(row.table_name));
+  if (
+    canonicalJson(actualTables) !==
+    canonicalJson([...EXPECTED_PUBLIC_TABLES].sort())
+  )
+    throw new Error(
+      "destination schema inventory is not the exact disposable schema",
+    );
+  const migrations = await tx`SELECT id FROM schema_migrations ORDER BY id`;
+  if (
+    canonicalJson(migrations.map((row) => String(row.id))) !==
+    canonicalJson(EXPECTED_MIGRATIONS)
+  )
+    throw new Error(
+      "destination migration set is not the exact disposable set",
+    );
+  const agents = await tx`
+    SELECT id,owner_key,template_id,name,role,purpose,instructions,specialties,version
+    FROM agents ORDER BY template_id
+  `;
+  const actualAgents = agents.map((row) => ({
+    ownerKey: String(row.owner_key),
+    id: String(row.id),
+    templateId: String(row.template_id),
+    name: String(row.name),
+    role: String(row.role),
+    purpose: String(row.purpose),
+    instructions: String(row.instructions),
+    specialties: row.specialties ?? [],
+    version: Number(row.version),
+  }));
+  if (
+    canonicalJson(actualAgents) !==
+    canonicalJson(
+      [...SEEDED_AGENTS]
+        .map((agent) => ({ ownerKey: "local", ...agent }))
+        .sort((a, b) => a.templateId.localeCompare(b.templateId)),
+    )
+  )
+    throw new Error(
+      "destination seeded companion identity set is not canonical",
+    );
+  const [grants] = await tx`SELECT count(*) AS count FROM agent_grants`;
+  if (Number(grants.count) !== 0)
+    throw new Error("destination contains noncanonical grants");
+  const [operational] = await tx`
+    SELECT
+      (SELECT count(*) FROM run_approvals) AS run_approvals,
+      (SELECT count(*) FROM worker_heartbeat) AS worker_heartbeat,
+      (SELECT count(*) FROM library_suggestions) AS library_suggestions,
+      (SELECT count(*) FROM library_item_previews) AS library_item_previews,
+      (SELECT count(*) FROM library_discover_decisions) AS library_discover_decisions,
+      (SELECT count(*) FROM workstation_runners) AS workstation_runners,
+      (SELECT count(*) FROM workstation_requests) AS workstation_requests,
+      (SELECT count(*) FROM workstation_events) AS workstation_events
+  `;
+  if (
+    EMPTY_OPERATIONAL_TABLES.some((table) => Number(operational[table]) !== 0)
+  )
+    throw new Error("destination contains noncanonical operational rows");
 }
 
 async function destinationCounts(tx) {
@@ -372,56 +584,56 @@ async function existingRows(tx) {
   rows.push(
     ...mapDbRows(
       "content_item",
-      await tx`SELECT * FROM content_items WHERE owner_key='local'`,
+      await tx`SELECT id,request_id,kind,title,body,original_url,user_comment,original_body,original_user_comment,tags,status,to_char(captured_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS captured_at,to_char(archived_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM content_items WHERE owner_key='local'`,
     ),
   );
   rows.push(
     ...mapDbRows(
       "project",
-      await tx`SELECT * FROM projects WHERE owner_key='local'`,
+      await tx`SELECT id,request_id,name,description,state,archived_from_state,last_decision,next_action,to_char(checkpoint_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS checkpoint_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM projects WHERE owner_key='local'`,
     ),
   );
   rows.push(
     ...mapDbRows(
       "milestone",
-      await tx`SELECT * FROM project_milestones WHERE owner_key='local'`,
+      await tx`SELECT id,request_id,project_id,title,position,to_char(completed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS completed_at,version FROM project_milestones WHERE owner_key='local'`,
     ),
   );
   rows.push(
     ...mapDbRows(
       "quest",
-      await tx`SELECT * FROM quests WHERE owner_key='local'`,
+      await tx`SELECT id,request_id,project_id,title,notes,estimate_minutes,status,blocked_reason,source_item_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM quests WHERE owner_key='local'`,
     ),
   );
   rows.push(
     ...mapDbRows(
       "quest_prerequisite",
-      await tx`SELECT * FROM quest_prerequisites WHERE owner_key='local'`,
+      await tx`SELECT id,request_id,project_id,quest_id,prerequisite_quest_id,version,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(removed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS removed_at,remove_request_id FROM quest_prerequisites WHERE owner_key='local'`,
     ),
   );
   rows.push(
     ...mapDbRows(
       "source_link",
       (
-        await tx`SELECT project_id,item_id,created_at,'project' AS target_type FROM project_library_items`
+        await tx`SELECT project_id,item_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,'project' AS target_type FROM project_library_items`
       ).concat(
-        await tx`SELECT quest_id,item_id,created_at,'quest' AS target_type FROM quest_library_items`,
+        await tx`SELECT quest_id,item_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,'quest' AS target_type FROM quest_library_items`,
       ),
     ),
   );
   rows.push(
     ...mapDbRows(
       "project_event",
-      await tx`SELECT * FROM project_events WHERE owner_key='local'`,
+      await tx`SELECT id,project_id,event_type,payload,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at FROM project_events WHERE owner_key='local'`,
     ),
   );
   const attemptRows = mapDbRows(
     "attempt",
-    await tx`SELECT * FROM agent_runs WHERE owner_key='local'`,
+    await tx`SELECT id,request_id,previous_run_id,run_kind,quest_id,content_item_id,agent_id,scenario,status,review_state,adapter_id,model,harness_version,scope,version,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,to_char(started_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS started_at,to_char(finished_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS finished_at FROM agent_runs WHERE owner_key='local'`,
   );
   const runEventRows = mapDbRows(
     "run_event",
-    await tx`SELECT * FROM run_events`,
+    await tx`SELECT id,run_id,sequence,type,payload,request_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at FROM run_events`,
   );
   for (const attempt of attemptRows) {
     attempt.record.reviewDecisions = runEventRows
@@ -446,18 +658,28 @@ async function existingRows(tx) {
   }
   rows.push(...attemptRows);
   rows.push(...runEventRows);
-  rows.push(...mapDbRows("artifact", await tx`SELECT * FROM run_artifacts`));
+  const artifacts = mapDbRows(
+    "artifact",
+    await tx`SELECT id,run_id,body,checksum,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at FROM run_artifacts`,
+  );
+  const attemptsById = new Map(attemptRows.map((row) => [row.id, row]));
+  for (const artifact of artifacts) {
+    const attempt = attemptsById.get(artifact.record.runId);
+    if (!attempt)
+      throw new Error(
+        `artifact attempt reference is broken: ${artifact.record.runId}`,
+      );
+    artifact.record.provenance = provenance(
+      artifact.record.body,
+      attempt.record.scope,
+    );
+  }
+  rows.push(...artifacts);
   return rows;
 }
 
 function comparableRecord(row) {
-  const withoutDerived =
-    row.type === "artifact"
-      ? Object.fromEntries(
-          Object.entries(row.record).filter(([key]) => key !== "provenance"),
-        )
-      : row.record;
-  return normalizeDatabaseValue(withoutDerived);
+  return normalizeDatabaseValue(row.record);
 }
 
 function normalizeDatabaseValue(value, key = "") {
@@ -478,7 +700,7 @@ function normalizeDatabaseValue(value, key = "") {
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)
   ) {
     const [whole, fraction = ""] = value.slice(0, -1).split(".");
-    return `${whole}.${fraction.padEnd(3, "0").slice(0, 3)}Z`;
+    return `${whole}.${fraction.padEnd(6, "0").slice(0, 6)}Z`;
   }
   return value;
 }
@@ -539,17 +761,17 @@ async function insertRow(tx, row) {
 }
 
 export async function restoreToDisposable({
-  sql,
+  sandbox,
   bundleDirectory,
-  destinationName,
   disposable = false,
 }) {
   if (!disposable) throw new Error("restore requires disposable:true");
-  if (!sql || typeof sql.begin !== "function")
-    throw new Error("restore requires an explicit SQL client");
+  const state = SANDBOXES.get(sandbox);
+  if (!state)
+    throw new Error("restore requires a factory-issued disposable sandbox");
   const plan = await buildRestorePlan(bundleDirectory);
-  return sql.begin(async (tx) => {
-    await assertDisposableDestination(tx, destinationName);
+  return state.sql.begin(async (tx) => {
+    await assertDisposableDestination(tx, sandbox);
     await companionIdentity(tx, plan.rows);
     const counts = await destinationCounts(tx);
     const actual = await existingRows(tx);
