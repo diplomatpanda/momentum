@@ -55,6 +55,7 @@ const EXPECTED_CORE_MIGRATIONS = Array.from(
 const MOVEMENT_MIGRATION = "0018_movement_assistant";
 const GROUPING_MIGRATION = "0019_quest_grouping";
 const NOTE_RELATIONS_MIGRATION = "0020_note_relations";
+const PEOPLE_MIGRATION = "0021_people_identity";
 const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
@@ -91,6 +92,14 @@ const GROUPING_PUBLIC_TABLES = MOVEMENT_PUBLIC_TABLES;
 const NOTE_RELATIONS_PUBLIC_TABLES = [
   ...GROUPING_PUBLIC_TABLES,
   "note_relations",
+];
+const PEOPLE_PUBLIC_TABLES = [
+  "people",
+  "person_aliases",
+  "person_field_sources",
+  "person_identity_decisions",
+  "person_merge_candidates",
+  "person_versions",
 ];
 const EMPTY_OPERATIONAL_TABLES = [
   "run_approvals",
@@ -837,28 +846,32 @@ async function assertDisposableDestination(tx, state) {
       MOVEMENT_MIGRATION,
       NOTE_RELATIONS_MIGRATION,
     ]);
+  const groupedNoteRelationIds = [
+    ...EXPECTED_CORE_MIGRATIONS,
+    MOVEMENT_MIGRATION,
+    GROUPING_MIGRATION,
+    NOTE_RELATIONS_MIGRATION,
+  ];
   const groupingNoteRelationMigrations =
+    canonicalJson(migrationIds) === canonicalJson(groupedNoteRelationIds);
+  const hasPeopleSchema =
     canonicalJson(migrationIds) ===
-    canonicalJson([
-      ...EXPECTED_CORE_MIGRATIONS,
-      MOVEMENT_MIGRATION,
-      GROUPING_MIGRATION,
-      NOTE_RELATIONS_MIGRATION,
-    ]);
+    canonicalJson([...groupedNoteRelationIds, PEOPLE_MIGRATION]);
   if (
     !coreMigrations &&
     !movementMigrations &&
     !groupingMigrations &&
     !noteRelationMigrations &&
-    !groupingNoteRelationMigrations
+    !groupingNoteRelationMigrations &&
+    !hasPeopleSchema
   )
     throw new Error(
       "destination migration set is not the exact disposable set",
     );
   const hasGroupingSchema =
-    groupingMigrations || groupingNoteRelationMigrations;
+    groupingMigrations || groupingNoteRelationMigrations || hasPeopleSchema;
   const hasNoteRelationsSchema =
-    noteRelationMigrations || groupingNoteRelationMigrations;
+    noteRelationMigrations || groupingNoteRelationMigrations || hasPeopleSchema;
   const hasMovementSchema =
     movementMigrations || hasGroupingSchema || hasNoteRelationsSchema;
   const tables = await tx`
@@ -867,20 +880,17 @@ async function assertDisposableDestination(tx, state) {
     ORDER BY table_name
   `;
   const actualTables = tables.map((row) => String(row.table_name));
-  if (
-    canonicalJson(actualTables) !==
-    canonicalJson(
-      [
-        ...(hasNoteRelationsSchema
-          ? NOTE_RELATIONS_PUBLIC_TABLES
-          : hasGroupingSchema
-            ? GROUPING_PUBLIC_TABLES
-            : hasMovementSchema
-              ? MOVEMENT_PUBLIC_TABLES
-              : EXPECTED_PUBLIC_TABLES),
-      ].sort(),
-    )
-  )
+  const expectedTables = [
+    ...(hasNoteRelationsSchema
+      ? NOTE_RELATIONS_PUBLIC_TABLES
+      : hasGroupingSchema
+        ? GROUPING_PUBLIC_TABLES
+        : hasMovementSchema
+          ? MOVEMENT_PUBLIC_TABLES
+          : EXPECTED_PUBLIC_TABLES),
+    ...(hasPeopleSchema ? PEOPLE_PUBLIC_TABLES : []),
+  ].sort();
+  if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
       "destination schema inventory is not the exact disposable schema",
     );
@@ -896,6 +906,22 @@ async function assertDisposableDestination(tx, state) {
     )
       throw new Error(
         "destination contains durable Movement state outside the portable restore contract",
+      );
+  }
+  if (hasPeopleSchema) {
+    const [peopleState] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM people
+        UNION ALL SELECT 1 FROM person_aliases
+        UNION ALL SELECT 1 FROM person_field_sources
+        UNION ALL SELECT 1 FROM person_identity_decisions
+        UNION ALL SELECT 1 FROM person_merge_candidates
+        UNION ALL SELECT 1 FROM person_versions
+      ) AS present
+    `;
+    if (peopleState?.present !== false)
+      throw new Error(
+        "destination contains durable People state outside the portable restore contract",
       );
   }
   const agents = await tx`
