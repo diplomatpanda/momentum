@@ -1,0 +1,118 @@
+# M13-02 — Recurrence recovery and schema gate
+
+## Decision
+
+No recurrence migration, DAL, route, scheduler, or materialization code is
+safe to add on the reviewed `m13-02-recurrence` head (`a5201c8`). This is a
+reviewable gate, not an implementation claim.
+
+The held checkout has migrations `0001` through `0018`; it has no
+`0023_workspace_templates`, no `0027` portfolio migration, and no template
+tables or transaction-local template helpers. The current M20 restore profile
+also treats template records as empty-only. Recurrence cannot safely create
+rows that the current template foundation cannot read, or rows that restore
+would reject or omit. Migration `0028` remains reserved but must not be
+created until the predecessor inventory is reconciled on the reviewed
+mainline.
+
+Owner execution remains disabled. No scheduler, worker, route, provider, or
+live write is authorized by this document.
+
+## Required predecessor handoff
+
+Before implementation, the integration branch must provide all of the
+following evidence in one clean reviewable checkout:
+
+1. `schema_migrations` contains the released template migration and preserves
+   the held portfolio reservation; the authoritative migration ledger, not a
+   filename, establishes whether `0028` is available.
+2. The template schema and DAL are present, owner-scoped, version-checked, and
+   transaction-local. The recurrence materializer must call the released
+   `insertProjectTx`/`insertQuestTx` helpers inside its outer transaction and
+   must not call the public template route or open a nested transaction.
+3. The recovery profile accepts template rows and recurrence rows without
+   synthesis. Until that profile is released, recurrence tests may use only a
+   disposable database and synthetic rows; no owner-facing command may be
+   enabled.
+
+## Durable schema handoff
+
+When the predecessor gate is met, `0028` must add the following owner-scoped
+tables. These are the minimum fields; the final migration must use the
+composite owner/id foreign-key style of the released template migration.
+
+`recurrences` stores `id`, `owner_key`, `request_id`, immutable `mode`, pinned
+`template_id`/`template_version`, optional versioned target project,
+timezone, civil schedule fields, `state`, `version`, and timestamps. Schedule
+selectors are constrained by frequency, dates are PostgreSQL `date`, and
+`state` is `active`, `paused`, or `archived`.
+
+`recurrence_occurrences` stores `id`, owner and recurrence identity,
+immutable `occurrence_key` and `original_scheduled_on`, mutable effective
+scheduled/due dates, `state` (`pending`, `materialized`, `skipped`), version,
+generated project/quest IDs, and timestamps. It has an unconditional unique
+`(owner_key, recurrence_id, occurrence_key)` key and a partial unique
+`(owner_key, recurrence_id, effective_scheduled_on)` index for `pending` and
+`materialized` rows only. Skipped history does not reserve its old date.
+
+`recurrence_receipts` stores the owner/request identity, command,
+canonical payload hash, normalized payload, result JSON, and creation time.
+The owner/request pair is unique. A replay returns this row and never creates
+a second occurrence, generated row, or event.
+
+`recurrence_events` is append-only and stores owner/recurrence/occurrence
+identity, request ID, event type, recurrence/occurrence/instance versions,
+original and effective dates, due dates, pinned template identity, payload
+hash, details, and creation time. `(owner_key, request_id, event_type)` is
+unique. Project-linked creation may also retain the ordinary project event;
+standalone quests must use this recurrence event table rather than inventing
+project history.
+
+Every generated project/quest row must retain recurrence ID, occurrence key,
+source template ID/kind/version, and a deterministic generated request ID.
+The caller request ID remains the recurrence receipt key and is never reused
+as a generated workspace request ID.
+
+## Recovery profile requirements
+
+The M20 export/restore contract must be extended before owner execution. The
+bundle manifest must version and checksum, in dependency order:
+
+1. template roots and ordered child templates, including owner, IDs, versions,
+   source provenance, and normalized payloads;
+2. recurrences, including pinned template identity, target project/version,
+   normalized civil schedule, state, and version;
+3. occurrences, including original/effective dates, state, versions,
+   generated IDs, and occurrence provenance;
+4. recurrence receipts and append-only events, including normalized payloads,
+   hashes, request IDs, and result identities.
+
+Restore must reject a bundle that omits any of these rows, changes owner or
+request provenance, changes a source-template version, or contains duplicate
+active effective dates. It must compare restored rows and versions exactly on
+replay; it must never backfill missing recurrence rows from generated
+projects/quests or infer skipped/rescheduled history from mutable workspace
+columns. Existing non-empty rows must be equal or the restore fails before a
+write. The migration ledger and public table inventory are checked before any
+row comparison.
+
+## Synthetic acceptance cases for the next implementation slice
+
+These cases are the minimum disposable gate once the predecessor and recovery
+profile exist:
+
+| Case | Required assertion |
+| --- | --- |
+| Template pin | A recurrence stores the exact owner/template ID and version; changing the template later does not change the pin. A missing or foreign pinned template fails closed. |
+| Project occurrence | One project-template occurrence creates one project and ordered quests in one transaction, with source-template and occurrence provenance on every row. |
+| Standalone quest | A quest-template occurrence with no target project creates one standalone quest and one recurrence event; no project is invented. |
+| Duplicate/lost response | Repeating the same request after a simulated lost response returns the original receipt and IDs. A different payload under that request ID is mutation-free `request_reuse_conflict`. |
+| Skip | A reviewed pending occurrence becomes `skipped`, keeps its original key/date and append-only skip event, and no generated row is created. Replaying the exact request returns the original receipt. |
+| Reschedule | A reviewed pending or materialized occurrence changes only effective dates and versioned provenance; original date/key remain unchanged. A duplicate effective date fails atomically with no event or row mutation. |
+| Active-run fence | Rescheduling a materialized quest while a queued, running, awaiting-approval, or pending-review run exists returns `active_run`; quest version, occurrence, receipt, and event remain unchanged. |
+| Recovery round trip | Export then restore in a clean disposable database preserves template, recurrence, occurrence, receipt, event, generated-row IDs, versions, dates, states, and hashes byte-for-byte under canonical JSON. |
+
+The implementation may proceed only after these cases run against the actual
+preceding template migrations and the M20 recovery profile. Until then, this
+document is the handoff and the open blocker is the missing predecessor
+schema/recovery capability, not a scheduler implementation gap.
