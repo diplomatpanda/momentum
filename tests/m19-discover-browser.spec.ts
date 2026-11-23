@@ -17,6 +17,7 @@ type Project = {
   version: number;
   state?: string;
 };
+type Quest = { id: string; version: number };
 
 async function capture(request: APIRequestContext, title: string) {
   const response = await request.post("/api/library", {
@@ -101,13 +102,72 @@ async function createSignalFixture(request: APIRequestContext) {
   return { first: taggedFirst, second: taggedSecond, discover, project };
 }
 
+async function createBlockedQuest(
+  request: APIRequestContext,
+  itemId: string,
+): Promise<Quest> {
+  const created = await request.post("/api/quests", {
+    data: {
+      requestId: crypto.randomUUID(),
+      title: `M19 evidence quest ${crypto.randomUUID()}`,
+    },
+  });
+  expect(created.status()).toBe(201);
+  const quest = (await created.json()).quest as Quest;
+  await link(request, itemId, quest.id, "quest");
+  const blocked = await request.patch(`/api/quests/${quest.id}`, {
+    data: { version: quest.version, blockedReason: "Held for M19 evidence." },
+  });
+  expect(blocked.status()).toBe(200);
+  return (await blocked.json()).quest as Quest;
+}
+
+async function createQuestSignalFixture(request: APIRequestContext) {
+  const first = await capture(request, "M19 quest evidence source");
+  const second = await capture(request, "M19 quest evidence neighbor");
+  const discover = await capture(request, "M19 quest current discover source");
+  const quest = await createBlockedQuest(request, first.id);
+  return { first, second, discover, quest };
+}
+
+async function createCheckpointSignalFixture(request: APIRequestContext) {
+  const first = await capture(request, "M19 checkpoint evidence source");
+  const second = await capture(request, "M19 checkpoint evidence neighbor");
+  const discover = await capture(
+    request,
+    "M19 checkpoint current discover source",
+  );
+  const project = await createActiveProject(request);
+  await link(request, first.id, project.id);
+  const current = (
+    await (await request.get(`/api/projects/${project.id}`)).json()
+  ).project as Project;
+  const checkpoint = await request.patch(`/api/projects/${project.id}`, {
+    data: {
+      version: current.version,
+      checkpoint: {
+        lastDecision: "Checkpoint evidence.",
+        nextAction: "Review related source.",
+      },
+    },
+  });
+  expect(checkpoint.status()).toBe(200);
+  return {
+    first,
+    second,
+    discover,
+    project: (await checkpoint.json()).project as Project,
+  };
+}
+
 async function link(
   request: APIRequestContext,
   itemId: string,
-  projectId: string,
+  destinationId: string,
+  kind: "project" | "quest" = "project",
 ) {
   const response = await request.post("/api/workspace-links", {
-    data: { kind: "project", destinationId: projectId, itemId },
+    data: { kind, destinationId, itemId },
   });
   expect(response.status()).toBe(200);
 }
@@ -128,6 +188,14 @@ async function archiveProject(request: APIRequestContext, project: Project) {
   if (!current || current.state === "archived") return;
   await request.patch(`/api/projects/${project.id}`, {
     data: { version: current.version, state: "archived" },
+  });
+}
+
+async function finishQuest(request: APIRequestContext, quest: Quest) {
+  const current = (await (await request.get(`/api/quests/${quest.id}`)).json())
+    .quest as Quest;
+  await request.patch(`/api/quests/${quest.id}`, {
+    data: { version: current.version, status: "done", blockedReason: null },
   });
 }
 
@@ -277,6 +345,16 @@ test.describe("M19-02 Hideout timely connection", () => {
         data: payload,
       });
       expect(replay.status()).toBe(200);
+      const source =
+        payload.sourceItemId === fixture.first.id
+          ? fixture.first
+          : fixture.second;
+      await touchSource(request, source, ["m19-shared", "edited"]);
+      await archiveItem(request, source);
+      const replayAfterArchive = await request.post("/api/hideout/relevance", {
+        data: payload,
+      });
+      expect(replayAfterArchive.status()).toBe(200);
       const altered = await request.post("/api/hideout/relevance", {
         data: { ...payload, decision: "kept" },
       });
@@ -329,6 +407,66 @@ test.describe("M19-02 Hideout timely connection", () => {
         data: halfMatching,
       });
       expect(archived.status()).toBe(409);
+    } finally {
+      await archiveItem(request, fixture.first);
+      await archiveItem(request, fixture.second);
+      await archiveItem(request, fixture.discover);
+      await archiveProject(request, fixture.project);
+    }
+  });
+
+  test("binds quest version changes into stale related evidence", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createQuestSignalFixture(request);
+    try {
+      const payload = await captureDecisionPayload(page);
+      expect(payload.sourceItemId).toBe(fixture.first.id);
+      const changed = await request.patch(`/api/quests/${fixture.quest.id}`, {
+        data: {
+          version: fixture.quest.version,
+          notes: "Changed related evidence.",
+        },
+      });
+      expect(changed.status()).toBe(200);
+      const stale = await request.post("/api/hideout/relevance", {
+        data: payload,
+      });
+      expect(stale.status()).toBe(409);
+    } finally {
+      await finishQuest(request, fixture.quest);
+      await archiveItem(request, fixture.first);
+      await archiveItem(request, fixture.second);
+      await archiveItem(request, fixture.discover);
+    }
+  });
+
+  test("binds project version changes into stale related evidence", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createCheckpointSignalFixture(request);
+    try {
+      const payload = await captureDecisionPayload(page);
+      expect(payload.sourceItemId).toBe(fixture.first.id);
+      const changed = await request.patch(
+        `/api/projects/${fixture.project.id}`,
+        {
+          data: {
+            version: fixture.project.version,
+            checkpoint: {
+              lastDecision: "Changed checkpoint evidence.",
+              nextAction: "Review related source.",
+            },
+          },
+        },
+      );
+      expect(changed.status()).toBe(200);
+      const stale = await request.post("/api/hideout/relevance", {
+        data: payload,
+      });
+      expect(stale.status()).toBe(409);
     } finally {
       await archiveItem(request, fixture.first);
       await archiveItem(request, fixture.second);

@@ -127,12 +127,12 @@ export async function loadRelevanceSuggestion(
   ] = await Promise.all([
     tx`SELECT CURRENT_TIMESTAMP AS now`,
     tx`SELECT id,title,status,tags,version,updated_at FROM content_items WHERE owner_key='local'`,
-    tx`SELECT id,state,updated_at,name,last_decision,next_action,checkpoint_at FROM projects WHERE owner_key='local'`,
+    tx`SELECT id,state,updated_at,name,last_decision,next_action,checkpoint_at,version FROM projects WHERE owner_key='local'`,
     tx`SELECT project_id,item_id FROM project_library_items`,
     tx`SELECT quest_id,item_id FROM quest_library_items`,
-    tx`SELECT id,state,updated_at,last_decision,next_action,checkpoint_at FROM projects WHERE owner_key='local' AND checkpoint_at IS NOT NULL`,
+    tx`SELECT id,state,updated_at,last_decision,next_action,checkpoint_at,version FROM projects WHERE owner_key='local' AND checkpoint_at IS NOT NULL`,
     tx`SELECT id,project_id,event_type,created_at FROM project_events WHERE owner_key='local'`,
-    tx`SELECT id,status,project_id,updated_at FROM quests WHERE owner_key='local'`,
+    tx`SELECT id,status,project_id,updated_at,version FROM quests WHERE owner_key='local'`,
     tx`SELECT quest_id,prerequisite_quest_id,removed_at FROM quest_prerequisites WHERE owner_key='local'`,
     tx`SELECT item_id,decision,skipped_until FROM library_discover_decisions`,
     tx`SELECT signal_id,source_item_id,source_item_version,decision,evidence_fingerprint,cooldown_until FROM discover_relevance_decisions WHERE owner_key='local'`,
@@ -209,10 +209,18 @@ export async function loadRelevanceSuggestion(
         ] as const,
     ),
     ...projects.map(
-      (row) => [`project:${String(row.id)}`, date(row.updated_at)] as const,
+      (row) =>
+        [
+          `project:${String(row.id)}`,
+          `v${Number(row.version)}:${date(row.updated_at)}`,
+        ] as const,
     ),
     ...quests.map(
-      (row) => [`quest:${String(row.id)}`, date(row.updated_at)] as const,
+      (row) =>
+        [
+          `quest:${String(row.id)}`,
+          `v${Number(row.version)}:${date(row.updated_at)}`,
+        ] as const,
     ),
     ...events.map(
       (row) => [`event:${String(row.id)}`, date(row.created_at)] as const,
@@ -290,19 +298,6 @@ export async function decideRelevanceSuggestion(
 ) {
   const { sql } = getDb();
   await sql.begin("isolation level repeatable read", async (tx) => {
-    const [source] = await tx`
-      SELECT id,version,status
-      FROM content_items
-      WHERE id=${sourceItemId} AND owner_key='local'
-      FOR UPDATE
-    `;
-    if (!source || String(source.status) !== "active")
-      throw new WorkspaceError("The saved source is no longer available.", 409);
-    if (Number(source.version) !== sourceItemVersion)
-      throw new WorkspaceError(
-        "The saved source changed. Refresh before deciding.",
-        409,
-      );
     const [replay] = await tx`
       SELECT signal_id,request_id,source_item_id,source_item_version,decision,
              evidence_fingerprint
@@ -326,6 +321,19 @@ export async function decideRelevanceSuggestion(
       return;
     }
 
+    const [source] = await tx`
+      SELECT id,version,status
+      FROM content_items
+      WHERE id=${sourceItemId} AND owner_key='local'
+      FOR UPDATE
+    `;
+    if (!source || String(source.status) !== "active")
+      throw new WorkspaceError("The saved source is no longer available.", 409);
+    if (Number(source.version) !== sourceItemVersion)
+      throw new WorkspaceError(
+        "The saved source changed. Refresh before deciding.",
+        409,
+      );
     const next = await loadNext(tx);
     const currentDiscover = await selectDiscoverItem(
       tx,

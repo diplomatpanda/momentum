@@ -34,10 +34,24 @@ async function selectDiscoverItem(tx: SqlExecutor, projectId: string | null) {
   const linked = projectId
     ? await tx`SELECT c.id, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
       FROM content_items c LEFT JOIN library_item_previews v ON v.item_id=c.id
-      WHERE c.status = 'active'
-        AND (EXISTS (SELECT 1 FROM project_library_items pl WHERE pl.project_id = ${projectId} AND pl.item_id = c.id)
-          OR EXISTS (SELECT 1 FROM quest_library_items ql JOIN quests q ON q.id = ql.quest_id WHERE q.project_id = ${projectId} AND ql.item_id = c.id)
-          OR EXISTS (SELECT 1 FROM quests q WHERE q.project_id = ${projectId} AND q.source_item_id = c.id))
+      WHERE c.owner_key='local' AND c.status = 'active'
+        AND (EXISTS (
+          SELECT 1 FROM project_library_items pl
+          JOIN projects p ON p.id=pl.project_id AND p.owner_key='local'
+          WHERE pl.project_id = ${projectId} AND pl.item_id = c.id
+        )
+          OR EXISTS (
+            SELECT 1 FROM quest_library_items ql
+            JOIN quests q ON q.id = ql.quest_id AND q.owner_key='local'
+            JOIN projects p ON p.id=q.project_id AND p.owner_key='local'
+            WHERE q.project_id = ${projectId} AND ql.item_id = c.id
+          )
+          OR EXISTS (
+            SELECT 1 FROM quests q
+            JOIN projects p ON p.id=q.project_id AND p.owner_key='local'
+            WHERE q.owner_key='local' AND q.project_id = ${projectId}
+              AND q.source_item_id = c.id
+          ))
         AND NOT EXISTS (SELECT 1 FROM library_discover_decisions d WHERE d.item_id = c.id AND (d.decision = 'kept' OR (d.decision = 'skipped' AND d.skipped_until > now())))
       ORDER BY c.captured_at DESC, c.id DESC LIMIT 1`
     : [];
@@ -45,10 +59,21 @@ async function selectDiscoverItem(tx: SqlExecutor, projectId: string | null) {
   const recent =
     await tx`SELECT c.id, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
     FROM content_items c LEFT JOIN library_item_previews v ON v.item_id=c.id
-    WHERE c.status = 'active'
-      AND NOT EXISTS (SELECT 1 FROM project_library_items pl WHERE pl.item_id = c.id)
-      AND NOT EXISTS (SELECT 1 FROM quest_library_items ql WHERE ql.item_id = c.id)
-      AND NOT EXISTS (SELECT 1 FROM quests q WHERE q.source_item_id = c.id)
+    WHERE c.owner_key='local' AND c.status = 'active'
+      AND NOT EXISTS (
+        SELECT 1 FROM project_library_items pl
+        JOIN projects p ON p.id=pl.project_id AND p.owner_key='local'
+        WHERE pl.item_id = c.id
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM quest_library_items ql
+        JOIN quests q ON q.id=ql.quest_id AND q.owner_key='local'
+        WHERE ql.item_id = c.id
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM quests q
+        WHERE q.owner_key='local' AND q.source_item_id = c.id
+      )
       AND NOT EXISTS (SELECT 1 FROM library_discover_decisions d WHERE d.item_id = c.id AND (d.decision = 'kept' OR (d.decision = 'skipped' AND d.skipped_until > now())))
     ORDER BY c.captured_at DESC, c.id DESC LIMIT 1`;
   return recent[0] ? mapDiscover(recent[0], "recent") : null;
