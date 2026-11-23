@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import postgres from "postgres";
 import {
   canonicalJson,
   exportSyntheticFixture,
@@ -13,6 +14,7 @@ import {
   dryRunRestore,
   restoreToDisposable,
 } from "../scripts/m20-restore.mjs";
+import { createRestoreSandboxCapability } from "../scripts/m20-restore-capability.mjs";
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -31,6 +33,27 @@ async function rewriteRecords(bundle, rows, manifestPatch = () => {}) {
   manifest.recordsSha256 = digest(bytes);
   manifestPatch(manifest);
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+}
+
+async function siblingRestoreSandbox(database) {
+  const client = postgres(database.url, {
+    max: 1,
+    prepare: false,
+    onnotice: () => {},
+  });
+  const nonce = randomUUID();
+  await client.unsafe(
+    "CREATE TEMP TABLE momentum_restore_attestation (nonce TEXT PRIMARY KEY) ON COMMIT PRESERVE ROWS",
+  );
+  await client`INSERT INTO momentum_restore_attestation (nonce) VALUES (${nonce})`;
+  return {
+    client,
+    sandbox: createRestoreSandboxCapability({
+      name: database.name,
+      nonce,
+      begin: (callback) => client.begin(callback),
+    }),
+  };
 }
 
 test("dry-run builds the bounded synthetic restore plan without DATABASE_URL or attachment writes", async () => {
@@ -176,6 +199,27 @@ test("database restore rejects an arbitrary SQL client instead of granting mutat
       }),
     /factory-issued disposable sandbox/,
   );
+});
+
+test("database restore rejects a structural sandbox spoof before begin", async () => {
+  let called = false;
+  const spoof = {
+    name: "momentum_m20_spoof",
+    nonce: "spoof-nonce",
+    begin: async () => {
+      called = true;
+    },
+  };
+  await assert.rejects(
+    () =>
+      restoreToDisposable({
+        sandbox: spoof,
+        bundleDirectory: "not-read",
+        disposable: true,
+      }),
+    /factory-issued disposable sandbox/,
+  );
+  assert.equal(called, false);
 });
 
 test(
@@ -352,6 +396,120 @@ test(
         },
       );
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "serializes concurrent identical restores into one restore and one replay",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { createDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    const database = await createDisposableDatabase(
+      "momentum_m20_concurrent_identical",
+    );
+    const sandboxes = [];
+    try {
+      const bundle = join(root, "bundle");
+      await exportSyntheticFixture(bundle);
+      sandboxes.push(
+        await siblingRestoreSandbox(database),
+        await siblingRestoreSandbox(database),
+      );
+      const results = await Promise.all(
+        sandboxes.map(({ sandbox }) =>
+          restoreToDisposable({
+            sandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+          }),
+        ),
+      );
+      assert.deepEqual(results.map(({ mode }) => mode).sort(), [
+        "replay",
+        "restored",
+      ]);
+    } finally {
+      await Promise.all(
+        sandboxes.map(({ client }) => client.end({ timeout: 5 })),
+      );
+      await database.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "serializes divergent concurrent restores and preserves one committed projection",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { createDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    const database = await createDisposableDatabase(
+      "momentum_m20_concurrent_divergent",
+    );
+    const sandboxes = [];
+    try {
+      const originalBundle = join(root, "original");
+      const divergentBundle = join(root, "divergent");
+      await exportSyntheticFixture(originalBundle);
+      await exportSyntheticFixture(divergentBundle);
+      const divergentRows = (
+        await readFile(join(divergentBundle, "records.jsonl"), "utf8")
+      )
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const project = divergentRows.find((row) => row.type === "project");
+      project.record.name = "Divergent recovery project";
+      project.recordSha256 = digest(
+        canonicalJson({
+          type: project.type,
+          id: project.id,
+          record: project.record,
+        }),
+      );
+      await rewriteRecords(divergentBundle, divergentRows);
+      sandboxes.push(
+        await siblingRestoreSandbox(database),
+        await siblingRestoreSandbox(database),
+      );
+      const settled = await Promise.allSettled([
+        restoreToDisposable({
+          sandbox: sandboxes[0].sandbox,
+          bundleDirectory: originalBundle,
+          disposable: true,
+        }),
+        restoreToDisposable({
+          sandbox: sandboxes[1].sandbox,
+          bundleDirectory: divergentBundle,
+          disposable: true,
+        }),
+      ]);
+      assert.equal(
+        settled.filter((result) => result.status === "fulfilled").length,
+        1,
+      );
+      const rejection = settled.find((result) => result.status === "rejected");
+      assert.ok(rejection);
+      assert.match(String(rejection.reason), /nonempty or conflicts/);
+      const [persisted] = await database.sql`
+        SELECT name FROM projects
+      `;
+      assert.ok(
+        ["Portable recovery project", "Divergent recovery project"].includes(
+          persisted.name,
+        ),
+      );
+    } finally {
+      await Promise.all(
+        sandboxes.map(({ client }) => client.end({ timeout: 5 })),
+      );
+      await database.close();
       await rm(root, { recursive: true, force: true });
     }
   },

@@ -1,4 +1,5 @@
 import { canonicalJson, provenance, validateBundle } from "./m20-export.mjs";
+import { requireRestoreSandboxCapability } from "./m20-restore-capability.mjs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -423,19 +424,8 @@ const SEEDED_AGENTS = [
   version: 1,
 }));
 
-async function assertDisposableDestination(tx, sandbox) {
-  const state = sandbox;
-  if (
-    !state ||
-    typeof state.begin !== "function" ||
-    typeof state.name !== "string" ||
-    typeof state.nonce !== "string"
-  )
-    throw new Error("restore requires a factory-issued disposable sandbox");
-  if (
-    sandbox.name !== state.name ||
-    !/^momentum_m20_[a-z0-9_]+$/i.test(state.name)
-  )
+async function assertDisposableDestination(tx, state) {
+  if (!/^momentum_m20_[a-z0-9_]+$/i.test(state.name))
     throw new Error(
       "restore requires an explicitly named disposable M20 destination",
     );
@@ -788,11 +778,15 @@ export async function restoreToDisposable({
   disposable = false,
 }) {
   if (!disposable) throw new Error("restore requires disposable:true");
-  if (!sandbox || typeof sandbox.begin !== "function")
-    throw new Error("restore requires a factory-issued disposable sandbox");
+  const state = requireRestoreSandboxCapability(sandbox);
   const plan = await buildRestorePlan(bundleDirectory);
-  return sandbox.begin(async (tx) => {
-    await assertDisposableDestination(tx, sandbox);
+  return state.begin(async (tx) => {
+    await tx`
+      SELECT pg_advisory_xact_lock(
+        hashtextextended(${`momentum:m20:restore:${state.name}`}, 0)
+      )
+    `;
+    await assertDisposableDestination(tx, state);
     await companionIdentity(tx, plan.rows);
     const counts = await destinationCounts(tx);
     const actual = await existingRows(tx);

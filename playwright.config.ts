@@ -5,6 +5,8 @@ const baseURL = process.env.BASE_URL ?? `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./tests",
+  // Node test fixtures have their own runners and may change process environment variables.
+  testMatch: /\.spec\.[cm]?[jt]sx?$/,
   outputDir: "output/playwright/test-results",
   workers: 3,
   fullyParallel: true,
