@@ -78,7 +78,10 @@ type Preview = {
   occurrenceId?: string | null;
   effectiveScheduledOn?: string;
   effectiveDueOn?: string;
+  proposedEffectiveScheduledOn?: string | null;
+  proposedEffectiveDueOn?: string | null;
   instanceVersion?: number | null;
+  originalScheduledOn?: string;
 };
 type FormState = {
   mode: Mode;
@@ -96,7 +99,10 @@ type FormState = {
 };
 type ActionState = {
   key: string;
+  requestId: string;
   action: "materialize" | "skip" | "reschedule";
+  originalScheduledOn: string;
+  currentDueOn: string;
   effectiveScheduledOn: string;
   reason: string;
   preview: Preview | null;
@@ -123,6 +129,34 @@ function deviceTimezone() {
 
 function newId() {
   return crypto.randomUUID();
+}
+
+function readableDate(value: string | null | undefined) {
+  if (!value) return "—";
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isNaN(parsed.valueOf())
+    ? value
+    : new Intl.DateTimeFormat("en", {
+        dateStyle: "medium",
+        timeZone: "UTC",
+      }).format(parsed);
+}
+
+function readableEvent(value: string) {
+  const labels: Record<string, string> = {
+    recurrence_created: "Series created",
+    recurrence_occurrence_materialized: "Date materialized",
+    recurrence_occurrence_skipped: "Date skipped",
+    recurrence_occurrence_rescheduled: "Date rescheduled",
+    recurrence_series_updated: "Series updated",
+  };
+  return labels[value] ?? "Schedule event";
+}
+
+function nextCivilDate(value: string) {
+  const date = new Date(`${value}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
 }
 
 function initialForm(mode: Mode, templateId = ""): FormState {
@@ -213,6 +247,7 @@ export function RecurrenceWorkspace({
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Recurrence | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [seriesRequestId, setSeriesRequestId] = useState<string | null>(null);
   const [action, setAction] = useState<ActionState | null>(null);
   const [status, setStatus] = useState("Loading recurrence schedules…");
   const [error, setError] = useState("");
@@ -261,6 +296,7 @@ export function RecurrenceWorkspace({
     setFormOpen(true);
     setEditing(null);
     setPreview(null);
+    setSeriesRequestId(null);
     setAction(null);
     setForm(
       initialForm(
@@ -278,6 +314,14 @@ export function RecurrenceWorkspace({
     setFormOpen(true);
     setEditing(recurrence);
     setPreview(null);
+    setSeriesRequestId(null);
+    const greatestOriginal = selected?.occurrences.reduce(
+      (greatest, occurrence) =>
+        occurrence.originalScheduledOn > greatest
+          ? occurrence.originalScheduledOn
+          : greatest,
+      "",
+    );
     setAction(null);
     setForm({
       mode: recurrence.mode,
@@ -291,7 +335,9 @@ export function RecurrenceWorkspace({
       weekdays: recurrence.schedule.weekdays ?? ["MO"],
       monthDay: String(recurrence.schedule.monthDay ?? "last"),
       dueOffsetDays: recurrence.schedule.dueOffsetDays,
-      effectiveFrom: deviceDate(),
+      effectiveFrom: greatestOriginal
+        ? nextCivilDate(greatestOriginal)
+        : deviceDate(),
     });
     setError("");
   }
@@ -347,6 +393,7 @@ export function RecurrenceWorkspace({
             }),
           });
       setPreview(body as unknown as Preview);
+      setSeriesRequestId(newId());
       setStatus(
         editing
           ? "Series update reviewed. Confirm to save it."
@@ -366,7 +413,7 @@ export function RecurrenceWorkspace({
 
   async function confirmSeries() {
     if (!preview) return;
-    const requestId = newId();
+    const requestId = seriesRequestId ?? newId();
     setBusy(true);
     setError("");
     const schedule = scheduleFromForm(form);
@@ -410,6 +457,7 @@ export function RecurrenceWorkspace({
           });
       const recurrence = body.recurrence as Recurrence | undefined;
       setPreview(null);
+      setSeriesRequestId(null);
       setEditing(null);
       if (recurrence) {
         setRecurrences((current) => [
@@ -434,6 +482,10 @@ export function RecurrenceWorkspace({
             ? reason.message
             : "Could not save this schedule.",
       );
+      if (statusCode === 409) {
+        setPreview(null);
+        setSeriesRequestId(null);
+      }
       setStatus("Save needs review.");
     } finally {
       setBusy(false);
@@ -463,7 +515,10 @@ export function RecurrenceWorkspace({
             );
       setAction({
         key: row.occurrenceKey,
+        requestId: newId(),
         action: kind,
+        originalScheduledOn: row.originalScheduledOn,
+        currentDueOn: row.effectiveDueOn,
         effectiveScheduledOn: row.effectiveScheduledOn,
         reason: "Reviewed in Momentum",
         preview: body as unknown as Preview,
@@ -485,7 +540,7 @@ export function RecurrenceWorkspace({
     setBusy(true);
     setError("");
     const body = {
-      requestId: newId(),
+      requestId: action.requestId,
       recurrenceVersion:
         action.preview.recurrenceVersion ?? selected.recurrence.version,
       occurrenceKey: action.key,
@@ -524,6 +579,11 @@ export function RecurrenceWorkspace({
             ? reason.message
             : "Could not apply this occurrence action.",
       );
+      if (statusCode === 409) {
+        setAction((current) =>
+          current ? { ...current, preview: null, requestId: "" } : current,
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -1081,6 +1141,14 @@ export function RecurrenceWorkspace({
                           {row.originalScheduledOn} → {row.effectiveScheduledOn}
                         </span>
                         <span className="workspace-state">{row.state}</span>
+                        <button
+                          className="text-button"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void previewAction(row, "reschedule")}
+                        >
+                          Reschedule
+                        </button>
                         {row.instanceProjectId && (
                           <Link
                             href={`/quests/projects/${row.instanceProjectId}`}
@@ -1106,7 +1174,7 @@ export function RecurrenceWorkspace({
                   <ul>
                     {selected.events.map((event) => (
                       <li key={event.id}>
-                        <span>{event.eventType}</span>
+                        <span>{readableEvent(event.eventType)}</span>
                         <span>{event.originalScheduledOn ?? "Series"}</span>
                         <time dateTime={event.createdAt}>
                           {new Date(event.createdAt).toLocaleDateString()}
@@ -1142,7 +1210,24 @@ export function RecurrenceWorkspace({
                 Close
               </button>
             </div>
-            <p>Occurrence {action.key}</p>
+            <p>
+              {readableDate(action.originalScheduledOn)} · due{" "}
+              {readableDate(action.currentDueOn)}
+            </p>
+            {action.preview && (
+              <p className="workspace-form-note">
+                Reviewed date:{" "}
+                {readableDate(
+                  action.preview.proposedEffectiveScheduledOn ??
+                    action.preview.effectiveScheduledOn,
+                )}{" "}
+                · due{" "}
+                {readableDate(
+                  action.preview.proposedEffectiveDueOn ??
+                    action.preview.effectiveDueOn,
+                )}
+              </p>
+            )}
             {action.action === "reschedule" && (
               <label>
                 New scheduled date
@@ -1207,9 +1292,9 @@ export function RecurrenceWorkspace({
                     void previewAction(
                       {
                         occurrenceKey: action.key,
-                        originalScheduledOn: action.effectiveScheduledOn,
+                        originalScheduledOn: action.originalScheduledOn,
                         effectiveScheduledOn: action.effectiveScheduledOn,
-                        effectiveDueOn: action.effectiveScheduledOn,
+                        effectiveDueOn: action.currentDueOn,
                         timing: "upcoming",
                       },
                       action.action,

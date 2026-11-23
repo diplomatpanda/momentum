@@ -16,7 +16,9 @@ export default async function RecurrencePage() {
 
   return (
     <RecurrenceWorkspace
-      projects={workspace.projects.filter((project) => project.state !== "archived")}
+      projects={workspace.projects.filter(
+        (project) => project.state !== "archived",
+      )}
       projectTemplates={projectTemplates}
       questTemplates={questTemplates}
     />
