@@ -10,7 +10,7 @@ const fixture = path.join(repo, "tests", "fixtures", "vault-inventory");
 const pilot = path.join(repo, "docs", "vault-audit", "pilot.json");
 const cli = path.join(repo, "scripts", "vault", "dry-run.mjs");
 
-async function run(vault, root, suffix, prior = null) {
+async function run(vault, root, suffix, prior = null, mapping = pilot) {
   const privateOutput = path.join(root, `private-${suffix}.json`);
   const portableOutput = path.join(root, `portable-${suffix}.json`);
   const args = [
@@ -18,7 +18,7 @@ async function run(vault, root, suffix, prior = null) {
     "--snapshot",
     vault,
     "--pilot",
-    pilot,
+    mapping,
     "--private-output",
     privateOutput,
     "--portable-output",
@@ -57,6 +57,71 @@ test("M26 pilot is byte-stable twice and keeps attachment evidence private", asy
   assert.doesNotMatch(
     JSON.stringify(first.portableReport),
     /Project Alpha|Shared Source|tiny\.png|momentum-m26/,
+  );
+});
+
+test("the batch identity includes its selected mapping and guards prior reports", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-mapping-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const mapping = JSON.parse(await readFile(pilot, "utf8"));
+  mapping.projectSources.pop();
+  const alternate = path.join(root, "mapping.json");
+  await writeFile(alternate, JSON.stringify(mapping));
+  const first = await run(fixture, root, "first");
+  const second = await run(fixture, root, "second", null, alternate);
+  assert.equal(
+    first.privateReport.source.fingerprint,
+    second.privateReport.source.fingerprint,
+  );
+  assert.notEqual(first.privateReport.batch.id, second.privateReport.batch.id);
+  await assert.rejects(
+    () => run(fixture, root, "unrelated", first.privateOutput, alternate),
+    /invalid-prior-manifest/,
+  );
+});
+
+test("explicit-ID links and inline media resolve while unreadable Markdown is accounted for", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-links-"));
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    path.join(vault, "Named note.md"),
+    "---\nid: Link-42\n---\nNote.\n",
+  );
+  await writeFile(
+    path.join(vault, "References.md"),
+    "[[Link-42]]\n\n![Sample](<attachments/tiny.png>)\n",
+  );
+  await writeFile(path.join(vault, "Unreadable.md"), Buffer.from([255, 200]));
+  const { privateReport, portableReport } = await run(vault, root, "links");
+  assert.ok(
+    privateReport.relationships.some(
+      ({ target, status, candidates }) =>
+        target === "Link-42" &&
+        status === "resolved" &&
+        candidates[0] === "note:id:link-42",
+    ),
+  );
+  assert.ok(
+    privateReport.attachments.some(
+      ({ sourceKey, sourcePath, status }) =>
+        sourceKey === "note:path:references.md" &&
+        sourcePath === "attachments/tiny.png" &&
+        status === "hashed",
+    ),
+  );
+  assert.ok(
+    privateReport.unresolved.some(
+      ({ sourcePath, reason, disposition }) =>
+        sourcePath === "Unreadable.md" &&
+        reason === "invalid-markdown-utf8" &&
+        disposition === "original-preserved",
+    ),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(portableReport),
+    /Unreadable|References|Link-42/,
   );
 });
 

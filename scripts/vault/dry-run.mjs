@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { promises as fs, createReadStream } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, promises as fs } from "node:fs";
 import path from "node:path";
 import { TextDecoder } from "node:util";
 
@@ -101,20 +101,25 @@ async function validateOutput(filename, snapshot, other) {
   return absolute;
 }
 
-async function writeOutput(filename, contents) {
+async function writeOutput(filename, contents, snapshot, other) {
   const temporary = path.join(
     path.dirname(filename),
-    `.${path.basename(filename)}.${process.pid}.tmp`,
+    `.${path.basename(filename)}.${randomUUID()}.tmp`,
   );
-  await fs.writeFile(temporary, contents, {
-    encoding: "utf8",
-    flag: "wx",
-    mode: 0o600,
-  });
+  let handle;
+  let created = false;
   try {
+    handle = await fs.open(temporary, "wx", 0o600);
+    created = true;
+    await handle.writeFile(contents, "utf8");
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await validateOutput(filename, snapshot, other);
     await fs.rename(temporary, filename);
   } catch (error) {
-    await fs.unlink(temporary).catch(() => {});
+    await handle?.close().catch(() => {});
+    if (created) await fs.unlink(temporary).catch(() => {});
     throw error;
   }
 }
@@ -152,6 +157,17 @@ async function readJson(filename) {
   return JSON.parse(await fs.readFile(filename, "utf8"));
 }
 
+function sameFile(first, second) {
+  return (
+    second?.isFile() &&
+    first.dev === second.dev &&
+    first.ino === second.ino &&
+    first.size === second.size &&
+    first.mtimeMs === second.mtimeMs &&
+    first.ctimeMs === second.ctimeMs
+  );
+}
+
 async function hashFile(filename, decodeText) {
   const before = await fs.lstat(filename);
   if (!before.isFile()) return null;
@@ -160,9 +176,14 @@ async function hashFile(filename, decodeText) {
   const chunks = [];
   let bytes = 0;
   let validUtf8 = true;
-  let stream;
+  let handle;
   try {
-    stream = createReadStream(filename);
+    handle = await fs.open(
+      filename,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+    );
+    if (!sameFile(before, await handle.stat())) return { stable: false };
+    const stream = handle.createReadStream({ autoClose: false });
     for await (const chunk of stream) {
       hash.update(chunk);
       bytes += chunk.length;
@@ -183,16 +204,11 @@ async function hashFile(filename, decodeText) {
       }
     }
   } catch {
-    stream?.destroy();
     return null;
+  } finally {
+    await handle?.close();
   }
   const after = await fs.lstat(filename).catch(() => null);
-  const stable =
-    after?.isFile() &&
-    before.dev === after.dev &&
-    before.ino === after.ino &&
-    before.size === after.size &&
-    before.mtimeMs === after.mtimeMs;
   return {
     size: bytes,
     sha256: hash.digest("hex"),
@@ -200,7 +216,14 @@ async function hashFile(filename, decodeText) {
       decoder && validUtf8 && bytes <= MAX_ANALYSIS_BYTES
         ? chunks.join("")
         : null,
-    stable,
+    analysisIssue: !decoder
+      ? null
+      : bytes > MAX_ANALYSIS_BYTES
+        ? "markdown-analysis-size-limit"
+        : validUtf8
+          ? null
+          : "invalid-markdown-utf8",
+    stable: sameFile(before, after) && bytes === before.size,
   };
 }
 
@@ -252,7 +275,8 @@ async function collectFiles(snapshot) {
         files.push({
           path: relative,
           lookupPath: keyText(relative),
-          text: hashed.text,
+          note: hashed.text === null ? null : parseNote(hashed.text),
+          analysisIssue: hashed.analysisIssue,
           size: hashed.size,
           sha256: hashed.sha256,
           extension,
@@ -363,6 +387,42 @@ function splitLink(raw) {
   };
 }
 
+function extractLinks(body) {
+  const wiki = /!?\[\[([^\]\n]+)\]\]/g;
+  const inline =
+    /!?\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^\s)]+))(?:\s+"[^"\n]*")?\)/g;
+  const result = [];
+  for (const match of body.matchAll(wiki)) {
+    if (body[match.index - 1] !== "\\")
+      result.push({ ...splitLink(match[1]), embedded: match[0][0] === "!" });
+  }
+  for (const match of body.matchAll(inline)) {
+    if (body[match.index - 1] !== "\\")
+      result.push({
+        ...splitLink(match[2] ?? match[3]),
+        label: match[1] || null,
+        embedded: match[0][0] === "!",
+      });
+  }
+  return result;
+}
+
+function parseNote(text) {
+  const { body, values } = frontmatter(text);
+  const visible = visibleMarkdown(body);
+  return {
+    explicit:
+      [values.id, values["source-id"], values.uuid, values.uid]
+        .flat()
+        .map(clean)
+        .filter(Boolean)[0] ?? null,
+    aliases: [values.aliases, values.alias].flat().map(clean).filter(Boolean),
+    anchors: anchorSet(visible),
+    tasks: taskRows(visible),
+    links: extractLinks(visible),
+  };
+}
+
 function anchorSet(body) {
   const headings = new Set();
   const blocks = new Set();
@@ -416,33 +476,11 @@ function buildRecords(files) {
   const pathIndex = new Map();
   const idIndex = new Map();
   for (const file of markdown) {
-    if (file.text === null) continue;
-    const decoded = file.text;
-    const fm = frontmatter(decoded);
-    const body = visibleMarkdown(fm.body);
-    const values = fm.values;
-    const explicit =
-      [values.id, values["source-id"], values.uuid, values.uid]
-        .flat()
-        .map(clean)
-        .filter(Boolean)[0] ?? null;
-    const aliases = [values.aliases, values.alias]
-      .flat()
-      .map(clean)
-      .filter(Boolean);
-    const note = {
-      file,
-      decoded,
-      body,
-      values,
-      explicit,
-      aliases,
-      anchors: anchorSet(body),
-      tasks: taskRows(body),
-    };
+    if (!file.note) continue;
+    const note = { file, ...file.note };
     notes.push(note);
     indexRecord(pathIndex, file.lookupPath, note);
-    if (explicit) indexRecord(idIndex, identityText(explicit), note);
+    if (note.explicit) indexRecord(idIndex, identityText(note.explicit), note);
   }
   for (const [lookup, rows] of pathIndex)
     if (rows.length > 1)
@@ -551,6 +589,7 @@ function resolveRelationships(files, built) {
   const pathIndex = new Map();
   const basenameIndex = new Map();
   const aliasIndex = new Map();
+  const idIndex = new Map();
   for (const note of notes) {
     const filePath = note.file.lookupPath;
     const full = filePath.replace(/\.(?:md|markdown)$/i, "");
@@ -559,6 +598,7 @@ function resolveRelationships(files, built) {
     indexRecord(basenameIndex, base, note);
     for (const alias of note.aliases)
       indexRecord(aliasIndex, keyText(alias), note);
+    if (note.explicit) indexRecord(idIndex, identityText(note.explicit), note);
   }
   const relationships = [];
   const unresolved = [];
@@ -566,11 +606,8 @@ function resolveRelationships(files, built) {
   for (const note of notes) {
     const source = recordByNote.get(note);
     if (!source) continue;
-    const links = /!?\[\[([^\]\n]+)\]\]/g;
-    let match;
-    while ((match = links.exec(note.body))) {
-      const embedded = note.body[match.index] === "!";
-      const split = splitLink(match[1]);
+    for (const split of note.links) {
+      const { embedded } = split;
       const targetKey = keyText(split.target);
       const target = split.target.replaceAll("\\", "/");
       const unsafe = /^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(target);
@@ -591,6 +628,9 @@ function resolveRelationships(files, built) {
           ...pathKeys.flatMap((key) => pathIndex.get(key) ?? []),
           ...(simpleName ? (basenameIndex.get(targetKey) ?? []) : []),
           ...(simpleName ? (aliasIndex.get(targetKey) ?? []) : []),
+          ...(simpleName
+            ? (idIndex.get(identityText(split.target)) ?? [])
+            : []),
         ]),
       ];
       const candidates = uniqueCandidates(
@@ -665,10 +705,6 @@ function resolveRelationships(files, built) {
             sourcePath: attachmentCandidate.path,
             size: attachmentCandidate.size,
             sha256: attachmentCandidate.sha256,
-            mediaType:
-              attachmentCandidate.extension === "png"
-                ? "image/png"
-                : `application/${attachmentCandidate.extension}`,
             status: "hashed",
           });
         else
@@ -677,7 +713,6 @@ function resolveRelationships(files, built) {
             sourcePath: split.target,
             size: null,
             sha256: null,
-            mediaType: null,
             status: "unresolved",
           });
       }
@@ -695,13 +730,20 @@ function resolveRelationships(files, built) {
   return { relationships, unresolved, attachments };
 }
 
-function validatePrior(prior, current, sourceNamespace, batchScope) {
+function validatePrior(
+  prior,
+  current,
+  sourceNamespace,
+  batchScope,
+  pilotSha256,
+) {
   if (!prior) return { renameCandidates: [], changedUnkeyedTasks: [] };
   if (
     prior.schemaVersion !== SCHEMA_VERSION ||
     prior.tool !== TOOL ||
     prior.batch?.sourceNamespace !== sourceNamespace ||
     prior.batch?.scope !== batchScope ||
+    prior.batch?.pilotSha256 !== pilotSha256 ||
     !Array.isArray(prior.records) ||
     !Array.isArray(prior.source?.files)
   )
@@ -848,7 +890,9 @@ async function main() {
     snapshot,
     args["--private-output"],
   );
-  const pilot = await readJson(args["--pilot"]);
+  const pilotBytes = await fs.readFile(args["--pilot"]);
+  const pilotSha256 = sha(pilotBytes);
+  const pilot = JSON.parse(pilotBytes.toString("utf8"));
   if (pilot.formatVersion !== 1) fail("unsupported-pilot");
   const sourceNamespace =
     clean(pilot.sourceNamespace || SOURCE_NAMESPACE) || SOURCE_NAMESPACE;
@@ -857,7 +901,7 @@ async function main() {
   const collected = await collectFiles(snapshot);
   const fingerprint = sourceFingerprint(collected.files, collected.excluded);
   const batchId = textSha(
-    `${batchScope}\0${sourceNamespace}\0${fingerprint}\0${pilot.formatVersion}`,
+    `${batchScope}\0${sourceNamespace}\0${fingerprint}\0${pilotSha256}`,
   ).slice(0, 32);
   const built = buildRecords(collected.files);
   const links = resolveRelationships(collected.files, built);
@@ -869,13 +913,28 @@ async function main() {
     { records: built.records, files: collected.files },
     sourceNamespace,
     batchScope,
+    pilotSha256,
   );
   const records = built.records;
   const unmapped = mapPilot(records, pilot);
+  const preservedFiles = collected.files.flatMap(
+    ({ path: sourcePath, analysisIssue }) =>
+      analysisIssue
+        ? [
+            {
+              sourcePath,
+              reason: analysisIssue,
+              disposition: "original-preserved",
+              status: "unresolved",
+            },
+          ]
+        : [],
+  );
   const unresolved = [
     ...links.unresolved,
     ...history.changedUnkeyedTasks,
     ...unmapped,
+    ...preservedFiles,
   ].sort((a, b) => cmp(JSON.stringify(a), JSON.stringify(b)));
   const report = {
     schemaVersion: SCHEMA_VERSION,
@@ -885,6 +944,7 @@ async function main() {
       sourceNamespace,
       scope: batchScope,
       pilotFormatVersion: pilot.formatVersion,
+      pilotSha256,
     },
     source: {
       fingerprint,
@@ -931,8 +991,13 @@ async function main() {
         .length,
     },
   };
-  await writeOutput(privateOutput, json(report));
-  await writeOutput(portableOutput, json(portable(report)));
+  await writeOutput(privateOutput, json(report), snapshot, portableOutput);
+  await writeOutput(
+    portableOutput,
+    json(portable(report)),
+    snapshot,
+    privateOutput,
+  );
 }
 
 try {

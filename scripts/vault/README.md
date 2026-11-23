@@ -35,11 +35,17 @@ node scripts/vault/dry-run.mjs --snapshot "$SNAPSHOT" --pilot docs/vault-audit/p
 Private records use typed deterministic source keys. Explicit note IDs and
 note-scoped task block IDs take precedence. A task without an ID uses its
 parent key and unique normalized text, so checkbox toggles and line shifts
-preserve identity. Duplicate IDs, path collisions,
-ambiguous aliases, missing heading/block targets, duplicate task text and
-changed unkeyed tasks remain visible. A prior private manifest can be supplied
-with `--prior-manifest`. A rename proposal needs unchanged bytes and a shared
-identity or a unique old and new checksum match. It retains both keys for owner
-review. Attachments are represented by source-relative path,
-size and SHA-256 only. Portable output contains schema/tool, counts and status
-totals, with no source names, content, paths, hashes, batch IDs or timestamps.
+preserve identity. Identical unkeyed tasks are held for review alongside
+duplicate IDs and path collisions. Ambiguous aliases, missing heading or block
+targets and changed unkeyed tasks remain visible.
+
+Supply a prior private report with `--prior-manifest` when it uses the same
+mapping file. The private batch identity includes the snapshot fingerprint and
+mapping checksum. A rename proposal needs unchanged bytes and a shared
+identity or a unique old and new checksum match. It retains both keys for
+owner review.
+
+Attachments record the source-relative path, owning record, size, SHA-256, and
+whether hashing succeeded. Unsupported Markdown bytes remain accounted for as
+preserved originals. The portable report contains aggregate counts and
+statuses without private source or batch details.
