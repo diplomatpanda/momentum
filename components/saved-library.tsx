@@ -9,7 +9,13 @@ import { PeopleView } from "./people-view";
 type SavedTab = "Discover" | "Browse" | "Notes" | "Archived" | "People";
 type ArchiveLoad = { revision: number; items: Capture[]; error?: string };
 
-export function SavedLibrary({ initialTab }: { initialTab: SavedTab }) {
+export function SavedLibrary({
+  initialTab,
+  initialPersonId,
+}: {
+  initialTab: SavedTab;
+  initialPersonId?: string;
+}) {
   const {
     openCapture,
     captures,
@@ -59,7 +65,7 @@ export function SavedLibrary({ initialTab }: { initialTab: SavedTab }) {
       onTabChange={onTabChange}
       includeDiscover
       discoverContent={<LibraryDiscover />}
-      peopleContent={<PeopleView />}
+      peopleContent={<PeopleView initialPersonId={initialPersonId} />}
       capturesLoading={
         showingArchive ? archive?.revision !== revision : capturesLoading
       }

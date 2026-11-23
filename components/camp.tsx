@@ -782,6 +782,11 @@ type SearchResult = {
   updatedAt?: string;
   tags?: string[];
 };
+type PeopleOption = { id: string; displayName: string };
+type PeopleSearchResult = PeopleOption & {
+  organization: string | null;
+  contactChannels?: Array<{ kind: string; value: string; label?: string }>;
+};
 function workspaceStatus(value: string) {
   return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
 }
@@ -925,6 +930,40 @@ function GallerySearchContent({
   );
 }
 
+function PeopleSearchResultRow({
+  result,
+  includeContacts,
+  onClose,
+}: {
+  result: PeopleSearchResult;
+  includeContacts: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <Link
+      href={`/library?view=people&person=${encodeURIComponent(result.id)}`}
+      className="search-result"
+      onClick={onClose}
+    >
+      <span>
+        <b>{result.displayName}</b>
+        {result.organization && <small>{result.organization}</small>}
+        {includeContacts && result.contactChannels?.length ? (
+          <small>
+            {result.contactChannels
+              .map(
+                (channel) =>
+                  `${channel.label ?? channel.kind}: ${channel.value}`,
+              )
+              .join(" · ")}
+          </small>
+        ) : null}
+      </span>
+      <ChevronRight size={17} aria-hidden="true" />
+    </Link>
+  );
+}
+
 function SearchDialog({
   onClose,
   captures,
@@ -937,6 +976,9 @@ function SearchDialog({
   const { showRecord, gallery } = useCamp();
   const fixtureData = useFixtureData();
   const [query, setQuery] = useState("");
+  const [searchScope, setSearchScope] = useState<"workspace" | "people">(
+    "workspace",
+  );
   const [filter, setFilter] = useState<SearchType>("all");
   const [tag, setTag] = useState("");
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -949,11 +991,29 @@ function SearchDialog({
     workspaceUnavailable?: boolean;
   } | null>(null);
   const [retry, setRetry] = useState(0);
+  const [peopleOptions, setPeopleOptions] = useState<PeopleOption[]>([]);
+  const [peopleOptionsLoading, setPeopleOptionsLoading] = useState(false);
+  const [peopleOptionsError, setPeopleOptionsError] = useState<string | null>(
+    null,
+  );
+  const [peopleIds, setPeopleIds] = useState<string[]>([]);
+  const [peopleQuery, setPeopleQuery] = useState("");
+  const [peopleIncludeContacts, setPeopleIncludeContacts] = useState(false);
+  const [peopleResult, setPeopleResult] = useState<{
+    loading: boolean;
+    rows: PeopleSearchResult[];
+    error: string | null;
+    submitted: boolean;
+  } | null>(null);
+  const peopleOptionsController = useRef<AbortController | null>(null);
+  const peopleSearchSequence = useRef(0);
+  const scopeInput = useRef<HTMLInputElement>(null);
   const term = query.trim();
   const tagFilter = tag.trim();
   const workspaceOnly = filter === "project" || filter === "quest";
   const hasCriteria = Boolean(term || tagFilter);
   const searchKey = JSON.stringify([
+    searchScope,
     term,
     filter,
     tagFilter,
@@ -962,7 +1022,7 @@ function SearchDialog({
   ]);
 
   useEffect(() => {
-    if (gallery || !hasCriteria) return;
+    if (gallery || searchScope !== "workspace" || !hasCriteria) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       const params = new URLSearchParams();
@@ -1015,12 +1075,14 @@ function SearchDialog({
     hasCriteria,
     includeArchived,
     searchKey,
+    searchScope,
     tagFilter,
     term,
   ]);
 
   const page = resultPage?.key === searchKey ? resultPage : null;
-  const isSearching = !gallery && !page && hasCriteria;
+  const isSearching =
+    !gallery && searchScope === "workspace" && !page && hasCriteria;
   const normalResults = page?.results ?? [];
   const groups = [
     {
@@ -1051,6 +1113,145 @@ function SearchDialog({
           ? "Project and quest search is temporarily unavailable."
           : null);
   const retrySearch = () => setRetry((value) => value + 1);
+  const clearPeopleResult = () => {
+    peopleSearchSequence.current += 1;
+    setPeopleResult(null);
+  };
+
+  const loadPeopleOptions = () => {
+    peopleOptionsController.current?.abort();
+    const controller = new AbortController();
+    peopleOptionsController.current = controller;
+    setPeopleOptionsLoading(true);
+    setPeopleOptionsError(null);
+    void fetch("/api/people/options", {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const payload = await response.json();
+        if (!response.ok)
+          throw new Error(
+            typeof payload.error === "string"
+              ? payload.error
+              : "People options are unavailable.",
+          );
+        return payload as { people: PeopleOption[] };
+      })
+      .then((payload) => {
+        if (controller.signal.aborted) return;
+        setPeopleOptions(payload.people);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setPeopleOptions([]);
+        setPeopleOptionsError(
+          error instanceof Error
+            ? error.message
+            : "People options are unavailable.",
+        );
+      })
+      .finally(() => {
+        if (peopleOptionsController.current !== controller) return;
+        peopleOptionsController.current = null;
+        setPeopleOptionsLoading(false);
+      });
+  };
+
+  useEffect(
+    () => () => {
+      peopleOptionsController.current?.abort();
+    },
+    [],
+  );
+
+  const focusScopeInput = (keyboardActivated: boolean) => {
+    if (!keyboardActivated) return;
+    window.requestAnimationFrame(() => scopeInput.current?.focus());
+  };
+
+  const enterPeopleSearch = (keyboardActivated = false) => {
+    setSearchScope("people");
+    setResultPage(null);
+    setPeopleQuery("");
+    setPeopleIds([]);
+    setPeopleIncludeContacts(false);
+    clearPeopleResult();
+    loadPeopleOptions();
+    focusScopeInput(keyboardActivated);
+  };
+
+  const enterWorkspaceSearch = (keyboardActivated = false) => {
+    peopleOptionsController.current?.abort();
+    peopleOptionsController.current = null;
+    setPeopleOptionsLoading(false);
+    setSearchScope("workspace");
+    clearPeopleResult();
+    setPeopleIds([]);
+    setPeopleIncludeContacts(false);
+    setResultPage(null);
+    focusScopeInput(keyboardActivated);
+  };
+
+  const togglePerson = (id: string) => {
+    clearPeopleResult();
+    setPeopleIds((current) =>
+      current.includes(id)
+        ? current.filter((value) => value !== id)
+        : current.length >= 12
+          ? current
+          : [...current, id],
+    );
+  };
+
+  const submitPeopleSearch = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const selectedQuery = peopleQuery.trim();
+    if (!selectedQuery || peopleIds.length === 0) return;
+    const sequence = ++peopleSearchSequence.current;
+    setPeopleResult({ loading: true, rows: [], error: null, submitted: true });
+    void fetch("/api/search/people", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({
+        personIds: peopleIds,
+        query: selectedQuery,
+        includeContacts: peopleIncludeContacts,
+      }),
+    })
+      .then(async (response) => {
+        const payload = await response.json();
+        if (!response.ok)
+          throw new Error(
+            typeof payload.error === "string"
+              ? payload.error
+              : "People search is unavailable.",
+          );
+        return payload as { people: PeopleSearchResult[] };
+      })
+      .then((payload) => {
+        if (sequence !== peopleSearchSequence.current) return;
+        setPeopleResult({
+          loading: false,
+          rows: payload.people,
+          error: null,
+          submitted: true,
+        });
+      })
+      .catch((error: unknown) => {
+        if (sequence !== peopleSearchSequence.current) return;
+        setPeopleResult({
+          loading: false,
+          rows: [],
+          error:
+            error instanceof Error
+              ? error.message
+              : "People search is unavailable.",
+          submitted: true,
+        });
+      });
+  };
 
   return (
     <Dialog
@@ -1070,121 +1271,252 @@ function SearchDialog({
           />
         ) : (
           <>
-            <label className="sr-only" htmlFor="search-input">
-              Search your Library, projects, and quests
-            </label>
-            <div className="search-field">
-              <Search size={18} aria-hidden="true" />
-              <input
-                id="search-input"
-                autoComplete="off"
-                placeholder="Search Library, projects, quests…"
-                value={query}
-                onChange={(event) => {
-                  if (event.target.value.trim() !== term) setResultPage(null);
-                  setQuery(event.target.value);
-                }}
-              />
-            </div>
             <div
-              className="search-filters"
+              className="search-scope"
               role="group"
-              aria-label="Search filters"
+              aria-label="Search scope"
             >
-              <div className="search-type-filter">
-                <label htmlFor="search-type">Type</label>
-                <select
-                  id="search-type"
-                  value={filter}
-                  onChange={(event) => {
-                    const next = event.target.value as SearchType;
-                    setResultPage(null);
-                    setFilter(next);
-                    if (next === "project" || next === "quest") {
-                      setTag("");
-                    }
-                  }}
-                >
-                  <option value="all">All</option>
-                  <option value="note">Notes</option>
-                  <option value="link">Links</option>
-                  <option value="project">Projects</option>
-                  <option value="quest">Quests</option>
-                </select>
-              </div>
-              <label>
-                Tag
-                <input
-                  value={tag}
-                  disabled={workspaceOnly}
-                  placeholder="Any tag"
-                  onChange={(event) => {
-                    if (event.target.value.trim() !== tagFilter)
-                      setResultPage(null);
-                    setTag(event.target.value);
-                  }}
-                />
-              </label>
-              <label className="search-check">
-                <input
-                  type="checkbox"
-                  checked={includeArchived}
-                  onChange={(event) => {
-                    setResultPage(null);
-                    setIncludeArchived(event.target.checked);
-                  }}
-                />{" "}
-                Include archived
-              </label>
+              <button
+                type="button"
+                className="secondary-button"
+                aria-pressed={searchScope === "workspace"}
+                onClick={(event) => enterWorkspaceSearch(event.detail === 0)}
+              >
+                Workspace
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                aria-pressed={searchScope === "people"}
+                onClick={(event) => enterPeopleSearch(event.detail === 0)}
+              >
+                People
+              </button>
             </div>
-            <div className="search-results" aria-live="polite">
-              {isSearching ? (
-                <p className="muted search-empty">Searching…</p>
-              ) : null}
-              {searchError && (
-                <div className="search-error">
-                  <p role="alert">{searchError}</p>
-                  <button
-                    type="button"
-                    className="button button-ghost"
-                    onClick={retrySearch}
-                  >
-                    Retry
-                  </button>
+            {searchScope === "people" ? (
+              <form
+                className="people-search-form"
+                aria-label="Search selected people"
+                onSubmit={submitPeopleSearch}
+              >
+                <p className="form-note">
+                  Choose People explicitly before searching private identity
+                  records.
+                </p>
+                {peopleOptionsLoading ? (
+                  <p className="muted" role="status">
+                    Loading People…
+                  </p>
+                ) : peopleOptionsError ? (
+                  <p className="search-error" role="alert">
+                    {peopleOptionsError}
+                  </p>
+                ) : peopleOptions.length ? (
+                  <fieldset className="people-search-options">
+                    <legend>People to search ({peopleIds.length}/12)</legend>
+                    {peopleOptions.map((person) => (
+                      <label key={person.id}>
+                        <input
+                          type="checkbox"
+                          checked={peopleIds.includes(person.id)}
+                          onChange={() => togglePerson(person.id)}
+                        />
+                        {person.displayName}
+                      </label>
+                    ))}
+                  </fieldset>
+                ) : (
+                  <p className="muted search-empty">No People records yet.</p>
+                )}
+                <label className="sr-only" htmlFor="search-input">
+                  Search selected People
+                </label>
+                <div className="search-field">
+                  <Search size={18} aria-hidden="true" />
+                  <input
+                    id="search-input"
+                    autoComplete="off"
+                    type="search"
+                    enterKeyHint="search"
+                    ref={scopeInput}
+                    placeholder="Search selected People…"
+                    value={peopleQuery}
+                    onChange={(event) => {
+                      setPeopleQuery(event.target.value);
+                      clearPeopleResult();
+                    }}
+                  />
                 </div>
-              )}
-              {!isSearching && groups.length
-                ? groups.map((group) => (
-                    <section
-                      className="search-group"
-                      key={group.kind}
-                      aria-labelledby={`search-group-${group.kind}`}
-                    >
-                      <h3 id={`search-group-${group.kind}`}>{group.label}</h3>
-                      {group.results.map((result) => (
-                        <SearchResultRow
-                          key={`${result.kind}-${result.id}`}
+                <label className="search-check">
+                  <input
+                    type="checkbox"
+                    checked={peopleIncludeContacts}
+                    onChange={(event) => {
+                      setPeopleIncludeContacts(event.target.checked);
+                      clearPeopleResult();
+                    }}
+                  />{" "}
+                  Include contact details in this search
+                </label>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={!peopleIds.length || !peopleQuery.trim()}
+                >
+                  Search selected People
+                </button>
+                <div className="search-results" aria-live="polite">
+                  {peopleResult?.loading ? (
+                    <p className="muted search-empty" role="status">
+                      Searching People…
+                    </p>
+                  ) : null}
+                  {peopleResult?.error ? (
+                    <p className="search-error" role="alert">
+                      {peopleResult.error}
+                    </p>
+                  ) : null}
+                  {!peopleResult?.loading && peopleResult?.rows.length
+                    ? peopleResult.rows.map((result) => (
+                        <PeopleSearchResultRow
+                          key={result.id}
                           result={result}
+                          includeContacts={peopleIncludeContacts}
                           onClose={onClose}
                         />
-                      ))}
-                    </section>
-                  ))
-                : null}
-              {!isSearching && !groups.length && !searchError ? (
-                <p className="muted search-empty">
-                  {hasCriteria
-                    ? "Nothing matched."
-                    : "Enter a word, URL, or tag to search."}
-                </p>
-              ) : null}
-              {page?.limited ? (
-                <p className="form-note">
-                  Showing the first 10 Library matches. Refine your search for
-                  more.
-                </p>
-              ) : null}
-            </div>
+                      ))
+                    : null}
+                  {!peopleResult?.loading &&
+                  peopleResult?.submitted &&
+                  !peopleResult.error &&
+                  !peopleResult.rows.length ? (
+                    <p className="muted search-empty">Nothing matched.</p>
+                  ) : null}
+                </div>
+              </form>
+            ) : (
+              <>
+                <label className="sr-only" htmlFor="search-input">
+                  Search your Library, projects, and quests
+                </label>
+                <div className="search-field">
+                  <Search size={18} aria-hidden="true" />
+                  <input
+                    id="search-input"
+                    autoComplete="off"
+                    ref={scopeInput}
+                    placeholder="Search Library, projects, quests…"
+                    value={query}
+                    onChange={(event) => {
+                      if (event.target.value.trim() !== term)
+                        setResultPage(null);
+                      setQuery(event.target.value);
+                    }}
+                  />
+                </div>
+                <div
+                  className="search-filters"
+                  role="group"
+                  aria-label="Search filters"
+                >
+                  <div className="search-type-filter">
+                    <label htmlFor="search-type">Type</label>
+                    <select
+                      id="search-type"
+                      value={filter}
+                      onChange={(event) => {
+                        const next = event.target.value as SearchType;
+                        setResultPage(null);
+                        setFilter(next);
+                        if (next === "project" || next === "quest") {
+                          setTag("");
+                        }
+                      }}
+                    >
+                      <option value="all">All</option>
+                      <option value="note">Notes</option>
+                      <option value="link">Links</option>
+                      <option value="project">Projects</option>
+                      <option value="quest">Quests</option>
+                    </select>
+                  </div>
+                  <label>
+                    Tag
+                    <input
+                      value={tag}
+                      disabled={workspaceOnly}
+                      placeholder="Any tag"
+                      onChange={(event) => {
+                        if (event.target.value.trim() !== tagFilter)
+                          setResultPage(null);
+                        setTag(event.target.value);
+                      }}
+                    />
+                  </label>
+                  <label className="search-check">
+                    <input
+                      type="checkbox"
+                      checked={includeArchived}
+                      onChange={(event) => {
+                        setResultPage(null);
+                        setIncludeArchived(event.target.checked);
+                      }}
+                    />{" "}
+                    Include archived
+                  </label>
+                </div>
+                <div className="search-results" aria-live="polite">
+                  {isSearching ? (
+                    <p className="muted search-empty">Searching…</p>
+                  ) : null}
+                  {searchError && (
+                    <div className="search-error">
+                      <p role="alert">{searchError}</p>
+                      <button
+                        type="button"
+                        className="button button-ghost"
+                        onClick={retrySearch}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                  {!isSearching && groups.length
+                    ? groups.map((group) => (
+                        <section
+                          className="search-group"
+                          key={group.kind}
+                          aria-labelledby={`search-group-${group.kind}`}
+                        >
+                          <h3 id={`search-group-${group.kind}`}>
+                            {group.label}
+                          </h3>
+                          {group.results.map((result) => (
+                            <SearchResultRow
+                              key={`${result.kind}-${result.id}`}
+                              result={result}
+                              onClose={onClose}
+                            />
+                          ))}
+                        </section>
+                      ))
+                    : null}
+                  {!isSearching && !groups.length && !searchError ? (
+                    <p className="muted search-empty">
+                      {hasCriteria
+                        ? "Nothing matched."
+                        : "Enter a word, URL, or tag to search."}
+                    </p>
+                  ) : null}
+                  {page?.limited ? (
+                    <p className="form-note">
+                      Showing the first 10 Library matches. Refine your search
+                      for more.
+                    </p>
+                  ) : null}
+                </div>
+              </>
+            )}
           </>
         )}
         <p className="form-note">Ctrl/Cmd + K · Escape to close</p>

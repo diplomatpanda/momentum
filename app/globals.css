@@ -661,6 +661,48 @@ dialog.dialog::backdrop {
   display: grid;
   gap: 12px;
 }
+.search-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.search-scope .secondary-button[aria-pressed="true"] {
+  border-color: var(--plum);
+  background: var(--surface-2);
+}
+.people-search-form {
+  display: grid;
+  gap: 12px;
+}
+.people-search-options {
+  display: grid;
+  gap: 7px;
+  max-height: min(34vh, 250px);
+  overflow: auto;
+  margin: 0;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.people-search-options legend {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.people-search-options label,
+.people-search-form .search-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.people-search-options input,
+.people-search-form .search-check input {
+  accent-color: var(--plum);
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
 .capture-form label {
   color: var(--ink);
   font-weight: 700;

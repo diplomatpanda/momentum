@@ -1,4 +1,5 @@
 import { getDb } from "./client";
+import { isItemId } from "./http";
 import type { PersonContactChannel, PersonMatchEvidence } from "./schema";
 export type { PersonContactChannel } from "./schema";
 
@@ -535,6 +536,100 @@ export async function listPersonOptions(ownerKey = "local") {
 
 export async function getPerson(id: string, ownerKey = "local") {
   return readPerson(getDb().sql, id, ownerKey);
+}
+
+const MAX_PERSON_SEARCH_IDS = 12;
+const MAX_PEOPLE_SEARCH_QUERY = 200;
+
+export type SelectedPersonSearchResult = PersonOption & {
+  organization: string | null;
+  contactChannels?: PersonContactChannel[];
+};
+
+export async function searchSelectedPeople(
+  input: unknown,
+): Promise<SelectedPersonSearchResult[]> {
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    throw new PersonInputError("Choose people to search.");
+  const { personIds, query, includeContacts } = input as Record<
+    string,
+    unknown
+  >;
+  if (
+    Object.keys(input).length !== 3 ||
+    !Array.isArray(personIds) ||
+    personIds.length < 1 ||
+    personIds.length > MAX_PERSON_SEARCH_IDS ||
+    new Set(personIds).size !== personIds.length ||
+    !personIds.every(
+      (id): id is string => isItemId(id) && id === id.toLowerCase(),
+    ) ||
+    typeof query !== "string" ||
+    /\p{Cc}/u.test(query) ||
+    !query.trim() ||
+    query.trim().length > MAX_PEOPLE_SEARCH_QUERY ||
+    typeof includeContacts !== "boolean"
+  ) {
+    throw new PersonInputError(
+      "Choose up to 12 people and enter a search term.",
+    );
+  }
+
+  const term = normalizePersonText(query);
+  const { sql } = getDb();
+  const identityMatches = sql`(
+    strpos(p.normalized_display_name, ${term}) > 0
+    OR strpos(lower(p.organization), ${term}) > 0
+    OR EXISTS (
+      SELECT 1 FROM person_aliases a
+      WHERE a.person_id = p.id AND a.owner_key = p.owner_key
+        AND strpos(a.normalized_alias, ${term}) > 0
+    )
+  )`;
+  const contactColumns = includeContacts
+    ? sql`, p.contact_channels, ${identityMatches} AS identity_matches`
+    : sql``;
+  const identityFilter = includeContacts ? sql`` : sql`AND ${identityMatches}`;
+  const matches = await sql<
+    {
+      id: string;
+      display_name: string;
+      organization: string | null;
+      contact_channels?: unknown;
+      identity_matches?: boolean | null;
+    }[]
+  >`
+    SELECT p.id, p.display_name, p.organization ${contactColumns}
+    FROM people p
+    WHERE p.owner_key = 'local' AND p.id = ANY(${personIds}::uuid[])
+      ${identityFilter}
+    ORDER BY p.normalized_display_name, p.id
+  `;
+  return matches.flatMap<SelectedPersonSearchResult>((row) => {
+    const identity = {
+      id: row.id,
+      displayName: row.display_name,
+      organization: row.organization,
+    };
+    if (!includeContacts) return [identity];
+    // The existing People reader handles both array and string-encoded
+    // contact JSON. Only explicitly selected local rows reached this branch.
+    const contactChannels = channels(row.contact_channels).map(
+      ({ kind, value, label }) => ({
+        kind,
+        value,
+        ...(typeof label === "string" ? { label } : {}),
+      }),
+    );
+    const matchesContact = contactChannels.some(
+      ({ value, label }) =>
+        normalizePersonText(value).includes(term) ||
+        (label !== undefined && normalizePersonText(label).includes(term)),
+    );
+    return row.identity_matches || matchesContact
+      ? [{ ...identity, contactChannels }]
+      : [];
+  });
 }
 
 export async function updatePerson(id: string, input: UpdatePersonInput) {

@@ -925,7 +925,7 @@ function relationshipHref(kind: "library" | "projects" | "quests", id: string) {
   return `/quests/${id}`;
 }
 
-export function PeopleView() {
+export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
   const [people, setPeople] = useState<Person[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -943,6 +943,15 @@ export function PeopleView() {
   const detailLoadSequence = useRef<Record<string, number>>({});
   const interactionOpeners = useRef<Record<string, HTMLButtonElement | null>>(
     {},
+  );
+  const focusedInitialPerson = useRef<string | null>(null);
+  const mounted = useRef(true);
+
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
   );
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -1092,6 +1101,42 @@ export function PeopleView() {
     if (!detail || detail.error) void loadPersonDetails(personId);
     if (!targetsLoaded && !targetsError) void loadTargets();
   };
+
+  useEffect(() => {
+    if (
+      !initialPersonId ||
+      loading ||
+      focusedInitialPerson.current === initialPersonId ||
+      !people.some((person) => person.id === initialPersonId)
+    )
+      return;
+    focusedInitialPerson.current = initialPersonId;
+    setExpandedPersonId(initialPersonId);
+    const personId = initialPersonId;
+    let active = true;
+    window.queueMicrotask(() => {
+      if (!active || focusedInitialPerson.current !== personId) return;
+      if (!details[personId] || details[personId].error)
+        void loadPersonDetails(personId);
+      if (!targetsLoaded && !targetsError) void loadTargets();
+    });
+    window.requestAnimationFrame(() => {
+      if (mounted.current && focusedInitialPerson.current === personId)
+        document.getElementById(`person-${personId}`)?.focus();
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    details,
+    initialPersonId,
+    loadPersonDetails,
+    loadTargets,
+    loading,
+    people,
+    targetsError,
+    targetsLoaded,
+  ]);
 
   const startInteraction = (personId: string, interaction?: Interaction) => {
     updateDetail(personId, (current) => ({
@@ -1660,7 +1705,12 @@ export function PeopleView() {
       {!loading && !error && people.length > 0 && (
         <div className="people-grid">
           {people.map((person) => (
-            <article className="people-card panel" key={person.id}>
+            <article
+              className="people-card panel"
+              id={`person-${person.id}`}
+              key={person.id}
+              tabIndex={-1}
+            >
               <div className="people-card-heading">
                 <div>
                   <span className="eyebrow">PERSON</span>
