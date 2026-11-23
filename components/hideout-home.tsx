@@ -78,9 +78,14 @@ function MovementEntry() {
         <h2 id="movement-entry-title">
           <CampIcon name="spark" /> Movement
         </h2>
-        <Link href="/movement">
-          Open guide <span aria-hidden="true">›</span>
-        </Link>
+        <div className="movement-entry-actions">
+          <Link href="/movement">
+            Open guide <span aria-hidden="true">›</span>
+          </Link>
+          <Link href="/movement?mode=briefing">
+            Draft briefing <span aria-hidden="true">›</span>
+          </Link>
+        </div>
       </div>
       <p>
         Ask a grounded question from selected project checkpoints or Library

@@ -13,6 +13,9 @@ type Detail = {
     reviewState: string | null;
     version: number;
     error: string | null;
+    runKind?: string;
+    previousRunId?: string | null;
+    simulated?: boolean;
   };
   request: {
     question: string;
@@ -22,10 +25,13 @@ type Detail = {
       version: number;
       body: string;
       kind: string;
+      href?: string;
     }[];
   };
   artifact: { body: string; checksum: string } | null;
   workerAvailable: boolean;
+  mode?: "guide" | "briefing" | "coordinator";
+  stale?: boolean;
 };
 
 export function MovementRun({ runId }: { runId: string }) {
@@ -80,7 +86,16 @@ export function MovementRun({ runId }: { runId: string }) {
       <Link className="back-link" href="/movement">
         ← Back to Movement
       </Link>
-      <p className="eyebrow">Movement guide · {detail.run.status}</p>
+      <p className="eyebrow">
+        Movement{" "}
+        {detail.mode ??
+          (detail.run.runKind === "assistant_briefing"
+            ? "briefing"
+            : detail.run.runKind === "assistant_coordinator"
+              ? "coordinator"
+              : "guide")}{" "}
+        · {detail.run.status}
+      </p>
       <h1 id="movement-run-title">{detail.request.question}</h1>
       {!detail.workerAvailable && (
         <p className="empty-note" role="status">
@@ -92,6 +107,20 @@ export function MovementRun({ runId }: { runId: string }) {
         <p className="empty-note" role="alert">
           <strong>Movement stopped</strong>
           <span>{detail.run.error}</span>
+        </p>
+      )}
+      {detail.stale && (
+        <p className="empty-note" role="alert">
+          <strong>Sources changed</strong>
+          <span>
+            Review the current bounded context before accepting this result.
+          </span>
+        </p>
+      )}
+      {detail.run.simulated === false && (
+        <p className="form-note">
+          OpenCode result · provider execution is recorded separately from
+          workspace changes.
         </p>
       )}
       {detail.artifact ? (
@@ -114,12 +143,24 @@ export function MovementRun({ runId }: { runId: string }) {
                 {source.title} · v{source.version}
               </strong>
               <p>{source.body}</p>
+              {source.href && <Link href={source.href}>Open source</Link>}
             </article>
           ))}
         </section>
       )}
       {detail.run.status === "completed" &&
-        detail.run.reviewState === "pending" && (
+        detail.run.reviewState === "pending" &&
+        (detail.mode === "coordinator" ||
+        detail.run.runKind === "assistant_coordinator" ? (
+          <div className="dialog-actions">
+            <Link
+              className="primary-button"
+              href={`/movement?mode=coordinator&runId=${runId}`}
+            >
+              Review coordinator proposal
+            </Link>
+          </div>
+        ) : (
           <div className="dialog-actions">
             <button className="primary-button" onClick={() => decide("accept")}>
               Save review
@@ -131,7 +172,17 @@ export function MovementRun({ runId }: { runId: string }) {
               Dismiss
             </button>
           </div>
-        )}
+        ))}
+      {detail.run.previousRunId && (
+        <div className="dialog-actions">
+          <Link
+            className="secondary-button"
+            href={`/movement?mode=${detail.mode ?? "guide"}&previousRunId=${detail.run.previousRunId}`}
+          >
+            Revise from this request
+          </Link>
+        </div>
+      )}
       {["queued", "running", "awaiting_approval"].includes(
         detail.run.status,
       ) && (

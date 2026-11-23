@@ -16,9 +16,7 @@ export default async function RunPage({
 }) {
   const { id } = await params;
   if (!isItemId(id)) notFound();
-  let kind:
-    "quest" | "library_enrichment" | "assistant_guide" | "unsupported" | null =
-    null;
+  let kind: Awaited<ReturnType<typeof getRunKind>> = null;
   try {
     kind = await getRunKind(id);
   } catch {
@@ -31,7 +29,10 @@ export default async function RunPage({
           All runs
         </Link>
       </nav>
-      {kind === "assistant_guide" ? (
+      {kind === "assistant_guide" ||
+      kind === "assistant_guide_live" ||
+      kind === "assistant_briefing" ||
+      kind === "assistant_coordinator" ? (
         <MovementRun runId={id} />
       ) : kind === "unsupported" ? (
         <UnsupportedRun runId={id} />
