@@ -15,6 +15,8 @@ type Row = Record<string, unknown>;
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SHA256 = /^[a-f0-9]{64}$/;
+const replacementKeys =
+  "prerequisiteEdits,projectEdits,questEdits,recommendations";
 
 export class CoordinatorEditError extends Error {
   readonly reason: "conflict" | "integrity" | "invalid" | "stale";
@@ -120,8 +122,7 @@ export function coordinatorEffectiveProposal(
         ]
           .sort()
           .join(",") ||
-      Object.keys(replacement).sort().join(",") !==
-        "projectEdits,questEdits,prerequisiteEdits,recommendations"
+      Object.keys(replacement).sort().join(",") !== replacementKeys
     )
       fail("integrity", "Coordinator edit event shape is invalid.");
     if (
@@ -283,10 +284,7 @@ export async function editCoordinatorInTransaction(
   if (effective.proposalVersion !== input.baseProposalVersion)
     fail("conflict", "Coordinator proposal changed since the edit preview.");
   const replacement = exactObject(input.replace, "replace");
-  if (
-    Object.keys(replacement).sort().join(",") !==
-    "projectEdits,questEdits,prerequisiteEdits,recommendations"
-  )
+  if (Object.keys(replacement).sort().join(",") !== replacementKeys)
     fail("invalid", "Coordinator edit replacement is incomplete.");
   const proposal = validateCoordinatorProposal({
     ...effective.proposal,
