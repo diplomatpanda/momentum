@@ -139,6 +139,18 @@ test(
           materialized.receipt.generatedProjectRequestId,
         );
         assert.equal(projectedOccurrence.generatedChildRequestIds.length, 1);
+        assert.equal(
+          projectedOccurrence.workspace.generatedProject.id,
+          materialized.receipt.projectId,
+        );
+        assert.equal(
+          projectedOccurrence.workspace.generatedProject.requestId,
+          materialized.receipt.generatedProjectRequestId,
+        );
+        assert.equal(
+          projectedOccurrence.workspace.generatedChildren[0].requestId,
+          projectedOccurrence.generatedChildRequestIds[0],
+        );
 
         await assert.rejects(
           () =>

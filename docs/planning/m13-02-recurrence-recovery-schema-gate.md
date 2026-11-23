@@ -48,10 +48,12 @@ The held projection now carries recurrence and occurrence `created_at` and
 whose canonical project/quest rows, source-template provenance, occurrence
 key, or generated request linkage cannot be found. Generated project children
 are ordered from pinned `quest_templates.position`, never a mutable workspace
-sort field. This is evidence only: the profile still does not serialize the
-full M20 project/quest rows (title, description, status, versions, and event
-history), so a clean-database restore must add that companion workspace
-closure before it can claim lossless recovery. No row is synthesized by this
+sort field. Each materialized occurrence now carries M20-compatible project
+and quest records with canonical IDs, request IDs, authored fields, versions,
+and timestamps; an explicit recurrence target carries its project record too.
+Project/quest event history, source-item closure, and other M20 companion rows
+remain outside this profile, so a clean-database restore must add those
+closures before it can claim lossless recovery. No row is synthesized by this
 projection.
 
 ## Required predecessor handoff

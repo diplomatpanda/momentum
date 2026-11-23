@@ -63,6 +63,7 @@ const RECORD_FIELDS = {
     "templateVersion",
     "targetProjectId",
     "targetProjectVersion",
+    "targetProject",
     "timezone",
     "startDate",
     "endDate",
@@ -90,6 +91,7 @@ const RECORD_FIELDS = {
     "generatedProjectRequestId",
     "generatedQuestRequestId",
     "generatedChildRequestIds",
+    "workspace",
     "createdAt",
     "updatedAt",
   ],
@@ -152,6 +154,11 @@ function exactKeys(value, expected, label) {
 function string(value, label) {
   if (typeof value !== "string" || value.length === 0)
     fail(`${label} must be a non-empty string`);
+  return value;
+}
+
+function text(value, label) {
+  if (typeof value !== "string") fail(`${label} must be a string`);
   return value;
 }
 
@@ -218,6 +225,76 @@ function instant(value, label) {
     fail(`${label} must be a UTC instant`);
 }
 
+const M20_PROJECT_FIELDS = [
+  "id",
+  "requestId",
+  "name",
+  "description",
+  "state",
+  "archivedFromState",
+  "lastDecision",
+  "nextAction",
+  "checkpointAt",
+  "createdAt",
+  "updatedAt",
+  "version",
+];
+const M20_QUEST_FIELDS = [
+  "id",
+  "requestId",
+  "projectId",
+  "title",
+  "notes",
+  "estimateMinutes",
+  "status",
+  "blockedReason",
+  "sourceItemId",
+  "createdAt",
+  "updatedAt",
+  "version",
+];
+
+function nullableString(value, label) {
+  if (value !== null && typeof value !== "string")
+    fail(`${label} must be a string or null`);
+}
+
+function validateM20Project(value, label) {
+  object(value, label);
+  exactKeys(value, M20_PROJECT_FIELDS, label);
+  uuid(value.id, `${label}.id`);
+  uuid(value.requestId, `${label}.requestId`);
+  text(value.name, `${label}.name`);
+  text(value.description, `${label}.description`);
+  text(value.state, `${label}.state`);
+  nullableString(value.archivedFromState, `${label}.archivedFromState`);
+  text(value.lastDecision, `${label}.lastDecision`);
+  text(value.nextAction, `${label}.nextAction`);
+  if (value.checkpointAt !== null)
+    instant(value.checkpointAt, `${label}.checkpointAt`);
+  instant(value.createdAt, `${label}.createdAt`);
+  instant(value.updatedAt, `${label}.updatedAt`);
+  positiveInt(value.version, `${label}.version`);
+}
+
+function validateM20Quest(value, label) {
+  object(value, label);
+  exactKeys(value, M20_QUEST_FIELDS, label);
+  uuid(value.id, `${label}.id`);
+  uuid(value.requestId, `${label}.requestId`);
+  nullableUuid(value.projectId, `${label}.projectId`);
+  text(value.title, `${label}.title`);
+  text(value.notes, `${label}.notes`);
+  if (value.estimateMinutes !== null)
+    positiveInt(value.estimateMinutes, `${label}.estimateMinutes`);
+  text(value.status, `${label}.status`);
+  nullableString(value.blockedReason, `${label}.blockedReason`);
+  nullableUuid(value.sourceItemId, `${label}.sourceItemId`);
+  instant(value.createdAt, `${label}.createdAt`);
+  instant(value.updatedAt, `${label}.updatedAt`);
+  positiveInt(value.version, `${label}.version`);
+}
+
 function hash(value, label) {
   if (typeof value !== "string" || !HASH.test(value))
     fail(`${label} must be a SHA-256 hash`);
@@ -279,6 +356,17 @@ function validateRecurrence(record, ownerKey, ids) {
       record.targetProjectVersion,
       "recurrence target project version",
     );
+  if (record.targetProjectId === null) {
+    if (record.targetProject !== null)
+      fail("recurrence target project evidence is unexpected");
+  } else {
+    validateM20Project(record.targetProject, "recurrence target project");
+    if (
+      record.targetProject.id !== record.targetProjectId ||
+      record.targetProject.version !== record.targetProjectVersion
+    )
+      fail("recurrence target project evidence does not match its pin");
+  }
   string(record.timezone, "recurrence timezone");
   validDate(record.startDate, "recurrence startDate");
   nullableDate(record.endDate, "recurrence endDate");
@@ -413,6 +501,35 @@ function validateOccurrence(record, ownerKey, ids) {
     fail("occurrence effectiveDueOn precedes effectiveScheduledOn");
   instant(record.createdAt, "occurrence createdAt");
   instant(record.updatedAt, "occurrence updatedAt");
+  object(record.workspace, "occurrence workspace");
+  exactKeys(
+    record.workspace,
+    ["generatedProject", "generatedQuest", "generatedChildren"],
+    "occurrence workspace",
+  );
+  if (
+    record.workspace.generatedProject !== null &&
+    record.workspace.generatedQuest !== null
+  )
+    fail("occurrence workspace has multiple generated roots");
+  if (!Array.isArray(record.workspace.generatedChildren))
+    fail("occurrence workspace generated children must be an array");
+  if (record.workspace.generatedProject !== null)
+    validateM20Project(
+      record.workspace.generatedProject,
+      "occurrence workspace generated project",
+    );
+  if (record.workspace.generatedQuest !== null)
+    validateM20Quest(
+      record.workspace.generatedQuest,
+      "occurrence workspace generated quest",
+    );
+  record.workspace.generatedChildren.forEach((child, index) =>
+    validateM20Quest(
+      child,
+      `occurrence workspace generated children[${index}]`,
+    ),
+  );
   ids.occurrences.set(record.id, record);
 }
 
@@ -583,6 +700,40 @@ function validateCrossReferences(records, ids, ownerKey) {
       )
         fail("standalone quest occurrence provenance is invalid");
       const root = ids.templateRoots.get(recurrence.templateId);
+      const workspace = occurrence.workspace;
+      if (occurrence.state === "pending" || occurrence.state === "skipped") {
+        if (
+          workspace.generatedProject !== null ||
+          workspace.generatedQuest !== null ||
+          workspace.generatedChildren.length
+        )
+          fail("non-materialized occurrence has workspace evidence");
+      } else if (expectedProject) {
+        if (
+          workspace.generatedProject === null ||
+          workspace.generatedQuest !== null ||
+          workspace.generatedProject.id !== occurrence.instanceProjectId ||
+          workspace.generatedProject.requestId !==
+            occurrence.generatedProjectRequestId ||
+          workspace.generatedChildren.length !== root.children.length
+        )
+          fail("generated project workspace evidence is incomplete");
+        for (const [index, child] of workspace.generatedChildren.entries()) {
+          if (
+            child.projectId !== occurrence.instanceProjectId ||
+            child.requestId !== occurrence.generatedChildRequestIds[index]
+          )
+            fail("generated child workspace evidence is incomplete");
+        }
+      } else if (
+        workspace.generatedProject !== null ||
+        workspace.generatedQuest === null ||
+        workspace.generatedQuest.id !== occurrence.instanceQuestId ||
+        workspace.generatedQuest.requestId !==
+          occurrence.generatedQuestRequestId ||
+        workspace.generatedChildren.length
+      )
+        fail("generated quest workspace evidence is incomplete");
       const expectedRoot = deterministicGeneratedRequestId({
         ownerKey,
         recurrenceId: recurrence.id,
@@ -865,6 +1016,47 @@ function databaseJson(value, label) {
   return object(value, label);
 }
 
+function projectWorkspaceProject(row) {
+  return {
+    id: String(row.id),
+    requestId: String(row.request_id),
+    name: String(row.name),
+    description: String(row.description ?? ""),
+    state: String(row.state),
+    archivedFromState:
+      row.archived_from_state == null ? null : String(row.archived_from_state),
+    lastDecision: String(row.last_decision ?? ""),
+    nextAction: String(row.next_action ?? ""),
+    checkpointAt:
+      row.checkpoint_at == null
+        ? null
+        : databaseText(row.checkpoint_at, "workspace project checkpointAt"),
+    createdAt: databaseText(row.created_at, "workspace project createdAt"),
+    updatedAt: databaseText(row.updated_at, "workspace project updatedAt"),
+    version: Number(row.version),
+  };
+}
+
+function projectWorkspaceQuest(row) {
+  return {
+    id: String(row.id),
+    requestId: String(row.request_id),
+    projectId: row.project_id == null ? null : String(row.project_id),
+    title: String(row.title),
+    notes: String(row.notes ?? ""),
+    estimateMinutes:
+      row.estimate_minutes == null ? null : Number(row.estimate_minutes),
+    status: String(row.status),
+    blockedReason:
+      row.blocked_reason == null ? null : String(row.blocked_reason),
+    sourceItemId:
+      row.source_item_id == null ? null : String(row.source_item_id),
+    createdAt: databaseText(row.created_at, "workspace quest createdAt"),
+    updatedAt: databaseText(row.updated_at, "workspace quest updatedAt"),
+    version: Number(row.version),
+  };
+}
+
 function generatedEventType(value) {
   const prefix = "recurrence_";
   if (typeof value !== "string" || !value.startsWith(prefix))
@@ -919,7 +1111,7 @@ function projectTemplateChild(row, rootTemplateId) {
   };
 }
 
-function projectRecurrenceRow(row) {
+function projectRecurrenceRow(row, targetProject) {
   const weekdays = Array.isArray(row.weekdays) ? row.weekdays.map(String) : [];
   return {
     ownerKey: String(row.owner_key),
@@ -935,6 +1127,7 @@ function projectRecurrenceRow(row) {
       row.target_project_version == null
         ? null
         : Number(row.target_project_version),
+    targetProject,
     timezone: String(row.timezone),
     startDate: databaseDate(row.start_date, "recurrence start date"),
     endDate:
@@ -957,7 +1150,7 @@ function projectRecurrenceRow(row) {
   };
 }
 
-function projectOccurrenceRow(row, childRequestIds) {
+function projectOccurrenceRow(row, childRequestIds, workspace) {
   return {
     ownerKey: String(row.owner_key),
     id: String(row.id),
@@ -987,6 +1180,7 @@ function projectOccurrenceRow(row, childRequestIds) {
         ? null
         : String(row.generated_quest_request_id),
     generatedChildRequestIds: childRequestIds,
+    workspace,
     createdAt: databaseText(row.created_at, "occurrence createdAt"),
     updatedAt: databaseText(row.updated_at, "occurrence updatedAt"),
   };
@@ -1138,6 +1332,22 @@ export async function readRecurrenceProfileFromDatabase(
       if (rows.length !== 1) fail("pinned quest template is missing or stale");
       templateRow = rows[0];
     } else fail("unsupported recurrence mode");
+    let targetProject = null;
+    if (recurrenceRow.target_project_id != null) {
+      const targetRows = await tx`
+        SELECT id,request_id,name,description,state,archived_from_state,
+               last_decision,next_action,checkpoint_at,created_at,updated_at,version
+        FROM projects
+        WHERE owner_key=${ownerKey} AND id=${recurrenceRow.target_project_id}
+      `;
+      if (
+        targetRows.length !== 1 ||
+        Number(targetRows[0].version) !==
+          Number(recurrenceRow.target_project_version)
+      )
+        fail("target project closure is missing or stale");
+      targetProject = projectWorkspaceProject(targetRows[0]);
+    }
     const childIds = childRows.map((row) => String(row.id));
     const records = [
       {
@@ -1148,7 +1358,10 @@ export async function readRecurrenceProfileFromDatabase(
         type: "template_child",
         record: projectTemplateChild(row, templateId),
       })),
-      { type: "recurrence", record: projectRecurrenceRow(recurrenceRow) },
+      {
+        type: "recurrence",
+        record: projectRecurrenceRow(recurrenceRow, targetProject),
+      },
     ];
     const occurrenceById = new Map();
     const occurrenceRows = await tx`
@@ -1158,10 +1371,13 @@ export async function readRecurrenceProfileFromDatabase(
     `;
     for (const row of occurrenceRows) {
       let childRequests = [];
+      let generatedProject = null;
+      let generatedQuest = null;
       if (mode === "project") {
         childRequests = await tx`
-          SELECT q.id AS quest_id,
-                 q.project_id,
+          SELECT q.id AS quest_id,q.request_id,q.project_id,q.title,q.notes,
+                 q.estimate_minutes,q.status,q.blocked_reason,q.source_item_id,
+                 q.created_at,q.updated_at,q.version,
                  q.recurrence_generated_request_id,
                  q.source_template_id,
                  q.source_template_kind,
@@ -1182,7 +1398,9 @@ export async function readRecurrenceProfileFromDatabase(
           if (row.instance_project_id == null)
             fail("materialized project occurrence has no generated project");
           const projectRows = await tx`
-            SELECT id,recurrence_id,recurrence_occurrence_key,
+            SELECT id,request_id,name,description,state,archived_from_state,
+                   last_decision,next_action,checkpoint_at,created_at,updated_at,version,
+                   recurrence_id,recurrence_occurrence_key,
                    recurrence_generated_request_id,source_template_id,
                    source_template_kind,source_template_version
             FROM projects
@@ -1201,6 +1419,7 @@ export async function readRecurrenceProfileFromDatabase(
               String(row.generated_project_request_id)
           )
             fail("generated project provenance is incomplete");
+          generatedProject = projectWorkspaceProject(projectRows[0]);
           if (childRequests.length !== childIds.length)
             fail("generated quest closure is incomplete");
           const childById = new Map(
@@ -1227,7 +1446,9 @@ export async function readRecurrenceProfileFromDatabase(
         if (row.instance_quest_id == null)
           fail("materialized quest occurrence has no generated quest");
         const questRows = await tx`
-          SELECT id,project_id,recurrence_id,recurrence_occurrence_key,
+          SELECT id,request_id,project_id,title,notes,estimate_minutes,status,
+                 blocked_reason,source_item_id,created_at,updated_at,version,
+                 recurrence_id,recurrence_occurrence_key,
                  recurrence_generated_request_id,source_template_id,
                  source_template_kind,source_template_version
           FROM quests
@@ -1240,18 +1461,29 @@ export async function readRecurrenceProfileFromDatabase(
             String(row.occurrence_key) ||
           String(questRows[0].recurrence_generated_request_id) !==
             String(row.generated_quest_request_id) ||
+          String(questRows[0].project_id ?? "") !==
+            String(recurrenceRow.target_project_id ?? "") ||
           String(questRows[0].source_template_id) !== templateId ||
           String(questRows[0].source_template_kind) !== "quest" ||
           Number(questRows[0].source_template_version) !==
             Number(recurrenceRow.template_version)
         )
           fail("generated quest provenance is incomplete");
+        generatedQuest = projectWorkspaceQuest(questRows[0]);
       }
+      const workspace = {
+        generatedProject,
+        generatedQuest,
+        generatedChildren: childRequests.map((child) =>
+          projectWorkspaceQuest(child),
+        ),
+      };
       const occurrenceRecord = projectOccurrenceRow(
         row,
         childRequests.map((child) =>
           String(child.recurrence_generated_request_id),
         ),
+        workspace,
       );
       occurrenceById.set(occurrenceRecord.id, occurrenceRecord);
       records.push({
@@ -1341,6 +1573,39 @@ export function createSyntheticRecurrenceProfileFixture() {
     generatedProjectRequestId,
     generatedQuestRequestId: null,
     generatedChildRequestIds: [generatedChildRequestId],
+    workspace: {
+      generatedProject: {
+        id: "00000000-0000-4000-8000-000000000007",
+        requestId: generatedProjectRequestId,
+        name: "Synthetic recurring project",
+        description: "Synthetic project instance",
+        state: "idea",
+        archivedFromState: null,
+        lastDecision: "",
+        nextAction: "",
+        checkpointAt: null,
+        createdAt: "2026-03-02T12:00:00.000Z",
+        updatedAt: "2026-03-02T12:00:00.000Z",
+        version: 1,
+      },
+      generatedQuest: null,
+      generatedChildren: [
+        {
+          id: "00000000-0000-4000-8000-000000000009",
+          requestId: generatedChildRequestId,
+          projectId: "00000000-0000-4000-8000-000000000007",
+          title: "Synthetic quest",
+          notes: "Synthetic quest instance",
+          estimateMinutes: 15,
+          status: "ready",
+          blockedReason: null,
+          sourceItemId: null,
+          createdAt: "2026-03-02T12:00:00.000Z",
+          updatedAt: "2026-03-02T12:00:00.000Z",
+          version: 1,
+        },
+      ],
+    },
     createdAt: "2026-03-02T12:00:00.000Z",
     updatedAt: "2026-03-02T12:30:00.000Z",
   };
@@ -1402,6 +1667,7 @@ export function createSyntheticRecurrenceProfileFixture() {
         templateVersion: 3,
         targetProjectId: null,
         targetProjectVersion: null,
+        targetProject: null,
         timezone: "UTC",
         startDate: "2026-03-02",
         endDate: null,

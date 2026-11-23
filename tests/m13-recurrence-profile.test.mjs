@@ -94,6 +94,16 @@ test("validator rejects checksum-preserving tampering of recurrence provenance",
       },
     ],
     [
+      "workspace request linkage",
+      (profile) => {
+        record(
+          profile,
+          "recurrence_occurrence",
+        ).workspace.generatedChildren[0].requestId =
+          "00000000-0000-4000-8000-000000000099";
+      },
+    ],
+    [
       "changed immutable original date",
       (profile) => {
         record(profile, "recurrence_occurrence").originalScheduledOn =
