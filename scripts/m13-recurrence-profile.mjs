@@ -43,15 +43,28 @@ export const RECURRENCE_COMMAND_EVENT_TYPES = Object.freeze({
   series_update: "series_updated",
 });
 const RECORD_FIELDS = {
-  template_root: ["ownerKey", "id", "version", "kind", "children", "payload"],
+  template_root: [
+    "ownerKey",
+    "id",
+    "requestId",
+    "version",
+    "kind",
+    "children",
+    "payload",
+    "createdAt",
+    "updatedAt",
+  ],
   template_child: [
     "ownerKey",
     "id",
+    "requestId",
     "version",
     "rootTemplateId",
     "kind",
     "position",
     "payload",
+    "createdAt",
+    "updatedAt",
   ],
   recurrence: [
     "ownerKey",
@@ -313,6 +326,7 @@ function ensureOwner(record, ownerKey) {
 function validateTemplateRoot(record, ownerKey, ids) {
   ensureOwner(record, ownerKey);
   uuid(record.id, "template root id");
+  uuid(record.requestId, "template root request id");
   positiveInt(record.version, "template root version");
   if (!["project", "quest"].includes(record.kind))
     fail("template root kind is invalid");
@@ -322,17 +336,22 @@ function validateTemplateRoot(record, ownerKey, ids) {
     fail("template root children repeat an id");
   record.children.forEach((id) => uuid(id, "template child id"));
   object(record.payload, "template root payload");
+  instant(record.createdAt, "template root createdAt");
+  instant(record.updatedAt, "template root updatedAt");
   ids.templateRoots.set(record.id, record);
 }
 
 function validateTemplateChild(record, ownerKey, ids) {
   ensureOwner(record, ownerKey);
   uuid(record.id, "template child id");
+  uuid(record.requestId, "template child request id");
   positiveInt(record.version, "template child version");
   uuid(record.rootTemplateId, "template child root id");
   if (record.kind !== "quest") fail("template child kind is invalid");
   boundedInt(record.position, "template child position", 0, 2147483647);
   object(record.payload, "template child payload");
+  instant(record.createdAt, "template child createdAt");
+  instant(record.updatedAt, "template child updatedAt");
   ids.templateChildren.set(record.id, record);
 }
 
@@ -1071,6 +1090,7 @@ function projectTemplateRoot(row, mode, children) {
   const root = {
     ownerKey: String(row.owner_key),
     id: String(row.id),
+    requestId: String(row.request_id),
     version: Number(row.version),
     kind: mode,
     children,
@@ -1088,6 +1108,8 @@ function projectTemplateRoot(row, mode, children) {
               row.blocked_reason == null ? null : String(row.blocked_reason),
             position: Number(row.position),
           },
+    createdAt: databaseText(row.created_at, "template root createdAt"),
+    updatedAt: databaseText(row.updated_at, "template root updatedAt"),
   };
   return root;
 }
@@ -1096,6 +1118,7 @@ function projectTemplateChild(row, rootTemplateId) {
   return {
     ownerKey: String(row.owner_key),
     id: String(row.id),
+    requestId: String(row.request_id),
     version: Number(row.version),
     rootTemplateId,
     kind: "quest",
@@ -1108,6 +1131,8 @@ function projectTemplateChild(row, rootTemplateId) {
       blockedReason:
         row.blocked_reason == null ? null : String(row.blocked_reason),
     },
+    createdAt: databaseText(row.created_at, "template child createdAt"),
+    updatedAt: databaseText(row.updated_at, "template child updatedAt"),
   };
 }
 
@@ -1637,10 +1662,13 @@ export function createSyntheticRecurrenceProfileFixture() {
       record: {
         ownerKey,
         id: templateId,
+        requestId: "00000000-0000-4000-8000-000000000010",
         version: 3,
         kind: "project",
         children: [childId],
         payload: { title: "Synthetic recurring project" },
+        createdAt: "2026-03-01T12:00:00.000Z",
+        updatedAt: "2026-03-01T12:00:00.000Z",
       },
     },
     {
@@ -1648,11 +1676,14 @@ export function createSyntheticRecurrenceProfileFixture() {
       record: {
         ownerKey,
         id: childId,
+        requestId: "00000000-0000-4000-8000-000000000011",
         version: 2,
         rootTemplateId: templateId,
         kind: "quest",
         position: 0,
         payload: { title: "Synthetic quest" },
+        createdAt: "2026-03-01T12:00:00.000Z",
+        updatedAt: "2026-03-01T12:00:00.000Z",
       },
     },
     {
