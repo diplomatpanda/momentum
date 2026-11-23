@@ -428,12 +428,12 @@ test("rejects foreign endpoints and keeps canonical source links through the res
     await expect(
       sql`UPDATE content_items SET owner_key='other' WHERE id=${memory.id}`,
     ).rejects.toMatchObject({ code: "23514" });
-    const foreignItem = await (
+    const localItems = await (
       await request.get("/api/library/memories")
     ).json();
-    expect(
-      foreignItem.items.map((item: { id: string }) => item.id),
-    ).not.toContain(memory.id);
+    expect(localItems.items.map((item: { id: string }) => item.id)).toContain(
+      memory.id,
+    );
     await page.setViewportSize({ width: 393, height: 844 });
     await page.goto("/library");
     await page.getByRole("link", { name: "Memories", exact: true }).focus();
