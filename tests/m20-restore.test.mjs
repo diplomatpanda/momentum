@@ -29,7 +29,16 @@ async function tempDirectory() {
   return mkdtemp(join(tmpdir(), "momentum-m20-restore-"));
 }
 
+async function removeLedgerSchema(sql) {
+  await sql`DROP TABLE IF EXISTS import_operation_receipts`;
+  await sql`DROP TABLE IF EXISTS import_blob_leases`;
+  await sql`DROP TABLE IF EXISTS import_ledger_entries`;
+  await sql`DROP TABLE IF EXISTS import_batches`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0026_synthetic_import_ledger'`;
+}
+
 async function removeCollectionsSchema(sql) {
+  await removeLedgerSchema(sql);
   await sql`DROP TABLE IF EXISTS review_collection_action_receipts`;
   await sql`DROP TABLE IF EXISTS review_collection_members`;
   await sql`DROP TABLE IF EXISTS review_collections`;
@@ -1383,6 +1392,104 @@ test(
             0,
           );
           await assert.rejects(() => readFile(assetRoot), { code: "ENOENT" });
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "0026 restore accepts the exact empty ledger schema",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "ledger-empty-target");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticGroupingMediaFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_ledger_empty",
+        async (database) => {
+          const [migration] = await database.sql`
+            SELECT id FROM schema_migrations
+            WHERE id = '0026_synthetic_import_ledger'
+          `;
+          assert.equal(migration.id, "0026_synthetic_import_ledger");
+          const [ledgerCounts] = await database.sql`
+            SELECT
+              (SELECT count(*)::int FROM import_batches) AS batches,
+              (SELECT count(*)::int FROM import_ledger_entries) AS entries,
+              (SELECT count(*)::int FROM import_blob_leases) AS leases,
+              (SELECT count(*)::int FROM import_operation_receipts) AS receipts
+          `;
+          assert.deepEqual(
+            { ...ledgerCounts },
+            { batches: 0, entries: 0, leases: 0, receipts: 0 },
+          );
+          const result = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+            assetRoot,
+          });
+          assert.equal(result.mode, "restored");
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "0026 restore rejects nonempty ledger state before provisioning bytes",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "ledger-nonempty-target");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticGroupingMediaFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_ledger_nonempty",
+        async (database) => {
+          const batchId = randomUUID();
+          await database.sql`
+            INSERT INTO import_batches
+              (id, schema_version, source_kind, fixture_revision,
+               source_fingerprint, manifest_checksum, mapping_fingerprint,
+               permission_snapshot, permission_snapshot_checksum)
+            VALUES
+              (${batchId}, 1, 'synthetic-vault-fixture', 'm26-test',
+               ${"1".repeat(64)}, ${"2".repeat(64)}, ${"3".repeat(64)},
+               '{}'::jsonb, ${"4".repeat(64)})
+          `;
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: database.restoreSandbox,
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /durable M26 synthetic import state outside the portable restore contract/,
+          );
+          const [retained] = await database.sql`
+            SELECT fixture_revision FROM import_batches WHERE id=${batchId}
+          `;
+          assert.equal(retained.fixture_revision, "m26-test");
+          assert.equal(
+            (await database.sql`SELECT count(*)::int AS count FROM projects`)[0]
+              .count,
+            0,
+          );
+          await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
         },
       );
     } finally {

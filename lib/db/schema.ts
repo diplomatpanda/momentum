@@ -739,6 +739,191 @@ export const noteRelations = pgTable(
 
 export type NoteRelation = typeof noteRelations.$inferSelect;
 
+export const importBatches = pgTable(
+  "import_batches",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    schemaVersion: integer("schema_version").notNull(),
+    sourceKind: text("source_kind").notNull(),
+    fixtureRevision: text("fixture_revision").notNull(),
+    sourceFingerprint: text("source_fingerprint").notNull(),
+    manifestChecksum: text("manifest_checksum").notNull(),
+    mappingFingerprint: text("mapping_fingerprint").notNull(),
+    permissionSnapshot: jsonb("permission_snapshot")
+      .$type<Record<string, unknown>>()
+      .notNull(),
+    permissionSnapshotChecksum: text("permission_snapshot_checksum").notNull(),
+    state: text("state").notNull().default("pending"),
+    expectedCounts: jsonb("expected_counts")
+      .$type<Record<string, number>>()
+      .notNull()
+      .default({}),
+    actualCounts: jsonb("actual_counts")
+      .$type<Record<string, number>>()
+      .notNull()
+      .default({}),
+    leaseOwner: text("lease_owner"),
+    leaseFence: bigint("lease_fence", { mode: "number" }).notNull().default(0),
+    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+    applyReceiptChecksum: text("apply_receipt_checksum"),
+    rollbackReceiptChecksum: text("rollback_receipt_checksum"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    appliedAt: timestamp("applied_at", { withTimezone: true }),
+    reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
+    rolledBackAt: timestamp("rolled_back_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    identityIdx: unique("import_batches_identity_idx").on(
+      table.ownerKey,
+      table.sourceKind,
+      table.sourceFingerprint,
+      table.manifestChecksum,
+      table.mappingFingerprint,
+    ),
+  }),
+);
+
+export type ImportBatch = typeof importBatches.$inferSelect;
+
+export const importLedgerEntries = pgTable(
+  "import_ledger_entries",
+  {
+    id: uuid("id").primaryKey(),
+    batchId: uuid("batch_id").notNull(),
+    sequence: integer("sequence").notNull(),
+    sourceKey: text("source_key").notNull(),
+    entryKind: text("entry_kind").notNull(),
+    sourcePath: text("source_path").notNull(),
+    sourceChecksum: text("source_checksum").notNull(),
+    occurrenceLocator: text("occurrence_locator"),
+    destinationKind: text("destination_kind"),
+    destinationId: uuid("destination_id"),
+    canonicalRelationId: uuid("canonical_relation_id"),
+    plannedFingerprint: text("planned_fingerprint").notNull(),
+    observedVersion: integer("observed_version"),
+    decision: text("decision").notNull(),
+    status: text("status").notNull().default("planned"),
+    candidateDestinations: jsonb("candidate_destinations")
+      .$type<unknown[]>()
+      .notNull()
+      .default([]),
+    provenance: jsonb("provenance")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    beforeSnapshot: jsonb("before_snapshot").$type<
+      Record<string, unknown> | null
+    >(),
+    afterSnapshot: jsonb("after_snapshot").$type<
+      Record<string, unknown> | null
+    >(),
+    reasonCode: text("reason_code"),
+    reasonEvidence: jsonb("reason_evidence")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    retryClass: text("retry_class"),
+    operationReceiptChecksum: text("operation_receipt_checksum"),
+    blobChecksumSha256: text("blob_checksum_sha256"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    batchStatusIdx: index("import_ledger_batch_status_idx").on(
+      table.batchId,
+      table.status,
+      table.sequence,
+    ),
+    blobChecksumIdx: index("import_ledger_blob_checksum_idx").on(
+      table.blobChecksumSha256,
+    ),
+  }),
+);
+
+export type ImportLedgerEntry = typeof importLedgerEntries.$inferSelect;
+
+export const importBlobLeases = pgTable(
+  "import_blob_leases",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    batchId: uuid("batch_id").notNull(),
+    checksumSha256: text("checksum_sha256").notNull(),
+    leaseOwner: text("lease_owner").notNull(),
+    leaseFence: bigint("lease_fence", { mode: "number" }).notNull(),
+    state: text("state").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    renewedAt: timestamp("renewed_at", { withTimezone: true }).notNull(),
+    byteSize: bigint("byte_size", { mode: "number" }).notNull(),
+    sourceChecksum: text("source_checksum").notNull(),
+    sourceKey: text("source_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    primary: primaryKey({
+      columns: [table.ownerKey, table.batchId, table.checksumSha256],
+    }),
+    checksumStateIdx: index("import_blob_leases_checksum_state_idx").on(
+      table.ownerKey,
+      table.checksumSha256,
+      table.state,
+      table.expiresAt,
+    ),
+  }),
+);
+
+export type ImportBlobLease = typeof importBlobLeases.$inferSelect;
+
+export const importOperationReceipts = pgTable(
+  "import_operation_receipts",
+  {
+    id: uuid("id").primaryKey(),
+    batchId: uuid("batch_id").notNull(),
+    sequence: integer("sequence").notNull(),
+    entryId: uuid("entry_id").notNull(),
+    operation: text("operation").notNull(),
+    requestId: uuid("request_id").notNull().unique(),
+    beforeFingerprint: text("before_fingerprint"),
+    afterFingerprint: text("after_fingerprint"),
+    result: text("result").notNull(),
+    reasonCode: text("reason_code"),
+    receiptChecksum: text("receipt_checksum").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    operationEntryIdx: unique(
+      "import_receipts_batch_operation_entry_idx",
+    ).on(table.batchId, table.operation, table.entryId),
+    operationSequenceIdx: unique(
+      "import_receipts_batch_operation_sequence_idx",
+    ).on(table.batchId, table.operation, table.sequence),
+    batchSequenceIdx: index("import_receipts_batch_sequence_idx").on(
+      table.batchId,
+      table.sequence,
+      table.operation,
+    ),
+  }),
+);
+
+export type ImportOperationReceipt =
+  typeof importOperationReceipts.$inferSelect;
+
 export const reviewCollections = pgTable(
   "review_collections",
   {

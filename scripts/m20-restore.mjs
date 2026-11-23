@@ -60,6 +60,7 @@ const RELEVANCE_MIGRATION = "0022_relevance_suggestions";
 const TEMPLATES_MIGRATION = "0023_workspace_templates";
 const INTERACTIONS_MIGRATION = "0024_people_interactions";
 const COLLECTIONS_MIGRATION = "0025_review_collections";
+const LEDGER_MIGRATION = "0026_synthetic_import_ledger";
 const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
@@ -122,6 +123,12 @@ const COLLECTIONS_PUBLIC_TABLES = [
   "review_collections",
   "review_collection_members",
   "review_collection_action_receipts",
+];
+const LEDGER_PUBLIC_TABLES = [
+  "import_batches",
+  "import_ledger_entries",
+  "import_blob_leases",
+  "import_operation_receipts",
 ];
 const EMPTY_OPERATIONAL_TABLES = [
   "run_approvals",
@@ -887,12 +894,21 @@ async function assertDisposableDestination(tx, state) {
     ...templateMigrationIds,
     INTERACTIONS_MIGRATION,
   ];
+  const ledgerMigrationIds = [
+    ...interactionsMigrationIds,
+    COLLECTIONS_MIGRATION,
+    LEDGER_MIGRATION,
+  ];
   const hasCollectionsSchema =
     canonicalJson(migrationIds) ===
-    canonicalJson([...interactionsMigrationIds, COLLECTIONS_MIGRATION]);
+    canonicalJson([...interactionsMigrationIds, COLLECTIONS_MIGRATION]) ||
+    canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds);
+  const hasLedgerSchema =
+    canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds);
   const hasInteractionsSchema =
     canonicalJson(migrationIds) === canonicalJson(interactionsMigrationIds) ||
-    hasCollectionsSchema;
+    hasCollectionsSchema ||
+    hasLedgerSchema;
   const hasTemplateSchema =
     canonicalJson(migrationIds) === canonicalJson(templateMigrationIds) ||
     hasInteractionsSchema;
@@ -901,14 +917,16 @@ async function assertDisposableDestination(tx, state) {
     hasTemplateSchema;
   const hasPeopleSchema =
     canonicalJson(migrationIds) === canonicalJson(peopleMigrationIds) ||
-    hasRelevanceSchema;
+    hasRelevanceSchema ||
+    hasLedgerSchema;
   if (
     !coreMigrations &&
     !movementMigrations &&
     !groupingMigrations &&
     !noteRelationMigrations &&
     !groupingNoteRelationMigrations &&
-    !hasPeopleSchema
+    !hasPeopleSchema &&
+    !hasLedgerSchema
   )
     throw new Error(
       "destination migration set is not the exact disposable set",
@@ -939,6 +957,7 @@ async function assertDisposableDestination(tx, state) {
     ...(hasRelevanceSchema ? ["discover_relevance_decisions"] : []),
     ...(hasInteractionsSchema ? INTERACTIONS_PUBLIC_TABLES : []),
     ...(hasCollectionsSchema ? COLLECTIONS_PUBLIC_TABLES : []),
+    ...(hasLedgerSchema ? LEDGER_PUBLIC_TABLES : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -955,6 +974,20 @@ async function assertDisposableDestination(tx, state) {
     if (collectionState?.present !== false)
       throw new Error(
         "destination contains durable review collection state outside the portable restore contract",
+      );
+  }
+  if (hasLedgerSchema) {
+    const [ledgerState] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM import_batches
+        UNION ALL SELECT 1 FROM import_ledger_entries
+        UNION ALL SELECT 1 FROM import_blob_leases
+        UNION ALL SELECT 1 FROM import_operation_receipts
+      ) AS present
+    `;
+    if (ledgerState?.present !== false)
+      throw new Error(
+        "destination contains durable M26 synthetic import state outside the portable restore contract",
       );
   }
   if (hasMovementSchema) {
