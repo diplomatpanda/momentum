@@ -261,7 +261,7 @@ test(
       const supportedExecutionKey = randomUUID();
       const supportedRequestId = randomUUID();
       await sql`UPDATE agent_runs SET status='running',execution_key=${supportedExecutionKey},
-        native_session_id=${supportedRequestId},next_step_at=now()
+        native_session_id=${supportedRequestId},next_step_at=now()+interval '30 seconds'
         WHERE id=${supported.runId}`;
       await enqueueWorkstationRequest(sql, {
         runnerId,
@@ -280,10 +280,14 @@ test(
 
       const worker = createWorker(url, new HarnessRegistry([]));
       try {
+        await sql`UPDATE agent_runs SET next_step_at=now()-interval '1 second'
+          WHERE id=${supported.runId}`;
         assert.deepEqual(await worker.runOnce(), {
           processed: false,
           status: "idle",
         });
+        await sql`UPDATE agent_runs SET next_step_at=now()+interval '30 seconds'
+          WHERE id=${supported.runId}`;
         assert.equal(await claimWorkstationRequest(sql, runnerId), null);
         const [supportedRow] =
           await sql`SELECT status,next_step,version FROM agent_runs WHERE id=${supported.runId}`;
