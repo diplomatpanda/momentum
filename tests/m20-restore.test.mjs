@@ -1138,6 +1138,34 @@ test(
             SELECT count(*) AS relations FROM note_relations
           `;
           assert.equal(Number(count.relations), 4);
+
+          const [quest] =
+            await database.sql`SELECT id FROM quests ORDER BY id LIMIT 1`;
+          const templateId = randomUUID();
+          await database.sql`
+            UPDATE quests
+            SET source_template_id=${templateId}, source_template_kind='quest', source_template_version=1
+            WHERE id=${quest.id}
+          `;
+          const replayAssets = join(root, "post-restore-provenance-assets");
+          const replaySandbox = await database.openRestoreSandbox();
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: replaySandbox,
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot: replayAssets,
+              }),
+            /workspace template provenance outside the portable restore contract/,
+          );
+          await assert.rejects(() => readFile(replayAssets), {
+            code: "ENOENT",
+          });
+          const [retained] = await database.sql`
+            SELECT source_template_id FROM quests WHERE id=${quest.id}
+          `;
+          assert.equal(retained.source_template_id, templateId);
         },
       );
 
