@@ -8,12 +8,13 @@ export type MemoryFilters = {
   tag?: string;
   project?: string;
   quest?: string;
+  person?: string;
   from?: string;
   to?: string;
 };
 
 export type MemoryReason = {
-  kind: "project" | "quest" | "date" | "tag" | "text";
+  kind: "project" | "quest" | "person" | "date" | "tag" | "text";
   label: string;
 };
 
@@ -66,7 +67,10 @@ function dateReview(dates: string[], rawDateTags: string[]) {
 function reasonList(
   row: MemoryReasonRow,
   filters: Required<
-    Pick<MemoryFilters, "q" | "tag" | "project" | "quest" | "from" | "to">
+    Pick<
+      MemoryFilters,
+      "q" | "tag" | "project" | "quest" | "person" | "from" | "to"
+    >
   >,
   memoryDate: string | null,
 ): MemoryReason[] {
@@ -77,6 +81,8 @@ function reasonList(
     reasons.push({ kind: "project", label: "Linked to the selected project" });
   if (filters.quest && row.questMatch)
     reasons.push({ kind: "quest", label: "Linked to the selected quest" });
+  if (filters.person && row.personMatch)
+    reasons.push({ kind: "person", label: "Linked to the selected person" });
   if ((filters.from || filters.to) && memoryDate) {
     const range = [
       filters.from && `from ${filters.from}`,
@@ -106,12 +112,14 @@ type MemoryRow = {
   memory_date_tags: string[];
   project_match: boolean;
   quest_match: boolean;
+  person_match: boolean;
   text_match: boolean;
 };
 
 type MemoryReasonRow = Pick<MemoryRow, "tags"> & {
   projectMatch: boolean;
   questMatch: boolean;
+  personMatch: boolean;
   textMatch: boolean;
 };
 
@@ -123,6 +131,7 @@ export async function retrieveMemories(
     tag: input.tag?.trim().toLowerCase() ?? "",
     project: input.project?.trim() ?? "",
     quest: input.quest?.trim() ?? "",
+    person: input.person?.trim() ?? "",
     from: input.from?.trim() ?? "",
     to: input.to?.trim() ?? "",
   };
@@ -138,6 +147,7 @@ export async function retrieveMemories(
   const hasDateFilter = Boolean(filters.from || filters.to);
   const projectParam = filters.project || null;
   const questParam = filters.quest || null;
+  const personParam = filters.person || null;
   const { sql } = getDb();
   const tagTextMatch = query.includes("\u001f")
     ? sql`EXISTS (SELECT 1 FROM unnest(c.tags) AS search_tag WHERE search_tag ILIKE ${pattern} ESCAPE '\\')`
@@ -204,12 +214,28 @@ export async function retrieveMemories(
             ))
         )
       ) AS quest_match,
+      ${Boolean(filters.person)} AND EXISTS (
+        SELECT 1 FROM person_relationships pr
+        JOIN people person ON person.id = pr.person_id AND person.owner_key = 'local'
+        WHERE pr.owner_key = 'local' AND pr.person_id = ${personParam}
+          AND pr.library_item_id = c.id AND pr.removed_at IS NULL
+      ) AS person_match,
       ${Boolean(query)} AND ${textMatch} AS text_match
     FROM content_items c
     WHERE c.owner_key = 'local' AND c.status = 'active' AND c.kind = 'Note'
       AND 'memory' = ANY(c.tags)
       ${query ? sql`AND ${textMatch}` : sql``}
       ${filters.tag ? sql`AND ${filters.tag} = ANY(c.tags)` : sql``}
+      ${
+        filters.person
+          ? sql`AND EXISTS (
+        SELECT 1 FROM person_relationships pr
+        JOIN people person ON person.id = pr.person_id AND person.owner_key = 'local'
+        WHERE pr.owner_key = 'local' AND pr.person_id = ${personParam}
+          AND pr.library_item_id = c.id AND pr.removed_at IS NULL
+      )`
+          : sql``
+      }
       ${
         filters.project
           ? sql`AND (
@@ -302,6 +328,7 @@ export async function retrieveMemories(
             ...row,
             projectMatch: Boolean(row.project_match),
             questMatch: Boolean(row.quest_match),
+            personMatch: Boolean(row.person_match),
             textMatch: Boolean(row.text_match),
           },
           filters,

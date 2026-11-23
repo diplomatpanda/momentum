@@ -94,6 +94,29 @@ async function createQuest(
   return (await response.json()).quest as { id: string; version: number };
 }
 
+async function createPerson(request: APIRequestContext, displayName: string) {
+  const response = await request.post("/api/people", {
+    data: { requestId: randomUUID(), displayName },
+  });
+  expect(response.status()).toBe(201);
+  return (await response.json()).person as { id: string };
+}
+
+async function linkPerson(
+  request: APIRequestContext,
+  personId: string,
+  itemId: string,
+) {
+  const response = await request.post(`/api/people/${personId}/relationships`, {
+    data: { requestId: randomUUID(), targetKind: "library", targetId: itemId },
+  });
+  expect(response.status()).toBe(201);
+  return (await response.json()).relationship as {
+    id: string;
+    version: number;
+  };
+}
+
 async function removeWorkspaceFixture(
   sql: Sql<Record<string, unknown>>,
   project: { id: string; version: number },
@@ -329,6 +352,13 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
         })
       ).status(),
     ).toBe(400);
+    expect(
+      (
+        await request.get("/api/library/memories", {
+          params: { person: "not-a-uuid" },
+        })
+      ).status(),
+    ).toBe(400);
   } finally {
     await safeArchive(request, leap);
     await safeArchive(request, undated);
@@ -343,6 +373,83 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
       quest,
       ...(sourceQuest ? [sourceQuest] : []),
     ]);
+    await sql.end();
+  }
+});
+
+test("retrieves memories only through an active direct person relationship", async ({
+  request,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const marker = randomUUID().replaceAll("-", "").slice(0, 12);
+  const person = await createPerson(request, `M23 person ${marker}`);
+  const linked = await tag(
+    request,
+    await capture(request, `Person memory ${marker}`),
+    ["memory", `m23-person-${marker}`],
+  );
+  const unlinked = await tag(
+    request,
+    await capture(request, `Unlinked memory ${marker}`),
+    ["memory", `m23-person-${marker}`],
+  );
+  const relationship = await linkPerson(request, person.id, linked.id);
+  const sql = fixtureSql();
+  try {
+    const selected = await request.get("/api/library/memories", {
+      params: { person: person.id },
+    });
+    expect(selected.status()).toBe(200);
+    const selectedBody = await selected.json();
+    expect(selectedBody.items.map((item: { id: string }) => item.id)).toEqual([
+      linked.id,
+    ]);
+    expect(selectedBody.items[0].reasons).toContainEqual({
+      kind: "person",
+      label: "Linked to the selected person",
+    });
+
+    await request.delete(
+      `/api/people/${person.id}/relationships/${relationship.id}`,
+      {
+        data: { requestId: randomUUID(), version: relationship.version },
+      },
+    );
+    expect(
+      (
+        await (
+          await request.get("/api/library/memories", {
+            params: { person: person.id },
+          })
+        ).json()
+      ).items,
+    ).toEqual([]);
+
+    await linkPerson(request, person.id, linked.id);
+    await archive(request, linked);
+    expect(
+      (
+        await (
+          await request.get("/api/library/memories", {
+            params: { person: person.id },
+          })
+        ).json()
+      ).items,
+    ).toEqual([]);
+    await page.setViewportSize({ width: 393, height: 844 });
+    await page.goto(`/library/memories?person=${person.id}`);
+    await expect(page.getByLabel("Person", { exact: true })).toHaveValue(
+      person.id,
+    );
+    await expect(
+      page.getByText("No memories matched.", { exact: false }),
+    ).toBeVisible();
+  } finally {
+    await safeArchive(request, unlinked);
+    await safeArchive(request, linked);
+    await sql`DELETE FROM person_relationships WHERE person_id=${person.id}`;
+    await sql`DELETE FROM people WHERE id=${person.id}`;
     await sql.end();
   }
 });

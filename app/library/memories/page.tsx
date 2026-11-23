@@ -5,6 +5,7 @@ import {
   normalizeMemoryTag,
 } from "../../../lib/db/memory";
 import { isItemId } from "../../../lib/db/http";
+import { listPersonOptions } from "../../../lib/db/people";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,7 @@ export default async function MemoriesPage({
   const tag = valueOf(params.tag).trim().toLowerCase();
   const project = valueOf(params.project).trim();
   const quest = valueOf(params.quest).trim();
+  const person = valueOf(params.person).trim();
   const from = valueOf(params.from).trim();
   const to = valueOf(params.to).trim();
   let normalizedTag: string | undefined;
@@ -33,6 +35,7 @@ export default async function MemoriesPage({
   const valid =
     (!project || isItemId(project)) &&
     (!quest || isItemId(quest)) &&
+    (!person || isItemId(person)) &&
     (!from || Boolean(parseMemoryDate(from))) &&
     (!to || Boolean(parseMemoryDate(to))) &&
     (!from || !to || from <= to) &&
@@ -48,6 +51,7 @@ export default async function MemoriesPage({
         tag: normalizedTag,
         project,
         quest,
+        person,
         from,
         to,
       });
@@ -55,11 +59,18 @@ export default async function MemoriesPage({
       unavailable = true;
     }
   }
+  let people: Awaited<ReturnType<typeof listPersonOptions>> = [];
+  try {
+    people = await listPersonOptions();
+  } catch {
+    // Keep the existing memory results usable if the selector source is down.
+  }
   const query = new URLSearchParams({
     ...(q ? { q } : {}),
     ...(tag ? { tag } : {}),
     ...(project ? { project } : {}),
     ...(quest ? { quest } : {}),
+    ...(person ? { person } : {}),
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
   }).toString();
@@ -93,6 +104,17 @@ export default async function MemoriesPage({
         <label>
           Quest ID
           <input name="quest" defaultValue={quest} />
+        </label>
+        <label>
+          Person
+          <select name="person" defaultValue={person}>
+            <option value="">All people</option>
+            {people.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.displayName}
+              </option>
+            ))}
+          </select>
         </label>
         <label>
           From
