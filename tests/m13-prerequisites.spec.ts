@@ -223,6 +223,24 @@ test("prerequisites gate readiness without changing status and reject cross-proj
     project.id,
     "Alternate prerequisite",
   );
+  const alternateDone = await request.patch(`/api/quests/${alternate.id}`, {
+    data: { version: alternate.version, status: "done" },
+  });
+  expect(alternateDone.ok()).toBeTruthy();
+  const reviewGate = await createQuest(request, project.id, "Review gate");
+  const reviewGateDone = await request.patch(`/api/quests/${reviewGate.id}`, {
+    data: { version: reviewGate.version, status: "done" },
+  });
+  expect(reviewGateDone.ok()).toBeTruthy();
+  const reviewQuest = await createQuest(
+    request,
+    project.id,
+    "Manual review quest",
+  );
+  const reviewStatus = await request.patch(`/api/quests/${reviewQuest.id}`, {
+    data: { version: reviewQuest.version, status: "review" },
+  });
+  expect(reviewStatus.ok()).toBeTruthy();
   const dependent = await createQuest(request, project.id, "Waiting dependent");
   try {
     const added = await request.post(
@@ -235,6 +253,16 @@ test("prerequisites gate readiness without changing status and reject cross-proj
       },
     );
     expect(added.status()).toBe(201);
+    const reviewLink = await request.post(
+      `/api/quests/${reviewQuest.id}/prerequisites`,
+      {
+        data: {
+          requestId: crypto.randomUUID(),
+          prerequisiteQuestId: reviewGate.id,
+        },
+      },
+    );
+    expect(reviewLink.status()).toBe(201);
     const child = (
       await (await request.get(`/api/quests/${dependent.id}`)).json()
     ).quest as Quest;
@@ -256,6 +284,13 @@ test("prerequisites gate readiness without changing status and reject cross-proj
     await expect(
       page.getByText("Waiting on: Ready prerequisite", { exact: false }),
     ).toBeVisible();
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { name: "Manual review quest", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Waiting dependent", exact: true }),
+    ).toHaveCount(0);
     await page.goto(`/quests/${dependent.id}`);
     await page.getByLabel("Add prerequisite").selectOption(alternate.id);
     await page

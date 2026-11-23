@@ -95,8 +95,14 @@ async function loadAttention(tx: HideoutTransaction, nextId: string | null) {
       AND (
         r.id IS NOT NULL OR
         q.status = 'review' OR
+        q.status <> 'ready' OR
         q.blocked_reason ~ '[^[:space:]]' OR
-        q.status = 'ready'
+        NOT EXISTS (
+          SELECT 1 FROM quest_prerequisites qp
+          JOIN quests prerequisite ON prerequisite.id=qp.prerequisite_quest_id
+          WHERE qp.quest_id=q.id AND qp.owner_key='local' AND qp.removed_at IS NULL
+            AND prerequisite.status <> 'done'
+        )
       )
     ORDER BY CASE
       WHEN r.status='awaiting_approval' THEN 0
