@@ -19,7 +19,10 @@ export async function POST(request: Request) {
       payload.targetProjectId !== null &&
       !isItemId(payload.targetProjectId))
   )
-    return Response.json({ error: "Provide a valid recurrence preview." }, { status: 400 });
+    return Response.json(
+      { error: "Provide a valid recurrence preview." },
+      { status: 400 },
+    );
   try {
     return Response.json(
       await previewRecurrence({

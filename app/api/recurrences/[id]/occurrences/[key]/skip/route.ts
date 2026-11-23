@@ -1,10 +1,10 @@
 import { skipRecurrenceOccurrence } from "@/lib/db/recurrence";
+import { isItemId, readJsonBody, rejectCrossOriginWrite } from "@/lib/db/http";
 import {
-  isItemId,
-  readJsonBody,
-  rejectCrossOriginWrite,
-} from "@/lib/db/http";
-import { isFingerprint, isPositiveVersion, recurrenceError } from "../../../../http";
+  isFingerprint,
+  isPositiveVersion,
+  recurrenceError,
+} from "../../../../http";
 
 export const dynamic = "force-dynamic";
 
@@ -27,17 +27,22 @@ export async function POST(
     !payload.reason.trim() ||
     payload.reason.length > 2000
   )
-    return Response.json({ error: "Provide a reviewed skip request." }, { status: 400 });
+    return Response.json(
+      { error: "Provide a reviewed skip request." },
+      { status: 400 },
+    );
   try {
-    return Response.json(await skipRecurrenceOccurrence({
-      requestId: payload.requestId,
-      recurrenceId: id,
-      recurrenceVersion: payload.recurrenceVersion,
-      occurrenceKey: key,
-      occurrenceVersion: payload.occurrenceVersion,
-      previewFingerprint: payload.previewFingerprint,
-      reason: payload.reason,
-    }));
+    return Response.json(
+      await skipRecurrenceOccurrence({
+        requestId: payload.requestId,
+        recurrenceId: id,
+        recurrenceVersion: payload.recurrenceVersion,
+        occurrenceKey: key,
+        occurrenceVersion: payload.occurrenceVersion,
+        previewFingerprint: payload.previewFingerprint,
+        reason: payload.reason,
+      }),
+    );
   } catch (error) {
     return recurrenceError(error);
   }

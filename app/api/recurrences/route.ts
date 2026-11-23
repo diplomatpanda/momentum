@@ -10,9 +10,12 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    return Response.json({ recurrences: await listRecurrences() }, {
-      headers: { "Cache-Control": "no-store" },
-    });
+    return Response.json(
+      { recurrences: await listRecurrences() },
+      {
+        headers: { "Cache-Control": "no-store" },
+      },
+    );
   } catch (error) {
     return recurrenceError(error);
   }
@@ -40,7 +43,10 @@ export async function POST(request: Request) {
       (!Number.isSafeInteger(payload.targetProjectVersion) ||
         payload.targetProjectVersion < 1))
   )
-    return Response.json({ error: "Provide a reviewed recurrence create request." }, { status: 400 });
+    return Response.json(
+      { error: "Provide a reviewed recurrence create request." },
+      { status: 400 },
+    );
   try {
     const result = await createRecurrence({
       requestId: payload.requestId,

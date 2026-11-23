@@ -520,10 +520,7 @@ function actionReason(value: unknown) {
 }
 
 function actionDate(value: unknown) {
-  if (
-    typeof value !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(value)
-  )
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
     throw new WorkspaceError("Invalid effective scheduled date.", 400);
   return value;
 }
@@ -740,7 +737,9 @@ async function readMaterializationTemplate(
     title: String(rows[0].title),
     notes: String(rows[0].notes ?? ""),
     estimateMinutes:
-      rows[0].estimate_minutes == null ? null : Number(rows[0].estimate_minutes),
+      rows[0].estimate_minutes == null
+        ? null
+        : Number(rows[0].estimate_minutes),
     blockedReason:
       rows[0].blocked_reason == null ? null : String(rows[0].blocked_reason),
     position: Number(rows[0].position),
@@ -857,7 +856,8 @@ async function readMaterializedInstanceVersion(
       SELECT version FROM quests
       WHERE owner_key=${OWNER} AND id=${occurrence.instanceQuestId}
     `;
-    if (!rows[0]) throw new WorkspaceError("Materialized quest not found.", 409);
+    if (!rows[0])
+      throw new WorkspaceError("Materialized quest not found.", 409);
     return Number(rows[0].version);
   }
   if (occurrence.instanceProjectId) {
@@ -879,7 +879,8 @@ export async function previewRecurrenceOccurrenceAction(
     throw new WorkspaceError("Unsupported recurrence occurrence action.", 400);
   const recurrenceId = uuid(input.recurrenceId, "recurrence ID");
   const key = occurrenceKey(input.occurrenceKey);
-  const reason = input.action === "skip" ? actionReason(input.reason) : undefined;
+  const reason =
+    input.action === "skip" ? actionReason(input.reason) : undefined;
   const requestedDate =
     input.action === "reschedule"
       ? actionDate(input.effectiveScheduledOn)
@@ -894,13 +895,20 @@ export async function previewRecurrenceOccurrenceAction(
       SELECT * FROM recurrences
       WHERE owner_key=${OWNER} AND id=${recurrenceId}
     `;
-    if (!recurrenceRows[0]) throw new WorkspaceError("Recurrence not found.", 404);
+    if (!recurrenceRows[0])
+      throw new WorkspaceError("Recurrence not found.", 404);
     const recurrence = recurrenceRow(recurrenceRows[0]);
     const occurrence = await readActionOccurrence(tx, recurrence.id, key);
     if (input.action === "skip" && occurrence.state !== "pending")
-      throw new WorkspaceError("Only a pending occurrence can be skipped.", 409);
+      throw new WorkspaceError(
+        "Only a pending occurrence can be skipped.",
+        409,
+      );
     if (input.action === "reschedule" && occurrence.state === "skipped")
-      throw new WorkspaceError("A skipped occurrence cannot be rescheduled.", 409);
+      throw new WorkspaceError(
+        "A skipped occurrence cannot be rescheduled.",
+        409,
+      );
     const currentInstanceVersion =
       occurrence.state === "materialized"
         ? await readMaterializedInstanceVersion(tx, occurrence)
@@ -915,7 +923,11 @@ export async function previewRecurrenceOccurrenceAction(
       );
     const instanceVersion =
       currentInstanceVersion ?? requestedInstanceVersion ?? null;
-    if (input.action === "reschedule" && occurrence.state === "pending" && instanceVersion != null)
+    if (
+      input.action === "reschedule" &&
+      occurrence.state === "pending" &&
+      instanceVersion != null
+    )
       throw new WorkspaceError(
         "A pending reschedule cannot include an instance version.",
         400,
@@ -985,12 +997,12 @@ async function lockMaterializedQuest(
     LIMIT 1
   `;
   if (runRows[0])
-    throw new WorkspaceError(
-      "The materialized quest has an active run.",
-      409,
-    );
+    throw new WorkspaceError("The materialized quest has an active run.", 409);
   if (rows[0].project_id != null) {
-    if (targetProjectId == null || String(rows[0].project_id) !== targetProjectId)
+    if (
+      targetProjectId == null ||
+      String(rows[0].project_id) !== targetProjectId
+    )
       throw new WorkspaceError(
         "The materialized quest project does not match the recurrence target.",
         409,
@@ -1031,7 +1043,8 @@ async function lockMaterializedProject(
     WHERE owner_key=${OWNER} AND id=${occurrence.instanceProjectId}
     FOR UPDATE
   `;
-  if (!rows[0]) throw new WorkspaceError("Materialized project not found.", 409);
+  if (!rows[0])
+    throw new WorkspaceError("Materialized project not found.", 409);
   if (
     String(rows[0].recurrence_id) !== occurrence.recurrenceId ||
     String(rows[0].recurrence_occurrence_key) !== occurrence.occurrenceKey ||
@@ -1137,11 +1150,13 @@ async function insertOccurrenceActionReceipt(
        template_version,payload_hash,details)
     VALUES
       (${randomUUID()},${OWNER},${recurrence.id},${occurrence.id},${requestId},
-       ${command === "materialize"
-         ? "recurrence_occurrence_materialized"
-         : command === "skip"
-           ? "recurrence_occurrence_skipped"
-           : "recurrence_occurrence_rescheduled"},
+       ${
+         command === "materialize"
+           ? "recurrence_occurrence_materialized"
+           : command === "skip"
+             ? "recurrence_occurrence_skipped"
+             : "recurrence_occurrence_rescheduled"
+       },
        ${recurrence.version},${occurrence.version},${fields.instanceVersion ?? null},
        ${occurrence.originalScheduledOn},${fields.previousEffectiveScheduledOn ?? null},
        ${occurrence.effectiveScheduledOn},${fields.previousEffectiveDueOn ?? null},
@@ -1168,7 +1183,8 @@ async function materializationReplay(
     String(result.occurrenceId) !== occurrence.id ||
     Number(result.occurrenceVersion) !== occurrence.version ||
     occurrence.state !== "materialized" ||
-    String(result.projectId ?? "") !== String(occurrence.instanceProjectId ?? "") ||
+    String(result.projectId ?? "") !==
+      String(occurrence.instanceProjectId ?? "") ||
     String(result.generatedProjectRequestId ?? "") !==
       String(occurrence.generatedProjectRequestId ?? "") ||
     String(result.generatedQuestRequestId ?? "") !==
@@ -1213,7 +1229,10 @@ export async function materializeRecurrenceOccurrence(
     if (occurrence.version !== base.occurrenceVersion)
       throw new WorkspaceError("The occurrence changed. Review it again.", 409);
     if (recurrence.state === "archived")
-      throw new WorkspaceError("An archived recurrence cannot be materialized.", 409);
+      throw new WorkspaceError(
+        "An archived recurrence cannot be materialized.",
+        409,
+      );
     if (occurrence.state !== "pending")
       throw new WorkspaceError(
         "Only a pending occurrence can be materialized.",
@@ -1224,7 +1243,11 @@ export async function materializeRecurrenceOccurrence(
       recurrence,
       "update",
     );
-    const target = await readTarget(tx, recurrenceReference(recurrence), "update");
+    const target = await readTarget(
+      tx,
+      recurrenceReference(recurrence),
+      "update",
+    );
     const expectedPreviewFingerprint = materializationPreviewFingerprint(
       recurrence,
       occurrence,
@@ -1410,7 +1433,12 @@ export async function materializeRecurrenceOccurrence(
         },
       },
     );
-    return { replayed: false, receipt: result, occurrence: updated, recurrence };
+    return {
+      replayed: false,
+      receipt: result,
+      occurrence: updated,
+      recurrence,
+    };
   });
 }
 
@@ -1444,7 +1472,10 @@ export async function skipRecurrenceOccurrence(
     if (occurrence.version !== base.occurrenceVersion)
       throw new WorkspaceError("The occurrence changed. Review it again.", 409);
     if (occurrence.state !== "pending")
-      throw new WorkspaceError("Only a pending occurrence can be skipped.", 409);
+      throw new WorkspaceError(
+        "Only a pending occurrence can be skipped.",
+        409,
+      );
     const expectedPreviewFingerprint = actionPreviewFingerprint(
       recurrence,
       occurrence,
@@ -1486,7 +1517,12 @@ export async function skipRecurrenceOccurrence(
       updated,
       { details: { reason } },
     );
-    return { replayed: false, receipt: result, occurrence: updated, recurrence };
+    return {
+      replayed: false,
+      receipt: result,
+      occurrence: updated,
+      recurrence,
+    };
   });
 }
 
@@ -1533,11 +1569,7 @@ export async function rescheduleRecurrenceOccurrence(
             recurrence.targetProjectId,
           );
         else
-          await lockMaterializedProject(
-            tx,
-            occurrence,
-            receiptInstanceVersion,
-          );
+          await lockMaterializedProject(tx, occurrence, receiptInstanceVersion);
       }
       return actionReplay(
         replayRecord,
@@ -1552,7 +1584,10 @@ export async function rescheduleRecurrenceOccurrence(
     if (occurrence.version !== base.occurrenceVersion)
       throw new WorkspaceError("The occurrence changed. Review it again.", 409);
     if (occurrence.state === "skipped")
-      throw new WorkspaceError("A skipped occurrence cannot be rescheduled.", 409);
+      throw new WorkspaceError(
+        "A skipped occurrence cannot be rescheduled.",
+        409,
+      );
     if (occurrence.state !== "pending" && occurrence.state !== "materialized")
       throw new WorkspaceError("This occurrence cannot be rescheduled.", 409);
     if (occurrence.state === "pending" && instanceVersion != null)
@@ -1563,7 +1598,10 @@ export async function rescheduleRecurrenceOccurrence(
     let materializedQuestVersion: number | null = null;
     if (occurrence.state === "materialized") {
       if (!occurrence.instanceQuestId && !occurrence.instanceProjectId)
-        throw new WorkspaceError("Materialized occurrence has no instance.", 409);
+        throw new WorkspaceError(
+          "Materialized occurrence has no instance.",
+          409,
+        );
       if (occurrence.instanceQuestId)
         materializedQuestVersion = await lockMaterializedQuest(
           tx,
@@ -1603,7 +1641,10 @@ export async function rescheduleRecurrenceOccurrence(
       LIMIT 1
     `;
     if (collision[0])
-      throw new WorkspaceError("The effective occurrence date is already used.", 409);
+      throw new WorkspaceError(
+        "The effective occurrence date is already used.",
+        409,
+      );
     if (materializedQuestVersion != null) {
       const questRows = await tx`
         UPDATE quests
@@ -1624,9 +1665,15 @@ export async function rescheduleRecurrenceOccurrence(
       `;
     } catch (error) {
       if (String((error as { code?: string }).code) === "23505")
-        throw new WorkspaceError("The effective occurrence date is already used.", 409);
+        throw new WorkspaceError(
+          "The effective occurrence date is already used.",
+          409,
+        );
       if (String((error as { code?: string }).code) === "55000")
-        throw new WorkspaceError("The materialized quest has an active run.", 409);
+        throw new WorkspaceError(
+          "The materialized quest has an active run.",
+          409,
+        );
       throw error;
     }
     const updated = occurrenceRow(updatedRows[0]);
@@ -1671,7 +1718,12 @@ export async function rescheduleRecurrenceOccurrence(
         },
       },
     );
-    return { replayed: false, receipt: result, occurrence: updated, recurrence };
+    return {
+      replayed: false,
+      receipt: result,
+      occurrence: updated,
+      recurrence,
+    };
   });
 }
 

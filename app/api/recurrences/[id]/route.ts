@@ -9,7 +9,8 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
-  if (!isItemId(id)) return Response.json({ error: "Recurrence not found." }, { status: 404 });
+  if (!isItemId(id))
+    return Response.json({ error: "Recurrence not found." }, { status: 404 });
   try {
     return Response.json(await getRecurrenceHistory(id), {
       headers: { "Cache-Control": "no-store" },
