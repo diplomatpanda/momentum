@@ -610,6 +610,16 @@ export function LibraryScreen({
         title="Library"
         description="Notes, links, and ideas kept within reach."
       />
+      {realOnly && (
+        <p className="library-memory-entry">
+          <Link className="secondary-button" href="/library/memories">
+            Memories
+          </Link>
+          <span>
+            Retrieve saved notes by date, tag, text, project, or quest.
+          </span>
+        </p>
+      )}
       {capturesLoading && (
         <p className="form-note" role="status">
           Loading your Library…

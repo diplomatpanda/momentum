@@ -42,3 +42,25 @@ source context. The prior image passed a retained-schema rollback rehearsal
 that created, renamed and archived fixture notes while preserving their
 canonical relation. Pre-release and post-release operational backup restores
 also passed. [Note relation checks](../../tests/m23-note-relations-dal.spec.ts)
+
+### M23-02 core retrieval release evidence
+
+Private Unraid release `397e9e9` added the Memories view in the Library
+through app PR #111, with the source pinned in server_manager PR #51.
+Active canonical notes with the `memory` tag can be retrieved by text,
+tag, inclusive date bounds, project, and quest. Results link to the
+original source context and show why the note matched.
+
+The full disposable release verification passed 442 browser, 39 storage,
+and 31 worker checks. The manual and keyboard filter journeys were checked
+at phone and desktop widths. The previous image retained a synthetic
+tagged note and its original context, alongside the template receipts,
+on the same `0023_workspace_templates` schema.
+
+All seven services passed live health. Private read-only browser smoke
+opened Memories from the Library and submitted its filter at 393px and
+1440px. The migration ledger remained on 0023, and backup restore drills
+passed before and after the release.
+
+Person-linked retrieval depends on M25. Review collections and their
+lossless recovery are separate open M23 work.
