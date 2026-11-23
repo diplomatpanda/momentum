@@ -474,4 +474,103 @@ test.describe("M19-02 Hideout timely connection", () => {
       await archiveProject(request, fixture.project);
     }
   });
+
+  test("re-evaluates a saved decision after related quest evidence changes", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createQuestSignalFixture(request);
+    try {
+      const payload = await captureDecisionPayload(page);
+      expect(payload.sourceItemId).toBe(fixture.first.id);
+      expect(payload.sourceItemVersion).toBe(fixture.first.version);
+      const saved = await request.post("/api/hideout/relevance", {
+        data: payload,
+      });
+      expect(saved.status()).toBe(200);
+      await page.reload();
+      await expect(page.locator(".connection-suggestion")).toHaveCount(0);
+
+      const changed = await request.patch(`/api/quests/${fixture.quest.id}`, {
+        data: {
+          version: fixture.quest.version,
+          notes: "Changed related evidence without changing the source.",
+        },
+      });
+      expect(changed.status()).toBe(200);
+      const source = (
+        await (await request.get(`/api/library/${fixture.first.id}`)).json()
+      ).item as LibraryItem;
+      expect(source.version).toBe(payload.sourceItemVersion);
+
+      await page.reload();
+      const card = page.getByRole("region", {
+        name: "A saved source may help",
+      });
+      await expect(card).toBeVisible();
+      await expect(
+        card.locator(
+          `.connection-evidence a[href="/library/${fixture.first.id}"]`,
+        ),
+      ).toHaveCount(1);
+    } finally {
+      await finishQuest(request, fixture.quest);
+      await archiveItem(request, fixture.first);
+      await archiveItem(request, fixture.second);
+      await archiveItem(request, fixture.discover);
+    }
+  });
+
+  test("re-evaluates a saved decision after related project evidence changes", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createCheckpointSignalFixture(request);
+    try {
+      const payload = await captureDecisionPayload(page);
+      expect(payload.sourceItemId).toBe(fixture.first.id);
+      expect(payload.sourceItemVersion).toBe(fixture.first.version);
+      const saved = await request.post("/api/hideout/relevance", {
+        data: payload,
+      });
+      expect(saved.status()).toBe(200);
+      await page.reload();
+      await expect(page.locator(".connection-suggestion")).toHaveCount(0);
+
+      const changed = await request.patch(
+        `/api/projects/${fixture.project.id}`,
+        {
+          data: {
+            version: fixture.project.version,
+            checkpoint: {
+              lastDecision:
+                "Changed related evidence without changing the source.",
+              nextAction: "Review related source.",
+            },
+          },
+        },
+      );
+      expect(changed.status()).toBe(200);
+      const source = (
+        await (await request.get(`/api/library/${fixture.first.id}`)).json()
+      ).item as LibraryItem;
+      expect(source.version).toBe(payload.sourceItemVersion);
+
+      await page.reload();
+      const card = page.getByRole("region", {
+        name: "A saved source may help",
+      });
+      await expect(card).toBeVisible();
+      await expect(
+        card.locator(
+          `.connection-evidence a[href="/library/${fixture.first.id}"]`,
+        ),
+      ).toHaveCount(1);
+    } finally {
+      await archiveItem(request, fixture.first);
+      await archiveItem(request, fixture.second);
+      await archiveItem(request, fixture.discover);
+      await archiveProject(request, fixture.project);
+    }
+  });
 });
