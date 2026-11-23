@@ -1674,3 +1674,87 @@ export async function rescheduleRecurrenceOccurrence(
     return { replayed: false, receipt: result, occurrence: updated, recurrence };
   });
 }
+
+function timestampValue(value: unknown) {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function recurrenceEventRow(row: Row) {
+  return {
+    id: String(row.id),
+    recurrenceId: String(row.recurrence_id),
+    occurrenceId: row.occurrence_id == null ? null : String(row.occurrence_id),
+    requestId: String(row.request_id),
+    eventType: String(row.event_type),
+    recurrenceVersion: Number(row.recurrence_version),
+    occurrenceVersion:
+      row.occurrence_version == null ? null : Number(row.occurrence_version),
+    instanceVersion:
+      row.instance_version == null ? null : Number(row.instance_version),
+    originalScheduledOn:
+      row.original_scheduled_on == null
+        ? null
+        : dateOnly(row.original_scheduled_on),
+    previousEffectiveScheduledOn:
+      row.previous_effective_scheduled_on == null
+        ? null
+        : dateOnly(row.previous_effective_scheduled_on),
+    effectiveScheduledOn:
+      row.effective_scheduled_on == null
+        ? null
+        : dateOnly(row.effective_scheduled_on),
+    previousEffectiveDueOn:
+      row.previous_effective_due_on == null
+        ? null
+        : dateOnly(row.previous_effective_due_on),
+    effectiveDueOn:
+      row.effective_due_on == null ? null : dateOnly(row.effective_due_on),
+    templateId: String(row.template_id),
+    templateKind: String(row.template_kind) as RecurrenceMode,
+    templateVersion: Number(row.template_version),
+    payloadHash: String(row.payload_hash),
+    details: (row.details ?? {}) as Record<string, unknown>,
+    createdAt: timestampValue(row.created_at),
+  };
+}
+
+export async function listRecurrences() {
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const rows = await tx`
+      SELECT * FROM recurrences
+      WHERE owner_key=${OWNER}
+      ORDER BY created_at,id
+    `;
+    return rows.map(recurrenceRow);
+  });
+}
+
+export async function getRecurrenceHistory(recurrenceIdInput: string) {
+  const recurrenceId = uuid(recurrenceIdInput, "recurrence ID");
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const recurrenceRows = await tx`
+      SELECT * FROM recurrences
+      WHERE owner_key=${OWNER} AND id=${recurrenceId}
+    `;
+    if (!recurrenceRows[0])
+      throw new WorkspaceError("Recurrence not found.", 404);
+    const recurrence = recurrenceRow(recurrenceRows[0]);
+    const occurrenceRows = await tx`
+      SELECT * FROM recurrence_occurrences
+      WHERE owner_key=${OWNER} AND recurrence_id=${recurrenceId}
+      ORDER BY original_scheduled_on,id
+    `;
+    const eventRows = await tx`
+      SELECT * FROM recurrence_events
+      WHERE owner_key=${OWNER} AND recurrence_id=${recurrenceId}
+      ORDER BY created_at,id
+    `;
+    return {
+      recurrence,
+      occurrences: occurrenceRows.map(occurrenceRow),
+      events: eventRows.map(recurrenceEventRow),
+    };
+  });
+}
