@@ -29,6 +29,9 @@ type Conflict = {
   id: string;
 };
 
+const PORTFOLIO_RETRY_MESSAGE =
+  "Could not reach the workspace. Your draft is still here. Retry Save selected; the same request will be replayed safely.";
+
 export function PortfolioPanel({
   initialPortfolio,
 }: {
@@ -176,10 +179,15 @@ export function PortfolioPanel({
             : `${body.applied.length} change${body.applied.length === 1 ? "" : "s"} saved.`,
       );
     } catch (failure) {
+      const transportFailure =
+        failure instanceof Error &&
+        /failed to fetch|network|connection/i.test(failure.message);
       setError(
-        failure instanceof Error
-          ? failure.message
-          : "Could not save portfolio changes.",
+        transportFailure
+          ? PORTFOLIO_RETRY_MESSAGE
+          : failure instanceof Error
+            ? failure.message
+            : "Could not save portfolio changes.",
       );
     } finally {
       setPending(false);

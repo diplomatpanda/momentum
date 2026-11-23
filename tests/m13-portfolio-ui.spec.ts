@@ -53,15 +53,17 @@ async function removeFixtures(
 }
 
 async function openPortfolio(page: Page) {
+  const portfolio = page.getByRole("region", { name: "Portfolio planning" });
   await page.goto("/quests");
   await expect(
-    page.getByRole("heading", { name: "Portfolio planning" }),
+    portfolio.getByRole("heading", { name: "Portfolio planning" }),
   ).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+  return portfolio;
 }
 
 test.describe("M13 portfolio UI", () => {
@@ -81,36 +83,38 @@ test.describe("M13 portfolio UI", () => {
     const first = await createQuest(request, project.id);
     const second = await createQuest(request, project.id);
     try {
-      await openPortfolio(page);
-      const firstPriority = page.getByLabel(`${first.title} priority`);
+      const portfolio = await openPortfolio(page);
+      const firstPriority = portfolio.getByLabel(`${first.title} priority`);
       await firstPriority.focus();
       await expect(firstPriority).toBeFocused();
       await page.keyboard.press("Tab");
-      await expect(page.getByLabel(`${first.title} status`)).toBeFocused();
+      await expect(portfolio.getByLabel(`${first.title} status`)).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(
-        page.getByLabel(`${first.title} target start`),
+        portfolio.getByLabel(`${first.title} target start`),
       ).toBeFocused();
 
       await request.patch(`/api/quests/${second.id}`, {
         data: { version: second.version, priority: 1 },
       });
       await firstPriority.selectOption("4");
-      await page.getByLabel(`${second.title} priority`).selectOption("3");
-      await page.getByRole("button", { name: /Save selected \(2\)/ }).click();
+      await portfolio.getByLabel(`${second.title} priority`).selectOption("3");
+      await portfolio
+        .getByRole("button", { name: /Save selected \(2\)/ })
+        .click();
 
       await expect(
-        page.locator(".portfolio-review-bar [role=status]"),
+        portfolio.locator(".portfolio-review-bar [role=status]"),
       ).toContainText("1 change saved. Review 1 conflict.");
       await expect(firstPriority).toHaveValue("4");
-      await expect(page.getByLabel(`${second.title} priority`)).toHaveValue(
-        "3",
-      );
-      await expect(page.getByText("Needs review").first()).toBeVisible();
       await expect(
-        page.getByRole("link", { name: "Quest detail" }).first(),
+        portfolio.getByLabel(`${second.title} priority`),
+      ).toHaveValue("3");
+      await expect(portfolio.getByText("Needs review").first()).toBeVisible();
+      await expect(
+        portfolio.getByRole("link", { name: "Quest detail" }).first(),
       ).toBeVisible();
-      await expect(page.getByText("· v2").last()).toBeVisible();
+      await expect(portfolio.getByText("· v2").last()).toBeVisible();
     } finally {
       await removeFixtures(sql, project.id, [first.id, second.id]);
       await sql.end();
@@ -126,21 +130,27 @@ test.describe("M13 portfolio UI", () => {
     const quest = await createQuest(request, project.id);
     let intercepted = false;
     try {
-      await openPortfolio(page);
-      await page.getByLabel(`${quest.title} priority`).selectOption("4");
+      const portfolio = await openPortfolio(page);
+      await portfolio.getByLabel(`${quest.title} priority`).selectOption("4");
       await page.route("**/api/portfolio/batch", async (route) => {
         await route.fetch();
         intercepted = true;
         await route.abort("connectionreset");
       });
-      await page.getByRole("button", { name: /Save selected \(1\)/ }).click();
-      await expect(page.getByRole("alert")).toContainText("Could not save");
+      await portfolio
+        .getByRole("button", { name: /Save selected \(1\)/ })
+        .click();
+      await expect(portfolio.getByRole("alert")).toContainText(
+        "Your draft is still here. Retry Save selected; the same request will be replayed safely.",
+      );
       expect(intercepted).toBe(true);
       await page.unroute("**/api/portfolio/batch");
 
-      await page.getByRole("button", { name: /Save selected \(1\)/ }).click();
+      await portfolio
+        .getByRole("button", { name: /Save selected \(1\)/ })
+        .click();
       await expect(
-        page.locator(".portfolio-review-bar [role=status]"),
+        portfolio.locator(".portfolio-review-bar [role=status]"),
       ).toContainText("1 change saved.");
       const [eventCount] = await sql`
         SELECT count(*)::int AS count
