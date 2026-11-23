@@ -839,6 +839,18 @@ export const importLedgerEntries = pgTable(
       .defaultNow(),
   },
   (table) => ({
+    batchIdUnique: unique("import_ledger_entries_batch_id_unique").on(
+      table.batchId,
+      table.id,
+    ),
+    batchSequenceUnique: unique(
+      "import_ledger_entries_batch_sequence_unique",
+    ).on(table.batchId, table.sequence),
+    batchFk: foreignKey({
+      name: "import_ledger_entries_batch_fk",
+      columns: [table.batchId],
+      foreignColumns: [importBatches.id],
+    }),
     batchStatusIdx: index("import_ledger_batch_status_idx").on(
       table.batchId,
       table.status,
@@ -877,6 +889,11 @@ export const importBlobLeases = pgTable(
     primary: primaryKey({
       columns: [table.ownerKey, table.batchId, table.checksumSha256],
     }),
+    batchFk: foreignKey({
+      name: "import_blob_leases_batch_fk",
+      columns: [table.batchId],
+      foreignColumns: [importBatches.id],
+    }),
     checksumStateIdx: index("import_blob_leases_checksum_state_idx").on(
       table.ownerKey,
       table.checksumSha256,
@@ -907,6 +924,21 @@ export const importOperationReceipts = pgTable(
       .defaultNow(),
   },
   (table) => ({
+    batchFk: foreignKey({
+      name: "import_operation_receipts_batch_fk",
+      columns: [table.batchId],
+      foreignColumns: [importBatches.id],
+    }),
+    entryBatchFk: foreignKey({
+      name: "import_receipts_entry_batch_fk",
+      columns: [table.batchId, table.entryId],
+      foreignColumns: [importLedgerEntries.batchId, importLedgerEntries.id],
+    }),
+    sequenceBatchFk: foreignKey({
+      name: "import_receipts_sequence_batch_fk",
+      columns: [table.batchId, table.sequence],
+      foreignColumns: [importLedgerEntries.batchId, importLedgerEntries.sequence],
+    }),
     operationEntryIdx: unique(
       "import_receipts_batch_operation_entry_idx",
     ).on(table.batchId, table.operation, table.entryId),

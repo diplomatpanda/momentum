@@ -1565,7 +1565,6 @@ export async function restoreToDisposable({
     throw new Error(
       "note relation bundle requires the 0020_note_relations migration",
     );
-  const provisionedMedia = await provisionMedia(plan, assetRoot);
   return state.begin(async (tx) => {
     await tx`
       SELECT pg_advisory_xact_lock(
@@ -1581,6 +1580,10 @@ export async function restoreToDisposable({
       throw new Error(
         "note relation bundle requires the 0020_note_relations migration",
       );
+    // Keep the advisory destination fence while publishing bytes. A second
+    // restore may pass the initial empty preflight, but it cannot provision
+    // until this transaction has committed and revalidated the destination.
+    const provisionedMedia = await provisionMedia(plan, assetRoot);
     await companionIdentity(tx, plan.rows);
     const counts = await destinationCounts(tx, {
       includeNoteRelations: destination.hasNoteRelationsSchema,

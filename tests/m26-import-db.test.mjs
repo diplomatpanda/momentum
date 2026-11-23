@@ -35,6 +35,111 @@ test("M26 attachment identity derives a stable opaque source key", async () => {
 });
 
 test(
+  "M26 ledger database invariants reject cross-batch receipts and receipt mutation",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    await withDisposableDatabase("momentum_m26_receipt_constraints", async (database) => {
+      const batchA = randomUUID();
+      const batchB = randomUUID();
+      const entryA = randomUUID();
+      const entryB = randomUUID();
+      const batchValues = (id, suffix) => [
+        id,
+        `m26-test-${suffix}`,
+        `${suffix}`.repeat(64),
+        `${suffix}`.repeat(64),
+        `${suffix}`.repeat(64),
+      ];
+      for (const [id, suffix] of [
+        [batchA, "a"],
+        [batchB, "b"],
+      ]) {
+        await database.sql`
+          INSERT INTO import_batches
+            (id, schema_version, source_kind, fixture_revision,
+             source_fingerprint, manifest_checksum, mapping_fingerprint,
+             permission_snapshot, permission_snapshot_checksum)
+          VALUES
+            (${id}, 1, 'synthetic-vault-fixture', ${batchValues(id, suffix)[1]},
+             ${batchValues(id, suffix)[2]}, ${batchValues(id, suffix)[3]},
+             ${batchValues(id, suffix)[4]}, '{}'::jsonb, ${"f".repeat(64)})
+        `;
+      }
+      const insertEntry = async (id, batchId, sourceKey) => {
+        await database.sql`
+          INSERT INTO import_ledger_entries
+            (id, batch_id, sequence, source_key, entry_kind, source_path,
+             source_checksum, planned_fingerprint, decision)
+          VALUES
+            (${id}, ${batchId}, 1, ${sourceKey}, 'project', 'projects/test.md',
+             ${"1".repeat(64)}, ${"2".repeat(64)}, 'create')
+        `;
+      };
+      await insertEntry(entryA, batchA, "vault:projects/A.md");
+      await insertEntry(entryB, batchB, "vault:projects/B.md");
+
+      const receiptValues = (batchId, entryId, sequence, requestId) => ({
+        id: randomUUID(),
+        batchId,
+        entryId,
+        sequence,
+        requestId,
+      });
+      const crossBatch = receiptValues(batchA, entryB, 1, randomUUID());
+      await assert.rejects(
+        database.sql`
+          INSERT INTO import_operation_receipts
+            (id, batch_id, sequence, entry_id, operation, request_id, result,
+             receipt_checksum)
+          VALUES
+            (${crossBatch.id}, ${crossBatch.batchId}, ${crossBatch.sequence},
+             ${crossBatch.entryId}, 'apply', ${crossBatch.requestId},
+             'created', ${"3".repeat(64)})
+        `,
+        /import_receipts_entry_batch_fk|foreign key/i,
+      );
+      const wrongSequence = receiptValues(batchA, entryA, 2, randomUUID());
+      await assert.rejects(
+        database.sql`
+          INSERT INTO import_operation_receipts
+            (id, batch_id, sequence, entry_id, operation, request_id, result,
+             receipt_checksum)
+          VALUES
+            (${wrongSequence.id}, ${wrongSequence.batchId}, ${wrongSequence.sequence},
+             ${wrongSequence.entryId}, 'apply', ${wrongSequence.requestId},
+             'created', ${"4".repeat(64)})
+        `,
+        /import_receipts_sequence_batch_fk|foreign key/i,
+      );
+      const valid = receiptValues(batchA, entryA, 1, randomUUID());
+      await database.sql`
+        INSERT INTO import_operation_receipts
+          (id, batch_id, sequence, entry_id, operation, request_id, result,
+           receipt_checksum)
+        VALUES
+          (${valid.id}, ${valid.batchId}, ${valid.sequence}, ${valid.entryId},
+           'apply', ${valid.requestId}, 'created', ${"5".repeat(64)})
+      `;
+      await assert.rejects(
+        database.sql`
+          UPDATE import_operation_receipts
+          SET result = 'failed' WHERE id = ${valid.id}
+        `,
+        /append-only/,
+      );
+      await assert.rejects(
+        database.sql`DELETE FROM import_operation_receipts WHERE id = ${valid.id}`,
+        /append-only/,
+      );
+      const [retained] = await database.sql`
+        SELECT result FROM import_operation_receipts WHERE id = ${valid.id}
+      `;
+      assert.equal(retained.result, "created");
+    });
+  },
+);
+
+test(
   "M26 ledger enforces authoritative permission and terminal transitions",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
   async () => {
@@ -43,7 +148,6 @@ test(
       process.env.DATABASE_URL = database.url;
       const synthetic = await jiti.import("../lib/m26-synthetic-import.ts");
       const ledger = await jiti.import("../lib/db/m26-import.ts");
-      const attachments = await jiti.import("../lib/db/attachments.ts");
       const scope = {
         ownerKey: "local",
         sourceKind: synthetic.M26_SOURCE_KIND,
@@ -274,28 +378,6 @@ test(
         ),
         (error) => error?.code === "batch-conflict",
       );
-      const malformedAttachmentId = randomUUID();
-      await assert.rejects(
-        database.sql.begin((tx) =>
-          attachments.createContentItemAttachmentInTransaction(tx, {
-            itemId: randomUUID(),
-            attachmentId: malformedAttachmentId,
-            sourceKey: attachments.canonicalSyntheticAttachmentSourceKey(
-              malformedAttachmentId,
-            ),
-            ledgerSourceKey: plan.entries[0].sourceKey,
-            originalReference: "attachments/tiny.png",
-            detectedMediaType: "image/png",
-            checksumSha256: "0".repeat(64),
-            byteSize: 3752,
-            position: 0,
-            batchId: plan.batch.id,
-            leaseOwner: "m26-db-test",
-            leaseFence: result.batch.leaseFence,
-          }),
-        ),
-        (error) => error?.code === "batch-conflict",
-      );
       await assert.rejects(
         database.sql.begin((tx) =>
           ledger.recordSyntheticOperationReceiptInTransaction(tx, {
@@ -324,68 +406,6 @@ test(
           }),
         ),
         (error) => error?.code === "batch-conflict",
-      );
-      const attachmentEntries =
-        synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR.filter(
-          (descriptor) =>
-            descriptor.entryKind === "note" ||
-            descriptor.entryKind === "attachment",
-        ).map((descriptor) => ({
-          ...descriptor,
-          candidateDestinations: [],
-          reasonCode: null,
-          retryClass: null,
-        }));
-      const attachmentPlan = synthetic.buildSyntheticImportPlan({
-        scope,
-        sourceFingerprint: synthetic.M26_SYNTHETIC_SOURCE_FINGERPRINT,
-        manifestChecksum: synthetic.M26_SYNTHETIC_MANIFEST_CHECKSUM,
-        entries: attachmentEntries,
-      });
-      const attachmentEntry = attachmentPlan.entries.find(
-        (entry) => entry.entryKind === "attachment",
-      );
-      assert.ok(attachmentEntry?.destinationId);
-      const attachmentRun = await database.sql.begin((tx) =>
-        ledger.beginSyntheticApplyInTransaction(tx, {
-          scope,
-          plan: attachmentPlan,
-          expectedCounts: { notes: 2, attachments: 1 },
-          leaseOwner: "m26-attachment-test",
-          leaseMs: 60_000,
-        }),
-      );
-      assert.equal(typeof attachmentRun.batch.leaseFence, "number");
-      assert.equal(Number.isSafeInteger(attachmentRun.batch.leaseFence), true);
-      const wrongLocalItem = randomUUID();
-      const now = new Date("2026-01-05T12:00:00Z");
-      await database.sql`
-        INSERT INTO content_items
-          (id, owner_key, request_id, kind, title, body, status, captured_at, created_at, updated_at)
-        VALUES
-          (${wrongLocalItem}, 'local', ${randomUUID()}, 'Note', 'Wrong owner target', 'synthetic fixture test', 'active', ${now}, ${now}, ${now})
-      `;
-      await assert.rejects(
-        database.sql.begin((tx) =>
-          attachments.createContentItemAttachmentInTransaction(tx, {
-            itemId: wrongLocalItem,
-            attachmentId: attachmentEntry.destinationId,
-            sourceKey: attachments.canonicalSyntheticAttachmentSourceKey(
-              attachmentEntry.destinationId,
-            ),
-            ledgerSourceKey: attachmentEntry.sourceKey,
-            originalReference: "attachments/tiny.png",
-            detectedMediaType: "image/png",
-            checksumSha256:
-              "018bec67a07633bea3c096f12539d091e6f69a42e76341d9cec174e50fdbc74c",
-            byteSize: 3752,
-            position: 0,
-            batchId: attachmentPlan.batch.id,
-            leaseOwner: "m26-attachment-test",
-            leaseFence: attachmentRun.batch.leaseFence,
-          }),
-        ),
-        (error) => error?.code === "asset-checksum-mismatch",
       );
     });
     if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;

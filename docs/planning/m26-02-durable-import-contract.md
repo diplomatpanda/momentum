@@ -77,9 +77,10 @@ rollback behavior.
 
 The implementation now includes the synthetic-only ledger schema, immutable
 fixture descriptor, permission snapshot, fenced batch/lease mutations,
-receipt identity checks, and attachment binding checks. These are boundary
-proofs only. The canonical apply service and its explicitly authorized
-rollback handler are future work and must not be inferred from this ledger.
+receipt identity checks, and the stable opaque attachment-key helper used by
+fixture validation. These are boundary proofs only. Canonical attachment
+registration, the full apply service, and its explicitly authorized rollback
+handler are future work and must not be inferred from this ledger.
 
 ### `import_batches`
 
@@ -177,6 +178,15 @@ reason fields. A committed operation must have both its canonical row change
 and receipt row in the same database transaction. A receipt with no committed
 operation is never reported as applied. An already committed receipt returns
 the prior result; a different payload for the same key is a conflict.
+
+The migration also enforces the batch boundary in the database: each receipt's
+`(batch_id, entry_id)` and `(batch_id, sequence)` must resolve to the same
+ledger batch and sequence. Receipt rows are append-only; a database trigger
+rejects direct `UPDATE` and `DELETE` attempts. Drizzle mirrors these foreign
+keys and composite uniqueness for query-time type/schema parity. Semantic
+limits remain DAL-only: the synthetic plan validator bounds entry count,
+candidate count, mapping keys/bytes, and the allowed JSON object shapes before
+persisting them; JSONB itself is not treated as an unbounded approval surface.
 
 The existing M24 `content_asset_blobs` and
 `content_item_attachments` remain the asset ledger. M26 must not duplicate

@@ -71,7 +71,8 @@ CREATE TABLE import_ledger_entries (
   ),
   CONSTRAINT import_ledger_relation_shape CHECK (
     canonical_relation_id IS NULL OR entry_kind = 'link'
-  )
+  ),
+  UNIQUE (batch_id, id)
 );
 
 CREATE INDEX import_ledger_batch_status_idx
@@ -104,7 +105,7 @@ CREATE TABLE import_operation_receipts (
   id UUID PRIMARY KEY,
   batch_id UUID NOT NULL REFERENCES import_batches(id) ON DELETE RESTRICT,
   sequence INTEGER NOT NULL CHECK (sequence > 0),
-  entry_id UUID NOT NULL REFERENCES import_ledger_entries(id) ON DELETE RESTRICT,
+  entry_id UUID NOT NULL,
   operation TEXT NOT NULL CHECK (operation IN ('apply','rollback')),
   request_id UUID NOT NULL,
   before_fingerprint TEXT CHECK (before_fingerprint IS NULL OR before_fingerprint ~ '^[0-9a-f]{64}$'),
@@ -115,8 +116,29 @@ CREATE TABLE import_operation_receipts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (batch_id, operation, entry_id),
   UNIQUE (batch_id, operation, sequence),
-  UNIQUE (request_id)
+  UNIQUE (request_id),
+  CONSTRAINT import_receipts_entry_batch_fk
+    FOREIGN KEY (batch_id, entry_id)
+    REFERENCES import_ledger_entries(batch_id, id)
+    ON DELETE RESTRICT,
+  CONSTRAINT import_receipts_sequence_batch_fk
+    FOREIGN KEY (batch_id, sequence)
+    REFERENCES import_ledger_entries(batch_id, sequence)
+    ON DELETE RESTRICT
 );
 
 CREATE INDEX import_operation_receipts_batch_sequence_idx
   ON import_operation_receipts (batch_id, sequence, operation);
+
+CREATE FUNCTION prevent_import_operation_receipt_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  RAISE EXCEPTION 'import operation receipts are append-only';
+END;
+$$;
+
+CREATE TRIGGER import_operation_receipts_append_only
+BEFORE UPDATE OR DELETE ON import_operation_receipts
+FOR EACH ROW EXECUTE FUNCTION prevent_import_operation_receipt_mutation();
