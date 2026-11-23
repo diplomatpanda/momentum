@@ -1140,18 +1140,14 @@ export function RecurrenceWorkspace({
                         >
                           Skip
                         </button>
-                        {row.state !== "skipped" && (
-                          <button
-                            className="text-button"
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              void previewAction(row, "reschedule")
-                            }
-                          >
-                            Reschedule
-                          </button>
-                        )}
+                        <button
+                          className="text-button"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void previewAction(row, "reschedule")}
+                        >
+                          Reschedule
+                        </button>
                       </div>
                     </article>
                   ))
@@ -1171,14 +1167,18 @@ export function RecurrenceWorkspace({
                           {row.originalScheduledOn} → {row.effectiveScheduledOn}
                         </span>
                         <span className="workspace-state">{row.state}</span>
-                        <button
-                          className="text-button"
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void previewAction(row, "reschedule")}
-                        >
-                          Reschedule
-                        </button>
+                        {row.state !== "skipped" && (
+                          <button
+                            className="text-button"
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void previewAction(row, "reschedule")
+                            }
+                          >
+                            Reschedule
+                          </button>
+                        )}
                         {row.instanceProjectId && (
                           <Link
                             href={`/quests/projects/${row.instanceProjectId}`}
@@ -1240,7 +1240,11 @@ export function RecurrenceWorkspace({
             <div className="recurrence-section-heading">
               <div>
                 <p className="eyebrow">One date</p>
-                <h2 id="occurrence-action-title">Review {action.action}</h2>
+                <h2 id="occurrence-action-title">
+                  {action.action === "materialize"
+                    ? "Review this date"
+                    : `Review ${action.action}`}
+                </h2>
               </div>
               <button
                 className="text-button"

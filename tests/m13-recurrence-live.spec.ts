@@ -316,7 +316,7 @@ test.describe("M13 recurrence live browser proof", () => {
     ).toHaveCount(0);
     await page.getByRole("button", { name: "Review date" }).first().click();
     await expect(
-      page.getByRole("heading", { name: "Review materialize" }),
+      page.getByRole("heading", { name: "Review this date" }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Confirm create" }),
