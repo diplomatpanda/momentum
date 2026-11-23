@@ -485,7 +485,7 @@ async function capture(
     await expect(
       page.getByRole("heading", { name: "Library", exact: true }),
     ).toBeVisible();
-    await page.getByRole("link").filter({ hasText: item!.title }).click();
+    await page.locator(`a[href="/library/${item!.id}"]`).click();
     await expect(
       page.getByRole("heading", { name: item!.title }),
     ).toBeVisible();
