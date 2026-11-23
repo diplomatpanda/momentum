@@ -42,8 +42,13 @@ test.describe("M13 recurrence planning", () => {
       page.getByRole("heading", { name: "Plan a routine" }),
     ).toBeVisible();
     const timezone = page.getByLabel("IANA timezone");
+    const deviceTimezone = await page.evaluate(
+      () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
     await expect(timezone).toBeVisible();
-    await expect(timezone).toHaveValue(/\//);
+    await expect(timezone).toHaveValue(deviceTimezone);
+    await timezone.fill("Pacific/Kiritimati");
+    await expect(timezone).toHaveValue("Pacific/Kiritimati");
     await expect(page.getByLabel("Frequency")).toBeVisible();
     await page.getByLabel("Frequency").selectOption("monthly");
     await expect(page.getByLabel("Day of month")).toBeVisible();
