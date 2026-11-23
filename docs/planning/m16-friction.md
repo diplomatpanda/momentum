@@ -80,38 +80,79 @@ existing capture disconnect/offline recovery, stale checkpoint conflict,
 review revision, and cleanup paths remain in the same run; cancellation and
 disconnected-run checks are covered by the targeted workflow fixtures below.
 
-Set `MOMENTUM_M16_EVIDENCE_DIR` to a disposable output directory. The first
-pass writes `m16-friction-baseline-desktop.json` and
-`m16-friction-baseline-phone.json`; the second pass reads those exact files
-and writes matching `m16-friction-after-*.json` files containing a per-
-journey before/after comparison. No counts are checked into this document or
-invented when the baseline artifact is missing.
+Use independent disposable PostgreSQL databases, production builds, and mock
+workers for the two revisions. Run the baseline from `0f24fee` and retain the
+aggregate for each Playwright project. Copy those two files into a fresh
+evidence directory as `m16-friction-baseline-desktop.json` and
+`m16-friction-baseline-phone.json`. The after run reads them from
+`MOMENTUM_M16_EVIDENCE_DIR` and writes its comparisons alongside them. Record
+the tested revisions and keep only the aggregate files.
 
-With a disposable PostgreSQL database, local production server, and
-deterministic mock worker running at port 3206, the portable Linux invocation
-is:
+Run the following in the baseline checkout, with its local web server and
+mock worker running against `BASELINE_DB`. Copy the aggregates before running
+another Playwright command in that checkout.
 
 ```sh
-set -eu
-EVIDENCE_DIR="$PWD/output/m16-after"
-rm -rf "$EVIDENCE_DIR"
-mkdir -p "$EVIDENCE_DIR"
-COMMON="MOMENTUM_M16_EVIDENCE=1 MOMENTUM_WORKER_TEST=1 MOMENTUM_M16_REPETITIONS=3 MOMENTUM_M16_EVIDENCE_DIR=$EVIDENCE_DIR BASE_URL=http://127.0.0.1:3206 DATABASE_URL=$DISPOSABLE_URL TEST_DATABASE_URL=$DISPOSABLE_URL"
-env $COMMON npm test -- tests/m16-friction-baseline.spec.ts --workers=1
-env $COMMON MOMENTUM_M16_AFTER=1 npm test -- tests/m16-friction-baseline.spec.ts --workers=1
+EVIDENCE_DIR="$(mktemp -d)"
+MOMENTUM_M16_EVIDENCE=1 MOMENTUM_WORKER_TEST=1 MOMENTUM_M16_REPETITIONS=3 \
+  BASE_URL=http://127.0.0.1:3206 DATABASE_URL="$BASELINE_DB" \
+  TEST_DATABASE_URL="$BASELINE_DB" \
+  npm test -- tests/m16-friction-baseline.spec.ts --workers=1
+for viewport in desktop phone; do
+  baseline="$(find output/playwright/test-results -maxdepth 2 -type f \
+    -path "*-$viewport/m16-friction-baseline.json")"
+  test -f "$baseline" || exit 1
+  cp "$baseline" "$EVIDENCE_DIR/m16-friction-baseline-$viewport.json"
+done
+```
+
+In the after checkout, start its local web server and mock worker against a
+separate `DISPOSABLE_URL` and reuse the evidence directory.
+
+```sh
+MOMENTUM_M16_AFTER=1 MOMENTUM_M16_EVIDENCE=1 MOMENTUM_WORKER_TEST=1 \
+  MOMENTUM_M16_REPETITIONS=3 MOMENTUM_M16_EVIDENCE_DIR="$EVIDENCE_DIR" \
+  BASE_URL=http://127.0.0.1:3206 DATABASE_URL="$DISPOSABLE_URL" \
+  TEST_DATABASE_URL="$DISPOSABLE_URL" \
+  npm test -- tests/m16-friction-baseline.spec.ts --workers=1
 ```
 
 Run the focused transport/state checks against the same disposable stack:
+
+Enable the seeded Scout and grant `read_library` and `write_draft` in the
+disposable database before running the simulation or availability specs.
+Those specs expect an enabled companion with those grants. The measured
+journey provisions and clears its own temporary grants.
 
 ```sh
 env MOMENTUM_WORKER_TEST=1 DATABASE_URL="$DISPOSABLE_URL" TEST_DATABASE_URL="$DISPOSABLE_URL" BASE_URL=http://127.0.0.1:3206 npm test -- tests/m16-capture-to-quest.spec.ts tests/simulation-workflow.spec.ts --workers=1
 ```
 
 The first fixture covers disconnected capture and reversible draft/Undo
-behavior; the workflow fixture covers cancellation, retry, stale run versions,
-and unavailable/approval transitions. The lead should attach the generated
-JSON artifacts and record the aggregate after results beside the preserved
-M16-01 table.
+behavior. The workflow fixture covers cancellation, retry, stale run versions,
+and unavailable/approval transitions.
+
+### M16-05 measured comparison
+
+The disposable Linux runner measured `0f24fee` before and `369d3a7` after with
+separate databases and the mock worker. Each of the two viewport runs repeated
+all five journeys three times. The values below are medians for both viewports.
+
+| Segment | Before | After |
+| --- | --- | --- |
+| Saved capture to source-linked quest draft | 4 taps, 3 route changes | 1 tap, 1 route change |
+| Hideout to last actionable quest | 1 tap, 1 route change | 1 tap, 1 route change |
+| Visible pending review to artifact and decision controls | 1 tap, 1 route change from the original review entry | 1 tap, 1 route change from either the original entry or the project Resume panel |
+| Stale checkpoint recovery | 3 taps, 0 route changes | 3 taps, 0 route changes |
+
+Primary journey tap, keyboard, and route counts also matched at both widths
+for capture, resume, quest blocker, Library provenance, and run review. The
+comparisons are fixture evidence from the same journey definitions. Decisions
+still go through the full run review controls.
+
+At `369d3a7`, the supplemental Linux run passed all 20 desktop and phone
+checks, including disconnected capture, Undo, stale assignment, cancellation,
+review history, and unavailable runner diagnostics.
 
 ## Work packages
 
