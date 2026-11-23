@@ -118,7 +118,7 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
           .toBeLessThanOrEqual(120);
         await gallery
           .getByRole("button", {
-            name: "Move Second image earlier",
+            name: "Move earlier for Second image",
             exact: true,
           })
           .click();
@@ -153,10 +153,12 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
         "Unresolved source media reference",
       );
       await expect(
-        gallery.getByRole("button", { name: "Move gallery item 2 earlier" }),
+        gallery.getByRole("button", {
+          name: "Move earlier for gallery item 2",
+        }),
       ).toBeDisabled();
       await expect(
-        gallery.getByRole("button", { name: "Move gallery item 2 later" }),
+        gallery.getByRole("button", { name: "Move later for gallery item 2" }),
       ).toBeDisabled();
       const overflow = await page.evaluate(
         () =>
@@ -173,6 +175,15 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
           .include("#media-gallery")
           .analyze();
         expect(report.violations).toEqual([]);
+        if (
+          process.env.MOMENTUM_SCREENSHOTS === "1" &&
+          test.info().project.name === "desktop"
+        ) {
+          await gallery.screenshot({
+            path: test.info().outputPath(`imported-gallery-${width}.png`),
+            animations: "disabled",
+          });
+        }
       }
     }
   } finally {

@@ -703,7 +703,7 @@ export function LibraryMediaGallery({
                 <div className="media-gallery-thumb-order">
                   <button
                     type="button"
-                    aria-label={`Move ${label} earlier`}
+                    aria-label={`Move earlier for ${label}`}
                     onClick={() => void moveAttachment(attachment.id, -1)}
                     disabled={
                       fixed ||
@@ -716,7 +716,7 @@ export function LibraryMediaGallery({
                   </button>
                   <button
                     type="button"
-                    aria-label={`Move ${label} later`}
+                    aria-label={`Move later for ${label}`}
                     onClick={() => void moveAttachment(attachment.id, 1)}
                     disabled={
                       fixed ||
