@@ -37,6 +37,17 @@ path for the complete database, schema, and operations data.
    and verify the accepted artifact against its checksum. Record aggregate
    results before M26 broadens import. Keep raw recovery bundles private.
 
+### Synthetic recovery checkpoint
+
+The exact `306c944` release passed a clean-database restore and equal replay of
+the synthetic v3 bundle with quest grouping, note relations and private media.
+Chromium at 393px and 1440px opened the restored quest, followed the original
+Library source, downloaded its attachment and displayed the accepted draft.
+The attachment bytes and draft body matched their stored checksums. The
+restored history labels unavailable capability records as “Not recorded”.
+The accepted M26 pilot needs its own isolated recovery proof.
+[Portable recovery check](../../tests/m20-recovery-browser.test.mjs)
+
 ## Interfaces and acceptance
 
 The export command is read-only and writes only the selected bundle. Restore

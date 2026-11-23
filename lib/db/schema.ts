@@ -11,6 +11,7 @@ import {
   primaryKey,
   date as pgDate,
   unique,
+  uniqueIndex,
   foreignKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
@@ -48,6 +49,205 @@ export const contentItems = pgTable(
 );
 
 export type ContentItem = typeof contentItems.$inferSelect;
+
+export const people = pgTable(
+  "people",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull().unique(),
+    displayName: text("display_name").notNull(),
+    normalizedDisplayName: text("normalized_display_name").notNull(),
+    organization: text("organization"),
+    contactChannels: jsonb("contact_channels")
+      .$type<PersonContactChannel[]>()
+      .notNull()
+      .default([]),
+    notes: text("notes").notNull().default(""),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ownerUpdatedIdx: index("people_owner_updated_idx").on(
+      table.ownerKey,
+      table.updatedAt.desc(),
+      table.id,
+    ),
+    ownerNormalizedNameIdx: index("people_owner_normalized_name_idx").on(
+      table.ownerKey,
+      table.normalizedDisplayName,
+      table.id,
+    ),
+  }),
+);
+
+export type PersonContactChannel = {
+  kind: string;
+  value: string;
+  label?: string;
+};
+export type Person = typeof people.$inferSelect;
+
+export const personAliases = pgTable(
+  "person_aliases",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    alias: text("alias").notNull(),
+    normalizedAlias: text("normalized_alias").notNull(),
+    sourceItemId: uuid("source_item_id").references(() => contentItems.id, {
+      onDelete: "restrict",
+    }),
+    sourceItemVersion: integer("source_item_version"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    personAliasUnique: uniqueIndex(
+      "person_aliases_person_normalized_unique",
+    ).on(table.personId, table.normalizedAlias),
+    ownerNormalizedIdx: index("person_aliases_owner_normalized_idx").on(
+      table.ownerKey,
+      table.normalizedAlias,
+      table.personId,
+    ),
+  }),
+);
+
+export type PersonAlias = typeof personAliases.$inferSelect;
+
+export const personFieldSources = pgTable(
+  "person_field_sources",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    fieldName: text("field_name").notNull(),
+    fieldKey: text("field_key"),
+    sourceItemId: uuid("source_item_id")
+      .notNull()
+      .references(() => contentItems.id, { onDelete: "restrict" }),
+    sourceItemVersion: integer("source_item_version"),
+    sourceLocator: text("source_locator"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    personFieldSourceUnique: uniqueIndex("person_field_sources_unique").on(
+      table.personId,
+      table.fieldName,
+      table.fieldKey,
+      table.sourceItemId,
+    ),
+    personFieldSourceIdx: index("person_field_sources_person_idx").on(
+      table.personId,
+      table.fieldName,
+      table.createdAt,
+      table.id,
+    ),
+  }),
+);
+
+export type PersonFieldSource = typeof personFieldSources.$inferSelect;
+
+export const personVersions = pgTable(
+  "person_versions",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    displayName: text("display_name").notNull(),
+    normalizedDisplayName: text("normalized_display_name").notNull(),
+    organization: text("organization"),
+    contactChannels: jsonb("contact_channels")
+      .$type<PersonContactChannel[]>()
+      .notNull()
+      .default([]),
+    notes: text("notes").notNull().default(""),
+    aliases: jsonb("aliases").$type<string[]>().notNull().default([]),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    personVersionUnique: uniqueIndex(
+      "person_versions_person_version_unique",
+    ).on(table.personId, table.version),
+  }),
+);
+
+export type PersonVersion = typeof personVersions.$inferSelect;
+
+export const personMergeCandidates = pgTable(
+  "person_merge_candidates",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    leftPersonId: uuid("left_person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    rightPersonId: uuid("right_person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    evidence: jsonb("evidence")
+      .$type<PersonMatchEvidence[]>()
+      .notNull()
+      .default([]),
+    status: text("status").notNull().default("pending"),
+    version: integer("version").notNull().default(1),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ownerPairIdx: index("person_merge_candidates_owner_order_idx").on(
+      table.ownerKey,
+      table.leftPersonId,
+      table.rightPersonId,
+    ),
+    ownerPairUnique: uniqueIndex(
+      "person_merge_candidates_owner_pair_unique",
+    ).on(table.ownerKey, table.leftPersonId, table.rightPersonId),
+  }),
+);
+
+export type PersonMatchEvidence = {
+  normalizedValue: string;
+  leftFields: string[];
+  rightFields: string[];
+};
+export type PersonMergeCandidate = typeof personMergeCandidates.$inferSelect;
+
+export const personIdentityDecisions = pgTable(
+  "person_identity_decisions",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    candidateId: uuid("candidate_id")
+      .notNull()
+      .references(() => personMergeCandidates.id, { onDelete: "cascade" }),
+    requestId: uuid("request_id").notNull().unique(),
+    fromStatus: text("from_status").notNull(),
+    toStatus: text("to_status").notNull(),
+    candidateVersion: integer("candidate_version").notNull(),
+    decidedAt: timestamp("decided_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    candidateIdx: index("person_identity_decisions_candidate_idx").on(
+      table.candidateId,
+      table.decidedAt,
+      table.id,
+    ),
+  }),
+);
+
+export type PersonIdentityDecision =
+  typeof personIdentityDecisions.$inferSelect;
 
 export const contentAssetBlobs = pgTable(
   "content_asset_blobs",

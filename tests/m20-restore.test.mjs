@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,16 @@ const digest = (value) => createHash("sha256").update(value).digest("hex");
 
 async function tempDirectory() {
   return mkdtemp(join(tmpdir(), "momentum-m20-restore-"));
+}
+
+async function removePeopleSchema(sql) {
+  await sql.begin(async (tx) => {
+    await tx`
+      DROP TABLE person_identity_decisions, person_merge_candidates,
+        person_versions, person_field_sources, person_aliases, people
+    `;
+    await tx`DELETE FROM schema_migrations WHERE id = '0021_people_identity'`;
+  });
 }
 
 async function rewriteRecords(bundle, rows, manifestPatch = () => {}) {
@@ -943,6 +953,7 @@ test(
       await withDisposableDatabase(
         "momentum_m20_grouping_only",
         async (database) => {
+          await removePeopleSchema(database.sql);
           await database.sql`DROP TABLE note_relations`;
           await database.sql`
             DELETE FROM schema_migrations WHERE id = '0020_note_relations'
@@ -1039,6 +1050,7 @@ test(
       const assetRoot = join(root, "managed-assets");
       await exportSyntheticGroupingMediaFixture(bundle);
       await withDisposableDatabase("momentum_m20_pre0019", async (database) => {
+        await removePeopleSchema(database.sql);
         await database.sql`ALTER TABLE quests DROP COLUMN parent_quest_id CASCADE`;
         await database.sql`ALTER TABLE quests DROP COLUMN milestone_id CASCADE`;
         await database.sql`DELETE FROM schema_migrations WHERE id = '0019_quest_grouping'`;
@@ -1057,6 +1069,49 @@ test(
           SELECT count(*) AS attachments FROM content_item_attachments
         `;
         assert.equal(Number(counts.attachments), 0);
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "0021 restore rejects existing People state before provisioning bytes",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "people-target");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticGroupingMediaFixture(bundle);
+      await withDisposableDatabase("momentum_m20_people", async (database) => {
+        const personId = randomUUID();
+        await database.sql`
+          INSERT INTO people
+            (id, request_id, display_name, normalized_display_name, created_at, updated_at)
+          VALUES
+            (${personId}, ${randomUUID()}, 'Synthetic person', 'synthetic person', now(), now())
+        `;
+        await assert.rejects(
+          () =>
+            restoreToDisposable({
+              sandbox: database.restoreSandbox,
+              bundleDirectory: bundle,
+              disposable: true,
+              assetRoot,
+            }),
+          /durable People state outside the portable restore contract/,
+        );
+        const [person] =
+          await database.sql`SELECT display_name FROM people WHERE id=${personId}`;
+        assert.equal(person.display_name, "Synthetic person");
+        const [counts] =
+          await database.sql`SELECT count(*)::int AS count FROM projects`;
+        assert.equal(counts.count, 0);
+        await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
       });
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -1173,6 +1228,7 @@ test(
       await withDisposableDatabase(
         "momentum_m20_rel_preflight",
         async (database) => {
+          await removePeopleSchema(database.sql);
           await database.sql`DROP TABLE note_relations`;
           await database.sql`
             DELETE FROM schema_migrations WHERE id = '0020_note_relations'
