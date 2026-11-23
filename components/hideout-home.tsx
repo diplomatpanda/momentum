@@ -183,6 +183,9 @@ function NextQuest({
         <Link href="/quests">
           All quests <span aria-hidden="true">›</span>
         </Link>
+        <Link href="/quests#weekly-shortlist">
+          Weekly list <span aria-hidden="true">›</span>
+        </Link>
       </div>
       {quest ? (
         <article className="next-quest-card">

@@ -94,7 +94,7 @@ parallel first tasks and release evidence. Each linked brief records its scope a
 | [M12 · Project continuity (complete)](docs/planning/m12-project-continuity.md) | **Complete.** Reopen a project to see its goal, state, checkpoint, linked sources, milestones, and next eligible quest. |
 | [M13 · Quest planning](docs/planning/m13-quest-planning.md) | Break down work, repeat useful routines and plan across projects. |
 | [M15 · UX and accessibility](docs/planning/m15-ux-accessibility.md) | Complete five core journeys with touch, keyboard or assistive technology. |
-| [M16 · Everyday friction](docs/planning/m16-friction.md) | Capture, resume and review in fewer steps with meaningful decisions preserved. |
+| [M16 · Everyday friction](docs/planning/m16-friction.md) | **Complete.** Capture to a quest draft in one action, resume from Hideout, and open a pending review from its project. |
 | [M17 · Movement assistant](docs/planning/m17-movement.md) | Ask a sourced question, request a briefing or review a proposed quest breakdown. |
 | [M18 · Harness evaluation](docs/planning/m18-harness-evaluation.md) | Compare research, drafting and planning harnesses under equivalent restrictions. |
 | [M19 · Contextual RPG experiences](docs/planning/m19-magic.md) | Rediscover relevant material and see genuine progress through companion interactions. |

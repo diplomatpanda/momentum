@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import {
   AssetStorageError,
   MAX_ASSET_MAX_BYTES,
@@ -393,6 +393,33 @@ export async function getContentItemAttachment(
     )
     .limit(1);
   return row?.attachment ?? null;
+}
+
+/** Return every attachment record in source order, including unavailable bytes. */
+export async function listContentItemAttachments(
+  itemId: string,
+  ownerKey = CANONICAL_ASSET_OWNER,
+) {
+  try {
+    validateOwner(ownerKey);
+  } catch {
+    return [];
+  }
+  const { db } = getDb();
+  return db
+    .select()
+    .from(contentItemAttachments)
+    .where(
+      and(
+        eq(contentItemAttachments.contentItemId, itemId),
+        eq(contentItemAttachments.ownerKey, ownerKey),
+      ),
+    )
+    .orderBy(
+      asc(contentItemAttachments.position),
+      asc(contentItemAttachments.createdAt),
+      asc(contentItemAttachments.id),
+    );
 }
 
 export async function updateContentItemAttachment(input: {

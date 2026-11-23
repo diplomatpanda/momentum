@@ -34,3 +34,20 @@ the suggestion projection; a dirty local ordered draft remains intact. Adding
 a suggestion changes the draft and requires the existing explicit Save list
 action. M22-02 adds no migration, mutation, rollover, carry-forward, or second
 feed/API.
+
+### M22-03 follow-through contract
+
+The current-week response also includes the immediately prior civil Monday's
+membership as read-only history. Each quest projection derives
+`followThrough` from canonical current facts: `done` is `completed`; a manual
+blocker, latest local blocked run, incomplete prerequisite, or terminal project
+state is `newly_blocked`; all other selected work is `remaining`. No membership
+change, quest mutation, run mutation, or silent replacement occurs when a week
+changes.
+
+The owner may explicitly append the prior week's ordered IDs to the current
+local draft with “Carry forward last week”; the existing optimistic Save action
+is still required. Prior membership, order, version, project, source, status,
+and run history remain intact. Week arithmetic is civil-date based, including
+the year boundary. Hideout links quietly to `/quests#weekly-shortlist` while
+the four camp buttons remain unchanged.

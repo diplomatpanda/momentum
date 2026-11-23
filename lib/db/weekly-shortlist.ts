@@ -6,6 +6,7 @@ import type {
   WeeklySuggestion,
   WeeklyWeek,
 } from "../weekly-shortlist";
+import { previousMondayForWeekStart } from "../weekly-shortlist";
 
 type Row = Record<string, unknown>;
 const OWNER = "local" as const;
@@ -20,6 +21,20 @@ function reference(row: Row): LibraryReference {
 }
 
 function quest(row: Row): WeeklyQuest {
+  const completed = row.quest_status === "done";
+  const manualBlocker = String(row.blocked_reason ?? "").trim();
+  const projectState = String(row.project_state ?? "");
+  const blocker = completed
+    ? null
+    : manualBlocker ||
+      (row.latest_run_status === "blocked" ? "A run is blocked." : null) ||
+      (row.has_incomplete_prerequisite === true ||
+      String(row.has_incomplete_prerequisite) === "true"
+        ? "A prerequisite is incomplete."
+        : null) ||
+      (["archived", "paused", "done"].includes(projectState)
+        ? `Project is ${projectState}.`
+        : null);
   return {
     id: String(row.quest_id),
     title: String(row.quest_title),
@@ -32,6 +47,12 @@ function quest(row: Row): WeeklyQuest {
         }
       : null,
     source: row.source_id ? reference(row) : null,
+    followThrough: completed
+      ? "completed"
+      : blocker
+        ? "newly_blocked"
+        : "remaining",
+    blocker,
   };
 }
 
@@ -52,13 +73,26 @@ async function readWeek(
       q.id AS quest_id,
       q.title AS quest_title,
       q.status AS quest_status,
+      q.blocked_reason,
       p.id AS project_id,
       p.name AS project_name,
       p.state AS project_state,
       c.id AS source_id,
       c.title AS source_title,
       c.kind AS source_kind,
-      c.status AS source_status
+      c.status AS source_status,
+      latest_run.status AS latest_run_status,
+      EXISTS (
+        SELECT 1
+        FROM quest_prerequisites qp
+        JOIN quests prerequisite
+          ON prerequisite.id = qp.prerequisite_quest_id
+         AND prerequisite.owner_key = 'local'
+        WHERE qp.owner_key = 'local'
+          AND qp.quest_id = q.id
+          AND qp.removed_at IS NULL
+          AND prerequisite.status <> 'done'
+      ) AS has_incomplete_prerequisite
     FROM weekly_weeks w
     LEFT JOIN weekly_quest_memberships m
       ON m.owner_key = w.owner_key AND m.week_start = w.week_start
@@ -68,6 +102,13 @@ async function readWeek(
       ON p.id = q.project_id AND p.owner_key = w.owner_key
     LEFT JOIN content_items c
       ON c.id = q.source_item_id AND c.owner_key = w.owner_key
+    LEFT JOIN LATERAL (
+      SELECT r.status
+      FROM agent_runs r
+      WHERE r.owner_key = 'local' AND r.quest_id = q.id
+      ORDER BY r.created_at DESC, r.id DESC
+      LIMIT 1
+    ) latest_run ON true
     WHERE w.owner_key = ${OWNER} AND w.week_start = ${weekStart}
     ORDER BY m.position ASC
   `;
@@ -89,6 +130,7 @@ async function readSuggestions(
       q.id AS quest_id,
       q.title AS quest_title,
       q.status AS quest_status,
+      q.blocked_reason,
       p.id AS project_id,
       p.name AS project_name,
       p.state AS project_state,
@@ -96,6 +138,8 @@ async function readSuggestions(
       c.title AS source_title,
       c.kind AS source_kind,
       c.status AS source_status,
+      latest_run.status AS latest_run_status,
+      FALSE AS has_incomplete_prerequisite,
       CASE
         WHEN q.status = 'in_progress' THEN 'Already in progress.'
         WHEN q.status = 'review' THEN 'Needs review.'
@@ -115,6 +159,13 @@ async function readSuggestions(
       ON p.id = q.project_id AND p.owner_key = 'local'
     LEFT JOIN content_items c
       ON c.id = q.source_item_id AND c.owner_key = 'local'
+    LEFT JOIN LATERAL (
+      SELECT r.status
+      FROM agent_runs r
+      WHERE r.owner_key = 'local' AND r.quest_id = q.id
+      ORDER BY r.created_at DESC, r.id DESC
+      LIMIT 1
+    ) latest_run ON true
     WHERE q.owner_key = 'local'
       AND q.status IN ('ready', 'in_progress', 'review')
       AND NOT COALESCE(q.blocked_reason ~ '[^[:space:]]', FALSE)
@@ -169,6 +220,7 @@ export async function getWeeklyShortlist(weekStart: string) {
   const { sql } = getDb();
   return sql.begin(async (tx) => ({
     week: await readWeek(tx, weekStart),
+    previousWeek: await readWeek(tx, previousMondayForWeekStart(weekStart)),
     suggestions: await readSuggestions(tx, weekStart),
   }));
 }
