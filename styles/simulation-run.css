@@ -209,6 +209,19 @@
   overflow-wrap: anywhere;
 }
 
+.run-detail-navigation {
+  max-width: 62rem;
+  margin: 0 auto;
+  padding-inline: clamp(1rem, 3vw, 2rem);
+}
+
+.run-detail-navigation a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 0;
+}
+
 .simulation-run-heading,
 .simulation-card-heading {
   display: flex;

@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import Link from "next/link";
 import { LibraryEnrichmentRun } from "../../../components/library-enrichment-run";
 import { SimulationRun } from "../../../components/simulation-run";
 import { isItemId } from "../../../lib/db/http";
@@ -19,7 +20,18 @@ export default async function RunPage({
   } catch {
     // Keep the existing client-side unavailable state when the database is down.
   }
-  if (kind === "library_enrichment") return <LibraryEnrichmentRun runId={id} />;
-  if (kind === null) return <SimulationRun runId={id} />;
-  return <SimulationRun runId={id} />;
+  return (
+    <>
+      <nav className="run-detail-navigation" aria-label="Run navigation">
+        <Link className="simulation-previous-link" href="/runs">
+          All runs
+        </Link>
+      </nav>
+      {kind === "library_enrichment" ? (
+        <LibraryEnrichmentRun runId={id} />
+      ) : (
+        <SimulationRun runId={id} />
+      )}
+    </>
+  );
 }

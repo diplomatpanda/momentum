@@ -86,17 +86,36 @@ test("opens canonical Library review and the preserved earlier attempt", async (
     }
     await sql`INSERT INTO library_suggestions(id,content_item_id,run_id,item_version)
       VALUES(${crypto.randomUUID()},${itemId},${latest},1)`;
-    await page.goto("/runs");
+    const listPath = "/runs?lane=review&harnessId=opencode-go";
+    await page.goto(listPath);
+    await expect(
+      page.getByRole("region", { name: "Runs", exact: true }),
+    ).toBeVisible();
     const row = page.getByRole("listitem").filter({ hasText: title });
     await expect(row).toHaveCount(1);
     await row.getByRole("link", { name: "Open run" }).click();
     await expect(page).toHaveURL(new RegExp(latest + "$"));
     await expect(page.getByText("Latest synthetic draft")).toBeVisible();
+    await expect(page.locator(".crumb strong")).toHaveText("Runs / Run detail");
+    await expect(
+      page.getByRole("link", { name: "Quests", exact: true }).first(),
+    ).not.toHaveAttribute("aria-current", "page");
+    const returnToRuns = page
+      .getByRole("navigation", { name: "Run navigation" })
+      .getByRole("link", { name: "All runs" });
+    await expect(returnToRuns).toHaveAttribute("href", "/runs");
+    await page.goBack();
+    await expect(page).toHaveURL(
+      new RegExp("/runs\\?lane=review&harnessId=opencode-go$"),
+    );
+    await page.goto(`/runs/${latest}`);
     await expect(
       page.getByRole("link", { name: "Review suggestion" }),
     ).toHaveAttribute("href", `/library/${itemId}#suggestions`);
     await page.getByRole("link", { name: "Previous attempt" }).click();
     await expect(page.getByText("Earlier synthetic draft")).toBeVisible();
+    await returnToRuns.click();
+    await expect(page).toHaveURL(/\/runs$/);
     expect((await request.get("/api/runs/" + previous)).ok()).toBeTruthy();
   } finally {
     await sql`DELETE FROM content_items WHERE id=${itemId}`;
