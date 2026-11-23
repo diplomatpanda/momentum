@@ -12,6 +12,7 @@ import {
 } from "../worker-dist/lib/harness.js";
 import {
   appendWorkstationEvent,
+  beginWorkstationExecution,
   claimWorkstationRequest,
   finishWorkstationRequest,
   registerWorkstation,
@@ -347,6 +348,7 @@ test(
               );
               assert.equal("runId" in relayInput.input, false);
               assert.equal("capabilityIds" in relayInput.input, false);
+              await beginWorkstationExecution(sql, CODEX_RUNNER_ID, relayInput);
               await appendWorkstationEvent(sql, CODEX_RUNNER_ID, {
                 ...relayInput,
                 sequence: 0,
