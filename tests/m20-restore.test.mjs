@@ -197,6 +197,14 @@ test(
         assert.equal(first.mode, "restored");
         assert.equal(first.pendingAttachments.length, 1);
         assert.equal(first.restoredRecords, 16);
+        const [precision] = await database.sql`
+          SELECT
+            to_char(captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS captured_at,
+            (SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') FROM agent_runs LIMIT 1) AS run_created_at
+          FROM content_items
+        `;
+        assert.equal(precision.captured_at, "2026-01-01T03:04:05.123456Z");
+        assert.equal(precision.run_created_at, "2026-01-02T04:04:05.123456Z");
         const replay = await restoreToDisposable({
           sandbox: database.restoreSandbox,
           bundleDirectory: goodBundle,

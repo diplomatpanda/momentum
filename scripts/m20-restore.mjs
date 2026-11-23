@@ -748,35 +748,35 @@ async function insertRow(tx, row) {
   switch (row.type) {
     case "content_item":
       return tx`INSERT INTO content_items(id,owner_key,request_id,kind,title,body,original_url,user_comment,original_body,original_user_comment,tags,status,captured_at,archived_at,created_at,updated_at,version)
-        VALUES(${r.id},'local',${r.requestId},${r.kind},${r.title},${r.body},${r.originalUrl},${r.userComment},${r.originalBody},${r.originalUserComment},${r.tags},${r.status},${r.capturedAt},${r.archivedAt},${r.createdAt},${r.updatedAt},${r.version})`;
+        VALUES(${r.id},'local',${r.requestId},${r.kind},${r.title},${r.body},${r.originalUrl},${r.userComment},${r.originalBody},${r.originalUserComment},${r.tags},${r.status},${r.capturedAt}::text::timestamptz,${r.archivedAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
     case "project":
       return tx`INSERT INTO projects(id,owner_key,request_id,name,description,state,archived_from_state,last_decision,next_action,checkpoint_at,created_at,updated_at,version)
-        VALUES(${r.id},'local',${r.requestId},${r.name},${r.description},${r.state},${r.archivedFromState},${r.lastDecision},${r.nextAction},${r.checkpointAt},${r.createdAt},${r.updatedAt},${r.version})`;
+        VALUES(${r.id},'local',${r.requestId},${r.name},${r.description},${r.state},${r.archivedFromState},${r.lastDecision},${r.nextAction},${r.checkpointAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
     case "milestone":
       return tx`INSERT INTO project_milestones(id,owner_key,request_id,project_id,title,position,completed_at,version)
-        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.position},${r.completedAt},${r.version})`;
+        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.position},${r.completedAt}::text::timestamptz,${r.version})`;
     case "quest":
       return tx`INSERT INTO quests(id,owner_key,request_id,project_id,title,notes,estimate_minutes,status,blocked_reason,created_at,updated_at,version,source_item_id)
-        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.notes},${r.estimateMinutes},${r.status},${r.blockedReason},${r.createdAt},${r.updatedAt},${r.version},${r.sourceItemId})`;
+        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.notes},${r.estimateMinutes},${r.status},${r.blockedReason},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version},${r.sourceItemId})`;
     case "quest_prerequisite":
       return tx`INSERT INTO quest_prerequisites(id,owner_key,request_id,project_id,quest_id,prerequisite_quest_id,version,created_at,removed_at,remove_request_id)
-        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.questId},${r.prerequisiteQuestId},${r.version},${r.createdAt},${r.removedAt},${r.removeRequestId})`;
+        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.questId},${r.prerequisiteQuestId},${r.version},${r.createdAt}::text::timestamptz,${r.removedAt}::text::timestamptz,${r.removeRequestId})`;
     case "source_link":
       if (r.targetType === "project")
-        return tx`INSERT INTO project_library_items(project_id,item_id,created_at) VALUES(${r.targetId},${r.itemId},${r.createdAt})`;
-      return tx`INSERT INTO quest_library_items(quest_id,item_id,created_at) VALUES(${r.targetId},${r.itemId},${r.createdAt})`;
+        return tx`INSERT INTO project_library_items(project_id,item_id,created_at) VALUES(${r.targetId},${r.itemId},${r.createdAt}::text::timestamptz)`;
+      return tx`INSERT INTO quest_library_items(quest_id,item_id,created_at) VALUES(${r.targetId},${r.itemId},${r.createdAt}::text::timestamptz)`;
     case "project_event":
       return tx`INSERT INTO project_events(id,owner_key,project_id,event_type,payload,created_at)
-        VALUES(${r.id},'local',${r.projectId},${r.eventType},${JSON.stringify(r.payload)}::text::jsonb,${r.createdAt})`;
+        VALUES(${r.id},'local',${r.projectId},${r.eventType},${JSON.stringify(r.payload)}::text::jsonb,${r.createdAt}::text::timestamptz)`;
     case "attempt":
       return tx`INSERT INTO agent_runs(id,owner_key,quest_id,run_kind,content_item_id,agent_id,request_id,previous_run_id,scenario,adapter_id,model,harness_version,started_at,finished_at,status,review_state,scope,version,created_at,updated_at)
-        VALUES(${r.id},'local',${r.questId},${r.runKind},${r.contentItemId},${r.agentId},${r.requestId},${r.previousRunId},${r.scenario},${r.adapterId},${r.model},${r.harnessVersion},${r.startedAt},${r.finishedAt},${r.status},${r.reviewState},${JSON.stringify(r.scope)}::text::jsonb,${r.version},${r.createdAt},${r.updatedAt})`;
+        VALUES(${r.id},'local',${r.questId},${r.runKind},${r.contentItemId},${r.agentId},${r.requestId},${r.previousRunId},${r.scenario},${r.adapterId},${r.model},${r.harnessVersion},${r.startedAt}::text::timestamptz,${r.finishedAt}::text::timestamptz,${r.status},${r.reviewState},${JSON.stringify(r.scope)}::text::jsonb,${r.version},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz)`;
     case "run_event":
       return tx`INSERT INTO run_events(id,run_id,sequence,type,payload,request_id,created_at)
-        VALUES(${r.id},${r.runId},${r.sequence},${r.type},${JSON.stringify(r.payload)}::text::jsonb,${r.requestId},${r.createdAt})`;
+        VALUES(${r.id},${r.runId},${r.sequence},${r.type},${JSON.stringify(r.payload)}::text::jsonb,${r.requestId},${r.createdAt}::text::timestamptz)`;
     case "artifact":
       return tx`INSERT INTO run_artifacts(id,run_id,body,checksum,created_at)
-        VALUES(${r.id},${r.runId},${r.body},${r.bodySha256},${r.createdAt})`;
+        VALUES(${r.id},${r.runId},${r.body},${r.bodySha256},${r.createdAt}::text::timestamptz)`;
     default:
       throw new Error(`unsupported restore record type: ${row.type}`);
   }
