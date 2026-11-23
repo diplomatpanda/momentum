@@ -293,6 +293,7 @@ const ids = {
   completionEvent: "00000000-0000-4000-8000-000000000011",
   questCompletionEvent: "00000000-0000-4000-8000-000000000012",
   legacyCompletionEvent: "00000000-0000-4000-8000-000000000013",
+  regroupedMilestone: "00000000-0000-4000-8000-000000000017",
   noteSource: "00000000-0000-4000-8000-000000000030",
   noteTarget: "00000000-0000-4000-8000-000000000031",
   noteCandidate: "00000000-0000-4000-8000-000000000032",
@@ -1053,8 +1054,21 @@ export function createSyntheticFixture() {
   };
 }
 
-export function createSyntheticCompletionTrailFixture({ regroup = false } = {}) {
-  const fixture = createSyntheticFixture();
+export function createSyntheticCompletionTrailFixture({
+  regroup = false,
+  grouping = false,
+  media = false,
+  noteRelations = false,
+} = {}) {
+  const fixture = noteRelations
+    ? createSyntheticNoteRelationFixture({ grouping, media })
+    : grouping
+      ? media
+        ? createSyntheticGroupingMediaFixture()
+        : createSyntheticGroupingFixture()
+      : media
+        ? createSyntheticMediaFixture()
+        : createSyntheticFixture();
   const project = fixture.projects[0];
   const milestone = fixture.milestones[0];
   const quest = fixture.quests.find((row) => row.id === ids.quest);
@@ -1078,7 +1092,7 @@ export function createSyntheticCompletionTrailFixture({ regroup = false } = {}) 
   const questCompletion = {
     id: ids.questCompletionEvent,
     projectId: ids.project,
-    eventType: "simulation_accepted",
+    eventType: "run_accepted",
     payload: { title: quest.title, questId: ids.quest, runId: ids.run },
     createdAt: "2026-01-03T04:04:05.123456Z",
   };
@@ -1140,14 +1154,27 @@ export function createSyntheticCompletionTrailFixture({ regroup = false } = {}) 
   fixture.projectEvents.push(legacyCompletion, questCompletion, completion);
   if (regroup) {
     fixture.projects[0] = { ...project, state: "archived", version: project.version + 1 };
-    fixture.prerequisites = [];
+    if (!grouping) fixture.prerequisites = [];
     const index = fixture.quests.findIndex((row) => row.id === ids.quest);
+    if (grouping) {
+      fixture.milestones.push({
+        id: ids.regroupedMilestone,
+        requestId: "00000000-0000-4000-8000-000000000118",
+        projectId: ids.project,
+        title: "Regrouped milestone",
+        position: 1,
+        completedAt: null,
+        version: 1,
+      });
+    }
     fixture.quests[index] = {
       ...fixture.quests[index],
-      projectId: null,
       title: "Regrouped historical quest",
       status: "ready",
       version: fixture.quests[index].version + 1,
+      ...(grouping
+        ? { milestoneId: ids.regroupedMilestone }
+        : { projectId: null }),
     };
   }
   return fixture;
@@ -2012,10 +2039,11 @@ function validateCompletionTrailReferences(eventRow, trail, byType) {
         eventRef.record.createdAt !== decision.at
       )
         throw new Error("completion trail decision identity is broken");
-      if (
-        Object.hasOwn(decision, "requestId") &&
-        eventRef.record.requestId !== decision.requestId
-      )
+      const decisionHasRequestId = Object.hasOwn(decision, "requestId");
+      const eventHasRequestId = eventRef.record.requestId !== null;
+      if (decisionHasRequestId !== eventHasRequestId)
+        throw new Error("completion trail decision request presence is broken");
+      if (decisionHasRequestId && eventRef.record.requestId !== decision.requestId)
         throw new Error("completion trail decision request is broken");
       decisions.push({
         at: decision.at,
@@ -2040,7 +2068,12 @@ function validateCompletionTrailReferences(eventRow, trail, byType) {
       if (!completion)
         throw new Error("completion trail quest event reference is broken");
       if (
-        !["simulation_accepted", "quest_updated", "quest_moved_in"].includes(
+        ![
+          "simulation_accepted",
+          "run_accepted",
+          "quest_updated",
+          "quest_moved_in",
+        ].includes(
           completion.record.eventType,
         ) || completion.record.projectId !== trail.project.id
       )
@@ -2235,14 +2268,22 @@ function validateReferences(rows) {
       if (!has("attempt", record.runId))
         throw new Error("run event attempt reference is broken");
       const attempt = byType.get(`attempt:${record.runId}`);
-      if (
-        record.type === "changes_requested" &&
-        (!attempt ||
-          !byType.has(`attempt:${record.payload.resultRunId}`) ||
-          byType.get(`attempt:${record.payload.resultRunId}`).record
-            .previousRunId !== record.runId)
-      )
-        throw new Error("run event revision reference is broken");
+      if (["changes_requested", "retry_requested"].includes(record.type)) {
+        const successor = byType.get(`attempt:${record.payload.resultRunId}`);
+        if (
+          !attempt ||
+          !successor ||
+          successor.record.previousRunId !== record.runId ||
+          successor.record.runKind !== attempt.record.runKind ||
+          successor.record.questId !== attempt.record.questId ||
+          successor.record.contentItemId !== attempt.record.contentItemId
+        )
+          throw new Error(
+            record.type === "changes_requested"
+              ? "run event revision reference is broken"
+              : "run event retry reference is broken",
+          );
+      }
       if (
         record.type === "accepted" &&
         attempt?.record.reviewState !== "accepted"
@@ -2363,7 +2404,12 @@ export async function exportSyntheticFixture(
     }
   }
   const fixture = completionTrail
-    ? createSyntheticCompletionTrailFixture({ regroup })
+    ? createSyntheticCompletionTrailFixture({
+        regroup,
+        grouping,
+        media,
+        noteRelations,
+      })
     : noteRelations
     ? createSyntheticNoteRelationFixture({ grouping, media })
     : grouping
@@ -2410,12 +2456,21 @@ export async function exportSyntheticFixture(
 
 export async function exportSyntheticCompletionTrailFixture(
   outputDirectory,
-  { generatedAt, regroup = false } = {},
+  {
+    generatedAt,
+    regroup = false,
+    grouping = false,
+    media = false,
+    noteRelations = false,
+  } = {},
 ) {
   return exportSyntheticFixture(outputDirectory, {
     generatedAt,
     completionTrail: true,
     regroup,
+    grouping,
+    media,
+    noteRelations,
   });
 }
 

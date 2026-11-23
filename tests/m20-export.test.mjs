@@ -248,6 +248,63 @@ test("completion trail validation rejects malformed and dangling nested referenc
       /completion trail run reference is broken/,
     );
 
+    const missingDecisionRequest = join(root, "missing-decision-request");
+    await exportSyntheticCompletionTrailFixture(missingDecisionRequest);
+    await mutateRecord(
+      missingDecisionRequest,
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        delete record.payload.completionTrail.quests[0].decisions[0].requestId;
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(missingDecisionRequest),
+      /decision request presence is broken/,
+    );
+
+    const wrongDecisionRequest = join(root, "wrong-decision-request");
+    await exportSyntheticCompletionTrailFixture(wrongDecisionRequest);
+    await mutateRecord(
+      wrongDecisionRequest,
+      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        record.payload.completionTrail.quests[0].decisions[0].requestId =
+          "00000000-0000-4000-8000-000000000099";
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(wrongDecisionRequest),
+      /completion trail decision request is broken/,
+    );
+
+    const validRetry = join(root, "valid-retry");
+    await exportSyntheticCompletionTrailFixture(validRetry);
+    await mutateRecord(
+      validRetry,
+      (row) => row.type === "run_event" && row.record.type === "changes_requested",
+      (record) => {
+        record.type = "retry_requested";
+        record.payload.command = "retry";
+      },
+    );
+    await assert.doesNotReject(() => validateBundle(validRetry));
+
+    const brokenRetry = join(root, "broken-retry");
+    await exportSyntheticCompletionTrailFixture(brokenRetry);
+    await mutateRecord(
+      brokenRetry,
+      (row) => row.type === "run_event" && row.record.type === "changes_requested",
+      (record) => {
+        record.type = "retry_requested";
+        record.payload.command = "retry";
+        record.payload.resultRunId = "00000000-0000-4000-8000-000000000008";
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(brokenRetry),
+      /run event retry reference is broken/,
+    );
+
     const wrongMembership = join(root, "wrong-membership");
     await exportSyntheticCompletionTrailFixture(wrongMembership);
     await mutateRecord(
