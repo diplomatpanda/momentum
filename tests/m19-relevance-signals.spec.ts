@@ -144,12 +144,17 @@ test.describe("M19-01 relevance signals", () => {
         quests: [
           { id: "open", status: "review", projectId: null, updatedAt: asOf },
           { id: "done", status: "done", projectId: null, updatedAt: asOf },
+          {
+            id: "blocking",
+            status: "ready",
+            projectId: null,
+            updatedAt: asOf,
+          },
         ],
         prerequisites: [
           {
             questId: "open",
             prerequisiteQuestId: "blocking",
-            prerequisiteStatus: "ready",
             removedAt: null,
           },
         ],
@@ -158,6 +163,60 @@ test.describe("M19-01 relevance signals", () => {
     expect(signals.map((signal) => signal.kind)).toEqual([
       "unresolved_quest",
       "unsatisfied_prerequisite",
+    ]);
+  });
+
+  test("requires the prerequisite target and its canonical current facts", () => {
+    const common = {
+      candidateItemIds: ["candidate"],
+      libraryItems: [item("candidate")],
+      questLinks: [{ itemId: "candidate", questId: "open" }],
+      quests: [
+        {
+          id: "open",
+          status: "review" as const,
+          projectId: null,
+          updatedAt: asOf,
+        },
+      ],
+      prerequisites: [
+        { questId: "open", prerequisiteQuestId: "missing", removedAt: null },
+      ],
+    };
+    expect(derive(base(common)).map((signal) => signal.kind)).toEqual([
+      "unresolved_quest",
+    ]);
+
+    const canonicalDone = base({
+      ...common,
+      quests: [
+        ...common.quests,
+        {
+          id: "missing",
+          status: "done" as const,
+          projectId: null,
+          updatedAt: asOf,
+        },
+      ],
+    });
+    expect(derive(canonicalDone).map((signal) => signal.kind)).toEqual([
+      "unresolved_quest",
+    ]);
+
+    const canonicalStale = base({
+      ...common,
+      quests: [
+        ...common.quests,
+        {
+          id: "missing",
+          status: "ready" as const,
+          projectId: null,
+          updatedAt: "2025-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(derive(canonicalStale).map((signal) => signal.kind)).toEqual([
+      "unresolved_quest",
     ]);
   });
 

@@ -67,7 +67,6 @@ export type RelevanceQuest = {
 export type RelevancePrerequisite = {
   questId: string;
   prerequisiteQuestId: string;
-  prerequisiteStatus: QuestStatus;
   removedAt: string | null;
 };
 
@@ -195,7 +194,6 @@ export function deriveRelevanceSignals(
       )
       .map((decision) => decision.itemId),
   ]);
-  const items = new Map(snapshot.libraryItems.map((item) => [item.id, item]));
   const projects = new Map(
     snapshot.projects.map((project) => [project.id, project]),
   );
@@ -348,10 +346,24 @@ export function deriveRelevanceSignals(
       );
       if (unresolved) signals.push(unresolved);
       for (const prerequisite of snapshot.prerequisites) {
+        const prerequisiteQuest = quests.get(prerequisite.prerequisiteQuestId);
         if (
           prerequisite.questId !== quest.id ||
+          !prerequisiteQuest ||
           prerequisite.removedAt !== null ||
-          prerequisite.prerequisiteStatus === "done"
+          !UNRESOLVED_QUEST_STATUSES.has(prerequisiteQuest.status) ||
+          !inRecentWindow(
+            prerequisiteQuest.updatedAt,
+            asOf,
+            options.recentWindowMs,
+          ) ||
+          prerequisiteQuest.projectId !== quest.projectId ||
+          (prerequisiteQuest.projectId &&
+            !projectIsCurrent(
+              projects.get(prerequisiteQuest.projectId),
+              asOf,
+              options.recentWindowMs,
+            ))
         )
           continue;
         const signal = makeSignal(
