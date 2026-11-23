@@ -117,15 +117,12 @@ test(
             /unresolved.*position/i,
           );
           assert.equal((await listGalleryOccurrences(itemId)).length, 2);
-          const foreignNote = randomUUID();
-          await sql`INSERT INTO content_items
-            (id, owner_key, request_id, kind, title, body, captured_at, created_at, updated_at)
-            VALUES (${foreignNote}, 'foreign', ${randomUUID()}, 'Note', 'Foreign fixture', '', ${now}, ${now}, ${now})`;
+          const missingNote = randomUUID();
           await assert.rejects(
             sql`INSERT INTO content_item_gallery_occurrences
               (occurrence_key, content_item_id, source_version, source_checksum_sha256,
                occurrence_locator, source_position, raw_reference, status)
-              VALUES ('foreign-placeholder', ${foreignNote}, 1, ${checksum}, 'line:1:0', 0, '![[missing.png]]', 'unresolved')`,
+              VALUES ('missing-note-placeholder', ${missingNote}, 1, ${checksum}, 'line:1:0', 0, '![[missing.png]]', 'unresolved')`,
             (error) => error.constraint_name === "gallery_occurrences_note_fk",
           );
         } finally {
