@@ -55,8 +55,10 @@ surface remains unchanged. Open is a link-only action. Keep records a
 permanent signal decision; Snooze records a seven-day cooldown; Dismiss records
 a thirty-day cooldown. These decisions are stored separately from Library,
 project, quest, and run records, so the surface cannot mutate workspace data.
-A changed evidence pair produces a new deterministic signal ID and can be
-shown again.
+Decisions are item-scoped for the selected canonical Library source, so
+alternate event or checkpoint reasons cannot immediately repeat the same
+source. A changed source version produces a new eligible signal while an
+unrelated source remains eligible.
 
 ## Dependencies
 

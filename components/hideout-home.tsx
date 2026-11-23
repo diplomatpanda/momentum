@@ -46,7 +46,10 @@ export function HideoutHome({
             )}
             <AttentionItems items={view.attention} />
             {view.connectionSuggestion && (
-              <ConnectionSuggestion suggestion={view.connectionSuggestion} />
+              <ConnectionSuggestion
+                key={view.connectionSuggestion.id}
+                suggestion={view.connectionSuggestion}
+              />
             )}
             {!view.connectionSuggestion && view.suggestion && (
               <LibrarySuggestion suggestion={view.suggestion} />

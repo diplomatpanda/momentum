@@ -33,6 +33,8 @@ export async function POST(request: Request) {
     payload && typeof payload.evidenceFingerprint === "string"
       ? payload.evidenceFingerprint.trim()
       : "";
+  const sourceItemId = payload?.sourceItemId;
+  const sourceItemVersion = payload?.sourceItemVersion;
   const requestId = payload?.requestId;
   const decision = payload?.decision;
   if (
@@ -40,6 +42,9 @@ export async function POST(request: Request) {
     signalId.length > 500 ||
     !evidenceFingerprint ||
     evidenceFingerprint.length > 1000 ||
+    !isItemId(sourceItemId) ||
+    !Number.isInteger(sourceItemVersion) ||
+    sourceItemVersion < 1 ||
     !isItemId(requestId) ||
     !decisions.has(decision)
   )
@@ -56,6 +61,8 @@ export async function POST(request: Request) {
       decision,
       evidenceFingerprint,
       requestId,
+      sourceItemId,
+      sourceItemVersion,
     );
     return Response.json({ ok: true });
   } catch (error) {

@@ -29,12 +29,15 @@ export function ConnectionSuggestion({
           signalId: suggestion.id,
           decision,
           evidenceFingerprint: suggestion.evidenceFingerprint,
+          sourceItemId: suggestion.sourceItemId,
+          sourceItemVersion: suggestion.sourceItemVersion,
           requestId: crypto.randomUUID(),
         }),
       });
       const result = (await response.json()) as { error?: string };
       if (!response.ok)
         throw new Error(result.error ?? "Decision could not be saved.");
+      setPending(false);
       router.refresh();
     } catch (error) {
       setMessage(

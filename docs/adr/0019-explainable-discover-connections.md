@@ -1,4 +1,4 @@
-# ADR 0015: Explainable Discover connections
+# ADR 0019: Explainable Discover connections
 
 ## Status
 
@@ -13,9 +13,11 @@ existing Hideout Library suggestion slot, so the page does not add a second
 suggestion feed. The card exposes two source links plus a fixed explanation.
 Keep, Snooze, and Dismiss decisions are stored
 in a separate `discover_relevance_decisions` table keyed by local owner and the
-deterministic signal ID, with the source-version fingerprint and request
-receipt. Snooze and Dismiss use bounded cooldowns; Keep is permanent until
-source evidence changes. Open is a link-only action.
+deterministic signal ID, with the selected Library source ID/version,
+source-version fingerprint, and request receipt. Snooze and Dismiss use
+bounded cooldowns; the item stays quiet across alternate signal reasons until
+its source version changes. Keep is permanent until source evidence changes.
+Open is a link-only action to the selected Library source when present.
 
 ## Consequences
 

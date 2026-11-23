@@ -8,6 +8,7 @@ import type { HideoutConnectionSuggestion } from "../hideout";
 import { shouldHideRelevanceSuggestion } from "../relevance-decisions";
 import { selectDiscoverItem } from "./discover";
 import { getDb } from "./client";
+import { WorkspaceError } from "../workspace";
 
 type RelevanceTransaction = Parameters<typeof selectDiscoverItem>[0];
 
@@ -74,6 +75,8 @@ function mapEvidence(
 
 function toSuggestion(
   signal: RelevanceSignal,
+  sourceItemId: string,
+  sourceItemVersion: number,
   evidenceFingerprint: string,
   itemTitles: Map<string, string>,
   projectTitles: Map<string, string>,
@@ -88,6 +91,8 @@ function toSuggestion(
           "",
       ) ?? "A saved source",
     explanation: signal.explanation,
+    sourceItemId,
+    sourceItemVersion,
     evidenceFingerprint,
     evidence: signal.evidence.map((evidence) =>
       mapEvidence(
@@ -120,7 +125,7 @@ export async function loadRelevanceSuggestion(
     relevanceDecisions,
   ] = await Promise.all([
     tx`SELECT CURRENT_TIMESTAMP AS now`,
-    tx`SELECT id,title,status,tags,updated_at FROM content_items WHERE owner_key='local'`,
+    tx`SELECT id,title,status,tags,version,updated_at FROM content_items WHERE owner_key='local'`,
     tx`SELECT id,state,updated_at,name,last_decision,next_action,checkpoint_at FROM projects WHERE owner_key='local'`,
     tx`SELECT project_id,item_id FROM project_library_items`,
     tx`SELECT quest_id,item_id FROM quest_library_items`,
@@ -129,7 +134,7 @@ export async function loadRelevanceSuggestion(
     tx`SELECT id,status,project_id,updated_at FROM quests WHERE owner_key='local'`,
     tx`SELECT quest_id,prerequisite_quest_id,removed_at FROM quest_prerequisites WHERE owner_key='local'`,
     tx`SELECT item_id,decision,skipped_until FROM library_discover_decisions`,
-    tx`SELECT signal_id,decision,evidence_fingerprint,cooldown_until FROM discover_relevance_decisions WHERE owner_key='local'`,
+    tx`SELECT signal_id,source_item_id,source_item_version,decision,evidence_fingerprint,cooldown_until FROM discover_relevance_decisions WHERE owner_key='local'`,
   ]);
   const asOf = date(clock[0]?.now ?? new Date());
   const snapshot: RelevanceSnapshot = {
@@ -191,9 +196,16 @@ export async function loadRelevanceSuggestion(
     recentWindowMs: RECENT_WINDOW_MS,
     limit: 3,
   });
+  const libraryVersions = new Map(
+    library.map((row) => [String(row.id), Number(row.version)]),
+  );
   const sourceVersions = new Map<string, string>([
     ...library.map(
-      (row) => [`library:${String(row.id)}`, date(row.updated_at)] as const,
+      (row) =>
+        [
+          `library:${String(row.id)}`,
+          `v${Number(row.version)}:${date(row.updated_at)}`,
+        ] as const,
     ),
     ...projects.map(
       (row) => [`project:${String(row.id)}`, date(row.updated_at)] as const,
@@ -206,24 +218,30 @@ export async function loadRelevanceSuggestion(
     ),
   ]);
   const hidden = new Set(
-    relevanceDecisions
-      .filter((row) => {
-        const fingerprint = String(row.evidence_fingerprint ?? "");
-        const signal = signals.find(
-          (candidate) => candidate.id === String(row.signal_id),
-        );
-        return Boolean(
-          signal &&
+    signals
+      .filter((signal) => {
+        const currentItemId = signal.evidence.find(
+          (evidence) => evidence.kind === "library",
+        )?.id;
+        const currentItemVersion = currentItemId
+          ? libraryVersions.get(currentItemId)
+          : undefined;
+        if (!currentItemId || currentItemVersion === undefined) return false;
+        return relevanceDecisions.some((row) =>
           shouldHideRelevanceSuggestion({
             decision: String(row.decision),
             cooldownUntil: row.cooldown_until ? date(row.cooldown_until) : null,
-            storedFingerprint: fingerprint,
+            storedFingerprint: String(row.evidence_fingerprint ?? ""),
             currentFingerprint: fingerprintForSignal(signal, sourceVersions),
+            storedItemId: String(row.source_item_id),
+            currentItemId,
+            storedItemVersion: Number(row.source_item_version),
+            currentItemVersion,
             asOf,
           }),
         );
       })
-      .map((row) => String(row.signal_id)),
+      .map((signal) => signal.id),
   );
   const signal = signals.find((candidate) => !hidden.has(candidate.id));
   if (!signal) return null;
@@ -239,9 +257,18 @@ export async function loadRelevanceSuggestion(
   const eventProjects = new Map(
     events.map((row) => [String(row.id), String(row.project_id)]),
   );
+  const sourceItemId = signal.evidence.find(
+    (evidence) => evidence.kind === "library",
+  )?.id;
+  const sourceItemVersion = sourceItemId
+    ? libraryVersions.get(sourceItemId)
+    : undefined;
+  if (!sourceItemId || sourceItemVersion === undefined) return null;
   const fingerprint = fingerprintForSignal(signal, sourceVersions);
   return toSuggestion(
     signal,
+    sourceItemId,
+    sourceItemVersion,
     fingerprint,
     itemTitles,
     projectTitles,
@@ -257,14 +284,45 @@ export async function decideRelevanceSuggestion(
   decision: RelevanceDecision,
   evidenceFingerprint: string,
   requestId: string,
+  sourceItemId: string,
+  sourceItemVersion: number,
 ) {
   const { sql } = getDb();
-  await sql`
-    INSERT INTO discover_relevance_decisions (owner_key, signal_id, request_id, decision, evidence_fingerprint, cooldown_until, updated_at)
+  await sql.begin(async (tx) => {
+    const [source] = await tx`
+      SELECT id,version,status
+      FROM content_items
+      WHERE id=${sourceItemId} AND owner_key='local'
+    `;
+    if (!source || String(source.status) !== "active")
+      throw new WorkspaceError("The saved source is no longer available.", 409);
+    if (Number(source.version) !== sourceItemVersion)
+      throw new WorkspaceError(
+        "The saved source changed. Refresh before deciding.",
+        409,
+      );
+    if (!signalId.split("|").includes(`library:${sourceItemId}`))
+      throw new WorkspaceError(
+        "This suggestion is no longer current. Refresh before deciding.",
+        409,
+      );
+    if (
+      !evidenceFingerprint.includes(
+        `library:${sourceItemId}:v${sourceItemVersion}:`,
+      )
+    )
+      throw new WorkspaceError(
+        "This suggestion evidence changed. Refresh before deciding.",
+        409,
+      );
+    await tx`
+    INSERT INTO discover_relevance_decisions (owner_key, signal_id, request_id, source_item_id, source_item_version, decision, evidence_fingerprint, cooldown_until, updated_at)
     VALUES (
       'local',
       ${signalId},
       ${requestId},
+      ${sourceItemId},
+      ${sourceItemVersion},
       ${decision},
       ${evidenceFingerprint},
       CASE
@@ -284,5 +342,6 @@ export async function decideRelevanceSuggestion(
       AND (discover_relevance_decisions.decision <> 'kept'
       OR EXCLUDED.decision='kept'
       )
-  `;
+    `;
+  });
 }
