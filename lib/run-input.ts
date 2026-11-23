@@ -1,7 +1,12 @@
 import { isCapabilityId } from "./agent-policy";
 import { isHarnessId } from "./harness";
 import { isItemId } from "./db/http";
-import { RUN_COMMANDS, type Assignment, type RunCommand } from "./runs";
+import {
+  RUN_COMMANDS,
+  type Assignment,
+  type PreflightAction,
+  type RunCommand,
+} from "./runs";
 import { WorkspaceError } from "./workspace";
 
 function invalid(message: string): never {
@@ -63,6 +68,44 @@ export function readAssignment(value: unknown): Assignment {
     items,
     capabilityIds: input.capabilityIds,
     scenario: input.scenario,
+  };
+}
+
+export type PreflightRequest = {
+  assignment: Assignment;
+  action: PreflightAction;
+};
+
+/** Read an assignment plus optional retry/revision context without mutating. */
+export function readPreflightRequest(value: unknown): PreflightRequest {
+  const input = object(value);
+  const assignment = readAssignment(input);
+  const action = input.action;
+  if (action === undefined) return { assignment, action: { action: "assign" } };
+  if (action !== "retry" && action !== "revise")
+    invalid("Preflight action must be retry or revise.");
+  if (!isItemId(input.runId) || !positiveVersion(input.version))
+    invalid(
+      "Retry and revision preflight require the current run and version.",
+    );
+  if (
+    input.note !== undefined &&
+    (typeof input.note !== "string" || input.note.length > 2000)
+  )
+    invalid("The revision note is too long.");
+  if (
+    action === "revise" &&
+    !(typeof input.note === "string" && input.note.trim())
+  )
+    invalid("Describe what should change.");
+  return {
+    assignment,
+    action: {
+      action,
+      runId: input.runId,
+      version: input.version,
+      ...(typeof input.note === "string" ? { note: input.note } : {}),
+    },
   };
 }
 
