@@ -2,10 +2,11 @@
 
 ## Status and boundary
 
-This is a docs-only M20 contract, pending Luna review. It describes how the
-M19-04 trail held at `6d4853a` (`../Momentum-m19-trail`) crosses the existing
-M20 portable bundle. It does not change runtime code, migrations, provider
-configuration, live data, vault data, or restore permissions.
+Independent review and 37 disposable PostgreSQL export and restore checks
+verified the M20 codec at `263686c`, including the combined grouping, media,
+note relation, and historical completion fixture. The M19-04 writer records
+both mock and non-mock acceptance evidence as described below. The writer
+and project view go through an additional integrated browser gate.
 
 The trail remains a nested immutable snapshot in an existing
 `project_event` record. It is not a new table, feed, or JSONL record type.
