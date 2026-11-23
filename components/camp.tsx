@@ -1208,27 +1208,30 @@ const navItems = [
   { href: "/library", label: "Library", icon: "library" },
 ];
 
+const utilitySections = new Map([
+  ["/capture", "Capture"],
+  ["/share", "Capture"],
+  ["/runs", "Runs"],
+]);
+
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const navigationPath = pathname.startsWith("/runs/") ? "/quests" : pathname;
   const { openCapture, openSearch } = useCamp();
   const section = navItems.find(
     ({ href }) =>
-      href !== "/" &&
-      (navigationPath === href || navigationPath.startsWith(href + "/")),
+      href !== "/" && (pathname === href || pathname.startsWith(href + "/")),
   );
   const breadcrumb =
-    pathname === "/runs"
-      ? "Runs"
-      : pathname.startsWith("/runs/")
-        ? "Quests / Run"
-        : pathname.startsWith("/quests/projects/")
-          ? "Quests / Project"
-          : pathname.startsWith("/quests/")
-            ? "Quests / Quest"
-            : pathname.startsWith("/library/")
-              ? "Library / Saved item"
-              : (section?.label ?? "Hideout");
+    utilitySections.get(pathname) ??
+    (pathname.startsWith("/runs/")
+      ? "Runs / Run detail"
+      : pathname.startsWith("/quests/projects/")
+        ? "Quests / Project"
+        : pathname.startsWith("/quests/")
+          ? "Quests / Quest"
+          : pathname.startsWith("/library/")
+            ? "Library / Saved item"
+            : (section?.label ?? "Hideout"));
   const galleryRoute = pathname.startsWith("/fixtures");
   useSearchShortcut(openSearch, !galleryRoute);
   if (galleryRoute) return <>{children}</>;
@@ -1246,7 +1249,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
             const active =
               item.href === "/"
                 ? pathname === "/"
-                : navigationPath.startsWith(item.href);
+                : pathname.startsWith(item.href);
             return (
               <Link
                 key={item.href}
@@ -1307,7 +1310,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
           const active =
             item.href === "/"
               ? pathname === "/"
-              : navigationPath.startsWith(item.href);
+              : pathname.startsWith(item.href);
           return (
             <Link
               key={item.href}

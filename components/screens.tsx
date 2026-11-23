@@ -22,11 +22,13 @@ function Status({ value }: { value: string }) {
 export function ScreenHeading({
   eyebrow,
   title,
+  titleId,
   description,
   action,
 }: {
   eyebrow?: string;
   title: string;
+  titleId?: string;
   description?: string;
   action?: ReactNode;
 }) {
@@ -34,7 +36,7 @@ export function ScreenHeading({
     <div className="screen-heading">
       <div>
         <div className="eyebrow">{eyebrow}</div>
-        <h1>{title}</h1>
+        <h1 id={titleId}>{title}</h1>
         {description && <p className="screen-description">{description}</p>}
       </div>
       {action}

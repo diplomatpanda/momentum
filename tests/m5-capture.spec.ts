@@ -97,6 +97,7 @@ test.describe("M5 durable capture shell", () => {
     await expect(
       page.getByRole("heading", { name: "Save something for later" }),
     ).toBeVisible();
+    await expect(page.locator(".crumb strong")).toHaveText("Capture");
     await expect(page.getByLabel("What did you find?")).toHaveValue("");
     await expect(page.getByLabel("What did you find?")).not.toHaveValue(
       "example.test",
@@ -152,6 +153,7 @@ test.describe("M5 durable capture shell", () => {
     ]) {
       await page.setViewportSize(viewport);
       await page.goto("/capture");
+      await expect(page.locator(".crumb strong")).toHaveText("Capture");
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBeLessThanOrEqual(viewport.width);

@@ -59,6 +59,7 @@ export default async function RunsPage({
   return (
     <section className="runs-page" aria-labelledby="runs-title">
       <ScreenHeading
+        titleId="runs-title"
         eyebrow="Work log"
         title="Runs"
         description="Review companion attempts, revisions, and outcomes in one place."
