@@ -231,6 +231,24 @@ test("template apply rolls back all rows on request reuse and protects closed ta
     },
   );
   expect(currentPreview.ok()).toBeTruthy();
+  const currentProject = await (
+    await request.get(`/api/projects/${project.id}`)
+  ).json();
+  const stalePreview = await request.post(
+    `/api/templates/${template.id}/preview`,
+    {
+      data: {
+        mode: "quest",
+        templateVersion: template.version,
+        targetProjectId: project.id,
+        targetProjectVersion: project.version + 1,
+      },
+    },
+  );
+  expect(stalePreview.status()).toBe(409);
+  expect(
+    await (await request.get(`/api/projects/${project.id}`)).json(),
+  ).toEqual(currentProject);
   const omittedApplyVersion = await request.post(
     `/api/templates/${template.id}/apply`,
     {
