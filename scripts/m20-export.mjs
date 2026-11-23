@@ -1559,6 +1559,17 @@ export async function exportSyntheticGroupingFixture(
   });
 }
 
+export async function exportSyntheticGroupingMediaFixture(
+  outputDirectory,
+  options = {},
+) {
+  return exportSyntheticFixture(outputDirectory, {
+    ...options,
+    grouping: true,
+    media: true,
+  });
+}
+
 export async function validateBundle(
   bundleDirectory,
   { includeRecords = false } = {},

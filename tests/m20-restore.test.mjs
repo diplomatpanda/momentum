@@ -8,6 +8,7 @@ import {
   canonicalJson,
   exportSyntheticFixture,
   exportSyntheticGroupingFixture,
+  exportSyntheticGroupingMediaFixture,
   exportSyntheticMediaFixture,
 } from "../scripts/m20-export.mjs";
 import {
@@ -159,6 +160,42 @@ test("grouping codec preserves parent and milestone fields in dependency order",
     );
     const dryRun = await dryRunRestore(bundle);
     assert.equal(dryRun.grouping, true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("combined grouping media fixture proves both projections before restore", async () => {
+  const root = await tempDirectory();
+  try {
+    const bundle = join(root, "grouping-media");
+    await exportSyntheticGroupingMediaFixture(bundle, {
+      generatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const plan = await buildRestorePlan(bundle);
+    const quests = plan.orderedRows.filter((row) => row.type === "quest");
+    assert.equal(plan.grouping, true);
+    assert.equal(quests.length, 2);
+    assert.equal(quests[0].record.parentQuestId, null);
+    assert.equal(quests[1].record.parentQuestId, quests[0].id);
+    assert.equal(plan.mediaAttachments.length, 3);
+    assert.deepEqual(
+      plan.mediaAttachments.map((row) => row.record.position),
+      [0, 1, 2],
+    );
+    assert.equal(
+      new Set(plan.mediaAttachments.map((row) => row.record.checksumSha256))
+        .size,
+      2,
+    );
+    assert.ok(
+      plan.mediaAttachments.every(
+        (row) =>
+          /^[a-f0-9]{64}$/.test(row.record.checksumSha256) &&
+          row.record.byteSize > 0 &&
+          row.record.sourceRefs.some((ref) => ref.type === "content_item"),
+      ),
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -693,7 +730,7 @@ test(
     try {
       const bundle = join(root, "grouped-media");
       const assetRoot = join(root, "managed-assets");
-      await exportSyntheticFixture(bundle, { grouping: true, media: true });
+      await exportSyntheticGroupingMediaFixture(bundle);
       await withDisposableDatabase("momentum_m20_pre0019", async (database) => {
         await database.sql`ALTER TABLE quests DROP COLUMN parent_quest_id CASCADE`;
         await database.sql`ALTER TABLE quests DROP COLUMN milestone_id CASCADE`;
