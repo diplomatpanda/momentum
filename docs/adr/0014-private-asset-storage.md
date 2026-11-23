@@ -19,6 +19,11 @@ already verified immutable blob. Source files must be regular, single-link
 files with no symbolic-link ancestors. Original source references are
 normalized metadata only and never participate in blob lookup.
 
+Path-based imports must provide the checksum declared by the immutable source
+snapshot before publication. The opened descriptor is fingerprinted before and
+after its bounded read, so an in-place source edit is rejected rather than
+silently imported.
+
 Only PNG and JPEG attachments are eligible for inline delivery. HEIC, video,
 PDF and unknown content use an opaque checksum filename and download fallback,
 with `nosniff` and a restrictive CSP. Missing or invalid bytes are unavailable;

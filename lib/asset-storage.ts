@@ -9,6 +9,7 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const SOURCE_KEY = /^[^\x00-\x1f\x7f/\\]{1,200}$/;
 const SAFE_INLINE_TYPES = new Set(["image/png", "image/jpeg"]);
 const STAGING_NAME = /^\.asset-([a-f0-9]{64})-([0-9a-f-]+)\.tmp$/;
+const PARTIAL_STAGING_NAME = /^\.asset-([a-f0-9]{64})-([0-9a-f-]+)\.partial$/;
 const noFollow =
   typeof (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW === "number"
     ? (fsConstants as { O_NOFOLLOW: number }).O_NOFOLLOW
@@ -411,15 +412,9 @@ export async function stageAssetBytes(
   await assertNoSymlinkAncestors(staging);
   const stagingName = requestedStagingName ?? stagingNameForChecksum(checksum);
   validateStagingName(stagingName, checksum);
-  const temporary = path.join(staging, stagingName);
+  const canonicalStagingPath = path.join(staging, stagingName);
   try {
-    const handle = await open(
-      temporary,
-      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
-      0o600,
-    );
-    await handle.writeFile(bytes);
-    await syncFile(handle);
+    await openVerifiedFile(canonicalStagingPath, checksum, maxBytes);
     return {
       checksum,
       byteSize: bytes.byteLength,
@@ -428,19 +423,42 @@ export async function stageAssetBytes(
       state: "staged",
     };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-      await openVerifiedFile(temporary, checksum, maxBytes);
-      return {
-        checksum,
-        byteSize: bytes.byteLength,
-        path: destination,
-        stagingName,
-        state: "staged",
-      };
-    }
-    await rm(temporary, { force: true }).catch(() => undefined);
+    if (!(error instanceof AssetStorageError) || error.code !== "asset-missing")
+      throw error;
+  }
+  const temporary = path.join(
+    staging,
+    `.asset-${checksum}-${randomUUID()}.partial`,
+  );
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(
+      temporary,
+      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL,
+      0o600,
+    );
+    await handle.writeFile(bytes);
+    await syncFile(handle);
+    handle = undefined;
+  } catch (error) {
+    await handle?.close().catch(() => undefined);
     throw error;
   }
+  try {
+    await rename(temporary, canonicalStagingPath);
+    await syncDirectory(staging);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    await openVerifiedFile(canonicalStagingPath, checksum, maxBytes);
+    await rm(temporary, { force: true });
+  }
+  return {
+    checksum,
+    byteSize: bytes.byteLength,
+    path: destination,
+    stagingName,
+    state: "staged",
+  };
 }
 
 export async function publishStagedAsset(
@@ -547,7 +565,14 @@ export async function publishAssetFile(
   sourcePath: string,
   expectedChecksum?: string,
 ) {
+  // M26 path imports must bind the immutable source snapshot checksum before
+  // any bytes become managed; descriptor identity checks reject in-place edits.
   const bytes = await readSourceFile(path.resolve(sourcePath));
+  if (expectedChecksum === undefined)
+    throw new AssetStorageError(
+      "asset-checksum-mismatch",
+      "Path imports require the expected source checksum.",
+    );
   return publishAssetBytes(bytes, expectedChecksum);
 }
 
@@ -579,11 +604,18 @@ export async function classifyAssetBlobs(
   referencedChecksums: Iterable<string>,
 ) {
   const root = assetRoot();
-  if (!root) return { referenced: [], unreferenced: [], staged: [] };
+  if (!root)
+    return {
+      referenced: [],
+      unreferenced: [],
+      staged: [],
+      unreferencedStaging: [],
+    };
   await assertNoSymlinkAncestors(root);
   const referenced = new Set(referencedChecksums);
   const blobs: string[] = [];
   const staged: string[] = [];
+  const unreferencedStaging: string[] = [];
   let groups;
   try {
     groups = await readdir(/* turbopackIgnore: true */ root, {
@@ -591,7 +623,12 @@ export async function classifyAssetBlobs(
     });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { referenced: [], unreferenced: [], staged: [] };
+      return {
+        referenced: [],
+        unreferenced: [],
+        staged: [],
+        unreferencedStaging: [],
+      };
     throw error;
   }
   for (const group of groups) {
@@ -624,6 +661,8 @@ export async function classifyAssetBlobs(
             assetMaxBytes(),
           );
           staged.push(match[1]);
+        } else if (PARTIAL_STAGING_NAME.test(entry.name)) {
+          unreferencedStaging.push(entry.name);
         }
       }
       continue;
@@ -659,5 +698,6 @@ export async function classifyAssetBlobs(
     referenced: blobs.filter((checksum) => referenced.has(checksum)),
     unreferenced: blobs.filter((checksum) => !referenced.has(checksum)),
     staged,
+    unreferencedStaging,
   };
 }

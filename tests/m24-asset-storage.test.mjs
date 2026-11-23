@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile, symlink, link } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -100,6 +101,13 @@ test("M24 rejects traversal, oversized, missing, symlink and hard-linked sources
   const alias = path.join(root, "alias.bin");
   await link(source, alias);
   await assert.rejects(() => publishAssetFile(source), /hard-linked/i);
+  await rm(alias);
+  const sourceChecksum = checksumForBytes(Buffer.from([1, 2, 3, 4, 5]));
+  await assert.rejects(
+    () => publishAssetFile(source),
+    /expected source checksum/i,
+  );
+  await publishAssetFile(source, sourceChecksum);
   const linkRoot = path.join(root, "linked");
   try {
     await symlink(root, linkRoot, "junction");
@@ -120,9 +128,19 @@ test("M24 publication replays valid stages and tolerates concurrent publish", as
   const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 42]);
   const checksum = checksumForBytes(bytes);
   const stagingName = stagingNameForChecksum(checksum);
-  const staged = await stageAssetBytes(bytes, checksum, stagingName);
-  const replayed = await stageAssetBytes(bytes, checksum, stagingName);
+  const partialBytes = Uint8Array.from([1, 2, 3]);
+  const partialChecksum = checksumForBytes(partialBytes);
+  const partialName = `.asset-${partialChecksum}-${randomUUID()}.partial`;
+  await mkdir(path.join(root, ".staging"), { recursive: true });
+  await writeFile(path.join(root, ".staging", partialName), partialBytes);
+  const [staged, replayed] = await Promise.all([
+    stageAssetBytes(bytes, checksum, stagingName),
+    stageAssetBytes(bytes, checksum, stagingName),
+  ]);
   assert.equal(replayed.stagingName, stagingName);
+  assert.deepEqual((await classifyAssetBlobs([])).unreferencedStaging, [
+    partialName,
+  ]);
   const published = await Promise.all([
     publishStagedAsset(staged),
     publishStagedAsset(replayed),

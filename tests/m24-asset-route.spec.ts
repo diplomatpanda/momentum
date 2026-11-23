@@ -190,17 +190,25 @@ test("attachment delivery preserves archived sources and fails closed for bad by
       ).status(),
     ).toBe(404);
     const wrongAttachment = randomUUID();
-    const missingChecksum = checksumForBytes(Uint8Array.from([1, 2, 3]));
+    const missingBytes = Uint8Array.from([
+      1,
+      2,
+      3,
+      ...randomUUID()
+        .split("")
+        .map((x) => x.charCodeAt(0)),
+    ]);
+    const missingChecksum = checksumForBytes(missingBytes);
     await sql`
       INSERT INTO content_asset_blobs (owner_key, checksum_sha256, byte_size, state, staging_name)
-      VALUES ('local', ${missingChecksum}, 3, 'published', null)
+      VALUES ('local', ${missingChecksum}, ${missingBytes.byteLength}, 'published', null)
     `;
     await sql`
       INSERT INTO content_item_attachments
         (id, owner_key, content_item_id, source_key, original_reference,
          detected_media_type, checksum_sha256, byte_size, position)
       VALUES (${wrongAttachment}, 'local', ${item.id}, 'embed:missing', 'attachments/missing.bin',
-        'application/octet-stream', ${missingChecksum}, 3, 1)
+        'application/octet-stream', ${missingChecksum}, ${missingBytes.byteLength}, 1)
     `;
     expect(
       (

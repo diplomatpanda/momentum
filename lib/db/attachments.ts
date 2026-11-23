@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   AssetStorageError,
   MAX_ASSET_MAX_BYTES,
@@ -278,6 +278,13 @@ export async function createContentItemAttachment(
       caption: valid.caption ?? null,
       version: 1,
     })
+    .onConflictDoNothing({
+      target: [
+        contentItemAttachments.ownerKey,
+        contentItemAttachments.contentItemId,
+        contentItemAttachments.sourceKey,
+      ],
+    })
     .returning();
   if (row) return row;
   const [retry] = await db
@@ -342,27 +349,6 @@ export async function publishAndCreateContentItemAttachment(
   await publishStagedAsset(publication);
   await markAssetBlobPublished(valid.checksumSha256);
   return createContentItemAttachment(valid);
-}
-
-export async function listContentItemAttachments(
-  itemId: string,
-  ownerKey = CANONICAL_ASSET_OWNER,
-) {
-  validateOwner(ownerKey);
-  const { db } = getDb();
-  return db
-    .select()
-    .from(contentItemAttachments)
-    .where(
-      and(
-        eq(contentItemAttachments.ownerKey, ownerKey),
-        eq(contentItemAttachments.contentItemId, itemId),
-      ),
-    )
-    .orderBy(
-      asc(contentItemAttachments.position),
-      asc(contentItemAttachments.id),
-    );
 }
 
 export async function getContentItemAttachment(
