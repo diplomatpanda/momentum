@@ -142,7 +142,7 @@ test("relationships and attachments preserve each authored occurrence", async (t
     "😀 [[Target#Repeat]] and [[Target#Repeat]]",
     "[[Target#^block]]",
     "![[attachments/tiny.png]]",
-    "![inline](<attachments/tiny.png>)",
+    "![inline `caption`](<attachments/tiny.png>)",
     "",
   ].join("\r\n");
   const targetText = [
@@ -179,7 +179,7 @@ test("relationships and attachments preserve each authored occurrence", async (t
       ["line:8:25", "[[Target#Repeat]]"],
       ["line:9:0", "[[Target#^block]]"],
       ["line:10:0", "![[attachments/tiny.png]]"],
-      ["line:11:0", "![inline](<attachments/tiny.png>)"],
+      ["line:11:0", "![inline `caption`](<attachments/tiny.png>)"],
     ],
   );
   assert.ok(
@@ -208,7 +208,7 @@ test("relationships and attachments preserve each authored occurrence", async (t
     ]),
     [
       ["line:10:0", "![[attachments/tiny.png]]"],
-      ["line:11:0", "![inline](<attachments/tiny.png>)"],
+      ["line:11:0", "![inline `caption`](<attachments/tiny.png>)"],
     ],
   );
   assert.ok(
@@ -217,6 +217,8 @@ test("relationships and attachments preserve each authored occurrence", async (t
         checksum === sourceChecksum && status === "hashed",
     ),
   );
+  assert.equal(relationships[4].rawLabel, "inline `caption`");
+  assert.equal(attachments[1].rawLabel, "inline `caption`");
   assert.doesNotMatch(
     JSON.stringify(portableReport),
     /Source|Target|tiny\.png|rawReference/,

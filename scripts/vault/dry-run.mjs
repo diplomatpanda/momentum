@@ -448,17 +448,23 @@ function extractLinks(body, original = body, originalOffset = 0) {
       });
   }
   for (const match of body.matchAll(inline)) {
-    if (body[match.index - 1] !== "\\")
-      result.push({
-        ...splitLink(match[2] ?? match[3]),
-        label: match[1] || null,
-        embedded: match[0][0] === "!",
-        occurrenceLocator: locator(original, originalOffset + match.index),
-        rawReference: original.slice(
-          originalOffset + match.index,
-          originalOffset + match.index + match[0].length,
-        ),
-      });
+    if (body[match.index - 1] === "\\") continue;
+    const start = originalOffset + match.index;
+    const embedded = match[0][0] === "!";
+    const rawReference = original.slice(start, start + match[0].length);
+    const labelStart = embedded ? 2 : 1;
+    const rawLabel = rawReference.slice(
+      labelStart,
+      labelStart + match[1].length,
+    );
+    result.push({
+      ...splitLink(match[2] ?? match[3]),
+      label: match[1] || null,
+      rawLabel: rawLabel || null,
+      embedded,
+      occurrenceLocator: locator(original, start),
+      rawReference,
+    });
   }
   result.sort((a, b) =>
     compareLocators(a.occurrenceLocator, b.occurrenceLocator),
