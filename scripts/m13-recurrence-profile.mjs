@@ -881,36 +881,177 @@ function validateReceipt(record, ownerKey, ids) {
       record.result.previewFingerprint,
       "create receipt preview fingerprint",
     );
-  } else {
+  } else if (record.command === "series_update") {
     exactKeys(
       record.result,
       [
+        "requestId",
         "recurrenceId",
-        "occurrenceId",
         "recurrenceVersion",
-        "occurrenceVersion",
-        "generatedRequestIds",
+        "previewFingerprint",
+        "effectiveFrom",
+        "greatestOriginalScheduledOn",
+        "previousTemplateId",
+        "previousTemplateVersion",
+        "templateId",
+        "templateVersion",
+        "targetProjectId",
+        "targetProjectVersion",
       ],
-      "receipt result",
+      "series update receipt result",
     );
-    uuid(record.result.recurrenceId, "receipt result recurrence id");
-    uuid(record.result.occurrenceId, "receipt result occurrence id");
+    uuid(record.result.requestId, "series update receipt request id");
+    uuid(record.result.recurrenceId, "series update receipt recurrence id");
     positiveInt(
       record.result.recurrenceVersion,
-      "receipt result recurrence version",
+      "series update recurrence version",
+    );
+    hash(record.result.previewFingerprint, "series update preview fingerprint");
+    validDate(record.result.effectiveFrom, "series update effectiveFrom");
+    nullableDate(
+      record.result.greatestOriginalScheduledOn,
+      "series update greatest original date",
+    );
+    uuid(
+      record.result.previousTemplateId,
+      "series update previous template id",
     );
     positiveInt(
-      record.result.occurrenceVersion,
-      "receipt result occurrence version",
+      record.result.previousTemplateVersion,
+      "series update previous template version",
+    );
+    uuid(record.result.templateId, "series update template id");
+    positiveInt(
+      record.result.templateVersion,
+      "series update template version",
+    );
+    nullableUuid(
+      record.result.targetProjectId,
+      "series update target project id",
     );
     if (
-      !Array.isArray(record.result.generatedRequestIds) ||
-      record.result.generatedRequestIds.some((id) => !UUID_V4.test(id))
+      (record.result.targetProjectId === null) !==
+      (record.result.targetProjectVersion === null)
     )
-      fail("receipt result generated request ids are invalid");
+      fail("series update target project id/version must be paired");
+    if (record.result.targetProjectVersion !== null)
+      positiveInt(
+        record.result.targetProjectVersion,
+        "series update target project version",
+      );
+  } else if (record.command === "materialize") {
+    exactKeys(
+      record.result,
+      [
+        "requestId",
+        "recurrenceId",
+        "occurrenceId",
+        "occurrenceKey",
+        "recurrenceVersion",
+        "occurrenceVersion",
+        "instanceVersion",
+        "state",
+        "originalScheduledOn",
+        "effectiveScheduledOn",
+        "effectiveDueOn",
+        "projectId",
+        "questIds",
+        "generatedProjectRequestId",
+        "generatedQuestRequestId",
+      ],
+      "materialize receipt result",
+    );
+    validateOccurrenceResult(record.result, "materialize receipt result");
+    positiveInt(record.result.instanceVersion, "materialize instance version");
+    if (record.result.state !== "materialized")
+      fail("materialize receipt state is invalid");
+    nullableUuid(record.result.projectId, "materialize project id");
+    if (
+      !Array.isArray(record.result.questIds) ||
+      record.result.questIds.some((id) => !UUID_V4.test(id))
+    )
+      fail("materialize quest ids are invalid");
+    nullableUuid(
+      record.result.generatedProjectRequestId,
+      "materialize generated project request id",
+    );
+    nullableUuid(
+      record.result.generatedQuestRequestId,
+      "materialize generated quest request id",
+    );
+  } else if (record.command === "skip") {
+    exactKeys(
+      record.result,
+      [
+        "requestId",
+        "recurrenceId",
+        "occurrenceId",
+        "occurrenceKey",
+        "recurrenceVersion",
+        "occurrenceVersion",
+        "state",
+        "originalScheduledOn",
+        "effectiveScheduledOn",
+        "effectiveDueOn",
+        "reason",
+      ],
+      "skip receipt result",
+    );
+    validateOccurrenceResult(record.result, "skip receipt result");
+    if (record.result.state !== "skipped")
+      fail("skip receipt state is invalid");
+    text(record.result.reason, "skip receipt reason");
+  } else if (record.command === "reschedule") {
+    exactKeys(
+      record.result,
+      [
+        "requestId",
+        "recurrenceId",
+        "occurrenceId",
+        "occurrenceKey",
+        "recurrenceVersion",
+        "occurrenceVersion",
+        "instanceVersion",
+        "state",
+        "originalScheduledOn",
+        "previousEffectiveScheduledOn",
+        "effectiveScheduledOn",
+        "previousEffectiveDueOn",
+        "effectiveDueOn",
+      ],
+      "reschedule receipt result",
+    );
+    validateOccurrenceResult(record.result, "reschedule receipt result");
+    nullableDate(
+      record.result.previousEffectiveScheduledOn,
+      "reschedule previous scheduled date",
+    );
+    nullableDate(
+      record.result.previousEffectiveDueOn,
+      "reschedule previous due date",
+    );
+    if (record.result.instanceVersion !== null)
+      positiveInt(record.result.instanceVersion, "reschedule instance version");
   }
+  if (
+    record.command !== "create" &&
+    record.result.requestId !== record.requestId
+  )
+    fail("receipt result request id is inconsistent");
   instant(record.createdAt, "receipt createdAt");
   ids.receipts.set(record.requestId, record);
+}
+
+function validateOccurrenceResult(result, label) {
+  uuid(result.requestId, `${label} request id`);
+  uuid(result.recurrenceId, `${label} recurrence id`);
+  uuid(result.occurrenceId, `${label} occurrence id`);
+  string(result.occurrenceKey, `${label} occurrence key`);
+  positiveInt(result.recurrenceVersion, `${label} recurrence version`);
+  positiveInt(result.occurrenceVersion, `${label} occurrence version`);
+  validDate(result.originalScheduledOn, `${label} original date`);
+  validDate(result.effectiveScheduledOn, `${label} effective date`);
+  validDate(result.effectiveDueOn, `${label} due date`);
 }
 
 function validateEvent(record, ownerKey, ids) {
@@ -961,6 +1102,14 @@ function validateCrossReferences(records, ids, ownerKey) {
   const activeDates = new Set();
   const reachableProjects = new Set();
   const reachableQuests = new Set();
+  for (const record of records)
+    if (record.type === "recurrence_event")
+      ids.events.set(record.record.id, record.record);
+  for (const event of ids.events.values()) {
+    if (eventsByRequest.has(event.requestId))
+      fail("a command receipt has more than one event");
+    eventsByRequest.set(event.requestId, event);
+  }
   for (const event of ids.events.values()) {
     if (event.occurrenceId === null) continue;
     const list = eventsByOccurrence.get(event.occurrenceId) ?? [];
@@ -1183,59 +1332,84 @@ function validateCrossReferences(records, ids, ownerKey) {
     if (record.type === "recurrence_receipt") {
       const receipt = record.record;
       const recurrence = ids.recurrences.get(receipt.result.recurrenceId);
+      const event = eventsByRequest.get(receipt.requestId);
+      if (!recurrence) fail("receipt result references an invalid recurrence");
+      if (!event) fail("receipt has no matching append-only event");
+      if (event.payloadHash !== receipt.payloadHash)
+        fail("receipt event payload hash does not match");
+      if (event.recurrenceVersion !== receipt.result.recurrenceVersion)
+        fail("receipt event recurrence version does not match");
       if (receipt.command === "create") {
-        if (!recurrence)
-          fail("create receipt references an invalid recurrence");
         if (receipt.result.requestId !== receipt.requestId)
           fail("create receipt result request id is inconsistent");
-        if (receipt.result.recurrenceVersion !== recurrence.version)
-          fail("create receipt result version is stale");
+        if (event.eventType !== "created" || event.occurrenceId !== null)
+          fail("create receipt event is not a creation event");
         continue;
       }
       if (receipt.command === "series_update") {
-        const recurrence = ids.recurrences.get(receipt.result.recurrenceId);
-        if (!recurrence)
-          fail("series update receipt references an invalid recurrence");
-        if (receipt.result.requestId !== receipt.requestId)
-          fail("series update receipt request id is inconsistent");
-        if (receipt.result.recurrenceVersion !== recurrence.version)
-          fail("series update receipt version is stale");
+        if (event.eventType !== "series_updated" || event.occurrenceId !== null)
+          fail("series update receipt event is not a series event");
         if (
-          receipt.result.templateId !== recurrence.templateId ||
-          receipt.result.templateVersion !== recurrence.templateVersion
+          event.templateId !== receipt.result.templateId ||
+          event.templateVersion !== receipt.result.templateVersion
         )
-          fail("series update receipt template result is stale");
+          fail("series update receipt template result does not match event");
+        if (
+          !templateFor(
+            receipt.result.previousTemplateId,
+            receipt.result.previousTemplateVersion,
+          )
+        )
+          fail("series update previous template pin is unresolved");
         continue;
       }
       const occurrence = ids.occurrences.get(receipt.result.occurrenceId);
-      if (
-        !occurrence ||
-        !recurrence ||
-        occurrence.recurrenceId !== recurrence.id
-      )
+      if (!occurrence || occurrence.recurrenceId !== recurrence.id)
         fail("receipt result references an invalid occurrence");
-      if (
-        receipt.result.recurrenceVersion !== recurrence.version ||
-        receipt.result.occurrenceVersion !== occurrence.version
-      )
-        fail("receipt result version is stale");
-      const generated = [
-        occurrence.generatedProjectRequestId,
-        occurrence.generatedQuestRequestId,
-        ...occurrence.generatedChildRequestIds,
-      ].filter(Boolean);
-      if (
-        canonicalJson(receipt.result.generatedRequestIds) !==
-        canonicalJson(generated)
-      )
-        fail("receipt generated request result is incomplete");
-      if (generated.includes(receipt.requestId))
-        fail("caller receipt request id is reused as generated request id");
+      if (event.occurrenceId !== occurrence.id)
+        fail("receipt event occurrence does not match result");
       if (
         receipt.normalizedPayload.recurrenceId !== recurrence.id ||
         receipt.normalizedPayload.occurrenceKey !== occurrence.occurrenceKey
       )
         fail("receipt normalized payload targets the wrong occurrence");
+      if (receipt.command === "materialize") {
+        if (event.eventType !== "materialized")
+          fail("event type does not match materialize receipt");
+        if (
+          receipt.result.projectId !== occurrence.instanceProjectId ||
+          canonicalJson(receipt.result.questIds) !==
+            canonicalJson(
+              occurrence.workspace.generatedChildren
+                .map((quest) => quest.id)
+                .concat(
+                  occurrence.workspace.generatedQuest
+                    ? [occurrence.workspace.generatedQuest.id]
+                    : [],
+                ),
+            ) ||
+          receipt.result.generatedProjectRequestId !==
+            occurrence.generatedProjectRequestId ||
+          receipt.result.generatedQuestRequestId !==
+            occurrence.generatedQuestRequestId
+        )
+          fail("materialize receipt workspace result is incomplete");
+      } else if (receipt.command === "skip") {
+        if (
+          event.eventType !== "skipped" ||
+          receipt.result.state !== occurrence.state
+        )
+          fail("skip receipt event state is invalid");
+      } else if (receipt.command === "reschedule") {
+        if (event.eventType !== "rescheduled")
+          fail("reschedule receipt event type is invalid");
+        if (
+          event.previousEffectiveScheduledOn !==
+            receipt.result.previousEffectiveScheduledOn ||
+          event.previousEffectiveDueOn !== receipt.result.previousEffectiveDueOn
+        )
+          fail("reschedule receipt dates do not match event");
+      }
     }
     if (record.type === "recurrence_event") {
       const event = record.record;
@@ -1247,8 +1421,8 @@ function validateCrossReferences(records, ids, ownerKey) {
         fail("event type does not match its command");
       if (event.payloadHash !== receipt.payloadHash)
         fail("event payload hash does not match its receipt");
-      if (event.recurrenceVersion !== recurrence.version)
-        fail("event recurrence version is stale");
+      if (event.recurrenceVersion !== receipt.result.recurrenceVersion)
+        fail("event recurrence version does not match its receipt");
       if (
         event.eventType === "created" ||
         event.eventType === "series_updated"
@@ -1259,14 +1433,17 @@ function validateCrossReferences(records, ids, ownerKey) {
         const occurrence = ids.occurrences.get(event.occurrenceId);
         if (!occurrence || occurrence.recurrenceId !== recurrence.id)
           fail("event target is unresolved");
-        if (event.occurrenceVersion !== occurrence.version)
-          fail("event occurrence version is stale");
+        const result = receipt.result;
+        if (event.occurrenceVersion !== result.occurrenceVersion)
+          fail(
+            "event occurrence version does not match its receipt; version is stale",
+          );
         if (
-          event.originalScheduledOn !== occurrence.originalScheduledOn ||
-          event.effectiveScheduledOn !== occurrence.effectiveScheduledOn ||
-          event.effectiveDueOn !== occurrence.effectiveDueOn
+          event.originalScheduledOn !== result.originalScheduledOn ||
+          event.effectiveScheduledOn !== result.effectiveScheduledOn ||
+          event.effectiveDueOn !== result.effectiveDueOn
         )
-          fail("event date projection does not match occurrence");
+          fail("event date projection does not match its receipt");
       }
       const eventTemplate = templateFor(
         event.templateId,
@@ -1274,16 +1451,7 @@ function validateCrossReferences(records, ids, ownerKey) {
       );
       if (!eventTemplate || eventTemplate.kind !== recurrence.mode)
         fail("event template pin is unresolved");
-      if (
-        event.eventType === "created" &&
-        (event.templateId !== recurrence.templateId ||
-          event.templateVersion !== recurrence.templateVersion)
-      )
-        fail("created event template pin does not match recurrence");
       targetPin(event);
-      if (eventsByRequest.has(event.requestId))
-        fail("a command receipt has more than one event");
-      eventsByRequest.set(event.requestId, event);
     }
   }
   for (const [occurrenceId, occurrenceEvents] of eventsByOccurrence) {
@@ -1296,6 +1464,38 @@ function validateCrossReferences(records, ids, ownerKey) {
         if (canonicalJson(pin) !== canonicalJson(first))
           fail("occurrence target project pin changed across history");
     }
+  }
+  const eventsByRecurrence = new Map();
+  for (const event of ids.events.values()) {
+    const list = eventsByRecurrence.get(event.recurrenceId) ?? [];
+    list.push(event);
+    eventsByRecurrence.set(event.recurrenceId, list);
+  }
+  for (const recurrence of ids.recurrences.values()) {
+    const events = (eventsByRecurrence.get(recurrence.id) ?? []).sort(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) ||
+        left.id.localeCompare(right.id),
+    );
+    const latest = events.at(-1);
+    if (!latest || latest.recurrenceVersion !== recurrence.version)
+      fail("latest recurrence event version is stale");
+  }
+  for (const occurrence of ids.occurrences.values()) {
+    const events = (eventsByOccurrence.get(occurrence.id) ?? []).sort(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) ||
+        left.id.localeCompare(right.id),
+    );
+    const latest = events.at(-1);
+    if (!latest || latest.occurrenceVersion !== occurrence.version)
+      fail("latest occurrence event version is stale");
+    if (
+      latest.originalScheduledOn !== occurrence.originalScheduledOn ||
+      latest.effectiveScheduledOn !== occurrence.effectiveScheduledOn ||
+      latest.effectiveDueOn !== occurrence.effectiveDueOn
+    )
+      fail("latest occurrence event dates are stale");
   }
   for (const receipt of ids.templateApplyReceipts.values()) {
     if (receipt.projectId !== null && !reachableProjects.has(receipt.projectId))
@@ -1807,65 +2007,7 @@ function projectReceiptRow(row, event, occurrenceById) {
     )
   )
     fail("unsupported recurrence command");
-  let result;
-  if (command === "create") {
-    const source = databaseJson(row.result_json, "create receipt result");
-    result = {
-      recurrenceId: String(source.recurrenceId),
-      requestId: String(source.requestId ?? row.request_id),
-      recurrenceVersion: Number(source.recurrenceVersion),
-      previewFingerprint: String(source.previewFingerprint),
-    };
-  } else if (command === "series_update") {
-    const source = databaseJson(
-      row.result_json,
-      "series update receipt result",
-    );
-    result = {
-      requestId: String(source.requestId ?? row.request_id),
-      recurrenceId: String(source.recurrenceId),
-      recurrenceVersion: Number(source.recurrenceVersion),
-      previewFingerprint: String(source.previewFingerprint),
-      effectiveFrom: String(source.effectiveFrom),
-      greatestOriginalScheduledOn:
-        source.greatestOriginalScheduledOn == null
-          ? null
-          : String(source.greatestOriginalScheduledOn),
-      previousTemplateId: String(source.previousTemplateId),
-      previousTemplateVersion: Number(source.previousTemplateVersion),
-      templateId: String(source.templateId),
-      templateVersion: Number(source.templateVersion),
-      targetProjectId:
-        source.targetProjectId == null ? null : String(source.targetProjectId),
-      targetProjectVersion:
-        source.targetProjectVersion == null
-          ? null
-          : Number(source.targetProjectVersion),
-    };
-  } else {
-    const source = databaseJson(row.result_json, "occurrence receipt result");
-    const generatedRequestIds = [
-      source.generatedProjectRequestId,
-      source.generatedQuestRequestId,
-      ...(Array.isArray(source.questIds) ? source.questIds : []),
-    ].filter((value) => typeof value === "string");
-    result = {
-      recurrenceId: String(source.recurrenceId),
-      occurrenceId: String(source.occurrenceId),
-      recurrenceVersion: Number(source.recurrenceVersion),
-      occurrenceVersion: Number(source.occurrenceVersion),
-      generatedRequestIds,
-    };
-    const occurrence = event ? occurrenceById.get(event.occurrenceId) : null;
-    if (event && !occurrence) fail("occurrence receipt target is unresolved");
-    if (event && occurrence) {
-      result.generatedRequestIds = [
-        occurrence.generatedProjectRequestId,
-        occurrence.generatedQuestRequestId,
-        ...occurrence.generatedChildRequestIds,
-      ].filter((value) => typeof value === "string");
-    }
-  }
+  const result = databaseJson(row.result_json, `${command} receipt result`);
   return {
     ownerKey: String(row.owner_key),
     requestId: String(row.request_id),
@@ -2543,11 +2685,21 @@ export function createSyntheticRecurrenceProfileFixture() {
     payloadHash: sha256(canonicalJson(normalizedPayload)),
     normalizedPayload,
     result: {
+      requestId: receiptId,
       recurrenceId,
       occurrenceId,
+      occurrenceKey,
       recurrenceVersion: 4,
       occurrenceVersion: occurrence.version,
-      generatedRequestIds: [generatedProjectRequestId, generatedChildRequestId],
+      instanceVersion: 1,
+      state: "materialized",
+      originalScheduledOn: occurrence.originalScheduledOn,
+      effectiveScheduledOn: occurrence.effectiveScheduledOn,
+      effectiveDueOn: occurrence.effectiveDueOn,
+      projectId: occurrence.instanceProjectId,
+      questIds: [occurrence.workspace.generatedChildren[0].id],
+      generatedProjectRequestId,
+      generatedQuestRequestId: null,
     },
     createdAt: "2026-03-02T12:00:00.000Z",
   };
@@ -2630,7 +2782,12 @@ export function createSyntheticRecurrenceProfileFixture() {
         templateId,
         templateVersion: 3,
         payloadHash: receipt.payloadHash,
-        details: { generatedRequestIds: receipt.result.generatedRequestIds },
+        details: {
+          projectId: receipt.result.projectId,
+          questIds: receipt.result.questIds,
+          generatedProjectRequestId: receipt.result.generatedProjectRequestId,
+          generatedQuestRequestId: receipt.result.generatedQuestRequestId,
+        },
         createdAt: "2026-03-02T12:00:00.000Z",
       },
     },

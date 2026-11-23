@@ -282,10 +282,8 @@ test("validator preserves an exact historical template pin", () => {
   occurrence.generatedChildRequestIds = [historicalChildRequest];
   occurrence.workspace.generatedProject.requestId = historicalRootRequest;
   occurrence.workspace.generatedChildren[0].requestId = historicalChildRequest;
-  receipt.result.generatedRequestIds = [
-    historicalRootRequest,
-    historicalChildRequest,
-  ];
+  receipt.result.generatedProjectRequestId = historicalRootRequest;
+  receipt.result.questIds = [occurrence.workspace.generatedChildren[0].id];
   event.templateVersion = 2;
   rehash(profile);
   validateRecurrenceProfile(profile);
