@@ -608,6 +608,7 @@ export async function applySyntheticWorkspaceEntryInTransaction(
         result,
         beforeFingerprint: null,
         afterFingerprint,
+        reasonCode: null,
       }),
       afterFingerprint,
       evidence: buildSyntheticApplyReceiptEvidence({

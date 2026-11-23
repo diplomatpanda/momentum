@@ -417,6 +417,7 @@ export async function applySyntheticAttachmentInTransaction(
         result,
         beforeFingerprint: null,
         afterFingerprint,
+        reasonCode: null,
       }),
       afterFingerprint,
       evidence: buildSyntheticApplyReceiptEvidence({

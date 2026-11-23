@@ -423,6 +423,22 @@ export async function assertSyntheticApplyReceiptProofInTransaction(
     result.proof.canonicalApplyHash !== result.receipt.receiptChecksum
   )
     throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  if (
+    stableJson(result.proof.evidence) !==
+    stableJson(
+      buildSyntheticApplyReceiptEvidence({
+        batchId: result.receipt.batchId,
+        sequence: result.receipt.sequence,
+        entryId: result.receipt.entryId,
+        requestId: result.receipt.requestId,
+        result: result.receipt.result,
+        beforeFingerprint: result.receipt.beforeFingerprint,
+        afterFingerprint: result.receipt.afterFingerprint,
+        reasonCode: result.receipt.reasonCode,
+      }),
+    )
+  )
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
   return result;
 }
 

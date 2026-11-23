@@ -26,9 +26,27 @@ RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
+  batch RECORD;
   receipt RECORD;
+  database_now TIMESTAMPTZ := now();
 BEGIN
+  SELECT lease_fence, lease_owner, lease_expires_at, state
+    INTO batch
+    FROM import_batches
+   WHERE id = NEW.batch_id
+     AND owner_key = 'local';
+
+  IF NOT FOUND
+     OR batch.state NOT IN ('applying', 'reconciling')
+     OR batch.lease_owner IS NULL
+     OR batch.lease_expires_at IS NULL
+     OR batch.lease_expires_at <= database_now
+     OR batch.lease_fence <> NEW.lease_fence THEN
+    RAISE EXCEPTION 'apply receipt proof fence is not active for its batch';
+  END IF;
+
   SELECT request_id, receipt_checksum
+       , before_fingerprint, after_fingerprint, result, reason_code
     INTO receipt
     FROM import_operation_receipts
    WHERE batch_id = NEW.batch_id
@@ -40,6 +58,22 @@ BEGIN
      OR receipt.request_id <> NEW.request_id
      OR receipt.receipt_checksum <> NEW.canonical_apply_hash THEN
     RAISE EXCEPTION 'apply receipt proof does not match its receipt';
+  END IF;
+
+  IF NEW.evidence - ARRAY[
+       'kind', 'batchId', 'sequence', 'entryId', 'requestId', 'result',
+       'beforeFingerprint', 'afterFingerprint', 'reasonCode'
+     ] <> '{}'::jsonb
+     OR NEW.evidence->>'kind' <> 'm26-apply-receipt-v1'
+     OR NEW.evidence->>'batchId' <> NEW.batch_id::text
+     OR NEW.evidence->>'sequence' <> NEW.sequence::text
+     OR NEW.evidence->>'entryId' <> NEW.entry_id::text
+     OR NEW.evidence->>'requestId' <> NEW.request_id::text
+     OR NEW.evidence->>'result' <> receipt.result
+     OR (NEW.evidence->>'beforeFingerprint') IS DISTINCT FROM receipt.before_fingerprint
+     OR (NEW.evidence->>'afterFingerprint') IS DISTINCT FROM receipt.after_fingerprint
+     OR (NEW.evidence->>'reasonCode') IS DISTINCT FROM receipt.reason_code THEN
+    RAISE EXCEPTION 'apply receipt proof evidence does not match its receipt';
   END IF;
 
   RETURN NEW;

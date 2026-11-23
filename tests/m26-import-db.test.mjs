@@ -298,13 +298,14 @@ test(
           entries: [
             synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[0],
             synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[1],
+            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[2],
           ],
         });
         const started = await database.sql.begin((tx) =>
           ledger.beginSyntheticApplyInTransaction(tx, {
             scope,
             plan,
-            expectedCounts: { projects: 2 },
+            expectedCounts: { projects: 2, notes: 1 },
             leaseOwner: "m26-proof-test",
             leaseMs: 60_000,
           }),
@@ -386,11 +387,71 @@ test(
         );
 
         const second = plan.entries[1];
-        const secondEvidence = ledger.buildSyntheticApplyReceiptEvidence({
+        const secondAfterFingerprint = "e".repeat(64);
+        const secondReceiptChecksum = synthetic.receiptChecksum({
           batchId: plan.batch.id,
+          operation: "apply",
           sequence: second.sequence,
           entryId: second.id,
-          requestId: second.requestId,
+          result: "created",
+          beforeFingerprint: null,
+          afterFingerprint: secondAfterFingerprint,
+          reasonCode: null,
+        });
+        await database.sql`
+          INSERT INTO import_operation_receipts
+            (id, batch_id, sequence, entry_id, operation, request_id,
+             after_fingerprint, result, receipt_checksum)
+          VALUES
+            (${randomUUID()}, ${plan.batch.id}, ${second.sequence}, ${second.id},
+             'apply', ${second.requestId}, ${secondAfterFingerprint}, 'created',
+             ${secondReceiptChecksum})
+        `;
+        const alteredEvidence = {
+          ...ledger.buildSyntheticApplyReceiptEvidence({
+            batchId: plan.batch.id,
+            sequence: second.sequence,
+            entryId: second.id,
+            requestId: second.requestId,
+            result: "created",
+            beforeFingerprint: null,
+            afterFingerprint: secondAfterFingerprint,
+            reasonCode: null,
+          }),
+          result: "reused",
+        };
+        await assert.rejects(
+          database.sql.unsafe(
+            "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
+            [
+              plan.batch.id,
+              second.sequence,
+              second.id,
+              second.requestId,
+              started.batch.leaseFence,
+              secondReceiptChecksum,
+              JSON.stringify(alteredEvidence),
+            ],
+          ),
+          /evidence/,
+        );
+
+        const third = plan.entries[2];
+        const thirdEvidence = ledger.buildSyntheticApplyReceiptEvidence({
+          batchId: plan.batch.id,
+          sequence: third.sequence,
+          entryId: third.id,
+          requestId: third.requestId,
+          result: "created",
+          beforeFingerprint: null,
+          afterFingerprint: null,
+          reasonCode: null,
+        });
+        const thirdReceiptChecksum = synthetic.receiptChecksum({
+          batchId: plan.batch.id,
+          operation: "apply",
+          sequence: third.sequence,
+          entryId: third.id,
           result: "created",
           beforeFingerprint: null,
           afterFingerprint: null,
@@ -401,31 +462,104 @@ test(
             "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
             [
               plan.batch.id,
-              second.sequence,
-              second.id,
-              second.requestId,
-              0,
-              "d".repeat(64),
-              JSON.stringify(secondEvidence),
+              third.sequence,
+              third.id,
+              third.requestId,
+              started.batch.leaseFence + 1,
+              thirdReceiptChecksum,
+              JSON.stringify(thirdEvidence),
             ],
           ),
-          /lease_fence/,
+          /fence/,
         );
         await assert.rejects(
           database.sql.unsafe(
             "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
             [
               plan.batch.id,
-              second.sequence,
-              second.id,
-              second.requestId,
+              third.sequence,
+              third.id,
+              third.requestId,
               started.batch.leaseFence,
-              "d".repeat(64),
+              thirdReceiptChecksum,
               JSON.stringify({ blob: "x".repeat(8200) }),
             ],
           ),
           /evidence/,
         );
+
+        await database.sql.unsafe(`
+          CREATE FUNCTION momentum_test_fail_apply_proof_insert()
+          RETURNS TRIGGER
+          LANGUAGE plpgsql
+          AS $$
+          BEGIN
+            RAISE EXCEPTION 'injected proof failure';
+          END;
+          $$;
+          CREATE TRIGGER momentum_test_fail_apply_proof_insert
+            BEFORE INSERT ON import_apply_receipt_proofs
+            FOR EACH ROW
+            EXECUTE FUNCTION momentum_test_fail_apply_proof_insert();
+        `);
+        const thirdReceiptInput = {
+          id: randomUUID(),
+          batchId: plan.batch.id,
+          sequence: third.sequence,
+          entryId: third.id,
+          operation: "apply",
+          requestId: third.requestId,
+          leaseOwner: "m26-proof-test",
+          leaseFence: started.batch.leaseFence,
+          result: "created",
+          receiptChecksum: thirdReceiptChecksum,
+          evidence: thirdEvidence,
+        };
+        await assert.rejects(
+          database.sql.begin((tx) =>
+            ledger.recordSyntheticOperationReceiptInTransaction(
+              tx,
+              thirdReceiptInput,
+            ),
+          ),
+          /injected proof failure/,
+        );
+        assert.deepEqual(
+          await database.sql`
+            SELECT count(*)::int AS count
+              FROM import_operation_receipts
+             WHERE batch_id=${plan.batch.id} AND entry_id=${third.id}
+          `,
+          [{ count: 0 }],
+        );
+        assert.deepEqual(
+          await database.sql`
+            SELECT count(*)::int AS count
+              FROM import_apply_receipt_proofs
+             WHERE batch_id=${plan.batch.id} AND entry_id=${third.id}
+          `,
+          [{ count: 0 }],
+        );
+        await database.sql.unsafe(
+          "DROP TRIGGER momentum_test_fail_apply_proof_insert ON import_apply_receipt_proofs; DROP FUNCTION momentum_test_fail_apply_proof_insert();",
+        );
+        await database.sql.begin((tx) =>
+          ledger.recordSyntheticOperationReceiptInTransaction(
+            tx,
+            thirdReceiptInput,
+          ),
+        );
+        const retried = await database.sql.begin((tx) =>
+          ledger.assertSyntheticApplyReceiptProofInTransaction(tx, {
+            batchId: plan.batch.id,
+            entryId: third.id,
+            sequence: third.sequence,
+          }),
+        );
+        assert.equal(retried.receipt.requestId, third.requestId);
+        assert.equal(retried.proof?.leaseFence, started.batch.leaseFence);
+        assert.equal(retried.proof?.canonicalApplyHash, thirdReceiptChecksum);
+        assert.deepEqual(retried.proof?.evidence, thirdEvidence);
       },
     );
     if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
