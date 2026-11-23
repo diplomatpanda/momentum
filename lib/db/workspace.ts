@@ -810,6 +810,10 @@ export async function updateMilestone(
     // membership is checked again after the project lock and a changed set is
     // returned as a retryable conflict without locking a newly discovered quest.
     if (input.completed === true) {
+      // Quest grouping writers serialize on this advisory lock before taking
+      // quest/project/milestone row locks. Taking it before the candidate read
+      // keeps completion and regrouping on one deadlock-free graph boundary.
+      await lockQuestGraph(tx, [projectId]);
       const initialCandidates = (
         await tx`
         SELECT id,version,status,project_id,milestone_id

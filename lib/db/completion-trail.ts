@@ -3,6 +3,7 @@ import {
   COMPLETION_TRAIL_SCHEMA_VERSION,
   encodeCompletionTrail,
   isCompletionTransition,
+  isValidCompletionTrail,
   selectCompletionDecisions,
   selectCompletionQuests,
   type CandidateQuest,
@@ -296,7 +297,104 @@ export type CompletionTrailRead = {
   completedAt: string | null;
   trail: CompletionTrail | null;
   priorCompletion: boolean;
+  evidence: CompletionTrailEvidence | null;
 };
+
+export type HistoricalEvidenceStatus = {
+  status: "available" | "unavailable";
+  reason?: string;
+};
+
+export type CompletionTrailEvidence = {
+  quests: Record<string, HistoricalEvidenceStatus>;
+  runs: Record<string, HistoricalEvidenceStatus>;
+  artifacts: Record<string, HistoricalEvidenceStatus>;
+  provenance: Record<string, HistoricalEvidenceStatus>;
+};
+
+async function trailEvidence(tx: Tx, trail: CompletionTrail) {
+  const evidence: CompletionTrailEvidence = {
+    quests: {},
+    runs: {},
+    artifacts: {},
+    provenance: {},
+  };
+  for (const quest of trail.quests) {
+    const [currentQuest] = await tx`
+      SELECT q.id,q.owner_key,q.project_id,q.milestone_id
+      FROM quests q
+      WHERE q.id=${quest.id} AND q.owner_key='local'
+    `;
+    const questAvailable =
+      currentQuest &&
+      String(currentQuest.project_id) === trail.project.id &&
+      String(currentQuest.milestone_id) === trail.milestoneId;
+    evidence.quests[quest.id] = questAvailable
+      ? { status: "available" }
+      : {
+          status: "unavailable",
+          reason: currentQuest
+            ? "The quest no longer has the historical project membership."
+            : "The historical quest record is unavailable.",
+        };
+    const runIds = new Set<string>([
+      ...quest.decisions.map((decision) => decision.runId),
+      ...(quest.acceptedArtifact ? [quest.acceptedArtifact.runId] : []),
+    ]);
+    for (const runId of [...runIds].sort()) {
+      const [run] = await tx`
+        SELECT r.id,r.owner_key,r.quest_id,q.project_id
+        FROM agent_runs r
+        JOIN quests q ON q.id=r.quest_id AND q.owner_key=r.owner_key
+        WHERE r.id=${runId} AND r.owner_key='local'
+      `;
+      const runAvailable =
+        run &&
+        String(run.quest_id) === quest.id &&
+        String(run.project_id) === trail.project.id;
+      evidence.runs[runId] = runAvailable
+        ? { status: "available" }
+        : {
+            status: "unavailable",
+            reason: run
+              ? "The run no longer resolves to the historical project and quest."
+              : "The historical run record is unavailable.",
+          };
+      if (quest.acceptedArtifact?.runId === runId) {
+        const [artifact] = await tx`
+          SELECT a.run_id,a.checksum
+          FROM run_artifacts a
+          JOIN agent_runs r ON r.id=a.run_id AND r.owner_key='local'
+          JOIN quests q ON q.id=r.quest_id AND q.owner_key='local'
+          WHERE a.run_id=${runId} AND a.checksum=${quest.acceptedArtifact.checksum}
+            AND r.quest_id=${quest.id} AND q.project_id=${trail.project.id}
+        `;
+        evidence.artifacts[runId] = artifact
+          ? { status: "available" }
+          : {
+              status: "unavailable",
+              reason:
+                "The accepted artifact is missing or its checksum no longer matches.",
+            };
+      }
+    }
+    if (quest.provenance?.status === "recorded") {
+      for (const sourceId of [...new Set(quest.provenance.sourceIds)].sort()) {
+        const [source] = await tx`
+          SELECT id FROM content_items
+          WHERE id=${sourceId} AND owner_key='local'
+        `;
+        evidence.provenance[sourceId] = source
+          ? { status: "available" }
+          : {
+              status: "unavailable",
+              reason: "The historical source record is unavailable.",
+            };
+      }
+    }
+  }
+  return evidence;
+}
 
 export async function readMilestoneCompletionTrail(
   projectId: string,
@@ -319,17 +417,17 @@ export async function readMilestoneCompletionTrail(
         AND payload->'completed'->>'to'='true'
       ORDER BY created_at,id
     `;
-    return (rows as Row[]).map((row) => {
+    const result: CompletionTrailRead[] = (rows as Row[]).map((row) => {
       const payload = jsonObject(row.payload);
       const trail = jsonObject(payload.completionTrail);
-      const trailProject = jsonObject(trail.project);
-      const validTrail =
-        trail.schemaVersion === COMPLETION_TRAIL_SCHEMA_VERSION &&
-        trail.completionEventId === String(row.id) &&
-        trail.milestoneId === milestoneId &&
-        trailProject.id === projectId
-          ? (trail as unknown as CompletionTrail)
-          : null;
+      const validTrail = isValidCompletionTrail(
+        trail,
+        String(row.id),
+        projectId,
+        milestoneId,
+      )
+        ? trail
+        : null;
       return {
         eventId: String(row.id),
         projectId: String(row.project_id),
@@ -338,8 +436,13 @@ export async function readMilestoneCompletionTrail(
         completedAt: validTrail?.completedAt ?? null,
         trail: validTrail,
         priorCompletion: validTrail === null,
+        evidence: null,
       };
     });
+    for (const item of result) {
+      if (item.trail) item.evidence = await trailEvidence(tx, item.trail);
+    }
+    return result;
   });
 }
 
