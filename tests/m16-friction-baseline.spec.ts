@@ -97,6 +97,8 @@ const repetitions = Math.max(
   ),
 );
 
+test.use({ screenshot: "off", trace: "off" });
+
 const measuredPages = new WeakSet<Page>();
 const fullNavigationChanges = new WeakMap<Page, number>();
 const navigationPaths = new WeakMap<Page, string>();
@@ -900,8 +902,6 @@ function assertThresholds(metric: AggregateMetric) {
 }
 
 test.describe("M16-01 friction baseline", () => {
-  test.use({ screenshot: "off", trace: "off" });
-
   test.beforeEach(async ({ baseURL }, testInfo) => {
     test.setTimeout(180_000);
     test.skip(
