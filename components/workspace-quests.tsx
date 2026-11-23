@@ -34,6 +34,8 @@ import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
 import { requestId } from "./camp";
 import { WorkspaceTemplates } from "./workspace-templates";
 import type { ProjectTemplate, QuestTemplate } from "../lib/db/templates";
+import { PortfolioPanel } from "./portfolio-panel";
+import type { PortfolioView } from "../lib/portfolio";
 
 type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
 type SourceItem = { id: string; title: string };
@@ -56,6 +58,7 @@ export function WorkspaceUnavailable() {
 
 export function QuestsWorkspace({
   workspace,
+  portfolio,
   projectTemplates,
   questTemplates,
   initialNewProject,
@@ -63,6 +66,7 @@ export function QuestsWorkspace({
   initialSourceIssue,
 }: {
   workspace: Workspace;
+  portfolio: PortfolioView | null;
   projectTemplates: ProjectTemplate[];
   questTemplates: QuestTemplate[];
   initialNewProject: boolean;
@@ -159,6 +163,7 @@ export function QuestsWorkspace({
         )}
       </div>
       <WeeklyShortlistPanel workspace={workspace} />
+      <PortfolioPanel initialPortfolio={portfolio} />
       <QuestViews quests={shown} projects={active} />
       <WorkspaceTemplates
         projectTemplates={projectTemplates}
