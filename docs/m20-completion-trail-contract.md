@@ -132,9 +132,9 @@ the held model and must not be newly written by this portability slice:
 | `changes_requested` / `retry_requested` | `{ command, note?, resultRunId }` | Actual M19 revision/retry request rows; `command` is exactly `revise` or `retry`, respectively; `note` is required and non-empty for `changes_requested` and optional for `retry_requested`; `resultRunId` must point to the linked successor attempt with the same quest/content target. |
 | `retry` / `revise` | `{ command, note? }` | Held-model legacy aliases only; preserve if an existing historical row uses them, but add no new writer. Their referenced run and request identity remain mandatory. |
 
-For every decision, `eventId` is the portable identity. The referenced
-`run_event` supplies the canonical sequence; the snapshot does not duplicate
-that sequence. A negative fixture must reject an unknown project/run event
+For every decision, `eventId` is the portable identity. A present `run_event`
+supplies the canonical sequence. An absent historical decision event retains
+its ID in the snapshot. A negative fixture must reject an unknown project/run event
 type, a `milestone_updated` trail on the wrong transition, a present null or
 partial trail, extra payload keys, a missing `resultRunId`, a successor with
 the wrong predecessor/quest, and a decision whose referenced event has the
