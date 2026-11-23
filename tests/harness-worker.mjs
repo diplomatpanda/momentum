@@ -121,15 +121,26 @@ test(
       const run = await seed(sql, agentId, "mock", "concurrent");
       await sql`UPDATE agent_runs SET next_step=1,next_step_at=now() WHERE id=${run.runId}`;
       const results = await Promise.all([first.runOnce(), second.runOnce()]);
-      assert.equal(results.filter(({ status }) => status === "completed").length, 1);
-      const settled = await waitFor(sql, run.runId, ({ status }) => status === "completed");
+      assert.equal(
+        results.filter(({ status }) => status === "completed").length,
+        1,
+      );
+      const settled = await waitFor(
+        sql,
+        run.runId,
+        ({ status }) => status === "completed",
+      );
       assert.equal(settled.review_state, "pending");
       assert.equal(
-        (await sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`)[0].count,
+        (
+          await sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`
+        )[0].count,
         "1",
       );
       assert.equal(
-        (await sql`SELECT count(*) FROM run_events WHERE run_id=${run.runId} AND type='simulation_completed'`)[0].count,
+        (
+          await sql`SELECT count(*) FROM run_events WHERE run_id=${run.runId} AND type='simulation_completed'`
+        )[0].count,
         "1",
       );
     } finally {
@@ -469,6 +480,53 @@ test(
 );
 
 test(
+  "a draft returned after owner cancellation cannot be saved",
+  { timeout: 45_000 },
+  async () => {
+    const db = await openHarnessDatabase("momentum_cancel_late_result");
+    const fixture = adapter("fixture-cancel-late", "late draft");
+    const ready = Promise.withResolvers();
+    const response = Promise.withResolvers();
+    fixture.execute = async (_session, _input, control) => {
+      await control.authorize();
+      ready.resolve();
+      return response.promise;
+    };
+    const worker = createWorker(
+      db.database.href,
+      new HarnessRegistry([fixture]),
+    );
+    try {
+      const run = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "late-draft",
+      );
+      const pending = worker.runOnce();
+      await ready.promise;
+      await db.sql`UPDATE agent_runs SET cancellation_requested_at=now() WHERE id=${run.runId}`;
+      response.resolve({ body: "Late draft" });
+      assert.equal((await pending).status, "cancelled");
+      assert.equal(
+        (await db.sql`SELECT id FROM run_artifacts WHERE run_id=${run.runId}`)
+          .length,
+        0,
+      );
+      assert.equal(
+        (
+          await db.sql`SELECT type FROM run_events WHERE run_id=${run.runId} AND type='run_cancelled'`
+        ).length,
+        1,
+      );
+    } finally {
+      response.resolve({ body: "Late draft" });
+      await closeHarnessDatabase({ ...db, worker });
+    }
+  },
+);
+
+test(
   "bounded execution timeout cancels the harness and records a failed run",
   { timeout: 45_000 },
   async () => {
@@ -504,6 +562,72 @@ test(
       );
       assert.match(failed.error_message, /interrupted|timed out/i);
       assert.equal(failed.cleanup_pending, false);
+      assert.equal(fixture.state.cancels, 1);
+      assert.equal(
+        (
+          await db.sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`
+        )[0].count,
+        "0",
+      );
+    } finally {
+      await closeHarnessDatabase({ ...db, worker });
+    }
+  },
+);
+
+test(
+  "a due-time fence rejects a late result and recovers without replay",
+  { timeout: 45_000 },
+  async () => {
+    const db = await openHarnessDatabase("momentum_due_fence");
+    const fixture = adapter("fixture-due-fence", "late result");
+    const ready = Promise.withResolvers();
+    fixture.execute = async (_session, _input, control) => {
+      await control.authorize();
+      ready.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { body: "late result" };
+    };
+    const worker = createWorker(
+      db.database.href,
+      new HarnessRegistry([fixture]),
+      { cancellationPollMs: 10, executionTimeoutMs: 5_000 },
+    );
+    try {
+      const run = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "due-fence",
+      );
+      const pending = worker.runOnce();
+      await ready.promise;
+      await db.sql`UPDATE agent_runs SET next_step_at=now()-interval '1 second' WHERE id=${run.runId}`;
+      const stale = await pending;
+      assert.equal(stale.status, "idle");
+      const [stillRunning] =
+        await db.sql`SELECT status,cleanup_pending FROM agent_runs WHERE id=${run.runId}`;
+      assert.deepEqual(stillRunning, {
+        status: "running",
+        cleanup_pending: true,
+      });
+      assert.equal(
+        (
+          await db.sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`
+        )[0].count,
+        "0",
+      );
+
+      const recovered = await worker.runOnce();
+      assert.equal(recovered.status, "failed");
+      const [failed] =
+        await db.sql`SELECT status,error_message,cleanup_pending FROM agent_runs WHERE id=${run.runId}`;
+      assert.deepEqual(failed, {
+        status: "failed",
+        error_message:
+          "The worker stopped during execution. Retry creates a new attempt.",
+        cleanup_pending: false,
+      });
       assert.equal(fixture.state.cancels, 1);
       assert.equal(
         (

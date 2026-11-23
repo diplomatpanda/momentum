@@ -103,6 +103,12 @@ export async function enqueueWorkstationRequest(sql: Sql, input: Dispatch) {
   }
 }
 
+async function expireWorkstationLeases(sql: Sql, runnerId: string) {
+  await sql`UPDATE workstation_requests SET state='cancel_requested',payload='{}'::jsonb,updated_at=now()
+    WHERE runner_id=${runnerId} AND state IN ('leased','running')
+      AND lease_expires_at <= now()`;
+}
+
 export async function claimWorkstationRequest(
   sql: Sql,
   runnerId: string,
@@ -112,6 +118,7 @@ export async function claimWorkstationRequest(
       SELECT adapters FROM workstation_runners WHERE runner_id=${runnerId} AND status='online'
         AND last_seen_at > now()-interval '8 seconds' FOR UPDATE`;
     if (!runner) return null;
+    await expireWorkstationLeases(tx, runnerId);
     const [row] = await tx`
       SELECT w.request_id,w.run_id,w.execution_key,w.adapter_id,w.model,w.runtime_version,w.payload
       FROM workstation_requests w JOIN agent_runs r ON r.id=w.run_id
@@ -263,8 +270,10 @@ export async function finishWorkstationRequest(
 }
 
 export async function readProgressOutcome(sql: Sql, fence: Fence) {
-  const [request] =
-    await sql`SELECT id,state,result FROM workstation_requests WHERE request_id=${fence.requestId}
+  const [request] = await sql`SELECT id,state,result,
+      (state IN ('leased','running','cancel_requested','cancelled') AND
+       lease_expires_at <= COALESCE(finished_at,now())) AS lease_expired
+    FROM workstation_requests WHERE request_id=${fence.requestId}
     AND run_id=${fence.runId} AND execution_key=${fence.executionKey}`;
   if (!request) return null;
   const events =
@@ -327,6 +336,7 @@ export async function confirmWorkstationCleanup(
 }
 
 export async function heartbeatWorkstation(sql: Sql, runnerId: string) {
+  await expireWorkstationLeases(sql, runnerId);
   await sql`UPDATE workstation_runners SET last_seen_at=now() WHERE runner_id=${runnerId} AND status='online'`;
   const [cancel] =
     await sql`SELECT request_id FROM workstation_requests WHERE runner_id=${runnerId}

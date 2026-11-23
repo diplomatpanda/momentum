@@ -10,6 +10,7 @@ import {
   confirmWorkstationCleanup,
   enqueueWorkstationRequest,
   finishWorkstationRequest,
+  heartbeatWorkstation,
   readAvailability,
   registerWorkstation,
   renewWorkstationLease,
@@ -439,60 +440,89 @@ test(
   "an expired workstation lease rejects late delivery until cleanup is confirmed",
   { timeout: 30_000 },
   () =>
-    withDatabase(async (sql) => {
+    withDatabase(async (sql, url) => {
       const { runId } = await seed(sql);
-      const executionKey = randomUUID();
-      const requestId = randomUUID();
-      await sql`UPDATE agent_runs SET status='running',execution_key=${executionKey},native_session_id=${requestId},
-        next_step_at=now()+interval '15 seconds' WHERE id=${runId}`;
-      await enqueueWorkstationRequest(sql, {
-        requestId,
-        runId,
-        executionKey,
+      const adapter = new WorkstationAdapter(
+        descriptor,
+        sql,
         runnerId,
-        adapterId: descriptor.id,
         model,
         version,
-        input: { goal: "Fixture" },
-      });
-      const dispatch = await waitForDispatch(sql);
-      await sql`UPDATE workstation_requests SET lease_expires_at=now()-interval '1 second'
-        WHERE request_id=${requestId}`;
-
-      await assert.rejects(
-        renewWorkstationLease(sql, runnerId, dispatch),
-        /lease/,
       );
-      await assert.rejects(
-        appendWorkstationEvent(sql, runnerId, {
+      const worker = createWorker(url, new HarnessRegistry([adapter]));
+      const stop = new AbortController();
+      const active = worker.runOnce(stop.signal);
+      try {
+        const dispatch = await waitForDispatch(sql);
+        const { requestId } = dispatch;
+        await beginWorkstationExecution(sql, runnerId, dispatch);
+        await appendWorkstationEvent(sql, runnerId, {
           ...dispatch,
           sequence: 0,
           type: "started",
-        }),
-        /lease/,
-      );
-      await assert.rejects(
-        finishWorkstationRequest(sql, runnerId, {
-          ...dispatch,
-          status: "completed",
-          artifactBody: "Late draft",
-        }),
-        /lease/,
-      );
-      assert.equal(
-        await claimWorkstationRequest(sql, runnerId),
-        null,
-        "an expired request is never automatically redispatched",
-      );
+        });
+        await sql`UPDATE workstation_requests SET lease_expires_at=now()-interval '1 second'
+          WHERE request_id=${requestId}`;
+        await assert.rejects(
+          renewWorkstationLease(sql, runnerId, dispatch),
+          /lease/,
+        );
+        await assert.rejects(
+          appendWorkstationEvent(sql, runnerId, {
+            ...dispatch,
+            sequence: 1,
+            type: "finished",
+          }),
+          /lease/,
+        );
+        await assert.rejects(
+          finishWorkstationRequest(sql, runnerId, {
+            ...dispatch,
+            status: "completed",
+            artifactBody: "Late draft",
+          }),
+          /lease/,
+        );
+        assert.equal((await active).status, "blocked");
+        const [held] =
+          await sql`SELECT cleanup_pending,error_message FROM agent_runs WHERE id=${runId}`;
+        assert.equal(held.cleanup_pending, true);
+        assert.match(held.error_message, /lease expired.*outcome is unknown/i);
+        assert.equal(await heartbeatWorkstation(sql, runnerId), requestId);
+        assert.equal(await claimWorkstationRequest(sql, runnerId), null);
 
-      await requestWorkstationCancellation(sql, requestId);
-      await confirmWorkstationCleanup(sql, runnerId, dispatch);
-      const [request] =
-        await sql`SELECT state,result FROM workstation_requests WHERE request_id=${requestId}`;
-      assert.deepEqual(request, { state: "cancelled", result: null });
-      assert.equal(
-        (await sql`SELECT id FROM run_artifacts WHERE run_id=${runId}`).length,
-        0,
-      );
+        await confirmWorkstationCleanup(sql, runnerId, dispatch);
+        await sql`UPDATE agent_runs SET next_step_at=now() WHERE id=${runId}`;
+        await worker.runOnce();
+        const [released] =
+          await sql`SELECT status,cleanup_pending FROM agent_runs WHERE id=${runId}`;
+        assert.deepEqual(released, {
+          status: "blocked",
+          cleanup_pending: false,
+        });
+        await assert.rejects(
+          finishWorkstationRequest(sql, runnerId, {
+            ...dispatch,
+            status: "completed",
+            artifactBody: "Late draft after cleanup",
+          }),
+          /lease/,
+        );
+        assert.equal(await claimWorkstationRequest(sql, runnerId), null);
+        assert.equal(
+          (await sql`SELECT id FROM workstation_requests WHERE run_id=${runId}`)
+            .length,
+          1,
+        );
+        assert.equal(
+          (await sql`SELECT id FROM run_artifacts WHERE run_id=${runId}`)
+            .length,
+          0,
+        );
+      } finally {
+        stop.abort();
+        await active;
+        await worker.sql.end();
+      }
     }),
 );

@@ -41,7 +41,7 @@ const PREFLIGHT_MAX_BYTES = 32768;
 
 const openRun = (sql: Tx) => sql`
   (status IN ('queued','running','awaiting_approval')
-    OR (status='completed' AND review_state='pending'))
+    OR (status='completed' AND review_state='pending') OR cleanup_pending)
 `;
 const date = (value: unknown) =>
   value instanceof Date ? value.toISOString() : String(value);
@@ -54,6 +54,30 @@ const conflict = (message: string): never => {
 const missing = (message: string): never => {
   throw new WorkspaceError(message, 404);
 };
+
+const retryableStatus = (status: unknown) =>
+  status === "failed" || status === "cancelled" || status === "blocked";
+
+async function latestAttempt(tx: Tx, questId: string) {
+  const [latest] = await tx`SELECT id FROM agent_runs
+    WHERE quest_id=${questId} AND owner_key='local'
+    ORDER BY created_at DESC,id DESC LIMIT 1`;
+  return latest?.id;
+}
+
+const confirmedExecutionEvents = new Set([
+  "queued",
+  "execution_claimed",
+  "run_started",
+  "checkpoint",
+  "approval_requested",
+  "approval_approved",
+  "harness_session_created",
+  "harness_started",
+  "harness_step",
+  "harness_finished",
+  "harness_cleanup_confirmed",
+]);
 
 function summary(row: Row): RunSummary {
   const scope = row.scope as RunScope;
@@ -184,17 +208,52 @@ export async function getQuestRuns(questId: string): Promise<QuestRuns | null> {
 export async function getRunDetail(id: string): Promise<RunDetail | null> {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
-    const [run] = await tx`SELECT r.*,a.name AS agent_name FROM agent_runs r
-      JOIN agents a ON a.id=r.agent_id WHERE r.id=${id} AND a.owner_key='local' AND r.owner_key='local'`;
+    const [run] = await tx`SELECT r.*,a.name AS agent_name,
+      (q.status='ready' AND btrim(COALESCE(q.blocked_reason,''))='' AND
+        (q.project_id IS NULL OR p.state IN ('idea','exploring','active'))) AS retry_target_ready
+      FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+      JOIN quests q ON q.id=r.quest_id AND q.owner_key='local'
+      LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key='local'
+      WHERE r.id=${id} AND a.owner_key='local' AND r.owner_key='local'`;
     if (!run) return null;
     const [output, [approval], workerAvailable] = await Promise.all([
       readRunOutput(tx, id),
       tx`SELECT id,action,target,status,created_at,decided_at FROM run_approvals WHERE run_id=${id}`,
       workerIsAvailable(tx),
     ]);
+    const current = summary(run);
+    let recovery: RunDetail["recovery"] = null;
+    if (retryableStatus(current.status)) {
+      const lastConfirmedEvent = output.events.findLast(({ type }) =>
+        confirmedExecutionEvents.has(type),
+      );
+      const latest = await latestAttempt(tx, current.questId);
+      recovery = {
+        lastConfirmedEvent: lastConfirmedEvent
+          ? {
+              type: lastConfirmedEvent.type,
+              createdAt: lastConfirmedEvent.createdAt,
+            }
+          : null,
+        stopReason:
+          current.error ??
+          (current.status === "cancelled"
+            ? "The run was cancelled."
+            : "The worker did not record a stop reason."),
+        nextAction:
+          run.cleanup_pending === true
+            ? "wait_for_cleanup"
+            : latest !== current.id || run.retry_target_ready !== true
+              ? "open_quest"
+              : workerAvailable
+                ? "retry"
+                : "wait_for_worker",
+      };
+    }
     return {
-      run: { ...summary(run), scope: run.scope as RunScope },
+      run: { ...current, scope: run.scope as RunScope },
       ...output,
+      recovery,
       approval: approval
         ? {
             id: String(approval.id),
@@ -573,7 +632,7 @@ export async function getRunPreflight(
         conflict("Resolve the current simulation before assigning another.");
     } else {
       const [run] = await tx`
-        SELECT id,status,review_state,version,quest_id
+        SELECT id,status,review_state,version,cleanup_pending
         FROM agent_runs
         WHERE id=${action.runId!} AND quest_id=${questId} AND owner_key='local'
       `;
@@ -585,18 +644,15 @@ export async function getRunPreflight(
       const revision = action.action === "revise";
       const valid = revision
         ? run.status === "completed" && run.review_state === "pending"
-        : ["failed", "cancelled", "blocked"].includes(String(run.status));
+        : retryableStatus(run.status);
       if (!valid)
         conflict(
           "This simulation is outside the state required for that action.",
         );
       if (!revision) {
-        const [latest] = await tx`
-          SELECT id FROM agent_runs
-          WHERE quest_id=${questId}
-          ORDER BY created_at DESC,id DESC LIMIT 1
-        `;
-        if (latest?.id !== action.runId)
+        if (run.cleanup_pending)
+          conflict("Wait for runner cleanup before retrying this run.");
+        if ((await latestAttempt(tx, questId)) !== action.runId)
           conflict("Retry from the latest attempt.");
       }
     }
@@ -722,18 +778,15 @@ export async function commandSimulation(id: string, input: Command) {
 
     if (input.action === "revise" || input.action === "retry") {
       const revision = input.action === "revise";
-      if (
-        revision
-          ? !pending
-          : !["failed", "cancelled", "blocked"].includes(String(run.status))
-      )
+      if (revision ? !pending : !retryableStatus(run.status))
         conflict(
           "This simulation is outside the state required for that action.",
         );
       if (!revision) {
-        const [latest] =
-          await tx`SELECT id FROM agent_runs WHERE quest_id=${String(locked.quest.id)} ORDER BY created_at DESC,id DESC LIMIT 1`;
-        if (latest?.id !== id) conflict("Retry from the latest attempt.");
+        if (run.cleanup_pending)
+          conflict("Wait for runner cleanup before retrying this run.");
+        if ((await latestAttempt(tx, String(locked.quest.id))) !== id)
+          conflict("Retry from the latest attempt.");
       }
       const assignment = input.assignment!;
       const evaluated = await validateScope(

@@ -148,6 +148,13 @@ export class WorkstationAdapter implements HarnessAdapter {
           );
         return { body: result.artifactBody };
       }
+      if (progress.request.lease_expired) {
+        await control.authorize();
+        throw new HarnessFailure(
+          "blocked",
+          "The workstation lease expired. The provider outcome is unknown.",
+        );
+      }
       if (state === "failed" || state === "blocked" || state === "cancelled")
         throw new HarnessFailure(
           state,

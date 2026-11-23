@@ -55,6 +55,14 @@ function capabilityLabel(id: string) {
   return capabilityNames[id] ?? id.replaceAll("_", " ");
 }
 
+const recoveryActionText = {
+  wait_for_cleanup:
+    "Reconnect the runner so it can confirm cleanup. Retry will be available after cleanup is confirmed.",
+  wait_for_worker: "Wait for the worker to reconnect before retrying.",
+  retry: "Review the assignment and confirm a new attempt when you’re ready.",
+  open_quest: "Open the quest to see its latest attempt.",
+};
+
 function defaultCapabilities(agent: AgentOption, selectedItemCount: number) {
   const defaults: CapabilityId[] = agent.capabilityIds.includes("write_draft")
     ? ["write_draft"]
@@ -958,18 +966,21 @@ export function SimulationRun({ runId }: { runId: string }) {
     };
   }, [load]);
   const status = payload?.run.status;
+  const nextAction = payload?.recovery?.nextAction;
   useEffect(() => {
     if (
       status !== "queued" &&
       status !== "running" &&
-      status !== "awaiting_approval"
+      status !== "awaiting_approval" &&
+      nextAction !== "wait_for_cleanup" &&
+      nextAction !== "wait_for_worker"
     )
       return;
     const timer = window.setInterval(() => {
       if (!commandPending.current) void load();
     }, 1800);
     return () => window.clearInterval(timer);
-  }, [load, status]);
+  }, [load, nextAction, status]);
 
   const command = useCallback(
     async (action: string, commandNote?: string, assignment?: unknown) => {
@@ -1041,7 +1052,7 @@ export function SimulationRun({ runId }: { runId: string }) {
         </p>
       </section>
     );
-  const { run, events, artifact, approval } = payload;
+  const { run, events, artifact, approval, recovery } = payload;
   const scope = run.scope;
   const accepted = scope.acceptedPreflight;
   const isReview =
@@ -1112,10 +1123,30 @@ export function SimulationRun({ runId }: { runId: string }) {
           Worker unavailable. Showing the last saved status.
         </p>
       )}
-      {run.error && (
-        <p className="simulation-notice" role="status">
-          {run.error}
-        </p>
+      {recovery && (
+        <section
+          className="simulation-run-card"
+          aria-labelledby="run-recovery-title"
+        >
+          <h2 id="run-recovery-title">Run stopped</h2>
+          <p>{recovery.stopReason}</p>
+          <p className="simulation-muted">
+            Last confirmed event ·{" "}
+            {recovery.lastConfirmedEvent ? (
+              <>
+                {recovery.lastConfirmedEvent.type.replaceAll("_", " ")} ·{" "}
+                <time dateTime={recovery.lastConfirmedEvent.createdAt}>
+                  {new Date(
+                    recovery.lastConfirmedEvent.createdAt,
+                  ).toLocaleString()}
+                </time>
+              </>
+            ) : (
+              "None recorded"
+            )}
+          </p>
+          <p>{recoveryActionText[recovery.nextAction]}</p>
+        </section>
       )}
       {approval && (
         <div className="simulation-run-card simulation-approval-card">
@@ -1306,7 +1337,7 @@ export function SimulationRun({ runId }: { runId: string }) {
             />
           </>
         )}
-        {["failed", "cancelled", "blocked"].includes(run.status) && (
+        {recovery?.nextAction === "retry" && (
           <ActionButton
             label={run.simulated ? "Retry simulation" : "Retry execution"}
             onClick={() => {

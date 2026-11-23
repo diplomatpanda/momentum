@@ -435,7 +435,7 @@ export async function executeClaim(
         return { processed: false, status: "idle" };
       if (context.run.status !== "running") {
         if (cleared) {
-          await tx`UPDATE agent_runs SET cleanup_pending=false WHERE id=${id}`;
+          await tx`UPDATE agent_runs SET cleanup_pending=false,updated_at=now(),version=version+1 WHERE id=${id}`;
           await appendEvent(tx, id, "harness_cleanup_confirmed", {});
         }
         return { processed: true, status: "idle" };
@@ -471,7 +471,8 @@ export async function executeClaim(
               }
           : {
               status: "blocked",
-              reason: "Runner interruption could not be confirmed.",
+              reason:
+                "The provider outcome is unknown. Runner cleanup is pending.",
               cleanupPending: true,
             },
       );
@@ -599,7 +600,7 @@ export async function executeClaim(
       ? { status: stopped.status, reason: stopped.message }
       : {
           status: "blocked",
-          reason: "Runner interruption could not be confirmed.",
+          reason: `${stopped.message} Runner cleanup is pending.`,
           cleanupPending: true,
         };
   } finally {
