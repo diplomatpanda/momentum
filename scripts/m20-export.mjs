@@ -909,10 +909,38 @@ function validateReferences(rows) {
   });
   const has = (type, id) => id === null || byType.has(`${type}:${id}`);
   for (const row of rows.filter((entry) => entry.type === "attempt")) {
+    const seen = new Set();
+    let current = row;
+    while (current.record.previousRunId !== null) {
+      if (typeof current.record.previousRunId !== "string")
+        throw new Error("attempt previousRunId must be a string or null");
+      if (seen.has(current.id))
+        throw new Error("attempt previousRunId chain is cyclic");
+      seen.add(current.id);
+      const previous = byType.get(`attempt:${current.record.previousRunId}`);
+      if (!previous || previous.record.runKind !== current.record.runKind)
+        throw new Error("attempt previousRunId predecessor is invalid");
+      if (
+        previous.record.questId !== current.record.questId ||
+        previous.record.contentItemId !== current.record.contentItemId
+      )
+        throw new Error("attempt previousRunId target is not preserved");
+      current = previous;
+    }
+    if (seen.has(current.id))
+      throw new Error("attempt previousRunId chain is cyclic");
+  }
+  for (const row of rows.filter((entry) => entry.type === "attempt")) {
     for (const decision of row.record.reviewDecisions) {
       if (decision.resultRunId === null) continue;
       const revision = byType.get(`attempt:${decision.resultRunId}`);
-      if (!revision || revision.record.previousRunId !== row.id)
+      if (
+        !revision ||
+        revision.record.previousRunId !== row.id ||
+        revision.record.runKind !== row.record.runKind ||
+        revision.record.questId !== row.record.questId ||
+        revision.record.contentItemId !== row.record.contentItemId
+      )
         throw new Error("review decision resultRunId is not a linked revision");
     }
   }
@@ -971,6 +999,15 @@ function validateReferences(rows) {
           citation.sourceChecksum !== source.checksum
         )
           throw new Error("citation source identity is broken");
+        if (
+          !Number.isInteger(citation.offset) ||
+          citation.offset < 0 ||
+          record.body.slice(
+            citation.offset,
+            citation.offset + citation.marker.length,
+          ) !== citation.marker
+        )
+          throw new Error("citation marker offset is broken");
       }
     }
   }

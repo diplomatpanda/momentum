@@ -43,7 +43,15 @@ and checksum, and historical cited source versions. Unresolved source
 references remain explicit in attempt scope. Runtime errors, tokens, native
 sessions, machine paths, operator identity, grants, credentials, and private
 provider settings are excluded; unknown nested scope/event properties fail
-closed.
+closed. Attempt predecessor chains must terminate at `null` without cycles, and
+review revision pointers must target an exported attempt with the same target
+and the correct predecessor.
+
+Citation offsets use JavaScript/UTF-16 string offsets, matching the M21 run
+provenance contract. Each citation's marker, offset, source index, source ID,
+source version, and source checksum must all agree with the exported artifact
+text and provenance source list. Unresolved source references have no invented
+offsets or citation data.
 
 Attachment paths are exactly `attachments/<lowercase-64-hex-sha256>`. The
 validator pins `manifest.recordFile` to `records.jsonl`, resolves real paths

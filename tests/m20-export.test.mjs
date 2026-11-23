@@ -234,6 +234,78 @@ test("validator binds review revisions and citation identities", async () => {
   }
 });
 
+test("validator rejects cyclic attempt predecessors and citation marker drift after rehash", async () => {
+  const root = await tempDirectory();
+  try {
+    const selfCycle = join(root, "self-cycle");
+    await exportSyntheticFixture(selfCycle);
+    await mutateRecord(
+      selfCycle,
+      (row) => row.type === "attempt" && row.record.reviewState === "accepted",
+      (record) => {
+        record.previousRunId = record.id;
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(selfCycle),
+      /attempt previousRunId chain is cyclic/,
+    );
+
+    const twoCycle = join(root, "two-cycle");
+    await exportSyntheticFixture(twoCycle);
+    await mutateRecord(
+      twoCycle,
+      (row) =>
+        row.type === "attempt" &&
+        row.record.reviewState === "changes_requested",
+      (record) => {
+        record.previousRunId = "00000000-0000-4000-8000-000000000009";
+      },
+    );
+    await mutateRecord(
+      twoCycle,
+      (row) => row.type === "attempt" && row.record.reviewState === "accepted",
+      (record) => {
+        record.previousRunId = "00000000-0000-4000-8000-000000000008";
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(twoCycle),
+      /attempt previousRunId chain is cyclic/,
+    );
+
+    const badOffset = join(root, "bad-offset");
+    await exportSyntheticFixture(badOffset);
+    await mutateRecord(
+      badOffset,
+      (row) => row.type === "artifact" && row.id.endsWith("00b"),
+      (record) => {
+        record.provenance.citations[0].offset = 0;
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(badOffset),
+      /citation marker offset is broken/,
+    );
+
+    const badMarker = join(root, "bad-marker");
+    await exportSyntheticFixture(badMarker);
+    await mutateRecord(
+      badMarker,
+      (row) => row.type === "artifact" && row.id.endsWith("00b"),
+      (record) => {
+        record.provenance.citations[0].marker = "[source 2]";
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(badMarker),
+      /citation marker offset is broken/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("validator rejects unsafe attachment paths, changed bytes, and symlinks", async (t) => {
   const root = await tempDirectory();
   try {
