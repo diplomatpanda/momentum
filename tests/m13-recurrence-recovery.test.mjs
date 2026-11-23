@@ -118,6 +118,25 @@ test(
         assert.equal(materialized.replayed, false);
         assert.equal(materialized.receipt.state, "materialized");
         assert.equal(materialized.receipt.questIds.length, 1);
+        const sourceItemId = randomUUID();
+        await sql`
+          INSERT INTO content_items
+            (id,owner_key,request_id,kind,title,body,original_url,user_comment,
+             original_body,original_user_comment,tags,status,captured_at,created_at,updated_at,version)
+          VALUES
+            (${sourceItemId},'local',${randomUUID()},'Link','Linked source','Source body',
+             'https://example.test/research',NULL,'Source body',NULL,${sql.array(["research"])},
+             'active',${now},${now},${now},1)
+        `;
+        await sql`
+          INSERT INTO project_library_items (project_id,item_id,created_at)
+          VALUES (${materialized.receipt.projectId},${sourceItemId},${now})
+        `;
+        await sql`
+          UPDATE quests
+          SET source_item_id=${sourceItemId}
+          WHERE id=${materialized.receipt.questIds[0]}
+        `;
 
         const profile = await readRecurrenceProfileFromDatabase(sql, {
           ownerKey: "local",
@@ -150,6 +169,14 @@ test(
         assert.equal(
           projectedOccurrence.workspace.generatedChildren[0].requestId,
           projectedOccurrence.generatedChildRequestIds[0],
+        );
+        assert.deepEqual(
+          projectedOccurrence.workspace.contentItems.map((item) => item.id),
+          [sourceItemId],
+        );
+        assert.equal(
+          projectedOccurrence.workspace.sourceLinks[0].itemId,
+          sourceItemId,
         );
 
         await assert.rejects(
