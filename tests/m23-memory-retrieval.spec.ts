@@ -457,7 +457,9 @@ test("rejects foreign endpoints and keeps canonical source links through the res
       page.getByRole("link", { name: memory.title, exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByText("Original memory context", { exact: true }),
+      page.getByText("Original context: Original memory context", {
+        exact: true,
+      }),
     ).toBeVisible();
     await page
       .getByRole("link", { name: "Open original", exact: true })
