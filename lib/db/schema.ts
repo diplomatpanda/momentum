@@ -366,6 +366,7 @@ export const personInteractions = pgTable(
     id: uuid("id").primaryKey(),
     ownerKey: text("owner_key").notNull().default("local"),
     requestId: uuid("request_id").notNull().unique(),
+    requestPayloadHash: text("request_payload_hash").notNull(),
     personId: uuid("person_id")
       .notNull()
       .references(() => people.id, { onDelete: "cascade" }),

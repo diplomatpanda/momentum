@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS person_interactions (
   id UUID PRIMARY KEY,
   owner_key TEXT NOT NULL DEFAULT 'local',
   request_id UUID NOT NULL UNIQUE,
+  request_payload_hash TEXT NOT NULL CHECK (request_payload_hash ~ '^[a-f0-9]{64}$'),
   person_id UUID NOT NULL REFERENCES people(id) ON DELETE CASCADE,
   occurred_at TIMESTAMPTZ NOT NULL,
   summary TEXT NOT NULL CHECK (length(btrim(summary)) > 0),

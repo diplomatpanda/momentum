@@ -978,11 +978,11 @@ test(
           `;
           await database.sql`
             INSERT INTO person_interactions
-              (id, request_id, person_id, occurred_at, summary, channel,
-               version, created_at, updated_at)
+              (id, request_id, request_payload_hash, person_id, occurred_at,
+               summary, channel, version, created_at, updated_at)
             VALUES
-              (${randomUUID()}, ${randomUUID()}, ${personId}, now(),
-               'Synthetic interaction', 'note', 1, now(), now())
+              (${randomUUID()}, ${randomUUID()}, ${"0".repeat(64)}, ${personId},
+               now(), 'Synthetic interaction', 'note', 1, now(), now())
           `;
           await assert.rejects(
             () =>

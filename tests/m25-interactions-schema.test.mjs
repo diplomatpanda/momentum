@@ -202,6 +202,48 @@ test(
         assert.equal(updated.interaction.version, 3);
         assert.equal(updated.interaction.sourceItemId, null);
         assert.equal((await getInteraction(created.interaction.id)).version, 3);
+        const replayAfterEdit = await createInteraction({
+          requestId: createRequest,
+          personId,
+          occurredAt: "2026-11-23T15:00:00.000Z",
+          summary: "Reviewed the interaction schema.",
+          channel: "call",
+          followUpOn: "2026-11-30",
+          sourceItemId: itemId,
+          sourceItemVersion: 1,
+          provenance: [
+            {
+              fieldName: "summary",
+              sourceItemId: itemId,
+              sourceItemVersion: 1,
+              sourceLocator: "body[0:38]",
+            },
+          ],
+        });
+        assert.equal(replayAfterEdit.created, false);
+        assert.equal(replayAfterEdit.interaction.version, 3);
+        await assert.rejects(
+          () =>
+            createInteraction({
+              requestId: createRequest,
+              personId,
+              occurredAt: "2026-11-23T15:00:00.000Z",
+              summary: "Altered after edit.",
+              channel: "call",
+              followUpOn: "2026-11-30",
+              sourceItemId: itemId,
+              sourceItemVersion: 1,
+              provenance: [
+                {
+                  fieldName: "summary",
+                  sourceItemId: itemId,
+                  sourceItemVersion: 1,
+                  sourceLocator: "body[0:38]",
+                },
+              ],
+            }),
+          /different interaction/i,
+        );
 
         const relationshipRequest = randomUUID();
         const relationship = await createRelationship({

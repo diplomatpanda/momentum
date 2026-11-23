@@ -33,7 +33,7 @@ export async function GET() {
       sql`SELECT id, owner_key, candidate_id, request_id, from_status, to_status, candidate_version, decided_at FROM person_identity_decisions LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT id, owner_key, request_id, person_id, occurred_at, summary, channel, follow_up_on, source_item_id, source_item_version, version, created_at, updated_at FROM person_interactions LIMIT 0`,
+      sql`SELECT id, owner_key, request_id, request_payload_hash, person_id, occurred_at, summary, channel, follow_up_on, source_item_id, source_item_version, version, created_at, updated_at FROM person_interactions LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, owner_key, interaction_id, version, occurred_at, summary, channel, follow_up_on, source_item_id, source_item_version, recorded_at FROM person_interaction_versions LIMIT 0`,

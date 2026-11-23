@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { getDb } from "./client";
 
 const PROVENANCE_FIELDS = new Set([
@@ -201,6 +202,13 @@ function canonicalProvenance(values: InteractionProvenanceInput[] = []) {
         throw new InteractionInputError(
           "Imported provenance requires a positive source version.",
         );
+      if (
+        typeof source.sourceItemId !== "string" ||
+        !source.sourceItemId.trim()
+      )
+        throw new InteractionInputError(
+          "Imported provenance requires a source item ID.",
+        );
       const fieldKey = source.fieldKey?.normalize("NFKC").trim() ?? "";
       const sourceLocator = source.sourceLocator?.trim() ?? "";
       const importBatchKey = source.importBatchKey?.trim() || null;
@@ -209,7 +217,7 @@ function canonicalProvenance(values: InteractionProvenanceInput[] = []) {
       return {
         fieldName: source.fieldName,
         fieldKey,
-        sourceItemId: source.sourceItemId,
+        sourceItemId: source.sourceItemId.toLowerCase(),
         sourceItemVersion: source.sourceItemVersion,
         sourceLocator,
         importBatchKey,
@@ -246,6 +254,32 @@ function provenanceKey(source: {
     source.sourceLocator ?? "",
     source.importBatchKey ?? "",
   ].join("\u001f");
+}
+
+function createPayloadHash(values: {
+  ownerKey: string;
+  personId: string;
+  occurredAt: string;
+  summary: string;
+  channel: string;
+  followUpOn: string | null;
+  source: { id: string | null; version: number | null };
+  provenance: InteractionProvenanceInput[];
+}) {
+  const normalized = {
+    ownerKey: values.ownerKey,
+    personId: values.personId.toLowerCase(),
+    occurredAt: values.occurredAt,
+    summary: values.summary,
+    channel: values.channel,
+    followUpOn: values.followUpOn,
+    sourceItemId: values.source.id?.toLowerCase() ?? null,
+    sourceItemVersion: values.source.version,
+    provenance: values.provenance.map((source) => provenanceKey(source)).sort(),
+  };
+  return createHash("sha256")
+    .update(JSON.stringify(normalized), "utf8")
+    .digest("hex");
 }
 
 function timestamp(value: unknown) {
@@ -392,31 +426,6 @@ async function appendProvenance(
   }
 }
 
-function sameCreatePayload(
-  current: InteractionView,
-  input: CreateInteractionInput,
-  source: { id: string | null; version: number | null },
-  provenance: InteractionProvenanceInput[],
-) {
-  const inputProvenance = canonicalProvenance(provenance);
-  const currentProvenance = current.provenance.map((entry) =>
-    provenanceKey(entry),
-  );
-  const expectedProvenance = inputProvenance.map((entry) =>
-    provenanceKey(entry),
-  );
-  return (
-    current.personId === input.personId &&
-    current.occurredAt === iso(input.occurredAt, "occurredAt") &&
-    current.summary === text(input.summary, "summary", 10000) &&
-    current.channel === text(input.channel, "channel", 80) &&
-    current.followUpOn === dateOnly(input.followUpOn) &&
-    current.sourceItemId === source.id &&
-    current.sourceItemVersion === source.version &&
-    JSON.stringify(currentProvenance) === JSON.stringify(expectedProvenance)
-  );
-}
-
 export async function createInteraction(input: CreateInteractionInput) {
   const ownerKey = owner(input.ownerKey);
   const source = sourcePair(input, false) ?? { id: null, version: null };
@@ -424,16 +433,27 @@ export async function createInteraction(input: CreateInteractionInput) {
   const summary = text(input.summary, "summary", 10000);
   const channel = text(input.channel, "channel", 80);
   const followUpOn = dateOnly(input.followUpOn);
+  const normalizedProvenance = canonicalProvenance(input.provenance ?? []);
+  const requestPayloadHash = createPayloadHash({
+    ownerKey,
+    personId: input.personId,
+    occurredAt,
+    summary,
+    channel,
+    followUpOn,
+    source,
+    provenance: normalizedProvenance,
+  });
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     await requirePerson(tx, input.personId, ownerKey);
     const [existing] =
-      await tx`SELECT id FROM person_interactions WHERE request_id=${input.requestId} AND owner_key=${ownerKey}`;
+      await tx`SELECT id, request_payload_hash FROM person_interactions WHERE request_id=${input.requestId} AND owner_key=${ownerKey}`;
     if (existing) {
       const current = await readInteraction(tx, String(existing.id), ownerKey);
       if (
         current &&
-        sameCreatePayload(current, input, source, input.provenance ?? [])
+        String(existing.request_payload_hash) === requestPayloadHash
       )
         return { interaction: current, created: false as const };
       throw new InteractionConflictError(
@@ -445,19 +465,19 @@ export async function createInteraction(input: CreateInteractionInput) {
     const provenance = await validateProvenance(
       tx,
       ownerKey,
-      input.provenance ?? [],
+      normalizedProvenance,
     );
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     await tx`
       INSERT INTO person_interactions
-        (id, owner_key, request_id, person_id, occurred_at, summary, channel,
-         follow_up_on, source_item_id, source_item_version, version, created_at,
-         updated_at)
+        (id, owner_key, request_id, request_payload_hash, person_id, occurred_at,
+         summary, channel, follow_up_on, source_item_id, source_item_version,
+         version, created_at, updated_at)
       VALUES
-        (${id}, ${ownerKey}, ${input.requestId}, ${input.personId}, ${occurredAt},
-         ${summary}, ${channel}, ${followUpOn}, ${source.id}, ${source.version},
-         1, ${now}, ${now})
+        (${id}, ${ownerKey}, ${input.requestId}, ${requestPayloadHash},
+         ${input.personId}, ${occurredAt}, ${summary}, ${channel}, ${followUpOn},
+         ${source.id}, ${source.version}, 1, ${now}, ${now})
     `;
     const current = await readInteraction(tx, id, ownerKey);
     if (!current) throw new Error("Interaction was not created.");
