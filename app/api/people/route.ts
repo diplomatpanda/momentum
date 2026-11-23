@@ -1,5 +1,6 @@
 import {
   createPerson,
+  PersonInputError,
   listPeople,
   type PersonContactChannel,
   type PersonProvenanceInput,
@@ -47,7 +48,8 @@ function validProvenance(value: unknown): value is PersonProvenanceInput[] {
           typeof item.fieldKey === "string") &&
         (item.sourceItemVersion === undefined ||
           item.sourceItemVersion === null ||
-          Number.isInteger(item.sourceItemVersion)) &&
+          (Number.isInteger(item.sourceItemVersion) &&
+            item.sourceItemVersion > 0)) &&
         (item.sourceLocator === undefined ||
           item.sourceLocator === null ||
           typeof item.sourceLocator === "string"),
@@ -126,6 +128,8 @@ export async function POST(request: Request) {
       { status: result.created ? 201 : 200 },
     );
   } catch (error) {
+    if (error instanceof PersonInputError)
+      return Response.json({ error: error.message }, { status: error.status });
     return mutationError(error, "library");
   }
 }

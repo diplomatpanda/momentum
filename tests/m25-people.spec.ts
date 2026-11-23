@@ -174,3 +174,220 @@ test("requires a fresh candidate version and preserves both identity decisions",
     "approval_for_later_merge",
   );
 });
+
+test("replaces aliases and retires obsolete pending evidence", async ({
+  request,
+}) => {
+  const alias = `M25 replace alias ${id()}`;
+  const one = await request.post("/api/people", {
+    data: {
+      requestId: id(),
+      displayName: `M25 Replace One ${id()}`,
+      aliases: [alias, "old alias"],
+    },
+  });
+  const two = await request.post("/api/people", {
+    data: {
+      requestId: id(),
+      displayName: `M25 Replace Two ${id()}`,
+      aliases: [alias],
+    },
+  });
+  const onePerson = (await one.json()).person;
+  const twoPerson = (await two.json()).person;
+  const before = await (await request.get("/api/people/candidates")).json();
+  expect(
+    before.candidates.some(
+      (candidate: { leftPersonId: string; rightPersonId: string }) =>
+        [candidate.leftPersonId, candidate.rightPersonId].includes(
+          onePerson.id,
+        ) &&
+        [candidate.leftPersonId, candidate.rightPersonId].includes(
+          twoPerson.id,
+        ),
+    ),
+  ).toBe(true);
+
+  const updated = await request.patch(`/api/people/${onePerson.id}`, {
+    data: { version: onePerson.version, aliases: [] },
+  });
+  expect(updated.ok()).toBeTruthy();
+  expect((await updated.json()).person.aliases).toEqual([]);
+  const after = await (await request.get("/api/people/candidates")).json();
+  expect(
+    after.candidates.some(
+      (candidate: { leftPersonId: string; rightPersonId: string }) =>
+        [candidate.leftPersonId, candidate.rightPersonId].includes(
+          onePerson.id,
+        ) &&
+        [candidate.leftPersonId, candidate.rightPersonId].includes(
+          twoPerson.id,
+        ),
+    ),
+  ).toBe(false);
+});
+
+test("validates provenance versions and rejects altered request replays", async ({
+  request,
+}) => {
+  const source = await request.post("/api/library", {
+    data: { requestId: id(), text: `M25 provenance ${id()}` },
+  });
+  const sourceItem = (await source.json()).item;
+  const requestId = id();
+  const invalidVersion = await request.post("/api/people", {
+    data: {
+      requestId: id(),
+      displayName: `M25 Invalid Provenance ${id()}`,
+      provenance: [
+        {
+          fieldName: "display_name",
+          sourceItemId: sourceItem.id,
+          sourceItemVersion: sourceItem.version + 1,
+        },
+      ],
+    },
+  });
+  expect(invalidVersion.status()).toBe(400);
+
+  const created = await request.post("/api/people", {
+    data: {
+      requestId,
+      displayName: `M25 Replay ${id()}`,
+      provenance: [
+        {
+          fieldName: "display_name",
+          sourceItemId: sourceItem.id,
+          sourceItemVersion: sourceItem.version,
+        },
+      ],
+    },
+  });
+  expect(created.status()).toBe(201);
+  const altered = await request.post("/api/people", {
+    data: {
+      requestId,
+      displayName: `M25 Replay altered ${id()}`,
+      provenance: [
+        {
+          fieldName: "display_name",
+          sourceItemId: sourceItem.id,
+          sourceItemVersion: sourceItem.version,
+        },
+      ],
+    },
+  });
+  expect(altered.status()).toBe(409);
+});
+
+test("keeps decided identity history when its evidence becomes obsolete", async ({
+  request,
+}) => {
+  const alias = `M25 decided obsolete ${id()}`;
+  const first = await request.post("/api/people", {
+    data: {
+      requestId: id(),
+      displayName: `M25 History One ${id()}`,
+      aliases: [alias],
+    },
+  });
+  const second = await request.post("/api/people", {
+    data: {
+      requestId: id(),
+      displayName: `M25 History Two ${id()}`,
+      aliases: [alias],
+    },
+  });
+  const firstPerson = (await first.json()).person;
+  const secondPerson = (await second.json()).person;
+  const listed = await (await request.get("/api/people/candidates")).json();
+  const candidate = listed.candidates.find(
+    (item: { leftPersonId: string; rightPersonId: string }) =>
+      [item.leftPersonId, item.rightPersonId].includes(firstPerson.id) &&
+      [item.leftPersonId, item.rightPersonId].includes(secondPerson.id),
+  );
+  expect(candidate).toBeTruthy();
+  const decision = await request.patch(
+    `/api/people/candidates/${candidate.id}`,
+    {
+      data: {
+        requestId: id(),
+        version: candidate.version,
+        decision: "keep_separate",
+      },
+    },
+  );
+  expect(decision.ok()).toBeTruthy();
+  await request.patch(`/api/people/${firstPerson.id}`, {
+    data: { version: firstPerson.version, aliases: [] },
+  });
+  const after = await (await request.get("/api/people/candidates")).json();
+  const retained = after.candidates.find(
+    (item: { id: string }) => item.id === candidate.id,
+  );
+  expect(retained?.status).toBe("keep_separate");
+  expect(retained?.evidence).toEqual([]);
+});
+
+test("rejects altered decision payloads for a reused request ID", async ({
+  request,
+}) => {
+  const alias = `M25 decision replay ${id()}`;
+  const first = await request.post("/api/people", {
+    data: {
+      requestId: id(),
+      displayName: `M25 Decision One ${id()}`,
+      aliases: [alias],
+    },
+  });
+  const second = await request.post("/api/people", {
+    data: {
+      requestId: id(),
+      displayName: `M25 Decision Two ${id()}`,
+      aliases: [alias],
+    },
+  });
+  const oneId = (await first.json()).person.id;
+  const twoId = (await second.json()).person.id;
+  const listed = await (await request.get("/api/people/candidates")).json();
+  const candidate = listed.candidates.find(
+    (item: { leftPersonId: string; rightPersonId: string }) =>
+      [item.leftPersonId, item.rightPersonId].includes(oneId) &&
+      [item.leftPersonId, item.rightPersonId].includes(twoId),
+  );
+  expect(candidate).toBeTruthy();
+  const requestId = id();
+  const accepted = await request.patch(
+    `/api/people/candidates/${candidate.id}`,
+    {
+      data: {
+        requestId,
+        version: candidate.version,
+        decision: "keep_separate",
+      },
+    },
+  );
+  expect(accepted.ok()).toBeTruthy();
+  const alteredDecision = await request.patch(
+    `/api/people/candidates/${candidate.id}`,
+    {
+      data: {
+        requestId,
+        version: candidate.version,
+        decision: "approval_for_later_merge",
+      },
+    },
+  );
+  expect(alteredDecision.status()).toBe(409);
+  const alteredVersion = await request.patch(
+    `/api/people/candidates/${candidate.id}`,
+    {
+      data: {
+        requestId,
+        version: candidate.version + 1,
+        decision: "keep_separate",
+      },
+    },
+  );
+  expect(alteredVersion.status()).toBe(409);
+});

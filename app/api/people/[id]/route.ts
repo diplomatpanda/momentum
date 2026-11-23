@@ -1,5 +1,6 @@
 import {
   getPerson,
+  PersonInputError,
   updatePerson,
   type PersonContactChannel,
   type PersonProvenanceInput,
@@ -42,7 +43,17 @@ function validProvenance(value: unknown): value is PersonProvenanceInput[] {
           "contact_channels",
           "notes",
         ].includes(item.fieldName) &&
-        isItemId(item.sourceItemId),
+        isItemId(item.sourceItemId) &&
+        (item.fieldKey === undefined ||
+          item.fieldKey === null ||
+          typeof item.fieldKey === "string") &&
+        (item.sourceItemVersion === undefined ||
+          item.sourceItemVersion === null ||
+          (Number.isInteger(item.sourceItemVersion) &&
+            item.sourceItemVersion > 0)) &&
+        (item.sourceLocator === undefined ||
+          item.sourceLocator === null ||
+          typeof item.sourceLocator === "string"),
     )
   );
 }
@@ -132,6 +143,8 @@ export async function PATCH(
       conflictMessage: "This person changed elsewhere. Refresh and try again.",
     });
   } catch (error) {
+    if (error instanceof PersonInputError)
+      return Response.json({ error: error.message }, { status: error.status });
     return mutationError(error, "library");
   }
 }
