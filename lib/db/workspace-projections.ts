@@ -23,5 +23,11 @@ export function mapQuestRow(row: Row): Quest {
     version: Number(row.version),
     prerequisites: [],
     prerequisiteBlocked: false,
+    parentQuestId: row.parent_quest_id ? String(row.parent_quest_id) : null,
+    parentQuestTitle: row.parent_quest_title
+      ? String(row.parent_quest_title)
+      : null,
+    milestoneId: row.milestone_id ? String(row.milestone_id) : null,
+    milestoneTitle: row.milestone_title ? String(row.milestone_title) : null,
   };
 }

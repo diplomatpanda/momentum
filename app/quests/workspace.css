@@ -348,6 +348,52 @@
   white-space: pre-wrap;
 }
 
+.workspace-grouping-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.workspace-grouping-form label {
+  display: grid;
+  flex: 1 1 220px;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.workspace-grouping-summary {
+  margin: 10px 0 18px;
+}
+
+.workspace-grouping-summary h3 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+
+.workspace-grouping-summary ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workspace-grouping-summary li {
+  display: grid;
+  gap: 2px;
+  min-width: min(100%, 220px);
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.workspace-grouping-summary li span {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
 .workspace-form {
   display: grid;
   gap: 14px;

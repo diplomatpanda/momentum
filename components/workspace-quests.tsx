@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import {
   PROJECT_STATES,
   workspaceLabel,
@@ -257,6 +257,8 @@ function QuestCard({
     <Link className="workspace-quest-card" href={`/quests/${quest.id}`}>
       <strong>{quest.title}</strong>
       {project && <span>{project.name}</span>}
+      {quest.parentQuestTitle && <span>Parent: {quest.parentQuestTitle}</span>}
+      {quest.milestoneTitle && <span>Milestone: {quest.milestoneTitle}</span>}
       {showStatus && <span>{workspaceLabel(quest.status)}</span>}
       {quest.estimateMinutes !== null && (
         <span>{quest.estimateMinutes} min</span>
@@ -542,6 +544,7 @@ export function ProjectPage({
             </button>
           )}
         </div>
+        <ProjectGroupingSummary quests={quests} />
         <QuestViews quests={quests} />
       </section>
       {edit && (
@@ -573,6 +576,37 @@ export function ProjectPage({
         />
       )}
     </div>
+  );
+}
+
+function ProjectGroupingSummary({ quests }: { quests: Quest[] }) {
+  const groups = new Map<string, Quest[]>();
+  for (const quest of quests) {
+    const labels = [
+      quest.milestoneTitle ? `Milestone: ${quest.milestoneTitle}` : null,
+      quest.parentQuestTitle ? `Parent: ${quest.parentQuestTitle}` : null,
+    ].filter((label): label is string => Boolean(label));
+    const label = labels.join(" · ") || "Ungrouped";
+    groups.set(label, [...(groups.get(label) ?? []), quest]);
+  }
+  if (groups.size < 2 && !groups.has("Ungrouped")) return null;
+  return (
+    <section
+      className="workspace-grouping-summary"
+      aria-labelledby="project-grouping-heading"
+    >
+      <h3 id="project-grouping-heading">Grouping</h3>
+      <ul>
+        {[...groups.entries()].map(([label, grouped]) => (
+          <li key={label}>
+            <strong>{label}</strong>
+            <span>
+              {grouped.length} {grouped.length === 1 ? "quest" : "quests"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -709,7 +743,7 @@ export function QuestPage({
   view: QuestView;
   children?: ReactNode;
 }) {
-  const { quest, projects, projectQuests } = view;
+  const { quest, projects, projectQuests, projectMilestones } = view;
   const project = projects.find(({ id }) => id === quest.projectId);
   const [edit, setEdit] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setEdit(null), []);
@@ -759,6 +793,13 @@ export function QuestPage({
           </p>
         )}
       </section>
+      <QuestGroupingPanel
+        key={`${quest.version}:${quest.parentQuestId ?? ""}:${quest.milestoneId ?? ""}`}
+        quest={quest}
+        candidates={projectQuests}
+        milestones={projectMilestones}
+        editable={project?.state !== "archived"}
+      />
       <QuestPrerequisitePanel
         quest={quest}
         candidates={projectQuests}
@@ -774,6 +815,95 @@ export function QuestPage({
         />
       )}
     </div>
+  );
+}
+
+function QuestGroupingPanel({
+  quest,
+  candidates,
+  milestones,
+  editable,
+}: {
+  quest: Quest;
+  candidates: Quest[];
+  milestones: Milestone[];
+  editable: boolean;
+}) {
+  const router = useRouter();
+  const mutation = useWorkspaceWrite();
+  const [parentQuestId, setParentQuestId] = useState(quest.parentQuestId ?? "");
+  const [milestoneId, setMilestoneId] = useState(quest.milestoneId ?? "");
+  const save = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void mutation.save(async () => {
+      await workspaceWrite(`/api/quests/${quest.id}`, "PATCH", {
+        version: quest.version,
+        parentQuestId: parentQuestId || null,
+        milestoneId: milestoneId || null,
+      });
+      router.refresh();
+    });
+  };
+  return (
+    <section
+      className="workspace-panel"
+      aria-labelledby="quest-grouping-heading"
+    >
+      <h2 id="quest-grouping-heading">Quest grouping</h2>
+      <p className="workspace-subtitle">
+        Keep related work together without changing its status or run.
+      </p>
+      {editable ? (
+        <form className="workspace-grouping-form" onSubmit={save}>
+          <label>
+            Parent quest
+            <select
+              value={parentQuestId}
+              disabled={mutation.pending}
+              onChange={(event) => setParentQuestId(event.currentTarget.value)}
+            >
+              <option value="">No parent quest</option>
+              {candidates
+                .filter((candidate) => candidate.id !== quest.id)
+                .map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidate.title}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Milestone
+            <select
+              value={milestoneId}
+              disabled={mutation.pending}
+              onChange={(event) => setMilestoneId(event.currentTarget.value)}
+            >
+              <option value="">No milestone</option>
+              {milestones.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="primary-button"
+            type="submit"
+            disabled={mutation.pending}
+          >
+            {mutation.pending ? "Saving…" : "Save grouping"}
+          </button>
+        </form>
+      ) : (
+        <p>Restore the project before changing grouping.</p>
+      )}
+      {mutation.error && (
+        <p className="workspace-notice" role="alert">
+          {mutation.error}
+        </p>
+      )}
+    </section>
   );
 }
 

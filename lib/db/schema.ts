@@ -75,6 +75,8 @@ export const quests = pgTable("quests", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   version: integer("version").notNull().default(1),
   sourceItemId: uuid("source_item_id"),
+  parentQuestId: uuid("parent_quest_id"),
+  milestoneId: uuid("milestone_id"),
 });
 
 export const questPrerequisites = pgTable("quest_prerequisites", {

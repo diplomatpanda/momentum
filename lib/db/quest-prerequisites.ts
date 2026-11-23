@@ -32,7 +32,7 @@ function edge(row: Row): QuestPrerequisiteEdge {
 }
 
 const edgeSelect = (tx: Tx) => tx`
-  SELECT qp.id,qp.quest_id,qp.prerequisite_quest_id,qp.version,qp.created_at,
+  SELECT qp.id,qp.project_id,qp.quest_id,qp.prerequisite_quest_id,qp.version,qp.created_at,
          qp.removed_at,qp.remove_request_id,
          p.title AS prerequisite_title,p.status AS prerequisite_status
   FROM quest_prerequisites qp
@@ -84,7 +84,7 @@ export async function hasIncompletePrerequisites(tx: Tx, questId: string) {
   return row?.blocked === true;
 }
 
-async function lockEndpoints(tx: Tx, ids: string[]) {
+export async function lockQuestEndpoints(tx: Tx, ids: string[]) {
   const locked = new Map<string, Row>();
   for (const id of [...new Set(ids)].sort()) {
     const rows = await tx`
@@ -108,6 +108,12 @@ async function lockProject(tx: Tx, projectId: string) {
       409,
     );
   return project;
+}
+
+/** Serialize all quest graph writes for each involved project. */
+export async function lockQuestGraph(tx: Tx, projectIds: string[]) {
+  for (const projectId of [...new Set(projectIds)].sort())
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${projectId},913))`;
 }
 
 function projectForEndpoints(locked: Map<string, Row>, ids: string[]) {
@@ -151,7 +157,29 @@ export async function addQuestPrerequisite(input: {
     if (input.questId === input.prerequisiteQuestId)
       throw new WorkspaceError("A quest cannot depend on itself.", 409);
 
-    const locked = await lockEndpoints(tx, [
+    const endpoints = await tx`
+      SELECT id,project_id FROM quests
+      WHERE id = ANY(${tx.array(
+        [input.questId, input.prerequisiteQuestId],
+        2950,
+      )}::uuid[]) AND owner_key='local'
+    `;
+    const endpointProjects = endpoints.map((row) =>
+      row.project_id ? String(row.project_id) : null,
+    );
+    if (endpoints.length !== 2)
+      throw new WorkspaceError("Quest not found.", 404);
+    if (
+      endpointProjects.some((value) => !value) ||
+      new Set(endpointProjects).size !== 1
+    )
+      throw new WorkspaceError(
+        "Prerequisites must link quests in the same project.",
+        409,
+      );
+    await lockQuestGraph(tx, [endpointProjects[0] as string]);
+
+    const locked = await lockQuestEndpoints(tx, [
       input.questId,
       input.prerequisiteQuestId,
     ]);
@@ -258,15 +286,26 @@ export async function removeQuestPrerequisite(input: {
       return { edge: edge(candidate), removed: false as const };
     }
 
-    const locked = await lockEndpoints(tx, [
+    const projectId = candidate.project_id
+      ? String(candidate.project_id)
+      : null;
+    if (!projectId)
+      throw new WorkspaceError("Prerequisite project not found.", 409);
+    await lockQuestGraph(tx, [projectId]);
+    const locked = await lockQuestEndpoints(tx, [
       String(candidate.quest_id),
       String(candidate.prerequisite_quest_id),
     ]);
-    const projectId = projectForEndpoints(locked, [
+    const lockedProjectId = projectForEndpoints(locked, [
       String(candidate.quest_id),
       String(candidate.prerequisite_quest_id),
     ]);
-    await lockProject(tx, projectId);
+    if (lockedProjectId !== projectId)
+      throw new WorkspaceError(
+        "Prerequisite project changed. Refresh and retry.",
+        409,
+      );
+    await lockProject(tx, lockedProjectId);
     const [current] = await tx`${edgeSelect(tx)}
       WHERE qp.id=${input.edgeId} AND qp.owner_key='local' FOR UPDATE`;
     if (!current) throw new WorkspaceError("Prerequisite link not found.", 404);
@@ -289,14 +328,19 @@ export async function removeQuestPrerequisite(input: {
         409,
       );
     const [result] = await tx`${edgeSelect(tx)} WHERE qp.id=${input.edgeId}`;
-    await recordProjectEvent(tx, projectId, "quest_prerequisite_removed", {
-      edgeId: input.edgeId,
-      questId: input.questId,
-      prerequisiteQuestId: current.prerequisite_quest_id,
-      title: locked.get(input.questId)?.title,
-      prerequisiteTitle: locked.get(String(current.prerequisite_quest_id))
-        ?.title,
-    });
+    await recordProjectEvent(
+      tx,
+      lockedProjectId,
+      "quest_prerequisite_removed",
+      {
+        edgeId: input.edgeId,
+        questId: input.questId,
+        prerequisiteQuestId: current.prerequisite_quest_id,
+        title: locked.get(input.questId)?.title,
+        prerequisiteTitle: locked.get(String(current.prerequisite_quest_id))
+          ?.title,
+      },
+    );
     return { edge: edge(result), removed: true as const };
   });
 }

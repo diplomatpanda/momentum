@@ -1,0 +1,246 @@
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { isLocalTestTarget } from "./local-test-target";
+
+type Project = { id: string; version: number; state: string };
+type Milestone = { id: string; version: number };
+type Quest = {
+  id: string;
+  title: string;
+  projectId: string | null;
+  sourceItemId?: string | null;
+  status: string;
+  version: number;
+  parentQuestId: string | null;
+  milestoneId: string | null;
+  parentQuestTitle?: string | null;
+  milestoneTitle?: string | null;
+};
+
+test.beforeEach(async ({ baseURL }) => {
+  test.skip(
+    !isLocalTestTarget(baseURL),
+    "Grouping tests require a disposable database.",
+  );
+});
+
+async function createProject(request: APIRequestContext, name: string) {
+  const response = await request.post("/api/projects", {
+    data: { requestId: crypto.randomUUID(), name },
+  });
+  expect(response.status()).toBe(201);
+  return (await response.json()).project as Project;
+}
+
+async function createQuest(
+  request: APIRequestContext,
+  projectId: string,
+  title: string,
+  extra: Record<string, unknown> = {},
+) {
+  const response = await request.post("/api/quests", {
+    data: { requestId: crypto.randomUUID(), projectId, title, ...extra },
+  });
+  expect(response.status()).toBe(201);
+  return (await response.json()).quest as Quest;
+}
+
+async function currentQuest(request: APIRequestContext, id: string) {
+  return (await (await request.get(`/api/quests/${id}`)).json()).quest as Quest;
+}
+
+async function archiveProject(request: APIRequestContext, project: Project) {
+  const latest = await (
+    await request.get(`/api/projects/${project.id}`)
+  ).json();
+  if (latest.project.state !== "archived")
+    await request.patch(`/api/projects/${project.id}`, {
+      data: { version: latest.project.version, state: "archived" },
+    });
+}
+
+test("groups are nullable, optimistic, and independent of quest status", async ({
+  request,
+}) => {
+  const project = await createProject(
+    request,
+    `M13 grouping ${crypto.randomUUID()}`,
+  );
+  const parent = await createQuest(request, project.id, "Parent");
+  const milestoneResponse = await request.post(
+    `/api/projects/${project.id}/milestones`,
+    { data: { requestId: crypto.randomUUID(), title: "Release" } },
+  );
+  expect(milestoneResponse.status()).toBe(201);
+  const milestone = (await milestoneResponse.json()).milestone as Milestone;
+  const child = await createQuest(request, project.id, "Child", {
+    parentQuestId: parent.id,
+    milestoneId: milestone.id,
+  });
+  const itemResponse = await request.post("/api/library", {
+    data: {
+      requestId: crypto.randomUUID(),
+      text: `M13 grouping source ${crypto.randomUUID()}`,
+    },
+  });
+  expect(itemResponse.status()).toBe(201);
+  const item = (await itemResponse.json()).item as {
+    id: string;
+    version: number;
+  };
+  const sourceResponse = await request.post(`/api/library/${item.id}/quest`, {
+    data: { title: "Source quest", projectId: project.id },
+  });
+  expect(sourceResponse.status()).toBe(201);
+  const sourceQuest = (await sourceResponse.json()).quest as Quest & {
+    sourceItemId: string | null;
+  };
+  try {
+    expect(child.parentQuestId).toBe(parent.id);
+    expect(child.milestoneId).toBe(milestone.id);
+    const omitted = await request.patch(`/api/quests/${child.id}`, {
+      data: { version: child.version, notes: "Keeps grouping" },
+    });
+    expect(omitted.ok()).toBeTruthy();
+    const afterOmit = (await omitted.json()).quest as Quest;
+    expect(afterOmit.parentQuestId).toBe(parent.id);
+    expect(afterOmit.milestoneId).toBe(milestone.id);
+    const stale = await request.patch(`/api/quests/${child.id}`, {
+      data: { version: child.version, parentQuestId: null },
+    });
+    expect(stale.status()).toBe(409);
+    const cleared = await request.patch(`/api/quests/${child.id}`, {
+      data: {
+        version: afterOmit.version,
+        parentQuestId: null,
+        milestoneId: null,
+      },
+    });
+    expect(cleared.ok()).toBeTruthy();
+    const clearedQuest = (await cleared.json()).quest as Quest;
+    expect(clearedQuest.parentQuestId).toBeNull();
+    expect(clearedQuest.milestoneId).toBeNull();
+    expect(clearedQuest.status).toBe("ready");
+    const sourceGrouped = await request.patch(`/api/quests/${sourceQuest.id}`, {
+      data: {
+        version: sourceQuest.version,
+        parentQuestId: parent.id,
+        milestoneId: milestone.id,
+      },
+    });
+    expect(sourceGrouped.ok()).toBeTruthy();
+    const groupedSource = await currentQuest(request, sourceQuest.id);
+    expect(groupedSource.sourceItemId).toBe(item.id);
+  } finally {
+    await archiveProject(request, project);
+    const latestItem = await (
+      await request.get(`/api/library/${item.id}`)
+    ).json();
+    if (latestItem.item.status !== "archived")
+      await request.patch(`/api/library/${item.id}`, {
+        data: { version: latestItem.item.version, status: "archived" },
+      });
+  }
+});
+
+test("grouping rejects cross-project moves and preserves links across archive", async ({
+  request,
+}) => {
+  const project = await createProject(
+    request,
+    `M13 grouping move ${crypto.randomUUID()}`,
+  );
+  const other = await createProject(
+    request,
+    `M13 grouping other ${crypto.randomUUID()}`,
+  );
+  const parent = await createQuest(request, project.id, "Parent");
+  const child = await createQuest(request, project.id, "Child", {
+    parentQuestId: parent.id,
+  });
+  const otherQuest = await createQuest(request, other.id, "Other");
+  try {
+    const crossParent = await request.patch(`/api/quests/${child.id}`, {
+      data: { version: child.version, parentQuestId: otherQuest.id },
+    });
+    expect(crossParent.status()).toBe(409);
+    const moved = await request.patch(`/api/quests/${child.id}`, {
+      data: { version: child.version, projectId: other.id },
+    });
+    expect(moved.status()).toBe(409);
+    const archive = await request.patch(`/api/projects/${project.id}`, {
+      data: { version: project.version, state: "archived" },
+    });
+    expect(archive.ok()).toBeTruthy();
+    const archivedChild = await currentQuest(request, child.id);
+    const blockedEdit = await request.patch(`/api/quests/${child.id}`, {
+      data: { version: archivedChild.version, parentQuestId: null },
+    });
+    expect(blockedEdit.status()).toBe(409);
+    const restored = await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: (
+          await (await request.get(`/api/projects/${project.id}`)).json()
+        ).project.version,
+        action: "restore",
+      },
+    });
+    expect(restored.ok()).toBeTruthy();
+    const afterRestore = await currentQuest(request, child.id);
+    expect(afterRestore.parentQuestId).toBe(parent.id);
+  } finally {
+    await archiveProject(request, project);
+    await archiveProject(request, other);
+  }
+});
+
+test("concurrent reciprocal parents allow one edge and reject the cycle", async ({
+  request,
+}) => {
+  const project = await createProject(
+    request,
+    `M13 grouping cycle ${crypto.randomUUID()}`,
+  );
+  const a = await createQuest(request, project.id, "A");
+  const b = await createQuest(request, project.id, "B");
+  try {
+    const [first, second] = await Promise.all([
+      request.patch(`/api/quests/${a.id}`, {
+        data: { version: a.version, parentQuestId: b.id },
+      }),
+      request.patch(`/api/quests/${b.id}`, {
+        data: { version: b.version, parentQuestId: a.id },
+      }),
+    ]);
+    expect([first.status(), second.status()].sort()).toEqual([200, 409]);
+    const afterA = await currentQuest(request, a.id);
+    const afterB = await currentQuest(request, b.id);
+    expect(
+      Boolean(afterA.parentQuestId) !== Boolean(afterB.parentQuestId),
+    ).toBe(true);
+  } finally {
+    await archiveProject(request, project);
+  }
+});
+
+test("quest detail exposes keyboard-operable grouping controls", async ({
+  request,
+  page,
+}) => {
+  const project = await createProject(
+    request,
+    `M13 grouping UI ${crypto.randomUUID()}`,
+  );
+  const parent = await createQuest(request, project.id, "Parent");
+  const child = await createQuest(request, project.id, "Child");
+  try {
+    await page.goto(`/quests/${child.id}`);
+    await page.getByLabel("Parent quest").selectOption(parent.id);
+    await page.getByRole("button", { name: "Save grouping" }).press("Enter");
+    await expect(page.getByText("Parent: Parent")).toBeVisible();
+    await page.getByLabel("Parent quest").selectOption("");
+    await page.getByRole("button", { name: "Save grouping" }).click();
+    await expect(page.getByLabel("Parent quest")).toHaveValue("");
+  } finally {
+    await archiveProject(request, project);
+  }
+});
