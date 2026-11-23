@@ -190,6 +190,18 @@ test(
         archivedList.items.find(({ id }) => id === legacyArchivedId).tags,
         [],
       );
+      const [{ id: noteRelationMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0020_note_relations' RETURNING id`;
+      assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`INSERT INTO schema_migrations (id) VALUES (${noteRelationMigration})`;
+      assert.equal((await fetch(base + "/ready")).status, 200);
+      await control`ALTER TABLE note_relations RENAME TO unavailable_note_relations`;
+      try {
+        assert.equal((await fetch(base + "/ready")).status, 503);
+      } finally {
+        await control`ALTER TABLE unavailable_note_relations RENAME TO note_relations`;
+      }
+      assert.equal((await fetch(base + "/ready")).status, 200);
       const [{ id: groupingMigration }] =
         await control`DELETE FROM schema_migrations WHERE id = '0019_quest_grouping' RETURNING id`;
       assert.equal((await fetch(base + "/ready")).status, 503);
@@ -228,6 +240,7 @@ test(
           "0017_weekly_shortlist",
           "0018_movement_assistant",
           "0019_quest_grouping",
+          "0020_note_relations",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);
