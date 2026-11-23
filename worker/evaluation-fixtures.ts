@@ -387,7 +387,12 @@ function normalizedScope(input: {
     goal: input.scope.goal,
     questTitle: input.scope.questTitle,
     questNotes: input.scope.questNotes,
-    items: input.scope.items,
+    items: input.scope.items.map(({ id, version, title, body }) => ({
+      id,
+      version,
+      title,
+      body,
+    })),
     capabilityIds: input.scope.capabilityIds,
   };
 }

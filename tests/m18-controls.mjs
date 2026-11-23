@@ -299,7 +299,22 @@ async function readProof(
       ["questNotes", expected.questNotes !== observed.questNotes],
       [
         "items",
-        JSON.stringify(expected.items) !== JSON.stringify(observed.items),
+        JSON.stringify(
+          expected.items.map(({ id, version, title, body }) => [
+            id,
+            version,
+            title,
+            body,
+          ]),
+        ) !==
+          JSON.stringify(
+            observed.items.map(({ id, version, title, body }) => [
+              id,
+              version,
+              title,
+              body,
+            ]),
+          ),
       ],
       [
         "capabilityIds",
