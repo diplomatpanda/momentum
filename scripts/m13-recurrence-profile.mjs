@@ -1375,7 +1375,7 @@ export async function readRecurrenceProfileFromDatabase(
       let generatedQuest = null;
       if (mode === "project") {
         childRequests = await tx`
-          SELECT q.id AS quest_id,q.request_id,q.project_id,q.title,q.notes,
+          SELECT q.id,q.request_id,q.project_id,q.title,q.notes,
                  q.estimate_minutes,q.status,q.blocked_reason,q.source_item_id,
                  q.created_at,q.updated_at,q.version,
                  q.recurrence_generated_request_id,
