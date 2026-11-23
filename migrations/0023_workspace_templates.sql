@@ -72,6 +72,11 @@ CREATE TABLE IF NOT EXISTS template_apply_receipts (
     OR
     (mode = 'quest' AND project_template_id IS NULL AND quest_template_id IS NOT NULL)
   ),
+  CONSTRAINT template_apply_receipts_target_pair_ck CHECK (
+    (target_project_id IS NULL AND target_project_version IS NULL)
+    OR
+    (target_project_id IS NOT NULL AND target_project_version IS NOT NULL AND target_project_version > 0)
+  ),
   CONSTRAINT template_apply_receipts_owner_project_template_fk
     FOREIGN KEY (owner_key, project_template_id)
     REFERENCES project_templates (owner_key, id),

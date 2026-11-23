@@ -379,7 +379,10 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
       name: "Review template preview",
     });
     await phonePreview
-      .getByLabel("Add to project (optional)", { exact: true })
+      .getByRole("combobox", {
+        name: "Add to project (optional)",
+        exact: true,
+      })
       .selectOption(project.id);
     await expect(phonePreview.getByText("idea project")).toBeVisible();
     await expect
@@ -452,6 +455,68 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
     await request.patch(`/api/projects/${reverseProject.id}`, {
       data: { state: "archived", version: reverseLatest.version },
     });
+  }
+});
+
+test("stale template preview offers refresh before any saved apply", async ({
+  baseURL,
+  page,
+  request,
+}, testInfo) => {
+  test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
+  test.skip(
+    testInfo.project.name !== "desktop",
+    "This journey uses one shared browser context.",
+  );
+  const title = `M13 stale preview ${crypto.randomUUID()}`;
+  const created = await request.post("/api/templates/quests", {
+    data: { requestId: crypto.randomUUID(), title },
+  });
+  expect(created.status()).toBe(201);
+  let previewCalls = 0;
+  let applyCalls = 0;
+  await page.route("**/api/templates/*/preview", async (route) => {
+    previewCalls += 1;
+    if (previewCalls === 1) {
+      await route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: "This template changed. Review the latest version.",
+        }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+  await page.route("**/api/templates/*/apply", async (route) => {
+    applyCalls += 1;
+    await route.continue();
+  });
+  try {
+    await page.goto("/quests");
+    const card = page.getByRole("article").filter({ hasText: title });
+    await card
+      .getByRole("button", { name: `Preview and apply ${title}` })
+      .click();
+    const preview = page.getByRole("dialog", {
+      name: "Review template preview",
+    });
+    await expect(preview.getByText("saved preview is stale")).toBeVisible();
+    await expect(
+      preview.getByRole("button", {
+        name: "Retry exact saved apply",
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await preview
+      .getByRole("button", { name: "Refresh preview", exact: true })
+      .click();
+    await expect(preview.getByText(title, { exact: true })).toBeVisible();
+    expect(applyCalls).toBe(0);
+  } finally {
+    await page.unroute("**/api/templates/*/preview");
+    await page.unroute("**/api/templates/*/apply");
   }
 });
 
@@ -541,6 +606,9 @@ test("template apply replays every request identity after a lost response", asyn
     await expect(
       reopened.getByText("saved preview is stale", { exact: false }),
     ).toBeVisible();
+    await expect(
+      reopened.getByRole("button", { name: "Refresh preview", exact: true }),
+    ).toHaveCount(0);
     await reopened
       .getByRole("button", {
         name: "Retry exact saved apply",
@@ -598,8 +666,13 @@ test("malformed persisted template intent is cleared without resubmission", asyn
       "momentum:template-apply-intent:v1",
       JSON.stringify({
         mode: "quest",
-        templateVersion: 0,
-        questRequestIds: [],
+        templateId: "00000000-0000-4000-8000-000000000001",
+        templateVersion: 1,
+        targetProjectId: null,
+        targetProjectVersion: 1,
+        requestId: "00000000-0000-4000-8000-000000000002",
+        questRequestIds: ["00000000-0000-4000-8000-000000000003"],
+        childTemplateIds: ["00000000-0000-4000-8000-000000000004"],
       }),
     );
   });

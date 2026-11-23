@@ -449,7 +449,8 @@ function readPendingApplyIntent(): {
       !ids.every(
         (item) => item == null || (typeof item === "string" && UUID.test(item)),
       ) ||
-      (value.targetProjectId != null && value.targetProjectVersion == null) ||
+      (value.targetProjectId != null) !==
+        (value.targetProjectVersion != null) ||
       (value.targetProjectVersion != null &&
         (typeof value.targetProjectVersion !== "number" ||
           !Number.isSafeInteger(value.targetProjectVersion) ||
@@ -508,6 +509,8 @@ function TemplatePreview({
   const [targetProjectId, setTargetProjectId] = useState(
     pendingIntent?.targetProjectId ?? "",
   );
+  const [activeTemplateVersion, setActiveTemplateVersion] =
+    useState(templateVersion);
   const [body, setBody] = useState<PreviewBody | null>(null);
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
@@ -533,7 +536,7 @@ function TemplatePreview({
         "POST",
         {
           mode,
-          templateVersion,
+          templateVersion: activeTemplateVersion,
           ...(mode === "quest" && targetProjectId
             ? {
                 targetProjectId,
@@ -576,7 +579,7 @@ function TemplatePreview({
     } finally {
       setLoading(false);
     }
-  }, [mode, targetProjectId, templateId, templateVersion]);
+  }, [activeTemplateVersion, mode, targetProjectId, templateId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadPreview());
@@ -606,8 +609,10 @@ function TemplatePreview({
       const stale =
         failure instanceof WorkspaceWriteError &&
         failure.status === 409 &&
-        failure.message ===
-          "The target project changed. Review the latest version.";
+        (failure.message ===
+          "The target project changed. Review the latest version." ||
+          failure.message ===
+            "This template changed. Review the latest version.");
       const ambiguous =
         !(failure instanceof WorkspaceWriteError) || failure.status >= 500;
       if (stale) {
@@ -652,7 +657,7 @@ function TemplatePreview({
     const previewIdentity = {
       mode,
       templateId,
-      templateVersion,
+      templateVersion: activeTemplateVersion,
       targetProjectId,
       targetProjectVersion,
       children,
@@ -682,7 +687,7 @@ function TemplatePreview({
             payload: {
               requestId: requestId(),
               mode,
-              templateVersion,
+              templateVersion: activeTemplateVersion,
               projectRequestId: mode === "project" ? requestId() : undefined,
               questRequestIds: children.map(() => requestId()),
               ...(mode === "quest" && targetProjectId
@@ -694,11 +699,51 @@ function TemplatePreview({
     await submitApply(applyIdentity);
   }
 
-  const refreshPreview = useCallback(() => {
+  const refreshPreview = useCallback(async () => {
     applyRequest.current = null;
     setHasSavedIntent(false);
-    void loadPreview();
-  }, [loadPreview]);
+    setLoading(true);
+    setError("");
+    setNotice("");
+    setApplyFailure(null);
+    try {
+      const path =
+        mode === "project"
+          ? "/api/templates/projects"
+          : "/api/templates/quests";
+      const response = await fetch(path);
+      const result = (await response.json().catch(() => null)) as {
+        templates?: Array<{ id: string; version: number }>;
+        error?: string;
+      } | null;
+      if (!response.ok || !result || !Array.isArray(result.templates)) {
+        throw new Error(
+          typeof result?.error === "string"
+            ? result.error
+            : "The latest template could not be loaded.",
+        );
+      }
+      const latest = result.templates.find(
+        (template) => template.id === templateId,
+      );
+      if (
+        !latest ||
+        !Number.isSafeInteger(latest.version) ||
+        latest.version < 1
+      ) {
+        throw new Error("The latest template could not be loaded.");
+      }
+      setActiveTemplateVersion(latest.version);
+      if (latest.version === activeTemplateVersion) await loadPreview();
+    } catch (failure) {
+      setLoading(false);
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "The latest template could not be loaded.",
+      );
+    }
+  }, [activeTemplateVersion, loadPreview, mode, templateId]);
 
   return (
     <Dialog
@@ -753,7 +798,17 @@ function TemplatePreview({
               Retry exact apply
             </button>
           )}
-          {(applyFailure === "preview-stale" ||
+          {applyFailure === "preview-stale" && !hasSavedIntent && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => void refreshPreview()}
+              disabled={loading || applying}
+            >
+              Refresh preview
+            </button>
+          )}
+          {((applyFailure === "preview-stale" && hasSavedIntent) ||
             (!applyFailure && hasSavedIntent)) && (
             <button
               type="button"
