@@ -103,7 +103,7 @@ parallel first tasks and release evidence. Each linked brief records its scope a
 | [M22 · Weekly shortlist](docs/planning/m22-weekly-shortlist.md) | **Complete.** Choose and reorder the week’s important quests and carry unfinished work forward explicitly. |
 | [M23 · Linked notes, memory, and review collections](docs/planning/m23-linked-notes-and-collections.md) | Follow research trails, retrieve memories and work through review collections. |
 | [M24 · Media library and galleries](docs/planning/m24-media-galleries.md) | Browse ordered galleries and recover the original media from their source notes. |
-| [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | Find people, their interaction history and the next follow-up. |
+| [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | M25-01 People records and identity review are live. Interactions, follow-ups, and relationship recovery remain open. |
 | [M26 · Vault migration](docs/planning/m26-vault-migration.md) | Import and verify selected families in reversible batches. |
 | [M27 · Code quality and agent maintainability](docs/planning/m27-maintainability.md) | **Complete.** Reduce duplication, clarify shared boundaries, and make verification easier for maintainers and agents. |
 
