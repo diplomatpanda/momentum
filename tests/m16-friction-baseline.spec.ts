@@ -41,7 +41,7 @@ type AssignmentOptions = {
   workerAvailable: boolean;
 };
 
-type RawMetric = {
+type MetricCounts = {
   durationMs: number;
   taps: number;
   keyboardActivations: number;
@@ -50,6 +50,8 @@ type RawMetric = {
   offlineRecoveries: number;
   conflictRecoveries: number;
 };
+
+type RawMetric = MetricCounts & { segments: Record<string, MetricCounts> };
 
 type AggregateMetric = {
   journey: M16Journey;
@@ -63,6 +65,16 @@ type AggregateMetric = {
   navigationChanges: { median: number; max: number };
   offlineRecoveries: number;
   conflictRecoveries: number;
+  segments: Record<
+    string,
+    {
+      durationMs: { median: number; p95: number };
+      taps: { median: number; max: number };
+      keyboardActivations: { median: number; max: number };
+      fieldsEntered: { median: number; max: number };
+      navigationChanges: { median: number; max: number };
+    }
+  >;
 };
 
 const workerOptIn = process.env.MOMENTUM_WORKER_TEST === "1";
@@ -96,7 +108,37 @@ function aggregate(
   startScreen: string,
   samples: RawMetric[],
 ): AggregateMetric {
-  const values = (key: keyof RawMetric) => samples.map((sample) => sample[key]);
+  const values = (key: keyof MetricCounts) =>
+    samples.map((sample) => sample[key]);
+  const aggregateCounts = (segmentSamples: MetricCounts[]) => {
+    const segmentValues = (key: keyof MetricCounts) =>
+      segmentSamples.map((sample) => sample[key]);
+    return {
+      durationMs: {
+        median: percentile(segmentValues("durationMs"), 50),
+        p95: percentile(segmentValues("durationMs"), 95),
+      },
+      taps: {
+        median: percentile(segmentValues("taps"), 50),
+        max: Math.max(...segmentValues("taps")),
+      },
+      keyboardActivations: {
+        median: percentile(segmentValues("keyboardActivations"), 50),
+        max: Math.max(...segmentValues("keyboardActivations")),
+      },
+      fieldsEntered: {
+        median: percentile(segmentValues("fieldsEntered"), 50),
+        max: Math.max(...segmentValues("fieldsEntered")),
+      },
+      navigationChanges: {
+        median: percentile(segmentValues("navigationChanges"), 50),
+        max: Math.max(...segmentValues("navigationChanges")),
+      },
+    };
+  };
+  const segmentNames = [
+    ...new Set(samples.flatMap((sample) => Object.keys(sample.segments))),
+  ];
   return {
     journey,
     viewport,
@@ -124,6 +166,16 @@ function aggregate(
     },
     offlineRecoveries: Math.max(...values("offlineRecoveries")),
     conflictRecoveries: Math.max(...values("conflictRecoveries")),
+    segments: Object.fromEntries(
+      segmentNames.map((name) => [
+        name,
+        aggregateCounts(
+          samples
+            .map((sample) => sample.segments[name])
+            .filter((segment): segment is MetricCounts => Boolean(segment)),
+        ),
+      ]),
+    ),
   };
 }
 
@@ -249,6 +301,7 @@ async function readMeasurement(
         navigationChanges: meter.navigationChanges,
         offlineRecoveries: 0,
         conflictRecoveries: 0,
+        segments: {},
       };
     }, durationMs)
     .then((metric) => ({
@@ -386,7 +439,10 @@ async function setGrant(
   expect(response.ok()).toBeTruthy();
 }
 
-async function capture(page: Page): Promise<RawMetric> {
+async function capture(
+  page: Page,
+  request: APIRequestContext,
+): Promise<RawMetric> {
   let disconnected = true;
   await page.route("**/api/library**", async (route) => {
     if (route.request().method() !== "POST" || !disconnected) {
@@ -414,8 +470,41 @@ async function capture(page: Page): Promise<RawMetric> {
     await expect(page.getByRole("status")).toContainText("Saved to Library");
     const metric = await readMeasurement(page, performance.now() - started);
     metric.offlineRecoveries = 1;
-    await page.getByRole("button", { name: "Undo" }).click();
-    await expect(page.getByRole("status")).toContainText("Capture archived");
+    const listed = await request.get("/api/library?q=m16-capture");
+    expect(listed.ok()).toBeTruthy();
+    const listedItems = (await listed.json()).items as LibraryItem[];
+    const item =
+      listedItems.find(
+        (candidate) =>
+          candidate.originalUrl === "https://example.test/m16-capture",
+      ) ?? listedItems[0];
+    expect(item).toBeTruthy();
+    await beginMeasurement(page);
+    const followupStarted = performance.now();
+    await page.getByRole("link", { name: "Open Library" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Library", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("link", { name: item!.title, exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: item!.title }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Make quest" }).click();
+    const dialog = page.getByRole("dialog", { name: "Make quest" });
+    await dialog.getByLabel("Title").fill("M16 synthetic source quest");
+    await dialog.getByRole("button", { name: "Create quest" }).click();
+    await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/);
+    metric.segments.savedToQuestDraft = await readMeasurement(
+      page,
+      performance.now() - followupStarted,
+    );
+    await page.goto("/capture");
+    await expect(
+      page.getByRole("heading", { name: "Save something for later" }),
+    ).toBeVisible();
+    await request.patch(`/api/library/${item!.id}`, {
+      data: { version: item!.version, status: "archived" },
+    });
     return metric;
   } finally {
     await page.unroute("**/api/library**");
@@ -459,6 +548,37 @@ async function resume(
       data: { version: paused.version, state: "paused" },
     });
     expect(pausedResponse.ok()).toBeTruthy();
+    await page.goto("/");
+    await expect(
+      page.getByRole("link", { name: project.name, exact: true }),
+    ).toBeVisible();
+    await beginMeasurement(page);
+    const hideoutStarted = performance.now();
+    await page.getByRole("link", { name: project.name, exact: true }).click();
+    const hideoutResume = page.getByRole("region", {
+      name: "Resume",
+      exact: true,
+    });
+    await hideoutResume.getByRole("button", { name: "Resume project" }).click();
+    await expect(hideoutResume.getByText("Resumed the project.")).toBeVisible();
+    await hideoutResume
+      .getByRole("link", { name: candidate.title, exact: true })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/quests/${candidate.id}$`));
+    const hideoutMetric = await readMeasurement(
+      page,
+      performance.now() - hideoutStarted,
+    );
+    await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: (
+          (await (await request.get(`/api/projects/${project.id}`)).json())
+            .project as Project
+        ).version,
+        state: "paused",
+      },
+    });
+    const currentSegments = hideoutMetric;
     await page.goto(`/quests/projects/${project.id}`);
     const resumeRegion = page.getByRole("region", {
       name: "Resume",
@@ -475,7 +595,9 @@ async function resume(
       .getByRole("link", { name: candidate.title, exact: true })
       .click();
     await expect(page).toHaveURL(new RegExp(`/quests/${candidate.id}$`));
-    return readMeasurement(page, performance.now() - started);
+    const metric = await readMeasurement(page, performance.now() - started);
+    metric.segments.hideoutToLastQuest = currentSegments;
+    return metric;
   } finally {
     await archiveProject(request, project.id);
   }
@@ -625,12 +747,24 @@ async function runReview(
       .getByRole("link", { name: "Open run" });
     await expect(openRun).toBeVisible();
     await beginMeasurement(page);
-    const started = performance.now();
+    const controlsStarted = performance.now();
     if (page.viewportSize()?.width && page.viewportSize()!.width < 700)
       await openRun.tap();
     else await openRun.click();
     await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
     await expect(page.getByText("Completed awaiting review")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Durable artifact" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Accept result" }),
+    ).toBeVisible();
+    const controlsMetric = await readMeasurement(
+      page,
+      performance.now() - controlsStarted,
+    );
+    await beginMeasurement(page);
+    const started = performance.now();
     const revise = page.getByRole("button", { name: "Request changes" });
     await revise.focus();
     await revise.press("Enter");
@@ -650,7 +784,9 @@ async function runReview(
     await expect(
       page.getByRole("status").filter({ hasText: /^Accepted$/ }),
     ).toBeVisible();
-    return readMeasurement(page, performance.now() - started);
+    const metric = await readMeasurement(page, performance.now() - started);
+    metric.segments.visibleReviewControls = controlsMetric;
+    return metric;
   } finally {
     await archiveProject(request, project.id);
     if (agentId && grants) {
@@ -733,7 +869,7 @@ test.describe("M16-01 friction baseline", () => {
       runReview: [],
     };
     for (let index = 0; index < repetitions; index += 1) {
-      samples.capture.push(await capture(page));
+      samples.capture.push(await capture(page, request));
       samples.resume.push(await resume(page, request));
       samples.questBlocker.push(await questBlocker(page, request));
       samples.libraryProvenance.push(await libraryProvenance(page, request));
