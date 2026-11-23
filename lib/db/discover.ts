@@ -62,17 +62,17 @@ async function selectDiscoverItem(tx: SqlExecutor, projectId: string | null) {
     WHERE c.owner_key='local' AND c.status = 'active'
       AND NOT EXISTS (
         SELECT 1 FROM project_library_items pl
-        JOIN projects p ON p.id=pl.project_id AND p.owner_key='local'
+        JOIN projects p ON p.id=pl.project_id
         WHERE pl.item_id = c.id
       )
       AND NOT EXISTS (
         SELECT 1 FROM quest_library_items ql
-        JOIN quests q ON q.id=ql.quest_id AND q.owner_key='local'
+        JOIN quests q ON q.id=ql.quest_id
         WHERE ql.item_id = c.id
       )
       AND NOT EXISTS (
         SELECT 1 FROM quests q
-        WHERE q.owner_key='local' AND q.source_item_id = c.id
+        WHERE q.source_item_id = c.id
       )
       AND NOT EXISTS (SELECT 1 FROM library_discover_decisions d WHERE d.item_id = c.id AND (d.decision = 'kept' OR (d.decision = 'skipped' AND d.skipped_until > now())))
     ORDER BY c.captured_at DESC, c.id DESC LIMIT 1`;
