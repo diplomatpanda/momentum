@@ -68,12 +68,8 @@ test("the real MockAdapter boundary produces comparable redacted reports", async
         elapsedMs: Date.now() - started,
         artifactBody: result.body,
         events,
-        checks: {
-          inputComparable: true,
-          sourceSnapshotsBound: true,
-          capabilitySetBound: true,
-          outputShapeChecked: false,
-        },
+        observedInput: input,
+        outputShapeChecked: false,
         coverage: { kind: "adapter-boundary" },
       }),
     );
@@ -101,6 +97,38 @@ test("the real MockAdapter boundary produces comparable redacted reports", async
     assert.equal(report.checks.promptsOmitted, true);
   }
 
+  const fixture = M18_FIXTURES[0];
+  const input = m18ExecutionInput(fixture, "mutation-run");
+  for (const mutate of [
+    (scope) => ({ ...scope, goal: `${scope.goal} mutated` }),
+    (scope) => ({
+      ...scope,
+      items: scope.items.map((item, index) =>
+        index === 0 ? { ...item, body: `${item.body} mutated` } : item,
+      ),
+    }),
+    (scope) => ({ ...scope, capabilityIds: ["write_draft"] }),
+    (scope) => ({
+      ...scope,
+      capabilityIds: [
+        "read_library",
+        "write_draft",
+        "private_secret_capability",
+      ],
+    }),
+  ]) {
+    const report = createM18ComparableReport({
+      fixture,
+      momentumRunId: input.runId,
+      nativeSessionId: null,
+      harness: MOCK_HARNESS,
+      outcome: "completed",
+      observedInput: { ...input, scope: mutate(input.scope) },
+      coverage: { kind: "adapter-boundary" },
+    });
+    assert.equal(report.checks.inputComparable, false);
+  }
+
   const first = reports[0];
   const alternate = createM18ComparableReport({
     fixture: M18_FIXTURES[0],
@@ -109,6 +137,8 @@ test("the real MockAdapter boundary produces comparable redacted reports", async
     harness: { ...MOCK_HARNESS, model: "fixture-model", version: "fixture-1" },
     outcome: "completed",
     artifactBody: "different redacted artifact",
+    observedInput: m18ExecutionInput(M18_FIXTURES[0], "another-momentum-run"),
+    outputShapeChecked: false,
     coverage: { kind: "scope-only" },
   });
   assert.deepEqual(alternate.input, first.input);
@@ -116,7 +146,7 @@ test("the real MockAdapter boundary produces comparable redacted reports", async
     alternate.identifiers.momentumRunIdSha256,
     alternate.identifiers.nativeSessionIdSha256,
   );
-  assert.equal(alternate.checks.inputComparable, false);
+  assert.equal(alternate.checks.inputComparable, true);
   assert.ok(
     !JSON.stringify(first).includes(M18_FIXTURES[0].sourceSnapshots[0].body),
   );
@@ -175,13 +205,15 @@ test("the fast watchdog records an explicit cancellation checkpoint", async () =
     harness: { ...MOCK_HARNESS, model: null, version: null },
     outcome: "cancelled",
     elapsedMs: Date.now() - started,
-    cancellation: { requested: true, acknowledged: true },
+    cancellation: { requested: true, observed: true, acknowledged: false },
     coverage: { kind: "scope-only" },
   });
   assert.equal(report.outcome, "cancelled");
   assert.deepEqual(report.cancellation, {
     requested: true,
-    acknowledged: true,
+    observed: true,
+    acknowledged: false,
+    cleanup: "unknown",
   });
   assert.match(report.identifiers.nativeSessionIdSha256, /^[a-f0-9]{64}$/);
   await delay(0);
@@ -224,17 +256,49 @@ test("Codex payload parity reaches the existing prompt boundary for every role",
         version: "fixture-codex",
       },
       outcome: "completed",
-      checks: {
-        inputComparable: true,
-        sourceSnapshotsBound: true,
-        capabilitySetBound: true,
-        outputShapeChecked: false,
-      },
+      outputShapeChecked: false,
       coverage: { kind: "codex-payload-parity" },
     });
     assert.equal(parity.coverage.kind, "codex-payload-parity");
+    assert.equal(parity.checks.inputComparable, false);
   }
   assert.equal(instructions.size, 1);
+});
+
+test("invalid measurements and unknown events fail closed without raw labels", () => {
+  const fixture = M18_FIXTURES[0];
+  const input = m18ExecutionInput(fixture, "measurement-run");
+  const report = createM18ComparableReport({
+    fixture,
+    momentumRunId: input.runId,
+    nativeSessionId: null,
+    harness: MOCK_HARNESS,
+    outcome: "blocked",
+    observedInput: input,
+    elapsedMs: Number.NaN,
+    usage: { inputTokens: -1, outputTokens: Number.POSITIVE_INFINITY },
+    events: [{ type: "harness_finished" }, { type: "secret-event-name" }],
+    cancellation: {
+      requested: true,
+      observed: true,
+      acknowledged: false,
+      cleanupPending: true,
+    },
+    coverage: { kind: "adapter-boundary" },
+  });
+  assert.equal(report.elapsedMs, "unknown");
+  assert.deepEqual(report.usage, {
+    inputTokens: "unknown",
+    outputTokens: "unknown",
+  });
+  assert.deepEqual(report.events, {
+    types: ["harness_finished"],
+    count: 1,
+    unknownCount: 1,
+    validationPassed: false,
+  });
+  assert.equal(report.cancellation.cleanup, "pending");
+  assert.ok(!JSON.stringify(report).includes("secret-event-name"));
 });
 
 test("scope serialization preserves the same inputs while keeping IDs distinct", () => {

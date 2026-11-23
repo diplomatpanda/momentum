@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { CompanionInstructions, HarnessDescriptor } from "../lib/harness";
 import type { CapabilityId } from "../lib/agent-policy";
 import type { RunScope, RunScopeItem } from "./types";
-import type { HarnessEvent } from "./adapters/contract";
+import type { ExecutionInput, HarnessEvent } from "./adapters/contract";
 
 /** The first revision of the credential-free M18 comparison input. */
 export const M18_FIXTURE_REVISION = "M18-01-fixture-v1" as const;
@@ -21,6 +21,9 @@ export const M18_INPUT_LIMITS = {
   maxItems: 5,
   maxBytes: 32_768,
 } as const;
+
+export const M18_MAX_ELAPSED_MS = 600_000 as const;
+export const M18_MAX_USAGE_TOKENS = 10_000_000 as const;
 
 export const M18_COMPANION: CompanionInstructions = {
   name: "Fixture Companion",
@@ -228,6 +231,15 @@ const M18_EVENT_TYPES = [
   "harness_finished",
 ] as const;
 
+const M18_CAPABILITY_IDS = [
+  "web_research",
+  "read_library",
+  "write_draft",
+  "code_workspace",
+  "browser",
+  "external_action",
+] as const;
+
 function isM18HarnessId(value: unknown): value is M18HarnessId {
   return typeof value === "string" && value in M18_HARNESS_LABELS;
 }
@@ -241,7 +253,8 @@ function safeMetadata(value: string | null | undefined) {
     /(?:secret|token|password|bearer|api[-_]?key)/i.test(value) ||
     value.includes("://") ||
     value.includes("\\") ||
-    value.startsWith("/")
+    value.startsWith("/") ||
+    value.split("/").some((part) => part === "." || part === "..")
   )
     return null;
   return value;
@@ -264,25 +277,39 @@ export type M18ComparableReport = {
     version: string | null;
   };
   input: {
-    scopeSha256: string;
-    sourceSnapshotSha256: string;
-    sourceCount: number;
-    capabilityIds: readonly CapabilityId[];
+    expectedScopeSha256: string;
+    observedScopeSha256: string | null;
+    expectedSourceSnapshotSha256: string;
+    observedSourceSnapshotSha256: string | null;
+    expectedCapabilityIds: readonly CapabilityId[];
+    observedCapabilityIds: readonly CapabilityId[];
+    expectedSourceCount: number;
+    observedSourceCount: number | null;
     realisticTimeoutMs: number;
     testWatchdogMs: number;
     cancellationCheckpointMs: number;
     expectedOutputSchemaId: string;
   };
   outcome: M18Outcome;
-  elapsedMs: number | null;
-  cancellation: { requested: boolean; acknowledged: boolean };
+  elapsedMs: number | "unknown";
+  cancellation: {
+    requested: boolean;
+    observed: boolean;
+    acknowledged: boolean;
+    cleanup: "not_required" | "confirmed" | "pending" | "unknown";
+  };
   usage: { inputTokens: number | "unknown"; outputTokens: number | "unknown" };
   artifact: {
     present: boolean;
     sha256: string | null;
     byteLength: number | null;
   };
-  events: { types: readonly string[]; count: number };
+  events: {
+    types: readonly string[];
+    count: number;
+    unknownCount: number;
+    validationPassed: boolean;
+  };
   checks: {
     inputComparable: boolean;
     sourceSnapshotsBound: boolean;
@@ -305,11 +332,18 @@ export type M18ReportInput = {
   };
   outcome: M18Outcome;
   elapsedMs?: number | null;
-  cancellation?: Partial<M18ComparableReport["cancellation"]>;
+  cancellation?: {
+    requested?: boolean;
+    observed?: boolean;
+    acknowledged?: boolean;
+    cleanupConfirmed?: boolean;
+    cleanupPending?: boolean;
+  };
   usage?: Partial<M18ComparableReport["usage"]>;
   artifactBody?: string | null;
   events?: readonly Pick<HarnessEvent, "type">[];
-  checks?: Partial<M18ComparableReport["checks"]>;
+  observedInput?: ExecutionInput;
+  outputShapeChecked?: boolean;
   coverage: M18ComparableReport["coverage"];
 };
 
@@ -319,6 +353,62 @@ function stableJson(value: unknown) {
 
 function sha256(value: string) {
   return createHash("sha256").update(value).digest("hex");
+}
+
+function boundedNumber(value: unknown, maximum: number) {
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= maximum
+    ? value
+    : null;
+}
+
+function usage(value: unknown) {
+  const normalized = boundedNumber(value, M18_MAX_USAGE_TOKENS);
+  return normalized !== null && Number.isInteger(normalized)
+    ? normalized
+    : "unknown";
+}
+
+function normalizedScope(input: {
+  companion: CompanionInstructions;
+  scope: RunScope;
+}) {
+  return {
+    companion: input.companion,
+    goal: input.scope.goal,
+    questTitle: input.scope.questTitle,
+    questNotes: input.scope.questNotes,
+    items: input.scope.items,
+    capabilityIds: input.scope.capabilityIds,
+  };
+}
+
+function knownCapabilityIds(value: readonly string[]) {
+  const known = new Set<CapabilityId>(M18_CAPABILITY_IDS);
+  return value.filter((id): id is CapabilityId =>
+    known.has(id as CapabilityId),
+  );
+}
+
+function allCapabilityIdsKnown(value: readonly string[]) {
+  return value.every((id) =>
+    M18_CAPABILITY_IDS.includes(id as (typeof M18_CAPABILITY_IDS)[number]),
+  );
+}
+
+function sourceHash(scope: RunScope) {
+  return sha256(
+    stableJson(
+      scope.items.map(({ id, version, title, body }) => ({
+        id,
+        version,
+        title,
+        body,
+      })),
+    ),
+  );
 }
 
 /** Create a comparable record without copying untrusted content into it. */
@@ -333,23 +423,62 @@ export function createM18ComparableReport(
     input.harness.simulated !== harnessLabel.simulated
   )
     throw new Error("M18 reports require canonical harness metadata.");
-  const scopeForHash = {
-    companion: input.fixture.scope.companion,
-    goal: input.fixture.scope.goal,
-    questTitle: input.fixture.scope.questTitle,
-    questNotes: input.fixture.scope.questNotes,
-    items: input.fixture.scope.items,
-    capabilityIds: input.fixture.scope.capabilityIds,
-  };
-  const sourceSnapshot = input.fixture.scope.items.map(
-    ({ id, version, title, body }) => ({ id, version, title, body }),
+  const expectedInput = normalizedScope({
+    companion: M18_COMPANION,
+    scope: input.fixture.scope,
+  });
+  const observedInput = input.observedInput
+    ? normalizedScope(input.observedInput)
+    : null;
+  const expectedScopeSha256 = sha256(stableJson(expectedInput));
+  const observedScopeSha256 = observedInput
+    ? sha256(stableJson(observedInput))
+    : null;
+  const expectedSourceSnapshotSha256 = sourceHash(input.fixture.scope);
+  const observedSourceSnapshotSha256 = observedInput
+    ? sourceHash(input.observedInput!.scope)
+    : null;
+  const expectedCapabilityIds = knownCapabilityIds(
+    input.fixture.scope.capabilityIds,
   );
+  const observedCapabilityIds = observedInput
+    ? knownCapabilityIds(input.observedInput!.scope.capabilityIds)
+    : [];
+  const inputComparable =
+    observedInput !== null &&
+    observedScopeSha256 === expectedScopeSha256 &&
+    observedSourceSnapshotSha256 === expectedSourceSnapshotSha256 &&
+    allCapabilityIdsKnown(input.observedInput!.scope.capabilityIds) &&
+    JSON.stringify(observedCapabilityIds) ===
+      JSON.stringify(expectedCapabilityIds);
+  const sourceSnapshotsBound =
+    observedInput !== null &&
+    observedSourceSnapshotSha256 === expectedSourceSnapshotSha256 &&
+    observedInput.items.length === input.fixture.scope.items.length;
+  const capabilitySetBound =
+    observedInput !== null &&
+    allCapabilityIdsKnown(input.observedInput!.scope.capabilityIds) &&
+    JSON.stringify(observedCapabilityIds) ===
+      JSON.stringify(expectedCapabilityIds);
   const artifactBody = input.artifactBody ?? null;
-  const eventTypes = (input.events ?? [])
+  const normalizedEventTypes = (input.events ?? [])
     .map(({ type }) => type)
     .filter((type): type is (typeof M18_EVENT_TYPES)[number] =>
       M18_EVENT_TYPES.includes(type as (typeof M18_EVENT_TYPES)[number]),
     );
+  const unknownEventCount =
+    (input.events?.length ?? 0) - normalizedEventTypes.length;
+  const requested = input.cancellation?.requested === true;
+  const observed = requested && input.cancellation?.observed === true;
+  const acknowledged = observed && input.cancellation?.acknowledged === true;
+  const cleanup =
+    input.cancellation?.cleanupPending === true
+      ? "pending"
+      : input.cancellation?.cleanupConfirmed === true
+        ? "confirmed"
+        : !requested
+          ? "not_required"
+          : "unknown";
   return {
     schemaVersion: 1,
     fixtureRevision: M18_FIXTURE_REVISION,
@@ -370,24 +499,25 @@ export function createM18ComparableReport(
       version: safeMetadata(input.harness.version),
     },
     input: {
-      scopeSha256: sha256(stableJson(scopeForHash)),
-      sourceSnapshotSha256: sha256(stableJson(sourceSnapshot)),
-      sourceCount: input.fixture.scope.items.length,
-      capabilityIds: [...input.fixture.scope.capabilityIds] as CapabilityId[],
+      expectedScopeSha256,
+      observedScopeSha256,
+      expectedSourceSnapshotSha256,
+      observedSourceSnapshotSha256,
+      expectedCapabilityIds,
+      observedCapabilityIds,
+      expectedSourceCount: input.fixture.scope.items.length,
+      observedSourceCount: observedInput?.items.length ?? null,
       realisticTimeoutMs: M18_REALISTIC_TIMEOUT_MS,
       testWatchdogMs: M18_TEST_WATCHDOG_MS,
       cancellationCheckpointMs: M18_CANCELLATION_CHECKPOINT_MS,
       expectedOutputSchemaId: input.fixture.outputSchema.id,
     },
     outcome: input.outcome,
-    elapsedMs: input.elapsedMs ?? null,
-    cancellation: {
-      requested: input.cancellation?.requested ?? false,
-      acknowledged: input.cancellation?.acknowledged ?? false,
-    },
+    elapsedMs: boundedNumber(input.elapsedMs, M18_MAX_ELAPSED_MS) ?? "unknown",
+    cancellation: { requested, observed, acknowledged, cleanup },
     usage: {
-      inputTokens: input.usage?.inputTokens ?? "unknown",
-      outputTokens: input.usage?.outputTokens ?? "unknown",
+      inputTokens: usage(input.usage?.inputTokens),
+      outputTokens: usage(input.usage?.outputTokens),
     },
     artifact: {
       present: artifactBody !== null,
@@ -395,12 +525,17 @@ export function createM18ComparableReport(
       byteLength:
         artifactBody === null ? null : Buffer.byteLength(artifactBody),
     },
-    events: { types: eventTypes, count: eventTypes.length },
+    events: {
+      types: normalizedEventTypes,
+      count: normalizedEventTypes.length,
+      unknownCount: unknownEventCount,
+      validationPassed: unknownEventCount === 0,
+    },
     checks: {
-      inputComparable: input.checks?.inputComparable ?? false,
-      sourceSnapshotsBound: input.checks?.sourceSnapshotsBound ?? false,
-      capabilitySetBound: input.checks?.capabilitySetBound ?? false,
-      outputShapeChecked: input.checks?.outputShapeChecked ?? false,
+      inputComparable,
+      sourceSnapshotsBound,
+      capabilitySetBound,
+      outputShapeChecked: input.outputShapeChecked ?? false,
       rawBodiesOmitted: true,
       urlsOmitted: true,
       promptsOmitted: true,

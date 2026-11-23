@@ -26,6 +26,11 @@ fail-closed pass/fail checks. Reports deliberately omit source bodies, URLs,
 prompts, and artifact text. Hashes provide comparability without copying
 untrusted or private content into evaluation evidence. Provider labels and
 metadata are allowlisted and bounded; unsupported or unsafe values are omitted.
+For controls that expose the full `ExecutionInput`, the report hashes and
+compares the observed goal, notes, selected snapshots, companion instructions,
+and capabilities against the fixture. Mutated input fails the comparison;
+checks are never asserted by the caller. Wire payload checks that omit IDs or
+capabilities remain partial parity evidence.
 
 M18-01 tests call the existing `MockAdapter` through `HarnessAdapter`, use a
 small test-only interruptible control to prove the watchdog/cancellation record,
@@ -33,6 +38,9 @@ and pass all three fixtures through the existing Codex `buildDraftPrompt`
 function. The Codex check is payload parity only: it proves selected snapshots,
 the shared instructions, and each role's goal reach the native prompt boundary;
 it does not prove a live Codex runtime, credentials, cancellation, or recovery.
+Unknown event labels are counted without being emitted, invalid measurements and
+usage become `unknown`, and cancellation records requested, observed,
+acknowledged, and cleanup state separately.
 The OpenCode adapter tests exercise all three fixtures at the credential-free
 wire boundary. M18-01 does not add a provider, registry entry, candidate probe, or
 live model call. Actual OpenCode/Codex control reliability, repeated timing,
