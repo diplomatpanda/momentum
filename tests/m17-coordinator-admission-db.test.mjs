@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { admitCoordinatorInTransaction } from "../lib/db/coordinator-admission.ts";
 import { withDisposableDatabase } from "./disposable-database.mjs";
@@ -18,20 +17,6 @@ test(
     await withDisposableDatabase(
       "momentum_m17_coordinator",
       async (database) => {
-        const [sparseMigration] = await database.sql`
-        SELECT id FROM schema_migrations
-        WHERE id = '0033_m17_coordinator_schema'
-      `;
-        if (!sparseMigration) {
-          const heldSchema = await readFile(
-            new URL(
-              "../held-migrations/0033_m17_coordinator_schema.sql",
-              import.meta.url,
-            ),
-            "utf8",
-          );
-          await database.sql.unsafe(heldSchema);
-        }
         const [constraint] = await database.sql`
         SELECT conname
         FROM pg_constraint

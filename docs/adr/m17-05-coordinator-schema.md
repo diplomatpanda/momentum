@@ -1,11 +1,10 @@
-# ADR M17-05 — Held coordinator persistence schema
+# ADR M17-05 — Coordinator persistence prototype
 
 ## Status
 
-Draft, schema/testing only. SQL `held-migrations/0033_m17_coordinator_schema.sql`
-is deliberately outside the default migration runner after the currently
-checked-in `0027_portfolio`; the authoritative `0028`–`0032` inventory must be
-present before any release uses this migration.
+Superseded by [ADR 0029](0029-movement-live-review.md). This record describes
+the earlier Mock-only prototype. Migrations 0033 and 0034 now ship through
+the normal migration runner and support the reviewed live workflow.
 
 ## Decision
 

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { admitCoordinatorInTransaction } from "../lib/db/coordinator-admission.ts";
 import {
@@ -14,15 +13,6 @@ import {
   seedCoordinatorSources,
 } from "./fixtures/m17-coordinator-db.mjs";
 
-async function applyHeldSql(sql, path) {
-  const id = path.includes("0034")
-    ? "0034_m17_coordinator_apply_receipts"
-    : "0033_m17_coordinator_schema";
-  const [applied] = await sql`SELECT 1 FROM schema_migrations WHERE id=${id}`;
-  if (applied) return;
-  await sql.unsafe(await readFile(new URL(path, import.meta.url), "utf8"));
-}
-
 test(
   "owner apply receipt is durable, replayable, and never applies edits",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
@@ -30,14 +20,6 @@ test(
     await withDisposableDatabase(
       "m17_coordinator_receipt",
       async (database) => {
-        await applyHeldSql(
-          database.sql,
-          "../held-migrations/0033_m17_coordinator_schema.sql",
-        );
-        await applyHeldSql(
-          database.sql,
-          "../held-migrations/0034_m17_coordinator_apply_receipts.sql",
-        );
         await seedCoordinatorSources(database.sql);
         const input = admissionInput();
         const admitted = await database.sql.begin(

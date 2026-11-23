@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { admitCoordinatorInTransaction } from "../lib/db/coordinator-admission.ts";
 import {
@@ -14,20 +13,6 @@ import {
   seedCoordinatorSources,
 } from "./fixtures/m17-coordinator-db.mjs";
 
-async function applyHeldSchema(sql) {
-  const [applied] =
-    await sql`SELECT 1 FROM schema_migrations WHERE id='0033_m17_coordinator_schema'`;
-  if (applied) return;
-  const source = await readFile(
-    new URL(
-      "../held-migrations/0033_m17_coordinator_schema.sql",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  await sql.unsafe(source);
-}
-
 test(
   "typed coordinator owner read verifies immutable artifact and selection metadata",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
@@ -35,7 +20,6 @@ test(
     await withDisposableDatabase(
       "momentum_m17_coordinator_read",
       async (database) => {
-        await applyHeldSchema(database.sql);
         await seedCoordinatorSources(database.sql);
         const input = admissionInput();
         const admitted = await database.sql.begin(
