@@ -51,6 +51,56 @@ test("project template preview is read-only and apply is ordered, attributable a
     quests: Array<{ id: string; position: number }>;
     name: string;
   };
+  const unexpectedTarget = await request.post(
+    `/api/templates/${template.id}/preview`,
+    {
+      data: {
+        mode: "project",
+        templateVersion: template.version,
+        targetProjectId: crypto.randomUUID(),
+      },
+    },
+  );
+  expect(unexpectedTarget.status()).toBe(400);
+  const versionWithoutTarget = await request.post(
+    `/api/templates/${template.id}/preview`,
+    {
+      data: {
+        mode: "project",
+        templateVersion: template.version,
+        targetProjectVersion: 1,
+      },
+    },
+  );
+  expect(versionWithoutTarget.status()).toBe(400);
+  const applyUnexpectedTarget = await request.post(
+    `/api/templates/${template.id}/apply`,
+    {
+      data: {
+        requestId: crypto.randomUUID(),
+        mode: "project",
+        templateVersion: template.version,
+        targetProjectId: crypto.randomUUID(),
+        projectRequestId: crypto.randomUUID(),
+        questRequestIds: template.quests.map(() => crypto.randomUUID()),
+      },
+    },
+  );
+  expect(applyUnexpectedTarget.status()).toBe(400);
+  const applyVersionWithoutTarget = await request.post(
+    `/api/templates/${template.id}/apply`,
+    {
+      data: {
+        requestId: crypto.randomUUID(),
+        mode: "project",
+        templateVersion: template.version,
+        targetProjectVersion: 1,
+        projectRequestId: crypto.randomUUID(),
+        questRequestIds: template.quests.map(() => crypto.randomUUID()),
+      },
+    },
+  );
+  expect(applyVersionWithoutTarget.status()).toBe(400);
   const before = await (await request.get("/api/projects")).json();
   const preview = await request.post(`/api/templates/${template.id}/preview`, {
     data: { mode: "project", templateVersion: template.version },
@@ -211,6 +261,15 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
     version: number;
   };
   const templateTitle = `M13 UI template ${crypto.randomUUID()}`;
+  const applyRequests: Record<string, unknown>[] = [];
+  page.on("request", (outgoing) => {
+    if (
+      outgoing.method() === "POST" &&
+      /\/api\/templates\/[^/]+\/apply$/.test(outgoing.url())
+    ) {
+      applyRequests.push(outgoing.postDataJSON() as Record<string, unknown>);
+    }
+  });
   try {
     await page.setViewportSize({ width: 1366, height: 900 });
     await page.goto("/quests");
@@ -281,6 +340,11 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
       .getByRole("button", { name: "Apply reviewed template", exact: true })
       .click();
     await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
+    expect(applyRequests).toHaveLength(2);
+    expect(applyRequests[1].requestId).toBe(applyRequests[0].requestId);
+    expect(applyRequests[1].questRequestIds).toEqual(
+      applyRequests[0].questRequestIds,
+    );
     const questId = new URL(page.url()).pathname.split("/").pop();
     const quest = (await (await request.get(`/api/quests/${questId}`)).json())
       .quest;
@@ -295,5 +359,86 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
     await request.patch(`/api/projects/${project.id}`, {
       data: { state: "archived", version: current.version },
     });
+  }
+});
+
+test("template apply replays every request identity after a lost response", async ({
+  baseURL,
+  page,
+  request,
+}, testInfo) => {
+  test.skip(!isLocalTestTarget(baseURL), "Use a local database.");
+  test.skip(
+    testInfo.project.name !== "desktop",
+    "This journey sets one shared browser context.",
+  );
+  const title = `M13 lost response ${crypto.randomUUID()}`;
+  const created = await request.post("/api/templates/projects", {
+    data: {
+      requestId: crypto.randomUUID(),
+      name: title,
+      quests: [
+        { title: "Recovered first quest" },
+        { title: "Recovered second quest" },
+      ],
+    },
+  });
+  expect(created.status()).toBe(201);
+  await created.json();
+  const applyRequests: Record<string, unknown>[] = [];
+  let lostResponse = true;
+  await page.route("**/api/templates/*/apply", async (route) => {
+    const payload = route.request().postDataJSON() as Record<string, unknown>;
+    applyRequests.push(payload);
+    if (!lostResponse) {
+      await route.continue();
+      return;
+    }
+    lostResponse = false;
+    const committed = await request.post(route.request().url(), {
+      data: payload,
+    });
+    expect(committed.ok()).toBeTruthy();
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Simulated lost response." }),
+    });
+  });
+  try {
+    await page.goto("/quests");
+    const card = page.getByRole("article").filter({ hasText: title });
+    await card
+      .getByRole("button", { name: `Preview and apply ${title}` })
+      .click();
+    const preview = page.getByRole("dialog", {
+      name: "Review template preview",
+    });
+    await preview
+      .getByRole("button", { name: "Apply reviewed template", exact: true })
+      .click();
+    await expect(preview.getByText("Simulated lost response.")).toBeVisible();
+    await preview
+      .getByRole("button", { name: "Refresh preview", exact: true })
+      .click();
+    await preview
+      .getByRole("button", { name: "Apply reviewed template", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/quests\/projects\/[0-9a-f-]+$/i);
+    expect(applyRequests).toHaveLength(2);
+    for (const key of ["requestId", "projectRequestId", "questRequestIds"]) {
+      expect(applyRequests[1][key]).toEqual(applyRequests[0][key]);
+    }
+  } finally {
+    await page.unroute("**/api/templates/*/apply");
+    if (/\/quests\/projects\/[0-9a-f-]+$/i.test(page.url())) {
+      const projectId = new URL(page.url()).pathname.split("/").pop();
+      const current = (
+        await (await request.get(`/api/projects/${projectId}`)).json()
+      ).project;
+      await request.patch(`/api/projects/${projectId}`, {
+        data: { state: "archived", version: current.version },
+      });
+    }
   }
 });

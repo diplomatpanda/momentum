@@ -263,7 +263,16 @@ function TemplatePreview({
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const applyRequest = useRef<string | null>(null);
+  const applyRequest = useRef<{
+    requestId: string;
+    mode: "project" | "quest";
+    templateId: string;
+    templateVersion: number;
+    targetProjectId: string | null;
+    projectRequestId?: string;
+    questRequestIds: string[];
+    childTemplateIds: string[];
+  } | null>(null);
   const router = useRouter();
   const loadPreview = useCallback(async () => {
     setLoading(true);
@@ -301,23 +310,46 @@ function TemplatePreview({
     setApplying(true);
     setError("");
     setNotice("");
-    const request = applyRequest.current ?? requestId();
-    applyRequest.current = request;
     const children = body.creates.quests;
+    const childTemplateIds = children.map((child) => child.templateId);
+    const targetProjectId = body.targetProject?.id ?? null;
+    const prior = applyRequest.current;
+    const applyIdentity =
+      prior &&
+      prior.mode === mode &&
+      prior.templateId === templateId &&
+      prior.templateVersion === templateVersion &&
+      prior.targetProjectId === targetProjectId &&
+      prior.childTemplateIds.length === childTemplateIds.length &&
+      prior.childTemplateIds.every(
+        (templateId, index) => templateId === childTemplateIds[index],
+      )
+        ? prior
+        : {
+            requestId: requestId(),
+            mode,
+            templateId,
+            templateVersion,
+            targetProjectId,
+            projectRequestId: mode === "project" ? requestId() : undefined,
+            questRequestIds: children.map(() => requestId()),
+            childTemplateIds,
+          };
+    applyRequest.current = applyIdentity;
     try {
       const result = await workspaceWrite(
         `/api/templates/${templateId}/apply`,
         "POST",
         {
-          requestId: request,
+          requestId: applyIdentity.requestId,
           mode,
           templateVersion,
-          projectRequestId: mode === "project" ? requestId() : undefined,
-          questRequestIds: children.map(() => requestId()),
-          ...(mode === "quest" && body.targetProject
+          projectRequestId: applyIdentity.projectRequestId,
+          questRequestIds: applyIdentity.questRequestIds,
+          ...(mode === "quest" && targetProjectId
             ? {
-                targetProjectId: body.targetProject.id,
-                targetProjectVersion: body.targetProject.version,
+                targetProjectId,
+                targetProjectVersion: body.targetProject?.version,
               }
             : {}),
         },
@@ -387,7 +419,8 @@ function TemplatePreview({
       {body && !loading && (
         <div className="template-preview" aria-live="polite">
           <p className="workspace-subtitle">
-            Version 1 · {body.creates.quests.length} ordered quest
+            Version {body.template.version} · {body.creates.quests.length}{" "}
+            ordered quest
             {body.creates.quests.length === 1 ? "" : "s"}
             {body.targetProject ? ` · ${body.targetProject.state} project` : ""}
           </p>

@@ -164,6 +164,18 @@ function provenance(
   return { id: idValue, kind, version };
 }
 
+function validateTargetReference(input: TemplateReferenceInput) {
+  if (input.mode === "project" && input.targetProjectId) {
+    throw new WorkspaceError("Project templates cannot target a project.", 400);
+  }
+  if (input.targetProjectVersion != null && !input.targetProjectId) {
+    throw new WorkspaceError(
+      "A target project version requires a target project.",
+      400,
+    );
+  }
+}
+
 async function readProjectTemplate(
   tx: Tx,
   ownerKey: string,
@@ -340,6 +352,7 @@ export async function previewTemplate(
       input.targetProjectVersion < 1)
   )
     throw new WorkspaceError("Invalid target project version.", 400);
+  validateTargetReference(input);
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const template =
@@ -483,6 +496,7 @@ export async function applyTemplate(input: ApplyTemplateInput) {
       input.targetProjectVersion < 1)
   )
     throw new WorkspaceError("Invalid target project version.", 400);
+  validateTargetReference(input);
   if (!Array.isArray(input.questRequestIds))
     throw new WorkspaceError("Provide quest request IDs.", 400);
   const { sql } = getDb();
