@@ -96,6 +96,12 @@ type CoordinatorReview = {
     }[];
   };
   artifact: { body: string; checksum: string };
+  proposal?: {
+    proposal: Proposal;
+    proposalVersion: number;
+    selectionFingerprint: string;
+  };
+  applyResult?: CoordinatorApplyResult | null;
 };
 
 type SelectionPreview = {
@@ -106,6 +112,26 @@ type SelectionPreview = {
   selectionFingerprint: string;
   selectedItemIds: string[];
   proposal?: Proposal;
+};
+
+type CoordinatorRunStatus = {
+  run: {
+    id: string;
+    status: string;
+    reviewState: string | null;
+    version: number;
+    error: string | null;
+  };
+};
+
+type CoordinatorApplyResult = {
+  items: {
+    itemId?: string;
+    kind: "project" | "quest" | "prerequisite";
+    targetId: string;
+    expectedVersion?: number | null;
+    resultingVersion?: number;
+  }[];
 };
 
 type WorkspaceProps = {
@@ -191,6 +217,8 @@ export function MovementWorkspace({
   const [coordinatorRunId, setCoordinatorRunId] = useState<string | null>(
     initialMode === "coordinator" ? (previousRunId ?? null) : null,
   );
+  const [coordinatorRun, setCoordinatorRun] =
+    useState<CoordinatorRunStatus | null>(null);
   const [activePreviousRunId, setActivePreviousRunId] = useState<
     string | undefined
   >(previousRunId);
@@ -201,6 +229,9 @@ export function MovementWorkspace({
     useState<SelectionPreview | null>(null);
   const [acceptRequestId, setAcceptRequestId] = useState<string | null>(null);
   const [applyRequestId, setApplyRequestId] = useState<string | null>(null);
+  const [applyResult, setApplyResult] = useState<CoordinatorApplyResult | null>(
+    null,
+  );
   const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(
     new Set(),
   );
@@ -247,46 +278,72 @@ export function MovementWorkspace({
   useEffect(() => {
     if (mode !== "coordinator" || !coordinatorRunId) return;
     let active = true;
+    let timer: number | undefined;
+    let reviewLoaded = false;
+    const terminal = new Set(["failed", "blocked", "cancelled"]);
     const load = async () => {
       try {
-        const response = await fetch(
-          `/api/movement/coordinator/${coordinatorRunId}`,
-          {
-            cache: "no-store",
-          },
-        );
-        if (!response.ok) throw new Error("Coordinator review unavailable.");
-        const body = (await response.json()) as CoordinatorReview;
+        const response = await fetch(`/api/runs/${coordinatorRunId}`, {
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("Coordinator run unavailable.");
+        const detail = (await response.json()) as CoordinatorRunStatus;
         if (!active) return;
-        const parsed = safeProposal(body.artifact.body);
-        setReview(body);
-        setProposal(parsed);
-        setSelectionPreview(null);
-        setAcceptRequestId(null);
-        setApplyRequestId(null);
-        const edits = allEdits(parsed);
-        setEditDrafts(
-          Object.fromEntries(
-            edits.map((edit) => [
-              edit.itemId,
-              String(edit.payload.title ?? edit.payload.name ?? ""),
-            ]),
-          ),
-        );
-        setSelectedItemIds(new Set(edits.map((edit) => edit.itemId)));
-        setNotice(null);
+        setCoordinatorRun(detail);
+        if (detail.run.status === "completed" && !reviewLoaded) {
+          const reviewResponse = await fetch(
+            `/api/movement/coordinator/${coordinatorRunId}`,
+            { cache: "no-store" },
+          );
+          if (!reviewResponse.ok)
+            throw new Error("Coordinator review unavailable.");
+          const body = (await reviewResponse.json()) as CoordinatorReview & {
+            applyResult?: CoordinatorApplyResult | null;
+          };
+          if (!active) return;
+          reviewLoaded = true;
+          const parsed =
+            body.proposal?.proposal ?? safeProposal(body.artifact.body);
+          setReview(body);
+          setProposal(parsed);
+          setSelectionPreview(null);
+          setAcceptRequestId(null);
+          setApplyRequestId(null);
+          setApplied(Boolean(body.applyResult));
+          setApplyResult(body.applyResult ?? null);
+          const edits = allEdits(parsed);
+          setEditDrafts(
+            Object.fromEntries(
+              edits.map((edit) => [
+                edit.itemId,
+                String(edit.payload.title ?? edit.payload.name ?? ""),
+              ]),
+            ),
+          );
+          setSelectedItemIds(new Set(edits.map((edit) => edit.itemId)));
+          setNotice(null);
+        } else if (terminal.has(detail.run.status)) {
+          setNotice(
+            detail.run.error ?? `Coordinator run ${detail.run.status}.`,
+          );
+        } else if (!reviewLoaded) {
+          timer = window.setTimeout(load, 1200);
+        }
       } catch (error) {
-        if (active)
+        if (active) {
           setNotice(
             error instanceof Error
               ? error.message
-              : "Coordinator review unavailable.",
+              : "Coordinator run unavailable.",
           );
+          timer = window.setTimeout(load, 2000);
+        }
       }
     };
     void load();
     return () => {
       active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [coordinatorRunId, mode]);
 
@@ -295,12 +352,14 @@ export function MovementWorkspace({
     setPreflight(null);
     setNotice(null);
     setCoordinatorRunId(null);
+    setCoordinatorRun(null);
     setActivePreviousRunId(undefined);
     setReview(null);
     setProposal(null);
     setSelectionPreview(null);
     setAcceptRequestId(null);
     setApplyRequestId(null);
+    setApplyResult(null);
     setApplied(false);
     setQuestion(
       next === "briefing"
@@ -458,6 +517,7 @@ export function MovementWorkspace({
         ...current,
       ]);
       if (mode === "coordinator") {
+        setCoordinatorRun(null);
         setCoordinatorRunId(body.run.id);
         setPreflight(null);
       } else {
@@ -493,32 +553,32 @@ export function MovementWorkspace({
       <p className="movement-mode-description">{modeCopy[mode].description}</p>
 
       {coordinatorRunId && mode === "coordinator" ? (
-        <CoordinatorReviewPanel
-          review={review}
-          proposal={proposal}
-          editDrafts={editDrafts}
-          setEditDrafts={setEditDrafts}
-          selectedItemIds={selectedItemIds}
-          applied={applied}
-          busy={busy}
-          notice={notice}
-          onAccept={acceptCoordinator}
-          onApply={applyCoordinator}
-          onEdit={editCoordinator}
-          selectionPreview={selectionPreview}
-          onPreviewSelection={previewCoordinatorSelection}
-          onSelectionChanged={selectionChanged}
-          onRevise={() => {
-            setActivePreviousRunId(coordinatorRunId ?? undefined);
-            setCoordinatorRunId(null);
-            setReview(null);
-            setProposal(null);
-            setSelectionPreview(null);
-            setAcceptRequestId(null);
-            setApplyRequestId(null);
-            setNotice(null);
-          }}
-        />
+        coordinatorRun?.run.status === "completed" ? (
+          <CoordinatorReviewPanel
+            review={review}
+            proposal={proposal}
+            editDrafts={editDrafts}
+            setEditDrafts={setEditDrafts}
+            selectedItemIds={selectedItemIds}
+            applied={applied}
+            applyResult={applyResult}
+            busy={busy}
+            notice={notice}
+            onAccept={acceptCoordinator}
+            onApply={applyCoordinator}
+            onEdit={editCoordinator}
+            selectionPreview={selectionPreview}
+            onPreviewSelection={previewCoordinatorSelection}
+            onSelectionChanged={selectionChanged}
+            onRevise={startCoordinatorRevision}
+          />
+        ) : (
+          <CoordinatorRunProgress
+            run={coordinatorRun}
+            notice={notice}
+            onRevise={startCoordinatorRevision}
+          />
+        )
       ) : (
         <div className="movement-layout">
           <section
@@ -744,6 +804,20 @@ export function MovementWorkspace({
     }
   }
 
+  function startCoordinatorRevision() {
+    if (!coordinatorRunId) return;
+    setActivePreviousRunId(coordinatorRunId);
+    setCoordinatorRunId(null);
+    setCoordinatorRun(null);
+    setReview(null);
+    setProposal(null);
+    setSelectionPreview(null);
+    setAcceptRequestId(null);
+    setApplyRequestId(null);
+    setApplyResult(null);
+    setNotice(null);
+  }
+
   async function applyCoordinator() {
     if (!review) return;
     setBusy(true);
@@ -762,12 +836,16 @@ export function MovementWorkspace({
           }),
         },
       );
-      const body = (await response.json()) as { error?: string };
+      const body = (await response.json()) as {
+        error?: string;
+        result?: CoordinatorApplyResult;
+      };
       if (!response.ok)
         throw new Error(
           body.error ?? "Coordinator proposal could not be applied.",
         );
       setApplied(true);
+      setApplyResult(body.result ?? null);
       setNotice("Selected coordinator changes applied once.");
     } catch (error) {
       setNotice(
@@ -1029,6 +1107,55 @@ function ScopePreview({
   );
 }
 
+function CoordinatorRunProgress({
+  run,
+  notice,
+  onRevise,
+}: {
+  run: CoordinatorRunStatus | null;
+  notice: string | null;
+  onRevise: () => void;
+}) {
+  const terminal = Boolean(
+    run && ["failed", "blocked", "cancelled"].includes(run.run.status),
+  );
+  return (
+    <section
+      className="panel movement-run-progress"
+      aria-live="polite"
+      aria-labelledby="coordinator-run-progress-title"
+    >
+      <p className="eyebrow">
+        Coordinator run · {run?.run.status ?? "starting"}
+      </p>
+      <h2 id="coordinator-run-progress-title">
+        {terminal
+          ? "Coordinator run stopped"
+          : "Coordinator proposal is being prepared"}
+      </h2>
+      <p role={terminal ? "alert" : "status"}>
+        {notice ??
+          (terminal
+            ? (run?.run.error ?? "No proposal was produced.")
+            : "Waiting for the reviewed proposal…")}
+      </p>
+      <div className="dialog-actions">
+        <Link
+          className="secondary-button"
+          href={run ? `/runs/${run.run.id}` : "/runs"}
+        >
+          Open run details
+        </Link>
+        {terminal && (
+          <button className="primary-button" type="button" onClick={onRevise}>
+            Retry / revise
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function CoordinatorReviewPanel({
   review,
   proposal,
@@ -1036,6 +1163,7 @@ function CoordinatorReviewPanel({
   setEditDrafts,
   selectedItemIds,
   applied,
+  applyResult,
   busy,
   notice,
   onAccept,
@@ -1052,6 +1180,7 @@ function CoordinatorReviewPanel({
   setEditDrafts: (next: Record<string, string>) => void;
   selectedItemIds: Set<string>;
   applied: boolean;
+  applyResult: CoordinatorApplyResult | null;
   busy: boolean;
   notice: string | null;
   onAccept: () => void;
@@ -1199,6 +1328,30 @@ function CoordinatorReviewPanel({
             </button>
           )}
         </div>
+        {applyResult?.items.length ? (
+          <section
+            className="movement-applied-items"
+            aria-labelledby="movement-applied-items-title"
+          >
+            <h3 id="movement-applied-items-title">Applied workspace items</h3>
+            <ul>
+              {applyResult.items.map((item, index) => (
+                <li key={`${item.kind}:${item.targetId}:${index}`}>
+                  {item.kind === "project" ? (
+                    <Link href={`/quests/projects/${item.targetId}`}>
+                      Open project
+                    </Link>
+                  ) : item.kind === "quest" ? (
+                    <Link href={`/quests/${item.targetId}`}>Open quest</Link>
+                  ) : (
+                    <span>Prerequisite updated</span>
+                  )}
+                  <small>{item.targetId}</small>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </div>
       <section
         className="panel movement-sources"

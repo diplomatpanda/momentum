@@ -1275,6 +1275,46 @@ dialog.dialog::backdrop {
   display: grid;
   gap: 16px;
 }
+.movement-run-progress {
+  display: grid;
+  gap: 10px;
+}
+.movement-run-progress h2,
+.movement-run-progress p {
+  margin: 0;
+}
+.movement-applied-items {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.movement-applied-items h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.movement-applied-items ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.movement-applied-items li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+.movement-applied-items a {
+  color: var(--plum);
+  font-weight: 700;
+}
+.movement-applied-items small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .coordinator-edit-list {
   display: grid;
   gap: 6px;

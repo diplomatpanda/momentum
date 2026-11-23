@@ -228,6 +228,23 @@ test.describe("M17 Movement responsive workspace", () => {
         }),
       }),
     );
+    let runDetailCalls = 0;
+    await page.route(`**/api/runs/${runId}`, async (route) => {
+      runDetailCalls += 1;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          run: {
+            id: runId,
+            status: runDetailCalls === 1 ? "queued" : "completed",
+            reviewState: "pending",
+            version: 2,
+            error: null,
+          },
+        }),
+      });
+    });
     const proposal = {
       contractVersion: 1,
       kind: "assistant_coordinator_proposal",
@@ -317,13 +334,24 @@ test.describe("M17 Movement responsive workspace", () => {
         route.fulfill({
           status: 201,
           contentType: "application/json",
-          body: JSON.stringify({ created: true }),
+          body: JSON.stringify({
+            created: true,
+            result: {
+              items: [
+                {
+                  kind: "project",
+                  targetId: "66666666-6666-4666-8666-666666666666",
+                },
+              ],
+            },
+          }),
         }),
     );
     await page.goto("/movement?mode=coordinator");
     await page.getByLabel("Goal").fill("Plan the next step");
     await page.getByRole("button", { name: "Review scope" }).click();
     await page.getByRole("button", { name: "Create proposal" }).click();
+    await expect.poll(() => runDetailCalls).toBeGreaterThanOrEqual(2);
     await expect(
       page.getByRole("heading", { name: "Plan the next step" }),
     ).toBeVisible();
@@ -350,6 +378,12 @@ test.describe("M17 Movement responsive workspace", () => {
     await expect(
       page.getByText("Selected coordinator changes applied once."),
     ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Open project" }),
+    ).toHaveAttribute(
+      "href",
+      "/quests/projects/66666666-6666-4666-8666-666666666666",
+    );
     await expect(page.getByRole("button", { name: "Apply once" })).toHaveCount(
       0,
     );
