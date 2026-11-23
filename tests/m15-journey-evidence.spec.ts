@@ -3,6 +3,7 @@ import {
   expect,
   test,
   type APIRequestContext,
+  type Locator,
   type Page,
   type TestInfo,
 } from "@playwright/test";
@@ -47,8 +48,12 @@ type AssignmentOptions = {
 
 const workerOptIn = process.env.MOMENTUM_WORKER_TEST === "1";
 const screenshotOptIn = process.env.MOMENTUM_JOURNEY_SCREENSHOTS === "1";
+const strictOptIn = process.env.MOMENTUM_M15_STRICT === "1";
 const evidenceOptIn =
-  process.env.MOMENTUM_JOURNEY_EVIDENCE === "1" || screenshotOptIn;
+  process.env.MOMENTUM_JOURNEY_EVIDENCE === "1" ||
+  screenshotOptIn ||
+  strictOptIn;
+const strictWidths = [320, 393, 768, 1024, 1440] as const;
 
 type AxeFinding = {
   id: string;
@@ -110,6 +115,100 @@ async function collectAxe(page: Page, evidence: JourneyEvidence) {
       targets: nodes.map(({ target }) => target.map(String)),
     })),
   );
+}
+
+type ResponsiveScreen = {
+  name: string;
+  path: string;
+  ready: (page: Page) => Locator;
+};
+
+async function verifyResponsiveScreens(
+  page: Page,
+  screens: ResponsiveScreen[],
+) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const width of strictWidths) {
+    await page.setViewportSize({
+      width,
+      height: width < 700 ? 844 : 900,
+    });
+    for (const screen of screens) {
+      await test.step(`Strict ${screen.name} at ${width}px`, async () => {
+        await page.goto(screen.path);
+        await expect(screen.ready(page)).toBeVisible();
+        const dimensions = await page.evaluate(() => ({
+          documentWidth: Math.max(
+            document.documentElement.scrollWidth,
+            document.body.scrollWidth,
+          ),
+          viewportWidth: window.innerWidth,
+          reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)")
+            .matches,
+          maxMotionSeconds: Math.max(
+            0,
+            ...Array.from(
+              document.querySelectorAll<HTMLElement>(
+                "nav a, main a, main button, dialog",
+              ),
+            ).map((element) =>
+              Math.max(
+                parseFloat(getComputedStyle(element).transitionDuration) || 0,
+                parseFloat(getComputedStyle(element).animationDuration) || 0,
+              ),
+            ),
+          ),
+        }));
+        expect(
+          dimensions.documentWidth,
+          `${screen.name} overflows at ${width}px`,
+        ).toBeLessThanOrEqual(dimensions.viewportWidth + 1);
+        expect(dimensions.reducedMotion).toBe(true);
+        expect(
+          dimensions.maxMotionSeconds,
+          `${screen.name} retains motion at ${width}px`,
+        ).toBeLessThanOrEqual(0.001);
+
+        const { violations } = await new AxeBuilder({ page })
+          .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+          .analyze();
+        const serious = violations.filter(
+          ({ impact }) => impact === "serious" || impact === "critical",
+        );
+        expect(
+          serious.map(({ id, impact, nodes }) => ({
+            id,
+            impact,
+            targets: nodes.map(({ target }) => target.map(String)),
+          })),
+          `${screen.name} has a serious/critical axe regression at ${width}px`,
+        ).toEqual([]);
+
+        if (width < 1100) {
+          const navigation = page.getByRole("navigation", {
+            name: "Main navigation",
+          });
+          if (await navigation.isVisible()) {
+            await page.evaluate(() =>
+              window.scrollTo(0, document.documentElement.scrollHeight),
+            );
+            const control = page
+              .locator("main button:visible, main a[href]:visible")
+              .last();
+            await expect(control).toBeVisible();
+            const controlBox = await control.boundingBox();
+            const navigationBox = await navigation.boundingBox();
+            expect(controlBox).not.toBeNull();
+            expect(navigationBox).not.toBeNull();
+            expect(
+              controlBox!.y + controlBox!.height,
+              `${screen.name} control is obscured by sticky navigation at ${width}px`,
+            ).toBeLessThanOrEqual(navigationBox!.y + 1);
+          }
+        }
+      });
+    }
+  }
 }
 
 async function maybeScreenshot(
@@ -282,6 +381,7 @@ async function setGrant(
 
 test.describe("M15-01 journey evidence", () => {
   test.beforeEach(async ({ baseURL }) => {
+    test.setTimeout(strictOptIn ? 180_000 : 30_000);
     test.skip(
       !evidenceOptIn,
       "M15-01 is an opt-in evidence driver; set MOMENTUM_JOURNEY_EVIDENCE=1.",
@@ -366,6 +466,18 @@ test.describe("M15-01 journey evidence", () => {
         },
       );
       await collectAxe(page, evidence);
+      if (strictOptIn) {
+        await verifyResponsiveScreens(page, [
+          {
+            name: "capture",
+            path: "/capture",
+            ready: (current) =>
+              current.getByRole("heading", {
+                name: "Save something for later",
+              }),
+          },
+        ]);
+      }
     } finally {
       await page.unroute("**/api/library**");
     }
@@ -477,6 +589,16 @@ test.describe("M15-01 journey evidence", () => {
         },
       );
       await collectAxe(page, evidence);
+      if (strictOptIn) {
+        await verifyResponsiveScreens(page, [
+          {
+            name: "project resume",
+            path: projectPath,
+            ready: (current) =>
+              current.getByRole("heading", { name: project.name }),
+          },
+        ]);
+      }
     } finally {
       await archiveProject(request, project.id);
     }
@@ -535,6 +657,22 @@ test.describe("M15-01 journey evidence", () => {
         },
       );
       await collectAxe(page, evidence);
+      if (strictOptIn) {
+        await verifyResponsiveScreens(page, [
+          {
+            name: "quest board",
+            path: "/quests",
+            ready: (current) =>
+              current.getByRole("heading", { name: "Quest board" }),
+          },
+          {
+            name: "quest blocker",
+            path: `/quests/${quest.id}`,
+            ready: (current) =>
+              current.getByRole("heading", { name: quest.title }),
+          },
+        ]);
+      }
     } finally {
       await archiveProject(request, project.id);
     }
@@ -592,6 +730,22 @@ test.describe("M15-01 journey evidence", () => {
         },
       );
       await collectAxe(page, evidence);
+      if (strictOptIn) {
+        await verifyResponsiveScreens(page, [
+          {
+            name: "Library provenance",
+            path: `/library/${item.id}`,
+            ready: (current) =>
+              current.getByRole("heading", { name: item.title }),
+          },
+          {
+            name: "linked quest",
+            path: `/quests/${quest.id}`,
+            ready: (current) =>
+              current.getByRole("heading", { name: quest.title }),
+          },
+        ]);
+      }
     } finally {
       await archiveProject(request, project.id);
       await request.patch(`/api/library/${item.id}`, {
@@ -601,7 +755,7 @@ test.describe("M15-01 journey evidence", () => {
     await attachEvidence(testInfo, evidence);
   });
 
-  test("reviews a simulated artifact with selected sources and accepts it", async ({
+  test("reviews a simulated artifact, requests changes, and accepts the revision", async ({
     page,
     request,
     baseURL,
@@ -687,7 +841,14 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Open the completed run review",
         async () => {
-          await page.goto(`/runs/${runId}`);
+          await page.goto("/runs?lane=review&harnessId=mock");
+          const openRun = page
+            .getByRole("listitem")
+            .filter({ hasText: quest.title })
+            .getByRole("link", { name: "Open run" });
+          if (testInfo.project.name === "phone") await openRun.tap();
+          else await openRun.click();
+          await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
           await expect(
             page.getByText("Completed awaiting review"),
           ).toBeVisible();
@@ -703,19 +864,64 @@ test.describe("M15-01 journey evidence", () => {
         },
       );
       await maybeScreenshot(page, testInfo, evidence, "run-review");
+      await browserStep(page, evidence, "Request a revision", async () => {
+        const revise = page.getByRole("button", { name: "Request changes" });
+        await revise.focus();
+        await revise.press("Enter");
+        const dialog = page.getByRole("dialog");
+        await dialog
+          .getByPlaceholder("What should change in the next draft?")
+          .fill("Make the synthetic draft more concise.");
+        await dialog.getByRole("button", { name: "Review assignment" }).click();
+        await dialog.getByRole("button", { name: "Start revision" }).click();
+        await expect(page).toHaveURL(
+          (url) =>
+            url.pathname.startsWith("/runs/") && !url.pathname.endsWith(runId),
+        );
+        const earlier = (await (
+          await request.get(`/api/runs/${runId}`)
+        ).json()) as RunDetail;
+        expect(earlier.run.reviewState).toBe("changes_requested");
+        expect(earlier.artifact).toEqual(completed.artifact);
+        evidence.states.push(
+          "changes requested and original artifact preserved",
+        );
+      });
+      const revisionPath = new URL(page.url()).pathname;
+      const revision = await waitForRun(
+        request,
+        revisionPath.slice("/runs/".length),
+      );
+      expect(revision.artifact?.body).toBeTruthy();
+      await expect(
+        page.getByRole("link", { name: "Previous run" }),
+      ).toHaveAttribute("href", `/runs/${runId}`);
       await browserStep(
         page,
         evidence,
-        "Accept the reviewed artifact",
+        "Accept the reviewed revision",
         async () => {
-          await page.getByRole("button", { name: "Accept result" }).click();
-          await expect(
-            page.getByText("Accepted", { exact: true }),
-          ).toBeVisible();
-          evidence.states.push("artifact accepted explicitly");
+          const accept = page.getByRole("button", { name: "Accept result" });
+          await accept.focus({ timeout: 20_000 });
+          await accept.press("Enter");
+          const status = page
+            .getByRole("status")
+            .filter({ hasText: /^Accepted$/ });
+          await expect(status).toBeFocused();
+          evidence.states.push("revision accepted explicitly, focus on status");
         },
       );
       await collectAxe(page, evidence);
+      if (strictOptIn) {
+        await verifyResponsiveScreens(page, [
+          {
+            name: "run review",
+            path: revisionPath,
+            ready: (current) =>
+              current.getByRole("heading", { name: "Compare revision" }),
+          },
+        ]);
+      }
     } finally {
       await archiveProject(request, project.id);
       if (agentProfile && initialGrants) {

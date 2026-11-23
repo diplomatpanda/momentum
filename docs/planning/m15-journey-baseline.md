@@ -25,3 +25,19 @@ Start a production build and the simulation worker with the same disposable Post
 Run the existing M10 capture recovery, M11 offline work, workspace, Library link, Runs and run-conflict suites for related recovery scenarios. Axe scans measure current DOM semantics and contrast. Actual screen-reader announcements require the device walkthrough.
 
 All ten desktop and phone journey checks passed. The script recorded four action groups each for capture and resume, and two each for the blocker, Library, and review paths. Axe reported zero violations on the scanned states. The separate keyboard check confirmed the focus loss on Resume and Accept.
+
+## Verification after the fixes
+
+| Journey | Verified behavior after the fixes |
+| --- | --- |
+| Capture | Capture and shared drafts identify the Capture screen. One live status element stays mounted through queuing, failed acknowledgement, and saved confirmation. The offline reader has its own page heading and continues to show pinned copies. |
+| Resume | The M12 overview names the missing next action when no quest is eligible. Successful Resume focuses the heading and announces that the project is active. The checkpoint and next quest remain available. |
+| Quest blocker | The manual blocker remains readable on the board and detail, including at narrow widths. The workspace conflict check preserves the local draft. M13-01 supplies the prerequisite and unblocking cases for closeout. |
+| Library provenance | The original URL and preview state remain visible and the canonical link still returns to the same quest. |
+| Run review | Run detail identifies Runs and offers All runs alongside the existing target link. Browser Back preserves the filtered list. Request changes creates another attempt and keeps the prior artifact. Keyboard acceptance and stale review recovery keep focus on the current run status. |
+
+Run the journey suite with `MOMENTUM_M15_STRICT=1` and `MOMENTUM_WORKER_TEST=1` for the reduced-motion, reflow, sticky-navigation clearance, and serious or critical axe checks at 320, 393, 768, 1024, and 1440 CSS pixels. Use the same production build, disposable database, and mock worker procedure described above.
+
+All ten strict desktop and phone cases passed on the updated production build. The offline refresh concurrency check passed eight consecutive phone runs after the test kept the project and offline reader open in separate tabs for the refresh and removal.
+
+M15 closeout still requires the M13-01 prerequisite journey, a TalkBack and NVDA walkthrough, and release verification on the private HTTPS rehearsal and Unraid deployment.
