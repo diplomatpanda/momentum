@@ -20,6 +20,7 @@ import {
   runStatusLabel,
   type Assignment,
   type AssignmentOptions,
+  type RunPreflight,
   type RunDetail,
   type RunScenario,
 } from "../lib/runs";
@@ -91,6 +92,101 @@ function DemoBadge() {
   return <span className="simulation-demo-badge">Simulated demo</span>;
 }
 
+function AssignmentPreflightDetails({
+  preflight,
+}: {
+  preflight: RunPreflight;
+}) {
+  const { companion, harness, permissions, limits, approvals, scope } =
+    preflight;
+  const capabilityList = (ids: CapabilityId[]) =>
+    ids.length ? ids.map(capabilityLabel).join(", ") : "None";
+
+  return (
+    <>
+      <dl className="simulation-preflight-summary">
+        <div>
+          <dt>Runner</dt>
+          <dd>
+            {harness.name}
+            {preflight.adapter.model ? ` · ${preflight.adapter.model}` : ""}
+            {preflight.adapter.version
+              ? ` · v${preflight.adapter.version}`
+              : ""}
+          </dd>
+        </div>
+        <div>
+          <dt>Companion</dt>
+          <dd>
+            {companion.name} · {companion.role} · v{companion.version}
+          </dd>
+        </div>
+        <div>
+          <dt>Equipped capabilities</dt>
+          <dd>{capabilityList(companion.equippedCapabilities)}</dd>
+        </div>
+        <div>
+          <dt>Allowed for this run</dt>
+          <dd>{capabilityList(permissions.effective)}</dd>
+        </div>
+        <div>
+          <dt>Input limits</dt>
+          <dd>
+            {limits.estimatedBytes.toLocaleString()} of{" "}
+            {limits.maxBytes.toLocaleString()} bytes · {scope.items.length} of{" "}
+            {limits.maxItems} Library items
+          </dd>
+        </div>
+        <div>
+          <dt>Approval</dt>
+          <dd>
+            {approvals.scenario
+              ? "Simulated approval checkpoint and owner review"
+              : "Owner review before the quest is done"}
+          </dd>
+        </div>
+      </dl>
+      <p className="simulation-muted">
+        Session continuation{" "}
+        {harness.features.continuation ? "available" : "unavailable"}. Tool
+        approvals {harness.features.toolApprovals ? "available" : "unavailable"}
+        .
+      </p>
+      <div className="simulation-context-preview">
+        <strong>Goal</strong>
+        <pre>{scope.goal}</pre>
+        <strong>Companion instructions</strong>
+        <pre>{companion.instructions}</pre>
+        {companion.specialties.length > 0 && (
+          <p className="simulation-muted">
+            Specialties · {companion.specialties.join(", ")}
+          </p>
+        )}
+        {scope.revisionNote && (
+          <div>
+            <strong>Revision feedback</strong>
+            <pre>{scope.revisionNote}</pre>
+          </div>
+        )}
+        {scope.questNotes !== null && (
+          <div>
+            <strong>Quest notes · v{preflight.quest.version}</strong>
+            <pre>{scope.questNotes || "Empty"}</pre>
+          </div>
+        )}
+        {scope.items.map((item) => (
+          <div key={item.id}>
+            <strong>
+              {item.title} · v{item.version}
+            </strong>
+            <pre>{item.body}</pre>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
 function AssignmentDialog({
   opener,
   onClose,
@@ -137,6 +233,9 @@ function AssignmentDialog({
   const [loadingOptions, setLoadingOptions] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [preflight, setPreflight] = useState<RunPreflight | null>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
   const pendingRef = useRef(false);
   const optionsRequest = useRef<{
     sequence: number;
@@ -200,6 +299,10 @@ function AssignmentDialog({
     };
   }, [initialQuestId, loadOptions]);
 
+  useEffect(() => {
+    if (preflight) reviewHeading.current?.focus();
+  }, [preflight]);
+
   const cursorStatus = options?.harnesses.find(
     (harness) => harness.id === CURSOR_HARNESS.id && !harness.available,
   );
@@ -259,9 +362,7 @@ function AssignmentDialog({
     const selectedItemVersions = options.items
       .filter((item) => itemIds.includes(item.id))
       .map((item) => ({ id: item.id, version: item.version }));
-    const assignmentBody: Omit<Assignment, "requestId"> & {
-      note?: string;
-    } = {
+    const assignmentBody: Omit<Assignment, "requestId"> = {
       questVersion: options.quest.version,
       agentId: selectedAgent.id,
       agentVersion: selectedAgent.version,
@@ -271,7 +372,6 @@ function AssignmentDialog({
       scenario,
       capabilityIds,
       harnessId,
-      ...(requiredFeedback ? { note: feedback.trim() } : {}),
     };
     const signature = JSON.stringify({
       path: commandRunId
@@ -279,14 +379,42 @@ function AssignmentDialog({
         : `/api/quests/${options.quest.id}/runs`,
       body: assignmentBody,
       action: commandAction ?? "assign",
+      version: commandVersion,
+      note: requiredFeedback ? feedback.trim() : undefined,
     });
     if (!requestKey.current || requestKey.current.signature !== signature) {
       requestKey.current = { signature, id: requestId() };
     }
     const stableRequestId = requestKey.current?.id ?? requestId();
     requestKey.current = { signature, id: stableRequestId };
-    const payload = { requestId: stableRequestId, ...assignmentBody };
     try {
+      if (!preflight) {
+        const result = await apiJson<{ preflight: RunPreflight }>(
+          `/api/quests/${encodeURIComponent(options.quest.id)}/runs/preflight`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              ...assignmentBody,
+              requestId: stableRequestId,
+              ...(commandRunId && commandAction
+                ? {
+                    runId: commandRunId,
+                    action: commandAction,
+                    version: commandVersion,
+                    ...(requiredFeedback ? { note: feedback.trim() } : {}),
+                  }
+                : {}),
+            }),
+          },
+        );
+        setPreflight(result.preflight);
+        return;
+      }
+      const confirmedAssignment = {
+        ...assignmentBody,
+        preflightFingerprint: preflight.fingerprint,
+      };
       const result = await apiJson<{ run: { id: string } }>(
         commandRunId
           ? `/api/runs/${encodeURIComponent(commandRunId)}/commands`
@@ -297,13 +425,13 @@ function AssignmentDialog({
           body: JSON.stringify(
             commandRunId
               ? {
-                  requestId: payload.requestId,
+                  requestId: stableRequestId,
                   version: commandVersion,
                   action: commandAction,
                   ...(requiredFeedback ? { note: feedback.trim() } : {}),
-                  assignment: assignmentBody,
+                  assignment: confirmedAssignment,
                 }
-              : payload,
+              : { requestId: stableRequestId, ...confirmedAssignment },
           ),
         },
       );
@@ -313,17 +441,15 @@ function AssignmentDialog({
       );
     } catch (failure) {
       if (failure instanceof ApiRequestError && failure.status === 409) {
-        void loadOptions(options.quest.id).then(() =>
-          setError(
-            "This assignment was refreshed. Review the draft and try again.",
-          ),
-        );
+        setPreflight(null);
+        await loadOptions(options.quest.id);
+        setError(failure.message);
         return;
       }
       setError(
         failure instanceof Error
           ? failure.message
-          : "Could not assign the run.",
+          : "Could not complete the assignment request.",
       );
     } finally {
       pendingRef.current = false;
@@ -372,7 +498,7 @@ function AssignmentDialog({
             </>
           )}
         </div>
-        {quests && (
+        {!preflight && quests && (
           <label className="simulation-field">
             Quest
             <select
@@ -398,7 +524,7 @@ function AssignmentDialog({
             Loading options…
           </p>
         )}
-        {options && (
+        {!preflight && options && (
           <>
             <div className="simulation-option-banner">
               <strong>{options.quest.title}</strong>
@@ -602,6 +728,17 @@ function AssignmentDialog({
             )}
           </>
         )}
+        {preflight && (
+          <section
+            className="simulation-preflight"
+            aria-labelledby="assignment-review-title"
+          >
+            <h3 id="assignment-review-title" ref={reviewHeading} tabIndex={-1}>
+              Review assignment
+            </h3>
+            <AssignmentPreflightDetails preflight={preflight} />
+          </section>
+        )}
         {error && (
           <p className="simulation-error" role="alert">
             {error}
@@ -616,18 +753,37 @@ function AssignmentDialog({
           >
             Cancel
           </button>
+          {preflight && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => {
+                setPreflight(null);
+                setError("");
+                requestAnimationFrame(() => previewButton.current?.focus());
+              }}
+              disabled={pending}
+            >
+              Edit assignment
+            </button>
+          )}
           <button
             type="submit"
+            ref={previewButton}
             className="primary-button"
             disabled={pending || !canSubmit}
           >
             {pending
-              ? "Assigning…"
-              : requiredFeedback
-                ? "Start revision"
-                : selectedHarness?.simulated === false
-                  ? "Start execution"
-                  : "Start simulated run"}
+              ? preflight
+                ? "Assigning…"
+                : "Checking assignment…"
+              : !preflight
+                ? "Review assignment"
+                : requiredFeedback
+                  ? "Start revision"
+                  : selectedHarness?.simulated === false
+                    ? "Start execution"
+                    : "Start simulated run"}
           </button>
         </div>
       </form>
@@ -887,6 +1043,7 @@ export function SimulationRun({ runId }: { runId: string }) {
     );
   const { run, events, artifact, approval } = payload;
   const scope = run.scope;
+  const accepted = scope.acceptedPreflight;
   const isReview =
     run.status === "completed" &&
     (!run.reviewState || run.reviewState === "pending");
@@ -1031,6 +1188,59 @@ export function SimulationRun({ runId }: { runId: string }) {
         <p className="simulation-muted">
           Capabilities · {scope.capabilityIds.map(capabilityLabel).join(", ")}
         </p>
+        {accepted && scope.companion && (
+          <details className="simulation-context-preview">
+            <summary>Confirmed preflight</summary>
+            <dl className="simulation-preflight-summary">
+              <div>
+                <dt>Companion</dt>
+                <dd>
+                  {scope.companion.name} · {scope.companion.role} · v
+                  {accepted.agentVersion}
+                </dd>
+              </div>
+              <div>
+                <dt>Quest version</dt>
+                <dd>{accepted.questVersion}</dd>
+              </div>
+              <div>
+                <dt>Equipped capabilities</dt>
+                <dd>
+                  {accepted.equippedCapabilityIds
+                    .map(capabilityLabel)
+                    .join(", ") || "None"}
+                </dd>
+              </div>
+              <div>
+                <dt>Input limits</dt>
+                <dd>
+                  {accepted.limits.estimatedBytes.toLocaleString()} of{" "}
+                  {accepted.limits.maxBytes.toLocaleString()} bytes ·{" "}
+                  {scope.items.length} of {accepted.limits.maxItems} Library
+                  items
+                </dd>
+              </div>
+            </dl>
+            <p className="simulation-muted">
+              Session continuation{" "}
+              {accepted.harnessFeatures.continuation
+                ? "available"
+                : "unavailable"}
+              . Tool approvals{" "}
+              {accepted.harnessFeatures.toolApprovals
+                ? "available"
+                : "unavailable"}
+              .
+            </p>
+            <strong>Companion instructions</strong>
+            <pre>{scope.companion.instructions}</pre>
+            {scope.companion.specialties.length > 0 && (
+              <p className="simulation-muted">
+                Specialties · {scope.companion.specialties.join(", ")}
+              </p>
+            )}
+          </details>
+        )}
         {scope.questNotes !== null && (
           <div className="simulation-context-preview">
             <strong>Quest notes</strong>

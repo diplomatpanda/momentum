@@ -148,6 +148,10 @@ test("OpenCode drafts from selected sources, preserves revisions, and waits for 
     await expect(
       dialog.getByRole("option", { name: /simulated approval/i }),
     ).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Review assignment" }).click();
+    await expect(
+      dialog.getByRole("heading", { name: "Review assignment" }),
+    ).toBeVisible();
     await mobile.screenshot({
       path: "output/playwright/m4-live/assignment-mobile.png",
     });
@@ -214,6 +218,7 @@ test("OpenCode drafts from selected sources, preserves revisions, and waits for 
     await page
       .getByLabel("Required feedback")
       .fill("Keep the answer to a single short inventory sentence.");
+    await page.getByRole("button", { name: "Review assignment" }).click();
     await page.getByRole("button", { name: "Start revision" }).click();
     await expect(page).not.toHaveURL(new RegExp(first + "$"));
     const second = new URL(page.url()).pathname;

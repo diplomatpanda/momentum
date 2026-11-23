@@ -42,7 +42,7 @@ Use **Save checkpoint** on a project to keep your last decision and next action.
 
 With the web app and database running, start the worker in a second shell with the same `DATABASE_URL`. Run `npm run worker:build` and `npm run worker`. Enable a companion in Crew and request **Draft writing** in Workshop. Request **Read selected Library items** if the companion needs linked context.
 
-Open a ready quest or a companion's profile to assign a run. Choose an available harness, confirm the goal, and select the context it may use. The local simulation supports a demo approval checkpoint. A configured OpenCode harness currently supports read-only or draft work with tools denied. Review the finished artifact and accept it to finish the quest. Requesting changes creates a linked attempt. Hideout links directly to pending reviews. Unavailable harnesses cannot be started.
+Open a ready quest or a companion's profile to assign a run. Choose a harness, enter the goal, and select the context it may use. Select **Review assignment** to check the saved inputs, instructions, effective permissions, and runner limits. Confirm to queue the attempt. The server asks for a fresh preview if the inputs, permissions, or runner change before confirmation. The local simulation supports a demo approval checkpoint. A configured OpenCode harness supports read-only or draft work with tools denied. Review the finished artifact and accept it to finish the quest. Requesting changes creates a linked attempt. Hideout links directly to pending reviews.
 
 ## Configure OpenCode
 
