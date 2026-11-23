@@ -25,7 +25,7 @@ the transaction capability private and issues only an opaque begin/name/nonce
 handle after attestation. A raw SQL client, spoofed handle, `DATABASE_URL` fallback, stale nonce, or implicit production
 selection is rejected. The attested destination name must use the
 `momentum_m20_` fixture prefix; the exact public table inventory and migration
-set (`0001` through `0017`, then the supported `0018`–`0021` combinations)
+set (`0001` through `0017`, then the supported `0018`–`0022` combinations)
 are checked on every initial/replay transaction. Canonical
 seeded companion identities are checked, grants and unrelated operational
 tables, and clean weekly tables must be empty. M24 asset tables must be empty
@@ -37,6 +37,11 @@ inventory and all six People tables. Those tables must be empty until the
 People portable record contract is available. Preflight rejects existing
 People records, malformed inventories and unknown migrations before
 provisioning assets or writing workspace rows.
+
+The `0022_relevance_suggestions` destination requires the full `0021` inventory
+and the Discover decision table. That table must be empty because the current
+bundle covers canonical workspace data. The preflight rejects existing
+Discover decisions before provisioning assets or inserting workspace records.
 
 The M17 additive `0018_movement_assistant` schema is accepted only when its
 `assistant_requests` table and `assistant_guide` runs are empty. Its canonical

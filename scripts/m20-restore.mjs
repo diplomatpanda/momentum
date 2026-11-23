@@ -56,6 +56,7 @@ const MOVEMENT_MIGRATION = "0018_movement_assistant";
 const GROUPING_MIGRATION = "0019_quest_grouping";
 const NOTE_RELATIONS_MIGRATION = "0020_note_relations";
 const PEOPLE_MIGRATION = "0021_people_identity";
+const RELEVANCE_MIGRATION = "0022_relevance_suggestions";
 const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
@@ -854,9 +855,13 @@ async function assertDisposableDestination(tx, state) {
   ];
   const groupingNoteRelationMigrations =
     canonicalJson(migrationIds) === canonicalJson(groupedNoteRelationIds);
-  const hasPeopleSchema =
+  const peopleMigrationIds = [...groupedNoteRelationIds, PEOPLE_MIGRATION];
+  const hasRelevanceSchema =
     canonicalJson(migrationIds) ===
-    canonicalJson([...groupedNoteRelationIds, PEOPLE_MIGRATION]);
+    canonicalJson([...peopleMigrationIds, RELEVANCE_MIGRATION]);
+  const hasPeopleSchema =
+    canonicalJson(migrationIds) === canonicalJson(peopleMigrationIds) ||
+    hasRelevanceSchema;
   if (
     !coreMigrations &&
     !movementMigrations &&
@@ -889,6 +894,7 @@ async function assertDisposableDestination(tx, state) {
           ? MOVEMENT_PUBLIC_TABLES
           : EXPECTED_PUBLIC_TABLES),
     ...(hasPeopleSchema ? PEOPLE_PUBLIC_TABLES : []),
+    ...(hasRelevanceSchema ? ["discover_relevance_decisions"] : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -922,6 +928,15 @@ async function assertDisposableDestination(tx, state) {
     if (peopleState?.present !== false)
       throw new Error(
         "destination contains durable People state outside the portable restore contract",
+      );
+  }
+  if (hasRelevanceSchema) {
+    const [relevanceState] = await tx`
+      SELECT EXISTS (SELECT 1 FROM discover_relevance_decisions) AS present
+    `;
+    if (relevanceState?.present !== false)
+      throw new Error(
+        "destination contains Discover decisions outside the portable restore contract",
       );
   }
   const agents = await tx`

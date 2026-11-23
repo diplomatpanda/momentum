@@ -24,8 +24,14 @@ async function tempDirectory() {
   return mkdtemp(join(tmpdir(), "momentum-m20-restore-"));
 }
 
+async function removeRelevanceSchema(sql) {
+  await sql`DROP TABLE discover_relevance_decisions`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0022_relevance_suggestions'`;
+}
+
 async function removePeopleSchema(sql) {
   await sql.begin(async (tx) => {
+    await removeRelevanceSchema(tx);
     await tx`
       DROP TABLE person_identity_decisions, person_merge_candidates,
         person_versions, person_field_sources, person_aliases, people
@@ -887,6 +893,7 @@ test(
       const assetRoot = join(root, "managed-assets");
       await exportSyntheticGroupingMediaFixture(bundle);
       await withDisposableDatabase("momentum_m20_people", async (database) => {
+        await removeRelevanceSchema(database.sql);
         const personId = randomUUID();
         await database.sql`
           INSERT INTO people
@@ -912,6 +919,59 @@ test(
         assert.equal(counts.count, 0);
         await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
       });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "0022 restore rejects existing Discover decisions before provisioning bytes",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "discover-target");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticGroupingMediaFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_discover",
+        async (database) => {
+          const sourceId = randomUUID();
+          const decisionId = randomUUID();
+          await database.sql`
+          INSERT INTO content_items
+            (id, request_id, kind, title, body, captured_at, created_at, updated_at)
+          VALUES
+            (${sourceId}, ${randomUUID()}, 'Note', 'Synthetic source', 'Source body', now(), now(), now())
+        `;
+          await database.sql`
+          INSERT INTO discover_relevance_decisions
+            (signal_id, request_id, source_item_id, source_item_version, decision, evidence_fingerprint)
+          VALUES ('synthetic-signal', ${decisionId}, ${sourceId}, 1, 'kept', 'synthetic-evidence')
+        `;
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: database.restoreSandbox,
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /Discover decisions outside the portable restore contract/,
+          );
+          const [decision] = await database.sql`
+          SELECT decision FROM discover_relevance_decisions WHERE request_id=${decisionId}
+        `;
+          assert.equal(decision.decision, "kept");
+          const [counts] =
+            await database.sql`SELECT count(*)::int AS count FROM projects`;
+          assert.equal(counts.count, 0);
+          await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
+        },
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }
