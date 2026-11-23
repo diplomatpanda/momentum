@@ -13,9 +13,8 @@ import {
   GALLERY_OCCURRENCE_MIGRATION,
   hasGalleryOccurrenceSchema,
 } from "./m24-gallery-occurrence-storage.mjs";
-import {
-  readRecurrenceProfileFromDatabase,
-} from "./m13-recurrence-profile.mjs";
+import { readRecurrenceProfileFromDatabase } from "./m13-recurrence-profile.mjs";
+import { exportRecurrenceBundle } from "./m13-recurrence-portable.mjs";
 
 const OWNER_KEY = "local";
 const UUID =
@@ -59,6 +58,38 @@ export async function readSelectedRecurrenceGraph(
     return await readRecurrenceProfileFromDatabase(sql, {
       ownerKey,
       recurrenceId,
+    });
+  } catch (error) {
+    if (error?.name === "RecurrenceProfileError")
+      throw new ProjectExportReadError(
+        "unsupported_recurrence_state",
+        error.message,
+      );
+    throw error;
+  }
+}
+
+/**
+ * Publish one explicitly selected recurrence through the same owner-scoped
+ * read boundary used by project export. The output is a separate recurrence
+ * bundle and never broadens the generic M20 project export scope.
+ */
+export async function exportSelectedRecurrence(
+  sql,
+  recurrenceId,
+  { outputDirectory, generatedAt, ownerKey = OWNER_KEY } = {},
+) {
+  if (ownerKey !== OWNER_KEY)
+    throw new ProjectExportReadError(
+      "unsupported_owner_scope",
+      "recurrence export is limited to the local owner",
+    );
+  try {
+    return await exportRecurrenceBundle({
+      sql,
+      recurrenceId,
+      outputDirectory,
+      generatedAt,
     });
   } catch (error) {
     if (error?.name === "RecurrenceProfileError")

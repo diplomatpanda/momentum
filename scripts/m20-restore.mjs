@@ -1,5 +1,9 @@
 import { canonicalJson, provenance, validateBundle } from "./m20-export.mjs";
 import {
+  restoreRecurrenceBundle,
+  validateRecurrenceBundle,
+} from "./m13-recurrence-portable.mjs";
+import {
   GALLERY_OCCURRENCE_MIGRATION,
   insertGalleryOccurrenceRow,
   readGalleryOccurrenceRows,
@@ -1811,6 +1815,18 @@ export async function restoreToDisposable({
   });
 }
 
+/**
+ * Restore a recurrence bundle only into the factory-approved disposable
+ * database connection. This keeps recurrence writes behind the same explicit
+ * restore boundary as the generic M20 owner export.
+ */
+export async function restoreSelectedRecurrenceToDisposable({
+  sandbox,
+  bundleDirectory,
+}) {
+  return restoreRecurrenceBundle({ sandbox, bundleDirectory });
+}
+
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
@@ -1818,7 +1834,30 @@ if (
   const args = process.argv.slice(2);
   const bundleIndex = args.indexOf("--bundle");
   const bundle = bundleIndex >= 0 ? args[bundleIndex + 1] : undefined;
-  if (!args.includes("--dry-run") || !bundle) {
+  if (args.includes("--recurrence")) {
+    if (!bundle) {
+      console.error(
+        "Usage: node scripts/m20-restore.mjs --recurrence --bundle <recurrence-bundle>",
+      );
+      process.exitCode = 2;
+    } else {
+      validateRecurrenceBundle(bundle)
+        .then(({ manifest }) =>
+          console.log(
+            JSON.stringify({
+              mode: "dry-run",
+              recurrenceId: manifest.recurrenceId,
+              recordCount: manifest.recordCount,
+              recordsSha256: manifest.recordsSha256,
+            }),
+          ),
+        )
+        .catch((error) => {
+          console.error(error instanceof Error ? error.message : error);
+          process.exitCode = 1;
+        });
+    }
+  } else if (!args.includes("--dry-run") || !bundle) {
     console.error(
       "Usage: node scripts/m20-restore.mjs --dry-run --bundle <validated-bundle>",
     );
