@@ -38,24 +38,26 @@ test(
   "M26 ledger database invariants reject cross-batch receipts and receipt mutation",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
   async () => {
-    await withDisposableDatabase("momentum_m26_receipt_constraints", async (database) => {
-      const batchA = randomUUID();
-      const batchB = randomUUID();
-      const entryA = randomUUID();
-      const entryA2 = randomUUID();
-      const entryB = randomUUID();
-      const batchValues = (id, suffix) => [
-        id,
-        `m26-test-${suffix}`,
-        `${suffix}`.repeat(64),
-        `${suffix}`.repeat(64),
-        `${suffix}`.repeat(64),
-      ];
-      for (const [id, suffix] of [
-        [batchA, "a"],
-        [batchB, "b"],
-      ]) {
-        await database.sql`
+    await withDisposableDatabase(
+      "momentum_m26_receipt_fks",
+      async (database) => {
+        const batchA = randomUUID();
+        const batchB = randomUUID();
+        const entryA = randomUUID();
+        const entryA2 = randomUUID();
+        const entryB = randomUUID();
+        const batchValues = (id, suffix) => [
+          id,
+          `m26-test-${suffix}`,
+          `${suffix}`.repeat(64),
+          `${suffix}`.repeat(64),
+          `${suffix}`.repeat(64),
+        ];
+        for (const [id, suffix] of [
+          [batchA, "a"],
+          [batchB, "b"],
+        ]) {
+          await database.sql`
           INSERT INTO import_batches
             (id, schema_version, source_kind, fixture_revision,
              source_fingerprint, manifest_checksum, mapping_fingerprint,
@@ -65,9 +67,9 @@ test(
              ${batchValues(id, suffix)[2]}, ${batchValues(id, suffix)[3]},
              ${batchValues(id, suffix)[4]}, '{}'::jsonb, ${"f".repeat(64)})
         `;
-      }
-      const insertEntry = async (id, batchId, sequence, sourceKey) => {
-        await database.sql`
+        }
+        const insertEntry = async (id, batchId, sequence, sourceKey) => {
+          await database.sql`
           INSERT INTO import_ledger_entries
             (id, batch_id, sequence, source_key, entry_kind, source_path,
              source_checksum, planned_fingerprint, decision)
@@ -75,21 +77,21 @@ test(
             (${id}, ${batchId}, ${sequence}, ${sourceKey}, 'project', 'projects/test.md',
              ${"1".repeat(64)}, ${"2".repeat(64)}, 'create')
         `;
-      };
-      await insertEntry(entryA, batchA, 1, "vault:projects/A.md");
-      await insertEntry(entryA2, batchA, 2, "vault:projects/A-2.md");
-      await insertEntry(entryB, batchB, 1, "vault:projects/B.md");
+        };
+        await insertEntry(entryA, batchA, 1, "vault:projects/A.md");
+        await insertEntry(entryA2, batchA, 2, "vault:projects/A-2.md");
+        await insertEntry(entryB, batchB, 1, "vault:projects/B.md");
 
-      const receiptValues = (batchId, entryId, sequence, requestId) => ({
-        id: randomUUID(),
-        batchId,
-        entryId,
-        sequence,
-        requestId,
-      });
-      const crossBatch = receiptValues(batchA, entryB, 1, randomUUID());
-      await assert.rejects(
-        database.sql`
+        const receiptValues = (batchId, entryId, sequence, requestId) => ({
+          id: randomUUID(),
+          batchId,
+          entryId,
+          sequence,
+          requestId,
+        });
+        const crossBatch = receiptValues(batchA, entryB, 1, randomUUID());
+        await assert.rejects(
+          database.sql`
           INSERT INTO import_operation_receipts
             (id, batch_id, sequence, entry_id, operation, request_id, result,
              receipt_checksum)
@@ -98,11 +100,11 @@ test(
              ${crossBatch.entryId}, 'apply', ${crossBatch.requestId},
              'created', ${"3".repeat(64)})
         `,
-        /import_receipts_entry_sequence_batch_fk|foreign key/i,
-      );
-      const wrongSequence = receiptValues(batchA, entryA, 2, randomUUID());
-      await assert.rejects(
-        database.sql`
+          /import_receipts_entry_sequence_batch_fk|foreign key/i,
+        );
+        const wrongSequence = receiptValues(batchA, entryA, 2, randomUUID());
+        await assert.rejects(
+          database.sql`
           INSERT INTO import_operation_receipts
             (id, batch_id, sequence, entry_id, operation, request_id, result,
              receipt_checksum)
@@ -111,10 +113,10 @@ test(
              ${wrongSequence.entryId}, 'apply', ${wrongSequence.requestId},
              'created', ${"4".repeat(64)})
         `,
-        /import_receipts_sequence_batch_fk|foreign key/i,
-      );
-      const valid = receiptValues(batchA, entryA, 1, randomUUID());
-      await database.sql`
+          /import_receipts_sequence_batch_fk|foreign key/i,
+        );
+        const valid = receiptValues(batchA, entryA, 1, randomUUID());
+        await database.sql`
         INSERT INTO import_operation_receipts
           (id, batch_id, sequence, entry_id, operation, request_id, result,
            receipt_checksum)
@@ -122,22 +124,23 @@ test(
           (${valid.id}, ${valid.batchId}, ${valid.sequence}, ${valid.entryId},
            'apply', ${valid.requestId}, 'created', ${"5".repeat(64)})
       `;
-      await assert.rejects(
-        database.sql`
+        await assert.rejects(
+          database.sql`
           UPDATE import_operation_receipts
           SET result = 'failed' WHERE id = ${valid.id}
         `,
-        /append-only/,
-      );
-      await assert.rejects(
-        database.sql`DELETE FROM import_operation_receipts WHERE id = ${valid.id}`,
-        /append-only/,
-      );
-      const [retained] = await database.sql`
+          /append-only/,
+        );
+        await assert.rejects(
+          database.sql`DELETE FROM import_operation_receipts WHERE id = ${valid.id}`,
+          /append-only/,
+        );
+        const [retained] = await database.sql`
         SELECT result FROM import_operation_receipts WHERE id = ${valid.id}
       `;
-      assert.equal(retained.result, "created");
-    });
+        assert.equal(retained.result, "created");
+      },
+    );
   },
 );
 

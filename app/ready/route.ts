@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger')`,
     );
-    if (migration.length !== 25)
+    if (migration.length !== 26)
       throw new Error("Required migrations are not applied");
     await db.execute(
       sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version FROM content_items LIMIT 0`,
@@ -104,6 +104,18 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT owner_key, request_id, collection_id, action, payload_hash, result, created_at FROM review_collection_action_receipts LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, source_kind, state, lease_fence, manifest_checksum FROM import_batches LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, batch_id, sequence, source_key, status, planned_fingerprint FROM import_ledger_entries LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT batch_id, checksum_sha256, lease_fence, state FROM import_blob_leases LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT batch_id, entry_id, sequence, operation, request_id, receipt_checksum FROM import_operation_receipts LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, owner_key, template_id, name, role, purpose, instructions, specialties, enabled, version, created_at, updated_at FROM agents LIMIT 0`,
