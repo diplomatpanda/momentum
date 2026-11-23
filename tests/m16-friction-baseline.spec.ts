@@ -486,8 +486,9 @@ async function capture(
       page.getByRole("heading", { name: "Library", exact: true }),
     ).toBeVisible();
     await page.locator(`a[href="/library/${item!.id}"]`).click();
+    await expect(page).toHaveURL(new RegExp(`/library/${item!.id}$`));
     await expect(
-      page.getByRole("heading", { name: item!.title }),
+      page.getByRole("heading", { name: item!.title, level: 1 }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Make quest" }).click();
     const dialog = page.getByRole("dialog", { name: "Make quest" });
