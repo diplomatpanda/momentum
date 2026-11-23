@@ -17,7 +17,7 @@
     "format:check": "prettier . --check",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "playwright test",
-    "test:worker": "npm run worker:build && node --test tests/worker-lifecycle.mjs tests/harness-worker.mjs tests/workstation-worker.mjs tests/m18-harness-fixtures.mjs tests/m18-controls.mjs",
+    "test:worker": "npm run worker:build && node --test tests/worker-lifecycle.mjs tests/harness-worker.mjs tests/workstation-worker.mjs tests/m18-harness-fixtures.mjs tests/m18-controls.mjs tests/m18-candidate-probe.mjs",
     "test:m18-candidates": "npm run worker:build && node --test tests/m18-candidate-probe.mjs",
     "m18:candidates": "npm run worker:build && node scripts/m18-candidate-probe.mjs",
     "test:adapters": "npm run worker:build && node --test tests/opencode-adapter.mjs tests/opencode-go-gateway.mjs",

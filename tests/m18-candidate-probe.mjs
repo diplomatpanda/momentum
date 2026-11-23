@@ -2,9 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   M18_CANDIDATES,
+  compareArtifactDigest,
   evaluateAllCandidates,
   evaluateCandidate,
 } from "../scripts/m18-candidate-probe.mjs";
+
+const OFFLINE_ENVIRONMENT = {
+  docker: { available: false, serverVersion: null },
+  python: { available: false, version: null },
+  exactRuntimeImagesChecked: false,
+  exactRuntimeImages: {
+    hermes: { image: null, present: false, digest: null },
+    octop: { image: null, present: false, digest: null },
+  },
+  paidModelsContacted: false,
+  workspaceMounted: false,
+  credentialsLoaded: false,
+  socketsExposed: false,
+};
 
 test("M18 candidates are pinned to official source revisions", () => {
   assert.equal(M18_CANDIDATES.hermes.version, "0.23.1");
@@ -33,6 +48,7 @@ test("M18 candidates are pinned to official source revisions", () => {
 test("offline candidate probes exercise lifecycle controls without provider access", () => {
   const reports = evaluateAllCandidates({
     roles: ["research", "drafting", "planning"],
+    environmentEvidence: OFFLINE_ENVIRONMENT,
   });
   assert.deepEqual(
     reports.map(({ candidate }) => candidate.id),
@@ -44,6 +60,8 @@ test("offline candidate probes exercise lifecycle controls without provider acce
     assert.equal(report.evidenceKind, "fixture-only");
     assert.equal(report.runtime.status, "not_launched");
     assert.equal(report.runtime.artifactPresent, false);
+    assert.equal(report.artifactCheck.status, "unknown");
+    assert.equal(report.artifactCheck.comparable, false);
     assert.equal(report.decision, "defer");
     assert.equal(report.evidence.paidModelsContacted, false);
     assert.equal(report.evidence.workspaceMounted, false);
@@ -64,6 +82,27 @@ test("offline candidate probes exercise lifecycle controls without provider acce
         report.candidate.artifact.ref.startsWith("https://"),
     );
   }
+});
+
+test("artifact digest checks distinguish match, mismatch, and unknown", () => {
+  const expectedHermes =
+    "sha256:1a355ebc8981a4b72a28f4e47e347ba4f0f172b43dc876e5768d175a07c67b22";
+  assert.equal(compareArtifactDigest("hermes", expectedHermes).status, "match");
+  assert.equal(
+    compareArtifactDigest("hermes", "sha256:" + "0".repeat(64)).status,
+    "mismatch",
+  );
+  assert.equal(
+    compareArtifactDigest("hermes", "nousresearch/hermes-agent:v0.23.1").status,
+    "unknown",
+  );
+  assert.equal(
+    compareArtifactDigest("hermes", "nousresearch/hermes-agent:v0.23.1")
+      .comparable,
+    false,
+  );
+  assert.equal(compareArtifactDigest("octop", null).status, "unknown");
+  assert.equal(compareArtifactDigest("octop", null).comparable, false);
 });
 
 test("candidate probe rejects unknown roles and candidates", () => {

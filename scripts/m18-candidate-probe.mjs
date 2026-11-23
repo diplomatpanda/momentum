@@ -69,6 +69,12 @@ export const M18_CANDIDATES = Object.freeze({
 
 const PRIVATE_SENTINEL = "private-fixture-input-must-not-leak";
 const ROLE_IDS = new Set(["research", "drafting", "planning"]);
+const EXPECTED_ARTIFACT_DIGESTS = Object.freeze({
+  hermes:
+    "sha256:1a355ebc8981a4b72a28f4e47e347ba4f0f172b43dc876e5768d175a07c67b22",
+  octop:
+    "sha256:e9c27d11508f1f091d84c2edc425cf6dbe943f28eb584c85af74ad24e6203b8e",
+});
 
 function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
@@ -194,6 +200,32 @@ export class OfflineLifecycleFixture {
 
 function check(name, passed, details = undefined) {
   return { name, passed: Boolean(passed), ...(details ? { details } : {}) };
+}
+
+function normalizeDigest(value) {
+  if (typeof value !== "string") return null;
+  const digest = value.includes("@")
+    ? value.slice(value.lastIndexOf("@") + 1)
+    : value;
+  return /^sha256:[0-9a-f]{64}$/.test(digest) ? digest : null;
+}
+
+/** Compare an observed immutable digest without treating a mutable tag as proof. */
+export function compareArtifactDigest(candidateId, observedDigest) {
+  const expectedDigest = EXPECTED_ARTIFACT_DIGESTS[candidateId];
+  if (!expectedDigest) throw new Error(`Unknown M18 candidate: ${candidateId}`);
+  const observed = normalizeDigest(observedDigest);
+  return {
+    expectedDigest,
+    observedDigest: observed,
+    comparable: observed !== null,
+    status:
+      observed === null
+        ? "unknown"
+        : observed === expectedDigest
+          ? "match"
+          : "mismatch",
+  };
 }
 
 function runChecks(candidate, fixture) {
@@ -382,9 +414,14 @@ function environmentEvidence() {
   }
   const exactRuntimeImages = {};
   for (const [id, image] of Object.entries({
-    hermes: "nousresearch/hermes-agent:v0.23.1",
-    octop: "tencentcloud/octop:v1.0.3b5",
+    hermes:
+      "nousresearch/hermes-agent@sha256:1a355ebc8981a4b72a28f4e47e347ba4f0f172b43dc876e5768d175a07c67b22",
+    octop: null,
   })) {
+    if (!image) {
+      exactRuntimeImages[id] = { image: null, present: false, digest: null };
+      continue;
+    }
     try {
       const digest = execFileSync(
         "docker",
@@ -425,13 +462,15 @@ export function evaluateCandidate(candidateId, options = {}) {
     if (!ROLE_IDS.has(role)) throw new Error(`Unknown M18 role: ${role}`);
     return M18_FIXTURES.find((fixture) => fixture.role === role);
   });
+  const evidence = options.environmentEvidence ?? environmentEvidence();
   const runs = fixtures.map((fixture) => runChecks(candidate, fixture));
   const checks = runs.flatMap((run) => run.checks);
   const passed = checks.filter(({ passed: value }) => value).length;
-  const runtimeArtifact =
+  const observedArtifact =
     candidate.id === "hermes"
-      ? environmentEvidence().exactRuntimeImages.hermes
-      : { present: false, digest: null };
+      ? evidence.exactRuntimeImages.hermes.digest
+      : null;
+  const artifactCheck = compareArtifactDigest(candidate.id, observedArtifact);
   return {
     schemaVersion: 1,
     probe: "m18-03-candidate-offline-v1",
@@ -447,11 +486,12 @@ export function evaluateCandidate(candidateId, options = {}) {
     },
     mode: "deterministic-local-model-fixture",
     evidenceKind: "fixture-only",
-    evidence: environmentEvidence(),
+    evidence,
+    artifactCheck,
     runtime: {
       status: "not_launched",
-      artifactPresent: runtimeArtifact.present,
-      artifactDigest: runtimeArtifact.digest,
+      artifactPresent: artifactCheck.status === "match",
+      artifactDigest: artifactCheck.observedDigest,
     },
     checks: {
       passed,

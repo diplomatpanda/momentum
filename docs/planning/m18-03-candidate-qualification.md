@@ -48,6 +48,10 @@ results, and synthetic artifact text. It labels all lifecycle results
 `evidenceKind: fixture-only`; they are not vendor-runtime claims. Usage is
 `unknown` because no model is contacted. The `runtime.status` field remains
 `not_launched` until an exact artifact is present and all sandbox gates pass.
+`artifactCheck` reports the expected pinned digest, an observed digest only
+when the exact digest reference was inspected, and `match`, `mismatch`, or
+`unknown`. A mutable version tag alone cannot produce `match`; Octop currently
+has no comparable local runtime observation and therefore reports `unknown`.
 
 ## Current local evidence and decision
 
@@ -109,6 +113,10 @@ npm run test:m18-candidates
 npm run worker:build
 node scripts/m18-candidate-probe.mjs > m18-candidate-report.json
 ```
+
+The same offline fixture test is included in `npm run test:worker` with a
+Docker-free environment injected, so the standard worker fixture gate does not
+require local Docker, network access, or candidate artifacts.
 
 The JSON report must be reviewed before any future runtime rehearsal. A future
 rehearsal must provide an exact pinned artifact or checkout, a disposable

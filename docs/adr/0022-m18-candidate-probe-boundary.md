@@ -1,4 +1,4 @@
-# ADR 0015 — M18 candidate probe boundary
+# ADR 0022 — M18 candidate probe boundary
 
 ## Status
 
