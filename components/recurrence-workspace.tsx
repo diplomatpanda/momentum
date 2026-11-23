@@ -629,8 +629,7 @@ export function RecurrenceWorkspace({
           <p className="eyebrow">Quest planning</p>
           <h1 tabIndex={-1}>Recurrence</h1>
           <p className="workspace-subtitle">
-            Review civil dates for a reusable quest routine. Every change stays
-            explicit and reversible.
+            Preview dates from a template, then choose which ones to create.
           </p>
         </div>
         <div className="workspace-actions">
