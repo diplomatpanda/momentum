@@ -491,7 +491,18 @@ function useDialogFocus(
       event.preventDefault();
       onClose();
     };
-    const onTab = (event: KeyboardEvent) => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.isComposing &&
+        !event.defaultPrevented
+      ) {
+        // A populated native search input clears itself on Escape before the
+        // dialog gets a cancel event. Honor the dialog's close shortcut.
+        event.preventDefault();
+        onClose();
+        return;
+      }
       if (event.key !== "Tab") return;
       const controls = [
         ...dialog.querySelectorAll<HTMLElement>(
@@ -510,10 +521,10 @@ function useDialogFocus(
       }
     };
     dialog.addEventListener("cancel", onCancel);
-    dialog.addEventListener("keydown", onTab);
+    dialog.addEventListener("keydown", onKeyDown);
     return () => {
       dialog.removeEventListener("cancel", onCancel);
-      dialog.removeEventListener("keydown", onTab);
+      dialog.removeEventListener("keydown", onKeyDown);
       if (dialog.open) dialog.close();
       opener?.focus();
     };
