@@ -444,8 +444,14 @@ test("native People editor keeps same-name identities separate on desktop and ph
     page.locator(".people-card").filter({ hasText: "UI alias to remove" }),
   ).toHaveCount(0);
 
-  await review.getByRole("button", { name: "Keep separate" }).click();
-  await expect(review).toContainText("Status: keep separate");
+  const sameNameCandidate = review
+    .locator(".people-candidate")
+    .filter({ hasText: displayName });
+  await expect(sameNameCandidate).toHaveCount(1);
+  await sameNameCandidate
+    .getByRole("button", { name: "Keep separate" })
+    .click();
+  await expect(sameNameCandidate).toContainText("Status: keep separate");
   const search = await request.get(
     `/api/search?q=${encodeURIComponent(displayName)}`,
   );
