@@ -109,6 +109,9 @@ test("recovers an exact checkpoint and ranks actionable quests after a pause", a
       .getByRole("button", { name: "Resume project", exact: true })
       .click();
     await expect(recap.getByText("Resumed the project.")).toBeVisible();
+    await expect(recap.getByRole("status")).toHaveText(
+      "Project is now active.",
+    );
     await expect(
       recap.getByRole("heading", { name: "Resume", exact: true }),
     ).toBeFocused();

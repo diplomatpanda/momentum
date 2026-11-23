@@ -911,7 +911,7 @@ export function SimulationRun({ runId }: { runId: string }) {
   } | null>(null);
 
   const load = useCallback(
-    async (conflictFocus?: Element | null) => {
+    async (previousControl?: Element | null, keepError = false) => {
       detailRequest.current?.controller.abort();
       const sequence = (detailRequest.current?.sequence ?? 0) + 1;
       const controller = new AbortController();
@@ -923,16 +923,16 @@ export function SimulationRun({ runId }: { runId: string }) {
         );
         if (!mounted.current || detailRequest.current?.sequence !== sequence)
           return;
-        focusBeforeRefresh.current = conflictFocus ?? null;
+        focusBeforeRefresh.current = previousControl ?? null;
         setPayload(result);
-        if (conflictFocus === undefined) setError("");
+        if (!keepError) setError("");
       } catch (failure) {
         if (failure instanceof DOMException && failure.name === "AbortError") {
           return;
         }
         if (!mounted.current || detailRequest.current?.sequence !== sequence)
           return;
-        if (conflictFocus === undefined) {
+        if (!keepError) {
           setError(
             failure instanceof Error
               ? failure.message
@@ -1002,11 +1002,11 @@ export function SimulationRun({ runId }: { runId: string }) {
             assignment,
           }),
         });
-        await load();
+        await load(focusedAction);
       } catch (failure) {
         if (failure instanceof ApiRequestError && failure.status === 409) {
           if (mounted.current) setError(failure.message);
-          await load(focusedAction);
+          await load(focusedAction, true);
           return;
         }
         setError(

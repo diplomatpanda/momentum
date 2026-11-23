@@ -383,30 +383,32 @@ export function StandaloneCapture({
               </a>
             )}
           </div>
-          {status && (
-            <p className="form-note" role="status">
-              {status}
-              {savedCapture && (
-                <button
-                  type="button"
-                  className="toast-undo"
-                  onClick={() => void undoSavedCapture()}
-                >
-                  Undo
-                </button>
-              )}
-              {conflict && (
-                <button
-                  type="button"
-                  className="button button-ghost"
-                  onClick={() => void retryQueuedCapture()}
-                  disabled={saving}
-                >
-                  Retry sync
-                </button>
-              )}
-            </p>
-          )}
+          <div className={status ? "form-note" : "sr-only"}>
+            <span role="status">{status}</span>
+            {status && (
+              <>
+                {savedCapture && (
+                  <button
+                    type="button"
+                    className="toast-undo"
+                    onClick={() => void undoSavedCapture()}
+                  >
+                    Undo
+                  </button>
+                )}
+                {conflict && (
+                  <button
+                    type="button"
+                    className="button button-ghost"
+                    onClick={() => void retryQueuedCapture()}
+                    disabled={saving}
+                  >
+                    Retry sync
+                  </button>
+                )}
+              </>
+            )}
+          </div>
           {error && (
             <p className="form-note" role="alert">
               {error} Your draft remains unchanged.
