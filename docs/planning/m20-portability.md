@@ -76,6 +76,10 @@ provenance, and placeholders for missing and ambiguous embeds.
 Recovery for individual attachment records linked to multiple notes or
 agent artifacts remains an M20 follow-up.
 
+M13 adds [owner-selected recurrence recovery](m13-02-recurrence-recovery-schema-gate.md)
+for a series and its supported canonical records. The clean restore proof
+covers both project and quest series, including history before a series edit.
+
 Imported embed evidence, additional record families and recovery of the
 accepted M26 pilot are open.
 

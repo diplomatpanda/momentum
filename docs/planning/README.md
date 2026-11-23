@@ -4,7 +4,7 @@ These briefs describe the acceptance criteria and dependencies for each Momentum
 
 ## Where to begin
 
-The active work includes recurrence, reviewed Movement proposals, owner-selected project recovery, generated collections, gallery editing and recovery, People follow-ups, and the vault pilot. Keep independent work moving, then exercise the supported workflows and a clean restore before an owner-approved batch cutover.
+The active work includes reviewed Movement proposals, owner-selected project recovery, generated collections, gallery editing and recovery, People follow-ups, and the vault pilot. Keep independent work moving, then exercise the supported workflows and a clean restore before an owner-approved batch cutover.
 
 | Brief | State or next reviewable task | Dependency or handoff |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ The active work includes recurrence, reviewed Movement proposals, owner-selected
 | [M10 · Maintainability](m10-maintainability.md) | Complete. Durable capture and stale review recovery are live. | M11 reuses the capture and update checks. |
 | [M11 · PWA and offline work](m11-offline-work.md) | Complete. Selected project and quest copies and the offline reader are live. | M15 and M16 can use the verified offline states. |
 | [M12 · Project continuity](m12-project-continuity.md) | Factual project overview and checkpoint conflict recovery are live on private Unraid. | M13 extends the existing quest eligibility with prerequisites. |
-| [M13 · Quest planning](m13-quest-planning.md) | Dependencies, grouping, reviewed templates, and Portfolio are live. Recurrence is next. | Use M12 project continuity and prove reviewed dates, active-run protection, and recovery. |
+| [M13 · Quest planning](m13-quest-planning.md) | Complete. Dependencies, grouping, reviewed templates, one-date recurrence and Portfolio are live. | M17 can use the checked quest breakdown and M20 can reuse the selected-series recovery proof. |
 | [M15 · UX and accessibility](m15-ux-accessibility.md) | Complete. Core journey and accessibility evidence is available. | Reuse its measured journeys for M16 and later interface work. |
 | [M16 · Everyday friction](m16-friction.md) | Complete. Faster capture, resume, and review are live. | Preserve Undo, canonical context, and explicit review. |
 | [M17 · Movement assistant](m17-movement.md) | The factual briefing and guide history are live. Reviewed coordinator proposals remain open. | Use M13 breakdown and M21 preflight and revision review. |

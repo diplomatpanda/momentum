@@ -1,4 +1,10 @@
-# M13-02 — Recurrence contract (proposal)
+# M13-02 — Original recurrence contract
+
+The proposal below records the design review before implementation.
+For the released behavior and verification, see the
+[M13 closeout](m13-quest-planning.md#recurrence-and-milestone-completion),
+[schedule ADR](../adr/0028-recurrence-dal-schedule-create.md) and
+[recurrence recovery contract](m13-02-recurrence-recovery-schema-gate.md).
 
 ## Status and boundary
 
