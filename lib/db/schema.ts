@@ -9,6 +9,7 @@ import {
   jsonb,
   boolean,
   primaryKey,
+  foreignKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -94,6 +95,14 @@ export const contentItemAttachments = pgTable(
       .defaultNow(),
   },
   (table) => ({
+    blobFk: foreignKey({
+      columns: [table.ownerKey, table.checksumSha256],
+      foreignColumns: [
+        contentAssetBlobs.ownerKey,
+        contentAssetBlobs.checksumSha256,
+      ],
+      name: "content_item_attachments_blob_fk",
+    }),
     itemPositionIdx: index("content_item_attachments_item_position_idx").on(
       table.ownerKey,
       table.contentItemId,

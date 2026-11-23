@@ -16,6 +16,7 @@ const {
   publishStagedAsset,
   readPublishedAsset,
   stageAssetBytes,
+  stagingNameForChecksum,
 } = await import("../lib/asset-storage.ts");
 
 const fixtures = [
@@ -109,4 +110,35 @@ test("M24 rejects traversal, oversized, missing, symlink and hard-linked sources
   } catch (error) {
     if (error?.code !== "EPERM") throw error;
   }
+});
+
+test("M24 publication replays valid stages and tolerates concurrent publish", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "momentum-m24-replay-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = root;
+  process.env.MOMENTUM_ASSET_MAX_BYTES = "64";
+  const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 42]);
+  const checksum = checksumForBytes(bytes);
+  const stagingName = stagingNameForChecksum(checksum);
+  const staged = await stageAssetBytes(bytes, checksum, stagingName);
+  const replayed = await stageAssetBytes(bytes, checksum, stagingName);
+  assert.equal(replayed.stagingName, stagingName);
+  const published = await Promise.all([
+    publishStagedAsset(staged),
+    publishStagedAsset(replayed),
+  ]);
+  assert.deepEqual(
+    published.map((entry) => entry.state),
+    ["published", "published"],
+  );
+  assert.ok(published.every((entry) => entry.path === staged.path));
+  const stalePathReplay = await publishStagedAsset({
+    ...staged,
+    path: path.join(root, "attacker-controlled-path"),
+  });
+  assert.equal(stalePathReplay.path, staged.path);
+  assert.deepEqual(
+    Buffer.from(await readPublishedAsset(checksum)),
+    Buffer.from(bytes),
+  );
 });

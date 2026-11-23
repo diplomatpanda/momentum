@@ -1,4 +1,3 @@
-import { getContentItem } from "../../../../../../lib/db/library";
 import {
   CANONICAL_ASSET_OWNER,
   getContentItemAttachment,
@@ -6,6 +5,7 @@ import {
 import { isItemId } from "../../../../../../lib/db/http";
 import {
   AssetStorageError,
+  detectMediaType,
   isSafeInlineMediaType,
   readPublishedAsset,
 } from "../../../../../../lib/asset-storage";
@@ -19,9 +19,7 @@ export async function GET(_: Request, context: Context) {
   if (!isItemId(id) || !isItemId(attachmentId))
     return Response.json({ error: "Attachment not found." }, { status: 404 });
   try {
-    // Reading archived items is intentional: archive is reversible and sources stay readable.
-    if (!(await getContentItem(id, "all")))
-      return Response.json({ error: "Attachment not found." }, { status: 404 });
+    // The owner-safe DAL join intentionally includes archived parent items.
     const attachment = await getContentItemAttachment(
       id,
       attachmentId,
@@ -30,6 +28,14 @@ export async function GET(_: Request, context: Context) {
     if (!attachment)
       return Response.json({ error: "Attachment not found." }, { status: 404 });
     const bytes = await readPublishedAsset(attachment.checksumSha256);
+    if (
+      bytes.byteLength !== attachment.byteSize ||
+      detectMediaType(bytes) !== attachment.detectedMediaType
+    )
+      return Response.json(
+        { error: "Asset bytes are unavailable." },
+        { status: 404 },
+      );
     const inline = isSafeInlineMediaType(attachment.detectedMediaType);
     const contentType = inline
       ? attachment.detectedMediaType

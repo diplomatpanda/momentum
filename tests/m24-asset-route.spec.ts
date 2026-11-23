@@ -5,6 +5,7 @@ import { writeFile } from "node:fs/promises";
 import {
   checksumForBytes,
   publishAssetBytes,
+  stageAssetBytes,
   stagingNameForChecksum,
 } from "../lib/asset-storage";
 import { isLocalTestTarget } from "./local-test-target";
@@ -155,8 +156,45 @@ test("attachment delivery preserves archived sources and fails closed for bad by
       "content-disposition": `attachment; filename="${video.checksum}"`,
       "x-content-type-options": "nosniff",
     });
+    const stagedBytes = Uint8Array.from([
+      137,
+      80,
+      78,
+      71,
+      13,
+      10,
+      26,
+      10,
+      ...randomUUID()
+        .split("")
+        .map((x) => x.charCodeAt(0)),
+    ]);
+    const staged = await stageAssetBytes(stagedBytes);
+    const stagedAttachmentId = randomUUID();
+    await sql`
+      INSERT INTO content_asset_blobs (owner_key, checksum_sha256, byte_size, state, staging_name)
+      VALUES ('local', ${staged.checksum}, ${stagedBytes.byteLength}, 'staged', ${staged.stagingName})
+    `;
+    await sql`
+      INSERT INTO content_item_attachments
+        (id, owner_key, content_item_id, source_key, original_reference,
+         detected_media_type, checksum_sha256, byte_size, position)
+      VALUES (${stagedAttachmentId}, 'local', ${item.id}, 'embed:staged', 'attachments/staged.png',
+        'image/png', ${staged.checksum}, ${stagedBytes.byteLength}, 3)
+    `;
+    expect(
+      (
+        await request.get(
+          `/api/library/${item.id}/attachments/${stagedAttachmentId}`,
+        )
+      ).status(),
+    ).toBe(404);
     const wrongAttachment = randomUUID();
     const missingChecksum = checksumForBytes(Uint8Array.from([1, 2, 3]));
+    await sql`
+      INSERT INTO content_asset_blobs (owner_key, checksum_sha256, byte_size, state, staging_name)
+      VALUES ('local', ${missingChecksum}, 3, 'published', null)
+    `;
     await sql`
       INSERT INTO content_item_attachments
         (id, owner_key, content_item_id, source_key, original_reference,

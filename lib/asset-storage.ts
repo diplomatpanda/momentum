@@ -428,6 +428,16 @@ export async function stageAssetBytes(
       state: "staged",
     };
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      await openVerifiedFile(temporary, checksum, maxBytes);
+      return {
+        checksum,
+        byteSize: bytes.byteLength,
+        path: destination,
+        stagingName,
+        state: "staged",
+      };
+    }
     await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
   }
@@ -436,33 +446,53 @@ export async function stageAssetBytes(
 export async function publishStagedAsset(
   publication: StagedAsset,
 ): Promise<StagedAsset> {
+  const root = requireRoot();
+  const destination = blobPath(publication.checksum, root);
   if (publication.state === "published") {
-    await openVerifiedFile(
-      publication.path,
-      publication.checksum,
-      assetMaxBytes(),
-    );
-    return publication;
+    await openVerifiedFile(destination, publication.checksum, assetMaxBytes());
+    return {
+      ...publication,
+      path: destination,
+      stagingName: null,
+      state: "published",
+    };
   }
   if (!publication.stagingName)
     throw new AssetStorageError(
       "asset-source-invalid",
       "Staged asset has no staging name.",
     );
-  const root = requireRoot();
   validateStagingName(publication.stagingName, publication.checksum);
   await assertNoSymlinkAncestors(root);
   const stagingPath = path.join(root, ".staging", publication.stagingName);
-  await openVerifiedFile(stagingPath, publication.checksum, assetMaxBytes());
-  await rename(stagingPath, publication.path);
-  await syncDirectory(path.dirname(publication.path));
-  await syncDirectory(root);
-  await openVerifiedFile(
-    publication.path,
-    publication.checksum,
-    assetMaxBytes(),
-  );
-  return { ...publication, stagingName: null, state: "published" };
+  try {
+    await openVerifiedFile(stagingPath, publication.checksum, assetMaxBytes());
+  } catch (error) {
+    if (!(error instanceof AssetStorageError) || error.code !== "asset-missing")
+      throw error;
+    await openVerifiedFile(destination, publication.checksum, assetMaxBytes());
+    return {
+      ...publication,
+      path: destination,
+      stagingName: null,
+      state: "published",
+    };
+  }
+  try {
+    await rename(stagingPath, destination);
+    await syncDirectory(path.dirname(destination));
+    await syncDirectory(root);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    await openVerifiedFile(destination, publication.checksum, assetMaxBytes());
+  }
+  await openVerifiedFile(destination, publication.checksum, assetMaxBytes());
+  return {
+    ...publication,
+    path: destination,
+    stagingName: null,
+    state: "published",
+  };
 }
 
 export async function publishAssetBytes(

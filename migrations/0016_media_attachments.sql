@@ -31,6 +31,9 @@ CREATE TABLE content_item_attachments (
   version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT content_item_attachments_blob_fk
+    FOREIGN KEY (owner_key, checksum_sha256)
+    REFERENCES content_asset_blobs (owner_key, checksum_sha256),
   UNIQUE (owner_key, content_item_id, source_key),
   UNIQUE (owner_key, content_item_id, position)
 );

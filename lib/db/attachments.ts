@@ -236,6 +236,32 @@ export async function createContentItemAttachment(
     )
     .limit(1);
   if (!item) throw new Error("Library item not found.");
+  const [existing] = await db
+    .select()
+    .from(contentItemAttachments)
+    .where(
+      and(
+        eq(contentItemAttachments.ownerKey, CANONICAL_ASSET_OWNER),
+        eq(contentItemAttachments.contentItemId, valid.itemId),
+        eq(contentItemAttachments.sourceKey, valid.sourceKey),
+      ),
+    )
+    .limit(1);
+  if (existing) {
+    const same =
+      existing.originalReference === valid.originalReference &&
+      existing.sourceMediaType === (valid.sourceMediaType ?? null) &&
+      existing.detectedMediaType === valid.detectedMediaType &&
+      existing.checksumSha256 === valid.checksumSha256 &&
+      existing.byteSize === valid.byteSize &&
+      existing.position === valid.position &&
+      existing.caption === (valid.caption ?? null);
+    if (!same)
+      throw new Error(
+        "Attachment source key already exists with different metadata.",
+      );
+    return existing;
+  }
   const [row] = await db
     .insert(contentItemAttachments)
     .values({
@@ -253,8 +279,32 @@ export async function createContentItemAttachment(
       version: 1,
     })
     .returning();
-  if (!row) throw new Error("Attachment was not created.");
-  return row;
+  if (row) return row;
+  const [retry] = await db
+    .select()
+    .from(contentItemAttachments)
+    .where(
+      and(
+        eq(contentItemAttachments.ownerKey, CANONICAL_ASSET_OWNER),
+        eq(contentItemAttachments.contentItemId, valid.itemId),
+        eq(contentItemAttachments.sourceKey, valid.sourceKey),
+      ),
+    )
+    .limit(1);
+  if (!retry) throw new Error("Attachment was not created.");
+  const same =
+    retry.originalReference === valid.originalReference &&
+    retry.sourceMediaType === (valid.sourceMediaType ?? null) &&
+    retry.detectedMediaType === valid.detectedMediaType &&
+    retry.checksumSha256 === valid.checksumSha256 &&
+    retry.byteSize === valid.byteSize &&
+    retry.position === valid.position &&
+    retry.caption === (valid.caption ?? null);
+  if (!same)
+    throw new Error(
+      "Attachment source key already exists with different metadata.",
+    );
+  return retry;
 }
 
 export async function publishAndCreateContentItemAttachment(
@@ -327,8 +377,27 @@ export async function getContentItemAttachment(
   }
   const { db } = getDb();
   const [row] = await db
-    .select()
+    .select({ attachment: contentItemAttachments })
     .from(contentItemAttachments)
+    .innerJoin(
+      contentItems,
+      and(
+        eq(contentItems.id, contentItemAttachments.contentItemId),
+        eq(contentItems.ownerKey, ownerKey),
+      ),
+    )
+    .innerJoin(
+      contentAssetBlobs,
+      and(
+        eq(contentAssetBlobs.ownerKey, ownerKey),
+        eq(
+          contentAssetBlobs.checksumSha256,
+          contentItemAttachments.checksumSha256,
+        ),
+        eq(contentAssetBlobs.state, "published"),
+        eq(contentAssetBlobs.byteSize, contentItemAttachments.byteSize),
+      ),
+    )
     .where(
       and(
         eq(contentItemAttachments.id, attachmentId),
@@ -337,7 +406,7 @@ export async function getContentItemAttachment(
       ),
     )
     .limit(1);
-  return row ?? null;
+  return row?.attachment ?? null;
 }
 
 export async function updateContentItemAttachment(input: {
