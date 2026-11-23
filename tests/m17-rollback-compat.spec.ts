@@ -108,7 +108,7 @@ test("prior runtime fences an active Movement row before processing a known ques
       cleanup_pending: false,
     });
     await sql`UPDATE agent_runs
-      SET status='completed',finished_at=now(),next_step_at=now(),updated_at=now()
+      SET status='cancelled',finished_at=now(),next_step_at=now(),updated_at=now()
       WHERE id=${unsupportedRunId}`;
     await expect
       .poll(
@@ -121,7 +121,7 @@ test("prior runtime fences an active Movement row before processing a known ques
     const [unsupported] =
       await sql`SELECT status,next_step,version FROM agent_runs WHERE id=${unsupportedRunId}`;
     expect(unsupported).toMatchObject({
-      status: "completed",
+      status: "cancelled",
       next_step: 0,
       version: 1,
     });
@@ -160,7 +160,7 @@ test("prior runtime fences an active Movement row before processing a known ques
     const [unchanged] =
       await sql`SELECT status,next_step,version FROM agent_runs WHERE id=${unsupportedRunId}`;
     expect(unchanged).toMatchObject({
-      status: "queued",
+      status: "cancelled",
       next_step: 0,
       version: 1,
     });

@@ -156,7 +156,7 @@ test(
   "unsupported future runs cannot enter or renew the workstation relay",
   { timeout: 30_000 },
   () =>
-    withDatabase(async (sql) => {
+    withDatabase(async (sql, url) => {
       await allowSyntheticFutureRunKind(sql);
       const unsupported = await seed(sql);
       const unsupportedRequestId = randomUUID();
@@ -178,6 +178,20 @@ test(
       );
 
       const supported = await seed(sql);
+      const worker = createWorker(url);
+      try {
+        assert.deepEqual(await worker.runOnce(), {
+          processed: false,
+          status: "idle",
+        });
+        const [known] =
+          await sql`SELECT status FROM agent_runs WHERE id=${supported.runId}`;
+        assert.equal(known.status, "queued");
+      } finally {
+        await worker.sql.end({ timeout: 5 });
+      }
+      await sql`UPDATE agent_runs SET status='cancelled',finished_at=now()
+        WHERE id=${unsupported.runId}`;
       const supportedRequestId = randomUUID();
       const supportedExecutionKey = randomUUID();
       await sql`UPDATE agent_runs SET status='running',execution_key=${supportedExecutionKey},
@@ -196,6 +210,8 @@ test(
       const supportedDispatch = await claimWorkstationRequest(sql, runnerId);
       assert.equal(supportedDispatch?.runId, supported.runId);
       await requestWorkstationCancellation(sql, supportedRequestId);
+      await sql`UPDATE agent_runs SET status='cancelled',finished_at=now()
+        WHERE id=${supported.runId}`;
 
       const stale = await seed(sql);
       const staleRequestId = randomUUID();
