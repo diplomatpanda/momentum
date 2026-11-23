@@ -304,39 +304,42 @@ test.describe("M22 weekly shortlist contract", () => {
         await route.fulfill({ json: { week: remote } });
       });
     };
-    const secondContext = await browser.newContext({ baseURL });
+    const secondContext = await browser.newContext({
+      baseURL,
+      viewport: page.viewportSize(),
+    });
     const second = await secondContext.newPage();
+    const firstWeek = page.getByRole("region", { name: "Weekly quests" });
+    const secondWeek = second.getByRole("region", { name: "Weekly quests" });
     await installWeeklyMock(page);
     await installWeeklyMock(second);
     try {
       await page.goto("/quests");
       await second.goto("/quests");
-      await expect(
-        page.getByRole("heading", { name: "Weekly quests" }),
-      ).toBeVisible();
-      await expect(
-        second.getByRole("heading", { name: "Weekly quests" }),
-      ).toBeVisible();
-      const firstMove = page.getByRole("button", { name: "Move down" }).first();
+      await expect(firstWeek).toBeVisible();
+      await expect(secondWeek).toBeVisible();
+      const firstMove = firstWeek
+        .getByRole("button", { name: "Move down" })
+        .first();
       await firstMove.focus();
       await firstMove.press("Enter");
-      await page.getByRole("button", { name: "Save list" }).click();
-      await expect(
-        page.locator(".weekly-shortlist").getByRole("alert"),
-      ).toContainText("saved", {
+      await firstWeek.getByRole("button", { name: "Save list" }).click();
+      await expect(firstWeek.getByRole("alert")).toContainText("saved", {
         ignoreCase: true,
       });
 
-      await second.getByRole("button", { name: "Remove" }).last().click();
-      await second.getByRole("button", { name: "Save list" }).click();
-      await expect(
-        second.locator(".weekly-shortlist").getByRole("alert"),
-      ).toContainText("draft is preserved");
-      await expect(second.getByText("Saved version 2")).toBeVisible();
-      await expect(second.getByRole("link", { name: "UI Beta" })).toBeVisible();
-      await expect(second.getByRole("link", { name: "UI Alpha" })).toHaveCount(
-        0,
+      await secondWeek.getByRole("button", { name: "Remove" }).last().click();
+      await secondWeek.getByRole("button", { name: "Save list" }).click();
+      await expect(secondWeek.getByRole("alert")).toContainText(
+        "draft is preserved",
       );
+      await expect(secondWeek.getByText("Saved version 2")).toBeVisible();
+      await expect(
+        secondWeek.getByRole("link", { name: "UI Beta", exact: true }),
+      ).toBeVisible();
+      await expect(
+        secondWeek.getByRole("link", { name: "UI Alpha", exact: true }),
+      ).toHaveCount(0);
     } finally {
       await second.close();
       await secondContext.close();
