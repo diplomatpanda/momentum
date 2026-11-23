@@ -362,6 +362,7 @@ function mapDbRows(type, rows, { includeGrouping = false } = {}) {
                                 row.caption == null
                                   ? null
                                   : String(row.caption),
+                              version: number(row.version ?? 1),
                             }
                           : type === "note_relation"
                             ? {
@@ -1517,7 +1518,7 @@ async function insertRow(tx, row, { hasGroupingSchema = false } = {}) {
       if (!contentRef)
         throw new Error("media attachment content source is missing");
       return tx`INSERT INTO content_item_attachments(id,owner_key,content_item_id,source_key,original_reference,source_media_type,detected_media_type,checksum_sha256,byte_size,position,caption,version)
-        VALUES(${r.id},'local',${contentRef.id},${r.sourceKey},${r.originalReference},${r.sourceMediaType},${r.detectedMediaType},${r.checksumSha256},${r.byteSize},${r.position},${r.caption},1)`;
+        VALUES(${r.id},'local',${contentRef.id},${r.sourceKey},${r.originalReference},${r.sourceMediaType},${r.detectedMediaType},${r.checksumSha256},${r.byteSize},${r.position},${r.caption},${r.version ?? 1})`;
     }
     default:
       throw new Error(`unsupported restore record type: ${row.type}`);
@@ -1532,7 +1533,7 @@ async function insertMediaBlob(tx, media) {
 async function existingMediaRows(tx) {
   const rows = await tx`
     SELECT id,content_item_id,source_key,original_reference,source_media_type,
-      detected_media_type,checksum_sha256,byte_size,position,caption
+      detected_media_type,checksum_sha256,byte_size,position,caption,version
     FROM content_item_attachments
     WHERE owner_key='local'
     ORDER BY content_item_id,position,source_key,id
@@ -1571,6 +1572,7 @@ function mediaRecordComparable(record) {
     byteSize: record.byteSize,
     position: record.position,
     caption: record.caption,
+    version: record.version ?? 1,
   };
 }
 
@@ -1609,12 +1611,41 @@ export async function restoreToDisposable({
   bundleDirectory,
   disposable = false,
   assetRoot,
+  mediaProfile,
 }) {
   if (!disposable) throw new Error("restore requires disposable:true");
   const { requireRestoreSandboxCapability } =
     await import("../tests/disposable-database.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const plan = await buildRestorePlan(bundleDirectory);
+  if (mediaProfile !== undefined) {
+    const { validateMediaPortableProjection } =
+      await import("./m24-media-portable-profile.mjs");
+    const validatedProfile = validateMediaPortableProjection(mediaProfile);
+    const profileRows = validatedProfile.rows.filter(
+      (row) => row.type === "attachment",
+    );
+    const profileById = new Map(profileRows.map((row) => [row.id, row]));
+    if (
+      profileRows.length !== plan.mediaAttachments.length ||
+      plan.mediaAttachments.some((bundleRow) => {
+        const profileRow = profileById.get(bundleRow.id);
+        if (!profileRow) return true;
+        const profileRecord = { ...profileRow.record };
+        delete profileRecord.version;
+        return (
+          bundleRow.id !== profileRow.id ||
+          canonicalJson(bundleRow.record) !== canonicalJson(profileRecord)
+        );
+      })
+    )
+      throw new Error("named media profile does not match restore bundle");
+    plan.mediaAttachments = plan.mediaAttachments.map((row) => ({
+      ...row,
+      record: profileById.get(row.id).record,
+      recordSha256: profileById.get(row.id).recordSha256,
+    }));
+  }
   if (plan.unsupportedMediaAttachments.length) {
     const first = plan.unsupportedMediaAttachments[0];
     throw new Error(
