@@ -107,7 +107,7 @@ test("keeps People opt-in, bounded, stale-safe, and keyboard reachable", async (
   await expect(
     dialog.getByRole("link", { name: new RegExp(firstName) }),
   ).toBeVisible();
-  await expect(dialog.getByText(email, { exact: true })).toHaveCount(0);
+  await expect(dialog).not.toContainText(email);
 
   await peopleInput.fill(email);
   await expect(
@@ -152,7 +152,10 @@ test("keeps People opt-in, bounded, stale-safe, and keyboard reachable", async (
   await includeContacts.uncheck();
   releaseDelayedSearch();
   await delayedResponse;
-  await expect(dialog.getByText(email, { exact: true })).toHaveCount(0);
+  await expect(dialog).not.toContainText(email);
+  await expect(
+    dialog.getByRole("link", { name: new RegExp(firstName) }),
+  ).toHaveCount(0);
   await page.unroute("**/api/search/people");
   await includeContacts.check();
   await submit.click();
