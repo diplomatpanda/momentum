@@ -29,7 +29,59 @@ async function tempDirectory() {
   return mkdtemp(join(tmpdir(), "momentum-m20-restore-"));
 }
 
+// The disposable database starts at the current schema. Historical M20
+// profiles must remove the promoted M17 compatibility layer as well as its
+// later tables, otherwise exact migration/table inventory checks see a
+// reachable 0033/0034 schema in an intended pre-M17 target.
+async function removeMovementCoordinatorSchema(sql) {
+  await sql`DROP TRIGGER IF EXISTS m17_coordinator_accepted_run_guard ON agent_runs`;
+  await sql`DROP TRIGGER IF EXISTS m17_coordinator_acceptance_event_guard ON run_events`;
+  await sql`DROP INDEX IF EXISTS agent_runs_open_live_assistant_idx`;
+  await sql`DROP INDEX IF EXISTS agent_runs_open_coordinator_idx`;
+  await sql`DROP TABLE IF EXISTS coordinator_apply_results`;
+  await sql`DROP TABLE IF EXISTS coordinator_apply_receipts`;
+  await sql`DROP FUNCTION IF EXISTS m17_coordinator_apply_results_append_only()`;
+  await sql`ALTER TABLE agent_runs
+    DROP CONSTRAINT IF EXISTS agent_runs_assistant_kind_fk,
+    DROP CONSTRAINT IF EXISTS agent_runs_coordinator_shape_check,
+    DROP CONSTRAINT IF EXISTS agent_runs_coordinator_scope_check,
+    DROP CONSTRAINT IF EXISTS agent_runs_assistant_adapter_check`;
+  await sql`ALTER TABLE agent_runs
+    DROP CONSTRAINT IF EXISTS agent_runs_owner_id_kind_key CASCADE`;
+  await sql`ALTER TABLE agent_runs
+    DROP COLUMN IF EXISTS assistant_request_kind CASCADE`;
+  await sql`ALTER TABLE assistant_requests
+    DROP CONSTRAINT IF EXISTS assistant_requests_destination_kind_check,
+    DROP CONSTRAINT IF EXISTS assistant_requests_movement_scope_check,
+    DROP CONSTRAINT IF EXISTS assistant_requests_coordinator_scope_check,
+    DROP CONSTRAINT IF EXISTS assistant_requests_owner_id_kind_key,
+    DROP CONSTRAINT IF EXISTS assistant_requests_kind_check,
+    DROP CONSTRAINT IF EXISTS assistant_requests_destination_check`;
+  await sql`ALTER TABLE assistant_requests
+    ADD CONSTRAINT assistant_requests_kind_check CHECK (kind = 'guide'),
+    ADD CONSTRAINT assistant_requests_destination_check CHECK (destination = 'mock')`;
+  await sql`ALTER TABLE agent_runs
+    DROP CONSTRAINT IF EXISTS agent_runs_run_kind_check,
+    DROP CONSTRAINT IF EXISTS agent_runs_kind_target_check`;
+  await sql`ALTER TABLE agent_runs
+    ADD CONSTRAINT agent_runs_run_kind_check CHECK (
+      run_kind IN ('quest', 'library_enrichment', 'assistant_guide')
+    ),
+    ADD CONSTRAINT agent_runs_kind_target_check CHECK (
+      (run_kind = 'quest' AND quest_id IS NOT NULL AND content_item_id IS NULL AND assistant_request_id IS NULL)
+      OR (run_kind = 'library_enrichment' AND quest_id IS NULL AND content_item_id IS NOT NULL AND assistant_request_id IS NULL)
+      OR (run_kind = 'assistant_guide' AND quest_id IS NULL AND content_item_id IS NULL AND assistant_request_id IS NOT NULL)
+    )`;
+  await sql`DROP FUNCTION IF EXISTS m17_guard_coordinator_accepted_run()`;
+  await sql`DROP FUNCTION IF EXISTS m17_guard_coordinator_acceptance_event()`;
+  await sql`DROP FUNCTION IF EXISTS m17_movement_scope_valid(jsonb, text)`;
+  await sql`DROP FUNCTION IF EXISTS m17_coordinator_scope_valid(jsonb, boolean)`;
+  await sql`DELETE FROM schema_migrations
+    WHERE id IN ('0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts')`;
+}
+
 async function removeLedgerSchema(sql) {
+  await removeMovementCoordinatorSchema(sql);
   await sql`ALTER TABLE projects
     DROP COLUMN IF EXISTS recurrence_id,
     DROP COLUMN IF EXISTS recurrence_occurrence_key,
