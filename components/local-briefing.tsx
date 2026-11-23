@@ -69,7 +69,7 @@ export function LocalBriefing({ briefing }: { briefing: HideoutBriefing }) {
         <dl className="panel local-briefing-facts">
           {briefing.project && (
             <div className="local-briefing-fact">
-              <dt>Active work</dt>
+              <dt>Project</dt>
               <dd>
                 <Link href={`/quests/projects/${briefing.project.id}`}>
                   {briefing.project.name}

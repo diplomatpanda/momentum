@@ -106,16 +106,18 @@ test.describe("M17-02 local factual briefing", () => {
     });
     expect(activated.status()).toBe(200);
     const activeProject = (await activated.json()).project as Project;
+    let nextAction = "Review the source sample.";
     const checkpoint = await request.patch(`/api/projects/${project.id}`, {
       data: {
         version: activeProject.version,
         checkpoint: {
           lastDecision: "Keep the saved garden map.",
-          nextAction: "Review the source sample.",
+          nextAction,
         },
       },
     });
     expect(checkpoint.status()).toBe(200);
+    let saved = (await checkpoint.json()).project as Project;
     const blocker = await createBlockedQuest(
       request,
       project.id,
@@ -154,7 +156,7 @@ test.describe("M17-02 local factual briefing", () => {
           briefing.getByRole("link", { name: blocker.title, exact: true }),
         ).toHaveAttribute("href", `/quests/${blocker.id}`);
         await expect(
-          briefing.getByRole("link", { name: "Review the source sample." }),
+          briefing.getByRole("link", { name: nextAction, exact: true }),
         ).toHaveAttribute("href", `/quests/projects/${project.id}`);
         await expect(
           briefing.getByText("Pending review", { exact: true }),
@@ -165,6 +167,19 @@ test.describe("M17-02 local factual briefing", () => {
             .getByRole("link", { name: reviewQuest.title, exact: true }),
         ).toBeVisible();
 
+        const previousAction = nextAction;
+        nextAction = `Compare the revised source sample at ${width}px.`;
+        const changed = await request.patch(`/api/projects/${project.id}`, {
+          data: {
+            version: saved.version,
+            checkpoint: {
+              lastDecision: "Keep the saved garden map.",
+              nextAction,
+            },
+          },
+        });
+        expect(changed.ok()).toBeTruthy();
+        saved = (await changed.json()).project as Project;
         let writes = 0;
         const onRequest = (requestEvent: { method: () => string }) => {
           if (
@@ -175,8 +190,11 @@ test.describe("M17-02 local factual briefing", () => {
         page.on("request", onRequest);
         await briefing.getByRole("button", { name: "Refresh" }).click();
         await expect(
-          briefing.getByText(project.name, { exact: true }),
+          briefing.getByRole("link", { name: nextAction, exact: true }),
         ).toBeVisible();
+        await expect(
+          briefing.getByRole("link", { name: previousAction, exact: true }),
+        ).toHaveCount(0);
         page.off("request", onRequest);
         expect(writes).toBe(0);
 
@@ -196,9 +214,98 @@ test.describe("M17-02 local factual briefing", () => {
         ).toBeVisible();
         await expectNoOverflow(page);
       }
+
+      const actionable = await request.post("/api/quests", {
+        data: {
+          requestId: crypto.randomUUID(),
+          projectId: project.id,
+          title: `M17 next quest ${crypto.randomUUID()}`,
+        },
+      });
+      expect(actionable.status()).toBe(201);
+      const { quest } = (await actionable.json()) as { quest: Quest };
+      const started = await request.patch(`/api/quests/${quest.id}`, {
+        data: { version: quest.version, status: "in_progress" },
+      });
+      expect(started.ok()).toBeTruthy();
+      const decisionOnly = await request.patch(`/api/projects/${project.id}`, {
+        data: {
+          version: saved.version,
+          checkpoint: {
+            lastDecision: "Keep the saved garden map.",
+            nextAction: "",
+          },
+        },
+      });
+      expect(decisionOnly.ok()).toBeTruthy();
+      saved = (await decisionOnly.json()).project as Project;
+      await page.reload();
+      const briefing = page.getByRole("region", { name: "Local briefing" });
+      const next = page.getByRole("region", {
+        name: "Next quest",
+        exact: true,
+      });
+      await expect(
+        next.getByRole("heading", { name: quest.title }),
+      ).toBeVisible();
+      await expect(next.getByRole("link", { name: "Resume" })).toHaveAttribute(
+        "href",
+        `/quests/${quest.id}`,
+      );
+      await expect(
+        briefing.getByRole("link", { name: quest.title }),
+      ).toHaveCount(0);
+
+      const paused = await request.patch(`/api/projects/${project.id}`, {
+        data: { version: saved.version, state: "paused" },
+      });
+      expect(paused.ok()).toBeTruthy();
+      await page.reload();
+      await expect(
+        briefing.getByRole("link", { name: project.name }),
+      ).toBeVisible();
+      await expect(briefing.getByText("Paused", { exact: true })).toBeVisible();
+      await expect(
+        next.getByRole("heading", { name: quest.title }),
+      ).toHaveCount(0);
     } finally {
       await pendingReview.sql`DELETE FROM agent_runs WHERE id=${pendingReview.runId}`;
       await pendingReview.sql.end();
+      await archiveProject(request, project);
+    }
+  });
+
+  test("shows the empty state after archiving the only briefed project", async ({
+    page,
+    request,
+  }) => {
+    test.skip(
+      process.env.MOMENTUM_BRIEFING_EMPTY_TEST !== "1",
+      "Run this case against a dedicated fresh fixture database.",
+    );
+    const project = await createProject(
+      request,
+      `Archived ${crypto.randomUUID()}`,
+    );
+    try {
+      const saved = await request.patch(`/api/projects/${project.id}`, {
+        data: { version: project.version, state: "active" },
+      });
+      expect(saved.ok()).toBeTruthy();
+      await page.goto("/");
+      const briefing = page.getByRole("region", { name: "Local briefing" });
+      await expect(
+        briefing.getByRole("link", { name: project.name }),
+      ).toBeVisible();
+      await archiveProject(request, project);
+      await briefing.getByRole("button", { name: "Refresh" }).click();
+      await expect(briefing.getByRole("status")).toContainText(
+        "No local briefing yet",
+      );
+      await expect(
+        briefing.getByRole("link", { name: project.name }),
+      ).toHaveCount(0);
+    } finally {
       await archiveProject(request, project);
     }
   });

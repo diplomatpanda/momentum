@@ -128,7 +128,7 @@ async function loadTrail(tx: HideoutTransaction, next: HideoutQuest | null) {
   const rows = await tx`
     SELECT id, title, completed_at
     FROM project_milestones
-    WHERE project_id = ${next.projectId}
+    WHERE owner_key='local' AND project_id = ${next.projectId}
     ORDER BY position, id
   `;
   const trail: HideoutTrail = {
@@ -272,18 +272,6 @@ function buildBriefing(
   const blocker = attention.find(
     (item) => item.blockedReason || item.attentionRun?.kind === "blocked",
   );
-  const attentionQuestIds = new Set(attention.map((item) => item.id));
-  const attentionRunIds = new Set(
-    attention.flatMap((item) =>
-      item.attentionRun ? [item.attentionRun.id] : [],
-    ),
-  );
-  const review =
-    continuity?.review &&
-    !attentionQuestIds.has(continuity.review.questId) &&
-    !(continuity.review.runId && attentionRunIds.has(continuity.review.runId))
-      ? continuity.review
-      : null;
   const checkpoint = continuity?.checkpoint
     ? {
         projectId: continuity.projectId,
@@ -326,7 +314,7 @@ function buildBriefing(
         }
       : null,
     nextAction,
-    review,
+    review: continuity?.review ?? null,
   };
 }
 
@@ -354,33 +342,36 @@ export async function getHideoutView(): Promise<HideoutView> {
         item.attentionRun ? [item.attentionRun.id] : [],
       ),
     );
-    const dedupedContinuity =
-      continuity && next?.projectId !== continuity.projectId
-        ? {
-            ...continuity,
-            nextQuest:
-              continuity.nextQuest &&
-              !attentionQuestIds.has(continuity.nextQuest.id)
-                ? continuity.nextQuest
-                : null,
-            review:
-              continuity.review &&
-              !attentionQuestIds.has(continuity.review.questId) &&
-              !(
-                continuity.review.runId &&
-                attentionRunIds.has(continuity.review.runId)
-              )
-                ? continuity.review
-                : null,
-          }
-        : null;
+    const dedupedContinuity = continuity
+      ? {
+          ...continuity,
+          nextQuest:
+            continuity.nextQuest &&
+            next?.id !== continuity.nextQuest.id &&
+            !attentionQuestIds.has(continuity.nextQuest.id)
+              ? continuity.nextQuest
+              : null,
+          review:
+            continuity.review &&
+            !attentionQuestIds.has(continuity.review.questId) &&
+            !(
+              continuity.review.runId &&
+              attentionRunIds.has(continuity.review.runId)
+            )
+              ? continuity.review
+              : null,
+        }
+      : null;
     return {
       next,
       attention,
       trail,
       suggestion,
-      continuity: dedupedContinuity,
-      briefing: buildBriefing(continuity, attention),
+      continuity:
+        next?.projectId === dedupedContinuity?.projectId
+          ? null
+          : dedupedContinuity,
+      briefing: buildBriefing(dedupedContinuity, attention),
     };
   });
 }

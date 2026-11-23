@@ -10,8 +10,8 @@ Hideout renders one optional, unobtrusive `Local briefing` panel from the
 existing owner-scoped project continuity, checkpoint, actionable quest, and
 attention selectors. It links every displayed fact to its canonical project,
 quest, or run route. A pending review is omitted from the panel when the same
-review is already present in the existing At camp list, so the owner sees one
-review entry rather than two.
+review is already present in the existing At camp list. A quest is omitted
+from the briefing’s next action when it appears in Next quest or At camp.
 
 Refresh calls the existing read path again. Dismiss is an explicit in-session
 UI choice and does not write workspace records. This slice does not add a
