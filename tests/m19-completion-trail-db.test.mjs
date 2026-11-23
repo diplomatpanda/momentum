@@ -80,6 +80,7 @@ async function createFixture({ checkpoint = false } = {}) {
 async function removeFixture(fixture) {
   await database.sql.begin(async (tx) => {
     if (fixture.runId) await tx`DELETE FROM agent_runs WHERE id=${fixture.runId}`;
+    await tx`DELETE FROM quests WHERE id=${fixture.questId}`;
     await tx`DELETE FROM projects WHERE id=${fixture.projectId}`;
   });
 }
