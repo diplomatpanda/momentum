@@ -76,7 +76,7 @@ test.describe("M16-03 return to work", () => {
     );
   });
 
-  test("shows factual project continuity when Hideout resumes a standalone quest", async ({
+  test("shows a different recent project when Hideout resumes another project quest", async ({
     page,
     request,
   }) => {
@@ -89,12 +89,22 @@ test.describe("M16-03 return to work", () => {
       `M16 project next ${crypto.randomUUID()}`,
       project.id,
     );
-    const standalone = await createQuest(
+    const nextProject = await createProject(
       request,
-      `M16 standalone next ${crypto.randomUUID()}`,
+      `M16 next project ${crypto.randomUUID()}`,
+    );
+    const nextQuest = await createQuest(
+      request,
+      `M16 next project quest ${crypto.randomUUID()}`,
+      nextProject.id,
     );
     try {
-      await moveQuest(request, standalone, "in_progress");
+      await moveQuest(request, nextQuest, "in_progress");
+      const nextProjectActivated = await request.patch(
+        `/api/projects/${nextProject.id}`,
+        { data: { version: nextProject.version, state: "active" } },
+      );
+      expect(nextProjectActivated.status()).toBe(200);
       const activated = await request.patch(`/api/projects/${project.id}`, {
         data: { version: project.version, state: "active" },
       });
@@ -134,9 +144,15 @@ test.describe("M16-03 return to work", () => {
         ).toHaveCount(0);
         await expectNoOverflow(page);
 
+        const nextQuestRegion = page.getByRole("region", {
+          name: "Next quest",
+        });
         await expect(
-          page.getByRole("link", { name: standalone.title, exact: true }),
-        ).toHaveAttribute("href", `/quests/${standalone.id}`);
+          nextQuestRegion.getByRole("heading", { name: nextQuest.title }),
+        ).toBeVisible();
+        await expect(
+          nextQuestRegion.getByRole("link", { name: "Resume", exact: true }),
+        ).toHaveAttribute("href", `/quests/${nextQuest.id}`);
         await expect(
           page.locator(`a[href="/quests/${projectQuest.id}"]`),
         ).toHaveCount(1);
@@ -148,10 +164,7 @@ test.describe("M16-03 return to work", () => {
       );
     } finally {
       await archiveProject(request, project);
-      const current = (
-        await (await request.get(`/api/quests/${standalone.id}`)).json()
-      ).quest as Quest;
-      if (current.status !== "done") await moveQuest(request, current, "done");
+      await archiveProject(request, nextProject);
     }
   });
 });

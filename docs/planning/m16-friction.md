@@ -78,8 +78,9 @@ The test writes only the aggregate attachment
 
 ### M16-03 implementation note
 
-Hideout now adds one quiet **Continue a project** entry only when its primary
-next quest is standalone or absent. The entry is read-only and uses the
+Hideout now adds one quiet **Continue a project** entry when its selected
+project differs from the primary next quest's project (including when the
+primary quest is standalone or absent). The entry is read-only and uses the
 canonical M12 project facts: the most recently updated active or paused project
 with a saved checkpoint, meaningful activity, or an actionable quest; its
 stored decision and next action; and a project-scoped unresolved review when
