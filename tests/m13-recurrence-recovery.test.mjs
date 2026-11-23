@@ -137,6 +137,16 @@ test(
           SET source_item_id=${sourceItemId}
           WHERE id=${materialized.receipt.questIds[0]}
         `;
+        await sql`
+          UPDATE projects
+          SET priority=3,target_start_date='2026-03-04',target_end_date='2026-03-10'
+          WHERE id=${materialized.receipt.projectId}
+        `;
+        await sql`
+          UPDATE quests
+          SET priority=4,target_start_date='2026-03-05',target_end_date='2026-03-06'
+          WHERE id=${materialized.receipt.questIds[0]}
+        `;
 
         const profile = await readRecurrenceProfileFromDatabase(sql, {
           ownerKey: "local",
@@ -177,6 +187,22 @@ test(
         assert.equal(
           projectedOccurrence.workspace.sourceLinks[0].itemId,
           sourceItemId,
+        );
+        assert.equal(
+          projectedOccurrence.workspace.generatedProject.priority,
+          3,
+        );
+        assert.equal(
+          projectedOccurrence.workspace.generatedProject.targetStartDate,
+          "2026-03-04",
+        );
+        assert.equal(
+          projectedOccurrence.workspace.generatedChildren[0].priority,
+          4,
+        );
+        assert.equal(
+          projectedOccurrence.workspace.generatedChildren[0].targetEndDate,
+          "2026-03-06",
         );
 
         await assert.rejects(

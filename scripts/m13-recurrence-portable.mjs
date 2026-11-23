@@ -173,12 +173,20 @@ async function ensureEmpty(sql, table, owner = "local") {
 async function verifySchema(tx) {
   const migrations = await tx`SELECT id FROM schema_migrations ORDER BY id`;
   const ids = new Set(migrations.map((row) => String(row.id)));
-  if (!ids.has(RECURRENCE_MIGRATION))
-    fail(
-      "recurrence_schema_required",
-      "destination is missing 0028_recurrence",
-    );
+  for (const migration of [
+    "0023_workspace_templates",
+    "0027_portfolio",
+    RECURRENCE_MIGRATION,
+  ]) {
+    if (!ids.has(migration))
+      fail("recurrence_schema_required", `destination is missing ${migration}`);
+  }
   const required = [
+    "content_items",
+    "project_events",
+    "quest_events",
+    "project_library_items",
+    "quest_library_items",
     "recurrences",
     "recurrence_occurrences",
     "recurrence_receipts",

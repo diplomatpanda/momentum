@@ -265,6 +265,9 @@ const M20_PROJECT_FIELDS = [
   "lastDecision",
   "nextAction",
   "checkpointAt",
+  "priority",
+  "targetStartDate",
+  "targetEndDate",
   "createdAt",
   "updatedAt",
   "version",
@@ -279,6 +282,11 @@ const M20_QUEST_FIELDS = [
   "status",
   "blockedReason",
   "sourceItemId",
+  "parentQuestId",
+  "milestoneId",
+  "priority",
+  "targetStartDate",
+  "targetEndDate",
   "createdAt",
   "updatedAt",
   "version",
@@ -302,6 +310,15 @@ function validateM20Project(value, label) {
   text(value.nextAction, `${label}.nextAction`);
   if (value.checkpointAt !== null)
     instant(value.checkpointAt, `${label}.checkpointAt`);
+  boundedInt(value.priority, `${label}.priority`, 0, 4);
+  nullableDate(value.targetStartDate, `${label}.targetStartDate`);
+  nullableDate(value.targetEndDate, `${label}.targetEndDate`);
+  if (
+    value.targetStartDate &&
+    value.targetEndDate &&
+    value.targetStartDate > value.targetEndDate
+  )
+    fail(`${label} target window is invalid`);
   instant(value.createdAt, `${label}.createdAt`);
   instant(value.updatedAt, `${label}.updatedAt`);
   positiveInt(value.version, `${label}.version`);
@@ -320,6 +337,17 @@ function validateM20Quest(value, label) {
   text(value.status, `${label}.status`);
   nullableString(value.blockedReason, `${label}.blockedReason`);
   nullableUuid(value.sourceItemId, `${label}.sourceItemId`);
+  nullableUuid(value.parentQuestId, `${label}.parentQuestId`);
+  nullableUuid(value.milestoneId, `${label}.milestoneId`);
+  boundedInt(value.priority, `${label}.priority`, 0, 4);
+  nullableDate(value.targetStartDate, `${label}.targetStartDate`);
+  nullableDate(value.targetEndDate, `${label}.targetEndDate`);
+  if (
+    value.targetStartDate &&
+    value.targetEndDate &&
+    value.targetStartDate > value.targetEndDate
+  )
+    fail(`${label} target window is invalid`);
   instant(value.createdAt, `${label}.createdAt`);
   instant(value.updatedAt, `${label}.updatedAt`);
   positiveInt(value.version, `${label}.version`);
@@ -1484,6 +1512,18 @@ function projectWorkspaceProject(row) {
       row.checkpoint_at == null
         ? null
         : databaseText(row.checkpoint_at, "workspace project checkpointAt"),
+    priority: Number(row.priority ?? 0),
+    targetStartDate:
+      row.target_start_date == null
+        ? null
+        : databaseDate(
+            row.target_start_date,
+            "workspace project targetStartDate",
+          ),
+    targetEndDate:
+      row.target_end_date == null
+        ? null
+        : databaseDate(row.target_end_date, "workspace project targetEndDate"),
     createdAt: databaseText(row.created_at, "workspace project createdAt"),
     updatedAt: databaseText(row.updated_at, "workspace project updatedAt"),
     version: Number(row.version),
@@ -1504,6 +1544,21 @@ function projectWorkspaceQuest(row) {
       row.blocked_reason == null ? null : String(row.blocked_reason),
     sourceItemId:
       row.source_item_id == null ? null : String(row.source_item_id),
+    parentQuestId:
+      row.parent_quest_id == null ? null : String(row.parent_quest_id),
+    milestoneId: row.milestone_id == null ? null : String(row.milestone_id),
+    priority: Number(row.priority ?? 0),
+    targetStartDate:
+      row.target_start_date == null
+        ? null
+        : databaseDate(
+            row.target_start_date,
+            "workspace quest targetStartDate",
+          ),
+    targetEndDate:
+      row.target_end_date == null
+        ? null
+        : databaseDate(row.target_end_date, "workspace quest targetEndDate"),
     createdAt: databaseText(row.created_at, "workspace quest createdAt"),
     updatedAt: databaseText(row.updated_at, "workspace quest updatedAt"),
     version: Number(row.version),
@@ -1975,7 +2030,11 @@ export async function readRecurrenceProfileFromDatabase(
     if (recurrenceRow.target_project_id != null) {
       const targetRows = await tx`
         SELECT id,request_id,name,description,state,archived_from_state,
-               last_decision,next_action,checkpoint_at,created_at,updated_at,version
+               last_decision,next_action,
+               to_char(checkpoint_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS checkpoint_at,
+               priority,target_start_date,target_end_date,
+               to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+               to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version
         FROM projects
         WHERE owner_key=${ownerKey} AND id=${recurrenceRow.target_project_id}
       `;
@@ -2026,7 +2085,10 @@ export async function readRecurrenceProfileFromDatabase(
         childRequests = await tx`
           SELECT q.id,q.request_id,q.project_id,q.title,q.notes,
                  q.estimate_minutes,q.status,q.blocked_reason,q.source_item_id,
-                 q.created_at,q.updated_at,q.version,
+                 q.parent_quest_id,q.milestone_id,q.priority,q.target_start_date,
+                 q.target_end_date,
+                 to_char(q.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+                 to_char(q.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,q.version,
                  q.recurrence_generated_request_id,
                  q.source_template_id,
                  q.source_template_kind,
@@ -2048,7 +2110,11 @@ export async function readRecurrenceProfileFromDatabase(
             fail("materialized project occurrence has no generated project");
           const projectRows = await tx`
             SELECT id,request_id,name,description,state,archived_from_state,
-                   last_decision,next_action,checkpoint_at,created_at,updated_at,version,
+                   last_decision,next_action,
+                   to_char(checkpoint_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS checkpoint_at,
+                   priority,target_start_date,target_end_date,
+                   to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+                   to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version,
                    recurrence_id,recurrence_occurrence_key,
                    recurrence_generated_request_id,source_template_id,
                    source_template_kind,source_template_version
@@ -2097,7 +2163,10 @@ export async function readRecurrenceProfileFromDatabase(
           fail("materialized quest occurrence has no generated quest");
         const questRows = await tx`
           SELECT id,request_id,project_id,title,notes,estimate_minutes,status,
-                 blocked_reason,source_item_id,created_at,updated_at,version,
+                 blocked_reason,source_item_id,parent_quest_id,milestone_id,
+                 priority,target_start_date,target_end_date,
+                 to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+                 to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version,
                  recurrence_id,recurrence_occurrence_key,
                  recurrence_generated_request_id,source_template_id,
                  source_template_kind,source_template_version
@@ -2147,7 +2216,11 @@ export async function readRecurrenceProfileFromDatabase(
       if (targetProjectPinId !== null) {
         const targetRows = await tx`
           SELECT id,request_id,name,description,state,archived_from_state,
-                 last_decision,next_action,checkpoint_at,created_at,updated_at,version
+                 last_decision,next_action,
+                 to_char(checkpoint_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS checkpoint_at,
+                 priority,target_start_date,target_end_date,
+                 to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+                 to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version
           FROM projects
           WHERE owner_key=${ownerKey} AND id=${targetProjectPinId}
         `;
@@ -2167,9 +2240,51 @@ export async function readRecurrenceProfileFromDatabase(
         ...(generatedQuest ? [generatedQuest.id] : []),
         ...childRequests.map((child) => String(child.id)),
       ];
+      const generatedQuests = [
+        ...(generatedQuest ? [generatedQuest] : []),
+        ...childRequests,
+      ];
+      if (
+        generatedQuests.some(
+          (quest) =>
+            quest.parent_quest_id != null || quest.milestone_id != null,
+        )
+      )
+        fail(
+          "selected recurrence workspace has unsupported quest grouping references",
+        );
+      if (generatedProject) {
+        const milestoneRows = await tx`
+          SELECT id FROM project_milestones
+          WHERE owner_key=${ownerKey} AND project_id=${generatedProject.id}
+          LIMIT 1
+        `;
+        if (milestoneRows.length)
+          fail("selected recurrence workspace has unsupported milestones");
+        const prerequisiteRows = workspaceQuestIds.length
+          ? await tx`
+              SELECT id FROM quest_prerequisites
+              WHERE owner_key=${ownerKey} AND project_id=${generatedProject.id}
+                AND (quest_id=ANY(${workspaceQuestIds}::uuid[]) OR prerequisite_quest_id=ANY(${workspaceQuestIds}::uuid[]))
+              LIMIT 1
+            `
+          : [];
+        if (prerequisiteRows.length)
+          fail("selected recurrence workspace has unsupported prerequisites");
+      }
+      if (workspaceQuestIds.length) {
+        const runRows = await tx`
+          SELECT id FROM agent_runs
+          WHERE owner_key=${ownerKey} AND quest_id=ANY(${workspaceQuestIds}::uuid[])
+          LIMIT 1
+        `;
+        if (runRows.length)
+          fail("selected recurrence workspace has unsupported agent runs");
+      }
       const projectEvents = workspaceProjectIds.length
         ? await tx`
-            SELECT id,project_id,event_type,payload,created_at
+            SELECT id,project_id,event_type,payload,
+                   to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
             FROM project_events
             WHERE owner_key=${ownerKey} AND project_id=ANY(${workspaceProjectIds}::uuid[])
             ORDER BY project_id,created_at,id
@@ -2177,7 +2292,8 @@ export async function readRecurrenceProfileFromDatabase(
         : [];
       const questEvents = workspaceQuestIds.length
         ? await tx`
-            SELECT id,quest_id,sequence,event_type,payload,request_id,created_at
+            SELECT id,quest_id,sequence,event_type,payload,request_id,
+                   to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
             FROM quest_events
             WHERE owner_key=${ownerKey} AND quest_id=ANY(${workspaceQuestIds}::uuid[])
             ORDER BY quest_id,sequence,id
@@ -2185,7 +2301,8 @@ export async function readRecurrenceProfileFromDatabase(
         : [];
       const projectLinks = workspaceProjectIds.length
         ? await tx`
-            SELECT project_id,item_id,created_at
+            SELECT project_id,item_id,
+                   to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
             FROM project_library_items
             WHERE project_id=ANY(${workspaceProjectIds}::uuid[])
             ORDER BY project_id,item_id
@@ -2193,7 +2310,8 @@ export async function readRecurrenceProfileFromDatabase(
         : [];
       const questLinks = workspaceQuestIds.length
         ? await tx`
-            SELECT quest_id,item_id,created_at
+            SELECT quest_id,item_id,
+                   to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
             FROM quest_library_items
             WHERE quest_id=ANY(${workspaceQuestIds}::uuid[])
             ORDER BY quest_id,item_id
@@ -2215,8 +2333,11 @@ export async function readRecurrenceProfileFromDatabase(
       const contentRows = linkedContentItemIds.length
         ? await tx`
             SELECT id,request_id,kind,title,body,original_url,user_comment,
-                   original_body,original_user_comment,tags,status,captured_at,
-                   archived_at,created_at,updated_at,version
+                   original_body,original_user_comment,tags,status,
+                   to_char(captured_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS captured_at,
+                   to_char(archived_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at,
+                   to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+                   to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version
             FROM content_items
             WHERE owner_key=${ownerKey} AND id=ANY(${linkedContentItemIds}::uuid[])
             ORDER BY id
@@ -2370,6 +2491,9 @@ export function createSyntheticRecurrenceProfileFixture() {
         lastDecision: "",
         nextAction: "",
         checkpointAt: null,
+        priority: 0,
+        targetStartDate: null,
+        targetEndDate: null,
         createdAt: "2026-03-02T12:00:00.000Z",
         updatedAt: "2026-03-02T12:00:00.000Z",
         version: 1,
@@ -2386,6 +2510,11 @@ export function createSyntheticRecurrenceProfileFixture() {
           status: "ready",
           blockedReason: null,
           sourceItemId: null,
+          parentQuestId: null,
+          milestoneId: null,
+          priority: 0,
+          targetStartDate: null,
+          targetEndDate: null,
           createdAt: "2026-03-02T12:00:00.000Z",
           updatedAt: "2026-03-02T12:00:00.000Z",
           version: 1,
