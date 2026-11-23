@@ -1,0 +1,291 @@
+import type { getDb } from "./db/client";
+import type {
+  CoordinatorAcceptanceInput,
+  CoordinatorAcceptanceResult,
+} from "./db/coordinator-acceptance";
+import type { CoordinatorApplyOutcome } from "./db/coordinator-apply";
+import type { CoordinatorOwnerReview } from "./db/coordinator-read";
+import { isItemId, rejectCrossOriginWrite, workspaceUnavailable } from "./db/http";
+
+type Tx = ReturnType<typeof getDb>["sql"];
+
+/**
+ * The HTTP surface is deliberately dark until the held schema and its
+ * compatibility marker are released together. The default runtime must not
+ * infer support from a partially installed table set.
+ */
+export const COORDINATOR_HTTP_SCHEMA_MARKER = "held-0033-0034";
+
+export class CoordinatorHttpUnavailable extends Error {
+  constructor() {
+    super("Coordinator review is unavailable.");
+    this.name = "CoordinatorHttpUnavailable";
+  }
+}
+
+export class CoordinatorHttpInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CoordinatorHttpInputError";
+  }
+}
+
+export type CoordinatorReviewDto = Omit<CoordinatorOwnerReview, "events">;
+
+export type CoordinatorHttpDependencies = {
+  read: (runId: string) => Promise<CoordinatorOwnerReview | null>;
+  accept: (
+    input: CoordinatorAcceptanceInput,
+  ) => Promise<CoordinatorAcceptanceResult>;
+  apply: (input: { requestId: string; runId: string }) => Promise<CoordinatorApplyOutcome>;
+};
+
+export type CoordinatorHttpHandlers = {
+  get: (request: Request, runId: string) => Promise<Response>;
+  accept: (request: Request, runId: string) => Promise<Response>;
+  apply: (request: Request, runId: string) => Promise<Response>;
+};
+
+function noStoreHeaders() {
+  return { "Cache-Control": "no-store" };
+}
+
+function jsonError(message: string, status: number) {
+  return Response.json({ error: message }, {
+    status,
+    headers: noStoreHeaders(),
+  });
+}
+
+function reviewDto(review: CoordinatorOwnerReview): CoordinatorReviewDto {
+  return {
+    run: review.run,
+    request: review.request,
+    selection: review.selection,
+    artifact: review.artifact,
+  };
+}
+
+function objectBody(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new CoordinatorHttpInputError("Send a JSON coordinator review action.");
+  return value as Record<string, unknown>;
+}
+
+function requestId(value: unknown): string {
+  if (!isItemId(value))
+    throw new CoordinatorHttpInputError("Provide a valid request ID.");
+  return value;
+}
+
+function acceptanceInput(
+  value: unknown,
+  runId: string,
+): CoordinatorAcceptanceInput {
+  const body = objectBody(value);
+  return {
+    requestId: requestId(body.requestId),
+    runId,
+    expectedVersion: body.expectedVersion as number,
+    proposalVersion: body.proposalVersion as number,
+    immutableArtifactChecksum: body.immutableArtifactChecksum as string,
+    selectionFingerprint: body.selectionFingerprint as string,
+    selectedItemIds: body.selectedItemIds as string[],
+  };
+}
+
+function applyInput(value: unknown, runId: string) {
+  const body = objectBody(value);
+  return { requestId: requestId(body.requestId), runId };
+}
+
+function mutationResult(
+  result: CoordinatorAcceptanceResult | CoordinatorApplyOutcome,
+) {
+  return Response.json(result, {
+    status: result.created ? 201 : 200,
+    headers: noStoreHeaders(),
+  });
+}
+
+function mapReadError(error: unknown): Response {
+  if (
+    error instanceof Error &&
+    error.name === "CoordinatorReadError" &&
+    (error as Error & { reason?: string }).reason === "not_found"
+  )
+    return jsonError("Coordinator review not found.", 404);
+  return workspaceUnavailable();
+}
+
+function mapMutationError(error: unknown): Response {
+  if (error instanceof CoordinatorHttpInputError)
+    return jsonError(error.message, 400);
+  if (error instanceof Error && error.name === "CoordinatorAcceptanceError") {
+    const reason = (error as Error & { reason?: string }).reason;
+    if (reason === "invalid") return jsonError(error.message, 400);
+    if (reason === "conflict" || reason === "stale")
+      return jsonError(error.message, 409);
+    return workspaceUnavailable();
+  }
+  if (error instanceof Error && error.name === "CoordinatorApplyError") {
+    const reason = (error as Error & { reason?: string }).reason;
+    if (reason === "invalid") return jsonError(error.message, 400);
+    if (
+      reason === "conflict" ||
+      reason === "stale" ||
+      reason === "unsupported"
+    )
+      return jsonError(error.message, 409);
+    return workspaceUnavailable();
+  }
+  return workspaceUnavailable();
+}
+
+function assertRunId(runId: string) {
+  if (!isItemId(runId)) return jsonError("Coordinator review not found.", 404);
+  return null;
+}
+
+export function createCoordinatorHttpHandlers(
+  dependencies: CoordinatorHttpDependencies,
+): CoordinatorHttpHandlers {
+  return {
+    async get(_request, runId) {
+      const invalid = assertRunId(runId);
+      if (invalid) return invalid;
+      try {
+        const review = await dependencies.read(runId);
+        return review
+          ? Response.json(reviewDto(review), { headers: noStoreHeaders() })
+          : jsonError("Coordinator review not found.", 404);
+      } catch (error) {
+        return mapReadError(error);
+      }
+    },
+    async accept(request, runId) {
+      const invalid = assertRunId(runId);
+      if (invalid) return invalid;
+      const denied = rejectCrossOriginWrite(request);
+      if (denied) return denied;
+      try {
+        const result = await dependencies.accept(
+          acceptanceInput(await request.json().catch(() => null), runId),
+        );
+        return mutationResult(result);
+      } catch (error) {
+        return mapMutationError(error);
+      }
+    },
+    async apply(request, runId) {
+      const invalid = assertRunId(runId);
+      if (invalid) return invalid;
+      const denied = rejectCrossOriginWrite(request);
+      if (denied) return denied;
+      try {
+        const result = await dependencies.apply(
+          applyInput(await request.json().catch(() => null), runId),
+        );
+        return mutationResult(result);
+      } catch (error) {
+        return mapMutationError(error);
+      }
+    },
+  };
+}
+
+async function assertHeldCoordinatorSchema(tx: Tx) {
+  const marker = process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER;
+  if (process.env.MOMENTUM_ENABLE_COORDINATOR_HTTP !== "1" || marker !== COORDINATOR_HTTP_SCHEMA_MARKER)
+    throw new CoordinatorHttpUnavailable();
+
+  const [tables] = await tx`
+    SELECT
+      to_regclass('public.assistant_requests') AS assistant_requests,
+      to_regclass('public.agent_runs') AS agent_runs,
+      to_regclass('public.run_events') AS run_events,
+      to_regclass('public.run_artifacts') AS run_artifacts,
+      to_regclass('public.coordinator_apply_receipts') AS coordinator_apply_receipts,
+      to_regclass('public.coordinator_apply_results') AS coordinator_apply_results
+  `;
+  if (!tables || Object.values(tables).some((value) => value === null))
+    throw new CoordinatorHttpUnavailable();
+
+  const constraints = await tx`
+    SELECT constraint_name
+    FROM information_schema.table_constraints
+    WHERE table_schema='public'
+      AND constraint_name IN (
+        'assistant_requests_coordinator_scope_check',
+        'agent_runs_coordinator_shape_check',
+        'agent_runs_coordinator_scope_check',
+        'agent_runs_assistant_kind_fk',
+        'coordinator_apply_results_owner_run_kind_fk',
+        'coordinator_apply_results_owner_run_unique'
+      )
+  `;
+  if (new Set(constraints.map((row) => String(row.constraint_name))).size !== 6)
+    throw new CoordinatorHttpUnavailable();
+
+  const triggers = await tx`
+    SELECT tgname
+    FROM pg_trigger
+    WHERE NOT tgisinternal
+      AND tgrelid='public.coordinator_apply_results'::regclass
+      AND tgname IN ('coordinator_apply_results_no_update','coordinator_apply_results_no_delete')
+  `;
+  if (new Set(triggers.map((row) => String(row.tgname))).size !== 2)
+    throw new CoordinatorHttpUnavailable();
+}
+
+function assertCoordinatorHttpConfigured() {
+  if (
+    process.env.MOMENTUM_ENABLE_COORDINATOR_HTTP !== "1" ||
+    process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER !==
+      COORDINATOR_HTTP_SCHEMA_MARKER
+  )
+    throw new CoordinatorHttpUnavailable();
+}
+
+export async function readCoordinatorHttpReview(runId: string) {
+  assertCoordinatorHttpConfigured();
+  const { getDb } = await import("./db/client");
+  const { readCoordinatorOwnerReviewInTransaction } = await import(
+    "./db/coordinator-read"
+  );
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    await assertHeldCoordinatorSchema(tx);
+    return readCoordinatorOwnerReviewInTransaction(tx, runId);
+  });
+}
+
+export async function acceptCoordinatorHttp(input: CoordinatorAcceptanceInput) {
+  assertCoordinatorHttpConfigured();
+  const { getDb } = await import("./db/client");
+  const { acceptCoordinatorInTransaction } = await import(
+    "./db/coordinator-acceptance"
+  );
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read", async (tx) => {
+    await assertHeldCoordinatorSchema(tx);
+    return acceptCoordinatorInTransaction(tx, input);
+  });
+}
+
+export async function applyCoordinatorHttp(input: { requestId: string; runId: string }) {
+  assertCoordinatorHttpConfigured();
+  const { getDb } = await import("./db/client");
+  const { applyCoordinatorInTransaction } = await import("./db/coordinator-apply");
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read", async (tx) => {
+    await assertHeldCoordinatorSchema(tx);
+    return applyCoordinatorInTransaction(tx, input);
+  });
+}
+
+export const coordinatorHttpHandlers = createCoordinatorHttpHandlers({
+  read: readCoordinatorHttpReview,
+  accept: acceptCoordinatorHttp,
+  apply: applyCoordinatorHttp,
+});
