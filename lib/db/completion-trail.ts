@@ -81,10 +81,10 @@ async function questCompletionEventId(
     SELECT id FROM project_events
     WHERE owner_key='local' AND project_id=${projectId}
       AND created_at <= ${cutoff}
-      AND event_type IN ('simulation_accepted','quest_updated','quest_moved_in')
+      AND event_type IN ('simulation_accepted','run_accepted','quest_updated','quest_moved_in')
       AND payload->>'questId'=${questId}
       AND (
-        event_type='simulation_accepted'
+        event_type IN ('simulation_accepted','run_accepted')
         OR payload->'status'->>'to'='done'
       )
     ORDER BY created_at DESC,id DESC LIMIT 1
