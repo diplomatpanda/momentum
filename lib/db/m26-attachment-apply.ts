@@ -403,7 +403,7 @@ export async function applySyntheticAttachmentInTransaction(
     {
       identity: String(attachment.id),
       owner: "local",
-      destination: String(attachment.contentItemId),
+      destination: String(attachment.id),
       creationProof: input.attachmentEntry.requestId,
       version: 1,
       asset: {
@@ -428,7 +428,7 @@ export async function applySyntheticAttachmentInTransaction(
         {
           identity: String(existingRows[0].id),
           owner: "local",
-          destination: String(existingRows[0].content_item_id),
+          destination: String(existingRows[0].id),
           creationProof: input.attachmentEntry.requestId,
           version: 1,
           asset: {
