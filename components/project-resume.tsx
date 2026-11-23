@@ -50,6 +50,10 @@ function eventText({ type, payload }: ProjectEvent) {
         return `Moved “${title}” to ${workspaceLabel(nextStatus)}.`;
       }
       return `Edited quest “${title}”.`;
+    case "quest_prerequisite_added":
+      return `Added a prerequisite for “${title}”.`;
+    case "quest_prerequisite_removed":
+      return `Removed a prerequisite from “${title}”.`;
     case "milestone_created":
       return `Added milestone “${title}”.`;
     case "milestone_updated": {

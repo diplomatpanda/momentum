@@ -8,6 +8,66 @@ Frequent work takes fewer repeated choices and context switches while preserving
 
 Use the M15 journey matrix and tally each completed synthetic journey locally from its fixed starting screen. Measure time to first usable capture, taps or key actions to resume work, fields entered to create a quest, navigation changes before run review, and recoveries after an offline or conflict state. Do not record note bodies, URLs, credentials, or provider prompts.
 
+### M16-01 fixture and evidence
+
+`tests/m16-friction-baseline.spec.ts` repeats the five M15 journeys three times
+at the Playwright phone (393 × 844) and desktop (1366 × 900) viewports. Setup
+records are created through the API with synthetic values; user counts begin
+only after the fixed start screen is ready. The driver records aggregate
+medians and maxima only: taps, keyboard activations, distinct text fields,
+distinct route changes, offline/conflict recoveries, and observed wall-clock
+time. It also records three labeled target segments: saved capture →
+source-linked quest draft, Hideout → last active quest, and visible pending
+review → artifact and decision controls. No note body, URL, credential,
+provider prompt, record ID, or per-step trace is emitted.
+
+The run below used source `0f24fee`, a disposable PostgreSQL 17 database, the
+deterministic mock worker, Chromium 159, and the isolated lab runner. Ranking
+is transparent and is based on the primary segment's median taps + keyboard
+activations + route changes, with ties kept in M15 matrix order (Capture,
+Resume, Quest blocker, Library provenance, Run review); timing is an observed
+baseline, not a performance promise. The saved-capture follow-on is shown separately because it is the
+candidate M16-02 path.
+
+| Rank | Journey | Primary desktop (taps / keys / routes / fields) | Primary phone (taps / keys / routes / fields) | Recovery | Follow-on segment |
+| ---: | --- | --- | --- | --- | --- |
+| 1 | Run review | 3 / 1 / 1 / 1 | 3 / 1 / 1 / 1 | 0 offline, 0 conflict | visible controls: 1 tap, 1 route |
+| 2 (tie) | Resume | 2 / 0 / 1 / 0 | 2 / 0 / 1 / 0 | 0 offline, 1 conflict | Hideout → quest: 1 tap, 1 route; stale checkpoint recovery |
+| 2 (tie) | Quest blocker | 2 / 0 / 1 / 0 | 2 / 0 / 1 / 0 | 0 offline, 0 conflict | — |
+| 4 (tie) | Capture | 2 / 0 / 0 / 1 | 2 / 0 / 0 / 1 | 1 offline, 0 conflict | saved → quest draft: 4 taps, 3 routes, 1 field |
+| 4 (tie) | Library provenance | 1 / 0 / 1 / 0 | 1 / 0 / 1 / 0 | 0 offline, 0 conflict | — |
+
+Observed primary median/p95 time in milliseconds was Capture 386/513 desktop
+and 249/312 phone; Resume 410/427 and 362/431; Quest blocker 347/350 and
+271/295; Library provenance 198/206 and 161/197; Run review 5,057/5,065 and
+4,563/4,683. Follow-on medians were saved capture → quest draft 969 desktop /
+632 phone, Hideout → quest 175 / 153, visible review controls 228 / 196, and
+stale checkpoint recovery 749 / 349. The stale recovery entered two fields,
+used three taps, and made zero route changes in both viewports. These are
+reproducibility evidence only.
+
+The test's acceptance ceilings are harness guards, not product promises:
+Capture ≤15 s p95, 4 taps, 0 keyboard activations, 1 field, 0 routes and
+exactly one offline recovery; Resume ≤10 s, 2 taps, 0 keys, 0 fields, 1
+route; Quest blocker ≤10 s, 3 taps, 0 keys, 0 fields, 1 route; Library
+provenance ≤10 s, 1 tap, 0 keys, 0 fields, 1 route; Run review ≤30 s, 7
+taps, 1 keyboard activation, 1 field, 1 route. All journeys require zero
+conflict recoveries except the Resume stale-checkpoint fixture, which requires
+one explicit recovery. Future M16 behavior work should compare against the
+segments above and preserve explicit Undo and approval.
+
+Reproduce with a disposable database and local production server/worker:
+
+```text
+MOMENTUM_M16_EVIDENCE=1 MOMENTUM_WORKER_TEST=1 \
+MOMENTUM_M16_REPETITIONS=3 BASE_URL=http://127.0.0.1:3206 \
+DATABASE_URL=$DISPOSABLE_URL TEST_DATABASE_URL=$DISPOSABLE_URL \
+npm test -- tests/m16-friction-baseline.spec.ts --workers=1
+```
+
+The test writes only the aggregate attachment
+`m16-friction-baseline.json`; temporary observation sheets are not created.
+
 ## Work packages
 
 1. **M16-01, friction audit.** Produce a ranked table from five synthetic journeys. Record only aggregate counts per journey and viewport. Delete temporary observation sheets after the counts are checked. The first PR adds measurement fixtures and acceptance thresholds without changing behavior.

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import {
   PROJECT_STATES,
   workspaceLabel,
@@ -24,8 +24,11 @@ import {
 import { ProjectResume } from "./project-resume";
 import { OfflineSnapshotControls } from "./offline-snapshot-controls";
 import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
+import { requestId } from "./camp";
 
 type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
+type SourceItem = { id: string; title: string };
+type SourceIssue = "archived" | "missing" | "unavailable";
 
 export function WorkspaceUnavailable() {
   return (
@@ -40,14 +43,30 @@ export function WorkspaceUnavailable() {
 export function QuestsWorkspace({
   workspace,
   initialNewProject,
+  initialSourceItem,
+  initialSourceIssue,
 }: {
   workspace: Workspace;
   initialNewProject: boolean;
+  initialSourceItem?: SourceItem;
+  initialSourceIssue?: SourceIssue | null;
 }) {
-  const [form, setForm] = useState<OpenForm | null>(
-    initialNewProject ? { kind: "project", opener: null } : null,
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const [form, setForm] = useState<
+    (OpenForm & { sourceItem?: SourceItem }) | null
+  >(
+    initialNewProject
+      ? { kind: "project", opener: null }
+      : initialSourceItem && !initialSourceIssue
+        ? { kind: "quest", opener: null, sourceItem: initialSourceItem }
+        : null,
   );
   const close = useCallback(() => setForm(null), []);
+  const closeSourceDraft = useCallback(() => {
+    setForm(null);
+    window.history.replaceState(window.history.state, "", "/quests");
+    window.setTimeout(() => headingRef.current?.focus(), 0);
+  }, []);
   const [selected, setSelected] = useState("");
   const router = useRouter();
   const active = workspace.projects.filter(
@@ -71,7 +90,9 @@ export function QuestsWorkspace({
       <header className="workspace-heading">
         <div>
           <p className="eyebrow">Projects & tasks</p>
-          <h1>Quest board</h1>
+          <h1 ref={headingRef} tabIndex={-1}>
+            Quest board
+          </h1>
         </div>
         <div className="workspace-actions">
           <button
@@ -121,6 +142,12 @@ export function QuestsWorkspace({
       </div>
       <WeeklyShortlistPanel workspace={workspace} />
       <QuestViews quests={shown} projects={active} />
+      {initialSourceIssue && (
+        <SourceIssueNotice
+          issue={initialSourceIssue}
+          sourceItem={initialSourceItem}
+        />
+      )}
       {active.length > 0 && (
         <section className="workspace-panel">
           <h2>Projects</h2>
@@ -154,8 +181,10 @@ export function QuestsWorkspace({
         <QuestForm
           projects={active}
           defaultProjectId={selectedProject?.id}
+          sourceItem={form.sourceItem}
           opener={form.opener}
           onClose={close}
+          onDismiss={form.sourceItem ? closeSourceDraft : undefined}
         />
       )}
     </div>
@@ -172,6 +201,36 @@ function ProjectLinks({ projects }: { projects: Project[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+function SourceIssueNotice({
+  issue,
+  sourceItem,
+}: {
+  issue: SourceIssue;
+  sourceItem?: SourceItem;
+}) {
+  const message =
+    issue === "archived"
+      ? "This Library item is archived. Restore it before making a quest."
+      : issue === "missing"
+        ? "That Library capture is unavailable. Return to Quests and choose another source."
+        : "The Library is unavailable. Reload to try again.";
+  return (
+    <section className="workspace-panel" aria-labelledby="source-issue-title">
+      <h2 id="source-issue-title">Quest draft unavailable</h2>
+      <p className="workspace-notice" role="alert">
+        {message}
+      </p>
+      {sourceItem && (
+        <p>
+          <Link href={`/library/${encodeURIComponent(sourceItem.id)}`}>
+            Open Library item
+          </Link>
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -267,6 +326,12 @@ function QuestCard({
           Blocked · {quest.blockedReason}
         </span>
       )}
+      {quest.prerequisiteBlocked && (
+        <span className="workspace-blocker">
+          Waiting on:{" "}
+          {quest.prerequisites.map((item) => item.prerequisiteTitle).join(", ")}
+        </span>
+      )}
     </Link>
   );
 }
@@ -326,15 +391,19 @@ function changedFields(original: object, draft: object) {
 function QuestForm({
   quest,
   defaultProjectId,
+  sourceItem,
   projects,
   opener,
   onClose,
+  onDismiss,
 }: {
   quest?: Quest;
   defaultProjectId?: string;
+  sourceItem?: SourceItem;
   projects: Project[];
   opener: HTMLElement | null;
   onClose: () => void;
+  onDismiss?: () => void;
 }) {
   const router = useRouter();
   const [initial] = useState(quest);
@@ -343,6 +412,7 @@ function QuestForm({
       title={quest ? "Edit quest" : "New quest"}
       opener={opener}
       onClose={onClose}
+      onDismiss={onDismiss}
       submitLabel={quest ? "Save quest" : "Create quest"}
       onSubmit={async (values, requestId) => {
         const estimate = field(values, "estimateMinutes");
@@ -363,11 +433,16 @@ function QuestForm({
           });
           router.refresh();
         } else {
-          const { quest: created } = await workspaceWrite(
-            "/api/quests",
-            "POST",
-            { ...fields, requestId },
-          );
+          const { quest: created } = sourceItem
+            ? await workspaceWrite(
+                `/api/library/${encodeURIComponent(sourceItem.id)}/quest`,
+                "POST",
+                { title: fields.title, projectId: fields.projectId },
+              )
+            : await workspaceWrite("/api/quests", "POST", {
+                ...fields,
+                requestId,
+              });
           router.push(`/quests/${created.id}`);
         }
       }}
@@ -376,7 +451,7 @@ function QuestForm({
         Title
         <input
           name="title"
-          defaultValue={initial?.title}
+          defaultValue={initial?.title ?? sourceItem?.title}
           required
           maxLength={200}
         />
@@ -397,40 +472,52 @@ function QuestForm({
             ))}
         </select>
       </label>
-      {quest && (
-        <label>
-          Status
-          <select name="status" defaultValue={initial?.status}>
-            {QUEST_STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {workspaceLabel(status)}
-              </option>
-            ))}
-          </select>
-        </label>
+      {sourceItem && (
+        <p className="workspace-form-note">
+          Source attached:{" "}
+          <Link href={`/library/${encodeURIComponent(sourceItem.id)}`}>
+            {sourceItem.title}
+          </Link>
+        </p>
       )}
-      <label>
-        Notes
-        <textarea name="notes" defaultValue={initial?.notes} rows={4} />
-      </label>
-      <label>
-        Estimate (minutes)
-        <input
-          name="estimateMinutes"
-          type="number"
-          min="1"
-          max="2147483647"
-          step="1"
-          defaultValue={initial?.estimateMinutes ?? ""}
-        />
-      </label>
-      <label>
-        Blocker reason
-        <input
-          name="blockedReason"
-          defaultValue={initial?.blockedReason ?? ""}
-        />
-      </label>
+      {!sourceItem && (
+        <>
+          {quest && (
+            <label>
+              Status
+              <select name="status" defaultValue={initial?.status}>
+                {QUEST_STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {workspaceLabel(status)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            Notes
+            <textarea name="notes" defaultValue={initial?.notes} rows={4} />
+          </label>
+          <label>
+            Estimate (minutes)
+            <input
+              name="estimateMinutes"
+              type="number"
+              min="1"
+              max="2147483647"
+              step="1"
+              defaultValue={initial?.estimateMinutes ?? ""}
+            />
+          </label>
+          <label>
+            Blocker reason
+            <input
+              name="blockedReason"
+              defaultValue={initial?.blockedReason ?? ""}
+            />
+          </label>
+        </>
+      )}
     </WorkspaceForm>
   );
 }
@@ -704,7 +791,7 @@ export function QuestPage({
   view: QuestView;
   children?: ReactNode;
 }) {
-  const { quest, projects } = view;
+  const { quest, projects, projectQuests } = view;
   const project = projects.find(({ id }) => id === quest.projectId);
   const [edit, setEdit] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setEdit(null), []);
@@ -745,7 +832,20 @@ export function QuestPage({
         {quest.blockedReason && (
           <p className="workspace-blocker">Blocked · {quest.blockedReason}</p>
         )}
+        {quest.prerequisiteBlocked && (
+          <p className="workspace-blocker">
+            Waiting on:{" "}
+            {quest.prerequisites
+              .map((item) => item.prerequisiteTitle)
+              .join(", ")}
+          </p>
+        )}
       </section>
+      <QuestPrerequisitePanel
+        quest={quest}
+        candidates={projectQuests}
+        editable={project?.state !== "archived"}
+      />
       {children}
       {edit && (
         <QuestForm
@@ -756,5 +856,130 @@ export function QuestPage({
         />
       )}
     </div>
+  );
+}
+
+function QuestPrerequisitePanel({
+  quest,
+  candidates,
+  editable,
+}: {
+  quest: Quest;
+  candidates: Quest[];
+  editable: boolean;
+}) {
+  const router = useRouter();
+  const mutation = useWorkspaceWrite();
+  const [selected, setSelected] = useState("");
+  const linked = new Set(
+    quest.prerequisites.map((item) => item.prerequisiteQuestId),
+  );
+  const available = candidates.filter(
+    (candidate) => candidate.id !== quest.id && !linked.has(candidate.id),
+  );
+  const save = (action: () => Promise<void>) =>
+    void mutation.save(async () => {
+      await action();
+      setSelected("");
+      router.refresh();
+    });
+  return (
+    <section
+      className="workspace-panel"
+      aria-labelledby="quest-prerequisites-heading"
+    >
+      <div className="workspace-heading">
+        <div>
+          <h2 id="quest-prerequisites-heading">Prerequisites</h2>
+          <p className="workspace-subtitle">
+            Complete these quests before starting new work on this quest.
+          </p>
+        </div>
+      </div>
+      {quest.prerequisites.length ? (
+        <ul className="workspace-prerequisite-list">
+          {quest.prerequisites.map((item) => (
+            <li key={item.id}>
+              <span>
+                <Link href={`/quests/${item.prerequisiteQuestId}`}>
+                  {item.prerequisiteTitle}
+                </Link>{" "}
+                <span className="workspace-state">
+                  {workspaceLabel(item.prerequisiteStatus)}
+                </span>
+              </span>
+              {editable && (
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={mutation.pending}
+                  onClick={() =>
+                    save(() =>
+                      workspaceWrite(
+                        `/api/quests/${quest.id}/prerequisites`,
+                        "DELETE",
+                        {
+                          edgeId: item.id,
+                          version: item.version,
+                          requestId: requestId(),
+                        },
+                      ),
+                    )
+                  }
+                >
+                  Remove
+                  <span className="sr-only"> {item.prerequisiteTitle}</span>
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No prerequisites yet.</p>
+      )}
+      {editable && available.length > 0 && (
+        <form
+          className="workspace-prerequisite-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!selected) return;
+            save(() =>
+              workspaceWrite(`/api/quests/${quest.id}/prerequisites`, "POST", {
+                requestId: requestId(),
+                prerequisiteQuestId: selected,
+              }),
+            );
+          }}
+        >
+          <label>
+            Add prerequisite
+            <select
+              value={selected}
+              disabled={mutation.pending}
+              onChange={(event) => setSelected(event.currentTarget.value)}
+            >
+              <option value="">Choose a quest</option>
+              {available.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="primary-button"
+            type="submit"
+            disabled={mutation.pending || !selected}
+          >
+            Add prerequisite
+          </button>
+        </form>
+      )}
+      {mutation.error && (
+        <p className="workspace-notice" role="alert">
+          {mutation.error}
+        </p>
+      )}
+    </section>
   );
 }

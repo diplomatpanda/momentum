@@ -21,5 +21,7 @@ export function mapQuestRow(row: Row): Quest {
     createdAt: date(row.created_at),
     updatedAt: date(row.updated_at),
     version: Number(row.version),
+    prerequisites: [],
+    prerequisiteBlocked: false,
   };
 }

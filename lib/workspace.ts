@@ -48,6 +48,18 @@ export type Quest = {
   createdAt: string;
   updatedAt: string;
   version: number;
+  prerequisites: QuestPrerequisite[];
+  prerequisiteBlocked: boolean;
+};
+
+export type QuestPrerequisite = {
+  id: string;
+  questId: string;
+  prerequisiteQuestId: string;
+  prerequisiteTitle: string;
+  prerequisiteStatus: QuestStatus;
+  version: number;
+  createdAt: string;
 };
 
 export type Milestone = {
@@ -79,7 +91,11 @@ export type ProjectOverview = ProjectView & {
   nextQuest: Pick<Quest, "id" | "title" | "status"> | null;
   linkedSources: LibraryReference[] | null;
 };
-export type QuestView = { quest: Quest; projects: Project[] };
+export type QuestView = {
+  quest: Quest;
+  projects: Project[];
+  projectQuests: Quest[];
+};
 
 export function workspaceLabel(value: string) {
   return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
@@ -90,6 +106,7 @@ export function nextActionableQuest(quests: readonly Quest[]) {
   const actionable = quests.filter(
     (quest): quest is Quest & { status: keyof typeof laneOrder } =>
       !quest.blockedReason &&
+      !quest.prerequisiteBlocked &&
       !quest.activeRunId &&
       (quest.status === "in_progress" || quest.status === "ready"),
   );

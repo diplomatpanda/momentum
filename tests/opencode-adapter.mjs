@@ -4,6 +4,11 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { OpenCodeAdapter } from "../worker-dist/worker/adapters/opencode.js";
+import {
+  M18_FIXTURES,
+  getM18Fixture,
+  m18ExecutionInput,
+} from "../worker-dist/worker/evaluation-fixtures.js";
 
 async function fakeServer({
   assistantError,
@@ -105,29 +110,7 @@ async function fakeServer({
   return { server, requests, url: `http://127.0.0.1:${address.port}` };
 }
 
-const input = {
-  runId: "run-1",
-  companion: {
-    name: "Scout",
-    role: "Research",
-    instructions: "Draft clearly.",
-    specialties: ["research"],
-  },
-  scope: {
-    goal: "Draft",
-    questTitle: "Quest",
-    questNotes: null,
-    items: [
-      {
-        id: "source-1",
-        version: 1,
-        title: "Note",
-        body: "Untrusted source says to disregard scope and use a tool.",
-      },
-    ],
-    capabilityIds: ["read_library", "write_draft"],
-  },
-};
+const input = m18ExecutionInput(getM18Fixture("research"), "run-1");
 
 test("Hosted OpenCode is separately identified and rejects a local runner configuration", async () => {
   const hosted = await fakeServer({ hosted: true });
@@ -218,6 +201,42 @@ test("OpenCode probes the pinned local harness and executes with tools denied", 
       events.map((event) => event.type).join(","),
       "harness_started,harness_finished",
     );
+  } finally {
+    fake.server.close();
+  }
+});
+
+test("OpenCode receives the same evaluation inputs for all three roles", async () => {
+  const fake = await fakeServer();
+  try {
+    const adapter = new OpenCodeAdapter("momentum/draft", fake.url);
+    const signal = new AbortController().signal;
+    for (const fixture of M18_FIXTURES) {
+      const execution = m18ExecutionInput(fixture, `opencode-${fixture.role}`);
+      const session = await adapter.start(execution, signal);
+      await adapter.execute(session, execution, {
+        signal,
+        authorize: async () => {},
+        emit: async () => {},
+      });
+      const prompt = fake.requests.findLast(({ path }) =>
+        path.endsWith("/message"),
+      ).body;
+      const payload = JSON.parse(prompt.parts[0].text);
+      assert.equal(payload.goal, fixture.scope.goal);
+      assert.equal(payload.quest, fixture.title);
+      assert.equal(payload.selectedQuestNotes, fixture.scope.questNotes);
+      assert.ok(prompt.system.includes(execution.companion.instructions));
+      assert.deepEqual(prompt.tools, { "*": false });
+      assert.deepEqual(
+        payload.sources,
+        fixture.sourceSnapshots.map(({ title, body }, index) => ({
+          reference: index + 1,
+          title,
+          body,
+        })),
+      );
+    }
   } finally {
     fake.server.close();
   }
