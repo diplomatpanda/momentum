@@ -14,6 +14,58 @@ import { createDisposableDatabase } from "./disposable-database.mjs";
 
 const execute = promisify(execFile);
 
+test("quest grouping stays project-scoped when a previous writer edits project IDs", async () => {
+  const { sql, close } = await createDisposableDatabase(
+    "momentum_grouping_fks",
+  );
+  try {
+    const [source, destination, parent, child, linked, standalone, milestone] =
+      Array.from({ length: 7 }, () => randomUUID());
+    await sql`INSERT INTO projects(id,request_id,name,state,created_at,updated_at)
+      VALUES(${source},${randomUUID()},'Grouping source','active',now(),now()),
+        (${destination},${randomUUID()},'Grouping destination','active',now(),now())`;
+    await sql`INSERT INTO quests(id,request_id,project_id,title,created_at,updated_at)
+      VALUES(${parent},${randomUUID()},${source},'Parent',now(),now()),
+        (${child},${randomUUID()},${source},'Child',now(),now()),
+        (${linked},${randomUUID()},${source},'Milestone quest',now(),now()),
+        (${standalone},${randomUUID()},${null},'Standalone',now(),now())`;
+    await sql`INSERT INTO project_milestones(id,request_id,project_id,title,position)
+      VALUES(${milestone},${randomUUID()},${source},'Release milestone',0)`;
+    await sql`UPDATE quests SET parent_quest_id=${parent} WHERE id=${child}`;
+    await sql`UPDATE quests SET milestone_id=${milestone} WHERE id=${linked}`;
+
+    for (const id of [child, parent]) {
+      await assert.rejects(
+        sql`UPDATE quests SET project_id=${destination} WHERE id=${id}`,
+        { code: "23503", constraint_name: "quests_parent_same_project_fk" },
+      );
+    }
+    await assert.rejects(
+      sql`UPDATE quests SET owner_key='synthetic-other' WHERE id=${child}`,
+      { code: "23503", constraint_name: "quests_parent_same_project_fk" },
+    );
+    await assert.rejects(
+      sql`UPDATE quests SET project_id=${destination} WHERE id=${linked}`,
+      { code: "23503", constraint_name: "quests_milestone_same_project_fk" },
+    );
+    await assert.rejects(
+      sql`UPDATE quests SET project_id=NULL WHERE id=${linked}`,
+      { code: "23514", constraint_name: "quests_group_requires_project" },
+    );
+    const [moved] = await sql`UPDATE quests SET project_id=${destination}
+      WHERE id=${standalone} RETURNING project_id`;
+    assert.equal(moved.project_id, destination);
+    const [unchanged] =
+      await sql`SELECT project_id,parent_quest_id FROM quests WHERE id=${child}`;
+    assert.deepEqual(
+      { ...unchanged },
+      { project_id: source, parent_quest_id: parent },
+    );
+  } finally {
+    await close();
+  }
+});
+
 test("the standalone build includes the worker's PostgreSQL runtime", () => {
   const server = new URL("../.next/standalone/server.js", import.meta.url);
   assert.ok(existsSync(server), "Run npm run build before test:storage.");
@@ -138,10 +190,15 @@ test(
         archivedList.items.find(({ id }) => id === legacyArchivedId).tags,
         [],
       );
-      const [{ id: prerequisiteMigration }] =
+      const [{ id: groupingMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0019_quest_grouping' RETURNING id`;
+      assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`INSERT INTO schema_migrations (id) VALUES (${groupingMigration})`;
+      assert.equal((await fetch(base + "/ready")).status, 200);
+      const [{ id: movementMigration }] =
         await control`DELETE FROM schema_migrations WHERE id = '0018_movement_assistant' RETURNING id`;
       assert.equal((await fetch(base + "/ready")).status, 503);
-      await control`INSERT INTO schema_migrations (id) VALUES (${prerequisiteMigration})`;
+      await control`INSERT INTO schema_migrations (id) VALUES (${movementMigration})`;
       assert.equal((await fetch(base + "/ready")).status, 200);
       const [{ id: weeklyMigration }] =
         await control`DELETE FROM schema_migrations WHERE id = '0017_weekly_shortlist' RETURNING id`;
@@ -170,6 +227,7 @@ test(
           "0016_media_attachments",
           "0017_weekly_shortlist",
           "0018_movement_assistant",
+          "0019_quest_grouping",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

@@ -402,7 +402,7 @@ test("Movement cannot be assigned as a companion or edited through grants", asyn
   }
 });
 
-test("Movement guide remains keyboard reachable on phone", async ({
+test("Movement guide supports keyboard preview without randomUUID", async ({
   baseURL,
   page,
 }) => {
@@ -410,6 +410,12 @@ test("Movement guide remains keyboard reachable on phone", async ({
     !isLocalTestTarget(baseURL) || process.env.MOMENTUM_WORKER_TEST !== "1",
     "Use the local workspace fixture.",
   );
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis.crypto, "randomUUID", {
+      value: undefined,
+      configurable: true,
+    });
+  });
   await page.goto("/movement");
   const question = page.getByLabel("Question");
   await question.focus();
@@ -422,4 +428,14 @@ test("Movement guide remains keyboard reachable on phone", async ({
   await expect(
     page.getByLabel("Selected Library IDs (optional)"),
   ).toBeFocused();
+  const request = page.waitForRequest((pending) =>
+    pending.url().endsWith("/api/movement/guide/preflight"),
+  );
+  await page.getByRole("button", { name: "Review scope" }).press("Enter");
+  expect((await request).postDataJSON().requestId).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+  await expect(
+    page.getByRole("heading", { name: "Scope preview" }),
+  ).toBeVisible();
 });

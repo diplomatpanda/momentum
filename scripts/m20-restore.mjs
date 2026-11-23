@@ -52,6 +52,7 @@ const EXPECTED_CORE_MIGRATIONS = Array.from(
     }`,
 );
 const MOVEMENT_MIGRATION = "0018_movement_assistant";
+const GROUPING_MIGRATION = "0019_quest_grouping";
 const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
@@ -84,6 +85,7 @@ const MOVEMENT_PUBLIC_TABLES = [
   ...EXPECTED_PUBLIC_TABLES,
   "assistant_requests",
 ];
+const GROUPING_PUBLIC_TABLES = MOVEMENT_PUBLIC_TABLES;
 const EMPTY_OPERATIONAL_TABLES = [
   "run_approvals",
   "worker_heartbeat",
@@ -113,7 +115,7 @@ function number(value) {
   return Number(value);
 }
 
-function mapDbRows(type, rows) {
+function mapDbRows(type, rows, { includeGrouping = false } = {}) {
   return rows.map((row) => {
     const record =
       type === "content_item"
@@ -193,6 +195,18 @@ function mapDbRows(type, rows) {
                   createdAt: iso(row.created_at),
                   updatedAt: iso(row.updated_at),
                   version: number(row.version),
+                  ...(includeGrouping
+                    ? {
+                        parentQuestId:
+                          row.parent_quest_id == null
+                            ? null
+                            : String(row.parent_quest_id),
+                        milestoneId:
+                          row.milestone_id == null
+                            ? null
+                            : String(row.milestone_id),
+                      }
+                    : {}),
                 }
               : type === "quest_prerequisite"
                 ? {
@@ -342,6 +356,28 @@ function sortAttempts(rows) {
       if (!previous)
         throw new Error("attempt previousRunId predecessor is missing");
       visit(previous);
+    }
+    visiting.delete(row.id);
+    visited.add(row.id);
+    ordered.push(row);
+  };
+  [...rows].sort(byStableId).forEach(visit);
+  return ordered;
+}
+
+function sortQuests(rows) {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const visiting = new Set();
+  const visited = new Set();
+  const ordered = [];
+  const visit = (row) => {
+    if (visited.has(row.id)) return;
+    if (visiting.has(row.id)) throw new Error("quest parent cycle");
+    visiting.add(row.id);
+    if (row.record.parentQuestId) {
+      const parent = byId.get(row.record.parentQuestId);
+      if (!parent) throw new Error("quest parent reference is broken");
+      visit(parent);
     }
     visiting.delete(row.id);
     visited.add(row.id);
@@ -541,6 +577,12 @@ export async function buildRestorePlan(bundleDirectory) {
     throw new Error(
       `unsupported restore run kind: ${unsupportedAttempts[0].record.runKind}`,
     );
+  const grouping = rows.some(
+    (row) =>
+      row.type === "quest" &&
+      (Object.hasOwn(row.record, "parentQuestId") ||
+        Object.hasOwn(row.record, "milestoneId")),
+  );
   const pendingAttachments = grouped(rows, "attachment").map((row) => ({
     id: row.id,
     path: row.record.path,
@@ -571,6 +613,11 @@ export async function buildRestorePlan(bundleDirectory) {
   const orderedRows = RESTORE_ORDER.flatMap((type) => {
     const typeRows = grouped(rows, type);
     if (type === "attempt") return sortAttempts(typeRows);
+    if (
+      type === "quest" &&
+      typeRows.some((row) => row.record.parentQuestId !== undefined)
+    )
+      return sortQuests(typeRows);
     return [...typeRows].sort((a, b) =>
       type === "run_event"
         ? a.record.runId.localeCompare(b.record.runId) ||
@@ -586,6 +633,7 @@ export async function buildRestorePlan(bundleDirectory) {
     orderedRows,
     pendingAttachments,
     mediaAttachments,
+    grouping,
     counts: validated.counts,
   };
 }
@@ -596,6 +644,7 @@ export async function dryRunRestore(bundleDirectory) {
     mode: "dry_run",
     schemaVersion: plan.manifest.schemaVersion,
     counts: plan.counts,
+    grouping: plan.grouping,
     restoreOrder: RESTORE_ORDER,
     pendingAttachments: plan.pendingAttachments,
     mediaAttachments: plan.mediaAttachments.map((row) => ({
@@ -701,11 +750,19 @@ async function assertDisposableDestination(tx, state) {
   const movementMigrations =
     canonicalJson(migrationIds) ===
     canonicalJson([...EXPECTED_CORE_MIGRATIONS, MOVEMENT_MIGRATION]);
-  if (!coreMigrations && !movementMigrations)
+  const groupingMigrations =
+    canonicalJson(migrationIds) ===
+    canonicalJson([
+      ...EXPECTED_CORE_MIGRATIONS,
+      MOVEMENT_MIGRATION,
+      GROUPING_MIGRATION,
+    ]);
+  if (!coreMigrations && !movementMigrations && !groupingMigrations)
     throw new Error(
       "destination migration set is not the exact disposable set",
     );
-  const hasMovementSchema = movementMigrations;
+  const hasGroupingSchema = groupingMigrations;
+  const hasMovementSchema = movementMigrations || hasGroupingSchema;
   const tables = await tx`
     SELECT table_name FROM information_schema.tables
     WHERE table_schema='public' AND table_type='BASE TABLE'
@@ -716,9 +773,11 @@ async function assertDisposableDestination(tx, state) {
     canonicalJson(actualTables) !==
     canonicalJson(
       [
-        ...(hasMovementSchema
-          ? MOVEMENT_PUBLIC_TABLES
-          : EXPECTED_PUBLIC_TABLES),
+        ...(hasGroupingSchema
+          ? GROUPING_PUBLIC_TABLES
+          : hasMovementSchema
+            ? MOVEMENT_PUBLIC_TABLES
+            : EXPECTED_PUBLIC_TABLES),
       ].sort(),
     )
   )
@@ -809,6 +868,7 @@ async function assertDisposableDestination(tx, state) {
     EMPTY_OPERATIONAL_TABLES.some((table) => Number(operational[table]) !== 0)
   )
     throw new Error("destination contains noncanonical operational rows");
+  return { hasMovementSchema, hasGroupingSchema };
 }
 
 async function destinationCounts(tx) {
@@ -872,7 +932,7 @@ async function companionIdentity(tx, rows) {
   }
 }
 
-async function existingRows(tx) {
+async function existingRows(tx, { includeGrouping = false } = {}) {
   const rows = [];
   rows.push(
     ...mapDbRows(
@@ -895,7 +955,10 @@ async function existingRows(tx) {
   rows.push(
     ...mapDbRows(
       "quest",
-      await tx`SELECT id,request_id,project_id,title,notes,estimate_minutes,status,blocked_reason,source_item_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM quests WHERE owner_key='local'`,
+      includeGrouping
+        ? await tx`SELECT id,request_id,project_id,title,notes,estimate_minutes,status,blocked_reason,source_item_id,parent_quest_id,milestone_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM quests WHERE owner_key='local'`
+        : await tx`SELECT id,request_id,project_id,title,notes,estimate_minutes,status,blocked_reason,source_item_id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM quests WHERE owner_key='local'`,
+      { includeGrouping },
     ),
   );
   rows.push(
@@ -1014,6 +1077,18 @@ function equalRows(expected, actual) {
   );
 }
 
+function legacyRowsFromGroupingProjection(rows) {
+  return rows.map((row) => {
+    if (row.type !== "quest") return row;
+    const record = Object.fromEntries(
+      Object.entries(row.record).filter(
+        ([key]) => key !== "parentQuestId" && key !== "milestoneId",
+      ),
+    );
+    return { ...row, record };
+  });
+}
+
 function firstRowMismatch(expected, actual) {
   const actualByKey = new Map(actual.map((row) => [rowKey(row), row]));
   for (const row of expected) {
@@ -1035,7 +1110,7 @@ function firstRowMismatch(expected, actual) {
   return actual.length !== expected.length ? "row count mismatch" : "unknown";
 }
 
-async function insertRow(tx, row) {
+async function insertRow(tx, row, { hasGroupingSchema = false } = {}) {
   const r = row.record;
   switch (row.type) {
     case "content_item":
@@ -1048,6 +1123,9 @@ async function insertRow(tx, row) {
       return tx`INSERT INTO project_milestones(id,owner_key,request_id,project_id,title,position,completed_at,version)
         VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.position},${r.completedAt}::text::timestamptz,${r.version})`;
     case "quest":
+      if (hasGroupingSchema)
+        return tx`INSERT INTO quests(id,owner_key,request_id,project_id,title,notes,estimate_minutes,status,blocked_reason,created_at,updated_at,version,source_item_id,parent_quest_id,milestone_id)
+          VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.notes},${r.estimateMinutes},${r.status},${r.blockedReason},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version},${r.sourceItemId},${r.parentQuestId ?? null},${r.milestoneId ?? null})`;
       return tx`INSERT INTO quests(id,owner_key,request_id,project_id,title,notes,estimate_minutes,status,blocked_reason,created_at,updated_at,version,source_item_id)
         VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.notes},${r.estimateMinutes},${r.status},${r.blockedReason},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version},${r.sourceItemId})`;
     case "quest_prerequisite":
@@ -1176,6 +1254,13 @@ export async function restoreToDisposable({
     await import("../tests/disposable-database.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const plan = await buildRestorePlan(bundleDirectory);
+  const capabilities = await state.begin((tx) =>
+    assertDisposableDestination(tx, state),
+  );
+  if (plan.grouping && !capabilities.hasGroupingSchema)
+    throw new Error(
+      "grouped quest bundle requires the 0019_quest_grouping migration",
+    );
   const provisionedMedia = await provisionMedia(plan, assetRoot);
   return state.begin(async (tx) => {
     await tx`
@@ -1183,10 +1268,33 @@ export async function restoreToDisposable({
         hashtextextended(${`momentum:m20:restore:${state.name}`}, 0)
       )
     `;
-    await assertDisposableDestination(tx, state);
+    const destination = await assertDisposableDestination(tx, state);
+    if (plan.grouping && !destination.hasGroupingSchema)
+      throw new Error(
+        "grouped quest bundle requires the 0019_quest_grouping migration",
+      );
     await companionIdentity(tx, plan.rows);
     const counts = await destinationCounts(tx);
-    const actual = await existingRows(tx);
+    const projectedActual = await existingRows(tx, {
+      includeGrouping: destination.hasGroupingSchema,
+    });
+    const groupedEdges = projectedActual.filter(
+      (row) =>
+        row.type === "quest" &&
+        ((row.record.parentQuestId !== undefined &&
+          row.record.parentQuestId !== null) ||
+          (row.record.milestoneId !== undefined &&
+            row.record.milestoneId !== null)),
+    );
+    if (!plan.grouping && groupedEdges.length)
+      throw new Error(
+        "legacy bundle cannot replay against destination with grouped quest edges",
+      );
+    const actual = plan.grouping
+      ? projectedActual
+      : destination.hasGroupingSchema
+        ? legacyRowsFromGroupingProjection(projectedActual)
+        : projectedActual;
     const actualMedia = await existingMediaRows(tx);
     const actualBlobs = await existingMediaBlobs(tx);
     if (hasRows(counts)) {
@@ -1206,9 +1314,15 @@ export async function restoreToDisposable({
         `destination is nonempty or conflicts with the bundle (${equalRows(plan.orderedRows, actual) ? "media attachment or blob mismatch" : firstRowMismatch(plan.orderedRows, actual)})`,
       );
     }
-    for (const row of plan.orderedRows) await insertRow(tx, row);
+    for (const row of plan.orderedRows)
+      await insertRow(tx, row, {
+        hasGroupingSchema: destination.hasGroupingSchema,
+      });
     for (const media of provisionedMedia) await insertMediaBlob(tx, media);
-    for (const row of plan.mediaAttachments) await insertRow(tx, row);
+    for (const row of plan.mediaAttachments)
+      await insertRow(tx, row, {
+        hasGroupingSchema: destination.hasGroupingSchema,
+      });
     return {
       mode: "restored",
       counts: plan.counts,
