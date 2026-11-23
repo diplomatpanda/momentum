@@ -1,0 +1,122 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+import type { Project, Quest } from "../lib/workspace";
+import { isLocalTestTarget } from "./local-test-target";
+
+test("opens the factual overview from Quests and Hideout at phone and desktop widths", async ({
+  baseURL,
+  page,
+  request,
+}, testInfo) => {
+  test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
+  test.skip(
+    testInfo.project.name !== "desktop",
+    "This journey sets both widths in one workspace.",
+  );
+  const goal =
+    "Compare the two recorded samples before approving the next draft.";
+  const createProject = await request.post("/api/projects", {
+    data: {
+      requestId: crypto.randomUUID(),
+      name: `Return to ${crypto.randomUUID().slice(0, 8)}`,
+    },
+  });
+  expect(createProject.status()).toBe(201);
+  const { project } = (await createProject.json()) as { project: Project };
+  const endpoint = `/api/projects/${project.id}`;
+  const path = `/quests/projects/${project.id}`;
+  try {
+    await page.setViewportSize({ width: 393, height: 844 });
+    await page.goto("/quests");
+    const projectLink = page.getByRole("link", {
+      name: project.name,
+      exact: true,
+    });
+    await projectLink.focus();
+    await projectLink.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(page.getByText("No goal recorded.")).toBeVisible();
+    await expect(page.getByText("No previous session yet")).toBeVisible();
+    await expect(
+      page.getByText("No actionable quest right now."),
+    ).toBeVisible();
+
+    const edited = await request.patch(endpoint, {
+      data: { version: project.version, description: goal, state: "active" },
+    });
+    expect(edited.ok()).toBeTruthy();
+    const { project: activeProject } = (await edited.json()) as {
+      project: Project;
+    };
+    const saved = await request.patch(endpoint, {
+      data: {
+        version: activeProject.version,
+        checkpoint: {
+          lastDecision: "Use two samples",
+          nextAction: "Check the first draft",
+        },
+      },
+    });
+    expect(saved.ok()).toBeTruthy();
+    const questResponse = await request.post("/api/quests", {
+      data: {
+        requestId: crypto.randomUUID(),
+        projectId: project.id,
+        title: "Read the first sample",
+      },
+    });
+    expect(questResponse.status()).toBe(201);
+    const { quest } = (await questResponse.json()) as { quest: Quest };
+    expect(
+      (
+        await request.patch(`/api/quests/${quest.id}`, {
+          data: { version: quest.version, status: "in_progress" },
+        })
+      ).ok(),
+    ).toBeTruthy();
+
+    for (const width of [393, 1366]) {
+      await page.setViewportSize({ width, height: width === 393 ? 844 : 900 });
+      await page.goto("/");
+      const fromHideout = page.getByRole("link", {
+        name: project.name,
+        exact: true,
+      });
+      await fromHideout.focus();
+      await fromHideout.press("Enter");
+      await expect(page).toHaveURL(new RegExp(`${path}$`));
+      await expect(page.getByRole("region", { name: "Goal" })).toContainText(
+        goal,
+      );
+      const resume = page.getByRole("region", { name: "Resume" });
+      await expect(resume.getByText("Use two samples")).toBeVisible();
+      await expect(
+        resume.getByRole("link", { name: quest.title }),
+      ).toHaveAttribute("href", `/quests/${quest.id}`);
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBe(width);
+      const accessibility = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+        .analyze();
+      expect(accessibility.violations.map(({ id }) => id)).toEqual([]);
+      if (process.env.MOMENTUM_SCREENSHOTS === "1") {
+        await page.screenshot({
+          path: testInfo.outputPath(`m12-overview-${width}.png`),
+          fullPage: true,
+        });
+      }
+
+      await page.goto("/quests");
+      await projectLink.focus();
+      await projectLink.press("Enter");
+      await expect(resume.getByText("Check the first draft")).toBeVisible();
+    }
+  } finally {
+    const current = (await (await request.get(endpoint)).json())
+      .project as Project;
+    await request.patch(endpoint, {
+      data: { state: "archived", version: current.version },
+    });
+  }
+});
