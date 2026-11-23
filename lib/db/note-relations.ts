@@ -18,6 +18,7 @@ export type NoteRelationStatus = "resolved" | "ambiguous" | "unresolved";
 export type NoteAnchorStatus = "none" | "resolved" | "ambiguous" | "missing";
 export type NoteRelationType = "link" | "embed";
 export type NoteRelationLifecycle = "active" | "retired";
+export type TransactionSql = ReturnType<typeof getDb>["sql"];
 
 export type NoteNode = Pick<ContentItem, "id" | "title" | "status" | "version">;
 

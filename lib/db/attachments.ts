@@ -21,6 +21,8 @@ import {
 } from "./schema";
 
 export const CANONICAL_ASSET_OWNER = "local";
+const SYNTHETIC_ATTACHMENT_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export type CreateAttachmentInput = {
   itemId: string;
@@ -33,6 +35,16 @@ export type CreateAttachmentInput = {
   position: number;
   caption?: string | null;
 };
+
+/** Derive the stable opaque M24 source key for an M26 attachment destination. */
+export function canonicalSyntheticAttachmentSourceKey(attachmentId: string) {
+  if (!SYNTHETIC_ATTACHMENT_ID.test(attachmentId))
+    throw new AssetStorageError(
+      "asset-source-invalid",
+      "Synthetic attachment ID must be a UUID.",
+    );
+  return `m26:attachment:${attachmentId.toLowerCase()}`;
+}
 
 function validateInput(input: CreateAttachmentInput) {
   validateSourceKey(input.sourceKey);
