@@ -970,7 +970,7 @@ test(
       );
 
       await withDisposableDatabase(
-        "momentum_m20_note_relation_preflight",
+        "momentum_m20_rel_preflight",
         async (database) => {
           await database.sql`DROP TABLE note_relations`;
           await database.sql`
