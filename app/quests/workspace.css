@@ -316,6 +316,50 @@
   list-style: none;
 }
 
+.weekly-shortlist-suggestions {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.weekly-shortlist-suggestions h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.weekly-shortlist-suggestions ul {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.weekly-shortlist-suggestions li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px;
+  background: #191a2e;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.weekly-shortlist-suggestions li > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.weekly-shortlist-suggestions li span {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
 .weekly-shortlist-remote {
   display: grid;
   gap: 4px;
@@ -371,6 +415,11 @@
 
   .weekly-shortlist-item {
     display: grid;
+  }
+
+  .weekly-shortlist-suggestions li {
+    align-items: start;
+    flex-direction: column;
   }
 
   .weekly-shortlist-controls {
