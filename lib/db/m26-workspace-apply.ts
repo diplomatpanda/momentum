@@ -636,6 +636,9 @@ export async function applySyntheticWorkspaceEntryInTransaction(
       operation: "apply",
       requestId: input.entry.requestId,
       result,
+      beforeFingerprint: createHash("sha256")
+        .update(stableJson(beforeSnapshot), "utf8")
+        .digest("hex"),
       receiptChecksum: receiptChecksum({
         batchId: input.batchId,
         operation: "apply",

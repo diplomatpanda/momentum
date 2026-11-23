@@ -456,6 +456,7 @@ export async function applySyntheticAttachmentInTransaction(
       operation: "apply",
       requestId: input.attachmentEntry.requestId,
       result,
+      beforeFingerprint,
       receiptChecksum: receiptChecksum({
         batchId: input.batchId,
         operation: "apply",
