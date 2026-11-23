@@ -99,11 +99,13 @@ test(
             (${questTemplate},${randomUUID()},NULL,'Recurring quest',now(),now())
         `;
 
-        async function create(mode, templateId) {
+        async function create(mode, templateId, targetProjectId = null) {
           const body = {
             mode,
             templateId,
             templateVersion: 1,
+            targetProjectId,
+            targetProjectVersion: targetProjectId ? 1 : null,
             schedule: calendar,
           };
           const preview = await routes.preview.POST(
@@ -348,6 +350,31 @@ test(
         );
         assert.equal(replay.status, 200);
         assert.deepEqual((await replay.json()).receipt, questResult.receipt);
+
+        const target = randomUUID();
+        await sql`
+          INSERT INTO projects (id,request_id,name,state,created_at,updated_at)
+          VALUES (${target},${randomUUID()},'Recurring quest target','active',now(),now())
+        `;
+        const linkedSeries = await create("quest", questTemplate, target);
+        const targetPreview = await occurrencePreview(linkedSeries, 0);
+        await sql`UPDATE projects SET version=version+1 WHERE id=${target}`;
+        const staleTargetResponse = await routes.occurrences.POST(
+          jsonRequest(endpoint, command(targetPreview), headers),
+          context(linkedSeries, 0),
+        );
+        assert.equal(staleTargetResponse.status, 409);
+        const refreshedTarget = await occurrencePreview(linkedSeries, 0);
+        const linkedResponse = await routes.occurrences.POST(
+          jsonRequest(endpoint, command(refreshedTarget), headers),
+          context(linkedSeries, 0),
+        );
+        const linkedResult = await linkedResponse.json();
+        assert.equal(linkedResponse.status, 201, JSON.stringify(linkedResult));
+        const [{ project_id }] = await sql`
+          SELECT project_id FROM quests WHERE id=${linkedResult.receipt.questIds[0]}
+        `;
+        assert.equal(project_id, target);
       } finally {
         routes.restore();
       }
@@ -570,6 +597,8 @@ test(
         const secondPage = await nextHistoryPage.json();
         assert.equal(secondPage.occurrences.length, 1);
         assert.equal(secondPage.events.length, 1);
+        assert.equal(firstPage.events[0].id, history.events[0].id);
+        assert.equal(secondPage.events[0].id, history.events[1].id);
         assert.notEqual(
           secondPage.occurrences[0].id,
           firstPage.occurrences[0].id,

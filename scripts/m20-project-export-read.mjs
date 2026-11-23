@@ -13,10 +13,9 @@ import {
   GALLERY_OCCURRENCE_MIGRATION,
   hasGalleryOccurrenceSchema,
 } from "./m24-gallery-occurrence-storage.mjs";
-import { readRecurrenceProfileFromDatabase } from "./m13-recurrence-profile.mjs";
-import { exportRecurrenceBundle } from "./m13-recurrence-portable.mjs";
 
 const OWNER_KEY = "local";
+const RECURRENCE_MIGRATION = "0028_recurrence";
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -41,63 +40,6 @@ export class UnsupportedReachableStateError extends ProjectExportReadError {
       { family, ids: [...ids].sort() },
     );
     this.name = "UnsupportedReachableStateError";
-  }
-}
-
-/**
- * Project export and recurrence recovery share the same owner-scoped,
- * repeatable-read boundary. Keep recurrence selection behind this adapter so
- * callers cannot accidentally read a series from a separate snapshot.
- */
-export async function readSelectedRecurrenceGraph(
-  sql,
-  recurrenceId,
-  { ownerKey = OWNER_KEY } = {},
-) {
-  try {
-    return await readRecurrenceProfileFromDatabase(sql, {
-      ownerKey,
-      recurrenceId,
-    });
-  } catch (error) {
-    if (error?.name === "RecurrenceProfileError")
-      throw new ProjectExportReadError(
-        "unsupported_recurrence_state",
-        error.message,
-      );
-    throw error;
-  }
-}
-
-/**
- * Publish one explicitly selected recurrence through the same owner-scoped
- * read boundary used by project export. The output is a separate recurrence
- * bundle and never broadens the generic M20 project export scope.
- */
-export async function exportSelectedRecurrence(
-  sql,
-  recurrenceId,
-  { outputDirectory, generatedAt, ownerKey = OWNER_KEY } = {},
-) {
-  if (ownerKey !== OWNER_KEY)
-    throw new ProjectExportReadError(
-      "unsupported_owner_scope",
-      "recurrence export is limited to the local owner",
-    );
-  try {
-    return await exportRecurrenceBundle({
-      sql,
-      recurrenceId,
-      outputDirectory,
-      generatedAt,
-    });
-  } catch (error) {
-    if (error?.name === "RecurrenceProfileError")
-      throw new ProjectExportReadError(
-        "unsupported_recurrence_state",
-        error.message,
-      );
-    throw error;
   }
 }
 
@@ -438,6 +380,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   "0025_review_collections",
   "0026_synthetic_import_ledger",
   "0027_portfolio",
+  RECURRENCE_MIGRATION,
   GALLERY_OCCURRENCE_MIGRATION,
 ]);
 
@@ -449,7 +392,11 @@ async function sourceRevision(tx) {
   const expected = (await readdir(new URL("../migrations/", import.meta.url)))
     .filter((file) => file.endsWith(".sql"))
     .map((file) => file.slice(0, -4))
-    .filter((id) => id <= latest)
+    .filter(
+      (id) =>
+        id <= latest &&
+        (id !== RECURRENCE_MIGRATION || applied.includes(RECURRENCE_MIGRATION)),
+    )
     .sort();
   if (
     !SUPPORTED_SOURCE_MIGRATIONS.has(latest) ||
@@ -595,6 +542,19 @@ async function assertLaterSourceBoundary(
   { ownerKey, projectId, questIds, itemIds, attachments, noteRelations },
 ) {
   const unsupported = [];
+  const [recurrence] = await tx`
+    SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE id=${RECURRENCE_MIGRATION}) AS present
+  `;
+  if (recurrence.present)
+    unsupported.push([
+      "recurrence_provenance",
+      await tx`
+        SELECT id FROM projects WHERE owner_key=${ownerKey} AND id=${projectId} AND recurrence_id IS NOT NULL
+        UNION ALL
+        SELECT id FROM quests WHERE owner_key=${ownerKey} AND id=ANY(${questIds}::uuid[]) AND recurrence_id IS NOT NULL
+        ORDER BY id LIMIT 12
+      `,
+    ]);
   if (revision >= 24)
     unsupported.push(
       [

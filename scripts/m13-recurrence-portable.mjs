@@ -1,7 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile, readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import {
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+  readdir,
+  lstat,
+} from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import {
   canonicalJson,
   deserializeRecurrenceProfile,
@@ -14,8 +20,6 @@ import {
 
 export const RECURRENCE_PORTABLE_FORMAT = "momentum-recurrence-portable";
 export const RECURRENCE_PORTABLE_VERSION = 1;
-const RECURRENCE_MIGRATION = "0028_recurrence";
-const GALLERY_MIGRATION = "0036_gallery_occurrences";
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -79,7 +83,9 @@ export function buildRecurrenceBundle(profile, { generatedAt } = {}) {
 
 export async function validateRecurrenceBundle(bundleDirectory) {
   const root = resolve(bundleDirectory);
-  const rootEntries = await readdir(root);
+  if (!(await lstat(root)).isDirectory())
+    fail("invalid_bundle", "recurrence bundle must be a directory");
+  const rootEntries = await readdir(root, { withFileTypes: true });
   const expectedEntries = [
     "manifest.json",
     "recurrence-profile.json",
@@ -87,7 +93,9 @@ export async function validateRecurrenceBundle(bundleDirectory) {
   ];
   if (
     rootEntries.length !== expectedEntries.length ||
-    rootEntries.some((entry) => !expectedEntries.includes(entry))
+    rootEntries.some(
+      (entry) => !entry.isFile() || !expectedEntries.includes(entry.name),
+    )
   )
     fail("invalid_bundle", "recurrence bundle contains an unlisted entry");
   const manifestPath = join(root, "manifest.json");
@@ -140,72 +148,42 @@ export async function validateRecurrenceBundle(bundleDirectory) {
   return { root, manifest, profile, recordsText };
 }
 
-async function ensureEmpty(sql, table, owner = "local") {
-  // The table set is closed so an untrusted bundle value never becomes an
-  // SQL identifier.
-  let rows;
-  if (table === "project_templates")
-    rows =
-      await sql`SELECT count(*)::int AS count FROM project_templates WHERE owner_key=${owner}`;
-  else if (table === "quest_templates")
-    rows =
-      await sql`SELECT count(*)::int AS count FROM quest_templates WHERE owner_key=${owner}`;
-  else if (table === "template_apply_receipts")
-    rows =
-      await sql`SELECT count(*)::int AS count FROM template_apply_receipts WHERE owner_key=${owner}`;
-  else if (table === "recurrences")
-    rows =
-      await sql`SELECT count(*)::int AS count FROM recurrences WHERE owner_key=${owner}`;
-  else if (table === "recurrence_occurrences")
-    rows =
-      await sql`SELECT count(*)::int AS count FROM recurrence_occurrences WHERE owner_key=${owner}`;
-  else if (table === "recurrence_receipts")
-    rows =
-      await sql`SELECT count(*)::int AS count FROM recurrence_receipts WHERE owner_key=${owner}`;
-  else if (table === "recurrence_events")
-    rows =
-      await sql`SELECT count(*)::int AS count FROM recurrence_events WHERE owner_key=${owner}`;
-  else fail("unsupported_table", `unsupported restore table ${table}`);
-  if (Number(rows[0]?.count) !== 0)
-    fail("destination_not_empty", `destination contains ${table} rows`);
+async function assertCleanWorkspace(tx) {
+  const [state] = await tx`
+    SELECT EXISTS (
+      SELECT 1 FROM projects
+      UNION ALL SELECT 1 FROM quests
+      UNION ALL SELECT 1 FROM content_items
+      UNION ALL SELECT 1 FROM agent_runs
+      UNION ALL SELECT 1 FROM assistant_requests
+      UNION ALL SELECT 1 FROM review_collections
+      UNION ALL SELECT 1 FROM import_batches
+      UNION ALL SELECT 1 FROM portfolio_batch_receipts
+      UNION ALL SELECT 1 FROM project_templates
+      UNION ALL SELECT 1 FROM quest_templates
+      UNION ALL SELECT 1 FROM template_apply_receipts
+      UNION ALL SELECT 1 FROM recurrences
+      UNION ALL SELECT 1 FROM recurrence_occurrences
+      UNION ALL SELECT 1 FROM recurrence_receipts
+      UNION ALL SELECT 1 FROM recurrence_events
+    ) AS present
+  `;
+  if (state.present)
+    fail(
+      "destination_not_empty",
+      "recurrence restore requires a clean workspace",
+    );
 }
 
-async function verifySchema(tx) {
-  const migrations = await tx`SELECT id FROM schema_migrations ORDER BY id`;
-  const ids = new Set(migrations.map((row) => String(row.id)));
-  for (const migration of [
-    "0023_workspace_templates",
-    "0027_portfolio",
-    RECURRENCE_MIGRATION,
-  ]) {
-    if (!ids.has(migration))
-      fail("recurrence_schema_required", `destination is missing ${migration}`);
+function rememberRow(rows, row) {
+  const previous = rows.get(row.id);
+  if (previous) {
+    if (canonicalJson(previous) !== canonicalJson(row))
+      fail("conflicting_workspace_rows", "shared workspace records disagree");
+    return false;
   }
-  const required = [
-    "content_items",
-    "project_events",
-    "quest_events",
-    "project_library_items",
-    "quest_library_items",
-    "recurrences",
-    "recurrence_occurrences",
-    "recurrence_receipts",
-    "recurrence_events",
-  ];
-  for (const table of required) {
-    const rows = await tx`SELECT to_regclass(${`public.${table}`}) AS name`;
-    if (!rows[0]?.name)
-      fail("recurrence_schema_required", `destination is missing ${table}`);
-  }
-  if (ids.has(GALLERY_MIGRATION)) {
-    const rows =
-      await tx`SELECT to_regclass('public.content_item_gallery_occurrences') AS name`;
-    if (!rows[0]?.name)
-      fail(
-        "gallery_schema_incomplete",
-        "destination gallery schema is incomplete",
-      );
-  }
+  rows.set(row.id, row);
+  return true;
 }
 
 function payload(record, key, fallback = "") {
@@ -258,12 +236,14 @@ function templateRootsAndChildren(records) {
     .filter((row) => row.type === "template_root")
     .map((root) => ({
       root,
-      children: records.filter(
-        (row) =>
-          row.type === "template_child" &&
-          row.record.rootTemplateId === root.record.id &&
-          row.record.rootTemplateVersion === root.record.version,
-      ),
+      children: records
+        .filter(
+          (row) =>
+            row.type === "template_child" &&
+            row.record.rootTemplateId === root.record.id &&
+            row.record.rootTemplateVersion === root.record.version,
+        )
+        .sort((left, right) => left.record.position - right.record.position),
     }));
 }
 
@@ -274,8 +254,9 @@ function templateForOccurrence(records, occurrence, recurrence) {
         row.type === "recurrence_event" &&
         row.record.occurrenceId === occurrence.id,
     )
-    .sort((left, right) =>
-      left.record.createdAt.localeCompare(right.record.createdAt),
+    .sort(
+      (left, right) =>
+        left.record.occurrenceVersion - right.record.occurrenceVersion,
     )[0];
   const templateId = event?.record.templateId ?? recurrence.templateId;
   const templateVersion =
@@ -289,7 +270,13 @@ function templateForOccurrence(records, occurrence, recurrence) {
   return entry;
 }
 
-async function insertWorkspace(tx, occurrence, recurrence, templateEntry) {
+async function insertWorkspace(
+  tx,
+  occurrence,
+  recurrence,
+  templateEntry,
+  shared,
+) {
   const workspace = occurrence.workspace ?? {
     generatedProject: null,
     generatedQuest: null,
@@ -316,7 +303,7 @@ async function insertWorkspace(tx, occurrence, recurrence, templateEntry) {
          ${project.createdAt},${project.updatedAt},${project.version},
          ${project.priority ?? 0},${project.targetStartDate},${project.targetEndDate},
          ${recurrence.id},${occurrence.occurrenceKey},${occurrence.generatedProjectRequestId},
-         ${recurrence.templateId},'project',${recurrence.templateVersion})
+         ${templateEntry.root.record.id},'project',${templateEntry.root.record.version})
     `;
   }
   const generatedRows = [
@@ -357,6 +344,7 @@ async function insertWorkspace(tx, occurrence, recurrence, templateEntry) {
     `;
   }
   for (const event of workspace.projectEvents ?? []) {
+    if (!rememberRow(shared.projectEvents, event)) continue;
     await tx`
       INSERT INTO project_events
         (id,owner_key,project_id,event_type,payload,created_at)
@@ -366,6 +354,7 @@ async function insertWorkspace(tx, occurrence, recurrence, templateEntry) {
     `;
   }
   for (const event of workspace.questEvents ?? []) {
+    if (!rememberRow(shared.questEvents, event)) continue;
     await tx`
       INSERT INTO quest_events
         (id,owner_key,quest_id,sequence,event_type,payload,request_id,created_at)
@@ -376,6 +365,7 @@ async function insertWorkspace(tx, occurrence, recurrence, templateEntry) {
     `;
   }
   for (const link of workspace.sourceLinks ?? []) {
+    if (!rememberRow(shared.sourceLinks, link)) continue;
     if (link.targetType === "project") {
       await tx`
         INSERT INTO project_library_items (project_id,item_id,created_at)
@@ -469,7 +459,7 @@ async function restoreProfile(tx, profile) {
          last_decision,next_action,checkpoint_at,created_at,updated_at,version,
          priority,target_start_date,target_end_date)
       VALUES
-        (${target.id},${target.ownerKey},${target.requestId},${target.name},${target.description},
+        (${target.id},${recurrence.ownerKey},${target.requestId},${target.name},${target.description},
          ${target.state},${target.archivedFromState},${target.lastDecision},${target.nextAction},
         ${target.checkpointAt},${target.createdAt},${target.updatedAt},${target.version},
         ${target.priority ?? 0},${target.targetStartDate},${target.targetEndDate})
@@ -489,6 +479,11 @@ async function restoreProfile(tx, profile) {
        ${recurrence.dueOffsetDays},${recurrence.state},${recurrence.version},
        ${recurrence.createdAt},${recurrence.updatedAt})
   `;
+  const shared = {
+    projectEvents: new Map(),
+    questEvents: new Map(),
+    sourceLinks: new Map(),
+  };
   for (const wrapper of records.filter(
     (row) => row.type === "recurrence_occurrence",
   )) {
@@ -498,6 +493,7 @@ async function restoreProfile(tx, profile) {
       row,
       recurrence,
       templateForOccurrence(records, row, recurrence),
+      shared,
     );
     await tx`
       INSERT INTO recurrence_occurrences
@@ -575,28 +571,24 @@ export async function restoreRecurrenceBundle({ sandbox, bundleDirectory }) {
     await import("../tests/disposable-database.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const bundle = await validateRecurrenceBundle(bundleDirectory);
+  const { assertDisposableDestination } = await import("./m20-restore.mjs");
   return state.begin(async (tx) => {
-    const database = await tx`SELECT current_database() AS name`;
-    if (String(database[0]?.name) !== state.name)
-      fail(
-        "disposable_attestation_failed",
-        "restore database identity mismatch",
-      );
-    const attestation = await tx`
-      SELECT nonce FROM momentum_restore_attestation
-      WHERE nonce=${state.nonce}
-    `;
-    if (attestation.length !== 1)
-      fail(
-        "disposable_attestation_failed",
-        "restore connection attestation is missing",
-      );
     await tx`
       SELECT pg_advisory_xact_lock(
-        hashtextextended(${`momentum:m13:recurrence-restore:${bundle.manifest.recurrenceId}`}, 0)
+        hashtextextended(${`momentum:m20:restore:${state.name}`}, 0)
       )
     `;
-    await verifySchema(tx);
+    await assertDisposableDestination(tx, state, undefined, {
+      recurrence: true,
+    });
+    const readDestination = () =>
+      readRecurrenceProfileFromDatabase(
+        { begin: async (...args) => args.at(-1)(tx) },
+        {
+          ownerKey: bundle.manifest.ownerKey,
+          recurrenceId: bundle.manifest.recurrenceId,
+        },
+      );
     const existing = await tx`
       SELECT id FROM recurrences
       WHERE owner_key=${bundle.manifest.ownerKey} AND id=${bundle.manifest.recurrenceId}
@@ -605,13 +597,7 @@ export async function restoreRecurrenceBundle({ sandbox, bundleDirectory }) {
       // The advisory lock serializes duplicate delivery. Read the committed
       // closure after taking it so the second delivery can return a replay
       // instead of observing a transient empty destination and failing.
-      const current = await readRecurrenceProfileFromDatabase(
-        { begin: async (...args) => args.at(-1)(tx) },
-        {
-          ownerKey: bundle.manifest.ownerKey,
-          recurrenceId: bundle.manifest.recurrenceId,
-        },
-      );
+      const current = await readDestination();
       if (
         serializeRecurrenceProfile(current) ===
         serializeRecurrenceProfile(bundle.profile)
@@ -628,17 +614,17 @@ export async function restoreRecurrenceBundle({ sandbox, bundleDirectory }) {
         "destination recurrence differs from bundle",
       );
     }
-    for (const table of [
-      "project_templates",
-      "quest_templates",
-      "template_apply_receipts",
-      "recurrences",
-      "recurrence_occurrences",
-      "recurrence_receipts",
-      "recurrence_events",
-    ])
-      await ensureEmpty(tx, table);
+    await assertCleanWorkspace(tx);
     await restoreProfile(tx, bundle.profile);
+    const restored = await readDestination();
+    if (
+      serializeRecurrenceProfile(restored) !==
+      serializeRecurrenceProfile(bundle.profile)
+    )
+      fail(
+        "restore_mismatch",
+        "restored recurrence differs from the source bundle",
+      );
     return {
       restored: true,
       recurrenceId: bundle.manifest.recurrenceId,
@@ -648,28 +634,28 @@ export async function restoreRecurrenceBundle({ sandbox, bundleDirectory }) {
   });
 }
 
-export async function exportRecurrenceBundle({
+async function checkExportTarget(exportRoot, outputDirectory) {
+  const { assertOwnerExportPrerequisites } =
+    await import("./m20-project-export-publish.mjs");
+  return assertOwnerExportPrerequisites({
+    exportRoot,
+    assetRoot: exportRoot,
+    out: outputDirectory,
+  });
+}
+
+async function exportRecurrenceBundle({
   sql,
   recurrenceId,
-  outputDirectory,
+  target,
   generatedAt,
 }) {
-  uuid(recurrenceId, "recurrence id");
+  const { publishNoReplace } = await import("./m20-project-export-publish.mjs");
   const profile = await readRecurrenceProfileFromDatabase(sql, {
     recurrenceId,
   });
   const bundle = buildRecurrenceBundle(profile, { generatedAt });
-  const root = resolve(outputDirectory);
-  const exportRoot = resolve(root, "..");
-  await mkdir(exportRoot, { recursive: true, mode: 0o700 });
-  const { assertOwnerExportPrerequisites, publishNoReplace } =
-    await import("./m20-project-export-publish.mjs");
-  const target = await assertOwnerExportPrerequisites({
-    exportRoot,
-    assetRoot: exportRoot,
-    out: root,
-  });
-  const staging = join(exportRoot, `.m13-stage-${randomUUID()}`);
+  const staging = join(dirname(target.out), `.m13-stage-${randomUUID()}`);
   await mkdir(staging, { recursive: true, mode: 0o700 });
   try {
     await writeFile(
@@ -694,50 +680,42 @@ export async function exportRecurrenceBundle({
   return bundle.manifest;
 }
 
-function cliValue(args, flag) {
-  const index = args.indexOf(flag);
-  return index === -1 ? null : (args[index + 1] ?? null);
-}
-
-async function runCli(args) {
-  const command = args[0];
-  const recurrenceId = cliValue(args, "--recurrence");
-  const directory = cliValue(args, "--input") ?? cliValue(args, "--output");
+export async function runRecurrenceExportCli(args) {
+  const options = new Map();
+  for (let index = 0; index < args.length; index += 2) {
+    const name = args[index];
+    const value = args[index + 1];
+    if (
+      !["--recurrence", "--export-root", "--out", "--generated-at"].includes(
+        name,
+      ) ||
+      options.has(name) ||
+      !value ||
+      value.startsWith("--")
+    )
+      fail("invalid_arguments", "use unique named recurrence export options");
+    options.set(name, value);
+  }
+  const recurrenceId = uuid(options.get("--recurrence"), "recurrence id");
+  const exportRoot = options.get("--export-root");
+  const outputDirectory = options.get("--out");
+  if (!exportRoot || !outputDirectory)
+    fail("invalid_arguments", "--export-root and --out are required");
+  const generatedAt = options.get("--generated-at") ?? new Date().toISOString();
+  timestamp(generatedAt, "generatedAt");
+  const target = await checkExportTarget(exportRoot, outputDirectory);
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) fail("database_url_required", "DATABASE_URL is required");
-  if (!directory) fail("directory_required", "--input or --output is required");
-  if (command === "restore")
-    fail(
-      "sandbox_required",
-      "restore must be invoked through the factory-attested disposable restore API",
-    );
-  if (command === "export" && !recurrenceId)
-    fail("recurrence_required", "export requires --recurrence <uuid>");
   const { default: postgres } = await import("postgres");
-  const sql = postgres(databaseUrl, { max: 1 });
+  const sql = postgres(databaseUrl, { max: 1, prepare: false });
   try {
-    const result =
-      command === "export"
-        ? await exportRecurrenceBundle({
-            sql,
-            recurrenceId,
-            outputDirectory: directory,
-            generatedAt:
-              cliValue(args, "--generated-at") ?? new Date().toISOString(),
-          })
-        : fail("unsupported_command", "command must be export");
-    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return await exportRecurrenceBundle({
+      sql,
+      recurrenceId,
+      target,
+      generatedAt,
+    });
   } finally {
     await sql.end({ timeout: 5 });
   }
-}
-
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
-  runCli(process.argv.slice(2)).catch((error) => {
-    console.error(error.message);
-    process.exitCode = 1;
-  });
 }

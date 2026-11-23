@@ -10,17 +10,6 @@ import {
 import { dirname, join, parse, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// M13 recurrence recovery is a separate, owner-selected projection. Re-export
-// its codec here so release tooling can discover both M20 workspace bundles
-// and recurrence bundles without creating a second export entrypoint.
-export {
-  RECURRENCE_PORTABLE_FORMAT,
-  RECURRENCE_PORTABLE_VERSION,
-  buildRecurrenceBundle,
-  validateRecurrenceBundle,
-  exportRecurrenceBundle,
-} from "./m13-recurrence-portable.mjs";
-
 export const FORMAT = "momentum-portable-export";
 export const SCHEMA_VERSION = 3;
 export const LEGACY_SCHEMA_VERSION = 2;
@@ -2815,39 +2804,25 @@ if (
 ) {
   const args = process.argv.slice(2);
   if (args.includes("--recurrence")) {
-    const recurrenceIndex = args.indexOf("--recurrence");
-    const outIndex = args.indexOf("--out");
-    const recurrenceId = args[recurrenceIndex + 1];
-    const output = outIndex >= 0 ? args[outIndex + 1] : undefined;
-    const databaseUrl = process.env.DATABASE_URL;
-    if (!recurrenceId || !output || !databaseUrl) {
-      console.error(
-        "Usage: DATABASE_URL=... node scripts/m20-export.mjs --recurrence <uuid> --out <bundle-directory>",
-      );
-      process.exitCode = 2;
-    } else {
-      import("postgres")
-        .then(async ({ default: postgres }) => {
-          const sql = postgres(databaseUrl, { max: 1 });
-          try {
-            const { exportRecurrenceBundle } =
-              await import("./m13-recurrence-portable.mjs");
-            const result = await exportRecurrenceBundle({
-              sql,
-              recurrenceId,
-              outputDirectory: output,
-              generatedAt: new Date().toISOString(),
-            });
-            console.log(JSON.stringify(result));
-          } finally {
-            await sql.end({ timeout: 5 });
-          }
-        })
-        .catch((error) => {
-          console.error(error instanceof Error ? error.message : error);
-          process.exitCode = 1;
-        });
-    }
+    import("./m13-recurrence-portable.mjs")
+      .then(async ({ runRecurrenceExportCli }) => {
+        console.log(JSON.stringify(await runRecurrenceExportCli(args)));
+      })
+      .catch((error) => {
+        const code =
+          error?.name === "RecurrenceProfileError"
+            ? "unsupported_recurrence_state"
+            : error?.code;
+        console.error(
+          JSON.stringify({
+            error:
+              typeof code === "string" && /^[a-z][a-z0-9_]{1,63}$/.test(code)
+                ? code
+                : "recurrence_export_failed",
+          }),
+        );
+        process.exitCode = 1;
+      });
   } else if (args.includes("--project")) {
     import("./m20-project-export-publish.mjs")
       .then(async ({ runProjectExportCli, projectExportFailureCode }) => {

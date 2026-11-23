@@ -71,6 +71,13 @@ const INTERACTIONS_MIGRATION = "0024_people_interactions";
 const COLLECTIONS_MIGRATION = "0025_review_collections";
 const LEDGER_MIGRATION = "0026_synthetic_import_ledger";
 const PORTFOLIO_MIGRATION = "0027_portfolio";
+const RECURRENCE_MIGRATION = "0028_recurrence";
+const RECURRENCE_PUBLIC_TABLES = [
+  "recurrences",
+  "recurrence_occurrences",
+  "recurrence_receipts",
+  "recurrence_events",
+];
 const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
@@ -873,7 +880,12 @@ const MOVEMENT_AGENT = {
   version: 1,
 };
 
-async function assertDisposableDestination(tx, state, galleryOccurrences) {
+export async function assertDisposableDestination(
+  tx,
+  state,
+  galleryOccurrences,
+  { recurrence = false } = {},
+) {
   if (!/^momentum_m20_[a-z0-9_]+$/i.test(state.name))
     throw new Error(
       "restore requires an explicitly named disposable M20 destination",
@@ -931,9 +943,21 @@ async function assertDisposableDestination(tx, state, galleryOccurrences) {
     LEDGER_MIGRATION,
   ];
   const portfolioMigrationIds = [...ledgerMigrationIds, PORTFOLIO_MIGRATION];
-  const hasImportedGallerySchema =
+  const hasRecurrenceSchema =
     canonicalJson(migrationIds) ===
-    canonicalJson([...portfolioMigrationIds, GALLERY_OCCURRENCE_MIGRATION]);
+    canonicalJson([
+      ...portfolioMigrationIds,
+      RECURRENCE_MIGRATION,
+      GALLERY_OCCURRENCE_MIGRATION,
+    ]);
+  const hasImportedGallerySchema =
+    hasRecurrenceSchema ||
+    canonicalJson(migrationIds) ===
+      canonicalJson([...portfolioMigrationIds, GALLERY_OCCURRENCE_MIGRATION]);
+  if (recurrence && !hasRecurrenceSchema)
+    throw new Error(
+      "recurrence restore requires the exact disposable 0028 and 0036 migration set",
+    );
   if (galleryOccurrences !== undefined && !hasImportedGallerySchema)
     throw new Error(
       "imported gallery bundle requires the gallery occurrence migration",
@@ -1004,12 +1028,28 @@ async function assertDisposableDestination(tx, state, galleryOccurrences) {
     ...(hasCollectionsSchema ? COLLECTIONS_PUBLIC_TABLES : []),
     ...(hasLedgerOrPortfolioSchema ? LEDGER_PUBLIC_TABLES : []),
     ...(hasPortfolioSchema ? PORTFOLIO_PUBLIC_TABLES : []),
+    ...(hasRecurrenceSchema ? RECURRENCE_PUBLIC_TABLES : []),
     ...(hasImportedGallerySchema ? ["content_item_gallery_occurrences"] : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
       "destination schema inventory is not the exact disposable schema",
     );
+  if (recurrence) return;
+  if (hasRecurrenceSchema) {
+    const [recurrenceState] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM recurrences
+        UNION ALL SELECT 1 FROM recurrence_occurrences
+        UNION ALL SELECT 1 FROM recurrence_receipts
+        UNION ALL SELECT 1 FROM recurrence_events
+      ) AS present
+    `;
+    if (recurrenceState.present)
+      throw new Error(
+        "destination contains recurrence state outside the portable bundle",
+      );
+  }
   if (hasImportedGallerySchema && galleryOccurrences === undefined) {
     const [row] =
       await tx`SELECT EXISTS (SELECT 1 FROM content_item_gallery_occurrences) AS present`;

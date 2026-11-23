@@ -1571,7 +1571,7 @@ export async function materializeRecurrenceOccurrence(
       payloadHash,
       normalizedPayload,
       result,
-      { ...reference, targetProjectVersion: target?.version ?? null },
+      reference,
       updated,
       {
         instanceVersion,
@@ -1580,6 +1580,7 @@ export async function materializeRecurrenceOccurrence(
           questIds,
           generatedProjectRequestId,
           generatedQuestRequestId,
+          reviewedTargetProjectVersion: target?.version ?? null,
         },
       },
     );
@@ -1885,10 +1886,7 @@ export async function rescheduleRecurrenceOccurrence(
       {
         previousEffectiveScheduledOn: occurrence.effectiveScheduledOn,
         previousEffectiveDueOn: occurrence.effectiveDueOn,
-        instanceVersion:
-          materializedQuestVersion == null
-            ? instanceVersion
-            : materializedQuestVersion,
+        instanceVersion: result.instanceVersion,
         details: {
           previousEffectiveScheduledOn: occurrence.effectiveScheduledOn,
           previousEffectiveDueOn: occurrence.effectiveDueOn,
@@ -1903,10 +1901,6 @@ export async function rescheduleRecurrenceOccurrence(
       recurrence,
     };
   });
-}
-
-function timestampValue(value: unknown) {
-  return value instanceof Date ? value.toISOString() : String(value);
 }
 
 const DEFAULT_PAGE_LIMIT = 50;
@@ -1932,7 +1926,11 @@ function encodeCursor(scope: string, value: unknown) {
 }
 
 function decodeCursor(value: unknown, scope: string): unknown {
-  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value))
+  if (
+    typeof value !== "string" ||
+    value.length > 512 ||
+    !/^[A-Za-z0-9_-]+$/.test(value)
+  )
     throw new WorkspaceError("Invalid continuation cursor.", 400);
   try {
     const decoded = JSON.parse(
@@ -2029,7 +2027,7 @@ function recurrenceEventRow(row: Row) {
     templateVersion: Number(row.template_version),
     payloadHash: String(row.payload_hash),
     details: (row.details ?? {}) as Record<string, unknown>,
-    createdAt: timestampValue(row.created_at),
+    createdAt: String(row.created_at_utc),
   };
 }
 
@@ -2047,9 +2045,10 @@ export async function listRecurrences(
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const rows = await tx`
-      SELECT * FROM recurrences
+      SELECT *,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_utc
+      FROM recurrences
       WHERE owner_key=${OWNER}
-        ${cursor ? tx`AND (created_at,id) > (${cursor.value},${cursor.id})` : tx``}
+        ${cursor ? tx`AND (created_at,id) > (${cursor.value}::timestamptz,${cursor.id}::uuid)` : tx``}
       ORDER BY created_at,id
       LIMIT ${limit + 1}
     `;
@@ -2059,7 +2058,7 @@ export async function listRecurrences(
       items: page.map(recurrenceRow),
       nextCursor: hasMore
         ? encodeCursor("m13:recurrences:v1", {
-            value: timestampValue(page[page.length - 1].created_at),
+            value: String(page[page.length - 1].created_at_utc),
             id: String(page[page.length - 1].id),
           })
         : null,
@@ -2088,15 +2087,16 @@ export async function getRecurrenceHistory(
       SELECT * FROM recurrence_occurrences
       WHERE owner_key=${OWNER} AND recurrence_id=${recurrenceId}
         ${cursor?.occurrence === "done" ? tx`AND FALSE` : tx``}
-        ${cursor?.occurrence && cursor.occurrence !== "done" ? tx`AND (original_scheduled_on,id) > (${cursor.occurrence.value},${cursor.occurrence.id})` : tx``}
+        ${cursor?.occurrence && cursor.occurrence !== "done" ? tx`AND (original_scheduled_on,id) > (${cursor.occurrence.value}::date,${cursor.occurrence.id}::uuid)` : tx``}
       ORDER BY original_scheduled_on,id
       LIMIT ${limit + 1}
     `;
     const eventRows = await tx`
-      SELECT * FROM recurrence_events
+      SELECT *,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_utc
+      FROM recurrence_events
       WHERE owner_key=${OWNER} AND recurrence_id=${recurrenceId}
         ${cursor?.event === "done" ? tx`AND FALSE` : tx``}
-        ${cursor?.event && cursor.event !== "done" ? tx`AND (created_at,id) > (${cursor.event.value},${cursor.event.id})` : tx``}
+        ${cursor?.event && cursor.event !== "done" ? tx`AND (created_at,id) > (${cursor.event.value}::timestamptz,${cursor.event.id}::uuid)` : tx``}
       ORDER BY created_at,id
       LIMIT ${limit + 1}
     `;
@@ -2117,7 +2117,7 @@ export async function getRecurrenceHistory(
               : "done",
             event: eventHasMore
               ? {
-                  value: timestampValue(events[events.length - 1].created_at),
+                  value: String(events[events.length - 1].created_at_utc),
                   id: String(events[events.length - 1].id),
                 }
               : "done",
