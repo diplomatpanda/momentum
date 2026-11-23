@@ -236,6 +236,7 @@ test("browser note graph navigates forward links and backlinks with truthful sta
     await expect(
       page.getByRole("heading", { level: 1, name: target.title, exact: true }),
     ).toBeVisible();
+    await page.locator("details.note-context-source summary").click();
     await expect(page.getByText("Source occurrence: current")).toBeVisible();
     await expect(
       page.getByRole("link", { name: "Back to source note", exact: true }),
@@ -253,6 +254,7 @@ test("browser note graph navigates forward links and backlinks with truthful sta
     });
     expect(sourceUpdate.ok()).toBeTruthy();
     await page.reload();
+    await page.locator("details.note-context-source summary").click();
     await expect(page.getByText("Source occurrence: stale")).toBeVisible();
     await expectNoHorizontalOverflow(page);
 
