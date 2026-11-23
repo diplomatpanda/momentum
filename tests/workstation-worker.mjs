@@ -131,13 +131,109 @@ async function seed(sql) {
       specialties: [],
     },
   };
-  await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled) VALUES(${agentId},'write_draft',true)`;
+  await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled) VALUES(${agentId},'write_draft',true)
+    ON CONFLICT (agent_id,capability_id) DO UPDATE SET enabled=true`;
   await sql`INSERT INTO quests(id,request_id,title,status,created_at,updated_at)
     VALUES(${questId},${randomUUID()},'Workstation fixture','in_progress',now(),now())`;
   await sql`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,scenario,scope,status,adapter_id,model,harness_version)
     VALUES(${runId},${questId},${agentId},${randomUUID()},'draft',${sql.json(scope)},'queued','fixture',${model},${version})`;
   return { questId, runId };
 }
+
+async function allowSyntheticFutureRunKind(sql) {
+  // The shipped schema only knows the two current kinds. This fixture drops
+  // its checks so a disposable database can represent a row from a newer
+  // release without importing that release's migration.
+  await sql.unsafe(
+    "ALTER TABLE agent_runs DROP CONSTRAINT IF EXISTS agent_runs_run_kind_check",
+  );
+  await sql.unsafe(
+    "ALTER TABLE agent_runs DROP CONSTRAINT IF EXISTS agent_runs_kind_target_check",
+  );
+}
+
+test(
+  "unsupported future runs cannot enter or renew the workstation relay",
+  { timeout: 30_000 },
+  () =>
+    withDatabase(async (sql) => {
+      await allowSyntheticFutureRunKind(sql);
+      const unsupported = await seed(sql);
+      const unsupportedRequestId = randomUUID();
+      const unsupportedExecutionKey = randomUUID();
+      await sql`UPDATE agent_runs SET run_kind='assistant_guide',status='running',
+        execution_key=${unsupportedExecutionKey},native_session_id=${unsupportedRequestId},
+        next_step_at=now()+interval '30 seconds' WHERE id=${unsupported.runId}`;
+      await sql`INSERT INTO workstation_requests
+        (request_id,run_id,execution_key,runner_id,adapter_id,model,runtime_version,payload,state)
+        VALUES(${unsupportedRequestId},${unsupported.runId},${unsupportedExecutionKey},${runnerId},
+          ${descriptor.id},${model},${version},${sql.json({ goal: "Unsupported future run" })},'queued')`;
+
+      assert.equal(await claimWorkstationRequest(sql, runnerId), null);
+      assert.equal(
+        (
+          await sql`SELECT state FROM workstation_requests WHERE request_id=${unsupportedRequestId}`
+        )[0].state,
+        "queued",
+      );
+
+      const supported = await seed(sql);
+      const supportedRequestId = randomUUID();
+      const supportedExecutionKey = randomUUID();
+      await sql`UPDATE agent_runs SET status='running',execution_key=${supportedExecutionKey},
+        native_session_id=${supportedRequestId},next_step_at=now()+interval '30 seconds'
+        WHERE id=${supported.runId}`;
+      await enqueueWorkstationRequest(sql, {
+        runnerId,
+        runId: supported.runId,
+        executionKey: supportedExecutionKey,
+        adapterId: descriptor.id,
+        model,
+        version,
+        requestId: supportedRequestId,
+        input: { goal: "Supported quest" },
+      });
+      const supportedDispatch = await claimWorkstationRequest(sql, runnerId);
+      assert.equal(supportedDispatch?.runId, supported.runId);
+      await requestWorkstationCancellation(sql, supportedRequestId);
+
+      const stale = await seed(sql);
+      const staleRequestId = randomUUID();
+      const staleExecutionKey = randomUUID();
+      const staleLeaseToken = randomUUID();
+      await sql`UPDATE agent_runs SET run_kind='assistant_guide',status='running',
+        execution_key=${staleExecutionKey},native_session_id=${staleRequestId},
+        next_step_at=now()+interval '30 seconds' WHERE id=${stale.runId}`;
+      await sql`INSERT INTO workstation_requests
+        (request_id,run_id,execution_key,runner_id,adapter_id,model,runtime_version,payload,state,lease_token,lease_expires_at)
+        VALUES(${staleRequestId},${stale.runId},${staleExecutionKey},${runnerId},${descriptor.id},${model},${version},
+          ${sql.json({ goal: "Unsupported stale lease" })},'leased',${staleLeaseToken},now()+interval '30 seconds')`;
+      const staleLease = {
+        requestId: staleRequestId,
+        runId: stale.runId,
+        executionKey: staleExecutionKey,
+        leaseToken: staleLeaseToken,
+      };
+      await assert.rejects(
+        renewWorkstationLease(sql, runnerId, staleLease),
+        /lease/,
+      );
+      await assert.rejects(
+        finishWorkstationRequest(sql, runnerId, {
+          ...staleLease,
+          status: "completed",
+          artifactBody: "Should never be accepted",
+        }),
+        /lease/,
+      );
+      assert.equal(
+        (
+          await sql`SELECT state FROM workstation_requests WHERE request_id=${staleRequestId}`
+        )[0].state,
+        "leased",
+      );
+    }),
+);
 
 async function waitForDispatch(sql) {
   for (let i = 0; i < 80; i++) {

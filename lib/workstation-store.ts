@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Sql } from "postgres";
 import { CODEX_WORKSTATION_MODEL, CURSOR_WORKSTATION_MODEL } from "./harness";
+import { SUPPORTED_RUN_KINDS } from "./supported-run-kinds";
 import type {
   RelayAdapter,
   RelayAssignment,
@@ -123,6 +124,7 @@ export async function claimWorkstationRequest(
       SELECT w.request_id,w.run_id,w.execution_key,w.adapter_id,w.model,w.runtime_version,w.payload
       FROM workstation_requests w JOIN agent_runs r ON r.id=w.run_id
       WHERE w.runner_id=${runnerId} AND w.state='queued' AND r.status='running'
+        AND r.run_kind IN (${SUPPORTED_RUN_KINDS[0]},${SUPPORTED_RUN_KINDS[1]})
         AND r.execution_key=w.execution_key AND r.next_step_at>now() AND r.cancellation_requested_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM workstation_requests a WHERE a.runner_id=w.runner_id
           AND a.state IN ('leased','running','cancel_requested'))
@@ -185,6 +187,7 @@ async function withLease<T>(
       WHERE w.request_id=${lease.requestId} AND w.run_id=${lease.runId}
         AND w.runner_id=${runnerId} AND w.lease_token=${lease.leaseToken} AND w.execution_key=${lease.executionKey}
         AND w.state IN ('leased','running') AND w.lease_expires_at>now() AND r.execution_key=w.execution_key
+        AND r.run_kind IN (${SUPPORTED_RUN_KINDS[0]},${SUPPORTED_RUN_KINDS[1]})
         AND r.status='running' AND r.next_step_at>now() AND r.cancellation_requested_at IS NULL
       FOR UPDATE OF w FOR SHARE OF r`;
     const adapter = row && findAdapter(row.adapters, row.adapter_id);

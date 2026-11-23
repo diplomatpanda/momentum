@@ -45,6 +45,14 @@ public CA certificate. Set `MOMENTUM_RUNNER_URL`,
 `NODE_EXTRA_CA_CERTS` in the container. Use
 `MOMENTUM_RELAY_EXECUTION_MODE=fixture` only for simulated execution.
 
+For the disposable relay gate, use the fixture runner only: set
+`MOMENTUM_ALLOW_RELAY_FIXTURES=1`, register the `fixture` adapter
+(`fixture/workstation`, version `fixture-1`), and run
+`npm run worker:build && node --test tests/workstation-worker.mjs` with
+`TEST_DATABASE_URL` pointing at a disposable PostgreSQL 17 server. Do not set
+native execution flags or provider CLI versions for this gate. The suite
+creates and drops its own database and does not use provider credentials.
+
 The production stack defaults to disabled enrollment. Enable an on-demand
 Codex workstation after verifying model access, sign-in, denied tools and
 unrelated context, bounded egress, and cancellation.
