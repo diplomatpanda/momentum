@@ -45,10 +45,10 @@ These are reproducibility evidence only.
 
 The test's acceptance ceilings are harness guards, not product promises:
 Capture ≤15 s p95, 4 taps, 0 keyboard activations, 1 field, 0 routes and
-exactly one offline recovery; Resume ≤10 s, 2 taps, 0 keys, 0 fields, 4
-routes; Quest blocker ≤10 s, 3 taps, 0 keys, 0 fields, 2 routes; Library
-provenance ≤10 s, 1 tap, 0 keys, 0 fields, 2 routes; Run review ≤30 s, 7
-taps, 1 keyboard activation, 1 field, 2 routes. All journeys require zero
+exactly one offline recovery; Resume ≤10 s, 2 taps, 0 keys, 0 fields, 1
+route; Quest blocker ≤10 s, 3 taps, 0 keys, 0 fields, 1 route; Library
+provenance ≤10 s, 1 tap, 0 keys, 0 fields, 1 route; Run review ≤30 s, 7
+taps, 1 keyboard activation, 1 field, 1 route. All journeys require zero
 conflict recoveries. Future M16 behavior work should compare against the
 segments above and preserve explicit Undo and approval.
 
