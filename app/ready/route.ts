@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions')`,
     );
-    if (migration.length !== 23)
+    if (migration.length !== 24)
       throw new Error("Required migrations are not applied");
     await db.execute(
       sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version FROM content_items LIMIT 0`,
@@ -31,6 +31,21 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT id, owner_key, candidate_id, request_id, from_status, to_status, candidate_version, decided_at FROM person_identity_decisions LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, request_id, person_id, occurred_at, summary, channel, follow_up_on, source_item_id, source_item_version, version, created_at, updated_at FROM person_interactions LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, interaction_id, version, occurred_at, summary, channel, follow_up_on, source_item_id, source_item_version, recorded_at FROM person_interaction_versions LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, interaction_id, field_name, field_key, source_item_id, source_item_version, source_locator, import_batch_key, recorded_at FROM person_interaction_sources LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, request_id, person_id, library_item_id, project_id, quest_id, version, removed_at, removed_request_id, created_at, updated_at FROM person_relationships LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, relationship_id, relationship_version, request_id, removed_at FROM person_relationship_removals LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, owner_key, source_item_id, source_version, source_checksum, occurrence_locator, target_item_id, target_status, anchor_status, relation_status, retired_at, version FROM note_relations LIMIT 0`,
