@@ -126,7 +126,8 @@ export function PortfolioPanel({
   }
 
   async function saveSelected() {
-    if (!operationCount || hasInvalidWindow || pending) return;
+    if (!portfolio || !operationCount || hasInvalidWindow || pending) return;
+    const currentPortfolio = portfolio;
     setPending(true);
     setError("");
     setMessage("");
@@ -138,7 +139,11 @@ export function PortfolioPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           requestId: currentRequestId,
-          operations: buildPortfolioOperations(portfolio, drafts, selected),
+          operations: buildPortfolioOperations(
+            currentPortfolio,
+            drafts,
+            selected,
+          ),
         }),
       });
       const body = (await response.json().catch(() => null)) as
@@ -147,7 +152,12 @@ export function PortfolioPanel({
         throw new Error(body?.error ?? "Could not save portfolio changes.");
       }
       batchRequestId.current = null;
-      const next = applyPortfolioBatchResult(portfolio, drafts, selected, body);
+      const next = applyPortfolioBatchResult(
+        currentPortfolio,
+        drafts,
+        selected,
+        body,
+      );
       setPortfolio(next.view);
       setDrafts(next.drafts);
       setSelected(next.selected);
@@ -397,18 +407,7 @@ function PortfolioProjectGroup({
   );
 }
 
-function PortfolioRowView({
-  kind,
-  row,
-  draft,
-  selected,
-  conflict,
-  onToggle,
-  onDraft,
-  onWindowField,
-}: {
-  kind: "project" | "quest";
-  row: PortfolioRow;
+type PortfolioRowViewProps = {
   draft?: PortfolioDraft;
   selected: boolean;
   conflict?: boolean;
@@ -424,8 +423,21 @@ function PortfolioRowView({
     field: "start" | "end",
     value: string,
   ) => void;
-}) {
-  const quest = kind === "quest" ? (row as PortfolioQuest) : null;
+} & (
+  { kind: "project"; row: Project } | { kind: "quest"; row: PortfolioQuest }
+);
+
+function PortfolioRowView({
+  kind,
+  row,
+  draft,
+  selected,
+  conflict,
+  onToggle,
+  onDraft,
+  onWindowField,
+}: PortfolioRowViewProps) {
+  const quest = kind === "quest" ? row : null;
   const href =
     kind === "project" ? `/quests/projects/${row.id}` : `/quests/${row.id}`;
   const title = portfolioRowLabel(kind, row);
