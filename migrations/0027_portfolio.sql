@@ -25,13 +25,6 @@ CREATE INDEX projects_portfolio_order_idx
 CREATE INDEX quests_portfolio_order_idx
   ON quests (owner_key, priority DESC, target_start_date, updated_at DESC, id);
 
--- Composite owner/id keys make every new history and receipt reference
--- owner-scoped instead of treating a UUID as an ownership check.
-ALTER TABLE projects
-  ADD CONSTRAINT projects_owner_id_key UNIQUE (owner_key, id);
-ALTER TABLE quests
-  ADD CONSTRAINT quests_owner_id_key UNIQUE (owner_key, id);
-
 CREATE TABLE portfolio_batch_receipts (
   owner_key TEXT NOT NULL DEFAULT 'local' CHECK (owner_key = 'local'),
   request_id UUID NOT NULL,

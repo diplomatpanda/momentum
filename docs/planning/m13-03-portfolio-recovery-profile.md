@@ -12,6 +12,13 @@ migrations. The M13-03 implementation may be exercised against a database that
 has the portfolio migration, but this slice does not claim that `0027` is a
 portable restore destination.
 
+The application readiness check for the held port must require the exact
+`0027_portfolio` ledger marker and probe `projects`/`quests` priority and target
+window columns plus `portfolio_batch_receipts` and `quest_events`. A migration
+row without those storage probes is not readiness. The disposable storage proof
+is separate from M20 recovery and may run while 0024–0026 remain the preceding
+release gates.
+
 ## Exact recovery additions required later
 
 The recovery implementation must choose and test an explicit profile for:
@@ -37,4 +44,3 @@ empty pre-0027 target, a full 0027 target, equal replay, changed receipt
 payload rejection, stale/partial batch history, and a target with nonempty
 portfolio tables before any asset or workspace writes. Update the exact
 disposable migration/table inventory only in that later portability change.
-

@@ -62,6 +62,53 @@ test.describe("M13 portfolio API boundary", () => {
     );
   });
 
+  test("batch rejects unknown nested target-window keys before a write", async ({
+    request,
+  }) => {
+    const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 2 });
+    const project = await createProject(request);
+    const requestId = crypto.randomUUID();
+    try {
+      const response = await request.post("/api/portfolio/batch", {
+        data: {
+          requestId,
+          operations: [
+            {
+              kind: "project",
+              id: project.id,
+              version: project.version,
+              patch: {
+                targetWindow: {
+                  start: null,
+                  end: null,
+                  timezone: "America/New_York",
+                },
+              },
+            },
+          ],
+        },
+      });
+      expect(response.status()).toBe(400);
+      const [saved] = await sql`
+        SELECT priority, target_start_date, target_end_date, version
+        FROM projects WHERE id=${project.id}
+      `;
+      expect(saved).toEqual({
+        priority: 0,
+        target_start_date: null,
+        target_end_date: null,
+        version: 1,
+      });
+      const [receipt] = await sql`
+        SELECT 1 FROM portfolio_batch_receipts WHERE request_id=${requestId}
+      `;
+      expect(receipt).toBeUndefined();
+    } finally {
+      await removeFixtures(sql, { projects: [project.id] });
+      await sql.end();
+    }
+  });
+
   test("status batch rejects cleanup_pending runs without applying bundled fields", async ({
     request,
   }) => {

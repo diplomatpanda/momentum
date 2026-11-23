@@ -33,7 +33,10 @@ export function isDateOnly(value: unknown): value is string {
 
 export function isTargetWindow(value: unknown): value is TargetWindow {
   if (!value || typeof value !== "object") return false;
-  const { start, end } = value as Record<string, unknown>;
+  const target = value as Record<string, unknown>;
+  if (Object.keys(target).some((key) => key !== "start" && key !== "end"))
+    return false;
+  const { start, end } = target;
   if (start !== null && !isDateOnly(start)) return false;
   if (end !== null && !isDateOnly(end)) return false;
   return start === null || end === null || start <= end;

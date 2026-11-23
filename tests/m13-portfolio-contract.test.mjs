@@ -20,6 +20,10 @@ test("target windows are date-only, inclusive, and ordered", () => {
     isTargetWindow({ start: "2026-12-01", end: "2026-11-30" }),
     false,
   );
+  assert.equal(
+    isTargetWindow({ start: null, end: null, timezone: "America/New_York" }),
+    false,
+  );
   assert.equal(isTargetWindow({ start: null, end: "2026-11-30" }), true);
 });
 

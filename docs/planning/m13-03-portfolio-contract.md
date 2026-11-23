@@ -32,10 +32,14 @@ mainline:
    server-derived shape for project goal, state, progress, checkpoint, recent
    events, linked sources, and next quest. The portfolio must extend or compose
    that shape rather than reimplementing a competing project selector.
-3. **Migration inventory rechecked.** Before implementation, refresh from the
-   authoritative main branch and confirm that provisional `0027` is still
-   unused. If another change claims it, choose the next free number and update
-   this proposal before creating SQL.
+3. **Migration inventory and readiness rechecked.** The release sequence keeps
+   `0024`, `0025`, and `0026` ahead of the held `0027_portfolio` migration.
+   Before integration, refresh the authoritative ledger and confirm those
+   predecessors are released and `0027_portfolio` is the next applied marker;
+   if another change claims 0027, choose the next free number and update this
+   proposal before creating SQL. Readiness must require the exact 0027 marker
+   and probe portfolio priority/window columns plus receipt and quest-event
+   tables, not only the migration row.
 
 M13-02, M17, M20, and M22 are not prerequisites for this slice. Templates,
 briefings, export, and weekly selection must not be pulled into the batch
@@ -82,6 +86,14 @@ live data is edited:
 The implementation PR must choose one option, update export/restore and the
 M12 read model together, and add the schema readiness assertion. No `0027_*.sql`
 file is created by this proposal.
+
+The held implementation may run a disposable storage-lifecycle proof before
+portable recovery is released. That proof must confirm the 0023 owner/id
+indexes satisfy 0027's composite foreign keys without redundant owner/id
+constraints, insert and replay one receipt and quest-event stream, reject a
+cross-owner event reference, and preserve the receipt when its quest is
+deleted. It does not authorize UI, M20 portability, provider, vault, or live
+deployment work.
 
 ## Read contract
 
