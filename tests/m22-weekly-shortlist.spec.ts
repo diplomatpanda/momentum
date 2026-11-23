@@ -1,6 +1,10 @@
 import { expect, test } from "@playwright/test";
 import postgres from "postgres";
-import { mondayForCivilDate, parseCivilDate } from "../lib/weekly-shortlist";
+import {
+  mondayForCivilDate,
+  parseCivilDate,
+  previousMondayForWeekStart,
+} from "../lib/weekly-shortlist";
 import { isLocalTestTarget } from "./local-test-target";
 
 function uniquePastMonday() {
@@ -18,14 +22,142 @@ function uniquePastMonday() {
   ].join("-");
 }
 
+function nextMonday(value: string) {
+  const date = parseCivilDate(value);
+  if (!date) throw new Error(`Invalid test Monday: ${value}`);
+  const [year, month, day] = date.split("-").map(Number);
+  const next = new Date(Date.UTC(year, month - 1, day + 7));
+  return [
+    next.getUTCFullYear(),
+    String(next.getUTCMonth() + 1).padStart(2, "0"),
+    String(next.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+}
+
 test.describe("M22 weekly shortlist contract", () => {
   test("normalizes civil dates to Monday without timezone assumptions", () => {
     expect(parseCivilDate("2026-01-05")).toBe("2026-01-05");
     expect(mondayForCivilDate("2026-01-11")).toBe("2026-01-05");
     expect(mondayForCivilDate("2026-01-12")).toBe("2026-01-12");
+    expect(nextMonday("2026-12-28")).toBe("2027-01-04");
+    expect(previousMondayForWeekStart("2027-01-04")).toBe("2026-12-28");
     expect(parseCivilDate("2026-02-29")).toBeNull();
     expect(parseCivilDate("2026-02-30")).toBeNull();
     expect(parseCivilDate("2026-1-05")).toBeNull();
+  });
+
+  test("offers explicit carry-forward history and derives follow-through state", async ({
+    request,
+    baseURL,
+  }) => {
+    test.skip(
+      !isLocalTestTarget(baseURL),
+      "Run API checks on a disposable local database.",
+    );
+    const projectResponse = await request.post("/api/projects", {
+      data: {
+        requestId: crypto.randomUUID(),
+        name: `M22 history ${crypto.randomUUID()}`,
+      },
+    });
+    const project = (await projectResponse.json()).project;
+    const create = async (title: string) =>
+      (
+        await (
+          await request.post("/api/quests", {
+            data: {
+              requestId: crypto.randomUUID(),
+              title,
+              projectId: project.id,
+            },
+          })
+        ).json()
+      ).quest;
+    const alpha = await create("History Alpha");
+    const beta = await create("History Beta");
+    const previous = uniquePastMonday();
+    const current = nextMonday(previous);
+    try {
+      const previousSaved = await request.put(
+        `/api/weekly-shortlist?date=${previous}`,
+        { data: { expectedVersion: 0, questIds: [beta.id, alpha.id] } },
+      );
+      expect(previousSaved.ok()).toBeTruthy();
+      const previousBody = await previousSaved.json();
+      expect(previousBody.week.version).toBe(1);
+
+      const currentBefore = await (
+        await request.get(`/api/weekly-shortlist?date=${current}`)
+      ).json();
+      expect(currentBefore.week.version).toBe(0);
+      expect(
+        currentBefore.previousWeek.quests.map((q: { id: string }) => q.id),
+      ).toEqual([beta.id, alpha.id]);
+      expect(currentBefore.previousWeek.version).toBe(1);
+
+      const currentSaved = await request.put(
+        `/api/weekly-shortlist?date=${current}`,
+        { data: { expectedVersion: 0, questIds: [beta.id, alpha.id] } },
+      );
+      expect(currentSaved.ok()).toBeTruthy();
+      const savedBody = await currentSaved.json();
+      expect(savedBody.week.quests.map((q: { id: string }) => q.id)).toEqual([
+        beta.id,
+        alpha.id,
+      ]);
+
+      let betaState = (
+        await (await request.get(`/api/quests/${beta.id}`)).json()
+      ).quest;
+      const blocked = await request.patch(`/api/quests/${beta.id}`, {
+        data: {
+          version: betaState.version,
+          blockedReason: "Waiting on review",
+        },
+      });
+      expect(blocked.ok()).toBeTruthy();
+      betaState = (await blocked.json()).quest;
+      const blockedWeek = await (
+        await request.get(`/api/weekly-shortlist?date=${current}`)
+      ).json();
+      expect(
+        blockedWeek.week.quests.find((q: { id: string }) => q.id === beta.id),
+      ).toMatchObject({
+        followThrough: "newly_blocked",
+        blocker: "Waiting on review",
+      });
+
+      const completed = await request.patch(`/api/quests/${beta.id}`, {
+        data: {
+          version: betaState.version,
+          status: "done",
+          blockedReason: null,
+        },
+      });
+      expect(completed.ok()).toBeTruthy();
+      const completedWeek = await (
+        await request.get(`/api/weekly-shortlist?date=${current}`)
+      ).json();
+      expect(
+        completedWeek.week.quests.find((q: { id: string }) => q.id === beta.id),
+      ).toMatchObject({ followThrough: "completed", blocker: null });
+
+      const historyAfter = await (
+        await request.get(`/api/weekly-shortlist?date=${previous}`)
+      ).json();
+      expect(historyAfter.week.version).toBe(1);
+      expect(historyAfter.week.quests.map((q: { id: string }) => q.id)).toEqual(
+        [beta.id, alpha.id],
+      );
+    } finally {
+      const latest = (
+        await (await request.get(`/api/projects/${project.id}`)).json()
+      ).project;
+      if (latest.state !== "archived")
+        await request.patch(`/api/projects/${project.id}`, {
+          data: { version: latest.version, state: "archived" },
+        });
+    }
   });
 
   test("rejects an implicit date and malformed writes", async ({
@@ -530,6 +662,8 @@ test.describe("M22 weekly shortlist contract", () => {
       status: quest.status,
       project: { id: project.id, name: project.name, state: "active" },
       source: null,
+      followThrough: "remaining" as const,
+      blocker: null,
     });
     const remoteSuggestions = [
       {
@@ -543,6 +677,12 @@ test.describe("M22 weekly shortlist contract", () => {
       version: 1,
       quests: [descriptor(beta), descriptor(alpha)],
     };
+    const previousRemote = {
+      ownerKey: "local" as const,
+      weekStart: "2025-12-29",
+      version: 1,
+      quests: [descriptor(gamma)],
+    };
     let holdRefresh = false;
     const refresh = Promise.withResolvers<void>();
     const installWeeklyMock = async (target: typeof page) => {
@@ -550,7 +690,11 @@ test.describe("M22 weekly shortlist contract", () => {
         if (route.request().method() === "GET") {
           if (holdRefresh) await refresh.promise;
           await route.fulfill({
-            json: { week: remote, suggestions: remoteSuggestions },
+            json: {
+              week: remote,
+              previousWeek: previousRemote,
+              suggestions: remoteSuggestions,
+            },
           });
           return;
         }
@@ -561,6 +705,7 @@ test.describe("M22 weekly shortlist contract", () => {
             json: {
               error: "changed",
               week: remote,
+              previousWeek: previousRemote,
               suggestions: remoteSuggestions,
             },
           });
@@ -576,7 +721,11 @@ test.describe("M22 weekly shortlist contract", () => {
           ),
         };
         await route.fulfill({
-          json: { week: remote, suggestions: remoteSuggestions },
+          json: {
+            week: remote,
+            previousWeek: previousRemote,
+            suggestions: remoteSuggestions,
+          },
         });
       });
     };
@@ -633,6 +782,17 @@ test.describe("M22 weekly shortlist contract", () => {
       await expect(secondWeek.getByRole("alert")).toContainText(
         "Your draft is preserved",
       );
+
+      remote = { ...remote, quests: [] };
+      await second.reload();
+      const carry = second.getByRole("button", {
+        name: "Carry forward last week",
+      });
+      await expect(carry).toBeVisible();
+      await carry.click();
+      await expect(
+        secondWeek.getByRole("link", { name: "UI Gamma", exact: true }),
+      ).toBeVisible();
     } finally {
       refresh.resolve();
       await second.close();

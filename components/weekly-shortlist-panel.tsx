@@ -23,6 +23,7 @@ function sameIds(left: string[], right: string[]) {
 
 export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   const [week, setWeek] = useState<WeeklyWeek | null>(null);
+  const [previousWeek, setPreviousWeek] = useState<WeeklyWeek | null>(null);
   const [suggestions, setSuggestions] = useState<WeeklySuggestion[]>([]);
   const [draft, setDraft] = useState<string[]>([]);
   const [pristine, setPristine] = useState<string[]>([]);
@@ -46,11 +47,13 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       if (!response.ok) throw new Error("Weekly list could not be loaded.");
       const body = (await response.json()) as {
         week: WeeklyWeek;
+        previousWeek?: WeeklyWeek;
         suggestions?: WeeklySuggestion[];
       };
       const nextPristine = body.week.quests.map((q) => q.id);
       const dirty = !sameIds(draftRef.current, pristineRef.current);
       setWeek(body.week);
+      setPreviousWeek(body.previousWeek ?? null);
       setSuggestions(body.suggestions ?? []);
       pristineRef.current = nextPristine;
       setPristine(nextPristine);
@@ -81,7 +84,10 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   const addable = workspace.quests.filter((quest) => !draft.includes(quest.id));
   const dirty = !sameIds(draft, pristine);
   const canonicalById = new Map(
-    (week?.quests ?? []).map((quest) => [quest.id, quest]),
+    [...(previousWeek?.quests ?? []), ...(week?.quests ?? [])].map((quest) => [
+      quest.id,
+      quest,
+    ]),
   );
   const suggestionById = new Map(
     suggestions.map((suggestion) => [suggestion.id, suggestion]),
@@ -105,6 +111,8 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
           : null;
       })(),
       source: null,
+      followThrough: "remaining",
+      blocker: null,
     };
 
   function move(id: string, direction: -1 | 1) {
@@ -147,11 +155,13 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       );
       const body = (await response.json()) as {
         week?: WeeklyWeek;
+        previousWeek?: WeeklyWeek;
         suggestions?: WeeklySuggestion[];
         error?: string;
       };
       if (response.status === 409 && body.week) {
         setWeek(body.week);
+        if (body.previousWeek) setPreviousWeek(body.previousWeek);
         setSuggestions(body.suggestions ?? []);
         const nextPristine = body.week.quests.map((quest) => quest.id);
         pristineRef.current = nextPristine;
@@ -164,6 +174,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       if (!response.ok || !body.week)
         throw new Error(body.error ?? "Weekly list could not be saved.");
       setWeek(body.week);
+      if (body.previousWeek) setPreviousWeek(body.previousWeek);
       setSuggestions(body.suggestions ?? []);
       const nextPristine = body.week.quests.map((quest) => quest.id);
       pristineRef.current = nextPristine;
@@ -185,6 +196,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
 
   return (
     <section
+      id="weekly-shortlist"
       className="workspace-panel weekly-shortlist"
       aria-labelledby="weekly-shortlist-heading"
     >
@@ -231,6 +243,37 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
                   ? `Saved order: ${week.quests.map((quest) => quest.title).join(" → ")}`
                   : "Saved list is empty."}
               </span>
+            </div>
+          )}
+          {previousWeek && previousWeek.quests.length > 0 && (
+            <div className="weekly-shortlist-carry">
+              <div>
+                <strong>Last week’s list</strong>
+                <span>
+                  {previousWeek.quests.map((quest) => quest.title).join(" → ")}
+                </span>
+              </div>
+              <button
+                className="secondary-button"
+                type="button"
+                disabled={loading || saving}
+                onClick={() => {
+                  const carried = previousWeek.quests.map((quest) => quest.id);
+                  setDraft((current) => {
+                    const next = [
+                      ...current,
+                      ...carried.filter((id) => !current.includes(id)),
+                    ];
+                    draftRef.current = next;
+                    return next;
+                  });
+                  setNotice(
+                    "Last week’s quests were added to this draft. Save when ready.",
+                  );
+                }}
+              >
+                Carry forward last week
+              </button>
             </div>
           )}
           {suggestions.filter((suggestion) => !draft.includes(suggestion.id))
@@ -333,6 +376,15 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
                         <strong>{quest.title}</strong>
                       </Link>
                       <span>{quest.status.replaceAll("_", " ")}</span>
+                      <span
+                        className={`weekly-follow-through weekly-follow-through-${quest.followThrough}`}
+                      >
+                        {quest.followThrough === "completed"
+                          ? "Completed"
+                          : quest.followThrough === "newly_blocked"
+                            ? `Newly blocked${quest.blocker ? ` · ${quest.blocker}` : ""}`
+                            : "Remaining"}
+                      </span>
                       <span>
                         {quest.project ? (
                           <>
