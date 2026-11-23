@@ -22,5 +22,11 @@ every occurrence and the published bytes. Conflicting evidence holds the restore
 before publication. Generic restores continue to reject destination occurrence
 state they cannot reproduce.
 
+Migration `0036_gallery_occurrences` adds empty storage for the release. A
+source rollback preserves the database. The previous web release can serve
+the upgraded database, and its older project-export script rejects the new
+schema. Use the `0036`-aware CLI for portable exports while the migration is
+present.
+
 The profile covers one canonical note. A single attachment record linked to
 multiple notes or agent artifacts belongs to the separate M20 follow-up.

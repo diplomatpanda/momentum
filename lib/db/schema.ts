@@ -332,9 +332,7 @@ export const contentItemGalleryOccurrences = pgTable(
   {
     ownerKey: text("owner_key").notNull().default("local"),
     occurrenceKey: text("occurrence_key").notNull(),
-    contentItemId: uuid("content_item_id")
-      .notNull()
-      .references(() => contentItems.id, { onDelete: "cascade" }),
+    contentItemId: uuid("content_item_id").notNull(),
     sourceVersion: integer("source_version").notNull(),
     sourceChecksumSha256: text("source_checksum_sha256").notNull(),
     occurrenceLocator: text("occurrence_locator").notNull(),
@@ -370,6 +368,11 @@ export const contentItemGalleryOccurrences = pgTable(
       table.contentItemId,
       table.sourcePosition,
     ),
+    noteFk: foreignKey({
+      columns: [table.ownerKey, table.contentItemId],
+      foreignColumns: [contentItems.ownerKey, contentItems.id],
+      name: "gallery_occurrences_note_fk",
+    }).onDelete("cascade"),
     attachmentFk: foreignKey({
       columns: [table.ownerKey, table.contentItemId, table.attachmentId],
       foreignColumns: [
@@ -378,7 +381,7 @@ export const contentItemGalleryOccurrences = pgTable(
         contentItemAttachments.id,
       ],
       name: "gallery_occurrences_attachment_fk",
-    }),
+    }).onDelete("restrict"),
   }),
 );
 

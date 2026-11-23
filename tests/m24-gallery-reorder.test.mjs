@@ -110,7 +110,7 @@ test(
             expectedRows,
             nextOrder: [
               { id: rows[0].id, position: 0 },
-              { id: rows[2].id, position: 1 },
+              { id: rows[1].id, position: 1 },
             ],
           });
           assert.equal(result?.conflict, true);

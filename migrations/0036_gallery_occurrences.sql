@@ -6,7 +6,7 @@ ALTER TABLE content_item_attachments
 CREATE TABLE content_item_gallery_occurrences (
   owner_key TEXT NOT NULL DEFAULT 'local' CHECK (owner_key = 'local'),
   occurrence_key TEXT NOT NULL CHECK (char_length(occurrence_key) BETWEEN 1 AND 256),
-  content_item_id UUID NOT NULL REFERENCES content_items(id) ON DELETE CASCADE,
+  content_item_id UUID NOT NULL,
   source_version INTEGER NOT NULL CHECK (source_version >= 1),
   source_checksum_sha256 TEXT NOT NULL CHECK (source_checksum_sha256 ~ '^[0-9a-f]{64}$'),
   occurrence_locator TEXT NOT NULL CHECK (char_length(occurrence_locator) BETWEEN 1 AND 2048),
@@ -23,10 +23,14 @@ CREATE TABLE content_item_gallery_occurrences (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_key, occurrence_key),
-  UNIQUE (owner_key, content_item_id, source_position),
-  UNIQUE (owner_key, content_item_id, attachment_id),
+  CONSTRAINT gallery_occurrences_item_position_unique UNIQUE (owner_key, content_item_id, source_position),
+  CONSTRAINT gallery_occurrences_item_attachment_unique UNIQUE (owner_key, content_item_id, attachment_id),
   CHECK ((status = 'resolved' AND attachment_id IS NOT NULL) OR
          (status <> 'resolved' AND attachment_id IS NULL)),
+  CONSTRAINT gallery_occurrences_note_fk
+    FOREIGN KEY (owner_key, content_item_id)
+    REFERENCES content_items (owner_key, id)
+    ON DELETE CASCADE,
   CONSTRAINT gallery_occurrences_attachment_fk
     FOREIGN KEY (owner_key, content_item_id, attachment_id)
     REFERENCES content_item_attachments (owner_key, content_item_id, id)
