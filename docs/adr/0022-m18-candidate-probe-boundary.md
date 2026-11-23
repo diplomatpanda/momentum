@@ -31,6 +31,16 @@ scoping and reconciliation without fabricating runtime evidence. Reports
 therefore use `defer` for both candidates until an operator supplies a completed
 exact artifact and passes the disposable-sandbox rehearsal.
 
+For Octop, a checksum-verified official standalone CPython 3.12.13 Linux
+artifact and a temporary 206-package hash lock were prepared outside the
+workspace. The lock can resolve only when source distributions are allowed;
+wheels-only resolution fails at `esdk-obs-python`, required by
+`octop-harness[all]`. A throwaway image from cached digest-pinned
+`node:24-bookworm` could not receive its temporary build context: BuildKit
+cancelled at about 47.5 MB, and subsequent no-mount container commands stopped
+receiving a Docker daemon response. No runtime process started, so no vendor
+health claim is made.
+
 ## Safety constraints
 
 The probe never contacts paid models, accepts credentials, mounts the workspace,

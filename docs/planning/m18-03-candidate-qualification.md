@@ -63,6 +63,34 @@ is unavailable at probe time, the report says so explicitly. Consequently both
 candidates remain `defer` for every role. This is a precise evidence gap, not a
 claim that either runtime failed its protocol.
 
+## Octop Python 3.12 staging attempt
+
+The workstation's Python launcher lists 3.12.13, but that runtime is not
+available through the default `py -3.12` command. For Linux staging, the
+official Astral CPython standalone artifact was selected and checksum-verified:
+
+```text
+URL: https://github.com/astral-sh/python-build-standalone/releases/download/20260805/cpython-3.12.13%2B20260805-x86_64-unknown-linux-gnu-install_only.tar.gz
+SHA-256: 919043a06d8136147b24077c3bb32ec058e66c586ce5465b0f0eb018f242a655
+```
+
+Using `uv pip compile` against the official wheel and target
+`x86_64-unknown-linux-gnu` produced a temporary hash-locked resolution of 206
+packages when source distributions were allowed, including
+`octop-harness==1.0.11` and `esdk-obs-python==3.26.6`. A wheels-only resolution
+failed explicitly because `esdk-obs-python>=3.24` has no usable Linux wheel and
+is required by `octop-harness[all]`. The lock was kept only in disposable temp
+storage; no dependency was installed into the workspace.
+
+A throwaway image was then staged from cached digest-pinned
+`node:24-bookworm@sha256:994ed664b2644b1b186516daaa1fb7aa93a1e717da2a0ff17094c765d5dbfde1`.
+BuildKit repeatedly cancelled while transferring the temporary context at
+about 47.5 MB, before executing any Dockerfile step. A no-mount disposable
+container fallback (`docker create` / `docker ps`) then stopped receiving a
+Docker daemon response. No Octop process started, no health request was made,
+and no dependency install or runtime network access occurred. This is a
+workstation staging failure, not a vendor health/protocol result.
+
 As a no-install package smoke check, the wheel was placed on `PYTHONPATH` in a
 disposable temp directory. `python -m octop.cli.main --version` returned
 `octop v1.0.3b5` under host Python `3.11.7`, but the supported server command
