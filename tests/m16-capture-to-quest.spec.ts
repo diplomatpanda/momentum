@@ -115,11 +115,14 @@ test.describe("M16-02 capture to quest", () => {
       await expect(
         page.getByRole("heading", { name: "Quest draft unavailable" }),
       ).toBeVisible();
-      await expect(page.getByRole("alert")).toContainText("archived");
+      const issue = page.getByRole("region", {
+        name: "Quest draft unavailable",
+      });
+      await expect(issue.getByRole("alert")).toContainText("archived");
       await page.goto(
         "/quests?new=quest&sourceItemId=00000000-0000-0000-0000-000000000000",
       );
-      await expect(page.getByRole("alert")).toContainText(
+      await expect(issue.getByRole("alert")).toContainText(
         "capture is unavailable",
       );
     } finally {
@@ -213,6 +216,12 @@ test.describe("M16-02 capture to quest", () => {
       expect((await archived.json()).items).toMatchObject([
         { id: item!.id, status: "archived" },
       ]);
+      const { quests } = (await (await request.get("/api/quests")).json()) as {
+        quests: Quest[];
+      };
+      expect(quests.some((quest) => quest.sourceItemId === item!.id)).toBe(
+        false,
+      );
     } finally {
       if (item) await archiveItem(request, item);
     }
