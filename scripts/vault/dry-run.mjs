@@ -294,6 +294,30 @@ async function collectFiles(snapshot) {
   return { files, excluded };
 }
 
+function inlineFrontmatterValues(value) {
+  const contents = value.slice(1, -1).trim();
+  const entry =
+    /\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|([^,]+?))\s*(?:,|$)/gy;
+  const values = [];
+  while (entry.lastIndex < contents.length) {
+    const match = entry.exec(contents);
+    const plain = match?.[3]?.trim();
+    if (!match || (plain && "\"'[]{}".includes(plain[0]))) return [];
+    if (match[1] !== undefined) {
+      try {
+        values.push(JSON.parse(`"${match[1]}"`));
+      } catch {
+        return [];
+      }
+    } else if (match[2] !== undefined) {
+      values.push(match[2].replaceAll("''", "'"));
+    } else {
+      values.push(plain);
+    }
+  }
+  return values.filter(Boolean);
+}
+
 function frontmatter(text) {
   const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = bom ? text.slice(1) : text;
@@ -313,11 +337,7 @@ function frontmatter(text) {
       continue;
     let value = match[2].replace(/^['"]|['"]$/g, "").trim();
     if (value.startsWith("[") && value.endsWith("]"))
-      value = value
-        .slice(1, -1)
-        .split(",")
-        .map((item) => item.replace(/^['"]|['"]$/g, "").trim())
-        .filter(Boolean);
+      value = inlineFrontmatterValues(value);
     if (!value) {
       const list = [];
       for (let next = index + 1; next < end; next += 1) {

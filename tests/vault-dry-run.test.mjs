@@ -225,6 +225,38 @@ test("relationships and attachments preserve each authored occurrence", async (t
   );
 });
 
+test("quoted commas remain part of an alias instead of creating false targets", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-alias-comma-"));
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    path.join(vault, "Contact.md"),
+    `---\naliases: ["Doe, Jane", 'Lead, Engineer', Project Owner]\n---\nContact reference.\n`,
+  );
+  await writeFile(
+    path.join(vault, "Alias references.md"),
+    "[[Doe, Jane]] [[Lead, Engineer]] [[Project Owner]] [[Doe]]\n",
+  );
+  const { privateReport } = await run(vault, root, "quoted-aliases");
+  const related = privateReport.relationships.filter(
+    ({ sourceKey }) => sourceKey === "note:path:alias references.md",
+  );
+  assert.deepEqual(
+    related.map(({ target, status, candidates }) => [
+      target,
+      status,
+      candidates,
+    ]),
+    [
+      ["Doe, Jane", "resolved", ["note:path:contact.md"]],
+      ["Lead, Engineer", "resolved", ["note:path:contact.md"]],
+      ["Project Owner", "resolved", ["note:path:contact.md"]],
+      ["Doe", "unresolved", []],
+    ],
+  );
+});
+
 test("prior manifest proposes an unchanged explicit-ID rename", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-rename-"));
   const vault = path.join(root, "vault");
