@@ -147,6 +147,12 @@ export function normalizeCoordinatorArtifact(
   const target = scope.movement?.target;
   if (!target)
     return { error: "The coordinator scope is missing its reviewed target." };
+  if (
+    target.kind !== "new_project" &&
+    target.kind !== "standalone" &&
+    target.kind !== "existing_project"
+  )
+    return { error: "The coordinator scope has an unsupported target." };
   if (target.kind === "new_project") {
     const projectEdits = proposal.projectEdits.filter(
       (edit) => edit.kind === "project",
@@ -223,6 +229,8 @@ export function normalizeCoordinatorArtifact(
       };
   } else if (target.kind === "existing_project") {
     const projectId = target.projectId;
+    if (typeof projectId !== "string")
+      return { error: "The coordinator scope has an invalid project target." };
     const approvedQuests = approvedQuestSources(scope);
     const proposalQuestIds = new Set(
       proposal.questEdits.flatMap((edit) => [
