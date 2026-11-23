@@ -446,7 +446,15 @@ export async function commandAssistantRun(
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${input.requestId},131))`;
     const [replay] =
       await tx`SELECT run_id,payload FROM run_events WHERE request_id=${input.requestId}`;
-    if (replay) return { id: String(replay.run_id) };
+    if (replay) {
+      const payload = replay.payload as { action?: string; command?: string };
+      if (
+        String(replay.run_id) !== id ||
+        (payload.action ?? payload.command) !== input.action
+      )
+        conflict("This request ID belongs to a different Movement decision.");
+      return { id };
+    }
     const [run] =
       await tx`SELECT * FROM agent_runs WHERE id=${id} AND run_kind='assistant_guide' AND owner_key='local' FOR UPDATE`;
     if (!run) throw new WorkspaceError("Movement run not found.", 404);
@@ -462,7 +470,7 @@ export async function commandAssistantRun(
         tx,
         id,
         "cancelled",
-        { assistantRequestId: run.assistant_request_id },
+        { action: input.action, assistantRequestId: run.assistant_request_id },
         input.requestId,
       );
       return { id };
@@ -476,7 +484,7 @@ export async function commandAssistantRun(
       tx,
       id,
       input.action === "accept" ? "accepted" : "discarded",
-      { assistantRequestId: run.assistant_request_id },
+      { action: input.action, assistantRequestId: run.assistant_request_id },
       input.requestId,
     );
     return { id };

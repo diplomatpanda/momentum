@@ -163,7 +163,7 @@ async function assignmentOptions(
     sql`SELECT a.id,a.name,a.version,
       ARRAY(SELECT g.capability_id FROM agent_grants g WHERE g.agent_id=a.id AND g.enabled
         AND g.capability_id IN ('read_library','write_draft') ORDER BY g.capability_id) AS capabilities
-      FROM agents a WHERE a.owner_key='local' AND a.enabled ORDER BY a.name,a.id`,
+      FROM agents a WHERE a.owner_key='local' AND a.template_id <> 'movement' AND a.enabled ORDER BY a.name,a.id`,
     scopeItems(
       sql,
       String(quest.id),
@@ -420,11 +420,11 @@ async function validateScope(
   if (assignment.scenario === "approval" && !harness.features.simulatedApproval)
     conflict("This runner does not support the demo approval scenario.");
   const [agent] = lockAgent
-    ? await tx`SELECT id,version,enabled,name,role,instructions,specialties FROM agents WHERE id=${assignment.agentId}
+    ? await tx`SELECT id,version,enabled,name,role,instructions,specialties,template_id FROM agents WHERE id=${assignment.agentId}
       AND owner_key='local' FOR UPDATE`
-    : await tx`SELECT id,version,enabled,name,role,instructions,specialties FROM agents WHERE id=${assignment.agentId}
+    : await tx`SELECT id,version,enabled,name,role,instructions,specialties,template_id FROM agents WHERE id=${assignment.agentId}
       AND owner_key='local'`;
-  if (!agent?.enabled)
+  if (!agent?.enabled || agent.template_id === "movement")
     conflict("Enable the companion before assigning a simulation.");
   if (agent.version !== assignment.agentVersion)
     conflict("The companion or its permissions changed. Refresh the preview.");

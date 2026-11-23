@@ -1,4 +1,4 @@
-# ADR 0014: Movement uses a first-class assistant request target
+# ADR 0015: Movement uses a first-class assistant request target
 
 ## Status
 
@@ -22,3 +22,9 @@ Library records.
 
 Runs history and `/runs/:id` remain the canonical attempt routes. Live harnesses,
 provider calls, and coordinator actions remain follow-up M17 work.
+
+The first slice intentionally supports only selected Library facts and saved
+project checkpoints. Briefings, quest/project planning, external sources, and
+other source kinds remain later M17 work. Migration rollback must first archive
+or remove assistant runs and requests (including their artifacts/events) before
+dropping the assistant target column; no rollback should silently orphan rows.

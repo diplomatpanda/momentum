@@ -31,18 +31,29 @@ export function MovementRun({ runId }: { runId: string }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    fetch(`/api/runs/${runId}`, { cache: "no-store" })
-      .then(async (response) => {
+    let active = true;
+    const refresh = async () => {
+      try {
+        const response = await fetch(`/api/runs/${runId}`, {
+          cache: "no-store",
+        });
         if (!response.ok) throw new Error("Movement run unavailable.");
-        setDetail(await response.json());
-      })
-      .catch((reason) =>
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : "Movement run unavailable.",
-        ),
-      );
+        if (active) setDetail(await response.json());
+      } catch (reason) {
+        if (active)
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : "Movement run unavailable.",
+          );
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, [runId]);
   if (error)
     return (
@@ -120,6 +131,15 @@ export function MovementRun({ runId }: { runId: string }) {
             </button>
           </div>
         )}
+      {["queued", "running", "awaiting_approval"].includes(
+        detail.run.status,
+      ) && (
+        <div className="dialog-actions">
+          <button className="secondary-button" onClick={() => cancel()}>
+            Cancel request
+          </button>
+        </div>
+      )}
     </section>
   );
   async function decide(action: "accept" | "discard") {
@@ -139,6 +159,27 @@ export function MovementRun({ runId }: { runId: string }) {
         run: {
           ...detail.run,
           reviewState: action === "accept" ? "accepted" : "discarded",
+          version: detail.run.version + 1,
+        },
+      });
+  }
+  async function cancel() {
+    if (!detail) return;
+    const response = await fetch(`/api/runs/${runId}/commands`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "cancel",
+        requestId: crypto.randomUUID(),
+        version: detail.run.version,
+      }),
+    });
+    if (response.ok)
+      setDetail({
+        ...detail,
+        run: {
+          ...detail.run,
+          status: "cancelled",
           version: detail.run.version + 1,
         },
       });
