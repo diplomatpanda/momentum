@@ -79,7 +79,10 @@ test.describe("M22 weekly shortlist contract", () => {
     const beta = await createQuest("Candidate Beta");
     const delta = await createQuest("Candidate Delta");
     const blocked = await createQuest("Blocked candidate", "Waiting");
-    const prerequisite = await createQuest("Incomplete prerequisite");
+    const prerequisite = await createQuest(
+      "Incomplete prerequisite",
+      "Waiting for an input",
+    );
     const dependent = await createQuest("Incomplete dependent");
     const prerequisiteLink = await request.post(
       `/api/quests/${dependent.id}/prerequisites`,
@@ -107,6 +110,7 @@ test.describe("M22 weekly shortlist contract", () => {
         expect.arrayContaining([alpha.id, beta.id, delta.id]),
       );
       expect(suggestionIds).not.toContain(blocked.id);
+      expect(suggestionIds).not.toContain(prerequisite.id);
       expect(suggestionIds).not.toContain(dependent.id);
       expect(firstBody.suggestions[0].reason).toMatch(/ready|start/i);
       const saved = await request.put(`/api/weekly-shortlist?date=${date}`, {
@@ -590,7 +594,9 @@ test.describe("M22 weekly shortlist contract", () => {
       await second.goto("/quests");
       await expect(firstWeek).toBeVisible();
       await expect(secondWeek).toBeVisible();
-      await expect(secondWeek.getByText("UI Gamma")).toBeVisible();
+      await expect(
+        secondWeek.getByRole("button", { name: "Add UI Gamma", exact: true }),
+      ).toBeVisible();
       const firstMove = firstWeek
         .getByRole("button", { name: "Move down" })
         .first();
@@ -607,7 +613,9 @@ test.describe("M22 weekly shortlist contract", () => {
         "draft is preserved",
       );
       await expect(secondWeek.getByText("Saved version 2")).toBeVisible();
-      await expect(secondWeek.getByText("UI Gamma")).toBeVisible();
+      await expect(
+        secondWeek.getByRole("button", { name: "Add UI Gamma", exact: true }),
+      ).toBeVisible();
       await expect(
         secondWeek.getByRole("link", { name: "UI Beta", exact: true }),
       ).toBeVisible();
