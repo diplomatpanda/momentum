@@ -979,7 +979,7 @@ test(
 );
 
 test(
-  "note relation restore preserves all states, replays equal rows, and rejects drift",
+  "v3 restore on empty 0022 preserves relations and media, replays equal rows, and rejects drift",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
   async () => {
     const { withDisposableDatabase } =
@@ -992,6 +992,21 @@ test(
       await withDisposableDatabase(
         "momentum_m20_note_relations",
         async (database) => {
+          const installed = await database.sql`
+            SELECT id FROM schema_migrations
+            WHERE id IN ('0021_people_identity', '0022_relevance_suggestions')
+            ORDER BY id
+          `;
+          assert.deepEqual(
+            installed.map(({ id }) => id),
+            ["0021_people_identity", "0022_relevance_suggestions"],
+          );
+          const [empty] = await database.sql`
+            SELECT
+              (SELECT count(*)::int FROM people) AS people,
+              (SELECT count(*)::int FROM discover_relevance_decisions) AS decisions
+          `;
+          assert.deepEqual({ ...empty }, { people: 0, decisions: 0 });
           const first = await restoreToDisposable({
             sandbox: database.restoreSandbox,
             bundleDirectory: bundle,
@@ -1000,6 +1015,7 @@ test(
           });
           assert.equal(first.mode, "restored");
           assert.equal(first.restoredRelations, 4);
+          assert.equal(first.restoredMedia, 3);
           const rows = await database.sql`
             SELECT id,target_status,anchor_status,target_candidate_ids,relation_status,
               to_char(retired_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS retired_at
@@ -1045,6 +1061,9 @@ test(
             assetRoot,
           });
           assert.equal(replay.mode, "replay");
+          assert.equal(replay.restoredRelations, first.restoredRelations);
+          assert.equal(replay.restoredMedia, first.restoredMedia);
+          assert.deepEqual(replay.mediaChecksums, first.mediaChecksums);
 
           const mutatedBundle = join(root, "relations-mutated");
           await exportSyntheticNoteRelationFixture(mutatedBundle);
