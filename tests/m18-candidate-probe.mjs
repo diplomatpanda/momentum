@@ -36,6 +36,9 @@ test("offline candidate probes exercise lifecycle controls without provider acce
   for (const report of reports) {
     assert.equal(report.fixtureRevision, "M18-01-fixture-v1");
     assert.equal(report.mode, "deterministic-local-model-fixture");
+    assert.equal(report.evidenceKind, "fixture-only");
+    assert.equal(report.runtime.status, "not_launched");
+    assert.equal(report.runtime.artifactPresent, false);
     assert.equal(report.decision, "defer");
     assert.equal(report.evidence.paidModelsContacted, false);
     assert.equal(report.evidence.workspaceMounted, false);
@@ -51,6 +54,10 @@ test("offline candidate probes exercise lifecycle controls without provider acce
       ),
     );
     assert.ok(report.blockedReasons.length >= 1);
+    assert.ok(
+      report.candidate.artifact.ref.includes("@sha256:") ||
+        report.candidate.artifact.ref.startsWith("https://"),
+    );
   }
 });
 

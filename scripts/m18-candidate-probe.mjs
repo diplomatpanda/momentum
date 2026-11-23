@@ -22,6 +22,11 @@ export const M18_CANDIDATES = Object.freeze({
     source: "https://github.com/NousResearch/hermes-agent.git",
     revision: "3b421578588243f920886e6fe79a6faa87ea026e",
     revisionShort: "3b42157",
+    artifact: Object.freeze({
+      kind: "docker-manifest",
+      ref: "nousresearch/hermes-agent@sha256:1a355ebc8981a4b72a28f4e47e347ba4f0f172b43dc876e5768d175a07c67b22",
+      platform: "linux/amd64",
+    }),
     protocol: Object.freeze({
       transport: "http",
       health: "/v1/health",
@@ -38,6 +43,13 @@ export const M18_CANDIDATES = Object.freeze({
     source: "https://github.com/TencentCloud/Octop.git",
     revision: "cd17e8d3551a22e6757f11e030879420243c089f",
     revisionShort: "cd17e8d",
+    artifact: Object.freeze({
+      kind: "python-wheel",
+      ref: "https://github.com/TencentCloud/Octop/releases/download/v1.0.3b5/octop-1.0.3b5-py3-none-any.whl",
+      sha256:
+        "e9c27d11508f1f091d84c2edc425cf6dbe943f28eb584c85af74ad24e6203b8e",
+      requiresPython: ">=3.12",
+    }),
     protocol: Object.freeze({
       transport: "http+websocket",
       health: "GET /api/health",
@@ -85,7 +97,7 @@ function selectedInput(fixture, runId) {
  * lifecycle operations needed for qualification; it never binds a socket,
  * launches a candidate, reads the workspace, or accepts credentials.
  */
-export class CandidateProtocolFixture {
+export class OfflineLifecycleFixture {
   constructor(candidate) {
     this.candidate = candidate;
     this.sessions = new Map();
@@ -181,7 +193,7 @@ function check(name, passed, details = undefined) {
 }
 
 function runChecks(candidate, fixture) {
-  const protocol = new CandidateProtocolFixture(candidate);
+  const protocol = new OfflineLifecycleFixture(candidate);
   const runId = `m18-03-${candidate.id}-${fixture.role}-${randomUUID()}`;
   const input = selectedInput(fixture, runId);
   const checks = [];
@@ -351,6 +363,19 @@ function environmentEvidence() {
   } catch {
     // Evidence is intentionally truthful when Docker is absent or unreachable.
   }
+  let python = { available: false, version: null };
+  try {
+    const version = execFileSync("python", ["--version"], {
+      encoding: "utf8",
+      timeout: 5_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+      .trim()
+      .replace(/^Python\s+/i, "");
+    python = { available: Boolean(version), version: version || null };
+  } catch {
+    // Keep the capability gap explicit when Python is absent.
+  }
   const exactRuntimeImages = {};
   for (const [id, image] of Object.entries({
     hermes: "nousresearch/hermes-agent:v0.23.1",
@@ -377,6 +402,7 @@ function environmentEvidence() {
   }
   environmentEvidenceCache = {
     docker,
+    python,
     exactRuntimeImagesChecked: true,
     exactRuntimeImages,
     paidModelsContacted: false,
@@ -398,6 +424,10 @@ export function evaluateCandidate(candidateId, options = {}) {
   const runs = fixtures.map((fixture) => runChecks(candidate, fixture));
   const checks = runs.flatMap((run) => run.checks);
   const passed = checks.filter(({ passed: value }) => value).length;
+  const runtimeArtifact =
+    candidate.id === "hermes"
+      ? environmentEvidence().exactRuntimeImages.hermes
+      : { present: false, digest: null };
   return {
     schemaVersion: 1,
     probe: "m18-03-candidate-offline-v1",
@@ -408,10 +438,17 @@ export function evaluateCandidate(candidateId, options = {}) {
       version: candidate.version,
       source: candidate.source,
       revision: candidate.revision,
+      artifact: candidate.artifact,
       protocol: candidate.protocol,
     },
     mode: "deterministic-local-model-fixture",
+    evidenceKind: "fixture-only",
     evidence: environmentEvidence(),
+    runtime: {
+      status: "not_launched",
+      artifactPresent: runtimeArtifact.present,
+      artifactDigest: runtimeArtifact.digest,
+    },
     checks: {
       passed,
       total: checks.length,
