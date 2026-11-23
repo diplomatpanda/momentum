@@ -28,5 +28,26 @@ checks on disposable Unraid. The live smoke checked People access at 393px and
 after release. Rollback rehearsal proved the previous image could serve a
 disposable database with migration 0021 while preserving People records.
 
-Interactions, linked work, follow-up controls, and migration and recovery of
-People data remain in M25-02 through M25-04.
+## M25-02 release evidence
+
+Private Unraid release `6e45c07` applied `0024_people_interactions`. The People
+view now records dated interactions with an optional follow-up date, keeps
+versioned source evidence when an interaction changes, and links a person to
+an existing Library item, project, or quest. Removing a link retains its
+identity and removal history. Creating an interaction and linking or unlinking
+work support exact request replay.
+
+Application PR #115 passed both verification suites on its exact tree, with
+429 browser checks, 23 worker-backed browser checks, 45 storage checks, and
+31 worker checks. Service pin PR #53 resolves the merged application commit.
+All seven live services are healthy on `0024`. Read-only HTTP and HTTPS
+browser checks passed at 393px and 1440px. The live workspace had no saved
+person for the detail smoke check. Disposable tests verified the interaction,
+relationship replay, source correction, and ownership paths.
+
+Backup restore drills passed before and after the release. A separate rollback
+rehearsal verified that the previous image preserved interactions, versions,
+provenance, and relationship links on a disposable `0024` database.
+
+Follow-up actions, explicit People search and agent selection, migration, and
+portable recovery remain in M25-03 and M25-04.
