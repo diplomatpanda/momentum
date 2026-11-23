@@ -141,7 +141,8 @@ function samePayload(existing: NoteRelation, input: CreateNoteRelationInput) {
     existing.importId === (input.importId ?? null) &&
     existing.sourceItemId === input.sourceItemId &&
     existing.sourceVersion === input.sourceVersion &&
-    existing.sourceChecksum === input.sourceChecksum &&
+    existing.sourceChecksum.toLowerCase() ===
+      input.sourceChecksum.toLowerCase() &&
     existing.occurrenceLocator === input.occurrenceLocator &&
     existing.rawTarget === input.rawTarget &&
     existing.rawFragment === (input.rawFragment ?? null) &&
@@ -161,6 +162,7 @@ export async function createNoteRelation(input: CreateNoteRelationInput) {
   const { db } = getDb();
   const now = new Date();
   const ownerKey = input.ownerKey ?? "local";
+  const sourceChecksum = input.sourceChecksum.toLowerCase();
   const [current] = await db
     .select()
     .from(noteRelations)
@@ -208,7 +210,7 @@ export async function createNoteRelation(input: CreateNoteRelationInput) {
         importId: input.importId ?? null,
         sourceItemId: input.sourceItemId,
         sourceVersion: input.sourceVersion,
-        sourceChecksum: input.sourceChecksum,
+        sourceChecksum,
         occurrenceLocator: input.occurrenceLocator,
         rawTarget: input.rawTarget,
         rawFragment: input.rawFragment ?? null,
@@ -243,7 +245,7 @@ export async function createNoteRelation(input: CreateNoteRelationInput) {
       ownerKey,
       sourceItemId: input.sourceItemId,
       sourceVersion: input.sourceVersion,
-      sourceChecksum: input.sourceChecksum,
+      sourceChecksum,
       occurrenceLocator: input.occurrenceLocator,
       rawTarget: input.rawTarget,
       rawFragment: input.rawFragment ?? null,
@@ -407,7 +409,7 @@ export async function getNoteRelationContext(
     ),
     sourceStatus:
       sourceItem.version === view.relation.sourceVersion &&
-      checksum(sourceItem.body) === view.relation.sourceChecksum
+      checksum(sourceItem.body) === view.relation.sourceChecksum.toLowerCase()
         ? "current"
         : "stale",
     targetContext:

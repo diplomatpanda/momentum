@@ -57,11 +57,18 @@ test("relation DAL replays, CAS-updates, reports stale source and hides retired 
     anchorStatus: "resolved" as const,
   };
   try {
-    const first = await createNoteRelation(input);
+    const first = await createNoteRelation({
+      ...input,
+      sourceChecksum: input.sourceChecksum.toUpperCase(),
+    });
     expect(first).not.toBeNull();
     if (!first) throw new Error("Fixture relation was not created.");
     const replay = await createNoteRelation(input);
     expect(replay?.id).toBe(first?.id);
+    expect(first.sourceChecksum).toBe(input.sourceChecksum);
+    expect((await getNoteRelationContext(first.id))?.sourceStatus).toBe(
+      "current",
+    );
     await expect(
       createNoteRelation({
         ...input,
