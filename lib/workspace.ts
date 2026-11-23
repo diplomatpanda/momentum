@@ -1,3 +1,5 @@
+import type { LibraryReference } from "./workspace-library";
+
 export const PROJECT_STATES = [
   "idea",
   "exploring",
@@ -71,6 +73,11 @@ export type ProjectView = {
   milestones: Milestone[];
   quests: Quest[];
   events: ProjectEvent[];
+};
+export type ProjectOverview = ProjectView & {
+  milestoneProgress: { completed: number; total: number };
+  nextQuest: Pick<Quest, "id" | "title" | "status"> | null;
+  linkedSources: LibraryReference[] | null;
 };
 export type QuestView = { quest: Quest; projects: Project[] };
 

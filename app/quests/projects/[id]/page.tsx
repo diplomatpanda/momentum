@@ -4,10 +4,8 @@ import {
   WorkspaceUnavailable,
 } from "../../../../components/workspace-quests";
 import { isItemId } from "../../../../lib/db/http";
-import { getProjectView } from "../../../../lib/db/workspace";
+import { getProjectOverview } from "../../../../lib/db/workspace";
 import { WorkspaceLibraryLinks } from "../../../../components/workspace-library";
-
-import { getWorkspaceLibrary } from "../../../../lib/db/workspace-library";
 
 export const dynamic = "force-dynamic";
 
@@ -20,18 +18,21 @@ export default async function ProjectRoute({
   if (!isItemId(id)) notFound();
   let view;
   try {
-    view = await getProjectView(id);
+    view = await getProjectOverview(id);
   } catch {
     return <WorkspaceUnavailable />;
   }
   if (!view) notFound();
-  const links = await getWorkspaceLibrary("project", id).catch(() => null);
   return (
     <ProjectPage key={id} view={view}>
       <WorkspaceLibraryLinks
         kind="project"
         destinationId={id}
-        links={links}
+        links={
+          view.linkedSources
+            ? { source: null, items: view.linkedSources }
+            : null
+        }
         archived={view.project.state === "archived"}
       />
     </ProjectPage>
