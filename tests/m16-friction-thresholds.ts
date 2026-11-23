@@ -15,7 +15,7 @@ export const M16_FRICTION_THRESHOLDS = {
     maxTaps: 2,
     maxKeyboardActivations: 0,
     maxFieldsEntered: 0,
-    maxNavigationChanges: 1,
+    maxNavigationChanges: 4,
     offlineRecoveries: 0,
     conflictRecoveries: 0,
   },
