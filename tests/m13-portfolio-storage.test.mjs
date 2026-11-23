@@ -117,7 +117,19 @@ test(
           VALUES
             (${randomUUID()}, 'foreign', ${questId}, 2, 'quest_updated', ${sql.json({})})
         `,
-        { code: "23503" },
+        { code: "23514", constraint_name: "quest_events_owner_key_check" },
+      );
+      const foreignQuestId = randomUUID();
+      await sql`
+        INSERT INTO quests (id, owner_key, request_id, title, created_at, updated_at)
+        VALUES (${foreignQuestId}, 'foreign', ${randomUUID()}, 'Foreign portfolio quest', ${now}, ${now})
+      `;
+      await assert.rejects(
+        sql`
+          INSERT INTO quest_events (id, owner_key, quest_id, sequence, event_type, payload)
+          VALUES (${randomUUID()}, 'local', ${foreignQuestId}, 1, 'quest_created', '{}'::jsonb)
+        `,
+        { code: "23503", constraint_name: "quest_events_owner_quest_fk" },
       );
       await assert.rejects(
         sql`
