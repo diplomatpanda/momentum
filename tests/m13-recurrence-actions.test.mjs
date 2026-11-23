@@ -26,17 +26,6 @@ async function importDal(databaseUrl) {
   }
 }
 
-function daily() {
-  return {
-    timezone: "UTC",
-    startDate: "2026-03-02",
-    endDate: null,
-    frequency: "daily",
-    interval: 1,
-    dueOffsetDays: 2,
-  };
-}
-
 async function seedRecurrence(sql, { occurrenceKey = "rec:2026-03-02" } = {}) {
   const now = "2026-03-01T12:00:00.000Z";
   const templateId = randomUUID();
