@@ -355,6 +355,21 @@ test.describe("M17 Movement responsive workspace", () => {
     await expect(
       page.getByRole("heading", { name: "Plan the next step" }),
     ).toBeVisible();
+    for (const width of [320, 393]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+          ),
+        )
+        .toBe(true);
+    }
+    await page.setViewportSize(
+      testInfo.project.name === "phone"
+        ? { width: 393, height: 844 }
+        : { width: 1366, height: 900 },
+    );
     await page
       .getByRole("button", { name: "Preview selected changes" })
       .click();
@@ -368,6 +383,7 @@ test.describe("M17 Movement responsive workspace", () => {
       await page.screenshot({
         path: `output/playwright/m17-coordinator-${width}.png`,
         fullPage: true,
+        scale: "css",
       });
     }
     await page.getByRole("button", { name: "Accept selected edits" }).click();

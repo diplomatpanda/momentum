@@ -1274,6 +1274,15 @@ dialog.dialog::backdrop {
 .movement-coordinator-review {
   display: grid;
   gap: 16px;
+  min-width: 0;
+  max-width: 100%;
+}
+.movement-coordinator-review > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.movement-coordinator-review .dialog-actions {
+  flex-wrap: wrap;
 }
 .movement-run-progress {
   display: grid;
@@ -1327,6 +1336,10 @@ dialog.dialog::backdrop {
   display: grid;
   gap: 2px;
   min-width: 0;
+}
+.coordinator-edit span input {
+  width: 100%;
+  max-width: 100%;
 }
 .coordinator-edit small {
   color: var(--muted);
