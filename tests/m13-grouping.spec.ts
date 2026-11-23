@@ -452,6 +452,137 @@ test("concurrent move and reparent use canonical versions without deadlock", asy
   }
 });
 
+test("parallel milestone completion and grouping edit serialize without deadlock", async ({
+  request,
+}) => {
+  const project = await createProject(
+    request,
+    `M19 completion race ${crypto.randomUUID()}`,
+  );
+  const milestoneResponse = await request.post(
+    `/api/projects/${project.id}/milestones`,
+    { data: { requestId: crypto.randomUUID(), title: "Completion" } },
+  );
+  expect(milestoneResponse.status()).toBe(201);
+  const milestone = (await milestoneResponse.json()).milestone as Milestone;
+  const quest = await createQuest(request, project.id, "Completed quest", {
+    milestoneId: milestone.id,
+  });
+  const done = await request.patch(`/api/quests/${quest.id}`, {
+    data: { version: quest.version, status: "done" },
+  });
+  expect(done.status()).toBe(200);
+  const doneQuest = (await done.json()).quest as Quest;
+  try {
+    const [completion, regrouping] = await Promise.all([
+      request.patch(`/api/projects/${project.id}/milestones/${milestone.id}`, {
+        data: { version: milestone.version, completed: true },
+      }),
+      request.patch(`/api/quests/${quest.id}`, {
+        data: { version: doneQuest.version, title: "Completed quest renamed" },
+      }),
+    ]);
+    expect([200, 409]).toContain(completion.status());
+    expect([200, 409]).toContain(regrouping.status());
+    expect(completion.status()).not.toBe(500);
+    expect(regrouping.status()).not.toBe(500);
+  } finally {
+    await archiveProject(request, project);
+  }
+});
+
+test("completion, reopen, and recompletion preserve distinct immutable snapshots", async ({
+  request,
+}) => {
+  const project = await createProject(
+    request,
+    `M19 completion history ${crypto.randomUUID()}`,
+  );
+  const milestoneResponse = await request.post(
+    `/api/projects/${project.id}/milestones`,
+    { data: { requestId: crypto.randomUUID(), title: "History" } },
+  );
+  expect(milestoneResponse.status()).toBe(201);
+  let milestone = (await milestoneResponse.json()).milestone as Milestone;
+  const quest = await createQuest(request, project.id, "Historical quest", {
+    milestoneId: milestone.id,
+  });
+  const done = await request.patch(`/api/quests/${quest.id}`, {
+    data: { version: quest.version, status: "done" },
+  });
+  expect(done.status()).toBe(200);
+  const doneQuest = (await done.json()).quest as Quest;
+  try {
+    let response = await request.patch(
+      `/api/projects/${project.id}/milestones/${milestone.id}`,
+      { data: { version: milestone.version, completed: true } },
+    );
+    expect(response.status()).toBe(200);
+    milestone = (await response.json()).milestone as Milestone;
+    let overview = await (
+      await request.get(`/api/projects/${project.id}`)
+    ).json();
+    let completions = overview.events
+      .filter(
+        (event: { type: string; payload: Record<string, unknown> }) =>
+          event.type === "milestone_updated" &&
+          (
+            event.payload.completed as
+              { from?: boolean; to?: boolean } | undefined
+          )?.from === false &&
+          (
+            event.payload.completed as
+              { from?: boolean; to?: boolean } | undefined
+          )?.to === true,
+      )
+      .sort((a: { createdAt: string }, b: { createdAt: string }) =>
+        a.createdAt.localeCompare(b.createdAt),
+      );
+    expect(completions).toHaveLength(1);
+    const firstTrail = completions[0].payload.completionTrail;
+    expect(firstTrail.quests[0].id).toBe(quest.id);
+
+    const renamed = await request.patch(`/api/quests/${quest.id}`, {
+      data: { version: doneQuest.version, milestoneId: null },
+    });
+    expect(renamed.status()).toBe(200);
+    response = await request.patch(
+      `/api/projects/${project.id}/milestones/${milestone.id}`,
+      { data: { version: milestone.version, completed: false } },
+    );
+    expect(response.status()).toBe(200);
+    milestone = (await response.json()).milestone as Milestone;
+    response = await request.patch(
+      `/api/projects/${project.id}/milestones/${milestone.id}`,
+      { data: { version: milestone.version, completed: true } },
+    );
+    expect(response.status()).toBe(200);
+    overview = await (await request.get(`/api/projects/${project.id}`)).json();
+    completions = overview.events
+      .filter(
+        (event: { type: string; payload: Record<string, unknown> }) =>
+          event.type === "milestone_updated" &&
+          (
+            event.payload.completed as
+              { from?: boolean; to?: boolean } | undefined
+          )?.from === false &&
+          (
+            event.payload.completed as
+              { from?: boolean; to?: boolean } | undefined
+          )?.to === true,
+      )
+      .sort((a: { createdAt: string }, b: { createdAt: string }) =>
+        a.createdAt.localeCompare(b.createdAt),
+      );
+    expect(completions).toHaveLength(2);
+    expect(completions[0].payload.completionTrail).toEqual(firstTrail);
+    expect(completions[1].id).not.toBe(completions[0].id);
+    expect(completions[1].payload.completionTrail.quests).toEqual([]);
+  } finally {
+    await archiveProject(request, project);
+  }
+});
+
 test("quest detail exposes keyboard-operable grouping controls", async ({
   request,
   page,

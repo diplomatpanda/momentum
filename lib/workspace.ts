@@ -1,4 +1,5 @@
 import type { LibraryReference } from "./workspace-library";
+import type { CompletionTrail } from "./completion-trail";
 
 export const PROJECT_STATES = [
   "idea",
@@ -100,6 +101,30 @@ export type ProjectOverview = ProjectView & {
     questTitle: string;
     status: "awaiting_approval" | "completed";
   } | null;
+  completionTrails?: Record<string, CompletionTrailRead[]>;
+};
+
+export type CompletionTrailEvidenceStatus = {
+  status: "available" | "unavailable";
+  reason?: string;
+};
+
+export type CompletionTrailEvidence = {
+  quests: Record<string, CompletionTrailEvidenceStatus>;
+  runs: Record<string, CompletionTrailEvidenceStatus>;
+  artifacts: Record<string, CompletionTrailEvidenceStatus>;
+  provenance: Record<string, CompletionTrailEvidenceStatus>;
+};
+
+export type CompletionTrailRead = {
+  eventId: string;
+  projectId: string;
+  milestoneId: string;
+  createdAt: string;
+  completedAt: string | null;
+  trail: CompletionTrail | null;
+  priorCompletion: boolean;
+  evidence: CompletionTrailEvidence | null;
 };
 export type QuestView = {
   quest: Quest;
