@@ -3,6 +3,7 @@ import { getDb } from "./client";
 import { WorkspaceError } from "../workspace";
 import {
   calculateOccurrences,
+  effectiveDueDate,
   normalizeCivilSchedule,
   type CivilPreview,
   type CivilSchedule,
@@ -444,5 +445,482 @@ export async function createRecurrence(input: RecurrenceCreateInput) {
          ${reference.templateVersion},${payloadHash},${JSON.stringify({ schedule: reference.schedule })}::jsonb)
     `;
     return { replayed: false, receipt: result, recurrence };
+  });
+}
+
+type OccurrenceActionBase = {
+  requestId: string;
+  recurrenceId: string;
+  recurrenceVersion: number;
+  occurrenceKey: string;
+  occurrenceVersion: number;
+};
+
+export type SkipRecurrenceOccurrenceInput = OccurrenceActionBase & {
+  reason: string;
+};
+
+export type RescheduleRecurrenceOccurrenceInput = OccurrenceActionBase & {
+  effectiveScheduledOn: string;
+  instanceVersion?: number | null;
+};
+
+function occurrenceKey(value: unknown) {
+  if (typeof value !== "string" || !value.trim() || value.length > 200)
+    throw new WorkspaceError("Invalid occurrence key.", 400);
+  return value;
+}
+
+function actionReason(value: unknown) {
+  if (typeof value !== "string" || !value.trim() || value.length > 2000)
+    throw new WorkspaceError("Invalid skip reason.", 400);
+  return value.trim();
+}
+
+function actionDate(value: unknown) {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value)
+  )
+    throw new WorkspaceError("Invalid effective scheduled date.", 400);
+  return value;
+}
+
+function actionBase(input: OccurrenceActionBase) {
+  return {
+    requestId: uuid(input.requestId, "request ID"),
+    recurrenceId: uuid(input.recurrenceId, "recurrence ID"),
+    recurrenceVersion: positiveVersion(
+      input.recurrenceVersion,
+      "recurrence version",
+    ),
+    occurrenceKey: occurrenceKey(input.occurrenceKey),
+    occurrenceVersion: positiveVersion(
+      input.occurrenceVersion,
+      "occurrence version",
+    ),
+  };
+}
+
+function occurrenceRow(row: Row) {
+  return {
+    id: String(row.id),
+    recurrenceId: String(row.recurrence_id),
+    occurrenceKey: String(row.occurrence_key),
+    originalScheduledOn: dateOnly(row.original_scheduled_on),
+    effectiveScheduledOn: dateOnly(row.effective_scheduled_on),
+    effectiveDueOn: dateOnly(row.effective_due_on),
+    state: String(row.state) as "pending" | "materialized" | "skipped",
+    version: Number(row.version),
+    instanceProjectId:
+      row.instance_project_id == null ? null : String(row.instance_project_id),
+    instanceQuestId:
+      row.instance_quest_id == null ? null : String(row.instance_quest_id),
+    generatedProjectRequestId:
+      row.generated_project_request_id == null
+        ? null
+        : String(row.generated_project_request_id),
+    generatedQuestRequestId:
+      row.generated_quest_request_id == null
+        ? null
+        : String(row.generated_quest_request_id),
+  };
+}
+
+async function lockActionOccurrence(
+  tx: Sql,
+  recurrenceId: string,
+  key: string,
+) {
+  const rows = await tx`
+    SELECT * FROM recurrence_occurrences
+    WHERE owner_key=${OWNER} AND recurrence_id=${recurrenceId}
+      AND occurrence_key=${key}
+    FOR UPDATE
+  `;
+  if (!rows[0]) throw new WorkspaceError("Occurrence not found.", 404);
+  return occurrenceRow(rows[0]);
+}
+
+async function lockMaterializedQuest(
+  tx: Sql,
+  occurrence: ReturnType<typeof occurrenceRow>,
+  instanceVersion: number | null,
+) {
+  if (!occurrence.instanceQuestId) return null;
+  if (instanceVersion == null)
+    throw new WorkspaceError(
+      "A materialized reschedule requires the current quest version.",
+      400,
+    );
+  const rows = await tx`
+    SELECT id,project_id,status,version
+    FROM quests
+    WHERE owner_key=${OWNER} AND id=${occurrence.instanceQuestId}
+    FOR UPDATE
+  `;
+  if (!rows[0]) throw new WorkspaceError("Materialized quest not found.", 409);
+  if (Number(rows[0].version) !== instanceVersion)
+    throw new WorkspaceError(
+      "The materialized quest changed. Review the latest version.",
+      409,
+    );
+  const runRows = await tx`
+    SELECT 1 FROM agent_runs
+    WHERE owner_key=${OWNER} AND quest_id=${occurrence.instanceQuestId}
+      AND (
+        status IN ('queued','running','awaiting_approval')
+        OR (status='completed' AND review_state='pending')
+      )
+    LIMIT 1
+  `;
+  if (runRows[0])
+    throw new WorkspaceError(
+      "The materialized quest has an active run.",
+      409,
+    );
+  if (rows[0].project_id != null) {
+    const projectRows = await tx`
+      SELECT id,state FROM projects
+      WHERE owner_key=${OWNER} AND id=${rows[0].project_id}
+      FOR UPDATE
+    `;
+    if (!projectRows[0])
+      throw new WorkspaceError("Materialized target project not found.", 409);
+    if (["archived", "done"].includes(String(projectRows[0].state)))
+      throw new WorkspaceError("Materialized target project is closed.", 409);
+  }
+  return Number(rows[0].version);
+}
+
+async function lockMaterializedProject(
+  tx: Sql,
+  occurrence: ReturnType<typeof occurrenceRow>,
+  instanceVersion: number | null,
+) {
+  if (!occurrence.instanceProjectId) return;
+  if (instanceVersion == null)
+    throw new WorkspaceError(
+      "A materialized reschedule requires the current project version.",
+      400,
+    );
+  const rows = await tx`
+    SELECT id,state,version FROM projects
+    WHERE owner_key=${OWNER} AND id=${occurrence.instanceProjectId}
+    FOR UPDATE
+  `;
+  if (!rows[0]) throw new WorkspaceError("Materialized project not found.", 409);
+  if (Number(rows[0].version) !== instanceVersion)
+    throw new WorkspaceError(
+      "The materialized project changed. Review the latest version.",
+      409,
+    );
+  if (["archived", "done"].includes(String(rows[0].state)))
+    throw new WorkspaceError("Materialized target project is closed.", 409);
+}
+
+async function actionReplay(
+  replayRecord: NonNullable<Awaited<ReturnType<typeof existingReceipt>>>,
+  recurrence: Recurrence,
+  occurrence: ReturnType<typeof occurrenceRow>,
+  normalizedPayload: Record<string, unknown>,
+  payloadHash: string,
+) {
+  const result = replayRecord.result;
+  if (
+    hash(replayRecord.normalizedPayload) !== payloadHash ||
+    String(result.recurrenceId) !== recurrence.id ||
+    String(result.requestId) !== String(normalizedPayload.requestId) ||
+    Number(result.recurrenceVersion) !== recurrence.version ||
+    String(result.occurrenceId) !== occurrence.id ||
+    Number(result.occurrenceVersion) !== occurrence.version ||
+    String(result.state) !== occurrence.state ||
+    String(result.effectiveScheduledOn) !== occurrence.effectiveScheduledOn ||
+    String(result.effectiveDueOn) !== occurrence.effectiveDueOn
+  )
+    throw new WorkspaceError(
+      "The recurrence occurrence changed after its receipt.",
+      409,
+    );
+  if (
+    normalizedPayload.action === "skip" &&
+    String(result.reason) !== String(normalizedPayload.reason)
+  )
+    throw new WorkspaceError(
+      "The recurrence occurrence receipt changed after its receipt.",
+      409,
+    );
+  return { replayed: true, receipt: result, occurrence, recurrence };
+}
+
+async function insertOccurrenceActionReceipt(
+  tx: Sql,
+  requestId: string,
+  command: "skip" | "reschedule",
+  payloadHash: string,
+  normalizedPayload: Record<string, unknown>,
+  result: Record<string, unknown>,
+  recurrence: Recurrence,
+  occurrence: ReturnType<typeof occurrenceRow>,
+  fields: {
+    previousEffectiveScheduledOn?: string;
+    previousEffectiveDueOn?: string;
+    instanceVersion?: number | null;
+    details: Record<string, unknown>;
+  },
+) {
+  await tx`
+    INSERT INTO recurrence_receipts
+      (owner_key,request_id,command,payload_hash,normalized_payload,result_json)
+    VALUES
+      (${OWNER},${requestId},${command},${payloadHash},
+       ${JSON.stringify(normalizedPayload)}::jsonb,${JSON.stringify(result)}::jsonb)
+  `;
+  await tx`
+    INSERT INTO recurrence_events
+      (id,owner_key,recurrence_id,occurrence_id,request_id,event_type,
+       recurrence_version,occurrence_version,instance_version,
+       original_scheduled_on,previous_effective_scheduled_on,effective_scheduled_on,
+       previous_effective_due_on,effective_due_on,template_id,template_kind,
+       template_version,payload_hash,details)
+    VALUES
+      (${randomUUID()},${OWNER},${recurrence.id},${occurrence.id},${requestId},
+       ${command === "skip" ? "recurrence_occurrence_skipped" : "recurrence_occurrence_rescheduled"},
+       ${recurrence.version},${occurrence.version},${fields.instanceVersion ?? null},
+       ${occurrence.originalScheduledOn},${fields.previousEffectiveScheduledOn ?? null},
+       ${occurrence.effectiveScheduledOn},${fields.previousEffectiveDueOn ?? null},
+       ${occurrence.effectiveDueOn},${recurrence.templateId},${recurrence.mode},
+       ${recurrence.templateVersion},${payloadHash},${JSON.stringify(fields.details)}::jsonb)
+  `;
+}
+
+export async function skipRecurrenceOccurrence(
+  input: SkipRecurrenceOccurrenceInput,
+) {
+  const base = actionBase(input);
+  const reason = actionReason(input.reason);
+  const normalizedPayload = { action: "skip", ...base, reason };
+  const payloadHash = hash(normalizedPayload);
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${OWNER}:${base.requestId}`}, 280))`;
+    const replayRecord = await existingReceipt(tx, base.requestId, payloadHash);
+    const recurrence = await lockedRecurrence(tx, base.recurrenceId);
+    const occurrence = await lockActionOccurrence(
+      tx,
+      recurrence.id,
+      base.occurrenceKey,
+    );
+    if (replayRecord)
+      return actionReplay(
+        replayRecord,
+        recurrence,
+        occurrence,
+        normalizedPayload,
+        payloadHash,
+      );
+    if (recurrence.version !== base.recurrenceVersion)
+      throw new WorkspaceError("The recurrence changed. Review it again.", 409);
+    if (occurrence.version !== base.occurrenceVersion)
+      throw new WorkspaceError("The occurrence changed. Review it again.", 409);
+    if (occurrence.state !== "pending")
+      throw new WorkspaceError("Only a pending occurrence can be skipped.", 409);
+    const updatedRows = await tx`
+      UPDATE recurrence_occurrences
+      SET state='skipped', version=version+1, updated_at=now()
+      WHERE owner_key=${OWNER} AND id=${occurrence.id}
+      RETURNING *
+    `;
+    const updated = occurrenceRow(updatedRows[0]);
+    const result = {
+      requestId: base.requestId,
+      recurrenceId: recurrence.id,
+      occurrenceId: updated.id,
+      occurrenceKey: updated.occurrenceKey,
+      recurrenceVersion: recurrence.version,
+      occurrenceVersion: updated.version,
+      state: updated.state,
+      originalScheduledOn: updated.originalScheduledOn,
+      effectiveScheduledOn: updated.effectiveScheduledOn,
+      effectiveDueOn: updated.effectiveDueOn,
+      reason,
+    };
+    await insertOccurrenceActionReceipt(
+      tx,
+      base.requestId,
+      "skip",
+      payloadHash,
+      normalizedPayload,
+      result,
+      recurrence,
+      updated,
+      { details: { reason } },
+    );
+    return { replayed: false, receipt: result, occurrence: updated, recurrence };
+  });
+}
+
+export async function rescheduleRecurrenceOccurrence(
+  input: RescheduleRecurrenceOccurrenceInput,
+) {
+  const base = actionBase(input);
+  const effectiveScheduledOn = actionDate(input.effectiveScheduledOn);
+  const instanceVersion =
+    input.instanceVersion == null
+      ? null
+      : positiveVersion(input.instanceVersion, "instance version");
+  const normalizedPayload = {
+    action: "reschedule",
+    ...base,
+    effectiveScheduledOn,
+    instanceVersion,
+  };
+  const payloadHash = hash(normalizedPayload);
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`${OWNER}:${base.requestId}`}, 280))`;
+    const replayRecord = await existingReceipt(tx, base.requestId, payloadHash);
+    const recurrence = await lockedRecurrence(tx, base.recurrenceId);
+    const occurrence = await lockActionOccurrence(
+      tx,
+      recurrence.id,
+      base.occurrenceKey,
+    );
+    if (replayRecord) {
+      if (occurrence.state === "materialized") {
+        const receiptInstanceVersion =
+          replayRecord.result.instanceVersion == null
+            ? null
+            : positiveVersion(
+                replayRecord.result.instanceVersion,
+                "receipt instance version",
+              );
+        if (occurrence.instanceQuestId)
+          await lockMaterializedQuest(tx, occurrence, receiptInstanceVersion);
+        else
+          await lockMaterializedProject(
+            tx,
+            occurrence,
+            receiptInstanceVersion,
+          );
+      }
+      return actionReplay(
+        replayRecord,
+        recurrence,
+        occurrence,
+        normalizedPayload,
+        payloadHash,
+      );
+    }
+    if (recurrence.version !== base.recurrenceVersion)
+      throw new WorkspaceError("The recurrence changed. Review it again.", 409);
+    if (occurrence.version !== base.occurrenceVersion)
+      throw new WorkspaceError("The occurrence changed. Review it again.", 409);
+    if (occurrence.state === "skipped")
+      throw new WorkspaceError("A skipped occurrence cannot be rescheduled.", 409);
+    if (occurrence.state !== "pending" && occurrence.state !== "materialized")
+      throw new WorkspaceError("This occurrence cannot be rescheduled.", 409);
+    if (occurrence.state === "pending" && instanceVersion != null)
+      throw new WorkspaceError(
+        "A pending reschedule cannot include an instance version.",
+        400,
+      );
+    let materializedQuestVersion: number | null = null;
+    if (occurrence.state === "materialized") {
+      if (!occurrence.instanceQuestId && !occurrence.instanceProjectId)
+        throw new WorkspaceError("Materialized occurrence has no instance.", 409);
+      if (occurrence.instanceQuestId)
+        materializedQuestVersion = await lockMaterializedQuest(
+          tx,
+          occurrence,
+          instanceVersion,
+        );
+      else {
+        await lockMaterializedProject(tx, occurrence, instanceVersion);
+      }
+    }
+    const effectiveDueOn = effectiveDueDate(
+      recurrence.schedule,
+      effectiveScheduledOn,
+    );
+    if (effectiveScheduledOn === occurrence.effectiveScheduledOn)
+      throw new WorkspaceError("The occurrence already uses that date.", 409);
+    const collision = await tx`
+      SELECT 1 FROM recurrence_occurrences
+      WHERE owner_key=${OWNER} AND recurrence_id=${recurrence.id}
+        AND effective_scheduled_on=${effectiveScheduledOn}
+        AND state IN ('pending','materialized') AND id <> ${occurrence.id}
+      LIMIT 1
+    `;
+    if (collision[0])
+      throw new WorkspaceError("The effective occurrence date is already used.", 409);
+    if (materializedQuestVersion != null) {
+      const questRows = await tx`
+        UPDATE quests
+        SET version=version+1, updated_at=now()
+        WHERE owner_key=${OWNER} AND id=${occurrence.instanceQuestId}
+        RETURNING version
+      `;
+      materializedQuestVersion = Number(questRows[0].version);
+    }
+    let updatedRows;
+    try {
+      updatedRows = await tx`
+        UPDATE recurrence_occurrences
+        SET effective_scheduled_on=${effectiveScheduledOn},
+            effective_due_on=${effectiveDueOn}, version=version+1, updated_at=now()
+        WHERE owner_key=${OWNER} AND id=${occurrence.id}
+        RETURNING *
+      `;
+    } catch (error) {
+      if (String((error as { code?: string }).code) === "23505")
+        throw new WorkspaceError("The effective occurrence date is already used.", 409);
+      if (String((error as { code?: string }).code) === "55000")
+        throw new WorkspaceError("The materialized quest has an active run.", 409);
+      throw error;
+    }
+    const updated = occurrenceRow(updatedRows[0]);
+    const result = {
+      requestId: base.requestId,
+      recurrenceId: recurrence.id,
+      occurrenceId: updated.id,
+      occurrenceKey: updated.occurrenceKey,
+      recurrenceVersion: recurrence.version,
+      occurrenceVersion: updated.version,
+      instanceVersion:
+        materializedQuestVersion == null
+          ? instanceVersion
+          : materializedQuestVersion,
+      state: updated.state,
+      originalScheduledOn: updated.originalScheduledOn,
+      previousEffectiveScheduledOn: occurrence.effectiveScheduledOn,
+      effectiveScheduledOn: updated.effectiveScheduledOn,
+      previousEffectiveDueOn: occurrence.effectiveDueOn,
+      effectiveDueOn: updated.effectiveDueOn,
+    };
+    await insertOccurrenceActionReceipt(
+      tx,
+      base.requestId,
+      "reschedule",
+      payloadHash,
+      normalizedPayload,
+      result,
+      recurrence,
+      updated,
+      {
+        previousEffectiveScheduledOn: occurrence.effectiveScheduledOn,
+        previousEffectiveDueOn: occurrence.effectiveDueOn,
+        instanceVersion:
+          materializedQuestVersion == null
+            ? instanceVersion
+            : materializedQuestVersion,
+        details: {
+          previousEffectiveScheduledOn: occurrence.effectiveScheduledOn,
+          previousEffectiveDueOn: occurrence.effectiveDueOn,
+          instanceVersion,
+        },
+      },
+    );
+    return { replayed: false, receipt: result, occurrence: updated, recurrence };
   });
 }
