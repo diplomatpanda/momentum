@@ -25,7 +25,7 @@ the transaction capability private and issues only an opaque begin/name/nonce
 handle after attestation. A raw SQL client, spoofed handle, `DATABASE_URL` fallback, stale nonce, or implicit production
 selection is rejected. The attested destination name must use the
 `momentum_m20_` fixture prefix; the exact public table inventory and migration
-set (`0001` through `0017`, then the supported `0018`–`0022` combinations)
+set (`0001` through `0017`, then the supported `0018`–`0023` combinations)
 are checked on every initial/replay transaction. Canonical
 seeded companion identities are checked, grants and unrelated operational
 tables, and clean weekly tables must be empty. M24 asset tables must be empty
@@ -42,6 +42,16 @@ The `0022_relevance_suggestions` destination requires the full `0021` inventory
 and the Discover decision table. That table must be empty because the current
 bundle covers canonical workspace data. The preflight rejects existing
 Discover decisions before provisioning assets or inserting workspace records.
+
+The `0023_workspace_templates` destination requires the full `0022` inventory
+and the three template tables (`project_templates`, `quest_templates`, and
+`template_apply_receipts`). The current v3 bundle has no template row contract,
+so all three tables must be empty and every project and quest must have null
+`source_template_id`, `source_template_kind`, and `source_template_version`.
+These checks run for both initial restores and replays, before asset
+provisioning or workspace-row writes. Partial or unknown template inventories,
+template rows, receipts, and template provenance are rejected; restore does not
+copy or synthesize provenance.
 
 The M17 additive `0018_movement_assistant` schema is accepted only when its
 `assistant_requests` table and `assistant_guide` runs are empty. Its canonical

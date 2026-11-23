@@ -24,7 +24,29 @@ async function tempDirectory() {
   return mkdtemp(join(tmpdir(), "momentum-m20-restore-"));
 }
 
+async function removeTemplateSchema(sql) {
+  await sql`DROP TABLE IF EXISTS template_apply_receipts`;
+  await sql`DROP TABLE IF EXISTS quest_templates`;
+  await sql`DROP TABLE IF EXISTS project_templates`;
+  await sql`DROP INDEX IF EXISTS projects_owner_id_uq`;
+  await sql`DROP INDEX IF EXISTS quests_owner_id_uq`;
+  await sql`ALTER TABLE projects
+    DROP CONSTRAINT IF EXISTS projects_source_template_kind_ck,
+    DROP CONSTRAINT IF EXISTS projects_source_template_version_ck,
+    DROP COLUMN IF EXISTS source_template_id,
+    DROP COLUMN IF EXISTS source_template_kind,
+    DROP COLUMN IF EXISTS source_template_version`;
+  await sql`ALTER TABLE quests
+    DROP CONSTRAINT IF EXISTS quests_source_template_kind_ck,
+    DROP CONSTRAINT IF EXISTS quests_source_template_version_ck,
+    DROP COLUMN IF EXISTS source_template_id,
+    DROP COLUMN IF EXISTS source_template_kind,
+    DROP COLUMN IF EXISTS source_template_version`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0023_workspace_templates'`;
+}
+
 async function removeRelevanceSchema(sql) {
+  await removeTemplateSchema(sql);
   await sql`DROP TABLE discover_relevance_decisions`;
   await sql`DELETE FROM schema_migrations WHERE id = '0022_relevance_suggestions'`;
 }
@@ -979,7 +1001,7 @@ test(
 );
 
 test(
-  "v3 restore on empty 0022 preserves relations and media, replays equal rows, and rejects drift",
+  "v3 restore on empty 0023 preserves relations and media, replays equal rows, and rejects drift",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
   async () => {
     const { withDisposableDatabase } =
@@ -994,19 +1016,35 @@ test(
         async (database) => {
           const installed = await database.sql`
             SELECT id FROM schema_migrations
-            WHERE id IN ('0021_people_identity', '0022_relevance_suggestions')
+            WHERE id IN ('0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates')
             ORDER BY id
           `;
           assert.deepEqual(
             installed.map(({ id }) => id),
-            ["0021_people_identity", "0022_relevance_suggestions"],
+            [
+              "0021_people_identity",
+              "0022_relevance_suggestions",
+              "0023_workspace_templates",
+            ],
           );
           const [empty] = await database.sql`
             SELECT
               (SELECT count(*)::int FROM people) AS people,
-              (SELECT count(*)::int FROM discover_relevance_decisions) AS decisions
+              (SELECT count(*)::int FROM discover_relevance_decisions) AS decisions,
+              (SELECT count(*)::int FROM project_templates) AS project_templates,
+              (SELECT count(*)::int FROM quest_templates) AS quest_templates,
+              (SELECT count(*)::int FROM template_apply_receipts) AS receipts
           `;
-          assert.deepEqual({ ...empty }, { people: 0, decisions: 0 });
+          assert.deepEqual(
+            { ...empty },
+            {
+              people: 0,
+              decisions: 0,
+              project_templates: 0,
+              quest_templates: 0,
+              receipts: 0,
+            },
+          );
           const first = await restoreToDisposable({
             sandbox: database.restoreSandbox,
             bundleDirectory: bundle,
@@ -1123,6 +1161,72 @@ test(
           );
           await assert.rejects(
             () => readFile(join(root, "preflight-assets")),
+            /ENOENT|directory/i,
+          );
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "0023 restore rejects template rows and provenance before provisioning bytes",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "template-state");
+      const templateAssets = join(root, "template-assets");
+      const provenanceAssets = join(root, "provenance-assets");
+      await exportSyntheticGroupingMediaFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_template_state",
+        async (database) => {
+          const templateId = randomUUID();
+          await database.sql`
+            INSERT INTO project_templates
+              (id, owner_key, request_id, name, description, version, created_at, updated_at)
+            VALUES
+              (${templateId}, 'local', ${randomUUID()}, 'Synthetic template', '', 1, now(), now())
+          `;
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: database.restoreSandbox,
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot: templateAssets,
+              }),
+            /workspace template state outside the portable restore contract/,
+          );
+          await assert.rejects(
+            () => readFile(templateAssets),
+            /ENOENT|directory/i,
+          );
+
+          await database.sql`DELETE FROM project_templates WHERE id=${templateId}`;
+          await database.sql`
+            INSERT INTO projects
+              (id, request_id, name, source_template_id, source_template_kind, source_template_version, created_at, updated_at)
+            VALUES
+              (${randomUUID()}, ${randomUUID()}, 'Synthetic provenance', ${templateId}, 'project', 1, now(), now())
+          `;
+          await assert.rejects(
+            async () =>
+              restoreToDisposable({
+                sandbox: await database.openRestoreSandbox(),
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot: provenanceAssets,
+              }),
+            /workspace template provenance outside the portable restore contract/,
+          );
+          await assert.rejects(
+            () => readFile(provenanceAssets),
             /ENOENT|directory/i,
           );
         },
