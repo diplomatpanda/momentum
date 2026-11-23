@@ -15,7 +15,7 @@ function fixtureReady(
   );
 }
 
-test("prior runtime ignores queued Movement rows while processing a known quest", async ({
+test("prior runtime fences an active Movement row before processing a known quest", async ({
   baseURL,
   request,
 }, testInfo) => {
@@ -38,7 +38,7 @@ test("prior runtime ignores queued Movement rows while processing a known quest"
   await sql`INSERT INTO assistant_requests(id,request_id,question,scope,fingerprint,destination)
     VALUES(${assistantId},${crypto.randomUUID()},'Compatibility fixture','{}'::jsonb,${"a".repeat(64)},'mock')`;
   await sql`INSERT INTO agent_runs(id,assistant_request_id,agent_id,request_id,run_kind,scenario,scope,status,adapter_id,next_step_at)
-    VALUES(${unsupportedRunId},${assistantId},${movement.id},${unsupportedRequestId},'assistant_guide','draft','{}'::jsonb,'queued', 'mock', now())`;
+    VALUES(${unsupportedRunId},${assistantId},${movement.id},${unsupportedRequestId},'assistant_guide','draft','{}'::jsonb,'running', 'mock', now())`;
   const projectResponse = await request.post("/api/projects", {
     data: {
       requestId: crypto.randomUUID(),
@@ -92,6 +92,24 @@ test("prior runtime ignores queued Movement rows while processing a known quest"
     });
     expect(submitted.status()).toBe(201);
     const knownRun = (await submitted.json()).run as { id: string };
+    const [blockedKnownRun] =
+      await sql`SELECT status,next_step,version FROM agent_runs WHERE id=${knownRun.id}`;
+    expect(blockedKnownRun).toMatchObject({
+      status: "queued",
+      next_step: 0,
+      version: 1,
+    });
+    const [unsupportedActive] =
+      await sql`SELECT status,next_step,version,cleanup_pending FROM agent_runs WHERE id=${unsupportedRunId}`;
+    expect(unsupportedActive).toMatchObject({
+      status: "running",
+      next_step: 0,
+      version: 1,
+      cleanup_pending: false,
+    });
+    await sql`UPDATE agent_runs
+      SET status='completed',finished_at=now(),next_step_at=now(),updated_at=now()
+      WHERE id=${unsupportedRunId}`;
     await expect
       .poll(
         async () =>
@@ -103,7 +121,7 @@ test("prior runtime ignores queued Movement rows while processing a known quest"
     const [unsupported] =
       await sql`SELECT status,next_step,version FROM agent_runs WHERE id=${unsupportedRunId}`;
     expect(unsupported).toMatchObject({
-      status: "queued",
+      status: "completed",
       next_step: 0,
       version: 1,
     });

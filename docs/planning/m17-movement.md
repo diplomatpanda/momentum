@@ -32,3 +32,18 @@ Movement rows untouched and retain a read-only unsupported detail. Once the
 M17 branch is merged, extend this allowlist and the readiness schema checks in
 the M17 implementation change set; that is a separate next step from this
 rollback-compatibility patch.
+
+### Release and rollback sequencing
+
+For a normal release, stop admission, let queued supported attempts drain or
+reach a truthful terminal state, and stop the worker and workstation relay
+before applying the additive schema. Start the new runtime only after the
+migration and readiness checks pass, then resume the worker and relay.
+
+For an emergency rollback after a newer run kind has been written, first
+quiesce the worker and every workstation relay so no provider process can keep
+working against a future row. Preserve active fences and inspect them before
+starting the prior runtime. The prior worker returns idle while any local run
+with an unsupported kind is still `running` or has `cleanup_pending`; it does
+not claim the known queue or mutate that row. Resume the prior worker only
+after those future rows are terminal or the newer runtime has been restored.

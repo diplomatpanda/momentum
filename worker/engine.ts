@@ -11,6 +11,7 @@ import {
 } from "./live-execution";
 import { parseScope, scopedPermissions } from "./scope";
 import type { WorkerResult } from "./types";
+import { isSupportedRunKind } from "../lib/supported-run-kinds";
 
 // Keep the deployment's existing advisory lock across the migration.
 const WORKER_LOCK = "momentum:simulation-worker";
@@ -225,13 +226,17 @@ async function runOnce(
       `;
         if (!lock?.locked) return { processed: false, status: "idle" };
         await heartbeat(tx, "idle", registry.connections());
-        const [active] = await tx<(Candidate & { adapter_id: string })[]>`
-        SELECT id,adapter_id FROM agent_runs
-        WHERE owner_key='local' AND run_kind IN ('quest','library_enrichment')
+        const [active] = await tx<
+          (Candidate & { adapter_id: string; run_kind: string })[]
+        >`
+        SELECT id,adapter_id,run_kind FROM agent_runs
+        WHERE owner_key='local'
           AND (status='running' OR cleanup_pending)
         ORDER BY CASE WHEN status='running' THEN 0 ELSE 1 END,next_step_at,created_at,id
         LIMIT 1
       `;
+        if (active && !isSupportedRunKind(active.run_kind))
+          return { processed: false, status: "idle" };
         const [candidate] = active
           ? [active]
           : await tx<(Candidate & { adapter_id: string })[]>`
