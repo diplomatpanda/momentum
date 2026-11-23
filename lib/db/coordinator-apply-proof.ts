@@ -69,10 +69,7 @@ function stringValue(row: Row, key: string) {
   return value;
 }
 
-function selectedEdits(
-  proposal: CoordinatorProposal,
-  itemIds: Set<string>,
-) {
+function selectedEdits(proposal: CoordinatorProposal, itemIds: Set<string>) {
   const byId = new Map(
     [
       ...proposal.projectEdits,
@@ -86,12 +83,14 @@ function selectedEdits(
 }
 
 function projectPayload(edit: CoordinatorEdit): CoordinatorProjectPayload {
-  if (edit.kind !== "project") fail("Selection kind is not a project.", "integrity");
+  if (edit.kind !== "project")
+    fail("Selection kind is not a project.", "integrity");
   return edit.payload as CoordinatorProjectPayload;
 }
 
 function questPayload(edit: CoordinatorEdit): CoordinatorQuestPayload {
-  if (edit.kind !== "quest") fail("Selection kind is not a quest.", "integrity");
+  if (edit.kind !== "quest")
+    fail("Selection kind is not a quest.", "integrity");
   return edit.payload as CoordinatorQuestPayload;
 }
 
@@ -181,7 +180,10 @@ function replayReceipt(
       requestId: stringValue(row, "request_id"),
       runId: stringValue(row, "run_id"),
       proposalVersion: Number(row.proposal_version),
-      immutableArtifactChecksum: stringValue(row, "immutable_artifact_checksum"),
+      immutableArtifactChecksum: stringValue(
+        row,
+        "immutable_artifact_checksum",
+      ),
       selectionFingerprint: stringValue(row, "selection_fingerprint"),
     },
     (jsonValue(row.item_ids) as string[]) ?? [],
@@ -207,12 +209,20 @@ async function applyProject(
   tx: Tx,
   edit: CoordinatorEdit,
   requestId: string,
-): Promise<{ itemId: string; kind: "project"; targetId: string; version: number }> {
+): Promise<{
+  itemId: string;
+  kind: "project";
+  targetId: string;
+  version: number;
+}> {
   ensureExistingTarget(edit);
   const targetId = edit.targetId as string;
   const payload = projectPayload(edit);
   if (payload.state !== undefined || payload.action !== undefined)
-    fail("Project state transitions are held for the M13 apply helper.", "unsupported");
+    fail(
+      "Project state transitions are held for the M13 apply helper.",
+      "unsupported",
+    );
   const [current] = await tx`
     SELECT id,owner_key,name,description,state,last_decision,next_action,
       checkpoint_at,version
@@ -227,9 +237,12 @@ async function applyProject(
     fail(`Project ${targetId} is archived.`, "stale");
   const checkpoint = payload.checkpoint;
   const nextName = payload.name ?? String(current.name);
-  const nextDescription = payload.description ?? String(current.description ?? "");
-  const nextDecision = checkpoint?.lastDecision ?? String(current.last_decision ?? "");
-  const nextAction = checkpoint?.nextAction ?? String(current.next_action ?? "");
+  const nextDescription =
+    payload.description ?? String(current.description ?? "");
+  const nextDecision =
+    checkpoint?.lastDecision ?? String(current.last_decision ?? "");
+  const nextAction =
+    checkpoint?.nextAction ?? String(current.next_action ?? "");
   const checkpointChanged =
     checkpoint !== undefined &&
     (nextDecision !== String(current.last_decision ?? "") ||
@@ -239,7 +252,12 @@ async function applyProject(
     nextDescription === String(current.description ?? "") &&
     !checkpointChanged
   )
-    return { itemId: edit.itemId, kind: "project", targetId, version: Number(current.version) };
+    return {
+      itemId: edit.itemId,
+      kind: "project",
+      targetId,
+      version: Number(current.version),
+    };
   const [updated] = await tx`
     UPDATE projects
     SET name=${nextName}, description=${nextDescription},
@@ -254,16 +272,29 @@ async function applyProject(
   await recordProjectEvent(tx, targetId, "project_updated", {
     requestId,
     name: { from: String(current.name), to: nextName },
-    description: { from: String(current.description ?? ""), to: nextDescription },
+    description: {
+      from: String(current.description ?? ""),
+      to: nextDescription,
+    },
   });
-  return { itemId: edit.itemId, kind: "project", targetId, version: Number(updated.version) };
+  return {
+    itemId: edit.itemId,
+    kind: "project",
+    targetId,
+    version: Number(updated.version),
+  };
 }
 
 async function applyQuest(
   tx: Tx,
   edit: CoordinatorEdit,
   requestId: string,
-): Promise<{ itemId: string; kind: "quest"; targetId: string; version: number }> {
+): Promise<{
+  itemId: string;
+  kind: "quest";
+  targetId: string;
+  version: number;
+}> {
   ensureExistingTarget(edit);
   const targetId = edit.targetId as string;
   const payload = questPayload(edit);
@@ -281,19 +312,32 @@ async function applyQuest(
     fail(`Quest ${targetId} changed after review.`, "stale");
   if (String(current.project_state) === "archived")
     fail(`Quest ${targetId} belongs to an archived project.`, "stale");
-  const currentProjectId = current.project_id ? String(current.project_id) : null;
+  const currentProjectId = current.project_id
+    ? String(current.project_id)
+    : null;
   if (payload.projectId !== undefined && payload.projectId !== currentProjectId)
-    fail("Quest moves are held for the shared M13 graph helper.", "unsupported");
+    fail(
+      "Quest moves are held for the shared M13 graph helper.",
+      "unsupported",
+    );
   if (
     payload.parentQuestId !== undefined &&
-    payload.parentQuestId !== (current.parent_quest_id ? String(current.parent_quest_id) : null)
+    payload.parentQuestId !==
+      (current.parent_quest_id ? String(current.parent_quest_id) : null)
   )
-    fail("Quest parent changes are held for the shared M13 graph helper.", "unsupported");
+    fail(
+      "Quest parent changes are held for the shared M13 graph helper.",
+      "unsupported",
+    );
   if (
     payload.milestoneId !== undefined &&
-    payload.milestoneId !== (current.milestone_id ? String(current.milestone_id) : null)
+    payload.milestoneId !==
+      (current.milestone_id ? String(current.milestone_id) : null)
   )
-    fail("Quest milestone changes are held for the shared M13 graph helper.", "unsupported");
+    fail(
+      "Quest milestone changes are held for the shared M13 graph helper.",
+      "unsupported",
+    );
   const nextTitle = payload.title ?? String(current.title);
   const nextNotes = payload.notes ?? String(current.notes ?? "");
   const nextEstimate =
@@ -313,8 +357,7 @@ async function applyQuest(
           OR (status='completed' AND review_state='pending'))
       LIMIT 1
     `;
-    if (activeRun)
-      fail(`Quest ${targetId} has an unresolved run.`, "conflict");
+    if (activeRun) fail(`Quest ${targetId} has an unresolved run.`, "conflict");
   }
   if (
     nextTitle === String(current.title) &&
@@ -323,7 +366,12 @@ async function applyQuest(
     nextStatus === String(current.status) &&
     nextBlockedReason === current.blocked_reason
   )
-    return { itemId: edit.itemId, kind: "quest", targetId, version: Number(current.version) };
+    return {
+      itemId: edit.itemId,
+      kind: "quest",
+      targetId,
+      version: Number(current.version),
+    };
   const [updated] = await tx`
     UPDATE quests
     SET title=${nextTitle}, notes=${nextNotes}, estimate_minutes=${nextEstimate},
@@ -340,7 +388,12 @@ async function applyQuest(
       title: { from: String(current.title), to: nextTitle },
       status: { from: String(current.status), to: nextStatus },
     });
-  return { itemId: edit.itemId, kind: "quest", targetId, version: Number(updated.version) };
+  return {
+    itemId: edit.itemId,
+    kind: "quest",
+    targetId,
+    version: Number(updated.version),
+  };
 }
 
 /**
@@ -360,11 +413,9 @@ export async function applyCoordinatorSelectionProofInTransaction(
     WHERE request_id=${input.requestId}
     FOR UPDATE
   `;
-  const selectedIds = (
-    supplied[0]
-      ? (jsonValue(supplied[0].item_ids) as string[])
-      : undefined
-  ) ?? [];
+  const selectedIds =
+    (supplied[0] ? (jsonValue(supplied[0].item_ids) as string[]) : undefined) ??
+    [];
   if (supplied[0])
     return {
       created: false as const,
@@ -384,14 +435,20 @@ export async function applyCoordinatorSelectionProofInTransaction(
     const selectionItem = checked.selection.items.find(
       (item) => item.itemId === edit.itemId,
     );
-    if (!selectionItem || selectionItem.payloadChecksum !== coordinatorEditPayloadChecksum(edit))
+    if (
+      !selectionItem ||
+      selectionItem.payloadChecksum !== coordinatorEditPayloadChecksum(edit)
+    )
       fail(`Selection item ${edit.itemId} is stale.`, "stale");
     const result =
       edit.kind === "project"
         ? await applyProject(tx, edit, input.requestId)
         : edit.kind === "quest"
           ? await applyQuest(tx, edit, input.requestId)
-          : fail("Milestone and prerequisite apply is held for M13 helpers.", "unsupported");
+          : fail(
+              "Milestone and prerequisite apply is held for M13 helpers.",
+              "unsupported",
+            );
     applied.push(result);
     if (input.failAfterItem === applied.length)
       fail("Injected apply-proof failure.", "conflict");

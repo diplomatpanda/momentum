@@ -84,9 +84,9 @@ export type CoordinatorPersistenceRecipe = {
     adapterId: CoordinatorDestination | "opencode-go";
     questId: null;
     contentItemId: null;
-    status: "completed";
-    reviewState: "pending";
-    version: 2;
+    status: string;
+    reviewState: string | null;
+    version: number;
   };
   artifact: { body: string; checksum: string };
   events: [CoordinatorPersistenceEvent, CoordinatorPersistenceEvent];

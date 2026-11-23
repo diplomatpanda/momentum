@@ -92,7 +92,8 @@ function numberValue(row: Row, key: string): number {
 }
 
 function parseIds(value: unknown): string[] {
-  if (!Array.isArray(value)) fail("integrity", "Receipt item IDs are malformed.");
+  if (!Array.isArray(value))
+    fail("integrity", "Receipt item IDs are malformed.");
   return selectedIds(value.map((entry) => String(entry)));
 }
 
@@ -111,7 +112,9 @@ function receiptFromRow(row: Row): CoordinatorApplyReceipt {
   };
 }
 
-function proposalFromReview(review: CoordinatorOwnerReview): CoordinatorProposal {
+function proposalFromReview(
+  review: CoordinatorOwnerReview,
+): CoordinatorProposal {
   try {
     return validateCoordinatorProposal(JSON.parse(review.artifact.body));
   } catch {
@@ -186,8 +189,18 @@ export async function recordCoordinatorApplyReceiptInTransaction(
   `;
   if (requestRow) {
     const receipt = receiptFromRow(requestRow as Row);
-    if (!receiptMatches(receipt, { requestId, runId, selectedItemIds: selected }, selected, review))
-      fail("conflict", "Apply request ID belongs to a different reviewed selection.");
+    if (
+      !receiptMatches(
+        receipt,
+        { requestId, runId, selectedItemIds: selected },
+        selected,
+        review,
+      )
+    )
+      fail(
+        "conflict",
+        "Apply request ID belongs to a different reviewed selection.",
+      );
     return { created: false, receipt };
   }
 

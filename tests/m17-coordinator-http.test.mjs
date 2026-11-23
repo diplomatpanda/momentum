@@ -104,12 +104,22 @@ test("active synthetic review separates same-origin accept/apply and replays", a
       if (accepted)
         return {
           created: false,
-          proof: { ...input, acceptedVersion: 3, approvalFingerprint: checksum, eventSequence: 3 },
+          proof: {
+            ...input,
+            acceptedVersion: 3,
+            approvalFingerprint: checksum,
+            eventSequence: 3,
+          },
         };
       accepted = true;
       return {
         created: true,
-        proof: { ...input, acceptedVersion: 3, approvalFingerprint: checksum, eventSequence: 3 },
+        proof: {
+          ...input,
+          acceptedVersion: 3,
+          approvalFingerprint: checksum,
+          eventSequence: 3,
+        },
       };
     },
     apply: async (input) => {
@@ -144,11 +154,17 @@ test("active synthetic review separates same-origin accept/apply and replays", a
   assert.equal((await view.json()).events, undefined);
 
   const crossOrigin = await handlers.accept(
-    new Request(`http://momentum.test/api/movement/coordinator/${runId}/accept`, {
-      method: "POST",
-      headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" },
-      body: JSON.stringify(activeBody),
-    }),
+    new Request(
+      `http://momentum.test/api/movement/coordinator/${runId}/accept`,
+      {
+        method: "POST",
+        headers: {
+          origin: "https://evil.example",
+          "sec-fetch-site": "cross-site",
+        },
+        body: JSON.stringify(activeBody),
+      },
+    ),
     runId,
   );
   assert.equal(crossOrigin.status, 403);

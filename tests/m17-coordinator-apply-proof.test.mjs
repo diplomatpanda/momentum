@@ -20,7 +20,12 @@ const ids = {
   questItemA: "10000000-0000-4000-8000-00000000000b",
 };
 
-function selectedInput(proposal, itemIds, runId = ids.run, requestId = randomUUID()) {
+function selectedInput(
+  proposal,
+  itemIds,
+  runId = ids.run,
+  requestId = randomUUID(),
+) {
   const edits = [
     ...proposal.projectEdits,
     ...proposal.questEdits,
@@ -128,7 +133,10 @@ test(
             ? { ...edit, payload: { name: "Reviewed project" } }
             : edit,
         );
-        const input = selectedInput(proposal, [ids.projectItem, ids.questItemA]);
+        const input = selectedInput(proposal, [
+          ids.projectItem,
+          ids.questItemA,
+        ]);
         const before = await readState(database.sql);
 
         await assert.rejects(

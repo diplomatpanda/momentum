@@ -233,12 +233,12 @@ export async function editCoordinatorInTransaction(
         "conflict",
         "Edit request ID belongs to a different coordinator edit.",
       );
-    const [run] =
-      await tx`SELECT scope FROM agent_runs WHERE id=${input.runId}`;
     const [artifact] =
       await tx`SELECT body,checksum FROM run_artifacts WHERE run_id=${input.runId}`;
-    const events =
-      await tx`SELECT type,payload,request_id FROM run_events WHERE run_id=${input.runId} ORDER BY sequence`;
+    if (!artifact) fail("integrity", "Coordinator artifact is missing.");
+    const events = await tx`SELECT type,payload,request_id FROM run_events
+        WHERE run_id=${input.runId} AND sequence<=${Number(replay.sequence)}
+        ORDER BY sequence`;
     const effective = coordinatorEffectiveProposal(
       String(artifact.body),
       events as Row[],

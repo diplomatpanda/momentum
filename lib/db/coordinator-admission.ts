@@ -29,7 +29,10 @@ export type CoordinatorAdmissionResult = {
   recipe: CoordinatorPersistenceRecipe;
 };
 
-function fail(reason: "request_conflict" | "integrity", message: string): never {
+function fail(
+  reason: "request_conflict" | "integrity",
+  message: string,
+): never {
   throw new CoordinatorPersistenceError(message, reason);
 }
 
@@ -72,7 +75,10 @@ async function loadPersistedRecipe(tx: Tx, requestId: string) {
   `;
   if (!row) return null;
   if (row.request_kind !== "coordinator")
-    fail("request_conflict", "Request ID belongs to a non-coordinator request.");
+    fail(
+      "request_conflict",
+      "Request ID belongs to a non-coordinator request.",
+    );
   if (!row.run_id) fail("integrity", "Coordinator request has no run.");
 
   const events = await tx`

@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { canonicalJson } from "../../scripts/m20-canonical-json.mjs";
 import type { getDb } from "./client";
 import {
-  validateCoordinatorProposal,
   type CoordinatorProposal,
   // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
 } from "../coordinator-codec.ts";
@@ -179,15 +178,6 @@ function rowString(row: Row, key: string) {
   if (typeof row[key] !== "string" || !row[key])
     fail("integrity", `Acceptance event is missing ${key}.`);
   return String(row[key]);
-}
-
-function proposalFromArtifact(body: unknown): CoordinatorProposal {
-  try {
-    if (typeof body !== "string") throw new Error("body is not text");
-    return validateCoordinatorProposal(JSON.parse(body));
-  } catch {
-    fail("integrity", "Coordinator artifact is malformed.");
-  }
 }
 
 function eventProof(row: Row): CoordinatorAcceptedProof {

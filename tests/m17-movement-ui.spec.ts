@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
+import { mkdir } from "node:fs/promises";
 
 const source = {
   kind: "project_checkpoint",
@@ -183,7 +184,7 @@ test.describe("M17 Movement responsive workspace", () => {
 
   test("requires separate selection acceptance and one-time coordinator apply", async ({
     page,
-  }) => {
+  }, testInfo) => {
     await mockMovementApis(page);
     const runId = "33333333-3333-4333-8333-333333333333";
     await page.route("**/api/movement/coordinator/preflight", async (route) =>
@@ -332,6 +333,15 @@ test.describe("M17 Movement responsive workspace", () => {
     await expect(
       page.getByText("Selection preview current", { exact: false }),
     ).toBeVisible();
+    if (process.env.M17_SCREENSHOTS === "1") {
+      const width = testInfo.project.name === "phone" ? 393 : 1440;
+      await page.setViewportSize({ width, height: width === 393 ? 844 : 900 });
+      await mkdir("output/playwright", { recursive: true });
+      await page.screenshot({
+        path: `output/playwright/m17-coordinator-${width}.png`,
+        fullPage: true,
+      });
+    }
     await page.getByRole("button", { name: "Accept selected edits" }).click();
     await expect(
       page.getByText("Accepting the selection is separate", { exact: false }),

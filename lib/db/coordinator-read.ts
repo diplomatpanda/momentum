@@ -85,16 +85,6 @@ function nullValue(row: Row, key: string): null {
   return null;
 }
 
-function literalNumber<T extends number>(
-  row: Row,
-  key: string,
-  expected: T,
-): T {
-  if (Number(row[key]) !== expected)
-    integrity(`Coordinator row has an invalid ${key}.`);
-  return expected;
-}
-
 function coordinatorAdapter(row: Row): "mock" | "opencode" | "opencode-go" {
   const adapter = row.adapter_id;
   if (adapter !== "mock" && adapter !== "opencode" && adapter !== "opencode-go")

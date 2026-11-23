@@ -6,7 +6,6 @@ import {
   coordinatorEditPayloadChecksum,
   coordinatorProposalChecksum,
   coordinatorSelectionFingerprint,
-  validateCoordinatorProposal,
   type CoordinatorEdit,
   type CoordinatorProposal,
   type CoordinatorProjectPayload,
@@ -155,15 +154,6 @@ function descriptorItems(edits: CoordinatorEdit[]) {
       payloadChecksum: coordinatorEditPayloadChecksum(edit),
     }))
     .sort((a, b) => (a.itemId < b.itemId ? -1 : a.itemId > b.itemId ? 1 : 0));
-}
-
-function proposalFromArtifact(body: unknown): CoordinatorProposal {
-  try {
-    if (typeof body !== "string") throw new Error("artifact body is not text");
-    return validateCoordinatorProposal(JSON.parse(body));
-  } catch {
-    fail("integrity", "Coordinator artifact is malformed.");
-  }
 }
 
 function parseResult(row: Row): CoordinatorApplyResult {

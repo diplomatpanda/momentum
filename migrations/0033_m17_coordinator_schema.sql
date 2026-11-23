@@ -267,10 +267,13 @@ ALTER TABLE agent_runs
       run_kind <> 'assistant_coordinator'
       OR (
         scenario = 'draft'
-        AND adapter_id IN ('mock', 'opencode', 'opencode-go')
         AND (
-          (status = 'queued' AND review_state IS NULL)
-          OR (status = 'completed' AND review_state IN ('pending', 'accepted'))
+          (adapter_id = 'mock' AND (
+            (status = 'queued' AND review_state IS NULL)
+            OR (status = 'completed' AND review_state IN ('pending', 'accepted'))
+          ))
+          OR (adapter_id IN ('opencode', 'opencode-go')
+            AND status IN ('queued', 'running', 'completed', 'failed', 'cancelled', 'blocked'))
         )
       )
     ),
@@ -278,8 +281,9 @@ ALTER TABLE agent_runs
     CHECK (
       run_kind <> 'assistant_coordinator'
       OR (
-        m17_coordinator_scope_valid(scope, TRUE)
-        OR m17_movement_scope_valid(scope, 'assistant_coordinator')
+        (adapter_id = 'mock' AND m17_coordinator_scope_valid(scope, TRUE))
+        OR (adapter_id IN ('opencode', 'opencode-go')
+          AND m17_movement_scope_valid(scope, 'assistant_coordinator'))
       )
     ),
   ADD CONSTRAINT agent_runs_assistant_adapter_check
@@ -290,9 +294,7 @@ ALTER TABLE agent_runs
       OR run_kind NOT IN ('assistant_guide', 'assistant_guide_live', 'assistant_briefing')
     );
 
--- A coordinator attempt is still bounded to Mock and cannot become a legacy
--- queue claim. This filtered index is separate from the guide index so its
--- future typed admission can be enabled without changing guide capacity.
+-- Keep the coordinator open-run rule separate from the legacy Guide index.
 CREATE UNIQUE INDEX agent_runs_open_coordinator_idx
   ON agent_runs (assistant_request_id)
   WHERE run_kind = 'assistant_coordinator'

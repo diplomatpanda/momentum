@@ -53,6 +53,9 @@ function wireFixture() {
     assert.equal(selected.sources.length, 1);
     assert.equal(selected.sources[0].reference, 1);
     const [source] = selected.sources;
+    const project = randomUUID();
+    const firstQuest = randomUUID();
+    const secondQuest = randomUUID();
     const body =
       selected.quest === "Movement coordinator"
         ? JSON.stringify({
@@ -69,17 +72,58 @@ function wireFixture() {
                   .digest("hex"),
               },
             ],
-            projectEdits: [],
+            projectEdits: [
+              {
+                itemId: project,
+                targetId: null,
+                expectedVersion: null,
+                kind: "project",
+                payload: { name: "Sample garden project" },
+              },
+            ],
             questEdits: [
+              {
+                itemId: firstQuest,
+                targetId: null,
+                expectedVersion: null,
+                kind: "quest",
+                payload: {
+                  title: "Check the sample garden",
+                  projectId: project,
+                },
+              },
+              {
+                itemId: secondQuest,
+                targetId: null,
+                expectedVersion: null,
+                kind: "quest",
+                payload: {
+                  title: "Water the sample garden",
+                  projectId: project,
+                },
+              },
               {
                 itemId: randomUUID(),
                 targetId: null,
                 expectedVersion: null,
                 kind: "quest",
-                payload: { title: "Check the sample garden" },
+                payload: { title: "Optional sample task", projectId: project },
               },
             ],
-            prerequisiteEdits: [],
+            prerequisiteEdits: [
+              {
+                itemId: randomUUID(),
+                targetId: null,
+                expectedVersion: null,
+                kind: "prerequisite",
+                payload: {
+                  projectId: project,
+                  questId: secondQuest,
+                  prerequisiteQuestId: firstQuest,
+                  action: "add",
+                },
+              },
+            ],
             recommendations: { assignments: [], equipment: [] },
           })
         : "The synthetic reference gives Tuesday as the next watering date [source 1].";
@@ -100,7 +144,7 @@ function wireFixture() {
 }
 
 test(
-  "the hosted OpenCode wire fixture settles three reviewed Movement modes without applying work",
+  "the hosted OpenCode wire fixture settles all modes and applies only the reviewed coordinator graph",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
   async () => {
     await withDisposableDatabase("momentum_m17_wire", async ({ sql, url }) => {
@@ -112,6 +156,9 @@ test(
         alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
       });
       const { getDb } = await jiti.import("../lib/db/client.ts");
+      const { coordinatorHttpHandlers } = await jiti.import(
+        "../lib/coordinator-http.ts",
+      );
       const {
         getLiveMovementPreflight,
         submitLiveMovement,
@@ -141,7 +188,7 @@ test(
             requestId: randomUUID(),
             question: "Review the sample garden.",
             sources: [{ kind: "library", id: sourceId }],
-            target: mode === "coordinator" ? { kind: "standalone" } : null,
+            target: mode === "coordinator" ? { kind: "new_project" } : null,
             previousRunId: null,
             revisionNote: null,
           };
@@ -155,8 +202,10 @@ test(
             })
           ).run.id;
         }
+        const runIds = new Map();
         for (const mode of ["guide", "briefing", "coordinator"]) {
           const id = await send(mode);
+          runIds.set(mode, id);
           const results = await Promise.all([
             worker.runOnce(),
             alternate.runOnce(),
@@ -198,6 +247,114 @@ test(
         }
         const [count] = await sql`SELECT count(*)::int AS count FROM quests`;
         assert.equal(count.count, 0);
+        const runId = runIds.get("coordinator");
+        async function reviewCommand(action, payload, status) {
+          const request = new Request(
+            `http://movement.test/api/movement/coordinator/${runId}`,
+            {
+              method: action === "get" ? "GET" : "POST",
+              headers: {
+                origin: "http://movement.test",
+                host: "movement.test",
+              },
+              ...(payload ? { body: JSON.stringify(payload) } : {}),
+            },
+          );
+          const response = await coordinatorHttpHandlers[action](
+            request,
+            runId,
+          );
+          const body = await response.json();
+          assert.equal(
+            response.status,
+            status,
+            `${action}: ${JSON.stringify(body)}`,
+          );
+          return body;
+        }
+        const original = await reviewCommand("get", null, 200);
+        const proposal = original.proposal.proposal;
+        const replace = {
+          projectEdits: proposal.projectEdits,
+          questEdits: proposal.questEdits.map((item, index) =>
+            index === 0
+              ? {
+                  ...item,
+                  payload: { ...item.payload, title: "Review garden supplies" },
+                }
+              : item,
+          ),
+          prerequisiteEdits: proposal.prerequisiteEdits,
+          recommendations: proposal.recommendations,
+        };
+        await reviewCommand(
+          "edit",
+          {
+            requestId: randomUUID(),
+            expectedVersion: original.run.version,
+            baseArtifactChecksum: original.artifact.checksum,
+            baseProposalVersion: 1,
+            replace,
+          },
+          201,
+        );
+        const edited = await reviewCommand("get", null, 200);
+        assert.equal(edited.selection.proposalVersion, 2);
+        assert.equal(edited.artifact.checksum, original.artifact.checksum);
+        assert.equal(
+          edited.proposal.proposal.questEdits[0].payload.title,
+          "Review garden supplies",
+        );
+        const chosen = [
+          ...replace.projectEdits,
+          ...replace.questEdits.slice(0, 2),
+          ...replace.prerequisiteEdits,
+        ].map(({ itemId }) => itemId);
+        await reviewCommand(
+          "preview",
+          { selectedItemIds: [replace.prerequisiteEdits[0].itemId] },
+          409,
+        );
+        const checked = await reviewCommand(
+          "preview",
+          { selectedItemIds: chosen },
+          200,
+        );
+        assert.notEqual(
+          checked.selectionFingerprint,
+          edited.selection.selectionFingerprint,
+        );
+        const accept = {
+          requestId: randomUUID(),
+          expectedVersion: checked.runVersion,
+          proposalVersion: checked.proposalVersion,
+          immutableArtifactChecksum: checked.immutableArtifactChecksum,
+          selectionFingerprint: checked.selectionFingerprint,
+          selectedItemIds: checked.selectedItemIds,
+        };
+        await reviewCommand(
+          "accept",
+          { ...accept, selectedItemIds: [chosen[0]] },
+          409,
+        );
+        await reviewCommand("accept", accept, 201);
+        const [{ acceptedQuestCount }] =
+          await sql`SELECT count(*)::int AS "acceptedQuestCount" FROM quests`;
+        assert.equal(acceptedQuestCount, 0);
+        const apply = { requestId: randomUUID() };
+        const applied = await reviewCommand("apply", apply, 201);
+        const replay = await reviewCommand("apply", apply, 200);
+        assert.deepEqual(replay.result, applied.result);
+        assert.equal(applied.result.items.length, 4);
+        assert.deepEqual(
+          (await sql`SELECT title FROM quests ORDER BY title`).map(
+            ({ title }) => title,
+          ),
+          ["Review garden supplies", "Water the sample garden"],
+        );
+        const [edges] =
+          await sql`SELECT count(*)::int AS count FROM quest_prerequisites WHERE removed_at IS NULL`;
+        assert.equal(edges.count, 1);
         const stale = await send("guide");
         await sql`UPDATE content_items SET version=version+1 WHERE id=${sourceId}`;
         await worker.runOnce();
