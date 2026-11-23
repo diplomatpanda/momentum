@@ -657,3 +657,103 @@ dialog.dialog::backdrop {
     animation-iteration-count: 1 !important;
   }
 }
+
+.note-graph {
+  width: min(1160px, 100%);
+  margin-top: 16px;
+}
+.note-graph-group + .note-graph-group {
+  margin-top: 18px;
+}
+.note-graph-group h3 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.note-graph-list,
+.note-context-candidates {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.note-graph-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.note-graph-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.note-graph-authored {
+  overflow-wrap: anywhere;
+}
+.note-graph-copy small,
+.note-graph-state,
+.note-graph-candidates {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.note-graph-candidates {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.note-graph-context {
+  color: var(--plum);
+  font-size: 0.82rem;
+}
+.note-context-page {
+  display: grid;
+  gap: 16px;
+}
+.note-context-source {
+  margin-top: 16px;
+}
+.note-context-source summary {
+  cursor: pointer;
+  color: var(--plum);
+  font-weight: 700;
+}
+.note-context-source pre {
+  max-width: 100%;
+  margin: 10px 0 0;
+  padding: 14px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: #111327;
+}
+.note-context-result {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+}
+.note-context-result pre {
+  max-width: 100%;
+  margin: 0;
+  padding: 14px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: #111327;
+}
+@media (max-width: 640px) {
+  .note-graph-row {
+    grid-template-columns: 1fr auto;
+  }
+  .note-graph-target {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}

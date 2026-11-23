@@ -12,6 +12,11 @@ import {
   getLibraryDestinations,
   getLibraryProjectOptions,
 } from "../../../lib/db/workspace-library";
+import {
+  listBacklinkNoteRelations,
+  listForwardNoteRelations,
+} from "../../../lib/db/note-relations";
+import { LibraryNoteGraph } from "../../../components/library-note-graph";
 
 export const dynamic = "force-dynamic";
 export default async function LibraryItemPage({
@@ -48,13 +53,16 @@ export default async function LibraryItemPage({
     status: item.status === "archived" ? "archived" : "active",
     version: item.version,
   };
-  const [destinations, projects, preview] = await Promise.all([
-    getLibraryDestinations(id).catch(() => null),
-    getLibraryProjectOptions().catch(() => null),
-    item.kind === "Link"
-      ? getLibraryPreview(id).catch(() => null)
-      : Promise.resolve(null),
-  ]);
+  const [destinations, projects, preview, forward, backlinks] =
+    await Promise.all([
+      getLibraryDestinations(id).catch(() => null),
+      getLibraryProjectOptions().catch(() => null),
+      item.kind === "Link"
+        ? getLibraryPreview(id).catch(() => null)
+        : Promise.resolve(null),
+      listForwardNoteRelations(id).catch(() => []),
+      listBacklinkNoteRelations(id).catch(() => []),
+    ]);
   return (
     <>
       <LibraryItemEditor
@@ -72,6 +80,7 @@ export default async function LibraryItemPage({
         />
       )}
       {item.status === "active" && <LibrarySuggestionPanel itemId={id} />}
+      <LibraryNoteGraph forward={forward} backlinks={backlinks} />
     </>
   );
 }

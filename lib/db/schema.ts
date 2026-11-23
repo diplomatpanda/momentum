@@ -229,6 +229,51 @@ export const questLibraryItems = pgTable("quest_library_items", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 });
 
+export const noteRelations = pgTable(
+  "note_relations",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull().unique(),
+    callerId: text("caller_id").notNull(),
+    importId: text("import_id"),
+    sourceItemId: uuid("source_item_id").notNull(),
+    sourceVersion: integer("source_version").notNull(),
+    sourceChecksum: text("source_checksum").notNull(),
+    occurrenceLocator: text("occurrence_locator").notNull(),
+    rawTarget: text("raw_target").notNull(),
+    rawFragment: text("raw_fragment"),
+    rawLabel: text("raw_label"),
+    relationType: text("relation_type").notNull(),
+    targetItemId: uuid("target_item_id"),
+    targetStatus: text("target_status").notNull(),
+    anchorStatus: text("anchor_status").notNull(),
+    targetCandidateIds: uuid("target_candidate_ids")
+      .array()
+      .notNull()
+      .default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+    version: integer("version").notNull().default(1),
+  },
+  (table) => ({
+    sourceOrderIdx: index("note_relations_owner_source_order_idx").on(
+      table.ownerKey,
+      table.sourceItemId,
+      table.occurrenceLocator,
+      table.id,
+    ),
+    targetOrderIdx: index("note_relations_owner_target_order_idx").on(
+      table.ownerKey,
+      table.targetItemId,
+      table.occurrenceLocator,
+      table.id,
+    ),
+  }),
+);
+
+export type NoteRelation = typeof noteRelations.$inferSelect;
+
 export const agents = pgTable("agents", {
   id: uuid("id").primaryKey(),
   ownerKey: text("owner_key").notNull().default("local"),
