@@ -1,13 +1,23 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { createSyntheticMediaFixture, sha256 } from "../scripts/m20-export.mjs";
 import {
   mediaPortableGalleryFailureCode,
   parseMediaPortableGalleryArgs,
   publishMediaPortableProjection,
+  readSelectedMediaGallery,
 } from "../scripts/m24-media-portable-read.mjs";
 import {
   makeMediaPortableProjection,
@@ -121,6 +131,65 @@ test(
     } finally {
       await rm(root, { recursive: true, force: true });
       await rm(assets, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "M24 gallery CLI refuses outside output and symlinked assets before reading",
+  { skip: process.platform !== "linux" },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "m24-media-cli-preflight-"));
+    const noteId = createSyntheticMediaFixture().contentItems[0].id;
+    const exports = join(root, "exports");
+    const assets = join(root, "assets");
+    const linkedAssets = join(root, "linked-assets");
+    try {
+      await mkdir(exports, { mode: 0o700 });
+      await mkdir(assets, { mode: 0o700 });
+      await symlink(assets, linkedAssets, "dir");
+      const cli = fileURLToPath(
+        new URL("../scripts/m24-media-portable-read.mjs", import.meta.url),
+      );
+      const result = spawnSync(
+        process.execPath,
+        [
+          cli,
+          "--note",
+          noteId,
+          "--export-root",
+          exports,
+          "--out",
+          join(root, "outside"),
+          "--asset-root",
+          assets,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...process.env, DATABASE_URL: "invalid-before-preflight" },
+          timeout: 10_000,
+        },
+      );
+      assert.ifError(result.error);
+      assert.equal(result.status, 1);
+      assert.deepEqual(JSON.parse(result.stderr), {
+        error: "output_outside_root",
+      });
+      assert.equal(result.stdout, "");
+      await assert.rejects(
+        () =>
+          readSelectedMediaGallery(
+            {
+              begin: () =>
+                assert.fail("media read must not open a database snapshot"),
+            },
+            noteId,
+            { assetRoot: linkedAssets, generatedAt: GENERATED_AT },
+          ),
+        /symlink or junction is not portable/,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   },
 );

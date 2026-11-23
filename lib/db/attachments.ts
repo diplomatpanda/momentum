@@ -736,20 +736,8 @@ export async function updateContentItemAttachment(input: {
       .returning();
     if (row) return { attachment: row, conflict: false };
     const [current] = await tx
-      .select({ attachment: contentItemAttachments })
+      .select()
       .from(contentItemAttachments)
-      .innerJoin(
-        contentAssetBlobs,
-        and(
-          eq(contentAssetBlobs.ownerKey, ownerKey),
-          eq(
-            contentAssetBlobs.checksumSha256,
-            contentItemAttachments.checksumSha256,
-          ),
-          eq(contentAssetBlobs.state, "published"),
-          eq(contentAssetBlobs.byteSize, contentItemAttachments.byteSize),
-        ),
-      )
       .where(
         and(
           eq(contentItemAttachments.id, input.attachmentId),
@@ -758,6 +746,6 @@ export async function updateContentItemAttachment(input: {
         ),
       )
       .limit(1);
-    return current ? { attachment: current.attachment, conflict: true } : null;
+    return current ? { attachment: current, conflict: true } : null;
   });
 }

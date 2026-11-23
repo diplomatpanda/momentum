@@ -1,4 +1,5 @@
 import {
+  assertOwnerExportPrerequisites,
   publishNoReplace,
   readPublishedAsset,
 } from "./m20-project-export-publish.mjs";
@@ -147,6 +148,7 @@ export async function readSelectedMediaGallery(
       "assetRoot is required for verified gallery reads",
     );
   assertGeneratedAt(generatedAt);
+  const assets = await assertPrivateDirectory(assetRoot, "asset root");
 
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [item] = await tx`
@@ -224,7 +226,7 @@ export async function readSelectedMediaGallery(
       const version = validateAttachmentVersion(row);
       let bytes = bytesByChecksum.get(checksum);
       if (!bytes) {
-        bytes = await readPublishedAsset(assetRoot, {
+        bytes = await readPublishedAsset(assets, {
           path: `attachments/${checksum}`,
           sha256: checksum,
           size: byteSize,
@@ -423,9 +425,10 @@ export function parseMediaPortableGalleryArgs(argv) {
 }
 
 export async function runMediaPortableGalleryCli(argv = process.argv.slice(2)) {
-  const options = parseMediaPortableGalleryArgs(argv);
+  const requested = parseMediaPortableGalleryArgs(argv);
   if (!process.env.DATABASE_URL)
     fail("database_url_required", "DATABASE_URL is required for media export");
+  const options = await assertOwnerExportPrerequisites(requested);
   const { default: postgres } = await import("postgres");
   const sql = postgres(process.env.DATABASE_URL, { max: 2, prepare: false });
   try {

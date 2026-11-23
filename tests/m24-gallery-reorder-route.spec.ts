@@ -200,6 +200,26 @@ test("M24 owner-only gallery order and caption routes preserve versioned metadat
       attachment: savedAttachment,
     });
 
+    const [attachmentBlob] = await sql`
+      SELECT checksum_sha256 FROM content_item_attachments WHERE id=${current.id}
+    `;
+    const checksum = attachmentBlob.checksum_sha256 as string;
+    const stagingName = `.asset-${checksum}-${randomUUID()}.tmp`;
+    await sql`
+      UPDATE content_asset_blobs
+      SET state='staged', staging_name=${stagingName}, published_at=NULL
+      WHERE owner_key='local' AND checksum_sha256=${checksum}
+    `;
+    expect((await request.get(captionEndpoint)).status()).toBe(404);
+    const staleUnavailableCaption = await request.patch(captionEndpoint, {
+      headers,
+      data: { version: current.version, caption: "Stale while unavailable" },
+    });
+    expect(staleUnavailableCaption.status()).toBe(409);
+    expect(await staleUnavailableCaption.json()).toMatchObject({
+      attachment: savedAttachment,
+    });
+
     const oversizedCaption = await request.patch(captionEndpoint, {
       headers,
       data: { version: savedAttachment.version, caption: "a".repeat(501) },
