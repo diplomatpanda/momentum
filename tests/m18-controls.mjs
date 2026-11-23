@@ -285,6 +285,36 @@ async function readProof(
     coverage: { kind: coverage },
   });
   const fullObservation = harness.id === "mock";
+  if (fullObservation && observedInput) {
+    const expected = fixture.scope;
+    const observed = observedInput.scope;
+    const mismatchLabels = [
+      [
+        "companion",
+        JSON.stringify(expected.companion) !==
+          JSON.stringify(observed.companion),
+      ],
+      ["goal", expected.goal !== observed.goal],
+      ["questTitle", expected.questTitle !== observed.questTitle],
+      ["questNotes", expected.questNotes !== observed.questNotes],
+      [
+        "items",
+        JSON.stringify(expected.items) !== JSON.stringify(observed.items),
+      ],
+      [
+        "capabilityIds",
+        JSON.stringify(expected.capabilityIds) !==
+          JSON.stringify(observed.capabilityIds),
+      ],
+    ]
+      .filter(([, mismatch]) => mismatch)
+      .map(([label]) => label);
+    assert.equal(
+      mismatchLabels.length,
+      0,
+      `M18 Mock dispatch scope mismatch: ${mismatchLabels.join(",") || "none"}`,
+    );
+  }
   assert.equal(report.checks.inputComparable, fullObservation);
   assert.equal(report.checks.sourceSnapshotsBound, fullObservation);
   assert.equal(report.checks.capabilitySetBound, fullObservation);
