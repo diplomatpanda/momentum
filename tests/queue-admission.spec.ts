@@ -28,11 +28,11 @@ test("only eight concurrent assignments are admitted and a full queue still repl
         VALUES(${id},${crypto.randomUUID()},'Queue fixture','ready',now(),now())`;
     await sql`INSERT INTO worker_heartbeat(id,checked_at) VALUES(1,now())
       ON CONFLICT(id) DO UPDATE SET checked_at=now()`;
-    const assignments = questIds.map((id, index) => {
-      const agent = agents[index % agents.length];
-      return {
-        url: `/api/quests/${id}/runs`,
-        data: {
+    const assignments = await Promise.all(
+      questIds.map(async (id, index) => {
+        const agent = agents[index % agents.length];
+        const url = `/api/quests/${id}/runs`;
+        const data = {
           requestId: crypto.randomUUID(),
           questVersion: 1,
           agentId: agent.id,
@@ -43,9 +43,16 @@ test("only eight concurrent assignments are admitted and a full queue still repl
           items: [],
           capabilityIds: ["write_draft"],
           scenario: "draft",
-        },
-      };
-    });
+        };
+        const response = await request.post(`${url}/preflight`, { data });
+        expect(response.ok()).toBeTruthy();
+        const { preflight } = await response.json();
+        return {
+          url,
+          data: { ...data, preflightFingerprint: preflight.fingerprint },
+        };
+      }),
+    );
     const results = await Promise.all(
       assignments.map(({ url, data }) => request.post(url, { data })),
     );

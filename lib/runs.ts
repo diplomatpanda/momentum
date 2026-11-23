@@ -48,6 +48,28 @@ export type RunScope = {
   capabilityIds: CapabilityId[];
   revisionNote?: string;
   companion?: CompanionInstructions;
+  acceptedPreflight?: AcceptedPreflight;
+};
+
+export type AcceptedPreflight = {
+  fingerprint: string;
+  action: "assign" | "retry" | "revise";
+  questVersion: number;
+  agentId: string;
+  agentVersion: number;
+  harnessId: string;
+  model: string | null;
+  harnessVersion: string | null;
+  harnessFeatures: HarnessOption["features"];
+  equippedCapabilityIds: CapabilityId[];
+  limits: {
+    maxItems: number;
+    maxBytes: number;
+    estimatedBytes: number;
+  };
+  scenario: RunScenario;
+  includeQuestNotes: boolean;
+  previousRunId: string | null;
 };
 
 export type RunSummary = {

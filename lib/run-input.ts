@@ -27,6 +27,10 @@ function positiveVersion(value: unknown): value is number {
   );
 }
 
+function preflightFingerprint(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
+}
+
 export function readAssignment(value: unknown): Assignment {
   const input = object(value);
   if (
@@ -44,7 +48,9 @@ export function readAssignment(value: unknown): Assignment {
     input.items.length > 5 ||
     !Array.isArray(input.capabilityIds) ||
     !input.capabilityIds.every(isCapabilityId) ||
-    new Set(input.capabilityIds).size !== input.capabilityIds.length
+    new Set(input.capabilityIds).size !== input.capabilityIds.length ||
+    (input.preflightFingerprint !== undefined &&
+      !preflightFingerprint(input.preflightFingerprint))
   )
     invalid(
       "Check the goal, selected inputs, and permissions, then try again.",
@@ -68,6 +74,9 @@ export function readAssignment(value: unknown): Assignment {
     items,
     capabilityIds: input.capabilityIds,
     scenario: input.scenario,
+    ...(preflightFingerprint(input.preflightFingerprint)
+      ? { preflightFingerprint: input.preflightFingerprint }
+      : {}),
   };
 }
 
@@ -104,7 +113,9 @@ export function readPreflightRequest(value: unknown): PreflightRequest {
       action,
       runId: input.runId,
       version: input.version,
-      ...(typeof input.note === "string" ? { note: input.note } : {}),
+      ...(typeof input.note === "string" && input.note
+        ? { note: input.note }
+        : {}),
     },
   };
 }

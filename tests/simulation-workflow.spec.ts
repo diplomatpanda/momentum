@@ -196,12 +196,31 @@ async function waitForRun(
 async function postAssignment(
   request: APIRequestContext,
   questId: string,
-  body: ReturnType<typeof assignment>,
+  body: ReturnType<typeof assignment> & { preflightFingerprint: string },
 ) {
   const response = await request.post(`/api/quests/${questId}/runs`, {
     data: body,
   });
   return { response, body: (await response.json()) as { run: { id: string } } };
+}
+
+async function confirmPreflight(
+  request: APIRequestContext,
+  questId: string,
+  body: ReturnType<typeof assignment>,
+  command?: {
+    action: "retry" | "revise";
+    runId: string;
+    version: number;
+    note?: string;
+  },
+) {
+  const response = await request.post(`/api/quests/${questId}/runs/preflight`, {
+    data: { ...body, ...command },
+  });
+  expect(response.ok()).toBeTruthy();
+  const { preflight } = await response.json();
+  return { ...body, preflightFingerprint: preflight.fingerprint as string };
 }
 
 async function cancelRun(
@@ -245,7 +264,11 @@ test.describe("M3 simulation workflow", () => {
     try {
       const options = await assignmentOptions(request, fixture.quest.id);
       const agent = chooseAgent(options);
-      const body = assignment(options, agent);
+      const body = await confirmPreflight(
+        request,
+        fixture.quest.id,
+        assignment(options, agent),
+      );
       const first = await postAssignment(request, fixture.quest.id, body);
       expect(first.response.status()).toBe(201);
       const replay = await postAssignment(request, fixture.quest.id, body);
@@ -310,7 +333,11 @@ test.describe("M3 simulation workflow", () => {
     try {
       const options = await assignmentOptions(request, fixture.quest.id);
       const agent = chooseAgent(options);
-      const body = assignment(options, agent, { scenario: "approval" });
+      const body = await confirmPreflight(
+        request,
+        fixture.quest.id,
+        assignment(options, agent, { scenario: "approval" }),
+      );
       const created = await postAssignment(request, fixture.quest.id, body);
       expect(created.response.status()).toBe(201);
       const awaiting = await waitForRun(
@@ -354,7 +381,11 @@ test.describe("M3 simulation workflow", () => {
         const second = await postAssignment(
           request,
           secondFixture.quest.id,
-          assignment(secondOptions, secondAgent, { scenario: "approval" }),
+          await confirmPreflight(
+            request,
+            secondFixture.quest.id,
+            assignment(secondOptions, secondAgent, { scenario: "approval" }),
+          ),
         );
         const secondAwaiting = await waitForRun(
           request,
@@ -374,9 +405,15 @@ test.describe("M3 simulation workflow", () => {
           request,
           secondFixture.quest.id,
         );
-        const retryAssignment = assignment(
-          retryOptions,
-          chooseAgent(retryOptions),
+        const retryAssignment = await confirmPreflight(
+          request,
+          secondFixture.quest.id,
+          assignment(retryOptions, chooseAgent(retryOptions)),
+          {
+            action: "retry",
+            runId: cancelled.run.id,
+            version: cancelled.run.version,
+          },
         );
         const retryResponse = await request.post(
           `/api/runs/${cancelled.run.id}/commands`,
@@ -428,7 +465,11 @@ test.describe("M3 simulation workflow", () => {
     try {
       const options = await assignmentOptions(request, fixture.quest.id);
       const agent = chooseAgent(options);
-      const firstAssignment = assignment(options, agent);
+      const firstAssignment = await confirmPreflight(
+        request,
+        fixture.quest.id,
+        assignment(options, agent),
+      );
       const created = await postAssignment(
         request,
         fixture.quest.id,
@@ -451,21 +492,32 @@ test.describe("M3 simulation workflow", () => {
       });
       expect(bypass.status()).toBe(409);
 
+      const note = "Make the next draft more concise.";
+      const revisionAssignment = await confirmPreflight(
+        request,
+        fixture.quest.id,
+        {
+          ...assignment(options, agent, {
+            goal: "Draft a more concise simulated result.",
+          }),
+          questVersion: questAfterRun.version,
+        },
+        {
+          action: "revise",
+          runId: created.body.run.id,
+          version: completed.run.version,
+          note,
+        },
+      );
       const reviseResponse = await request.post(
         `/api/runs/${created.body.run.id}/commands`,
         {
           data: {
-            requestId: crypto.randomUUID(),
+            requestId: revisionAssignment.requestId,
             version: completed.run.version,
             action: "revise",
-            note: "Make the next draft more concise.",
-            assignment: {
-              ...firstAssignment,
-              requestId: undefined,
-              questVersion: questAfterRun.version,
-              goal: "Draft a more concise simulated result.",
-              scenario: "draft",
-            },
+            note,
+            assignment: revisionAssignment,
           },
         },
       );
@@ -517,8 +569,43 @@ test.describe("M3 simulation workflow", () => {
         chooseAgent(await assignmentOptions(request, fixture.quest.id)).id,
       );
       await dialog.getByLabel("Scenario").selectOption("approval");
-      await dialog.getByRole("button", { name: "Start simulated run" }).click();
+      const preview = dialog.getByRole("button", { name: "Review assignment" });
+      const previewHeading = dialog.getByRole("heading", {
+        name: "Review assignment",
+      });
+      await preview.press("Enter");
+      await expect(previewHeading).toBeFocused();
+      await expect(
+        dialog.getByText("Simulated approval checkpoint and owner review"),
+      ).toBeVisible();
+      await dialog.getByRole("button", { name: "Edit assignment" }).click();
+      await expect(preview).toBeFocused();
+      await dialog.getByLabel("Goal").fill("Review this updated assignment.");
+      await preview.press("Enter");
+      await expect(previewHeading).toBeFocused();
+      await expect(
+        dialog.getByText("Review this updated assignment."),
+      ).toBeVisible();
+      await page.setViewportSize({ width: 320, height: 844 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(320);
+      expect(
+        (
+          await new AxeBuilder({ page })
+            .include("dialog[open]")
+            .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+            .analyze()
+        ).violations,
+      ).toEqual([]);
+      await dialog
+        .getByRole("button", { name: "Start simulated run" })
+        .press("Enter");
       await expect(page).toHaveURL(/\/runs\/[0-9a-f-]+$/);
+      await page.getByText("Confirmed preflight", { exact: true }).click();
+      await expect(
+        page.getByText("Companion instructions", { exact: true }),
+      ).toBeVisible();
       await expect(
         page.getByText("Awaiting approval", { exact: true }),
       ).toBeVisible({

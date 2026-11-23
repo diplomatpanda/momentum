@@ -93,6 +93,21 @@ test("preflight returns a stable server-owned assignment read model", async ({
       firstBody.preflight.limits.maxBytes,
     );
 
+    const missingConfirmation = await request.post(
+      `/api/quests/${quest.id}/runs`,
+      { data: body },
+    );
+    expect(missingConfirmation.status()).toBe(409);
+
+    const confirmedBody = {
+      ...body,
+      preflightFingerprint: firstBody.preflight.fingerprint,
+    };
+    const tampered = await request.post(`/api/quests/${quest.id}/runs`, {
+      data: { ...confirmedBody, goal: "A different goal after preview" },
+    });
+    expect(tampered.status()).toBe(409);
+
     const replay = await request.post(
       `/api/quests/${quest.id}/runs/preflight`,
       {
@@ -119,6 +134,26 @@ test("preflight returns a stable server-owned assignment read model", async ({
     }
     const after = await request.get(`/api/quests/${quest.id}/runs`);
     expect((await after.json()).runs).toEqual([]);
+
+    const committed = await request.post(`/api/quests/${quest.id}/runs`, {
+      data: confirmedBody,
+    });
+    expect(committed.status()).toBe(201);
+    const { run } = await committed.json();
+    const detail = await request.get(`/api/runs/${run.id}`);
+    expect((await detail.json()).run.scope).toMatchObject({
+      goal: body.goal,
+      acceptedPreflight: {
+        fingerprint: confirmedBody.preflightFingerprint,
+        questVersion: quest.version,
+        harnessId: "mock",
+      },
+    });
+    const reloaded = await request.post(`/api/quests/${quest.id}/runs`, {
+      data: body,
+    });
+    expect(reloaded.status()).toBe(200);
+    expect((await reloaded.json()).run.id).toBe(run.id);
   } finally {
     const latest = await request.get(`/api/projects/${project.id}`);
     if (latest.ok()) {

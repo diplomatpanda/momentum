@@ -170,7 +170,7 @@ test.describe("Cursor runner availability", () => {
         recovered.getByText(/uses its hosted service through the PC runner/i),
       ).toBeVisible();
       await expect(
-        recovered.getByRole("button", { name: "Start execution" }),
+        recovered.getByRole("button", { name: "Review assignment" }),
       ).toBeVisible();
       await page.screenshot({
         path: `output/playwright/cursor-ui-test/${test.info().project.name}-cursor-available.png`,
