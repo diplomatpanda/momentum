@@ -278,12 +278,24 @@ export function RecurrenceWorkspace({
     });
   }, []);
 
-  async function loadHistory(id: string) {
+  async function loadHistory(id: string, cursor?: string | null) {
     setBusy(true);
     setError("");
     try {
-      const body = await jsonRequest(`/api/recurrences/${id}`);
-      setSelected(body as unknown as History);
+      const body = await jsonRequest(
+        `/api/recurrences/${id}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+      );
+      setSelected((current) => {
+        if (!cursor || !current || current.recurrence.id !== id)
+          return body as unknown as History;
+        const next = body as unknown as History;
+        return {
+          ...current,
+          occurrences: [...current.occurrences, ...next.occurrences],
+          events: [...current.events, ...next.events],
+          continuation: next.continuation,
+        };
+      });
       window.history.replaceState(
         window.history.state,
         "",
@@ -597,6 +609,11 @@ export function RecurrenceWorkspace({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function loadMoreHistory() {
+    if (!selected?.continuation?.nextCursor) return;
+    await loadHistory(selected.recurrence.id, selected.continuation.nextCursor);
   }
 
   const selectedDates = useMemo(() => selected?.dates ?? [], [selected]);
@@ -1174,6 +1191,16 @@ export function RecurrenceWorkspace({
                       </li>
                     ))}
                   </ul>
+                )}
+                {selected.continuation?.nextCursor && (
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void loadMoreHistory()}
+                  >
+                    Load more history
+                  </button>
                 )}
               </div>
               <div className="recurrence-history">
