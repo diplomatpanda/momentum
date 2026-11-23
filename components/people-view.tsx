@@ -159,6 +159,14 @@ function editorError(status: number, fallback: string) {
   return fallback;
 }
 
+function safeMutationError(
+  status: number,
+  serverMessage: string | undefined,
+  fallback: string,
+) {
+  return status >= 500 ? fallback : (serverMessage ?? fallback);
+}
+
 function localDateTime(value: string | Date) {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -1184,7 +1192,11 @@ export function PeopleView() {
                 error:
                   response.status === 409
                     ? "This interaction changed elsewhere. Your draft is preserved."
-                    : (body.error ?? "The interaction could not be saved."),
+                    : safeMutationError(
+                        response.status,
+                        body.error,
+                        "The interaction could not be saved. Try again.",
+                      ),
                 conflict:
                   response.status === 409 && body.interaction
                     ? body.interaction
@@ -1267,7 +1279,11 @@ export function PeopleView() {
       updateDetail(personId, (current) => ({
         ...current,
         linking: false,
-        linkError: body.error ?? "The canonical link could not be added.",
+        linkError: safeMutationError(
+          response.status,
+          body.error,
+          "The canonical link could not be added. Try again.",
+        ),
       }));
       return;
     }
@@ -1323,7 +1339,11 @@ export function PeopleView() {
         ...current,
         removingId: null,
         removingBusy: false,
-        linkError: body.error ?? "The canonical link could not be removed.",
+        linkError: safeMutationError(
+          response.status,
+          body.error,
+          "The canonical link could not be removed. Try again.",
+        ),
       }));
       return;
     }
