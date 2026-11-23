@@ -7,7 +7,11 @@ import LibraryItemEditor, {
 import { LibraryItemPreview } from "../../../components/library-item-preview";
 import { LibraryMediaGallery } from "../../../components/library-media-gallery";
 import { listContentItemAttachments } from "../../../lib/db/attachments";
-import { listGalleryOccurrences } from "../../../lib/db/gallery-occurrences";
+import {
+  isMissingGalleryOccurrencesTable,
+  listGalleryOccurrences,
+  type GalleryOccurrenceView,
+} from "../../../lib/db/gallery-occurrences";
 import { getContentItem } from "../../../lib/db/library";
 import { getLibraryPreview } from "../../../lib/db/previews";
 import { isItemId } from "../../../lib/db/http";
@@ -56,25 +60,24 @@ export default async function LibraryItemPage({
     status: item.status === "archived" ? "archived" : "active",
     version: item.version,
   };
-  const [
-    destinations,
-    projects,
-    preview,
-    attachments,
-    occurrences,
-    forward,
-    backlinks,
-  ] = await Promise.all([
-    getLibraryDestinations(id).catch(() => null),
-    getLibraryProjectOptions().catch(() => null),
-    item.kind === "Link"
-      ? getLibraryPreview(id).catch(() => null)
-      : Promise.resolve(null),
-    listContentItemAttachments(id).catch(() => []),
-    listGalleryOccurrences(id).catch(() => []),
-    listForwardNoteRelations(id).catch(() => []),
-    listBacklinkNoteRelations(id).catch(() => []),
-  ]);
+  const [destinations, projects, preview, attachments, forward, backlinks] =
+    await Promise.all([
+      getLibraryDestinations(id).catch(() => null),
+      getLibraryProjectOptions().catch(() => null),
+      item.kind === "Link"
+        ? getLibraryPreview(id).catch(() => null)
+        : Promise.resolve(null),
+      listContentItemAttachments(id).catch(() => []),
+      listForwardNoteRelations(id).catch(() => []),
+      listBacklinkNoteRelations(id).catch(() => []),
+    ]);
+  let occurrences: GalleryOccurrenceView[] = [];
+  let occurrenceReadError = false;
+  try {
+    occurrences = await listGalleryOccurrences(id);
+  } catch (error) {
+    if (!isMissingGalleryOccurrencesTable(error)) occurrenceReadError = true;
+  }
   return (
     <>
       <LibraryItemEditor
@@ -132,6 +135,7 @@ export default async function LibraryItemPage({
               }
             : null,
         }))}
+        occurrenceReadError={occurrenceReadError}
       />
       {item.status === "active" && <LibrarySuggestionPanel itemId={id} />}
       <LibraryNoteGraph forward={forward} backlinks={backlinks} />

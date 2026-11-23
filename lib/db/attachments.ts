@@ -16,6 +16,7 @@ import { getDb } from "./client";
 import {
   contentAssetBlobs,
   contentItemAttachments,
+  contentItemGalleryOccurrences,
   contentItems,
   type ContentAssetBlob,
   type ContentItemAttachment,
@@ -26,6 +27,15 @@ const SYNTHETIC_ATTACHMENT_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const MAX_GALLERY_POSITION = 2_147_483_647;
 export const MAX_ATTACHMENT_VERSION = 2_147_483_647;
+
+function missingGalleryOccurrencesTable(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "42P01"
+  );
+}
 
 export type CreateAttachmentInput = {
   itemId: string;
@@ -310,6 +320,31 @@ export async function createContentItemAttachment(
       .for("update")
       .limit(1);
     if (!item) throw new Error("Library item not found.");
+    try {
+      const reserved = await tx
+        .select({
+          sourcePosition: contentItemGalleryOccurrences.sourcePosition,
+          status: contentItemGalleryOccurrences.status,
+        })
+        .from(contentItemGalleryOccurrences)
+        .where(
+          and(
+            eq(contentItemGalleryOccurrences.ownerKey, CANONICAL_ASSET_OWNER),
+            eq(contentItemGalleryOccurrences.contentItemId, valid.itemId),
+          ),
+        );
+      if (
+        reserved.some(
+          ({ sourcePosition, status }) =>
+            status !== "resolved" && sourcePosition === valid.position,
+        )
+      )
+        throw new Error(
+          "Attachment position is reserved by an imported gallery occurrence.",
+        );
+    } catch (error) {
+      if (!missingGalleryOccurrencesTable(error)) throw error;
+    }
     const [existing] = await tx
       .select()
       .from(contentItemAttachments)
@@ -585,6 +620,28 @@ export async function reorderGallery(input: {
       )
       .orderBy(asc(contentItemAttachments.id))
       .for("update");
+    let reservedPositions = new Set<number>();
+    try {
+      const occurrences = await tx
+        .select({
+          sourcePosition: contentItemGalleryOccurrences.sourcePosition,
+          status: contentItemGalleryOccurrences.status,
+        })
+        .from(contentItemGalleryOccurrences)
+        .where(
+          and(
+            eq(contentItemGalleryOccurrences.ownerKey, ownerKey),
+            eq(contentItemGalleryOccurrences.contentItemId, input.itemId),
+          ),
+        );
+      reservedPositions = new Set(
+        occurrences
+          .filter(({ status }) => status !== "resolved")
+          .map(({ sourcePosition }) => sourcePosition),
+      );
+    } catch (error) {
+      if (!missingGalleryOccurrencesTable(error)) throw error;
+    }
     const currentById = new Map(current.map((row) => [row.id, row]));
     let matches = current.length === expected.ids.size;
     if (matches) {
@@ -608,6 +665,20 @@ export async function reorderGallery(input: {
         left.id.localeCompare(right.id),
     );
     if (!matches) {
+      return {
+        attachments: currentOrdered,
+        fingerprint: galleryFingerprint(currentOrdered),
+        conflict: true,
+      };
+    }
+
+    if (input.nextOrder.some((row) => reservedPositions.has(row.position))) {
+      const currentOrdered = [...current].sort(
+        (left, right) =>
+          left.position - right.position ||
+          left.createdAt.getTime() - right.createdAt.getTime() ||
+          left.id.localeCompare(right.id),
+      );
       return {
         attachments: currentOrdered,
         fingerprint: galleryFingerprint(currentOrdered),

@@ -116,12 +116,22 @@ function mergeAttachmentRows(
     ...current.filter(isPlaceholder),
     ...incoming.map((attachment) => {
       const previous = currentById.get(attachment.id);
+      const viewFields = previous
+        ? {
+            occurrenceKey: previous.occurrenceKey,
+            status: previous.status,
+            altText: previous.altText,
+            confirmedWidth: previous.confirmedWidth,
+            sourcePosition: previous.sourcePosition,
+          }
+        : {};
       if (!previous || attachment.version >= previous.version)
-        return attachment;
+        return { ...attachment, ...viewFields };
       // A delayed reorder response may carry an older caption version. Keep
       // its position, but never let it overwrite a newer caption.
       return {
         ...attachment,
+        ...viewFields,
         caption: previous.caption,
         version: previous.version,
       };
@@ -154,12 +164,14 @@ export function LibraryMediaGallery({
   itemTitle,
   attachments,
   occurrences = [],
+  occurrenceReadError = false,
   canReorder = true,
 }: {
   itemId: string;
   itemTitle: string;
   attachments: LibraryGalleryAttachment[];
   occurrences?: LibraryGalleryOccurrence[];
+  occurrenceReadError?: boolean;
   canReorder?: boolean;
 }) {
   const [orderedAttachments, setOrderedAttachments] = useState(() =>
@@ -477,6 +489,12 @@ export function LibraryMediaGallery({
         {orderedAttachments.length === 1 ? "item" : "items"} in source order for{" "}
         {itemTitle}.
       </p>
+      {occurrenceReadError && (
+        <p className="media-gallery-order-status" role="alert">
+          Imported gallery references are temporarily unavailable. The saved
+          attachments remain visible; reload to try again.
+        </p>
+      )}
       <div className="media-gallery-stage" aria-live="polite">
         <button
           type="button"
@@ -509,6 +527,7 @@ export function LibraryMediaGallery({
           ) : canInline ? (
             <img
               src={attachmentUrl}
+              style={placeholderWidth}
               alt={
                 active.altText ||
                 active.caption ||

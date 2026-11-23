@@ -123,7 +123,7 @@ test(
                 sourcePosition: 0,
               },
             ]),
-            /changed.*replacement|unique/i,
+            /unresolved.*position/i,
           );
           assert.equal((await listGalleryOccurrences(itemId)).length, 2);
         } finally {

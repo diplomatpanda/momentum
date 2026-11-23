@@ -25,6 +25,7 @@ CREATE TABLE content_item_gallery_occurrences (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_key, occurrence_key),
   UNIQUE (owner_key, content_item_id, source_position),
+  UNIQUE (owner_key, content_item_id, attachment_id),
   CHECK ((status = 'resolved' AND attachment_id IS NOT NULL) OR
          (status <> 'resolved' AND attachment_id IS NULL)),
   CONSTRAINT gallery_occurrences_attachment_fk

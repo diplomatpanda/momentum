@@ -362,6 +362,9 @@ export const contentItemGalleryOccurrences = pgTable(
       table.contentItemId,
       table.sourcePosition,
     ),
+    itemAttachmentUnique: unique(
+      "gallery_occurrences_item_attachment_unique",
+    ).on(table.ownerKey, table.contentItemId, table.attachmentId),
     itemPositionIdx: index("gallery_occurrences_item_position_idx").on(
       table.ownerKey,
       table.contentItemId,

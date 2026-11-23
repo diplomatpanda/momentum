@@ -17,6 +17,15 @@ export type GalleryOccurrenceStatus =
   (typeof GALLERY_OCCURRENCE_STATUSES)[number];
 export const MAX_GALLERY_OCCURRENCES = 2_000;
 
+export function isMissingGalleryOccurrencesTable(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "42P01"
+  );
+}
+
 export type CreateGalleryOccurrenceInput = {
   occurrenceKey: string;
   contentItemId: string;
