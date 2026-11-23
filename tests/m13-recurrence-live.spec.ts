@@ -53,6 +53,8 @@ async function createTemplateThroughUi(page: Page, name: string) {
 async function readJson(
   response: Awaited<ReturnType<APIRequestContext["get"]>>,
 ) {
+  // The proof inspects several intentionally different API response shapes.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return (await response.json()) as Record<string, any>;
 }
 
@@ -303,6 +305,23 @@ test.describe("M13 recurrence live browser proof", () => {
       page.getByRole("button", { name: new RegExp(templateName) }),
     ).toBeVisible();
     await page.getByRole("button", { name: new RegExp(templateName) }).click();
+    await expect(
+      page.getByRole("button", { name: "Review date" }).first(),
+    ).toBeVisible();
+    const skippedHistory = page
+      .locator(".recurrence-history li")
+      .filter({ hasText: "skipped" });
+    await expect(
+      skippedHistory.getByRole("button", { name: "Reschedule" }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Review date" }).first().click();
+    await expect(
+      page.getByRole("heading", { name: "Review materialize" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Confirm create" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Close" }).click();
     await expect(
       page.getByRole("link", { name: "Open project" }),
     ).toBeVisible();

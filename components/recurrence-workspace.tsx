@@ -40,6 +40,7 @@ type DateRow = {
   timing: "missed" | "today" | "upcoming";
   occurrenceId?: string | null;
   occurrenceVersion?: number | null;
+  state?: "pending" | "materialized" | "skipped";
 };
 type Occurrence = DateRow & {
   id: string;
@@ -1118,6 +1119,10 @@ export function RecurrenceWorkspace({
                     >
                       <div>
                         <strong>{row.effectiveScheduledOn}</strong>
+                        {row.originalScheduledOn !==
+                          row.effectiveScheduledOn && (
+                          <span>Originally {row.originalScheduledOn}</span>
+                        )}
                         <span>Due {row.effectiveDueOn}</span>
                         <span className={`recurrence-timing ${row.timing}`}>
                           {row.timing}
@@ -1130,7 +1135,7 @@ export function RecurrenceWorkspace({
                           disabled={busy}
                           onClick={() => void previewAction(row, "materialize")}
                         >
-                          Preview & materialize
+                          Review date
                         </button>
                         <button
                           className="text-button"
@@ -1140,14 +1145,18 @@ export function RecurrenceWorkspace({
                         >
                           Skip
                         </button>
-                        <button
-                          className="text-button"
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void previewAction(row, "reschedule")}
-                        >
-                          Reschedule
-                        </button>
+                        {row.state !== "skipped" && (
+                          <button
+                            className="text-button"
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void previewAction(row, "reschedule")
+                            }
+                          >
+                            Reschedule
+                          </button>
+                        )}
                       </div>
                     </article>
                   ))
@@ -1317,7 +1326,9 @@ export function RecurrenceWorkspace({
                 disabled={busy || !action.preview}
                 onClick={() => void confirmAction()}
               >
-                Confirm {action.action}
+                {action.action === "materialize"
+                  ? "Confirm create"
+                  : `Confirm ${action.action}`}
               </button>
               {action.action !== "materialize" && (
                 <button
