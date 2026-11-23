@@ -3,15 +3,35 @@ import {
   listRecurrences,
   type RecurrenceMode,
 } from "@/lib/db/recurrence";
-import { isItemId, readJsonBody, rejectCrossOriginWrite } from "@/lib/db/http";
-import { recurrenceError, isFingerprint } from "./http";
+import { isItemId, rejectCrossOriginWrite } from "@/lib/db/http";
+import {
+  isFingerprint,
+  isPositiveVersion,
+  isRecord,
+  isScheduleInput,
+  oversizedRecurrenceBody,
+  parsePageLimit,
+  readRecurrenceBody,
+  recurrenceError,
+  recurrenceUnavailable,
+} from "./http";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
+  const unavailable = await recurrenceUnavailable();
+  if (unavailable) return unavailable;
   try {
+    const url = new URL(request.url);
+    const result = await listRecurrences({
+      limit: parsePageLimit(url.searchParams.get("limit")),
+      cursor: url.searchParams.get("cursor"),
+    });
     return Response.json(
-      { recurrences: await listRecurrences() },
+      {
+        recurrences: result.items,
+        continuation: { nextCursor: result.nextCursor },
+      },
       {
         headers: { "Cache-Control": "no-store" },
       },
@@ -24,37 +44,39 @@ export async function GET() {
 export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
-  const payload = await readJsonBody(request);
+  const body = await readRecurrenceBody(request);
+  if (body.tooLarge) return oversizedRecurrenceBody();
+  const payload = body.payload;
   if (
-    !payload ||
+    !isRecord(payload) ||
     !isItemId(payload.requestId) ||
     (payload.mode !== "project" && payload.mode !== "quest") ||
     !isItemId(payload.templateId) ||
-    !Number.isSafeInteger(payload.templateVersion) ||
-    payload.templateVersion < 1 ||
-    !payload.schedule ||
-    typeof payload.schedule !== "object" ||
+    !isPositiveVersion(payload.templateVersion) ||
+    !isScheduleInput(payload.schedule) ||
     !isFingerprint(payload.previewFingerprint) ||
     (payload.targetProjectId !== undefined &&
       payload.targetProjectId !== null &&
       !isItemId(payload.targetProjectId)) ||
     (payload.targetProjectVersion !== undefined &&
       payload.targetProjectVersion !== null &&
-      (!Number.isSafeInteger(payload.targetProjectVersion) ||
-        payload.targetProjectVersion < 1))
+      !isPositiveVersion(payload.targetProjectVersion))
   )
     return Response.json(
       { error: "Provide a reviewed recurrence create request." },
       { status: 400 },
     );
+  const unavailable = await recurrenceUnavailable();
+  if (unavailable) return unavailable;
   try {
     const result = await createRecurrence({
       requestId: payload.requestId,
       mode: payload.mode as RecurrenceMode,
       templateId: payload.templateId,
       templateVersion: payload.templateVersion,
-      targetProjectId: payload.targetProjectId ?? null,
-      targetProjectVersion: payload.targetProjectVersion ?? null,
+      targetProjectId: payload.targetProjectId as string | null | undefined,
+      targetProjectVersion: payload.targetProjectVersion as
+        number | null | undefined,
       schedule: payload.schedule,
       previewFingerprint: payload.previewFingerprint,
     });

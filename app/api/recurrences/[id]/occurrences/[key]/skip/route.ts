@@ -1,9 +1,14 @@
 import { skipRecurrenceOccurrence } from "@/lib/db/recurrence";
-import { isItemId, readJsonBody, rejectCrossOriginWrite } from "@/lib/db/http";
+import { isItemId, rejectCrossOriginWrite } from "@/lib/db/http";
 import {
   isFingerprint,
+  isOccurrenceKey,
   isPositiveVersion,
+  isRecord,
+  oversizedRecurrenceBody,
+  readRecurrenceBody,
   recurrenceError,
+  recurrenceUnavailable,
 } from "../../../../http";
 
 export const dynamic = "force-dynamic";
@@ -15,10 +20,13 @@ export async function POST(
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   const { id, key } = await context.params;
-  const payload = await readJsonBody(request);
+  const body = await readRecurrenceBody(request);
+  if (body.tooLarge) return oversizedRecurrenceBody();
+  const payload = body.payload;
   if (
     !isItemId(id) ||
-    !payload ||
+    !isOccurrenceKey(key) ||
+    !isRecord(payload) ||
     !isItemId(payload.requestId) ||
     !isPositiveVersion(payload.recurrenceVersion) ||
     !isPositiveVersion(payload.occurrenceVersion) ||
@@ -31,6 +39,8 @@ export async function POST(
       { error: "Provide a reviewed skip request." },
       { status: 400 },
     );
+  const unavailable = await recurrenceUnavailable();
+  if (unavailable) return unavailable;
   try {
     return Response.json(
       await skipRecurrenceOccurrence({

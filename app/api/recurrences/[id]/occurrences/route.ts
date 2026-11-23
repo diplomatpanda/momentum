@@ -2,8 +2,18 @@ import {
   getRecurrenceHistory,
   materializeRecurrenceOccurrence,
 } from "@/lib/db/recurrence";
-import { isItemId, readJsonBody, rejectCrossOriginWrite } from "@/lib/db/http";
-import { isFingerprint, isPositiveVersion, recurrenceError } from "../../http";
+import { isItemId, rejectCrossOriginWrite } from "@/lib/db/http";
+import {
+  isFingerprint,
+  isOccurrenceKey,
+  isPositiveVersion,
+  isRecord,
+  oversizedRecurrenceBody,
+  parsePageLimit,
+  readRecurrenceBody,
+  recurrenceError,
+  recurrenceUnavailable,
+} from "../../http";
 
 export const dynamic = "force-dynamic";
 
@@ -14,8 +24,14 @@ export async function GET(
   const { id } = await context.params;
   if (!isItemId(id))
     return Response.json({ error: "Recurrence not found." }, { status: 404 });
+  const unavailable = await recurrenceUnavailable();
+  if (unavailable) return unavailable;
   try {
-    const history = await getRecurrenceHistory(id);
+    const url = new URL(_request.url);
+    const history = await getRecurrenceHistory(id, {
+      limit: parsePageLimit(url.searchParams.get("limit")),
+      cursor: url.searchParams.get("cursor"),
+    });
     return Response.json(
       {
         recurrence: history.recurrence,
@@ -38,12 +54,14 @@ export async function POST(
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   const { id } = await context.params;
-  const payload = await readJsonBody(request);
+  const body = await readRecurrenceBody(request);
+  if (body.tooLarge) return oversizedRecurrenceBody();
+  const payload = body.payload;
   if (
     !isItemId(id) ||
-    !payload ||
+    !isRecord(payload) ||
     !isItemId(payload.requestId) ||
-    typeof payload.occurrenceKey !== "string" ||
+    !isOccurrenceKey(payload.occurrenceKey) ||
     !isPositiveVersion(payload.recurrenceVersion) ||
     !isPositiveVersion(payload.occurrenceVersion) ||
     !isFingerprint(payload.previewFingerprint)
@@ -52,6 +70,8 @@ export async function POST(
       { error: "Provide a reviewed materialization request." },
       { status: 400 },
     );
+  const unavailable = await recurrenceUnavailable();
+  if (unavailable) return unavailable;
   try {
     const result = await materializeRecurrenceOccurrence({
       requestId: payload.requestId,

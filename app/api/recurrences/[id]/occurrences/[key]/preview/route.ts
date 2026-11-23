@@ -2,8 +2,15 @@ import {
   previewRecurrenceMaterialization,
   previewRecurrenceOccurrenceAction,
 } from "@/lib/db/recurrence";
-import { isItemId, readJsonBody } from "@/lib/db/http";
-import { recurrenceError } from "../../../../http";
+import { isItemId } from "@/lib/db/http";
+import {
+  isOccurrenceKey,
+  isRecord,
+  oversizedRecurrenceBody,
+  readRecurrenceBody,
+  recurrenceError,
+  recurrenceUnavailable,
+} from "../../../../http";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +19,10 @@ export async function GET(
   context: { params: Promise<{ id: string; key: string }> },
 ) {
   const { id, key } = await context.params;
-  if (!isItemId(id))
+  if (!isItemId(id) || !isOccurrenceKey(key))
     return Response.json({ error: "Recurrence not found." }, { status: 404 });
+  const unavailable = await recurrenceUnavailable();
+  if (unavailable) return unavailable;
   try {
     return Response.json(
       await previewRecurrenceMaterialization({
@@ -32,25 +41,31 @@ export async function POST(
   context: { params: Promise<{ id: string; key: string }> },
 ) {
   const { id, key } = await context.params;
-  const payload = await readJsonBody(request);
+  const body = await readRecurrenceBody(request);
+  if (body.tooLarge) return oversizedRecurrenceBody();
+  const payload = body.payload;
   if (
     !isItemId(id) ||
-    !payload ||
+    !isOccurrenceKey(key) ||
+    !isRecord(payload) ||
     (payload.action !== "skip" && payload.action !== "reschedule")
   )
     return Response.json(
       { error: "Provide a valid recurrence action preview." },
       { status: 400 },
     );
+  const unavailable = await recurrenceUnavailable();
+  if (unavailable) return unavailable;
   try {
     return Response.json(
       await previewRecurrenceOccurrenceAction({
         action: payload.action,
         recurrenceId: id,
         occurrenceKey: key,
-        reason: payload.reason,
-        effectiveScheduledOn: payload.effectiveScheduledOn,
-        instanceVersion: payload.instanceVersion ?? null,
+        reason: payload.reason as string | undefined,
+        effectiveScheduledOn: payload.effectiveScheduledOn as
+          string | undefined,
+        instanceVersion: payload.instanceVersion as number | null | undefined,
       }),
       { headers: { "Cache-Control": "no-store" } },
     );

@@ -21,6 +21,7 @@ type Row = Record<string, unknown>;
 type Sql = ReturnType<typeof getDb>["sql"];
 
 const OWNER = "local";
+const MAX_INT32 = 2147483647;
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -111,9 +112,29 @@ function uuid(value: unknown, label: string) {
 }
 
 function positiveVersion(value: unknown, label: string) {
-  if (!Number.isSafeInteger(value) || Number(value) < 1)
+  if (
+    !Number.isSafeInteger(value) ||
+    Number(value) < 1 ||
+    Number(value) > MAX_INT32
+  )
     throw new WorkspaceError(`Invalid ${label}.`, 400);
   return Number(value);
+}
+
+export async function isRecurrenceRuntimeEnabled() {
+  const { sql } = getDb();
+  try {
+    const rows = await sql`
+      SELECT EXISTS (
+        SELECT 1
+        FROM momentum_held_runtime_markers
+        WHERE feature='m13-recurrence-v1'
+      ) AS enabled
+    `;
+    return rows[0]?.enabled === true;
+  } catch {
+    return false;
+  }
 }
 
 function dateOnly(value: unknown) {
@@ -1731,6 +1752,91 @@ function timestampValue(value: unknown) {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
+const DEFAULT_PAGE_LIMIT = 50;
+const MAX_PAGE_LIMIT = 100;
+type PageCursor = { value: string; id: string };
+type HistoryCursor = {
+  occurrence: PageCursor | "done" | null;
+  event: PageCursor | "done" | null;
+};
+
+function pageLimit(value: number | undefined) {
+  if (value === undefined) return DEFAULT_PAGE_LIMIT;
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_PAGE_LIMIT)
+    throw new WorkspaceError("Page limit must be from 1 through 100.", 400);
+  return value;
+}
+
+function encodeCursor(scope: string, value: unknown) {
+  return Buffer.from(
+    JSON.stringify({ version: 1, scope, value }),
+    "utf8",
+  ).toString("base64url");
+}
+
+function decodeCursor(value: unknown, scope: string): unknown {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value))
+    throw new WorkspaceError("Invalid continuation cursor.", 400);
+  try {
+    const decoded = JSON.parse(
+      Buffer.from(value, "base64url").toString("utf8"),
+    );
+    if (
+      !decoded ||
+      decoded.version !== 1 ||
+      decoded.scope !== scope ||
+      !Object.prototype.hasOwnProperty.call(decoded, "value")
+    )
+      throw new Error("cursor shape");
+    return decoded.value;
+  } catch {
+    throw new WorkspaceError("Invalid continuation cursor.", 400);
+  }
+}
+
+function decodePageCursor(value: string | null | undefined, scope: string) {
+  if (value == null) return null;
+  const decoded = decodeCursor(value, scope);
+  if (
+    !decoded ||
+    typeof decoded !== "object" ||
+    typeof (decoded as { value?: unknown }).value !== "string" ||
+    typeof (decoded as { id?: unknown }).id !== "string"
+  )
+    throw new WorkspaceError("Invalid continuation cursor.", 400);
+  const cursor = decoded as { value: string; id: string };
+  uuid(cursor.id, "cursor ID");
+  if (!cursor.value.trim())
+    throw new WorkspaceError("Invalid continuation cursor.", 400);
+  return cursor;
+}
+
+function decodeHistoryCursor(
+  value: string | null | undefined,
+): HistoryCursor | null {
+  if (value == null) return null;
+  const decoded = decodeCursor(value, "m13:recurrence-history:v1");
+  if (!decoded || typeof decoded !== "object")
+    throw new WorkspaceError("Invalid continuation cursor.", 400);
+  const input = decoded as Record<string, unknown>;
+  const parsePart = (part: unknown) => {
+    if (part === null || part === "done") return part;
+    if (!part || typeof part !== "object")
+      throw new WorkspaceError("Invalid continuation cursor.", 400);
+    const cursor = part as Record<string, unknown>;
+    if (typeof cursor.value !== "string" || typeof cursor.id !== "string")
+      throw new WorkspaceError("Invalid continuation cursor.", 400);
+    uuid(cursor.id, "cursor ID");
+    if (!cursor.value.trim())
+      throw new WorkspaceError("Invalid continuation cursor.", 400);
+    return { value: cursor.value, id: cursor.id };
+  };
+  return {
+    occurrence: parsePart(input.occurrence),
+    event: parsePart(input.event),
+  } as HistoryCursor;
+}
+
 function recurrenceEventRow(row: Row) {
   return {
     id: String(row.id),
@@ -1770,20 +1876,47 @@ function recurrenceEventRow(row: Row) {
   };
 }
 
-export async function listRecurrences() {
+export async function listRecurrences(
+  options: {
+    limit?: number;
+    cursor?: string | null;
+  } = {},
+) {
+  const limit = pageLimit(options.limit);
+  const cursor = decodePageCursor(
+    options.cursor,
+    "m13:recurrences:v1",
+  ) as PageCursor | null;
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const rows = await tx`
       SELECT * FROM recurrences
       WHERE owner_key=${OWNER}
+        ${cursor ? tx`AND (created_at,id) > (${cursor.value},${cursor.id})` : tx``}
       ORDER BY created_at,id
+      LIMIT ${limit + 1}
     `;
-    return rows.map(recurrenceRow);
+    const hasMore = rows.length > limit;
+    const page = rows.slice(0, limit);
+    return {
+      items: page.map(recurrenceRow),
+      nextCursor: hasMore
+        ? encodeCursor("m13:recurrences:v1", {
+            value: timestampValue(page[page.length - 1].created_at),
+            id: String(page[page.length - 1].id),
+          })
+        : null,
+    };
   });
 }
 
-export async function getRecurrenceHistory(recurrenceIdInput: string) {
+export async function getRecurrenceHistory(
+  recurrenceIdInput: string,
+  options: { limit?: number; cursor?: string | null } = {},
+) {
   const recurrenceId = uuid(recurrenceIdInput, "recurrence ID");
+  const limit = pageLimit(options.limit);
+  const cursor = decodeHistoryCursor(options.cursor);
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const recurrenceRows = await tx`
@@ -1796,17 +1929,47 @@ export async function getRecurrenceHistory(recurrenceIdInput: string) {
     const occurrenceRows = await tx`
       SELECT * FROM recurrence_occurrences
       WHERE owner_key=${OWNER} AND recurrence_id=${recurrenceId}
+        ${cursor?.occurrence === "done" ? tx`AND FALSE` : tx``}
+        ${cursor?.occurrence && cursor.occurrence !== "done" ? tx`AND (original_scheduled_on,id) > (${cursor.occurrence.value},${cursor.occurrence.id})` : tx``}
       ORDER BY original_scheduled_on,id
+      LIMIT ${limit + 1}
     `;
     const eventRows = await tx`
       SELECT * FROM recurrence_events
       WHERE owner_key=${OWNER} AND recurrence_id=${recurrenceId}
+        ${cursor?.event === "done" ? tx`AND FALSE` : tx``}
+        ${cursor?.event && cursor.event !== "done" ? tx`AND (created_at,id) > (${cursor.event.value},${cursor.event.id})` : tx``}
       ORDER BY created_at,id
+      LIMIT ${limit + 1}
     `;
+    const occurrenceHasMore = occurrenceRows.length > limit;
+    const eventHasMore = eventRows.length > limit;
+    const occurrences = occurrenceRows.slice(0, limit);
+    const events = eventRows.slice(0, limit);
+    const nextCursor =
+      occurrenceHasMore || eventHasMore
+        ? encodeCursor("m13:recurrence-history:v1", {
+            occurrence: occurrenceHasMore
+              ? {
+                  value: dateOnly(
+                    occurrences[occurrences.length - 1].original_scheduled_on,
+                  ),
+                  id: String(occurrences[occurrences.length - 1].id),
+                }
+              : "done",
+            event: eventHasMore
+              ? {
+                  value: timestampValue(events[events.length - 1].created_at),
+                  id: String(events[events.length - 1].id),
+                }
+              : "done",
+          })
+        : null;
     return {
       recurrence,
-      occurrences: occurrenceRows.map(occurrenceRow),
-      events: eventRows.map(recurrenceEventRow),
+      occurrences: occurrences.map(occurrenceRow),
+      events: events.map(recurrenceEventRow),
+      continuation: { nextCursor },
     };
   });
 }

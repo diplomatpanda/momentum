@@ -1,20 +1,28 @@
 import { previewRecurrence } from "@/lib/db/recurrence";
-import { isItemId, readJsonBody } from "@/lib/db/http";
-import { recurrenceError } from "../http";
+import { isItemId } from "@/lib/db/http";
+import {
+  isRecord,
+  isScheduleInput,
+  isPositiveVersion,
+  oversizedRecurrenceBody,
+  readRecurrenceBody,
+  recurrenceError,
+  recurrenceUnavailable,
+} from "../http";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const payload = await readJsonBody(request);
+  const body = await readRecurrenceBody(request);
+  if (body.tooLarge) return oversizedRecurrenceBody();
+  const payload = body.payload;
   if (
-    !payload ||
+    !isRecord(payload) ||
     (payload.mode !== "project" && payload.mode !== "quest") ||
     !isItemId(payload.templateId) ||
-    !Number.isSafeInteger(payload.templateVersion) ||
-    payload.templateVersion < 1 ||
+    !isPositiveVersion(payload.templateVersion) ||
     typeof payload.evaluationDate !== "string" ||
-    !payload.schedule ||
-    typeof payload.schedule !== "object" ||
+    !isScheduleInput(payload.schedule) ||
     (payload.targetProjectId !== undefined &&
       payload.targetProjectId !== null &&
       !isItemId(payload.targetProjectId))
@@ -23,19 +31,22 @@ export async function POST(request: Request) {
       { error: "Provide a valid recurrence preview." },
       { status: 400 },
     );
+  const unavailable = await recurrenceUnavailable();
+  if (unavailable) return unavailable;
   try {
     return Response.json(
       await previewRecurrence({
         mode: payload.mode,
         templateId: payload.templateId,
         templateVersion: payload.templateVersion,
-        targetProjectId: payload.targetProjectId ?? null,
-        targetProjectVersion: payload.targetProjectVersion ?? null,
+        targetProjectId: payload.targetProjectId as string | null | undefined,
+        targetProjectVersion: payload.targetProjectVersion as
+          number | null | undefined,
         schedule: payload.schedule,
         evaluationDate: payload.evaluationDate,
-        recurrenceId: payload.recurrenceId,
-        count: payload.count,
-        horizonDays: payload.horizonDays,
+        recurrenceId: payload.recurrenceId as string | undefined,
+        count: payload.count as number | undefined,
+        horizonDays: payload.horizonDays as number | undefined,
       }),
       { headers: { "Cache-Control": "no-store" } },
     );

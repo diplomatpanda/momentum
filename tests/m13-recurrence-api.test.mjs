@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { createJiti } from "jiti";
 import { withDisposableDatabase } from "./disposable-database.mjs";
+import { withRecurrenceDatabase } from "./m13-recurrence-fixture.mjs";
 
 const canUseDatabase = Boolean(process.env.TEST_DATABASE_URL);
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -70,7 +71,7 @@ test(
   "recurrence API exposes reviewed create/materialize/skip/reschedule and history",
   { skip: !canUseDatabase, timeout: 120_000 },
   async () => {
-    await withDisposableDatabase("m13_recur_api", async ({ sql, url }) => {
+    await withRecurrenceDatabase("m13_recur_api", async ({ sql, url }) => {
       const routes = await importRoutes(url);
       try {
         const now = "2026-03-01T12:00:00.000Z";
@@ -257,6 +258,34 @@ test(
           history.occurrences.map((item) => item.state),
           ["materialized", "skipped", "pending"],
         );
+        const historyPage = await routes.detail.GET(
+          new Request(
+            "http://momentum.test/api/recurrences/" + recurrenceId + "?limit=1",
+          ),
+          { params: Promise.resolve({ id: recurrenceId }) },
+        );
+        assert.equal(historyPage.status, 200);
+        const firstPage = await historyPage.json();
+        assert.equal(firstPage.occurrences.length, 1);
+        assert.equal(firstPage.events.length, 1);
+        assert.ok(firstPage.continuation.nextCursor);
+        const nextHistoryPage = await routes.detail.GET(
+          new Request(
+            "http://momentum.test/api/recurrences/" +
+              recurrenceId +
+              "?limit=1&cursor=" +
+              encodeURIComponent(firstPage.continuation.nextCursor),
+          ),
+          { params: Promise.resolve({ id: recurrenceId }) },
+        );
+        assert.equal(nextHistoryPage.status, 200);
+        const secondPage = await nextHistoryPage.json();
+        assert.equal(secondPage.occurrences.length, 1);
+        assert.equal(secondPage.events.length, 1);
+        assert.notEqual(
+          secondPage.occurrences[0].id,
+          firstPage.occurrences[0].id,
+        );
         const crossOrigin = await routes.collection.POST(
           jsonRequest(
             "http://momentum.test/api/recurrences",
@@ -272,6 +301,68 @@ test(
           ),
         );
         assert.equal(crossOrigin.status, 403);
+      } finally {
+        routes.restore();
+      }
+    });
+  },
+);
+
+test("recurrence routes reject oversized, unknown schedule, and cross-origin input before the held gate", async () => {
+  const routes = await importRoutes("postgres://invalid.invalid/momentum");
+  try {
+    const oversized = await routes.preview.POST(
+      new Request("http://momentum.test/api/recurrences/preview", {
+        method: "POST",
+        body: "{".padEnd(140 * 1024, "x"),
+      }),
+    );
+    assert.equal(oversized.status, 413);
+    const oversizedAction = await routes.collection.POST(
+      new Request("http://momentum.test/api/recurrences", {
+        method: "POST",
+        body: "{".padEnd(140 * 1024, "x"),
+      }),
+    );
+    assert.equal(oversizedAction.status, 413);
+
+    const unknownSchedule = await routes.preview.POST(
+      jsonRequest("http://momentum.test/api/recurrences/preview", {
+        mode: "project",
+        templateId: randomUUID(),
+        templateVersion: 1,
+        schedule: { ...schedule(), unsupported: true },
+        evaluationDate: "2026-03-01",
+      }),
+    );
+    assert.equal(unknownSchedule.status, 400);
+
+    const crossOrigin = await routes.collection.POST(
+      jsonRequest(
+        "http://momentum.test/api/recurrences",
+        {},
+        { origin: "https://evil.example", host: "momentum.test" },
+      ),
+    );
+    assert.equal(crossOrigin.status, 403);
+  } finally {
+    routes.restore();
+  }
+});
+
+test(
+  "recurrence routes remain explicitly disabled without the held fixture marker",
+  { skip: !canUseDatabase, timeout: 90_000 },
+  async () => {
+    await withDisposableDatabase("m13_recur_held_gate", async ({ url }) => {
+      const routes = await importRoutes(url);
+      try {
+        const response = await routes.collection.GET(
+          new Request("http://momentum.test/api/recurrences"),
+        );
+        assert.equal(response.status, 503);
+        assert.match((await response.json()).error, /pending recovery/i);
+        assert.equal(response.headers.get("cache-control"), "no-store");
       } finally {
         routes.restore();
       }
