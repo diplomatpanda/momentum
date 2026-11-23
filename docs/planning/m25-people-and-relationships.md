@@ -51,3 +51,28 @@ provenance, and relationship links on a disposable `0024` database.
 
 Follow-up actions, explicit People search and agent selection, migration, and
 portable recovery remain in M25-03 and M25-04.
+
+## Scoped People search release
+
+App PR #127 adds an explicit People scope in unified search. The owner
+chooses the people to search and whether to include contact details.
+Opening Workspace search leaves People options unloaded. Results link
+to the selected Person card. A late response from an earlier search
+cannot restore contact details after the owner changes that choice.
+
+The release runs `2d715b531bdba3de8cd730f1d1672c047f719f02` on schema 0027, pinned by
+server_manager PR #59. Exact application verification passed
+474 browser, 71 storage, and
+31 worker checks. Synthetic tests exercised person
+selection, contact opt-in and opt-out, stale replies, keyboard focus,
+and canonical navigation.
+
+The private live smoke checked the opt-in controls at 393px and 1440px,
+including a single Escape from a populated input, focus return and the
+selected-search boundary. PR #128 corrected the keyboard issue found in the
+first rollout, which restored the previous healthy revision. All seven
+services were healthy, the previous revision remained available for
+rollback, and both backup restore drills passed.
+
+Follow-up action handling, agent-context permission, and portable
+People recovery remain open.

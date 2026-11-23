@@ -103,7 +103,7 @@ parallel first tasks and release evidence. Each linked brief records its scope a
 | [M22 · Weekly shortlist](docs/planning/m22-weekly-shortlist.md) | **Complete.** Choose and reorder the week’s important quests and carry unfinished work forward explicitly. |
 | [M23 · Linked notes, memory, and review collections](docs/planning/m23-linked-notes-and-collections.md) | Note links, person-linked Memories, and manual review collections are live. Generated collections and portable recovery remain open. |
 | [M24 · Media library and galleries](docs/planning/m24-media-galleries.md) | Ordered gallery reading and the mixed-media restore guard are live. Owner edits and full media recovery remain open. |
-| [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | People records, identity review, dated interactions, and related work links are live. Follow-up and privacy controls, migration, and portable recovery remain open. |
+| [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | People records, dated interactions, related work, and opt-in People search are live. Follow-up actions, agent-context controls, migration, and portable recovery remain open. |
 | [M26 · Vault migration](docs/planning/m26-vault-migration.md) | Synthetic dry run and durable ledger are live. Canonical batch apply, rollback and accepted pilot recovery remain open. |
 | [M27 · Code quality and agent maintainability](docs/planning/m27-maintainability.md) | **Complete.** Reduce duplication, clarify shared boundaries, and make verification easier for maintainers and agents. |
 
