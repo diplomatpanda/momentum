@@ -76,6 +76,27 @@ test("keeps People opt-in, bounded, stale-safe, and keyboard reachable", async (
   );
   expect(JSON.stringify(optionsPayload)).not.toContain(email);
 
+  const peopleInput = dialog.getByPlaceholder("Search selected People…");
+  await expect(peopleInput).toBeFocused();
+  const workspaceScope = dialog.getByRole("button", {
+    name: "Workspace",
+    exact: true,
+  });
+  const workspaceInput = dialog.getByPlaceholder(
+    "Search Library, projects, quests…",
+  );
+  await workspaceScope.focus();
+  await page.keyboard.press("Enter");
+  await expect(workspaceInput).toBeFocused();
+  const secondOptionsResponse = page.waitForResponse(
+    "**/api/people/options",
+  );
+  await peopleScope.focus();
+  await page.keyboard.press("Enter");
+  await expect(peopleInput).toBeFocused();
+  await secondOptionsResponse;
+  expect(optionsRequests).toHaveLength(2);
+
   const firstCheckbox = dialog.getByRole("checkbox", { name: firstName });
   const secondCheckbox = dialog.getByRole("checkbox", { name: secondName });
   expect(await firstCheckbox.isChecked()).toBe(false);
@@ -85,7 +106,6 @@ test("keeps People opt-in, bounded, stale-safe, and keyboard reachable", async (
   await expect(firstCheckbox).toBeChecked();
   await expect(secondCheckbox).toBeChecked();
 
-  const peopleInput = dialog.getByPlaceholder("Search selected People…");
   const submit = dialog.getByRole("button", {
     name: "Search selected People",
     exact: true,

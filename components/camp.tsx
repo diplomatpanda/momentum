@@ -1007,6 +1007,7 @@ function SearchDialog({
   } | null>(null);
   const peopleOptionsController = useRef<AbortController | null>(null);
   const peopleSearchSequence = useRef(0);
+  const scopeInput = useRef<HTMLInputElement>(null);
   const term = query.trim();
   const tagFilter = tag.trim();
   const workspaceOnly = filter === "project" || filter === "quest";
@@ -1164,7 +1165,12 @@ function SearchDialog({
     [],
   );
 
-  const enterPeopleSearch = () => {
+  const focusScopeInput = (keyboardActivated: boolean) => {
+    if (!keyboardActivated) return;
+    window.requestAnimationFrame(() => scopeInput.current?.focus());
+  };
+
+  const enterPeopleSearch = (keyboardActivated = false) => {
     setSearchScope("people");
     setResultPage(null);
     setPeopleQuery("");
@@ -1172,9 +1178,10 @@ function SearchDialog({
     setPeopleIncludeContacts(false);
     clearPeopleResult();
     loadPeopleOptions();
+    focusScopeInput(keyboardActivated);
   };
 
-  const enterWorkspaceSearch = () => {
+  const enterWorkspaceSearch = (keyboardActivated = false) => {
     peopleOptionsController.current?.abort();
     peopleOptionsController.current = null;
     setPeopleOptionsLoading(false);
@@ -1183,6 +1190,7 @@ function SearchDialog({
     setPeopleIds([]);
     setPeopleIncludeContacts(false);
     setResultPage(null);
+    focusScopeInput(keyboardActivated);
   };
 
   const togglePerson = (id: string) => {
@@ -1272,7 +1280,9 @@ function SearchDialog({
                 type="button"
                 className="secondary-button"
                 aria-pressed={searchScope === "workspace"}
-                onClick={enterWorkspaceSearch}
+                onClick={(event) =>
+                  enterWorkspaceSearch(event.detail === 0)
+                }
               >
                 Workspace
               </button>
@@ -1280,7 +1290,7 @@ function SearchDialog({
                 type="button"
                 className="secondary-button"
                 aria-pressed={searchScope === "people"}
-                onClick={enterPeopleSearch}
+                onClick={(event) => enterPeopleSearch(event.detail === 0)}
               >
                 People
               </button>
@@ -1330,6 +1340,7 @@ function SearchDialog({
                     autoComplete="off"
                     type="search"
                     enterKeyHint="search"
+                    ref={scopeInput}
                     placeholder="Search selected People…"
                     value={peopleQuery}
                     onChange={(event) => {
@@ -1395,6 +1406,7 @@ function SearchDialog({
                   <input
                     id="search-input"
                     autoComplete="off"
+                    ref={scopeInput}
                     placeholder="Search Library, projects, quests…"
                     value={query}
                     onChange={(event) => {
