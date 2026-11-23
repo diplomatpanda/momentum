@@ -1105,16 +1105,19 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
     focusedInitialPerson.current = initialPersonId;
     setExpandedPersonId(initialPersonId);
     const personId = initialPersonId;
-    if (!details[personId] || details[personId].error) {
-      window.queueMicrotask(() => {
-        if (focusedInitialPerson.current === personId)
-          void loadPersonDetails(personId);
-      });
-    }
-    if (!targetsLoaded && !targetsError) void loadTargets();
-    window.requestAnimationFrame(() => {
-      document.getElementById(`person-${initialPersonId}`)?.focus();
+    let active = true;
+    window.queueMicrotask(() => {
+      if (!active || focusedInitialPerson.current !== personId) return;
+      if (!details[personId] || details[personId].error)
+        void loadPersonDetails(personId);
+      if (!targetsLoaded && !targetsError) void loadTargets();
     });
+    window.requestAnimationFrame(() => {
+      if (active) document.getElementById(`person-${personId}`)?.focus();
+    });
+    return () => {
+      active = false;
+    };
   }, [
     details,
     initialPersonId,
