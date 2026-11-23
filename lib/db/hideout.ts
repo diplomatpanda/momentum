@@ -1,9 +1,9 @@
 import { getDb } from "./client";
 import { selectDiscoverItem } from "./discover";
+import { loadRelevanceSuggestion } from "./relevance";
 import type {
   HideoutBriefing,
   HideoutQuest,
-  HideoutSuggestion,
   HideoutTrail,
   HideoutView,
 } from "../hideout";
@@ -318,24 +318,21 @@ function buildBriefing(
   };
 }
 
-async function loadSuggestion(
-  tx: HideoutTransaction,
-  projectId: string | null,
-): Promise<HideoutSuggestion | null> {
-  const item = await selectDiscoverItem(tx, projectId);
-  return item ? { id: item.id, title: item.title, reason: item.reason } : null;
-}
-
 export async function getHideoutView(): Promise<HideoutView> {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const next = await loadNext(tx);
-    const [attention, trail, suggestion, continuity] = await Promise.all([
-      loadAttention(tx, next?.id ?? null),
-      loadTrail(tx, next),
-      loadSuggestion(tx, next?.projectId ?? null),
-      loadProjectContinuity(tx),
-    ]);
+    const currentDiscover = await selectDiscoverItem(
+      tx,
+      next?.projectId ?? null,
+    );
+    const [attention, trail, connectionSuggestion, continuity] =
+      await Promise.all([
+        loadAttention(tx, next?.id ?? null),
+        loadTrail(tx, next),
+        loadRelevanceSuggestion(tx, currentDiscover?.id ?? null),
+        loadProjectContinuity(tx),
+      ]);
     const attentionQuestIds = new Set(attention.map((item) => item.id));
     const attentionRunIds = new Set(
       attention.flatMap((item) =>
@@ -366,7 +363,14 @@ export async function getHideoutView(): Promise<HideoutView> {
       next,
       attention,
       trail,
-      suggestion,
+      suggestion: currentDiscover
+        ? {
+            id: currentDiscover.id,
+            title: currentDiscover.title,
+            reason: currentDiscover.reason,
+          }
+        : null,
+      connectionSuggestion,
       continuity:
         next?.projectId === dedupedContinuity?.projectId
           ? null
