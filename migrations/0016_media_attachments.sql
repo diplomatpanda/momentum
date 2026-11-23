@@ -9,7 +9,7 @@ CREATE TABLE content_asset_blobs (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (owner_key, checksum_sha256),
   CHECK ((state = 'staged' AND staging_name IS NOT NULL) OR (state = 'published' AND staging_name IS NULL)),
-  CHECK (staging_name IS NULL OR staging_name ~ '^\\.asset-[0-9a-f]{64}-[0-9a-f-]+\\.tmp$')
+  CHECK (staging_name IS NULL OR staging_name ~ '^[.]asset-[0-9a-f]{64}-[0-9a-f-]+[.]tmp$')
 );
 
 CREATE TABLE content_item_attachments (
@@ -19,7 +19,8 @@ CREATE TABLE content_item_attachments (
   source_key TEXT NOT NULL CHECK (char_length(source_key) BETWEEN 1 AND 200 AND source_key !~ '[/\\\\]'),
   original_reference TEXT NOT NULL CHECK (
     char_length(original_reference) BETWEEN 1 AND 2048 AND
-    original_reference !~ '(^/|^[A-Za-z][A-Za-z0-9+.-]*:|(^|/)\\.\\.(/|$))'
+    position(chr(92) in original_reference) = 0 AND
+    original_reference !~ '(^/|^[A-Za-z][A-Za-z0-9+.-]*:|(^|/)[.][.](/|$))'
   ),
   source_media_type TEXT CHECK (source_media_type IS NULL OR char_length(source_media_type) BETWEEN 1 AND 127),
   detected_media_type TEXT NOT NULL CHECK (char_length(detected_media_type) BETWEEN 1 AND 127),

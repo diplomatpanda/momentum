@@ -29,4 +29,3 @@ M26 will reuse this shared immutable byte contract while retaining its source
 keys and provenance. M20 will include verified asset references or bytes in its
 portable export/restore checks. Operational backup of the private volume and
 database remains a separate deployment concern.
-
