@@ -30,7 +30,12 @@ test("one Escape closes a populated search and returns focus", async ({
 
   await opener.click();
   await dialog.getByRole("button", { name: "People", exact: true }).click();
-  await dialog.getByPlaceholder("Search selected People…").fill("draft");
+  const peopleInput = dialog.getByPlaceholder("Search selected People…");
+  await peopleInput.fill("draft");
+  await peopleInput.dispatchEvent("compositionstart", { bubbles: true });
+  await dialog.dispatchEvent("cancel", { cancelable: true });
+  await expect(dialog).toBeVisible();
+  await peopleInput.dispatchEvent("compositionend", { bubbles: true });
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();

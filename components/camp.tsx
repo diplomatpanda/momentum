@@ -487,14 +487,22 @@ function useDialogFocus(
           'button, input, textarea, [tabindex="0"]',
         );
     first?.focus();
+    let composing = false;
+    const startComposition = () => {
+      composing = true;
+    };
+    const endComposition = () => {
+      composing = false;
+    };
     const onCancel = (event: Event) => {
       event.preventDefault();
-      onClose();
+      if (!composing) onClose();
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.key === "Escape" &&
         !event.isComposing &&
+        !composing &&
         !event.defaultPrevented
       ) {
         // A populated native search input clears itself on Escape before the
@@ -522,9 +530,13 @@ function useDialogFocus(
     };
     dialog.addEventListener("cancel", onCancel);
     dialog.addEventListener("keydown", onKeyDown);
+    dialog.addEventListener("compositionstart", startComposition);
+    dialog.addEventListener("compositionend", endComposition);
     return () => {
       dialog.removeEventListener("cancel", onCancel);
       dialog.removeEventListener("keydown", onKeyDown);
+      dialog.removeEventListener("compositionstart", startComposition);
+      dialog.removeEventListener("compositionend", endComposition);
       if (dialog.open) dialog.close();
       opener?.focus();
     };
