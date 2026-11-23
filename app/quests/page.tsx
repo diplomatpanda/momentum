@@ -5,6 +5,10 @@ import {
 import { getContentItem } from "../../lib/db/library";
 import { isItemId } from "../../lib/db/http";
 import { getWorkspace } from "../../lib/db/workspace";
+import {
+  listProjectTemplates,
+  listQuestTemplates,
+} from "../../lib/db/templates";
 
 export const dynamic = "force-dynamic";
 
@@ -16,10 +20,13 @@ export default async function QuestsPage({
     sourceItemId?: string | string[];
   }>;
 }) {
-  const [workspace, params] = await Promise.all([
-    getWorkspace().catch(() => null),
-    searchParams,
-  ]);
+  const [workspace, params, projectTemplates, questTemplates] =
+    await Promise.all([
+      getWorkspace().catch(() => null),
+      searchParams,
+      listProjectTemplates().catch(() => []),
+      listQuestTemplates().catch(() => []),
+    ]);
   if (!workspace) return <WorkspaceUnavailable />;
   const initialNewProject = params.new === "project";
   const sourceItemId = Array.isArray(params.sourceItemId)
@@ -47,6 +54,8 @@ export default async function QuestsPage({
     <QuestsWorkspace
       key={`${initialNewProject}:${sourceItem?.id ?? sourceItemId ?? ""}:${sourceIssue ?? ""}`}
       workspace={workspace}
+      projectTemplates={projectTemplates}
+      questTemplates={questTemplates}
       initialNewProject={initialNewProject}
       initialSourceItem={sourceReference}
       initialSourceIssue={sourceIssue}

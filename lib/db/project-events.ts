@@ -7,10 +7,11 @@ export async function recordProjectEvent(
   projectId: string,
   type: string,
   payload: Record<string, unknown>,
-  options: { id?: string; createdAt?: string } = {},
+  options: { id?: string; createdAt?: string; ownerKey?: string } = {},
 ) {
   const id = options.id ?? crypto.randomUUID();
   const createdAt = options.createdAt ?? new Date().toISOString();
-  await tx`INSERT INTO project_events (id, project_id, event_type, payload, created_at) VALUES (${id}, ${projectId}, ${type}, ${JSON.stringify(payload)}::text::jsonb, ${createdAt})`;
+  const ownerKey = options.ownerKey ?? "local";
+  await tx`INSERT INTO project_events (id, owner_key, project_id, event_type, payload, created_at) VALUES (${id}, ${ownerKey}, ${projectId}, ${type}, ${JSON.stringify(payload)}::text::jsonb, ${createdAt})`;
   return { id, createdAt };
 }

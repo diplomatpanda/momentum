@@ -57,6 +57,7 @@ const GROUPING_MIGRATION = "0019_quest_grouping";
 const NOTE_RELATIONS_MIGRATION = "0020_note_relations";
 const PEOPLE_MIGRATION = "0021_people_identity";
 const RELEVANCE_MIGRATION = "0022_relevance_suggestions";
+const TEMPLATES_MIGRATION = "0023_workspace_templates";
 const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
@@ -93,6 +94,12 @@ const GROUPING_PUBLIC_TABLES = MOVEMENT_PUBLIC_TABLES;
 const NOTE_RELATIONS_PUBLIC_TABLES = [
   ...GROUPING_PUBLIC_TABLES,
   "note_relations",
+];
+const TEMPLATES_PUBLIC_TABLES = [
+  ...NOTE_RELATIONS_PUBLIC_TABLES,
+  "project_templates",
+  "quest_templates",
+  "template_apply_receipts",
 ];
 const PEOPLE_PUBLIC_TABLES = [
   "people",
@@ -860,9 +867,13 @@ async function assertDisposableDestination(tx, state) {
   const groupingNoteRelationMigrations =
     canonicalJson(migrationIds) === canonicalJson(groupedNoteRelationIds);
   const peopleMigrationIds = [...groupedNoteRelationIds, PEOPLE_MIGRATION];
+  const relevanceMigrationIds = [...peopleMigrationIds, RELEVANCE_MIGRATION];
+  const templateMigrationIds = [...relevanceMigrationIds, TEMPLATES_MIGRATION];
+  const hasTemplateSchema =
+    canonicalJson(migrationIds) === canonicalJson(templateMigrationIds);
   const hasRelevanceSchema =
-    canonicalJson(migrationIds) ===
-    canonicalJson([...peopleMigrationIds, RELEVANCE_MIGRATION]);
+    canonicalJson(migrationIds) === canonicalJson(relevanceMigrationIds) ||
+    hasTemplateSchema;
   const hasPeopleSchema =
     canonicalJson(migrationIds) === canonicalJson(peopleMigrationIds) ||
     hasRelevanceSchema;
@@ -872,7 +883,8 @@ async function assertDisposableDestination(tx, state) {
     !groupingMigrations &&
     !noteRelationMigrations &&
     !groupingNoteRelationMigrations &&
-    !hasPeopleSchema
+    !hasPeopleSchema &&
+    !hasTemplateSchema
   )
     throw new Error(
       "destination migration set is not the exact disposable set",
@@ -890,13 +902,15 @@ async function assertDisposableDestination(tx, state) {
   `;
   const actualTables = tables.map((row) => String(row.table_name));
   const expectedTables = [
-    ...(hasNoteRelationsSchema
-      ? NOTE_RELATIONS_PUBLIC_TABLES
-      : hasGroupingSchema
-        ? GROUPING_PUBLIC_TABLES
-        : hasMovementSchema
-          ? MOVEMENT_PUBLIC_TABLES
-          : EXPECTED_PUBLIC_TABLES),
+    ...(hasTemplateSchema
+      ? TEMPLATES_PUBLIC_TABLES
+      : hasNoteRelationsSchema
+        ? NOTE_RELATIONS_PUBLIC_TABLES
+        : hasGroupingSchema
+          ? GROUPING_PUBLIC_TABLES
+          : hasMovementSchema
+            ? MOVEMENT_PUBLIC_TABLES
+            : EXPECTED_PUBLIC_TABLES),
     ...(hasPeopleSchema ? PEOPLE_PUBLIC_TABLES : []),
     ...(hasRelevanceSchema ? ["discover_relevance_decisions"] : []),
   ].sort();
@@ -941,6 +955,39 @@ async function assertDisposableDestination(tx, state) {
     if (relevanceState?.present !== false)
       throw new Error(
         "destination contains Discover decisions outside the portable restore contract",
+      );
+  }
+  if (hasTemplateSchema) {
+    const [templateState] = await tx`
+      SELECT
+        EXISTS (
+          SELECT 1 FROM project_templates
+          UNION ALL SELECT 1 FROM quest_templates
+          UNION ALL SELECT 1 FROM template_apply_receipts
+        ) AS present,
+        EXISTS (
+          SELECT 1 FROM projects
+          WHERE source_template_id IS NOT NULL
+             OR source_template_kind IS NOT NULL
+             OR source_template_version IS NOT NULL
+        ) AS project_provenance,
+        EXISTS (
+          SELECT 1 FROM quests
+          WHERE source_template_id IS NOT NULL
+             OR source_template_kind IS NOT NULL
+             OR source_template_version IS NOT NULL
+        ) AS quest_provenance
+    `;
+    if (templateState?.present !== false)
+      throw new Error(
+        "destination contains workspace template state outside the portable restore contract",
+      );
+    if (
+      templateState?.project_provenance !== false ||
+      templateState?.quest_provenance !== false
+    )
+      throw new Error(
+        "destination contains workspace template provenance outside the portable restore contract",
       );
   }
   const agents = await tx`

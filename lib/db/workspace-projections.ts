@@ -21,6 +21,16 @@ export function mapQuestRow(row: Row): Quest {
     createdAt: date(row.created_at),
     updatedAt: date(row.updated_at),
     version: Number(row.version),
+    sourceTemplate:
+      row.source_template_id &&
+      row.source_template_kind &&
+      row.source_template_version
+        ? {
+            id: String(row.source_template_id),
+            kind: String(row.source_template_kind) as "project" | "quest",
+            version: Number(row.source_template_version),
+          }
+        : null,
     prerequisites: [],
     prerequisiteBlocked: false,
     parentQuestId: row.parent_quest_id ? String(row.parent_quest_id) : null,
