@@ -1,5 +1,11 @@
+import AxeBuilder from "@axe-core/playwright";
 import { createHash, randomUUID } from "node:crypto";
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
 import { isLocalTestTarget } from "./local-test-target";
 
 test.beforeEach(async ({ baseURL }) => {
@@ -26,6 +32,21 @@ async function createItem(request: APIRequestContext, text: string) {
 
 function sha256(value: string) {
   return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+async function expectAccessible(page: Page) {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .analyze();
+  expect(violations.map(({ id }) => id)).toEqual([]);
+}
+
+async function expectNoHorizontalOverflow(page: Page) {
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  ).toBeTruthy();
 }
 
 test("relation DAL replays, CAS-updates, reports stale source and hides retired rows", async ({
@@ -137,6 +158,127 @@ test("relation DAL replays, CAS-updates, reports stale source and hides retired 
     expect(retired.relationStatus).toBe("retired");
     expect(await listForwardNoteRelations(source.id)).toEqual([]);
   } finally {
+    await request.delete(`/api/library/${source.id}`);
+    await request.delete(`/api/library/${target.id}`);
+  }
+});
+
+test("browser note graph navigates forward links and backlinks with truthful state", async ({
+  page,
+  request,
+}) => {
+  const { createNoteRelation, retireNoteRelation } =
+    await import("../lib/db/note-relations");
+  const source = await createItem(
+    request,
+    `Source body ${randomUUID()}\n[[M23 target#Garden|read this]]\n`,
+  );
+  const target = await createItem(
+    request,
+    `M23 target\n# Garden\nTarget body ${randomUUID()}\n^garden-block\n`,
+  );
+  const relation = await createNoteRelation({
+    requestId: randomUUID(),
+    callerId: `fixture:${randomUUID()}`,
+    importId: `m23-browser-${randomUUID()}`,
+    sourceItemId: source.id,
+    sourceVersion: source.version,
+    sourceChecksum: sha256(source.body),
+    occurrenceLocator: "line:2:0",
+    rawTarget: "M23 target",
+    rawFragment: "Garden",
+    rawLabel: "read this",
+    relationType: "link",
+    targetItemId: target.id,
+    targetStatus: "resolved",
+    anchorStatus: "resolved",
+  });
+  expect(relation).not.toBeNull();
+  if (!relation) throw new Error("Browser relation fixture was not created.");
+
+  try {
+    await page.goto(`/library/${source.id}`);
+    const graph = page.getByRole("region", { name: "Note links" });
+    const forward = graph
+      .getByRole("heading", { name: "Forward links", exact: true })
+      .locator("..");
+    const forwardRow = forward.locator("li");
+    await expect(
+      forwardRow.getByRole("link", { name: target.title, exact: true }),
+    ).toHaveAttribute("href", `/library/${target.id}`);
+    await expect(forwardRow).toContainText("Forward link · link");
+    await expect(
+      forwardRow.getByRole("link", { name: "Context", exact: true }),
+    ).toHaveAttribute("href", `/library/relations/${relation.id}`);
+    await expectNoHorizontalOverflow(page);
+    await expectAccessible(page);
+
+    await forwardRow
+      .getByRole("link", { name: target.title, exact: true })
+      .click();
+    await expect(page).toHaveURL(`/library/${target.id}`);
+    const backlinks = page
+      .getByRole("region", { name: "Note links" })
+      .getByRole("heading", { name: "Backlinks", exact: true })
+      .locator("..");
+    const backlinkRow = backlinks.locator("li");
+    await expect(
+      backlinkRow.getByRole("link", { name: source.title, exact: true }),
+    ).toHaveAttribute("href", `/library/${source.id}`);
+    await expect(backlinkRow).toContainText("Backlink · link");
+    await expectNoHorizontalOverflow(page);
+    await expectAccessible(page);
+
+    await backlinkRow
+      .getByRole("link", { name: "Context", exact: true })
+      .click();
+    await expect(page).toHaveURL(`/library/relations/${relation.id}`);
+    await expect(
+      page.getByRole("heading", { level: 1, name: target.title, exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Source occurrence: current")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Back to source note", exact: true }),
+    ).toHaveAttribute("href", `/library/${source.id}`);
+    await expectNoHorizontalOverflow(page);
+    await expectAccessible(page);
+
+    const sourceUpdate = await request.patch(`/api/library/${source.id}`, {
+      data: {
+        version: source.version,
+        title: source.title,
+        body: `${source.body}\nChanged after import.`,
+        context: null,
+      },
+    });
+    expect(sourceUpdate.ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.getByText("Source occurrence: stale")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+
+    const archive = await request.patch(`/api/library/${target.id}`, {
+      data: { version: target.version, status: "archived" },
+    });
+    expect(archive.ok()).toBeTruthy();
+    await page.goto(`/library/${target.id}`);
+    await expect(
+      page.getByText("Archived", { exact: true }).first(),
+    ).toBeVisible();
+    const archivedBacklinks = page
+      .getByRole("region", { name: "Note links" })
+      .getByRole("heading", { name: "Backlinks", exact: true })
+      .locator("..");
+    await expect(
+      archivedBacklinks
+        .locator("li")
+        .getByRole("link", { name: source.title, exact: true }),
+    ).toHaveAttribute("href", `/library/${source.id}`);
+    await expectNoHorizontalOverflow(page);
+    await expectAccessible(page);
+  } finally {
+    await retireNoteRelation(relation.id, relation.version).catch(
+      () => undefined,
+    );
     await request.delete(`/api/library/${source.id}`);
     await request.delete(`/api/library/${target.id}`);
   }
