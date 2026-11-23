@@ -1,3 +1,6 @@
+import { canonicalJson } from "./coordinator-codec";
+import { normalizeCoordinatorArtifact } from "./movement-execution";
+import type { RunScope } from "../worker/types";
 import type { getDb } from "./db/client";
 import type {
   CoordinatorAcceptanceInput,
@@ -544,6 +547,11 @@ export async function previewCoordinatorHttp(
       movement?: { target: ReviewedMovementTarget | null };
     };
     if (scope.kind === "assistant_coordinator") {
+      const validated = normalizeCoordinatorArtifact(
+        canonicalJson(proposal),
+        review.request.scope as RunScope,
+      );
+      if ("error" in validated) throw new WorkspaceError(validated.error, 400);
       const checked = await readMovementSources(tx, scope.guideSources ?? []);
       const target = scope.movement?.target;
       const current = await readMovementTarget(tx, target ?? null);

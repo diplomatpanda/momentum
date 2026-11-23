@@ -205,7 +205,7 @@ test("new-project and standalone coordinator targets stay mode-bounded", () => {
         targetId: projectId,
         expectedVersion: 4,
         kind: "project",
-        payload: { checkpoint: { lastDecision: "x", nextAction: "y" } },
+        payload: { description: "Unrelated project change" },
       },
     ],
     questEdits: [],
@@ -387,6 +387,25 @@ test("existing-project coordinator edits stay bound to reviewed quest sources", 
     false,
   );
 
+  const unsupportedMilestone = {
+    ...proposal,
+    projectEdits: [
+      {
+        itemId: "10000000-0000-4000-8000-00000000000d",
+        targetId: null,
+        expectedVersion: null,
+        kind: "milestone",
+        payload: { projectId, title: "Unsupported milestone" },
+      },
+    ],
+  };
+  assert.match(
+    normalizeCoordinatorArtifact(
+      JSON.stringify(unsupportedMilestone),
+      existingScope,
+    ).error,
+    /cannot edit milestones/,
+  );
   const unrelated = {
     ...proposal,
     questEdits: [

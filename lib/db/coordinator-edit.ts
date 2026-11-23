@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { RunScope } from "../../worker/types";
 import type { getDb } from "./client";
 import {
   coordinatorEditPayloadChecksum,
@@ -293,6 +294,19 @@ export async function editCoordinatorInTransaction(
     prerequisiteEdits: replacement.prerequisiteEdits,
     recommendations: replacement.recommendations,
   });
+  const requestScope = exactObject(
+    jsonValue(run.request_scope),
+    "request scope",
+  );
+  if (requestScope.kind === "assistant_coordinator") {
+    const { normalizeCoordinatorArtifact } =
+      await import("../movement-execution");
+    const validated = normalizeCoordinatorArtifact(
+      canonicalJson(proposal),
+      requestScope as RunScope,
+    );
+    if ("error" in validated) fail("invalid", validated.error);
+  }
   const proposalVersion = effective.proposalVersion + 1;
   const selectionFingerprint = coordinatorProposalSelectionFingerprint(
     input.runId,

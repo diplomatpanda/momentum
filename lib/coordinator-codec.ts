@@ -684,6 +684,40 @@ export function coordinatorReferenceResolution(value: unknown): {
   };
 }
 
+export function coordinatorLiveEditError(proposal: CoordinatorProposal) {
+  for (const edit of proposal.projectEdits) {
+    if (edit.kind !== "project")
+      return "Coordinator plans cannot edit milestones.";
+    const payload = edit.payload as CoordinatorProjectPayload;
+    if (
+      payload.state !== undefined ||
+      payload.action !== undefined ||
+      payload.checkpoint !== undefined
+    )
+      return "Coordinator plans may only edit a project's name and description.";
+  }
+  for (const edit of proposal.questEdits) {
+    const payload = edit.payload as CoordinatorQuestPayload;
+    if (
+      payload.parentQuestId !== undefined ||
+      payload.milestoneId !== undefined ||
+      payload.blockedReason !== undefined ||
+      (payload.status !== undefined &&
+        (edit.targetId !== null || payload.status !== "ready"))
+    )
+      return "Coordinator plans may add ready quests or refine quest text and estimates.";
+  }
+  if (
+    proposal.prerequisiteEdits.some(
+      (edit) =>
+        edit.targetId !== null ||
+        (edit.payload as CoordinatorPrerequisitePayload).action !== "add",
+    )
+  )
+    return "Coordinator plans may only add prerequisites.";
+  return null;
+}
+
 export function validateCoordinatorProposal(
   value: unknown,
 ): CoordinatorProposal {

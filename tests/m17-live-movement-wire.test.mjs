@@ -291,15 +291,39 @@ test(
           prerequisiteEdits: proposal.prerequisiteEdits,
           recommendations: proposal.recommendations,
         };
-        await reviewCommand(
+        const editInput = {
+          expectedVersion: original.run.version,
+          baseArtifactChecksum: original.artifact.checksum,
+          baseProposalVersion: 1,
+        };
+        const unsupported = await reviewCommand(
           "edit",
           {
+            ...editInput,
             requestId: randomUUID(),
-            expectedVersion: original.run.version,
-            baseArtifactChecksum: original.artifact.checksum,
-            baseProposalVersion: 1,
-            replace,
+            replace: {
+              ...replace,
+              projectEdits: [
+                ...replace.projectEdits,
+                {
+                  itemId: randomUUID(),
+                  targetId: null,
+                  expectedVersion: null,
+                  kind: "milestone",
+                  payload: {
+                    projectId: replace.projectEdits[0].itemId,
+                    title: "Unsupported milestone",
+                  },
+                },
+              ],
+            },
           },
+          400,
+        );
+        assert.match(JSON.stringify(unsupported), /cannot edit milestones/);
+        await reviewCommand(
+          "edit",
+          { ...editInput, requestId: randomUUID(), replace },
           201,
         );
         const edited = await reviewCommand("get", null, 200);

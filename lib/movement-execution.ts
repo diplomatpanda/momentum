@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  coordinatorLiveEditError,
   coordinatorProposalChecksum,
   validateCoordinatorProposal,
   type CoordinatorProposal,
@@ -117,6 +118,8 @@ export function normalizeCoordinatorArtifact(
   } catch {
     return { error: "The coordinator returned an invalid proposal." };
   }
+  const editError = coordinatorLiveEditError(proposal);
+  if (editError) return { error: editError };
   if (proposal.goal !== scope.goal)
     return { error: "The coordinator changed the confirmed goal." };
   const allowed = new Set(
@@ -259,13 +262,15 @@ export function normalizeCoordinatorArtifact(
       const payload = edit.payload as Record<string, unknown>;
       if (edit.kind === "project")
         return !edit.targetId || edit.targetId !== projectId;
-      if (edit.kind === "milestone") return payload.projectId !== projectId;
+      if (edit.kind === "milestone") return true;
       if (edit.kind === "quest") {
         if (edit.targetId) {
           const approved = approvedQuests.get(edit.targetId);
           return (
             !approved ||
             approved.projectId !== projectId ||
+            (payload.projectId !== undefined &&
+              payload.projectId !== projectId) ||
             edit.expectedVersion !== approved.version
           );
         }

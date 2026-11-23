@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../../scripts/m20-canonical-json.mjs";
+import type { RunScope } from "../../worker/types";
 import type { getDb } from "./client";
 import {
+  coordinatorLiveEditError,
   type CoordinatorProposal,
   // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
 } from "../coordinator-codec.ts";
@@ -391,6 +393,15 @@ async function readPendingReview(tx: Tx, input: CoordinatorAcceptanceInput) {
   )
     fail("conflict", "Coordinator approval identity is stale.");
   const proposal = review.proposal.proposal;
+  if (liveScope) {
+    const { normalizeCoordinatorArtifact } =
+      await import("../movement-execution");
+    const validated = normalizeCoordinatorArtifact(
+      canonicalJson(proposal),
+      scope as RunScope,
+    );
+    if ("error" in validated) fail("invalid", validated.error);
+  }
   if (proposal.goal !== review.request.question.trim())
     fail("integrity", "Coordinator artifact goal does not match its request.");
   assertSelectedProposalItems(proposal, input.selectedItemIds);
@@ -491,6 +502,10 @@ export async function readCoordinatorAcceptedProofInTransaction(
   )
     fail("integrity", "Coordinator accepted selection identity is invalid.");
   const proposal = review.proposal.proposal;
+  if (liveScope) {
+    const editError = coordinatorLiveEditError(proposal);
+    if (editError) fail("invalid", editError);
+  }
   if (proposal.goal !== String(run.question).trim())
     fail("integrity", "Coordinator accepted artifact goal is invalid.");
   assertSelectedProposalItems(proposal, proof.selectedItemIds);
