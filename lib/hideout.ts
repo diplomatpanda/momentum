@@ -41,6 +41,7 @@ export type HideoutConnectionSuggestion = {
   id: string;
   title: string;
   explanation: string;
+  evidenceFingerprint: string;
   evidence: [HideoutConnectionEvidence, HideoutConnectionEvidence];
 };
 

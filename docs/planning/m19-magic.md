@@ -48,12 +48,15 @@ presentation behavior; M19-02 owns consuming these signals.
 ### M19-02 implementation notes
 
 Hideout now consumes one bounded signal from a repeatable canonical snapshot
-and shows its two source links and fixed server-derived explanation. Open is a
-link-only action. Keep records a permanent signal decision; Snooze records a
-seven-day cooldown; Dismiss records a thirty-day cooldown. These decisions are
-stored separately from Library, project, quest, and run records, so the
-surface cannot mutate workspace data. A changed evidence pair produces a new
-deterministic signal ID and can be shown again.
+and shows its two source links and fixed server-derived explanation in the
+existing Hideout Library suggestion slot. It replaces that compact slot while
+present, so Hideout still has one suggestion surface; the full Library Discover
+surface remains unchanged. Open is a link-only action. Keep records a
+permanent signal decision; Snooze records a seven-day cooldown; Dismiss records
+a thirty-day cooldown. These decisions are stored separately from Library,
+project, quest, and run records, so the surface cannot mutate workspace data.
+A changed evidence pair produces a new deterministic signal ID and can be
+shown again.
 
 ## Dependencies
 

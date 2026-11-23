@@ -4,6 +4,7 @@ import {
 } from "../../../../lib/db/relevance";
 import {
   rejectCrossOriginWrite,
+  isItemId,
   readJsonBody,
   workspaceMutationError,
 } from "../../../../lib/db/http";
@@ -28,16 +29,34 @@ export async function POST(request: Request) {
     payload && typeof payload.signalId === "string"
       ? payload.signalId.trim()
       : "";
+  const evidenceFingerprint =
+    payload && typeof payload.evidenceFingerprint === "string"
+      ? payload.evidenceFingerprint.trim()
+      : "";
+  const requestId = payload?.requestId;
   const decision = payload?.decision;
-  if (!signalId || signalId.length > 500 || !decisions.has(decision))
+  if (
+    !signalId ||
+    signalId.length > 500 ||
+    !evidenceFingerprint ||
+    evidenceFingerprint.length > 1000 ||
+    !isItemId(requestId) ||
+    !decisions.has(decision)
+  )
     return Response.json(
       {
-        error: "Provide a suggestion ID and Keep, Snooze, or Dismiss decision.",
+        error:
+          "Provide a suggestion ID, source fingerprint, request ID, and Keep, Snooze, or Dismiss decision.",
       },
       { status: 400 },
     );
   try {
-    await decideRelevanceSuggestion(signalId, decision);
+    await decideRelevanceSuggestion(
+      signalId,
+      decision,
+      evidenceFingerprint,
+      requestId,
+    );
     return Response.json({ ok: true });
   } catch (error) {
     return workspaceMutationError(error);

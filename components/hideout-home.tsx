@@ -45,11 +45,11 @@ export function HideoutHome({
               <ProjectContinuity continuity={view.continuity} />
             )}
             <AttentionItems items={view.attention} />
-            {view.suggestion && (
-              <LibrarySuggestion suggestion={view.suggestion} />
-            )}
             {view.connectionSuggestion && (
               <ConnectionSuggestion suggestion={view.connectionSuggestion} />
+            )}
+            {!view.connectionSuggestion && view.suggestion && (
+              <LibrarySuggestion suggestion={view.suggestion} />
             )}
           </div>
           <aside className="home-rail">

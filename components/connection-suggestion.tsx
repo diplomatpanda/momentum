@@ -22,7 +22,12 @@ export function ConnectionSuggestion({
       const response = await fetch("/api/hideout/relevance", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ signalId: suggestion.id, decision }),
+        body: JSON.stringify({
+          signalId: suggestion.id,
+          decision,
+          evidenceFingerprint: suggestion.evidenceFingerprint,
+          requestId: crypto.randomUUID(),
+        }),
       });
       const result = (await response.json()) as { error?: string };
       if (!response.ok)

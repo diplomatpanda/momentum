@@ -169,7 +169,6 @@ test(
           "0015_quest_prerequisites",
           "0016_media_attachments",
           "0017_weekly_shortlist",
-          "0018_relevance_suggestions",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

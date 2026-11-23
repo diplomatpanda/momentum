@@ -3,6 +3,7 @@ import {
   deriveRelevanceSignals,
   type RelevanceSnapshot,
 } from "../lib/relevance-signals";
+import { shouldHideRelevanceSuggestion } from "../lib/relevance-decisions";
 
 const asOf = "2026-01-10T12:00:00.000Z";
 const recentWindowMs = 7 * 24 * 60 * 60 * 1000;
@@ -286,4 +287,25 @@ test.describe("M19-01 relevance signals", () => {
       ),
     ).toEqual([]);
   });
+});
+
+test("M19-02 source-version changes make a prior decision eligible again", () => {
+  expect(
+    shouldHideRelevanceSuggestion({
+      decision: "dismissed",
+      cooldownUntil: "2099-01-01T00:00:00.000Z",
+      storedFingerprint: "source-v1",
+      currentFingerprint: "source-v2",
+      asOf: "2026-01-01T00:00:00.000Z",
+    }),
+  ).toBe(false);
+  expect(
+    shouldHideRelevanceSuggestion({
+      decision: "dismissed",
+      cooldownUntil: "2099-01-01T00:00:00.000Z",
+      storedFingerprint: "source-v1",
+      currentFingerprint: "source-v1",
+      asOf: "2026-01-01T00:00:00.000Z",
+    }),
+  ).toBe(true);
 });

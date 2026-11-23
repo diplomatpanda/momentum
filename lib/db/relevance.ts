@@ -5,6 +5,7 @@ import {
   type RelevanceSignal,
 } from "../relevance-signals";
 import type { HideoutConnectionSuggestion } from "../hideout";
+import { shouldHideRelevanceSuggestion } from "../relevance-decisions";
 import { selectDiscoverItem } from "./discover";
 import { getDb } from "./client";
 
@@ -18,6 +19,19 @@ function date(value: unknown) {
 
 function nullableString(value: unknown) {
   return value === null || value === undefined ? null : String(value);
+}
+
+function fingerprintForSignal(
+  signal: RelevanceSignal,
+  sourceVersions: Map<string, string>,
+) {
+  return signal.evidence
+    .map(
+      (evidence) =>
+        `${evidence.kind}:${evidence.id}:${sourceVersions.get(`${evidence.kind}:${evidence.id}`) ?? "missing"}`,
+    )
+    .sort()
+    .join("|");
 }
 
 function mapEvidence(
@@ -60,6 +74,7 @@ function mapEvidence(
 
 function toSuggestion(
   signal: RelevanceSignal,
+  evidenceFingerprint: string,
   itemTitles: Map<string, string>,
   projectTitles: Map<string, string>,
   questTitles: Map<string, string>,
@@ -73,6 +88,7 @@ function toSuggestion(
           "",
       ) ?? "A saved source",
     explanation: signal.explanation,
+    evidenceFingerprint,
     evidence: signal.evidence.map((evidence) =>
       mapEvidence(
         evidence,
@@ -113,7 +129,7 @@ export async function loadRelevanceSuggestion(
     tx`SELECT id,status,project_id,updated_at FROM quests WHERE owner_key='local'`,
     tx`SELECT quest_id,prerequisite_quest_id,removed_at FROM quest_prerequisites WHERE owner_key='local'`,
     tx`SELECT item_id,decision,skipped_until FROM library_discover_decisions`,
-    tx`SELECT signal_id,decision,cooldown_until FROM discover_relevance_decisions`,
+    tx`SELECT signal_id,decision,evidence_fingerprint,cooldown_until FROM discover_relevance_decisions WHERE owner_key='local'`,
   ]);
   const asOf = date(clock[0]?.now ?? new Date());
   const snapshot: RelevanceSnapshot = {
@@ -175,14 +191,37 @@ export async function loadRelevanceSuggestion(
     recentWindowMs: RECENT_WINDOW_MS,
     limit: 3,
   });
+  const sourceVersions = new Map<string, string>([
+    ...library.map(
+      (row) => [`library:${String(row.id)}`, date(row.updated_at)] as const,
+    ),
+    ...projects.map(
+      (row) => [`project:${String(row.id)}`, date(row.updated_at)] as const,
+    ),
+    ...quests.map(
+      (row) => [`quest:${String(row.id)}`, date(row.updated_at)] as const,
+    ),
+    ...events.map(
+      (row) => [`event:${String(row.id)}`, date(row.created_at)] as const,
+    ),
+  ]);
   const hidden = new Set(
     relevanceDecisions
       .filter((row) => {
-        if (String(row.decision) === "kept") return true;
-        const cooldown = row.cooldown_until
-          ? Date.parse(date(row.cooldown_until))
-          : Number.NaN;
-        return Number.isFinite(cooldown) && cooldown > Date.parse(asOf);
+        const fingerprint = String(row.evidence_fingerprint ?? "");
+        const signal = signals.find(
+          (candidate) => candidate.id === String(row.signal_id),
+        );
+        return Boolean(
+          signal &&
+          shouldHideRelevanceSuggestion({
+            decision: String(row.decision),
+            cooldownUntil: row.cooldown_until ? date(row.cooldown_until) : null,
+            storedFingerprint: fingerprint,
+            currentFingerprint: fingerprintForSignal(signal, sourceVersions),
+            asOf,
+          }),
+        );
       })
       .map((row) => String(row.signal_id)),
   );
@@ -200,8 +239,10 @@ export async function loadRelevanceSuggestion(
   const eventProjects = new Map(
     events.map((row) => [String(row.id), String(row.project_id)]),
   );
+  const fingerprint = fingerprintForSignal(signal, sourceVersions);
   return toSuggestion(
     signal,
+    fingerprint,
     itemTitles,
     projectTitles,
     questTitles,
@@ -214,13 +255,18 @@ export type RelevanceDecision = "kept" | "snoozed" | "dismissed";
 export async function decideRelevanceSuggestion(
   signalId: string,
   decision: RelevanceDecision,
+  evidenceFingerprint: string,
+  requestId: string,
 ) {
   const { sql } = getDb();
   await sql`
-    INSERT INTO discover_relevance_decisions (signal_id, decision, cooldown_until, updated_at)
+    INSERT INTO discover_relevance_decisions (owner_key, signal_id, request_id, decision, evidence_fingerprint, cooldown_until, updated_at)
     VALUES (
+      'local',
       ${signalId},
+      ${requestId},
       ${decision},
+      ${evidenceFingerprint},
       CASE
         WHEN ${decision}='snoozed' THEN now() + interval '7 days'
         WHEN ${decision}='dismissed' THEN now() + interval '30 days'
@@ -228,11 +274,14 @@ export async function decideRelevanceSuggestion(
       END,
       now()
     )
-    ON CONFLICT (signal_id) DO UPDATE SET
+    ON CONFLICT (owner_key, signal_id) DO UPDATE SET
       decision=EXCLUDED.decision,
+      evidence_fingerprint=EXCLUDED.evidence_fingerprint,
       cooldown_until=EXCLUDED.cooldown_until,
       updated_at=now()
-    WHERE discover_relevance_decisions.decision <> 'kept'
+    WHERE discover_relevance_decisions.request_id <> EXCLUDED.request_id
+      AND (discover_relevance_decisions.decision <> 'kept'
       OR EXCLUDED.decision='kept'
+      )
   `;
 }
