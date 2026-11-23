@@ -55,10 +55,9 @@ already provide the following invariants:
   confirmation. `operation_receipt_checksum` on an entry is not an
   operation-specific append-only history and must not be treated as the sole
   rollback proof.
-- The migration and schema expose `apply_receipt_checksum`, but the held
-  `m26-import.ts`/canonical apply code has no writer for that batch-level proof
-  yet. A rollback request must fail closed when it is null; the apply
-  finalizer must write the sorted apply proof before rollback can be enabled.
+- The migration and schema expose `apply_receipt_checksum`; the fenced apply
+  finalizer writes that proof before rollback can be enabled. A rollback
+  request must fail closed when it is null.
 
 ### Apply finalization is a separate gate
 
@@ -361,6 +360,24 @@ entries have terminal rollback outcomes (`rolled_back`, `conflict`, or
 `failed`, `stale-fence`, or lease-loss result is never included as a durable
 per-entry receipt or batch proof; it leaves `reconciling` for a later valid
 recovery fence.
+
+### Terminal rollback finalizer
+
+`finalizeSyntheticRollbackInTransaction` is the only terminal rollback path.
+It requires the original owner confirmation, active rollback lease, current
+lease fence, and complete apply proof. It locks every ledger entry and its
+rollback receipt/proof in sequence order, requires exactly one deterministic
+rollback request ID and one immutable proof per entry, validates the proof
+evidence and receipt checksum, and derives sorted `rolled_back`, `conflict`,
+and `skipped` counts. Successful receipt results (`archived`, `retired`, or
+`quarantined`) move the ledger entry to `rolled_back`; conflicts move it to
+`conflict`; skipped entries retain their apply status. The derived checksum is
+written to `import_batches.rollback_receipt_checksum` in the same transaction
+that publishes `state='rolled_back'` and clears the lease. Missing or
+contradicted receipts fail without mutation and leave `reconciling` for a
+fenced retry. A repeated finalization verifies the stored checksum and returns
+the exact prior result without requiring a live lease. The generic transition
+helper rejects direct attempts to enter `rolled_back`.
 
 ## Smallest additive evolution before implementation
 
