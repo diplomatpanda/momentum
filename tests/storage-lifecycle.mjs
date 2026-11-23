@@ -214,6 +214,18 @@ test(
         await control`ALTER TABLE unavailable_people RENAME TO people`;
       }
       assert.equal((await fetch(base + "/ready")).status, 200);
+      const [{ id: relevanceMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0022_relevance_suggestions' RETURNING id`;
+      assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`INSERT INTO schema_migrations (id) VALUES (${relevanceMigration})`;
+      assert.equal((await fetch(base + "/ready")).status, 200);
+      await control`ALTER TABLE discover_relevance_decisions RENAME TO unavailable_relevance_decisions`;
+      try {
+        assert.equal((await fetch(base + "/ready")).status, 503);
+      } finally {
+        await control`ALTER TABLE unavailable_relevance_decisions RENAME TO discover_relevance_decisions`;
+      }
+      assert.equal((await fetch(base + "/ready")).status, 200);
       const [{ id: groupingMigration }] =
         await control`DELETE FROM schema_migrations WHERE id = '0019_quest_grouping' RETURNING id`;
       assert.equal((await fetch(base + "/ready")).status, 503);
@@ -254,6 +266,7 @@ test(
           "0019_quest_grouping",
           "0020_note_relations",
           "0021_people_identity",
+          "0022_relevance_suggestions",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

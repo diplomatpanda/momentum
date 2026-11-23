@@ -14,6 +14,7 @@ import type { AgentProfile } from "../lib/crew";
 import { runStatusLabel } from "../lib/runs";
 import { workspaceLabel } from "../lib/workspace";
 import { LocalBriefing } from "./local-briefing";
+import { ConnectionSuggestion } from "./connection-suggestion";
 
 export function HideoutHome({
   view,
@@ -47,7 +48,13 @@ export function HideoutHome({
               <ProjectContinuity continuity={view.continuity} />
             )}
             <AttentionItems items={view.attention} />
-            {view.suggestion && (
+            {view.connectionSuggestion && (
+              <ConnectionSuggestion
+                key={view.connectionSuggestion.id}
+                suggestion={view.connectionSuggestion}
+              />
+            )}
+            {!view.connectionSuggestion && view.suggestion && (
               <LibrarySuggestion suggestion={view.suggestion} />
             )}
           </div>

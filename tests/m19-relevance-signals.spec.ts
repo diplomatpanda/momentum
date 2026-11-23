@@ -3,6 +3,7 @@ import {
   deriveRelevanceSignals,
   type RelevanceSnapshot,
 } from "../lib/relevance-signals";
+import { shouldHideRelevanceSuggestion } from "../lib/relevance-decisions";
 
 const asOf = "2026-01-10T12:00:00.000Z";
 const recentWindowMs = 7 * 24 * 60 * 60 * 1000;
@@ -286,4 +287,63 @@ test.describe("M19-01 relevance signals", () => {
       ),
     ).toEqual([]);
   });
+});
+
+test("M19-02 source-version changes make a prior decision eligible again", () => {
+  expect(
+    shouldHideRelevanceSuggestion({
+      decision: "dismissed",
+      cooldownUntil: "2099-01-01T00:00:00.000Z",
+      storedFingerprint: "source-v1",
+      currentFingerprint: "source-v2",
+      asOf: "2026-01-01T00:00:00.000Z",
+    }),
+  ).toBe(false);
+  expect(
+    shouldHideRelevanceSuggestion({
+      decision: "dismissed",
+      cooldownUntil: "2099-01-01T00:00:00.000Z",
+      storedFingerprint: "source-v1",
+      currentFingerprint: "source-v1",
+      asOf: "2026-01-01T00:00:00.000Z",
+    }),
+  ).toBe(true);
+});
+
+test("M19-02 hides alternate reasons for the same source, but not another source", () => {
+  const base = {
+    decision: "dismissed",
+    cooldownUntil: "2099-01-01T00:00:00.000Z",
+    storedFingerprint: "event-a",
+    currentFingerprint: "event-b",
+    storedItemId: "source-a",
+    currentItemId: "source-a",
+    storedItemVersion: 3,
+    currentItemVersion: 3,
+    asOf: "2026-01-01T00:00:00.000Z",
+  } as const;
+  expect(shouldHideRelevanceSuggestion(base)).toBe(true);
+  expect(
+    shouldHideRelevanceSuggestion({ ...base, currentItemId: "source-b" }),
+  ).toBe(false);
+  expect(
+    shouldHideRelevanceSuggestion({ ...base, currentItemVersion: 4 }),
+  ).toBe(false);
+});
+
+test("M19-02 stale canonical evidence does not quiet a changed alternate reason", () => {
+  expect(
+    shouldHideRelevanceSuggestion({
+      decision: "dismissed",
+      cooldownUntil: "2099-01-01T00:00:00.000Z",
+      storedFingerprint: "project-v1",
+      currentFingerprint: "project-v2",
+      storedItemId: "source-a",
+      currentItemId: "source-a",
+      storedItemVersion: 3,
+      currentItemVersion: 3,
+      canonicalSignalCurrent: false,
+      asOf: "2026-01-01T00:00:00.000Z",
+    }),
+  ).toBe(false);
 });

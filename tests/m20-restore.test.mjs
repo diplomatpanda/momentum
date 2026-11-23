@@ -24,8 +24,14 @@ async function tempDirectory() {
   return mkdtemp(join(tmpdir(), "momentum-m20-restore-"));
 }
 
+async function removeRelevanceSchema(sql) {
+  await sql`DROP TABLE discover_relevance_decisions`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0022_relevance_suggestions'`;
+}
+
 async function removePeopleSchema(sql) {
   await sql.begin(async (tx) => {
+    await removeRelevanceSchema(tx);
     await tx`
       DROP TABLE person_identity_decisions, person_merge_candidates,
         person_versions, person_field_sources, person_aliases, people
@@ -887,6 +893,7 @@ test(
       const assetRoot = join(root, "managed-assets");
       await exportSyntheticGroupingMediaFixture(bundle);
       await withDisposableDatabase("momentum_m20_people", async (database) => {
+        await removeRelevanceSchema(database.sql);
         const personId = randomUUID();
         await database.sql`
           INSERT INTO people
@@ -919,7 +926,60 @@ test(
 );
 
 test(
-  "note relation restore preserves all states, replays equal rows, and rejects drift",
+  "0022 restore rejects existing Discover decisions before provisioning bytes",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "discover-target");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticGroupingMediaFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_discover",
+        async (database) => {
+          const sourceId = randomUUID();
+          const decisionId = randomUUID();
+          await database.sql`
+          INSERT INTO content_items
+            (id, request_id, kind, title, body, captured_at, created_at, updated_at)
+          VALUES
+            (${sourceId}, ${randomUUID()}, 'Note', 'Synthetic source', 'Source body', now(), now(), now())
+        `;
+          await database.sql`
+          INSERT INTO discover_relevance_decisions
+            (signal_id, request_id, source_item_id, source_item_version, decision, evidence_fingerprint)
+          VALUES ('synthetic-signal', ${decisionId}, ${sourceId}, 1, 'kept', 'synthetic-evidence')
+        `;
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: database.restoreSandbox,
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /Discover decisions outside the portable restore contract/,
+          );
+          const [decision] = await database.sql`
+          SELECT decision FROM discover_relevance_decisions WHERE request_id=${decisionId}
+        `;
+          assert.equal(decision.decision, "kept");
+          const [counts] =
+            await database.sql`SELECT count(*)::int AS count FROM projects`;
+          assert.equal(counts.count, 0);
+          await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "v3 restore on empty 0022 preserves relations and media, replays equal rows, and rejects drift",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
   async () => {
     const { withDisposableDatabase } =
@@ -932,6 +992,21 @@ test(
       await withDisposableDatabase(
         "momentum_m20_note_relations",
         async (database) => {
+          const installed = await database.sql`
+            SELECT id FROM schema_migrations
+            WHERE id IN ('0021_people_identity', '0022_relevance_suggestions')
+            ORDER BY id
+          `;
+          assert.deepEqual(
+            installed.map(({ id }) => id),
+            ["0021_people_identity", "0022_relevance_suggestions"],
+          );
+          const [empty] = await database.sql`
+            SELECT
+              (SELECT count(*)::int FROM people) AS people,
+              (SELECT count(*)::int FROM discover_relevance_decisions) AS decisions
+          `;
+          assert.deepEqual({ ...empty }, { people: 0, decisions: 0 });
           const first = await restoreToDisposable({
             sandbox: database.restoreSandbox,
             bundleDirectory: bundle,
@@ -940,6 +1015,7 @@ test(
           });
           assert.equal(first.mode, "restored");
           assert.equal(first.restoredRelations, 4);
+          assert.equal(first.restoredMedia, 3);
           const rows = await database.sql`
             SELECT id,target_status,anchor_status,target_candidate_ids,relation_status,
               to_char(retired_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS retired_at
@@ -985,6 +1061,9 @@ test(
             assetRoot,
           });
           assert.equal(replay.mode, "replay");
+          assert.equal(replay.restoredRelations, first.restoredRelations);
+          assert.equal(replay.restoredMedia, first.restoredMedia);
+          assert.deepEqual(replay.mediaChecksums, first.mediaChecksums);
 
           const mutatedBundle = join(root, "relations-mutated");
           await exportSyntheticNoteRelationFixture(mutatedBundle);

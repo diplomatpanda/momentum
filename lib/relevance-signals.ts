@@ -175,7 +175,7 @@ function sortSignals(left: RelevanceSignal, right: RelevanceSignal) {
   return left.id.localeCompare(right.id);
 }
 
-/** Derive at most three factual signals from one canonical snapshot. */
+/** Derive factual signals from one canonical snapshot, bounded by `limit`. */
 export function deriveRelevanceSignals(
   snapshot: RelevanceSnapshot,
   options: RelevanceOptions,
@@ -379,7 +379,7 @@ export function deriveRelevanceSignals(
       }
     }
   }
-  const limit = Math.min(3, Math.max(0, options.limit ?? 3));
+  const limit = Math.max(0, Math.floor(options.limit ?? 3));
   const unique = new Map(signals.map((signal) => [signal.id, signal]));
   return [...unique.values()].sort(sortSignals).slice(0, limit);
 }

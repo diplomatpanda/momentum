@@ -97,13 +97,13 @@ parallel first tasks and release evidence. Each linked brief records its scope a
 | [M16 · Everyday friction](docs/planning/m16-friction.md) | **Complete.** Capture to a quest draft in one action, resume from Hideout, and open a pending review from its project. |
 | [M17 · Movement assistant](docs/planning/m17-movement.md) | Ask a sourced question, request a briefing or review a proposed quest breakdown. |
 | [M18 · Harness evaluation](docs/planning/m18-harness-evaluation.md) | **Fixture evaluation complete.** Hermes and Octop runtime qualification is deferred for research, drafting and planning. |
-| [M19 · Contextual RPG experiences](docs/planning/m19-magic.md) | Rediscover relevant material and see genuine progress through companion interactions. |
+| [M19 · Contextual RPG experiences](docs/planning/m19-magic.md) | M19-01 through M19-03 are live. Completion trails and quiet-state verification remain open. |
 | [M20 · Portability and recovery](docs/planning/m20-portability.md) | Recover a representative project and follow its sources after moving it. |
 | [M21 · Shared agent system](docs/planning/m21-agent-system.md) | Complete. Inspect an assignment, recover interrupted work and compare revisions across harnesses. |
 | [M22 · Weekly shortlist](docs/planning/m22-weekly-shortlist.md) | **Complete.** Choose and reorder the week’s important quests and carry unfinished work forward explicitly. |
 | [M23 · Linked notes, memory, and review collections](docs/planning/m23-linked-notes-and-collections.md) | Follow research trails, retrieve memories and work through review collections. |
 | [M24 · Media library and galleries](docs/planning/m24-media-galleries.md) | Browse ordered galleries and recover the original media from their source notes. |
-| [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | Find people, their interaction history and the next follow-up. |
+| [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | M25-01 People records and identity review are live. Interactions, follow-ups, and relationship recovery remain open. |
 | [M26 · Vault migration](docs/planning/m26-vault-migration.md) | Import and verify selected families in reversible batches. |
 | [M27 · Code quality and agent maintainability](docs/planning/m27-maintainability.md) | **Complete.** Reduce duplication, clarify shared boundaries, and make verification easier for maintainers and agents. |
 
