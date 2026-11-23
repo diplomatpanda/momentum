@@ -271,7 +271,11 @@ export function RecurrenceWorkspace({
   }
 
   useEffect(() => {
-    void Promise.resolve().then(() => loadRecurrences());
+    void Promise.resolve().then(async () => {
+      await loadRecurrences();
+      const id = new URLSearchParams(window.location.search).get("id");
+      if (id) await loadHistory(id);
+    });
   }, []);
 
   async function loadHistory(id: string) {
@@ -280,6 +284,11 @@ export function RecurrenceWorkspace({
     try {
       const body = await jsonRequest(`/api/recurrences/${id}`);
       setSelected(body as unknown as History);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `/quests/recurrence?id=${encodeURIComponent(id)}`,
+      );
       setStatus("Schedule history loaded.");
     } catch (reason) {
       setError(
@@ -293,6 +302,7 @@ export function RecurrenceWorkspace({
   }
 
   function beginCreate(mode: Mode) {
+    window.history.replaceState(window.history.state, "", "/quests/recurrence");
     setFormOpen(true);
     setEditing(null);
     setPreview(null);

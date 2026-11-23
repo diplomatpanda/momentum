@@ -7,12 +7,16 @@ import {
 import AxeBuilder from "@axe-core/playwright";
 
 function integrationReady(baseURL: string | undefined) {
+  const databaseName = process.env.DATABASE_URL
+    ? new URL(process.env.DATABASE_URL).pathname.slice(1)
+    : "";
   return Boolean(
     baseURL &&
     new URL(baseURL).hostname === "127.0.0.1" &&
     process.env.M13_RECURRENCE_LIVE === "1" &&
     process.env.TEST_DATABASE_URL &&
-    process.env.TEST_DATABASE_URL === process.env.DATABASE_URL,
+    process.env.TEST_DATABASE_URL === process.env.DATABASE_URL &&
+    /^momentum_(?:verify|m13_browser)_[0-9a-f]{32}$/.test(databaseName),
   );
 }
 
@@ -314,10 +318,12 @@ test.describe("M13 recurrence live browser proof", () => {
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       ).toBe(true);
-      await page.screenshot({
-        path: `output/playwright/m13-recurrence-live-${width}.png`,
-        fullPage: true,
-      });
+      if (process.env.M13_RECURRENCE_SCREENSHOTS === "1") {
+        await page.screenshot({
+          path: `output/playwright/m13-recurrence-live-${width}.png`,
+          fullPage: true,
+        });
+      }
       const results = await new AxeBuilder({ page })
         .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
         .analyze();
