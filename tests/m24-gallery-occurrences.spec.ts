@@ -115,7 +115,10 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
           )
           .toBeLessThanOrEqual(120);
         await gallery
-          .getByRole("button", { name: "Move gallery item 3 earlier" })
+          .getByRole("button", {
+            name: "Move Second image earlier",
+            exact: true,
+          })
           .click();
         await expect(
           gallery.getByText("Gallery order saved.", { exact: true }),

@@ -486,8 +486,8 @@ export function LibraryMediaGallery({
       </div>
       <p className="media-gallery-context">
         {orderedAttachments.length}{" "}
-        {orderedAttachments.length === 1 ? "item" : "items"} in source order for{" "}
-        {itemTitle}.
+        {orderedAttachments.length === 1 ? "item" : "items"} in gallery order
+        for {itemTitle}.
       </p>
       {occurrenceReadError && (
         <p className="media-gallery-order-status" role="alert">
