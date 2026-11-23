@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { Project } from "../lib/workspace";
 import type { ProjectTemplate, QuestTemplate } from "../lib/db/templates";
@@ -60,7 +60,7 @@ type EventRow = {
 };
 type History = {
   recurrence: Recurrence;
-  dates?: DateRow[];
+  dates: DateRow[];
   occurrences: Occurrence[];
   events: EventRow[];
   continuation?: { nextCursor: string | null };
@@ -617,11 +617,8 @@ export function RecurrenceWorkspace({
     await loadHistory(selected.recurrence.id, selected.continuation.nextCursor);
   }
 
-  const selectedDates = useMemo(() => selected?.dates ?? [], [selected]);
+  const actionableDates = selected?.dates ?? [];
   const savedOccurrences = selected?.occurrences ?? [];
-  const shownDates = selectedDates.length
-    ? selectedDates
-    : savedOccurrences.map((row) => ({ ...row, timing: "upcoming" as const }));
 
   return (
     <main className="workspace-shell recurrence-shell">
@@ -1102,12 +1099,12 @@ export function RecurrenceWorkspace({
               </p>
               <div className="recurrence-dates">
                 <h3>Actionable dates</h3>
-                {shownDates.length === 0 ? (
+                {actionableDates.length === 0 ? (
                   <p className="muted">
                     No pending dates in the review window.
                   </p>
                 ) : (
-                  shownDates.slice(0, 20).map((row) => (
+                  actionableDates.slice(0, 20).map((row) => (
                     <article
                       className="recurrence-date-card"
                       key={row.occurrenceKey}

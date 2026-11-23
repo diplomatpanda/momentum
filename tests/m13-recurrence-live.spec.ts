@@ -348,5 +348,33 @@ test.describe("M13 recurrence live browser proof", () => {
         .analyze();
       expect(results.violations.map((violation) => violation.id)).toEqual([]);
     }
+
+    await page.route(`**/api/recurrences/${recurrenceId}`, async (route) => {
+      const response = await route.fetch();
+      const saved = await response.json();
+      await route.fulfill({
+        response,
+        json: {
+          ...saved,
+          dates: [],
+          occurrences: saved.occurrences.filter(
+            (row: { state: string }) => row.state !== "pending",
+          ),
+        },
+      });
+    });
+    await page.reload();
+    await expect(
+      page.getByText("No pending dates in the review window."),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Review date" })).toHaveCount(
+      0,
+    );
+    await expect(
+      page.getByRole("button", { name: "Skip", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "Open project" }),
+    ).toBeVisible();
   });
 });
