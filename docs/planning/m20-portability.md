@@ -48,6 +48,31 @@ restored history labels unavailable capability records as “Not recorded”.
 The accepted M26 pilot needs its own isolated recovery proof.
 [Portable recovery check](../../tests/m20-recovery-browser.test.mjs)
 
+### Owner-selected project export release
+
+Momentum PR #130 adds the owner-selected project export command in the
+non-root Docker `owner-export` target. Private Unraid runs
+`afc775edb30bf2fa4551330d54130c71dbe587d3`, pinned by server_manager PR #60.
+The command reads one explicitly selected project and its supported canonical
+records, validates the bundle and publishes it as a new private directory.
+
+- **Fixture.** The packaged command exported one synthetic project, source
+  note and PNG, refused to replace the existing bundle and passed restore dry
+  run. A separate clean-database round trip verified stable IDs, source
+  navigation, exact replay, the attachment bytes and the accepted artifact.
+- **Integrated.** Both application verification commands passed with
+  474 browser, 82 storage and 31 worker
+  checks. The exact default web image booted in an isolated container.
+- **Live.** All seven services reported healthy. The release and packaged
+  script checksums matched. The previous release remained available, both
+  operational restore drills passed, and read-only LAN browser checks
+  passed at 393px and 1440px.
+
+The [owner export contract](../adr/0024-owner-selected-project-export.md)
+defines the supported graph and data that requires a later profile.
+Versioned gallery edits, additional record families and recovery of the
+accepted M26 pilot are open.
+
 ## Interfaces and acceptance
 
 The export command is read-only and writes only the selected bundle. Restore
