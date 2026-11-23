@@ -13,6 +13,9 @@ import {
   GALLERY_OCCURRENCE_MIGRATION,
   hasGalleryOccurrenceSchema,
 } from "./m24-gallery-occurrence-storage.mjs";
+import {
+  readRecurrenceProfileFromDatabase,
+} from "./m13-recurrence-profile.mjs";
 
 const OWNER_KEY = "local";
 const UUID =
@@ -39,6 +42,31 @@ export class UnsupportedReachableStateError extends ProjectExportReadError {
       { family, ids: [...ids].sort() },
     );
     this.name = "UnsupportedReachableStateError";
+  }
+}
+
+/**
+ * Project export and recurrence recovery share the same owner-scoped,
+ * repeatable-read boundary. Keep recurrence selection behind this adapter so
+ * callers cannot accidentally read a series from a separate snapshot.
+ */
+export async function readSelectedRecurrenceGraph(
+  sql,
+  recurrenceId,
+  { ownerKey = OWNER_KEY } = {},
+) {
+  try {
+    return await readRecurrenceProfileFromDatabase(sql, {
+      ownerKey,
+      recurrenceId,
+    });
+  } catch (error) {
+    if (error?.name === "RecurrenceProfileError")
+      throw new ProjectExportReadError(
+        "unsupported_recurrence_state",
+        error.message,
+      );
+    throw error;
   }
 }
 
