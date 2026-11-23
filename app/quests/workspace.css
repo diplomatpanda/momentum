@@ -622,6 +622,39 @@
   font-size: 1rem;
 }
 
+.resume-welcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 12px 0;
+}
+
+.resume-welcome p {
+  margin: 0;
+}
+
+.resume-sources ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.resume-sources li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.resume-sources a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+
 .resume-checkpoint {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -45,6 +45,15 @@ to three. The current Discover item, kept items, and skipped items whose
 decision inputs. M19-01 adds no route, mutation, migration, second feed, or
 presentation behavior; M19-02 owns consuming these signals.
 
+### M19-03 project return
+
+The existing project Resume section presents the saved checkpoint, next
+actionable quest, recent recorded events, and up to two active links from the
+project’s Library references. Projects without a previous session keep their
+plain empty state. The optional companion greeting introduces those existing
+facts. Its mute preference is stored in the current browser and applies across
+projects. Muting leaves the checkpoint, events, and links visible.
+
 ## Dependencies
 
 M19-01 is the first reviewable task. M12 supplies continuity facts, M13 supplies dependency-aware quest history, M15 and M16 set interaction and friction constraints, and M17 can later use the same signals for assistant proposals.
