@@ -175,7 +175,9 @@ test.describe("M16-03 return to work", () => {
         page.locator(`a[href="/quests/${projectQuest.id}"]`),
       ).toHaveCount(0);
 
-      await page.getByRole("link", { name: project.name, exact: true }).click();
+      await continuation
+        .getByRole("link", { name: project.name, exact: true })
+        .click();
       await expect(page).toHaveURL(
         new RegExp(`/quests/projects/${project.id}$`),
       );

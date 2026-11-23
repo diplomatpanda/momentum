@@ -113,23 +113,37 @@ test.describe("M2 Library links and quest conversion", () => {
       await picker
         .getByRole("button", { name: "Link item", exact: true })
         .click();
-      await expect(page.locator(`a[href="/library/${item.id}"]`)).toBeVisible();
+      const libraryRegion = page.getByRole("region", {
+        name: "Library",
+        exact: true,
+      });
+      await expect(
+        libraryRegion.locator(`a[href="/library/${item.id}"]`),
+      ).toBeVisible();
 
       await page.goto(`/library/${item.id}`);
-      await expect(page.getByText(/Used in|Linked from/i)).toBeVisible();
+      const usedIn = page.getByRole("region", {
+        name: "Used in",
+        exact: true,
+      });
+      await expect(usedIn).toBeVisible();
       await expect(
-        page.getByRole("link", { name: project.name }),
+        usedIn.getByRole("link", { name: project.name, exact: true }),
       ).toBeVisible();
 
       await page.goto(`/quests/projects/${project.id}`);
-      const remove = page
+      const workspaceLibrary = page.getByRole("region", {
+        name: "Library",
+        exact: true,
+      });
+      const remove = workspaceLibrary
         .getByRole("button", { name: /Remove|Unlink/i })
         .first();
       await expect(remove).toBeVisible();
       await remove.click();
-      await expect(page.locator(`a[href="/library/${item.id}"]`)).toHaveCount(
-        0,
-      );
+      await expect(
+        workspaceLibrary.locator(`a[href="/library/${item.id}"]`),
+      ).toHaveCount(0);
       await expect((await request.get(`/api/library/${item.id}`)).ok()).toBe(
         true,
       );
@@ -174,8 +188,17 @@ test.describe("M2 Library links and quest conversion", () => {
       const questId = new URL(page.url()).pathname.split("/").pop();
       quest = (await (await request.get(`/api/quests/${questId}`)).json())
         .quest as Quest;
-      await expect(page.locator(`a[href="/library/${item.id}"]`)).toBeVisible();
-      const source = page.getByRole("link", { name: item.title, exact: true });
+      const workspaceLibrary = page.getByRole("region", {
+        name: "Library",
+        exact: true,
+      });
+      await expect(
+        workspaceLibrary.locator(`a[href="/library/${item.id}"]`),
+      ).toBeVisible();
+      const source = workspaceLibrary.getByRole("link", {
+        name: item.title,
+        exact: true,
+      });
       await source.click();
       await expect(page).toHaveURL(new RegExp(`/library/${item.id}$`));
       await expect(page.locator(".capture-raw")).toHaveText(item.body);
@@ -197,7 +220,11 @@ test.describe("M2 Library links and quest conversion", () => {
       await expect(
         page.getByRole("button", { name: "Restore", exact: true }),
       ).toBeVisible();
-      const existingQuest = page.locator(`a[href="/quests/${quest.id}"]`);
+      const usedIn = page.getByRole("region", {
+        name: "Used in",
+        exact: true,
+      });
+      const existingQuest = usedIn.locator(`a[href="/quests/${quest.id}"]`);
       await expect(existingQuest).toHaveCount(1);
       await expect(page.locator(".capture-raw")).toHaveText(item.body);
       const repeat = await request.post(`/api/library/${item.id}/quest`, {
@@ -210,7 +237,9 @@ test.describe("M2 Library links and quest conversion", () => {
       });
       await existingQuest.click();
       await expect(
-        page.getByRole("link", { name: destination.name, exact: true }),
+        page
+          .locator(".workspace-project-meta")
+          .getByRole("link", { name: destination.name, exact: true }),
       ).toBeVisible();
     } finally {
       await archiveProject(request, sourceProject);
