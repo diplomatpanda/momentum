@@ -49,6 +49,33 @@ function sourceKey(source: NonNullable<RunScope["guideSources"]>[number]) {
   return `${source.kind}:${source.id}:${source.version}:${source.checksum}`;
 }
 
+function approvedQuestSources(scope: RunScope) {
+  const quests = new Map<
+    string,
+    { version: number; projectId: string | null }
+  >();
+  for (const source of movementSources(scope)) {
+    if (source.kind !== "quest") continue;
+    try {
+      const value = JSON.parse(source.body) as Record<string, unknown>;
+      if (
+        value.kind === "quest" &&
+        value.id === source.id &&
+        value.version === source.version &&
+        (value.projectId === null || typeof value.projectId === "string")
+      )
+        quests.set(source.id, {
+          version: source.version,
+          projectId: value.projectId as string | null,
+        });
+    } catch {
+      // The source checksum was checked before this stage; malformed source
+      // projections still cannot authorize an existing quest edit.
+    }
+  }
+  return quests;
+}
+
 /**
  * Normalize a coordinator response to the canonical held proposal format.
  * The model may suggest edits, but it cannot expand the source scope or
@@ -94,20 +121,40 @@ export function normalizeCoordinatorArtifact(
   const target = scope.movement?.target;
   if (target?.kind === "existing_project") {
     const projectId = target.projectId;
+    const approvedQuests = approvedQuestSources(scope);
+    const proposalQuestIds = new Set(
+      proposal.questEdits.flatMap((edit) => [
+        edit.itemId,
+        ...(edit.targetId ? [edit.targetId] : []),
+      ]),
+    );
     const wrongProject = [
       ...proposal.projectEdits,
       ...proposal.questEdits,
       ...proposal.prerequisiteEdits,
     ].some((edit) => {
-      if (edit.kind === "project" && !edit.targetId) return true;
-      if (edit.targetId && edit.targetId !== projectId) return true;
       const payload = edit.payload as Record<string, unknown>;
+      if (edit.kind === "project")
+        return !edit.targetId || edit.targetId !== projectId;
+      if (edit.kind === "milestone") return payload.projectId !== projectId;
+      if (edit.kind === "quest") {
+        if (edit.targetId) {
+          const approved = approvedQuests.get(edit.targetId);
+          return (
+            !approved ||
+            approved.projectId !== projectId ||
+            edit.expectedVersion !== approved.version
+          );
+        }
+        return payload.projectId !== projectId;
+      }
+      if (payload.projectId !== projectId) return true;
+      const questIds = new Set([...approvedQuests.keys(), ...proposalQuestIds]);
       return (
-        (edit.kind === "quest" &&
-          typeof payload.projectId === "string" &&
-          payload.projectId !== projectId) ||
-        (edit.kind === "milestone" && payload.projectId !== projectId) ||
-        (edit.kind === "prerequisite" && payload.projectId !== projectId)
+        typeof payload.questId !== "string" ||
+        typeof payload.prerequisiteQuestId !== "string" ||
+        !questIds.has(payload.questId) ||
+        !questIds.has(payload.prerequisiteQuestId)
       );
     });
     if (wrongProject)
