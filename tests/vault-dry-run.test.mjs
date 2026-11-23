@@ -39,8 +39,14 @@ test("M26 pilot is byte-stable twice and keeps attachment evidence private", asy
   t.after(() => rm(root, { recursive: true, force: true }));
   const first = await run(fixture, root, "first");
   const second = await run(fixture, root, "second");
-  assert.deepEqual(first.privateReport, second.privateReport);
-  assert.deepEqual(first.portableReport, second.portableReport);
+  assert.deepEqual(
+    await readFile(first.privateOutput),
+    await readFile(second.privateOutput),
+  );
+  assert.deepEqual(
+    await readFile(first.portableOutput),
+    await readFile(second.portableOutput),
+  );
   assert.equal(first.privateReport.statuses.ambiguous, 2);
   assert.equal(first.privateReport.statuses.hashedAttachments, 1);
   assert.equal(
@@ -54,7 +60,7 @@ test("M26 pilot is byte-stable twice and keeps attachment evidence private", asy
   );
 });
 
-test("prior manifest proposes only checksum-backed explicit-ID renames", async (t) => {
+test("prior manifest proposes an unchanged explicit-ID rename", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-rename-"));
   const vault = path.join(root, "vault");
   await cp(fixture, vault, { recursive: true });
@@ -72,6 +78,31 @@ test("prior manifest proposes only checksum-backed explicit-ID renames", async (
   assert.equal(second.privateReport.renameCandidates[0].to, "renamed.md");
 });
 
+test("only unique unchanged bytes justify a path-keyed rename proposal", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-path-rename-"));
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(path.join(vault, "old.md"), "Unique synthetic text.\n");
+  await writeFile(path.join(vault, "copy-a.md"), "Shared synthetic text.\n");
+  await writeFile(path.join(vault, "copy-b.md"), "Shared synthetic text.\n");
+  const before = await run(vault, root, "before");
+  await rename(path.join(vault, "old.md"), path.join(vault, "new.md"));
+  await rename(path.join(vault, "copy-a.md"), path.join(vault, "copy-c.md"));
+  const after = await run(vault, root, "after", before.privateOutput);
+  assert.deepEqual(after.privateReport.renameCandidates, [
+    {
+      kind: "note",
+      fromKey: "note:path:old.md",
+      toKey: "note:path:new.md",
+      from: "old.md",
+      to: "new.md",
+      evidence: "unique-unchanged-note-bytes",
+      status: "proposed",
+    },
+  ]);
+});
+
 test("changed unkeyed tasks stay unresolved and duplicate explicit IDs collide", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-review-"));
   const vault = path.join(root, "vault");
@@ -82,7 +113,7 @@ test("changed unkeyed tasks stay unresolved and duplicate explicit IDs collide",
   );
   await writeFile(
     path.join(vault, "duplicate-b.md"),
-    "---\nid: same-id\n---\nB\n",
+    "---\nid: SAME-ID\n---\nB\n",
   );
   t.after(() => rm(root, { recursive: true, force: true }));
   const first = await run(vault, root, "first");
@@ -96,6 +127,11 @@ test("changed unkeyed tasks stay unresolved and duplicate explicit IDs collide",
   assert.ok(
     second.privateReport.collisions.some(
       (item) => item.type === "note-id" && item.id === "same-id",
+    ),
+  );
+  assert.ok(
+    !second.privateReport.records.some(({ sourcePath }) =>
+      ["duplicate-a.md", "duplicate-b.md"].includes(sourcePath),
     ),
   );
   assert.ok(
@@ -122,7 +158,10 @@ test("typed note and task IDs survive inert Markdown filtering", async (t) => {
   );
   assert.ok(
     result.privateReport.records.some(
-      (record) => record.key === "task:id:task-42",
+      (record) =>
+        record.identity?.type === "task-id" &&
+        record.identity.value === "task-42" &&
+        record.destination.parentKey === "note:id:note-42",
     ),
   );
   assert.ok(
@@ -135,6 +174,47 @@ test("typed note and task IDs survive inert Markdown filtering", async (t) => {
       (relationship) =>
         relationship.fragment === "^task-42" &&
         relationship.status === "resolved",
+    ),
+  );
+});
+
+test("task keys survive toggles and insertion while the pilot mapping stays scoped", async (t) => {
+  const root = await mkdtemp(
+    path.join(tmpdir(), "momentum-m26-task-identity-"),
+  );
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    path.join(vault, "another.md"),
+    "- [ ] Draft the first migration task\n",
+  );
+  const before = await run(vault, root, "before");
+  const taskByPilot = ({ privateReport }) =>
+    privateReport.records.find(
+      (record) => record.destination.pilotKey === "alpha-task",
+    );
+  assert.equal(taskByPilot(before).sourcePath, "projects/Project Alpha.md");
+  assert.ok(
+    !before.privateReport.records.find(
+      ({ sourcePath, kind }) => sourcePath === "another.md" && kind === "task",
+    ).destination.pilotKey,
+  );
+  const alpha = path.join(vault, "projects", "Project Alpha.md");
+  const text = await readFile(alpha, "utf8");
+  await writeFile(
+    alpha,
+    text.replace(
+      "- [ ] Draft the first migration task",
+      "- [ ] Inserted earlier\n- [x] Draft the first migration task",
+    ),
+  );
+  const after = await run(vault, root, "after", before.privateOutput);
+  assert.equal(taskByPilot(after).key, taskByPilot(before).key);
+  assert.equal(taskByPilot(after).task.toggle, "x");
+  assert.ok(
+    !after.privateReport.unresolved.some(
+      ({ reason }) => reason === "changed-unkeyed-task",
     ),
   );
 });

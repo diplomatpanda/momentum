@@ -394,6 +394,19 @@ function uniqueCandidates(values) {
   return [...new Set(values)].sort(cmp);
 }
 
+function indexRecord(index, key, record) {
+  let entries = index.get(key);
+  if (!entries) {
+    entries = [];
+    index.set(key, entries);
+  }
+  entries.push(record);
+}
+
+function identityText(value) {
+  return clean(value).normalize("NFC").toLocaleLowerCase("en-US");
+}
+
 function buildRecords(files) {
   const markdown = files.filter((file) =>
     ["md", "markdown"].includes(file.extension),
@@ -401,6 +414,7 @@ function buildRecords(files) {
   const notes = [];
   const pathCollisions = [];
   const pathIndex = new Map();
+  const idIndex = new Map();
   for (const file of markdown) {
     if (file.text === null) continue;
     const decoded = file.text;
@@ -427,10 +441,8 @@ function buildRecords(files) {
       tasks: taskRows(body),
     };
     notes.push(note);
-    const lookup = keyText(file.path);
-    const existing = pathIndex.get(lookup) ?? [];
-    existing.push(note);
-    pathIndex.set(lookup, existing);
+    indexRecord(pathIndex, file.lookupPath, note);
+    if (explicit) indexRecord(idIndex, identityText(explicit), note);
   }
   for (const [lookup, rows] of pathIndex)
     if (rows.length > 1)
@@ -440,10 +452,6 @@ function buildRecords(files) {
         paths: rows.map((row) => row.file.path).sort(cmp),
         reason: "case-or-unicode-normalization-collision",
       });
-  const idIndex = new Map();
-  for (const note of notes)
-    if (note.explicit)
-      idIndex.set(note.explicit, [...(idIndex.get(note.explicit) ?? []), note]);
   const idCollisions = [...idIndex.entries()]
     .filter(([, rows]) => rows.length > 1)
     .map(([id, rows]) => ({
@@ -454,15 +462,22 @@ function buildRecords(files) {
     }));
   const recordByNote = new Map();
   const records = [];
+  const taskCollisions = [];
   for (const note of notes.sort((a, b) =>
     cmp(a.file.lookupPath, b.file.lookupPath),
   )) {
-    const explicitUnique =
-      note.explicit && idIndex.get(note.explicit)?.length === 1;
-    const identity = explicitUnique
-      ? { type: "note-id", value: note.explicit }
+    const explicitId = note.explicit && identityText(note.explicit);
+    if (
+      pathIndex.get(note.file.lookupPath).length !== 1 ||
+      (explicitId && idIndex.get(explicitId).length !== 1)
+    )
+      continue;
+    const identity = explicitId
+      ? { type: "note-id", value: explicitId }
       : { type: "note-path", value: note.file.lookupPath };
-    const key = `note:${identity.type === "note-id" ? `id:${keyText(identity.value)}` : `path:${identity.value}`}`;
+    const key = explicitId
+      ? `note:id:${explicitId}`
+      : `note:path:${identity.value}`;
     const record = {
       kind: "note",
       key,
@@ -480,27 +495,35 @@ function buildRecords(files) {
   }
   for (const note of notes) {
     const parent = recordByNote.get(note);
-    const textCounts = new Map();
-    for (const task of note.tasks)
-      textCounts.set(
-        keyText(task.text),
-        (textCounts.get(keyText(task.text)) ?? 0) + 1,
-      );
+    if (!parent) continue;
+    const taskIndex = new Map();
     for (const task of note.tasks) {
-      const explicitUnique =
-        task.explicitId &&
-        notes.flatMap((candidate) =>
-          candidate.tasks.filter((row) => row.explicitId === task.explicitId),
-        ).length === 1;
-      const identity = explicitUnique
-        ? { type: "task-id", value: task.explicitId }
+      const identity = task.explicitId
+        ? { type: "task-id", value: identityText(task.explicitId) }
         : {
             type: "task-fallback",
-            value: `${parent.key}|${task.text}|${task.toggle}|${task.line}`,
+            value: identityText(task.text),
           };
+      const key = `task:${textSha(JSON.stringify([parent.key, identity.type, identity.value]))}`;
+      indexRecord(taskIndex, key, { identity, task });
+    }
+    for (const [key, entries] of taskIndex) {
+      if (entries.length > 1) {
+        taskCollisions.push({
+          type: entries[0].identity.type,
+          paths: [parent.sourcePath],
+          lines: entries.map(({ task }) => task.line),
+          reason:
+            entries[0].identity.type === "task-id"
+              ? "duplicate-explicit-task-id"
+              : "duplicate-unkeyed-task-text",
+        });
+        continue;
+      }
+      const [{ identity, task }] = entries;
       const record = {
         kind: "task",
-        key: `task:${identity.type === "task-id" ? `id:${keyText(identity.value)}` : textSha(identity.value)}`,
+        key,
         sourcePath: note.file.path,
         checksum: textSha(`${task.toggle}\n${task.text}`),
         contentFamily: "task",
@@ -511,8 +534,6 @@ function buildRecords(files) {
         flags: [],
       };
       if (!task.explicitId) record.flags.push("unkeyed-task");
-      if ((textCounts.get(keyText(task.text)) ?? 0) > 1)
-        record.flags.push("duplicate-task-text");
       records.push(record);
     }
   }
@@ -521,7 +542,7 @@ function buildRecords(files) {
     notes,
     records,
     recordByNote,
-    collisions: [...pathCollisions, ...idCollisions],
+    collisions: [...pathCollisions, ...idCollisions, ...taskCollisions],
   };
 }
 
@@ -531,77 +552,82 @@ function resolveRelationships(files, built) {
   const basenameIndex = new Map();
   const aliasIndex = new Map();
   for (const note of notes) {
-    const record = recordByNote.get(note);
-    const full = keyText(note.file.path)
-      .replace(/\.md(own)?$/i, "")
-      .replace(/\.markdown$/i, "");
+    const filePath = note.file.lookupPath;
+    const full = filePath.replace(/\.(?:md|markdown)$/i, "");
     const base = keyText(path.posix.basename(full));
-    for (const value of [full, `${full}.md`])
-      pathIndex.set(value, [...(pathIndex.get(value) ?? []), record]);
-    basenameIndex.set(base, [...(basenameIndex.get(base) ?? []), record]);
+    for (const value of [full, filePath]) indexRecord(pathIndex, value, note);
+    indexRecord(basenameIndex, base, note);
     for (const alias of note.aliases)
-      aliasIndex.set(keyText(alias), [
-        ...(aliasIndex.get(keyText(alias)) ?? []),
-        record,
-      ]);
+      indexRecord(aliasIndex, keyText(alias), note);
   }
   const relationships = [];
   const unresolved = [];
   const attachments = [];
   for (const note of notes) {
     const source = recordByNote.get(note);
+    if (!source) continue;
     const links = /!?\[\[([^\]\n]+)\]\]/g;
     let match;
     while ((match = links.exec(note.body))) {
       const embedded = note.body[match.index] === "!";
       const split = splitLink(match[1]);
       const targetKey = keyText(split.target);
-      const explicit =
-        /^(?:\.\.?[\\/]|[\\/])/.test(split.target) || targetKey.includes("/");
+      const target = split.target.replaceAll("\\", "/");
+      const unsafe = /^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(target);
+      const relativeOnly = /^(?:\.\/|\.\.\/)/.test(target);
+      const pathKeys =
+        unsafe || !target
+          ? []
+          : [
+              ...(!relativeOnly ? [path.posix.normalize(target)] : []),
+              path.posix.join(path.posix.dirname(note.file.path), target),
+            ]
+              .filter((value) => value !== ".." && !value.startsWith("../"))
+              .map(keyText);
+      const simpleName = !unsafe && !target.includes("/");
+      const possibleNotes = [
+        ...new Set([
+          ...(!target && split.fragment ? [note] : []),
+          ...pathKeys.flatMap((key) => pathIndex.get(key) ?? []),
+          ...(simpleName ? (basenameIndex.get(targetKey) ?? []) : []),
+          ...(simpleName ? (aliasIndex.get(targetKey) ?? []) : []),
+        ]),
+      ];
       const candidates = uniqueCandidates(
-        [
-          ...(pathIndex.get(
-            explicit
-              ? keyText(
-                  path.posix.join(
-                    path.posix.dirname(note.file.path),
-                    split.target,
-                  ),
-                )
-              : targetKey,
-          ) ?? []),
-          ...(explicit ? [] : (basenameIndex.get(targetKey) ?? [])),
-          ...(explicit ? [] : (aliasIndex.get(targetKey) ?? [])),
-        ].map((record) => record.key),
+        possibleNotes.flatMap((candidate) => {
+          const record = recordByNote.get(candidate);
+          return record ? [record.key] : [];
+        }),
       );
-      const directPath = keyText(path.posix.normalize(split.target));
-      const relativePath = keyText(
-        path.posix.normalize(
-          path.posix.join(path.posix.dirname(note.file.path), split.target),
-        ),
-      );
-      const attachmentCandidate = embedded
-        ? files.find(
+      const media = embedded
+        ? files.filter(
             (file) =>
-              file.lookupPath === directPath ||
-              file.lookupPath === relativePath ||
-              file.lookupPath === `${directPath}.md` ||
-              file.lookupPath === `${relativePath}.md`,
+              !["md", "markdown"].includes(file.extension) &&
+              pathKeys.includes(file.lookupPath),
           )
-        : null;
+        : [];
+      const attachmentCandidate =
+        media.length === 1 && !possibleNotes.length ? media[0] : null;
       let status =
-        embedded && attachmentCandidate
-          ? "resolved"
-          : candidates.length === 1
+        possibleNotes.length + media.length > 1
+          ? "ambiguous"
+          : attachmentCandidate || candidates.length === 1
             ? "resolved"
-            : candidates.length > 1
-              ? "ambiguous"
-              : "unresolved";
-      let reason = status === "unresolved" ? "missing-target" : null;
-      if (candidates.length === 1 && split.fragment) {
-        const targetNote = notes.find(
-          (candidate) => recordByNote.get(candidate).key === candidates[0],
-        );
+            : "unresolved";
+      let reason =
+        status !== "unresolved"
+          ? null
+          : unsafe
+            ? "unsafe-target"
+            : possibleNotes.length
+              ? "identity-collision"
+              : "missing-target";
+      if (
+        status === "resolved" &&
+        possibleNotes.length === 1 &&
+        split.fragment
+      ) {
+        const targetNote = possibleNotes[0];
         const fragmentKey = keyText(split.fragment.replace(/^\^/, ""));
         const anchorFound = split.fragment.startsWith("^")
           ? targetNote.anchors.blocks.has(fragmentKey)
@@ -620,12 +646,19 @@ function resolveRelationships(files, built) {
         label: split.label,
         relationType: embedded ? "embed" : "link",
         candidates,
+        candidatePaths: uniqueCandidates([
+          ...possibleNotes.map((candidate) => candidate.file.path),
+          ...media.map((file) => file.path),
+        ]),
         status,
         ...(reason ? { reason } : {}),
       };
       relationships.push(relation);
       if (status !== "resolved") unresolved.push(relation);
-      if (embedded) {
+      if (
+        embedded &&
+        (media.length || (path.extname(target) && !possibleNotes.length))
+      ) {
         if (attachmentCandidate)
           attachments.push({
             sourceKey: source.key,
@@ -668,45 +701,61 @@ function validatePrior(prior, current, sourceNamespace, batchScope) {
     prior.schemaVersion !== SCHEMA_VERSION ||
     prior.tool !== TOOL ||
     prior.batch?.sourceNamespace !== sourceNamespace ||
-    prior.batch?.scope !== batchScope
+    prior.batch?.scope !== batchScope ||
+    !Array.isArray(prior.records) ||
+    !Array.isArray(prior.source?.files)
   )
     fail("invalid-prior-manifest");
-  const oldRecords = Array.isArray(prior.records) ? prior.records : [];
+  const oldByKey = new Map();
+  const oldByChecksum = new Map();
+  const oldTasksByPath = new Map();
+  for (const record of prior.records) {
+    if (
+      !record ||
+      !["note", "task"].includes(record.kind) ||
+      typeof record.key !== "string" ||
+      typeof record.sourcePath !== "string" ||
+      !/^[a-f0-9]{64}$/.test(record.checksum) ||
+      oldByKey.has(record.key)
+    )
+      fail("invalid-prior-record");
+    oldByKey.set(record.key, record);
+    if (record.kind === "note")
+      indexRecord(oldByChecksum, record.checksum, record);
+    else if (record.identity?.type === "task-fallback")
+      indexRecord(oldTasksByPath, keyText(record.sourcePath), record);
+  }
+  const oldSourceHashes = countNoteHashes(prior.source.files);
+  const newSourceHashes = countNoteHashes(current.files);
+  const newKeys = new Set(current.records.map(({ key }) => key));
   const renameCandidates = [];
   const changedUnkeyedTasks = [];
   for (const record of current.records) {
-    const sameIdentity = oldRecords.filter(
-      (old) =>
-        old.kind === record.kind &&
-        record.identity?.type?.endsWith("id") &&
-        old.identity?.type === record.identity.type &&
-        old.identity.value === record.identity.value,
-    );
-    for (const old of sameIdentity)
+    const old = oldByKey.get(record.key);
+    if (record.kind === "note") {
       if (
+        old &&
         old.sourcePath !== record.sourcePath &&
         old.checksum === record.checksum
       )
-        renameCandidates.push({
-          kind: record.kind,
-          key: record.key,
-          from: old.sourcePath,
-          to: record.sourcePath,
-          evidence: "same-explicit-id-and-checksum",
-          status: "proposed",
-        });
-    if (record.kind === "task" && record.identity?.type === "task-fallback") {
-      const oldTasks = oldRecords.filter(
-        (old) => old.kind === "task" && old.sourcePath === record.sourcePath,
-      );
+        renameCandidates.push(
+          renameCandidate(old, record, "same-identity-and-checksum"),
+        );
+      const [candidate] = oldByChecksum.get(record.checksum) ?? [];
       if (
-        oldTasks.length &&
-        !oldTasks.some(
-          (old) =>
-            old.task?.text === record.task?.text &&
-            old.task?.toggle === record.task?.toggle,
-        )
+        !old &&
+        record.identity.type === "note-path" &&
+        candidate?.identity?.type === "note-path" &&
+        !newKeys.has(candidate.key) &&
+        oldSourceHashes.get(record.checksum) === 1 &&
+        newSourceHashes.get(record.checksum) === 1
       )
+        renameCandidates.push(
+          renameCandidate(candidate, record, "unique-unchanged-note-bytes"),
+        );
+    } else if (record.identity.type === "task-fallback" && !old) {
+      const oldTasks = oldTasksByPath.get(keyText(record.sourcePath)) ?? [];
+      if (oldTasks.some(({ key }) => !newKeys.has(key)))
         changedUnkeyedTasks.push({
           key: record.key,
           sourcePath: record.sourcePath,
@@ -716,6 +765,61 @@ function validatePrior(prior, current, sourceNamespace, batchScope) {
     }
   }
   return { renameCandidates, changedUnkeyedTasks };
+}
+
+function countNoteHashes(files) {
+  const counts = new Map();
+  for (const { extension, sha256 } of files) {
+    if (["md", "markdown"].includes(extension))
+      counts.set(sha256, (counts.get(sha256) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function renameCandidate(old, current, evidence) {
+  return {
+    kind: current.kind,
+    fromKey: old.key,
+    toKey: current.key,
+    from: old.sourcePath,
+    to: current.sourcePath,
+    evidence,
+    status: "proposed",
+  };
+}
+
+function mapPilot(records, pilot) {
+  const projectPaths = new Set((pilot.projectSources ?? []).map(keyText));
+  const candidatesByProject = new Map();
+  for (const record of records) {
+    const projectPath = keyText(record.sourcePath);
+    if (record.kind === "note" && projectPaths.has(projectPath)) {
+      record.contentFamily = "project";
+      record.disposition = "usable-in-momentum";
+      record.destination = { type: "project" };
+    }
+    if (record.kind === "task")
+      indexRecord(candidatesByProject, projectPath, record);
+  }
+  const unresolved = [];
+  for (const { key, projectSource, checkbox } of pilot.quests ?? []) {
+    const candidates = (
+      candidatesByProject.get(keyText(projectSource)) ?? []
+    ).filter(({ task }) => identityText(task.text) === identityText(checkbox));
+    if (candidates.length === 1 && !candidates[0].destination.pilotKey)
+      candidates[0].destination.pilotKey = key;
+    else
+      unresolved.push({
+        pilotKey: key,
+        sourcePath: projectSource,
+        candidates: candidates.map(({ key: candidateKey }) => candidateKey),
+        reason: candidates.length
+          ? "ambiguous-pilot-task"
+          : "missing-pilot-task",
+        status: "unresolved",
+      });
+  }
+  return unresolved;
 }
 
 function portable(report) {
@@ -762,33 +866,17 @@ async function main() {
     : null;
   const history = validatePrior(
     prior,
-    { records: built.records },
+    { records: built.records, files: collected.files },
     sourceNamespace,
     batchScope,
   );
-  const projectPaths = new Set((pilot.projectSources ?? []).map(keyText));
-  const questTexts = new Set(
-    (pilot.quests ?? []).map((quest) => keyText(quest.checkbox)),
-  );
-  for (const record of built.records) {
-    if (
-      record.kind === "note" &&
-      projectPaths.has(keyText(record.sourcePath))
-    ) {
-      record.contentFamily = "project";
-      record.disposition = "usable-in-momentum";
-      record.destination = { type: "project" };
-    }
-    if (record.kind === "task" && questTexts.has(keyText(record.task.text)))
-      record.destination = {
-        type: "quest",
-        parentKey: `note:path:${keyText(record.sourcePath)}`,
-      };
-  }
   const records = built.records;
-  const unresolved = [...links.unresolved, ...history.changedUnkeyedTasks].sort(
-    (a, b) => cmp(JSON.stringify(a), JSON.stringify(b)),
-  );
+  const unmapped = mapPilot(records, pilot);
+  const unresolved = [
+    ...links.unresolved,
+    ...history.changedUnkeyedTasks,
+    ...unmapped,
+  ].sort((a, b) => cmp(JSON.stringify(a), JSON.stringify(b)));
   const report = {
     schemaVersion: SCHEMA_VERSION,
     tool: TOOL,

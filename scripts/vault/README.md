@@ -32,12 +32,14 @@ workspace records or copies attachment bytes:
 node scripts/vault/dry-run.mjs --snapshot "$SNAPSHOT" --pilot docs/vault-audit/pilot.json --private-output "$EVIDENCE/dry-private.json" --portable-output "$EVIDENCE/dry-aggregate.json"
 ```
 
-Private records use typed deterministic source keys. Explicit note/task IDs are
-preferred; otherwise normalized relative paths and checkbox text/toggle spans
-are retained as a reviewable fallback. Duplicate IDs, path collisions,
+Private records use typed deterministic source keys. Explicit note IDs and
+note-scoped task block IDs take precedence. A task without an ID uses its
+parent key and unique normalized text, so checkbox toggles and line shifts
+preserve identity. Duplicate IDs, path collisions,
 ambiguous aliases, missing heading/block targets, duplicate task text and
 changed unkeyed tasks remain visible. A prior private manifest can be supplied
-with `--prior-manifest`; only a unique explicit-ID plus unchanged-checksum move
-is proposed as a rename. Attachments are represented by source-relative path,
+with `--prior-manifest`. A rename proposal needs unchanged bytes and a shared
+identity or a unique old and new checksum match. It retains both keys for owner
+review. Attachments are represented by source-relative path,
 size and SHA-256 only. Portable output contains schema/tool, counts and status
 totals, with no source names, content, paths, hashes, batch IDs or timestamps.
