@@ -70,7 +70,7 @@ function safeDatabaseTimestamp(value: DatabaseTimestamp | null, label: string) {
 
 const BATCH_TRANSITIONS: Record<string, readonly string[]> = {
   pending: ["applying", "blocked"],
-  applying: ["applied", "reconciling", "blocked"],
+  applying: ["reconciling", "blocked"],
   reconciling: ["applying", "rolled_back", "blocked"],
   applied: [],
   rolled_back: [],
@@ -776,6 +776,14 @@ export async function finalizeSyntheticApplyInTransaction(
     );
     const receipt = receipts[0];
     const proof = proofs[0];
+    // Insert-time validation bound each immutable proof to its active fence.
+    // A reclaimed batch may finish work already committed by an earlier fence.
+    const proofFence = proof
+      ? safeDatabaseInteger(
+          proof.lease_fence,
+          "apply receipt proof lease fence",
+        )
+      : 0;
     if (
       receipts.length !== 1 ||
       proofs.length !== 1 ||
@@ -786,10 +794,8 @@ export async function finalizeSyntheticApplyInTransaction(
       receipt.before_fingerprint !== snapshotChecksum(row.before_snapshot!) ||
       receipt.after_fingerprint !== snapshotChecksum(row.after_snapshot!) ||
       proof.request_id !== receipt.request_id ||
-      safeDatabaseInteger(
-        proof.lease_fence,
-        "apply receipt proof lease fence",
-      ) !== batch.leaseFence ||
+      proofFence < 1 ||
+      proofFence > batch.leaseFence ||
       proof.canonical_apply_hash !== receipt.receipt_checksum
     )
       throw new SyntheticImportLeaseError("incomplete-apply-proof");
@@ -1082,7 +1088,7 @@ export async function transitionSyntheticBatchInTransaction(
   if (!BATCH_TRANSITIONS[input.fromState]?.includes(input.toState))
     throw new SyntheticImportLeaseError("batch-conflict");
   const rows = await tx.unsafe<RawBatch[]>(
-    "UPDATE import_batches SET state=$1, lease_owner=CASE WHEN $1 IN ('applied','rolled_back','blocked') THEN NULL ELSE lease_owner END, lease_expires_at=CASE WHEN $1 IN ('applied','rolled_back','blocked') THEN NULL ELSE lease_expires_at END, applied_at=CASE WHEN $1='applied' THEN now() ELSE applied_at END, reconciled_at=CASE WHEN $1='reconciling' THEN now() ELSE reconciled_at END, rolled_back_at=CASE WHEN $1='rolled_back' THEN now() ELSE rolled_back_at END, updated_at=now() WHERE id=$2 AND owner_key='local' AND state=$3 AND lease_owner=$4 AND lease_fence=$5 RETURNING *",
+    "UPDATE import_batches SET state=$1, lease_owner=CASE WHEN $1 IN ('rolled_back','blocked') THEN NULL ELSE lease_owner END, lease_expires_at=CASE WHEN $1 IN ('rolled_back','blocked') THEN NULL ELSE lease_expires_at END, reconciled_at=CASE WHEN $1='reconciling' THEN now() ELSE reconciled_at END, rolled_back_at=CASE WHEN $1='rolled_back' THEN now() ELSE rolled_back_at END, updated_at=now() WHERE id=$2 AND owner_key='local' AND state=$3 AND lease_owner=$4 AND lease_fence=$5 AND lease_expires_at > now() RETURNING *",
     [
       input.toState,
       input.batchId,

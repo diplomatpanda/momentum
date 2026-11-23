@@ -1,8 +1,8 @@
 # M26-03 — Owner-confirmed synthetic rollback contract
 
-Status: additive apply-proof gate implemented. Migration `0029` and the DAL
-proof readback/compatibility path are implemented; finalization, rollback
-inverse, vault access, provider access, and asset deletion remain future work.
+Status: migration `0029`, proof readback, and fenced apply finalization are
+staged for disposable database verification. The rollback inverse, real vault
+access, and asset deletion remain separate release gates.
 
 This contract defines how an owner may explicitly roll back an already applied
 synthetic batch. It is limited to the M26 fixture ledger and the canonical rows
@@ -92,6 +92,12 @@ only in the same transaction that clears the lease. A batch already marked
 snapshot is an old incomplete batch and is not rollback-eligible; reject it
 with a bounded `incomplete-apply-proof`/`batch-conflict` outcome. Never infer,
 backfill, or trust a proof from mutable rows after the fact.
+
+On an interrupted apply, a new active lease can finish the batch using
+immutable entry proofs inserted under earlier fences of the same batch. An
+entry still needs exact receipt, snapshot, and plan identity. The finalization
+transaction requires the current active fence and rejects proof fences beyond
+it. The generic state transition cannot mark a batch applied.
 
 Therefore a rollback cannot call the current generic transition or lease
 assertion while the batch is `applied`. The smallest safe evolution is a
@@ -358,10 +364,8 @@ recovery fence.
 
 ## Smallest additive evolution before implementation
 
-The first gate above is intentionally limited. No apply finalizer, rollback
-inverse, filesystem mutation, or automatic cleanup is authorized yet. Before
-those later code changes, the implementation review should choose the
-following minimum additive surface:
+The staged finalizer covers the apply proof boundary. The remaining rollback
+implementation and release review must cover the following additive surface:
 
 1. Add a dedicated rollback-request/recovery DAL command. It must special-case
    `applied -> reconciling`, preserve generic `applied` terminal behavior, and

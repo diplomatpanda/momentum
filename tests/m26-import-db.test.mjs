@@ -811,7 +811,7 @@ test(
 );
 
 test(
-  "M26 finalizer attests real workspace, canonical, and attachment writers",
+  "M26 finalizer attests the representative batch after an interrupted apply",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
   async (t) => {
     const previousDatabaseUrl = process.env.DATABASE_URL;
@@ -843,14 +843,15 @@ test(
           scope,
           sourceFingerprint: synthetic.M26_SYNTHETIC_SOURCE_FINGERPRINT,
           manifestChecksum: synthetic.M26_SYNTHETIC_MANIFEST_CHECKSUM,
-          entries: [
-            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[0],
-            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[2],
-            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[3],
-            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[7],
-          ],
+          entries: synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR,
         });
-        const expectedCounts = { projects: 1, notes: 2, attachments: 1 };
+        const expectedCounts = {
+          projects: 2,
+          quests: 2,
+          notes: 2,
+          links: 3,
+          attachments: 1,
+        };
         const started = await database.sql.begin((tx) =>
           ledger.beginSyntheticApplyInTransaction(tx, {
             scope,
@@ -860,7 +861,7 @@ test(
             leaseMs: 60_000,
           }),
         );
-        const lease = {
+        const originalLease = {
           plan,
           batchId: plan.batch.id,
           leaseOwner: "finalizer-e2e",
@@ -885,13 +886,13 @@ test(
             .then((bytes) => bytes.toString("utf8")),
         };
         await database.sql.begin((tx) =>
-          workspace.applySyntheticWorkspaceInTransaction(tx, lease),
+          workspace.applySyntheticWorkspaceInTransaction(tx, originalLease),
         );
         await assert.rejects(
           (async () => {
             await database.sql.begin((tx) =>
               canonical.applySyntheticCanonicalNotesInTransaction(tx, {
-                ...lease,
+                ...originalLease,
                 sourceBodies,
               }),
             );
@@ -899,13 +900,57 @@ test(
           })(),
           /lost commit response/,
         );
+        await database.sql`
+          UPDATE import_batches SET lease_expires_at=now()-interval '1 second'
+          WHERE id=${plan.batch.id}
+        `;
+        await assert.rejects(
+          database.sql.begin((tx) =>
+            ledger.transitionSyntheticBatchInTransaction(tx, {
+              ...originalLease,
+              fromState: "applying",
+              toState: "reconciling",
+            }),
+          ),
+          (error) => error?.code === "stale-fence",
+        );
+        const resumed = await database.sql.begin((tx) =>
+          ledger.claimSyntheticBatchLeaseInTransaction(tx, {
+            batchId: plan.batch.id,
+            leaseOwner: "finalizer-recovery",
+            leaseMs: 60_000,
+          }),
+        );
+        const lease = {
+          plan,
+          batchId: plan.batch.id,
+          leaseOwner: resumed.leaseOwner,
+          leaseFence: resumed.leaseFence,
+        };
+        assert.equal(lease.leaseFence, originalLease.leaseFence + 1);
+        await assert.rejects(
+          database.sql.begin((tx) =>
+            workspace.applySyntheticWorkspaceInTransaction(tx, originalLease),
+          ),
+          (error) => error?.code === "stale-fence",
+        );
+        const replayedWork = await database.sql.begin((tx) =>
+          workspace.applySyntheticWorkspaceInTransaction(tx, lease),
+        );
+        assert.equal(replayedWork.length, 4);
         const replayedNotes = await database.sql.begin((tx) =>
           canonical.applySyntheticCanonicalNotesInTransaction(tx, {
             ...lease,
             sourceBodies,
           }),
         );
-        assert.equal(replayedNotes.length, 2);
+        assert.equal(replayedNotes.length, 5);
+        assert.deepEqual(
+          replayedNotes
+            .filter((entry) => entry.result === "unresolved")
+            .map((entry) => entry.destinationId),
+          [null, null],
+        );
         const embedNote = plan.entries.find(
           (entry) => entry.sourceKey === "vault:notes/Embed Note.md",
         );
@@ -972,6 +1017,18 @@ test(
         assert.equal(applied.state, "applied");
         assert.match(applied.applyReceiptChecksum, /^[0-9a-f]{64}$/);
         assert.equal(applied.leaseOwner, null);
+        const [coverage] = await database.sql`
+          SELECT count(*)::int AS proofs,
+            count(*) FILTER (WHERE p.lease_fence=${originalLease.leaseFence})::int AS retained,
+            count(*) FILTER (WHERE e.status='unresolved' AND e.destination_id IS NULL)::int AS unresolved
+          FROM import_apply_receipt_proofs p
+          JOIN import_ledger_entries e ON e.id=p.entry_id AND e.batch_id=p.batch_id
+          WHERE p.batch_id=${plan.batch.id}
+        `;
+        assert.deepEqual(
+          { ...coverage },
+          { proofs: 10, retained: 9, unresolved: 2 },
+        );
       },
     );
     if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
@@ -1223,18 +1280,30 @@ test(
         }),
       );
       const activeFence = recovered.leaseFence;
-      const applied = await database.sql.begin((tx) =>
+      await assert.rejects(
+        database.sql.begin((tx) =>
+          ledger.transitionSyntheticBatchInTransaction(tx, {
+            batchId: plan.batch.id,
+            fromState: "applying",
+            toState: "applied",
+            leaseOwner: "m26-db-test",
+            leaseFence: activeFence,
+          }),
+        ),
+        (error) => error?.code === "batch-conflict",
+      );
+      const blocked = await database.sql.begin((tx) =>
         ledger.transitionSyntheticBatchInTransaction(tx, {
           batchId: plan.batch.id,
           fromState: "applying",
-          toState: "applied",
+          toState: "blocked",
           leaseOwner: "m26-db-test",
           leaseFence: activeFence,
         }),
       );
-      assert.equal(applied.state, "applied");
-      assert.equal(applied.leaseOwner, null);
-      assert.equal(applied.leaseExpiresAt, null);
+      assert.equal(blocked.state, "blocked");
+      assert.equal(blocked.leaseOwner, null);
+      assert.equal(blocked.leaseExpiresAt, null);
       await assert.rejects(
         database.sql.begin((tx) =>
           ledger.claimSyntheticBatchLeaseInTransaction(tx, {

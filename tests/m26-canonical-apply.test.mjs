@@ -280,7 +280,7 @@ test(
         ledger.transitionSyntheticBatchInTransaction(tx, {
           batchId: plan.batch.id,
           fromState: "applying",
-          toState: "applied",
+          toState: "blocked",
           leaseOwner: "m26-canonical-test-b",
           leaseFence: recovered.leaseFence,
         }),
