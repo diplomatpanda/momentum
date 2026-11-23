@@ -13,6 +13,8 @@ export type WeeklyQuest = {
   status: QuestStatus;
   project: WeeklyProjectReference | null;
   source: LibraryReference | null;
+  followThrough: "remaining" | "newly_blocked" | "completed";
+  blocker: string | null;
 };
 
 export type WeeklySuggestion = WeeklyQuest & {
@@ -53,6 +55,16 @@ export function mondayForCivilDate(value: string): string {
   const candidate = new Date(Date.UTC(year, month - 1, day));
   const offset = (candidate.getUTCDay() + 6) % 7;
   candidate.setUTCDate(candidate.getUTCDate() - offset);
+  return [
+    candidate.getUTCFullYear(),
+    String(candidate.getUTCMonth() + 1).padStart(2, "0"),
+    String(candidate.getUTCDate()).padStart(2, "0"),
+  ].join("-");
+}
+
+export function previousMondayForWeekStart(value: string): string {
+  const [year, month, day] = value.split("-").map(Number);
+  const candidate = new Date(Date.UTC(year, month - 1, day - 7));
   return [
     candidate.getUTCFullYear(),
     String(candidate.getUTCMonth() + 1).padStart(2, "0"),
