@@ -121,6 +121,35 @@ async function rewriteRecords(bundle, rows, manifestPatch = () => {}) {
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 }
 
+async function writeMixedMediaBundle(bundle, exportFixture) {
+  await exportFixture(bundle, {
+    generatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const rows = (await readFile(join(bundle, "records.jsonl"), "utf8"))
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const attachment = rows.find((row) => row.type === "attachment");
+  const artifact = rows.find((row) => row.type === "artifact");
+  assert.ok(attachment);
+  assert.ok(artifact);
+  attachment.record.sourceRefs.push({
+    type: "artifact",
+    id: artifact.id,
+    field: "supportingFile",
+  });
+  for (const row of rows)
+    row.recordSha256 = digest(
+      canonicalJson({ type: row.type, id: row.id, record: row.record }),
+    );
+  await rewriteRecords(bundle, rows, (manifest) => {
+    manifest.attachments = rows
+      .filter((row) => row.type === "attachment")
+      .map((row) => row.record);
+  });
+  return attachment;
+}
+
 test("dry-run builds the bounded synthetic restore plan without DATABASE_URL or attachment writes", async () => {
   const root = await tempDirectory();
   const previous = process.env.DATABASE_URL;
@@ -278,6 +307,139 @@ test("composed v3 completion trail plan preserves grouping, media, relations, an
     );
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test(
+  "mixed M24 media refs in v2 and v3 fail before asset or row creation",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const formats = [
+      ["v2", exportSyntheticMediaFixture],
+      [
+        "v3",
+        (bundle, options) =>
+          exportSyntheticNoteRelationFixture(bundle, {
+            ...options,
+            media: true,
+          }),
+      ],
+    ];
+    const root = await tempDirectory();
+    try {
+      for (const [label, exportFixture] of formats) {
+        const bundle = join(root, `mixed-${label}`);
+        const assetRoot = join(root, `managed-assets-${label}`);
+        const attachment = await writeMixedMediaBundle(bundle, exportFixture);
+        await withDisposableDatabase(
+          `momentum_m20_mixed_${label}`,
+          async (database) => {
+            const plan = await buildRestorePlan(bundle);
+            assert.equal(plan.unsupportedMediaAttachments.length, 1);
+            assert.deepEqual(plan.unsupportedMediaAttachments[0], {
+              id: attachment.id,
+              sourceRefs: attachment.record.sourceRefs,
+              status: "unsupported_m24_media_source_refs",
+              reason:
+                "media source references include provenance that the current destination schema cannot persist losslessly",
+            });
+            const dryRun = await dryRunRestore(bundle);
+            assert.equal(dryRun.unsupportedMediaAttachments.length, 1);
+            await assert.rejects(
+              () =>
+                restoreToDisposable({
+                  sandbox: database.restoreSandbox,
+                  bundleDirectory: bundle,
+                  disposable: true,
+                  assetRoot,
+                }),
+              new RegExp(
+                `unsupported M24 media source references.*${attachment.id}`,
+              ),
+            );
+            await assert.rejects(
+              () => readFile(assetRoot),
+              /ENOENT|directory/i,
+            );
+            const [counts] = await database.sql`
+              SELECT
+                (SELECT count(*) FROM content_item_attachments) AS media_attachments,
+                (SELECT count(*) FROM content_asset_blobs) AS media_blobs
+            `;
+            assert.deepEqual(
+              Object.fromEntries(
+                Object.entries(counts).map(([key, value]) => [
+                  key,
+                  Number(value),
+                ]),
+              ),
+              { media_attachments: 0, media_blobs: 0 },
+            );
+          },
+        );
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("M24 media validation rejects duplicate and distinct multiple content refs", async () => {
+  const cases = [
+    ["duplicate-occurrence", (ref) => [ref, { ...ref }]],
+    [
+      "distinct-content-items",
+      (ref) => [
+        ref,
+        {
+          type: "content_item",
+          id: "00000000-0000-4000-8000-000000000031",
+          field: ref.field,
+        },
+      ],
+    ],
+  ];
+  for (const [name, sourceRefs] of cases) {
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, name);
+      await exportSyntheticNoteRelationFixture(bundle, { media: true });
+      const rows = (await readFile(join(bundle, "records.jsonl"), "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const attachment = rows.find((row) => row.type === "attachment");
+      assert.ok(attachment);
+      attachment.record.sourceRefs = sourceRefs(
+        attachment.record.sourceRefs[0],
+      );
+      for (const row of rows)
+        row.recordSha256 = digest(
+          canonicalJson({ type: row.type, id: row.id, record: row.record }),
+        );
+      await rewriteRecords(bundle, rows, (manifest) => {
+        manifest.attachments = rows
+          .filter((row) => row.type === "attachment")
+          .map((row) => row.record);
+      });
+      if (name === "duplicate-occurrence") {
+        await assert.rejects(
+          () => buildRestorePlan(bundle),
+          /duplicate media attachment source key/,
+        );
+      } else {
+        const plan = await buildRestorePlan(bundle);
+        assert.equal(plan.unsupportedMediaAttachments.length, 1);
+        assert.deepEqual(
+          plan.unsupportedMediaAttachments[0].sourceRefs,
+          attachment.record.sourceRefs,
+        );
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   }
 });
 
