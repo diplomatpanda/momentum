@@ -76,18 +76,32 @@ export async function createDisposableDatabase(
   const name = makeDatabaseName(prefix);
   const database = new URL(adminUrl);
   database.pathname = `/${name}`;
+  const databaseUrl = database.href;
   const admin = postgres(adminUrl.href, { max: 1, onnotice: () => {} });
+  const restoreConnections = new Map();
   let sql;
   let restoreSandbox;
   let created = false;
+
+  async function openRestoreSandbox() {
+    const client = postgres(databaseUrl, { max: 1, prepare: false });
+    try {
+      const capability = await attestRestoreConnection(client, name);
+      restoreConnections.set(capability, client);
+      return capability;
+    } catch (error) {
+      await client.end({ timeout: 5 });
+      throw error;
+    }
+  }
 
   try {
     await admin.unsafe(`CREATE DATABASE ${quoteIdentifier(name)}`);
     created = true;
     sql = postgres(database.href, {
-      ...sqlOptions,
-      max: 1,
+      max: 2,
       prepare: false,
+      ...sqlOptions,
     });
     if (migrate) {
       await execute(process.execPath, [migrationScript], {
@@ -95,7 +109,8 @@ export async function createDisposableDatabase(
         windowsHide: true,
       });
     }
-    restoreSandbox = await attestRestoreConnection(sql, name);
+    if (name.startsWith("momentum_m20_"))
+      restoreSandbox = await openRestoreSandbox();
   } catch (error) {
     const cleanupErrors = [];
     await endClient(sql, cleanupErrors);
@@ -112,9 +127,6 @@ export async function createDisposableDatabase(
     if (cleanupErrors.length) error.cleanupErrors = cleanupErrors;
     throw error;
   }
-  const databaseUrl = database.href;
-  const restoreConnections = new Map([[restoreSandbox, sql]]);
-
   const handle = {
     admin,
     sql,
@@ -125,15 +137,11 @@ export async function createDisposableDatabase(
     closed: false,
     async openRestoreSandbox() {
       if (handle.closed) throw new Error("Disposable database is closed.");
-      const client = postgres(databaseUrl, { max: 1, prepare: false });
-      try {
-        const capability = await attestRestoreConnection(client, name);
-        restoreConnections.set(capability, client);
-        return capability;
-      } catch (error) {
-        await client.end({ timeout: 5 });
-        throw error;
-      }
+      if (!restoreSandbox)
+        throw new Error(
+          "This disposable database was not opened for restores.",
+        );
+      return openRestoreSandbox();
     },
     async close({ resources = [] } = {}) {
       if (handle.closed) return;
@@ -144,6 +152,7 @@ export async function createDisposableDatabase(
         const client = resource?.sql ?? resource;
         if (client) clients.add(client);
       }
+      if (sql) clients.add(sql);
       for (const [capability, client] of restoreConnections) {
         restoreCapabilities.delete(capability);
         clients.add(client);
