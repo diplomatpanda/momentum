@@ -305,10 +305,10 @@ test(
           cleanup_pending: true,
         });
         const events =
-          await sql`SELECT id FROM run_events WHERE run_id IN (${sql.array([supported.runId, future.runId], 2950)}::uuid[])`;
+          await sql`SELECT id FROM run_events WHERE run_id IN (${supported.runId},${future.runId})`;
         assert.equal(events.length, 0);
         const relay =
-          await sql`SELECT id FROM workstation_requests WHERE run_id IN (${sql.array([supported.runId, future.runId], 2950)}::uuid[])`;
+          await sql`SELECT id FROM workstation_requests WHERE run_id IN (${supported.runId},${future.runId})`;
         assert.equal(relay.length, 1);
         assert.equal(
           (
