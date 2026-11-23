@@ -1,15 +1,27 @@
 import { expect, test } from "@playwright/test";
+import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
+
+function fixtureReady(
+  baseURL: string | undefined,
+  testInfo: { project: { name: string } },
+) {
+  return (
+    testInfo.project.name === "desktop" &&
+    isLocalTestTarget(baseURL) &&
+    process.env.MOMENTUM_WORKER_TEST === "1" &&
+    process.env.TEST_DATABASE_URL &&
+    process.env.TEST_DATABASE_URL === process.env.DATABASE_URL
+  );
+}
 
 test("Movement guide replays one request, cites selected evidence, and never writes workspace records", async ({
   baseURL,
   request,
 }, testInfo) => {
   test.skip(
-    testInfo.project.name !== "desktop" ||
-      !isLocalTestTarget(baseURL) ||
-      process.env.MOMENTUM_WORKER_TEST !== "1",
-    "Use a disposable local database and fixture worker.",
+    !fixtureReady(baseURL, testInfo),
+    "Use a disposable local database, fixture worker, and equal TEST_DATABASE_URL/DATABASE_URL.",
   );
   const projectResponse = await request.post("/api/projects", {
     data: {
@@ -138,14 +150,241 @@ test("Movement identity is not exposed as a companion", async ({
   request,
 }, testInfo) => {
   test.skip(
-    testInfo.project.name !== "desktop" ||
-      !isLocalTestTarget(baseURL) ||
-      process.env.MOMENTUM_WORKER_TEST !== "1",
-    "Use a disposable local database and fixture worker.",
+    !fixtureReady(baseURL, testInfo),
+    "Use a disposable local database, fixture worker, and equal TEST_DATABASE_URL/DATABASE_URL.",
   );
   const response = await request.get("/api/crew");
   expect(response.ok()).toBeTruthy();
   const agents = (await response.json()).agents as { templateId: string }[];
   expect(agents).toHaveLength(5);
   expect(agents.some((agent) => agent.templateId === "movement")).toBeFalsy();
+});
+
+test("Movement fails closed when a selected Library source becomes stale before dispatch", async ({
+  baseURL,
+  request,
+}, testInfo) => {
+  test.skip(
+    !fixtureReady(baseURL, testInfo),
+    "Use a disposable local database, fixture worker, and equal TEST_DATABASE_URL/DATABASE_URL.",
+  );
+  const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 1 });
+  const itemResponse = await request.post("/api/library", {
+    data: {
+      requestId: crypto.randomUUID(),
+      text: "Stale Movement evidence",
+      context: "fixture",
+    },
+  });
+  const item = (await itemResponse.json()).item as {
+    id: string;
+    version: number;
+  };
+  const projectResponse = await request.post("/api/projects", {
+    data: {
+      requestId: crypto.randomUUID(),
+      name: `Stale checkpoint ${crypto.randomUUID()}`,
+    },
+  });
+  const project = (await projectResponse.json()).project as {
+    id: string;
+    version: number;
+  };
+  const checkpointResponse = await request.patch(
+    `/api/projects/${project.id}`,
+    {
+      data: {
+        version: project.version,
+        checkpoint: {
+          lastDecision: "Old decision",
+          nextAction: "Old next action",
+        },
+      },
+    },
+  );
+  const checkpoint = (await checkpointResponse.json()).project as {
+    version: number;
+  };
+  const body = {
+    requestId: crypto.randomUUID(),
+    question: "Use only this selected evidence.",
+    sources: [
+      { kind: "library", id: item.id, version: item.version },
+      {
+        kind: "project_checkpoint",
+        id: project.id,
+        version: checkpoint.version,
+      },
+    ],
+  };
+  try {
+    const preflight = await (
+      await request.post("/api/movement/guide/preflight", { data: body })
+    ).json();
+    const submitted = await request.post("/api/movement/guide", {
+      data: { ...body, preflightFingerprint: preflight.preflight.fingerprint },
+    });
+    expect(submitted.status()).toBe(201);
+    const run = (await submitted.json()).run as { id: string };
+    await sql`UPDATE agent_runs SET next_step_at=now()+interval '30 seconds' WHERE id=${run.id}`;
+    await sql`UPDATE content_items SET body='Changed after preflight',version=version+1,updated_at=now() WHERE id=${item.id}`;
+    await sql`UPDATE projects SET last_decision='Changed after preflight',version=version+1,updated_at=now() WHERE id=${project.id}`;
+    await sql`UPDATE agent_runs SET next_step_at=now() WHERE id=${run.id}`;
+    await expect
+      .poll(
+        async () =>
+          (await (await request.get(`/api/runs/${run.id}`)).json()).run.status,
+        { timeout: 15000 },
+      )
+      .toBe("failed");
+    const detail = await (await request.get(`/api/runs/${run.id}`)).json();
+    expect(detail.artifact).toBeNull();
+  } finally {
+    await sql`DELETE FROM assistant_requests WHERE request_id=${body.requestId}`;
+    await request.patch(`/api/library/${item.id}`, {
+      data: { version: item.version + 1, status: "archived" },
+    });
+    await sql`DELETE FROM projects WHERE id=${project.id}`;
+    await sql.end();
+  }
+});
+
+test("Movement cancellation and cross-run command replay stay bounded", async ({
+  baseURL,
+  request,
+}, testInfo) => {
+  test.skip(
+    !fixtureReady(baseURL, testInfo),
+    "Use a disposable local database, fixture worker, and equal TEST_DATABASE_URL/DATABASE_URL.",
+  );
+  const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 1 });
+  const makeRun = async (question: string) => {
+    const input = { requestId: crypto.randomUUID(), question, sources: [] };
+    const preview = await (
+      await request.post("/api/movement/guide/preflight", { data: input })
+    ).json();
+    const response = await request.post("/api/movement/guide", {
+      data: { ...input, preflightFingerprint: preview.preflight.fingerprint },
+    });
+    expect(response.status()).toBe(201);
+    const run = (await response.json()).run as { id: string };
+    await sql`UPDATE agent_runs SET next_step_at=now()+interval '30 seconds' WHERE id=${run.id}`;
+    return { input, run };
+  };
+  const first = await makeRun("Cancellation fixture");
+  const second = await makeRun("Replay fixture");
+  try {
+    const firstDetail = await (
+      await request.get(`/api/runs/${first.run.id}`)
+    ).json();
+    const cancelId = crypto.randomUUID();
+    const cancelled = await request.post(`/api/runs/${first.run.id}/commands`, {
+      data: {
+        action: "cancel",
+        requestId: cancelId,
+        version: firstDetail.run.version,
+      },
+    });
+    expect(cancelled.ok()).toBeTruthy();
+    const replay = await request.post(`/api/runs/${first.run.id}/commands`, {
+      data: {
+        action: "cancel",
+        requestId: cancelId,
+        version: firstDetail.run.version,
+      },
+    });
+    expect(replay.ok()).toBeTruthy();
+    const crossRun = await request.post(`/api/runs/${second.run.id}/commands`, {
+      data: {
+        action: "cancel",
+        requestId: cancelId,
+        version: firstDetail.run.version,
+      },
+    });
+    expect(crossRun.status()).toBe(409);
+  } finally {
+    await sql`DELETE FROM assistant_requests WHERE request_id IN (${first.input.requestId},${second.input.requestId})`;
+    await sql.end();
+  }
+});
+
+test("Movement cannot be assigned as a companion or edited through grants", async ({
+  baseURL,
+  request,
+}, testInfo) => {
+  test.skip(
+    !fixtureReady(baseURL, testInfo),
+    "Use a disposable local database, fixture worker, and equal TEST_DATABASE_URL/DATABASE_URL.",
+  );
+  const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 1 });
+  const [movement] =
+    await sql`SELECT id,version FROM agents WHERE template_id='movement'`;
+  const projectResponse = await request.post("/api/projects", {
+    data: {
+      requestId: crypto.randomUUID(),
+      name: `Movement boundary ${crypto.randomUUID()}`,
+    },
+  });
+  const project = (await projectResponse.json()).project as { id: string };
+  const questResponse = await request.post("/api/quests", {
+    data: {
+      requestId: crypto.randomUUID(),
+      title: "Movement boundary quest",
+      projectId: project.id,
+    },
+  });
+  const quest = (await questResponse.json()).quest as {
+    id: string;
+    version: number;
+  };
+  try {
+    const grant = await request.patch(`/api/crew/${movement.id}/grants`, {
+      data: {
+        capabilityId: "read_library",
+        enabled: false,
+        version: movement.version,
+      },
+    });
+    expect(grant.status()).toBe(404);
+    const assignment = await request.post(`/api/quests/${quest.id}/runs`, {
+      data: {
+        requestId: crypto.randomUUID(),
+        questVersion: quest.version,
+        agentId: movement.id,
+        agentVersion: movement.version,
+        harnessId: "mock",
+        goal: "Should never start",
+        includeQuestNotes: false,
+        items: [],
+        capabilityIds: ["write_draft"],
+        scenario: "draft",
+      },
+    });
+    expect(assignment.status()).toBe(409);
+  } finally {
+    await sql`DELETE FROM projects WHERE id=${project.id}`;
+    await sql.end();
+  }
+});
+
+test("Movement guide remains keyboard reachable on phone", async ({
+  baseURL,
+  page,
+}) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) || process.env.MOMENTUM_WORKER_TEST !== "1",
+    "Use the local workspace fixture.",
+  );
+  await page.goto("/movement");
+  const question = page.getByLabel("Question");
+  await question.focus();
+  await expect(question).toBeFocused();
+  await question.fill("Where did the garden plan stop?");
+  await expect(
+    page.getByRole("button", { name: "Review scope" }),
+  ).toBeEnabled();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByLabel("Selected Library IDs (optional)"),
+  ).toBeFocused();
 });
