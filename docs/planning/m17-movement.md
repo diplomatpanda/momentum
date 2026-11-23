@@ -64,3 +64,25 @@ starting the prior runtime. The prior worker returns idle while any local run
 with an unsupported kind is still `running` or has `cleanup_pending`; it does
 not claim the known queue or mutate that row. Resume the prior worker only
 after those future rows are terminal or the newer runtime has been restored.
+
+### Forward-compatible reader release
+
+Momentum PR #123 keeps known guide requests visible in Movement. Run
+details for future kinds expose a bounded status record and preserve
+their stored scopes, events, errors, and artifacts for supported readers.
+The release runs app commit `d4f686da3f39d8bb89a3c6f2aab20e9d2c6c99f7` on the existing 0027 schema,
+pinned by server_manager PR #57.
+
+The exact release passed both full verification commands on disposable
+Unraid with 466 browser, 69 storage, and 31 worker checks. The database
+fixture verifies guide history, future-kind metadata, redaction, and
+preservation of the underlying artifact.
+
+Live Chromium opened Movement over private HTTP and HTTPS at 393px and
+1440px and checked the empty guide-history response. The disposable
+fixture supplied a populated history. All seven services were
+healthy, the prior Portfolio revision remained available for rollback,
+and both backup restore drills passed. The browser smoke was read-only.
+
+Durable coordinator admission and reviewed proposal application are
+still in development. Their fixtures use MockAdapter.
