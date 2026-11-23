@@ -945,6 +945,14 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
     {},
   );
   const focusedInitialPerson = useRef<string | null>(null);
+  const mounted = useRef(true);
+
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -1113,7 +1121,8 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
       if (!targetsLoaded && !targetsError) void loadTargets();
     });
     window.requestAnimationFrame(() => {
-      if (active) document.getElementById(`person-${personId}`)?.focus();
+      if (mounted.current && focusedInitialPerson.current === personId)
+        document.getElementById(`person-${personId}`)?.focus();
     });
     return () => {
       active = false;
