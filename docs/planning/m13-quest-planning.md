@@ -56,3 +56,26 @@ both endpoints of those links during rollback.
   backup restore drills passed. Chromium opened Hideout and switched the Quests
   board and list at 393px and 1440px. It also opened Movement over private
   HTTPS and the legacy LAN HTTP listener.
+
+## Template release evidence
+
+The preview and apply slice of M13-02 is live on `0a3a759` with
+`0023_workspace_templates`. App PR #108 added versioned project and quest
+templates, explicit preview and apply, recorded source-template versions, and
+retry receipts. server_manager PR #50 pins the exact release.
+
+The verified runtime passed 438 browser, 39 storage, and 31 worker checks
+on disposable Unraid. Those checks covered stale previews, exact replay
+after a lost response, canonical project and quest navigation, and preview
+before creation. The previous live image booted against retained 0023
+state in rehearsal, including template receipts and provenance.
+
+All seven services passed live health and both backup restore drills
+passed. Read-only smoke confirmed the template listings and dialog at
+393px and 1440px, including Escape and focus restoration. Template creation
+and application were exercised on disposable data.
+
+Recurrence and portfolio remain open. The current portable profile stores
+supported workspace data and rejects existing template state before writing
+a restore. Lossless recovery of template definitions, versions, and receipts
+is the next portability prerequisite for recurrence.
