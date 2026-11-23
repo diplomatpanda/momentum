@@ -11,16 +11,18 @@ import { dirname, join, parse, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const FORMAT = "momentum-portable-export";
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const RECORD_ORDER = [
   "project",
   "content_item",
   "milestone",
   "quest",
+  "quest_prerequisite",
   "source_link",
   "project_event",
   "companion",
   "attempt",
+  "run_event",
   "artifact",
   "attachment",
 ];
@@ -81,6 +83,17 @@ const RECORD_FIELDS = {
     "updatedAt",
     "version",
   ],
+  quest_prerequisite: [
+    "id",
+    "requestId",
+    "projectId",
+    "questId",
+    "prerequisiteQuestId",
+    "version",
+    "createdAt",
+    "removedAt",
+    "removeRequestId",
+  ],
   source_link: ["id", "targetType", "targetId", "itemId", "createdAt"],
   project_event: ["id", "projectId", "eventType", "payload", "createdAt"],
   companion: [
@@ -117,6 +130,15 @@ const RECORD_FIELDS = {
     "startedAt",
     "finishedAt",
   ],
+  run_event: [
+    "id",
+    "runId",
+    "sequence",
+    "type",
+    "payload",
+    "requestId",
+    "createdAt",
+  ],
   artifact: ["id", "runId", "body", "bodySha256", "createdAt", "provenance"],
   attachment: ["id", "path", "sha256", "size", "mediaType", "sourceRefs"],
 };
@@ -152,6 +174,10 @@ const EVENT_PAYLOAD_FIELDS = {
   project_created: ["name"],
   checkpoint_saved: ["lastDecision", "nextAction"],
 };
+const RUN_EVENT_PAYLOAD_FIELDS = {
+  changes_requested: ["command", "note", "resultRunId"],
+  accepted: ["command"],
+};
 const TIMESTAMP_FIELDS = new Set([
   "checkpointAt",
   "createdAt",
@@ -169,13 +195,18 @@ const ids = {
   item: "00000000-0000-4000-8000-000000000002",
   milestone: "00000000-0000-4000-8000-000000000003",
   quest: "00000000-0000-4000-8000-000000000004",
+  prerequisiteQuest: "00000000-0000-4000-8000-000000000010",
   event: "00000000-0000-4000-8000-000000000005",
   checkpointEvent: "00000000-0000-4000-8000-000000000006",
-  agent: "00000000-0000-4000-8000-000000000007",
+  agent: "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a04",
   priorRun: "00000000-0000-4000-8000-000000000008",
   run: "00000000-0000-4000-8000-000000000009",
   priorArtifact: "00000000-0000-4000-8000-00000000000a",
   artifact: "00000000-0000-4000-8000-00000000000b",
+  prerequisite: "00000000-0000-4000-8000-00000000000c",
+  prerequisiteEvent: "00000000-0000-4000-8000-00000000000d",
+  priorReviewEvent: "00000000-0000-4000-8000-00000000000e",
+  acceptedReviewEvent: "00000000-0000-4000-8000-00000000000f",
 };
 
 const timestamps = {
@@ -343,8 +374,11 @@ function provenance(body, scope) {
     checksum: sourceChecksum(item),
   }));
   const citations = [];
-  for (const match of body.matchAll(/\[source ([1-9]\d*)\]/g)) {
-    const sourceIndex = Number(match[1]);
+  const unknownMarkers = [];
+  const markerPattern = /\[source[ \t]+([^\][\r\n]+)\]/gi;
+  for (const match of body.matchAll(markerPattern)) {
+    const token = match[1].trim();
+    const sourceIndex = /^[1-9]\d*$/.test(token) ? Number(token) : Number.NaN;
     const source = sources[sourceIndex - 1];
     if (source) {
       citations.push({
@@ -357,9 +391,14 @@ function provenance(body, scope) {
         status: "authorized_reference",
         claimVerified: false,
       });
+    } else {
+      const label =
+        match[0].length > 128 ? `${match[0].slice(0, 125)}…` : match[0];
+      if (!unknownMarkers.includes(label) && unknownMarkers.length < 32)
+        unknownMarkers.push(label);
     }
   }
-  return { sources, citations, unknownMarkers: [] };
+  return { sources, citations, unknownMarkers };
 }
 
 export function createSyntheticFixture() {
@@ -406,7 +445,8 @@ export function createSyntheticFixture() {
     revisionNote: "Use the cited historical source version.",
   };
   const priorBody = "Initial draft based on [source 1].";
-  const acceptedBody = "Accepted recovery draft based on [source 1].";
+  const acceptedBody =
+    "Accepted recovery draft based on [SOURCE 1]. Unknown [source 9].";
   const attachmentBytes = Buffer.from(
     "M20 synthetic attachment bytes\n",
     "utf8",
@@ -458,6 +498,33 @@ export function createSyntheticFixture() {
         updatedAt: timestamps.updated,
         version: 2,
       },
+      {
+        id: ids.prerequisiteQuest,
+        requestId: "00000000-0000-4000-8000-000000000110",
+        projectId: ids.project,
+        title: "Check the source snapshot",
+        notes: "Confirm the source remains available.",
+        estimateMinutes: 10,
+        status: "done",
+        blockedReason: null,
+        sourceItemId: null,
+        createdAt: timestamps.created,
+        updatedAt: timestamps.updated,
+        version: 1,
+      },
+    ],
+    prerequisites: [
+      {
+        id: ids.prerequisite,
+        requestId: "00000000-0000-4000-8000-000000000111",
+        projectId: ids.project,
+        questId: ids.quest,
+        prerequisiteQuestId: ids.prerequisiteQuest,
+        version: 1,
+        createdAt: timestamps.created,
+        removedAt: null,
+        removeRequestId: null,
+      },
     ],
     sourceLinks: [
       {
@@ -500,11 +567,10 @@ export function createSyntheticFixture() {
         templateId: "sage",
         name: "Sage",
         role: "Planning companion",
-        purpose: "Turns evidence into a clear next step.",
-        instructions:
-          "Use only the supplied context and flag missing information.",
+        purpose: "Helps turn scattered thoughts into a gentle next step.",
+        instructions: "Distill the supplied material into a useful reference.",
         specialties: ["Synthesis", "Knowledge organization"],
-        version: 2,
+        version: 1,
         createdAt: timestamps.created,
         updatedAt: timestamps.updated,
       },
@@ -587,6 +653,30 @@ export function createSyntheticFixture() {
         provenance: provenance(acceptedBody, scope),
       },
     ],
+    runEvents: [
+      {
+        id: ids.priorReviewEvent,
+        runId: ids.priorRun,
+        sequence: 1,
+        type: "changes_requested",
+        payload: {
+          command: "revise",
+          note: "Cite the historical source version.",
+          resultRunId: ids.run,
+        },
+        requestId: "00000000-0000-4000-8000-000000000107",
+        createdAt: timestamps.priorDecision,
+      },
+      {
+        id: ids.acceptedReviewEvent,
+        runId: ids.run,
+        sequence: 1,
+        type: "accepted",
+        payload: { command: "accept" },
+        requestId: "00000000-0000-4000-8000-000000000108",
+        createdAt: timestamps.accepted,
+      },
+    ],
     attachments: [
       {
         id: attachmentSha256,
@@ -611,10 +701,12 @@ function makeRecords(fixture) {
   fixture.contentItems.forEach((row) => add("content_item", row));
   fixture.milestones.forEach((row) => add("milestone", row));
   fixture.quests.forEach((row) => add("quest", row));
+  fixture.prerequisites.forEach((row) => add("quest_prerequisite", row));
   fixture.sourceLinks.forEach((row) => add("source_link", row));
   fixture.projectEvents.forEach((row) => add("project_event", row));
   fixture.companions.forEach((row) => add("companion", row));
   fixture.attempts.forEach((row) => add("attempt", row));
+  fixture.runEvents.forEach((row) => add("run_event", row));
   fixture.artifacts.forEach((row) => add("artifact", row));
   fixture.attachments.forEach((row) => add("attachment", withoutBytes(row)));
   const rank = new Map(RECORD_ORDER.map((type, index) => [type, index]));
@@ -850,6 +942,18 @@ function validateRecord(record) {
       `project_event.${record.record.eventType}.payload`,
     );
   }
+  if (record.type === "run_event") {
+    const allowed = RUN_EVENT_PAYLOAD_FIELDS[record.record.type];
+    if (!allowed)
+      throw new Error(`unsupported run event type ${record.record.type}`);
+    assertExactKeys(
+      record.record.payload,
+      allowed,
+      `run_event.${record.record.type}.payload`,
+    );
+    if (!Number.isInteger(record.record.sequence) || record.record.sequence < 1)
+      throw new Error("run event sequence must be a positive integer");
+  }
   if (
     record.type === "source_link" &&
     !["project", "quest"].includes(record.record.targetType)
@@ -908,6 +1012,7 @@ function validateReferences(rows) {
         unresolvedSourceIds.add(source.id);
   });
   const has = (type, id) => id === null || byType.has(`${type}:${id}`);
+  const runEventSequences = new Set();
   for (const row of rows.filter((entry) => entry.type === "attempt")) {
     const seen = new Set();
     let current = row;
@@ -949,6 +1054,18 @@ function validateReferences(rows) {
     if (row.type === "milestone" && !has("project", record.projectId))
       throw new Error("milestone project reference is broken");
     if (
+      row.type === "quest_prerequisite" &&
+      (!has("project", record.projectId) ||
+        !has("quest", record.questId) ||
+        !has("quest", record.prerequisiteQuestId) ||
+        record.questId === record.prerequisiteQuestId ||
+        byType.get(`quest:${record.questId}`)?.record.projectId !==
+          record.projectId ||
+        byType.get(`quest:${record.prerequisiteQuestId}`)?.record.projectId !==
+          record.projectId)
+    )
+      throw new Error("quest prerequisite reference is broken");
+    if (
       row.type === "quest" &&
       (!has("project", record.projectId) ||
         !has("content_item", record.sourceItemId))
@@ -974,6 +1091,28 @@ function validateReferences(rows) {
       throw new Error("attempt reference is broken");
     if (row.type === "artifact" && !has("attempt", record.runId))
       throw new Error("artifact attempt reference is broken");
+    if (row.type === "run_event") {
+      if (!has("attempt", record.runId))
+        throw new Error("run event attempt reference is broken");
+      const attempt = byType.get(`attempt:${record.runId}`);
+      if (
+        record.type === "changes_requested" &&
+        (!attempt ||
+          !byType.has(`attempt:${record.payload.resultRunId}`) ||
+          byType.get(`attempt:${record.payload.resultRunId}`).record
+            .previousRunId !== record.runId)
+      )
+        throw new Error("run event revision reference is broken");
+      if (
+        record.type === "accepted" &&
+        attempt?.record.reviewState !== "accepted"
+      )
+        throw new Error("accepted run event does not match review state");
+      const sequenceKey = `${record.runId}:${record.sequence}`;
+      if (runEventSequences.has(sequenceKey))
+        throw new Error("duplicate run event sequence");
+      runEventSequences.add(sequenceKey);
+    }
     if (row.type === "attachment")
       for (const ref of record.sourceRefs)
         if (!has(ref.type, ref.id))
@@ -1084,7 +1223,10 @@ export async function exportSyntheticFixture(
   return validateBundle(output);
 }
 
-export async function validateBundle(bundleDirectory) {
+export async function validateBundle(
+  bundleDirectory,
+  { includeRecords = false } = {},
+) {
   const bundle = resolve(bundleDirectory);
   await assertSafeAncestors(bundle);
   await assertSafeEntry(bundle, { directory: true });
@@ -1208,6 +1350,7 @@ export async function validateBundle(bundleDirectory) {
     schemaVersion: manifest.schemaVersion,
     counts,
     recordsSha256: manifest.recordsSha256,
+    ...(includeRecords ? { manifest, rows, bundle } : {}),
   };
 }
 

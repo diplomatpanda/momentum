@@ -18,7 +18,8 @@ per line and ends with exactly one LF after each record. Canonical JSON sorts
 object keys lexicographically, preserves array order and string contents, and
 rejects undefined and non-finite values.
 
-The manifest has `format: "momentum-portable-export"`, `schemaVersion: 1`, and
+The M20-01 manifest used `schemaVersion: 1`. The M20-02 extension uses
+`schemaVersion: 2` with `format: "momentum-portable-export"` and
 `owner: "local"`. It records the exact record order, per-type counts, the
 SHA-256 of the raw `records.jsonl` bytes, and attachment metadata. `generatedAt`
 is the only field excluded when comparing two deterministic fixture manifests.
@@ -31,9 +32,10 @@ Each JSONL record has the following envelope:
 
 `recordSha256` is SHA-256 over canonical JSON of `{type,id,record}` (without
 the checksum field). Records are ordered by dependency: project, content item,
-milestone, quest, source link, project event, companion, attempt, artifact,
-attachment. Project events retain chronological order by project, timestamp,
-and ID.
+milestone, quest, quest prerequisite, source link, project event, companion,
+attempt, run event, artifact, attachment. Project events retain chronological order by project,
+timestamp, and ID. Run events preserve sequence and canonical review evidence;
+the M13 prerequisite record preserves active or removed relationship state.
 
 The allowlist preserves stable IDs, request IDs, original content and source
 fields, archive state/times, versions, checkpoints, project events, actual
