@@ -1,0 +1,553 @@
+import { getDb } from "./client";
+import type { PersonContactChannel, PersonMatchEvidence } from "./schema";
+export type { PersonContactChannel } from "./schema";
+
+export const PERSON_DECISION_STATUSES = [
+  "keep_separate",
+  "approval_for_later_merge",
+] as const;
+export type PersonDecisionStatus = (typeof PERSON_DECISION_STATUSES)[number];
+
+export type PersonProvenanceInput = {
+  fieldName:
+    "display_name" | "alias" | "organization" | "contact_channels" | "notes";
+  fieldKey?: string | null;
+  sourceItemId: string;
+  sourceItemVersion?: number | null;
+  sourceLocator?: string | null;
+};
+
+export type CreatePersonInput = {
+  ownerKey?: string;
+  requestId: string;
+  displayName: string;
+  aliases?: string[];
+  organization?: string | null;
+  contactChannels?: PersonContactChannel[];
+  notes?: string;
+  provenance?: PersonProvenanceInput[];
+};
+
+export type UpdatePersonInput = {
+  ownerKey?: string;
+  version: number;
+  displayName?: string;
+  aliases?: string[];
+  organization?: string | null;
+  contactChannels?: PersonContactChannel[];
+  notes?: string;
+  provenance?: PersonProvenanceInput[];
+};
+
+type PersonRow = Record<string, unknown>;
+type AliasRow = Record<string, unknown>;
+type SourceRow = Record<string, unknown>;
+
+export type PersonView = {
+  id: string;
+  ownerKey: string;
+  requestId: string;
+  displayName: string;
+  organization: string | null;
+  contactChannels: PersonContactChannel[];
+  notes: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  aliases: Array<{
+    id: string;
+    alias: string;
+    normalizedAlias: string;
+    sourceItemId: string | null;
+    sourceItemVersion: number | null;
+  }>;
+  provenance: Array<{
+    id: string;
+    fieldName: string;
+    fieldKey: string | null;
+    sourceItemId: string;
+    sourceItemVersion: number | null;
+    sourceLocator: string | null;
+  }>;
+};
+
+export type PersonCandidateView = {
+  id: string;
+  leftPersonId: string;
+  rightPersonId: string;
+  leftDisplayName: string;
+  rightDisplayName: string;
+  evidence: PersonMatchEvidence[];
+  status: "pending" | PersonDecisionStatus;
+  version: number;
+  decidedAt: string | null;
+};
+
+function mapCandidate(row: Record<string, unknown>): PersonCandidateView {
+  return {
+    id: String(row.id),
+    leftPersonId: String(row.left_person_id),
+    rightPersonId: String(row.right_person_id),
+    leftDisplayName: String(row.left_display_name ?? ""),
+    rightDisplayName: String(row.right_display_name ?? ""),
+    evidence: (jsonValue(row.evidence) as PersonMatchEvidence[]) ?? [],
+    status: String(row.status) as PersonCandidateView["status"],
+    version: Number(row.version),
+    decidedAt: row.decided_at ? date(row.decided_at) : null,
+  };
+}
+
+export function normalizePersonText(value: string) {
+  return value.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function cleanText(value: string | null | undefined) {
+  return value?.normalize("NFKC").trim() ?? "";
+}
+
+function date(value: unknown) {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function jsonValue(value: unknown): unknown {
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) as unknown;
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+function channels(value: unknown): PersonContactChannel[] {
+  const parsed = jsonValue(value);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((item): item is PersonContactChannel =>
+    Boolean(
+      item &&
+      typeof item === "object" &&
+      typeof item.kind === "string" &&
+      typeof item.value === "string",
+    ),
+  );
+}
+
+export function buildPersonMatchEvidence(
+  left: {
+    normalizedDisplayName: string;
+    aliases: string[];
+  },
+  right: {
+    normalizedDisplayName: string;
+    aliases: string[];
+  },
+): PersonMatchEvidence[] {
+  const fields = (display: string, aliases: string[]) => {
+    const values = new Map<string, string[]>();
+    if (display) values.set(display, ["display_name"]);
+    for (const alias of aliases) {
+      if (!alias) continue;
+      const current = values.get(alias) ?? [];
+      if (!current.includes("alias")) current.push("alias");
+      values.set(alias, current);
+    }
+    return values;
+  };
+  const leftFields = fields(left.normalizedDisplayName, left.aliases);
+  const rightFields = fields(right.normalizedDisplayName, right.aliases);
+  return [...leftFields.keys()]
+    .filter((value) => rightFields.has(value))
+    .sort()
+    .map((normalizedValue) => ({
+      normalizedValue,
+      leftFields: [...(leftFields.get(normalizedValue) ?? [])].sort(),
+      rightFields: [...(rightFields.get(normalizedValue) ?? [])].sort(),
+    }));
+}
+
+function mapPerson(
+  row: PersonRow,
+  aliases: AliasRow[],
+  provenance: SourceRow[],
+): PersonView {
+  return {
+    id: String(row.id),
+    ownerKey: String(row.owner_key),
+    requestId: String(row.request_id),
+    displayName: String(row.display_name),
+    organization: row.organization === null ? null : String(row.organization),
+    contactChannels: channels(row.contact_channels),
+    notes: String(row.notes ?? ""),
+    version: Number(row.version),
+    createdAt: date(row.created_at),
+    updatedAt: date(row.updated_at),
+    aliases: aliases.map((alias) => ({
+      id: String(alias.id),
+      alias: String(alias.alias),
+      normalizedAlias: String(alias.normalized_alias),
+      sourceItemId: alias.source_item_id ? String(alias.source_item_id) : null,
+      sourceItemVersion:
+        alias.source_item_version === null
+          ? null
+          : Number(alias.source_item_version),
+    })),
+    provenance: provenance.map((source) => ({
+      id: String(source.id),
+      fieldName: String(source.field_name),
+      fieldKey: source.field_key === null ? null : String(source.field_key),
+      sourceItemId: String(source.source_item_id),
+      sourceItemVersion:
+        source.source_item_version === null
+          ? null
+          : Number(source.source_item_version),
+      sourceLocator:
+        source.source_locator === null ? null : String(source.source_locator),
+    })),
+  };
+}
+
+async function readPerson(
+  tx: ReturnType<typeof getDb>["sql"],
+  id: string,
+  ownerKey: string,
+) {
+  const [row] =
+    await tx`SELECT * FROM people WHERE id=${id} AND owner_key=${ownerKey}`;
+  if (!row) return null;
+  const [aliases, provenance] = await Promise.all([
+    tx`SELECT * FROM person_aliases WHERE person_id=${id} AND owner_key=${ownerKey} ORDER BY normalized_alias, id`,
+    tx`SELECT * FROM person_field_sources WHERE person_id=${id} AND owner_key=${ownerKey} ORDER BY field_name, field_key NULLS FIRST, source_item_id, id`,
+  ]);
+  return mapPerson(row, aliases, provenance);
+}
+
+async function sourceExists(
+  tx: ReturnType<typeof getDb>["sql"],
+  ownerKey: string,
+  sourceItemId: string,
+) {
+  const rows =
+    await tx`SELECT id FROM content_items WHERE id=${sourceItemId} AND owner_key=${ownerKey}`;
+  return Boolean(rows[0]);
+}
+
+async function addProvenance(
+  tx: ReturnType<typeof getDb>["sql"],
+  personId: string,
+  ownerKey: string,
+  provenance: PersonProvenanceInput[] | undefined,
+) {
+  if (!provenance?.length) return;
+  const seen = new Set<string>();
+  for (const source of provenance) {
+    const sourceItemId = source.sourceItemId;
+    const key = `${source.fieldName}\u001f${source.fieldKey ?? ""}\u001f${sourceItemId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!(await sourceExists(tx, ownerKey, sourceItemId)))
+      throw new Error("A provenance source is not in this owner's Library.");
+    await tx`
+      INSERT INTO person_field_sources
+        (id, owner_key, person_id, field_name, field_key, source_item_id, source_item_version, source_locator, created_at)
+      VALUES
+        (${crypto.randomUUID()}, ${ownerKey}, ${personId}, ${source.fieldName}, ${source.fieldKey ?? null}, ${sourceItemId}, ${source.sourceItemVersion ?? null}, ${source.sourceLocator ?? null}, ${new Date().toISOString()})
+      ON CONFLICT (person_id, field_name, field_key, source_item_id) DO NOTHING
+    `;
+  }
+}
+
+async function addAliases(
+  tx: ReturnType<typeof getDb>["sql"],
+  personId: string,
+  ownerKey: string,
+  aliases: string[],
+  sourceByAlias: Map<string, PersonProvenanceInput>,
+) {
+  const seen = new Set<string>();
+  for (const value of aliases) {
+    const alias = cleanText(value);
+    const normalizedAlias = normalizePersonText(alias);
+    if (!normalizedAlias || seen.has(normalizedAlias)) continue;
+    seen.add(normalizedAlias);
+    const source = sourceByAlias.get(normalizedAlias);
+    if (source && !(await sourceExists(tx, ownerKey, source.sourceItemId)))
+      throw new Error("A provenance source is not in this owner's Library.");
+    await tx`
+      INSERT INTO person_aliases
+        (id, owner_key, person_id, alias, normalized_alias, source_item_id, source_item_version, created_at)
+      VALUES
+        (${crypto.randomUUID()}, ${ownerKey}, ${personId}, ${alias}, ${normalizedAlias}, ${source?.sourceItemId ?? null}, ${source?.sourceItemVersion ?? null}, ${new Date().toISOString()})
+      ON CONFLICT (person_id, normalized_alias) DO NOTHING
+    `;
+  }
+}
+
+async function savePersonVersion(
+  tx: ReturnType<typeof getDb>["sql"],
+  person: PersonView,
+) {
+  await tx`
+    INSERT INTO person_versions
+      (id, owner_key, person_id, version, display_name, normalized_display_name, organization, contact_channels, notes, aliases, recorded_at)
+    VALUES
+      (${crypto.randomUUID()}, ${person.ownerKey}, ${person.id}, ${person.version}, ${person.displayName}, ${normalizePersonText(person.displayName)}, ${person.organization}, ${JSON.stringify(person.contactChannels)}, ${person.notes}, ${JSON.stringify(person.aliases.map((alias) => alias.alias))}, ${person.updatedAt})
+    ON CONFLICT (person_id, version) DO NOTHING
+  `;
+}
+
+async function reconcileCandidates(
+  tx: ReturnType<typeof getDb>["sql"],
+  ownerKey: string,
+) {
+  const peopleRows =
+    await tx`SELECT id, display_name, normalized_display_name FROM people WHERE owner_key=${ownerKey} ORDER BY id`;
+  const aliases =
+    await tx`SELECT person_id, normalized_alias FROM person_aliases WHERE owner_key=${ownerKey} ORDER BY person_id, normalized_alias, id`;
+  const aliasesByPerson = new Map<string, string[]>();
+  for (const alias of aliases) {
+    const id = String(alias.person_id);
+    aliasesByPerson.set(id, [
+      ...(aliasesByPerson.get(id) ?? []),
+      String(alias.normalized_alias),
+    ]);
+  }
+  const now = new Date().toISOString();
+  for (let leftIndex = 0; leftIndex < peopleRows.length; leftIndex += 1) {
+    for (
+      let rightIndex = leftIndex + 1;
+      rightIndex < peopleRows.length;
+      rightIndex += 1
+    ) {
+      const left = peopleRows[leftIndex];
+      const right = peopleRows[rightIndex];
+      const leftPersonId = String(left.id);
+      const rightPersonId = String(right.id);
+      const evidence = buildPersonMatchEvidence(
+        {
+          normalizedDisplayName: String(left.normalized_display_name),
+          aliases: aliasesByPerson.get(leftPersonId) ?? [],
+        },
+        {
+          normalizedDisplayName: String(right.normalized_display_name),
+          aliases: aliasesByPerson.get(rightPersonId) ?? [],
+        },
+      );
+      if (!evidence.length) continue;
+      const [existing] =
+        await tx`SELECT id, evidence, version FROM person_merge_candidates WHERE owner_key=${ownerKey} AND left_person_id=${leftPersonId} AND right_person_id=${rightPersonId}`;
+      if (!existing) {
+        await tx`
+          INSERT INTO person_merge_candidates
+            (id, owner_key, left_person_id, right_person_id, evidence, status, version, created_at, updated_at)
+          VALUES
+            (${crypto.randomUUID()}, ${ownerKey}, ${leftPersonId}, ${rightPersonId}, ${JSON.stringify(evidence)}, 'pending', 1, ${now}, ${now})
+        `;
+      } else if (
+        JSON.stringify(jsonValue(existing.evidence)) !==
+        JSON.stringify(evidence)
+      ) {
+        await tx`
+          UPDATE person_merge_candidates
+          SET evidence=${JSON.stringify(evidence)}, version=version+1, updated_at=${now}
+          WHERE id=${String(existing.id)}
+        `;
+      }
+    }
+  }
+}
+
+export async function createPerson(input: CreatePersonInput) {
+  const ownerKey = input.ownerKey ?? "local";
+  const displayName = cleanText(input.displayName);
+  const normalizedDisplayName = normalizePersonText(displayName);
+  if (!normalizedDisplayName) throw new Error("Display name is required.");
+  const aliases = input.aliases ?? [];
+  const organization =
+    input.organization === null ? null : cleanText(input.organization);
+  const contactChannels = input.contactChannels ?? [];
+  const notes = cleanText(input.notes);
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    const [existing] =
+      await tx`SELECT * FROM people WHERE request_id=${input.requestId} AND owner_key=${ownerKey}`;
+    if (existing) {
+      const existingView = await readPerson(tx, String(existing.id), ownerKey);
+      const same =
+        existingView &&
+        existingView.displayName === displayName &&
+        existingView.organization === organization &&
+        existingView.notes === notes &&
+        JSON.stringify(existingView.contactChannels) ===
+          JSON.stringify(contactChannels) &&
+        JSON.stringify(
+          existingView.aliases.map((alias) => alias.normalizedAlias).sort(),
+        ) ===
+          JSON.stringify(
+            aliases.map(normalizePersonText).filter(Boolean).sort(),
+          );
+      return same ? { person: existingView, created: false } : null;
+    }
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    await tx`
+      INSERT INTO people
+        (id, owner_key, request_id, display_name, normalized_display_name, organization, contact_channels, notes, version, created_at, updated_at)
+      VALUES
+        (${id}, ${ownerKey}, ${input.requestId}, ${displayName}, ${normalizedDisplayName}, ${organization || null}, ${JSON.stringify(contactChannels)}, ${notes}, 1, ${now}, ${now})
+    `;
+    const sourceByAlias = new Map<string, PersonProvenanceInput>();
+    for (const source of input.provenance ?? []) {
+      if (source.fieldName === "alias" && source.fieldKey)
+        sourceByAlias.set(normalizePersonText(source.fieldKey), source);
+    }
+    await addAliases(tx, id, ownerKey, aliases, sourceByAlias);
+    await addProvenance(tx, id, ownerKey, input.provenance);
+    const person = await readPerson(tx, id, ownerKey);
+    if (!person) throw new Error("Person could not be created.");
+    await savePersonVersion(tx, person);
+    await reconcileCandidates(tx, ownerKey);
+    return { person, created: true };
+  });
+}
+
+export async function listPeople(ownerKey = "local") {
+  const { sql } = getDb();
+  const rows =
+    await sql`SELECT id FROM people WHERE owner_key=${ownerKey} ORDER BY updated_at DESC, id`;
+  const people: PersonView[] = [];
+  for (const row of rows) {
+    const person = await readPerson(sql, String(row.id), ownerKey);
+    if (person) people.push(person);
+  }
+  return people;
+}
+
+export async function getPerson(id: string, ownerKey = "local") {
+  return readPerson(getDb().sql, id, ownerKey);
+}
+
+export async function updatePerson(id: string, input: UpdatePersonInput) {
+  const ownerKey = input.ownerKey ?? "local";
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    const [row] =
+      await tx`SELECT * FROM people WHERE id=${id} AND owner_key=${ownerKey} FOR UPDATE`;
+    if (!row) return null;
+    const current = await readPerson(tx, id, ownerKey);
+    if (!current) return null;
+    if (current.version !== input.version)
+      return { person: current, conflict: true as const };
+    const displayName =
+      input.displayName === undefined
+        ? current.displayName
+        : cleanText(input.displayName);
+    const normalizedDisplayName = normalizePersonText(displayName);
+    if (!normalizedDisplayName) throw new Error("Display name is required.");
+    const organization =
+      input.organization === undefined
+        ? current.organization
+        : input.organization === null
+          ? null
+          : cleanText(input.organization);
+    const contactChannels = input.contactChannels ?? current.contactChannels;
+    const notes =
+      input.notes === undefined ? current.notes : cleanText(input.notes);
+    const changed =
+      displayName !== current.displayName ||
+      organization !== current.organization ||
+      notes !== current.notes ||
+      JSON.stringify(contactChannels) !==
+        JSON.stringify(current.contactChannels) ||
+      input.aliases !== undefined;
+    if (!changed) return { person: current, conflict: false as const };
+    const now = new Date().toISOString();
+    await tx`
+      UPDATE people
+      SET display_name=${displayName}, normalized_display_name=${normalizedDisplayName}, organization=${organization}, contact_channels=${JSON.stringify(contactChannels)}, notes=${notes}, version=version+1, updated_at=${now}
+      WHERE id=${id} AND owner_key=${ownerKey} AND version=${input.version}
+    `;
+    if (input.aliases) {
+      const sourceByAlias = new Map<string, PersonProvenanceInput>();
+      for (const source of input.provenance ?? []) {
+        if (source.fieldName === "alias" && source.fieldKey)
+          sourceByAlias.set(normalizePersonText(source.fieldKey), source);
+      }
+      await addAliases(tx, id, ownerKey, input.aliases, sourceByAlias);
+    }
+    await addProvenance(tx, id, ownerKey, input.provenance);
+    const next = await readPerson(tx, id, ownerKey);
+    if (!next) throw new Error("Person could not be updated.");
+    await savePersonVersion(tx, next);
+    await reconcileCandidates(tx, ownerKey);
+    return { person: next, conflict: false as const };
+  });
+}
+
+export async function listPersonCandidates(ownerKey = "local") {
+  const { sql } = getDb();
+  const rows = await sql`
+    SELECT c.*, lp.display_name AS left_display_name, rp.display_name AS right_display_name
+    FROM person_merge_candidates c
+    JOIN people lp ON lp.id=c.left_person_id AND lp.owner_key=c.owner_key
+    JOIN people rp ON rp.id=c.right_person_id AND rp.owner_key=c.owner_key
+    WHERE c.owner_key=${ownerKey}
+    ORDER BY c.left_person_id, c.right_person_id
+  `;
+  return rows.map(mapCandidate);
+}
+
+export async function decidePersonCandidate(input: {
+  ownerKey?: string;
+  candidateId: string;
+  requestId: string;
+  version: number;
+  decision: PersonDecisionStatus;
+}) {
+  const ownerKey = input.ownerKey ?? "local";
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    const [already] =
+      await tx`SELECT candidate_id FROM person_identity_decisions WHERE request_id=${input.requestId} AND owner_key=${ownerKey}`;
+    if (already) {
+      const [candidate] = await tx`
+        SELECT c.*, lp.display_name AS left_display_name, rp.display_name AS right_display_name
+        FROM person_merge_candidates c
+        JOIN people lp ON lp.id=c.left_person_id AND lp.owner_key=c.owner_key
+        JOIN people rp ON rp.id=c.right_person_id AND rp.owner_key=c.owner_key
+        WHERE c.id=${String(already.candidate_id)} AND c.owner_key=${ownerKey}
+      `;
+      return candidate
+        ? { conflict: false as const, candidate: mapCandidate(candidate) }
+        : null;
+    }
+    const [candidate] =
+      await tx`SELECT * FROM person_merge_candidates WHERE id=${input.candidateId} AND owner_key=${ownerKey} FOR UPDATE`;
+    if (!candidate) return null;
+    if (Number(candidate.version) !== input.version)
+      return { conflict: true as const, candidate: mapCandidate(candidate) };
+    const now = new Date().toISOString();
+    const nextVersion = Number(candidate.version) + 1;
+    await tx`
+      UPDATE person_merge_candidates
+      SET status=${input.decision}, version=${nextVersion}, decided_at=${now}, updated_at=${now}
+      WHERE id=${input.candidateId} AND owner_key=${ownerKey} AND version=${input.version}
+    `;
+    await tx`
+      INSERT INTO person_identity_decisions
+        (id, owner_key, candidate_id, request_id, from_status, to_status, candidate_version, decided_at)
+      VALUES
+        (${crypto.randomUUID()}, ${ownerKey}, ${input.candidateId}, ${input.requestId}, ${String(candidate.status)}, ${input.decision}, ${nextVersion}, ${now})
+    `;
+    const [updated] = await tx`
+      SELECT c.*, lp.display_name AS left_display_name, rp.display_name AS right_display_name
+      FROM person_merge_candidates c
+      JOIN people lp ON lp.id=c.left_person_id AND lp.owner_key=c.owner_key
+      JOIN people rp ON rp.id=c.right_person_id AND rp.owner_key=c.owner_key
+      WHERE c.id=${input.candidateId} AND c.owner_key=${ownerKey}
+    `;
+    return updated
+      ? { conflict: false as const, candidate: mapCandidate(updated) }
+      : null;
+  });
+}

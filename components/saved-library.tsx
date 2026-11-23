@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { readLibrary, useCamp, type Capture } from "./camp";
 import { LibraryScreen } from "./screens";
 import { LibraryDiscover } from "./library-discover";
+import { PeopleView } from "./people-view";
 
-type SavedTab = "Discover" | "Browse" | "Notes" | "Archived";
+type SavedTab = "Discover" | "Browse" | "Notes" | "Archived" | "People";
 type ArchiveLoad = { revision: number; items: Capture[]; error?: string };
 
 export function SavedLibrary({ initialTab }: { initialTab: SavedTab }) {
@@ -58,6 +59,7 @@ export function SavedLibrary({ initialTab }: { initialTab: SavedTab }) {
       onTabChange={onTabChange}
       includeDiscover
       discoverContent={<LibraryDiscover />}
+      peopleContent={<PeopleView />}
       capturesLoading={
         showingArchive ? archive?.revision !== revision : capturesLoading
       }

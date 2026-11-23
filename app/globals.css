@@ -73,6 +73,65 @@ textarea:focus-visible {
   color: var(--muted);
 }
 
+.people-view {
+  display: grid;
+  gap: 1rem;
+}
+.people-intro p {
+  max-width: 42rem;
+  color: var(--muted);
+}
+.people-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem;
+}
+.people-card {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+}
+.people-card h3,
+.people-review h3 {
+  margin: 0.15rem 0 0;
+}
+.people-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.people-card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.people-card ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.15rem;
+  overflow-wrap: anywhere;
+}
+.people-review {
+  display: grid;
+  gap: 0.6rem;
+}
+.people-candidate {
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.8rem 0;
+  border-top: 1px solid var(--line);
+}
+.people-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+@media (max-width: 560px) {
+  .people-actions .secondary-button {
+    width: 100%;
+  }
+}
+
 .app-shell {
   min-height: 100vh;
 }

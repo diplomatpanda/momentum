@@ -12,8 +12,10 @@ export default async function LibraryPage({
   const initialTab =
     params.view === "discover"
       ? "Discover"
-      : params.status === "archived"
-        ? "Archived"
-        : "Browse";
+      : params.view === "people"
+        ? "People"
+        : params.status === "archived"
+          ? "Archived"
+          : "Browse";
   return <SavedLibrary key={initialTab} initialTab={initialTab} />;
 }
