@@ -51,6 +51,12 @@ async function removeTemplateSchema(sql) {
 }
 
 async function removeRelevanceSchema(sql) {
+  await sql`DROP TABLE IF EXISTS person_relationship_removals`;
+  await sql`DROP TABLE IF EXISTS person_relationships`;
+  await sql`DROP TABLE IF EXISTS person_interaction_sources`;
+  await sql`DROP TABLE IF EXISTS person_interaction_versions`;
+  await sql`DROP TABLE IF EXISTS person_interactions`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0024_people_interactions'`;
   await removeTemplateSchema(sql);
   await sql`DROP TABLE discover_relevance_decisions`;
   await sql`DELETE FROM schema_migrations WHERE id = '0022_relevance_suggestions'`;
@@ -1330,6 +1336,120 @@ test(
 );
 
 test(
+  "0024 restore rejects existing interaction state before provisioning bytes",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "interaction-target");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticGroupingMediaFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_interactions",
+        async (database) => {
+          const personId = randomUUID();
+          await database.sql`
+            INSERT INTO people
+              (id, request_id, display_name, normalized_display_name,
+               created_at, updated_at)
+            VALUES
+              (${personId}, ${randomUUID()}, 'Synthetic person',
+               'synthetic person', now(), now())
+          `;
+          await database.sql`
+            INSERT INTO person_interactions
+              (id, request_id, request_payload_hash, person_id, occurred_at,
+               summary, channel, version, created_at, updated_at)
+            VALUES
+              (${randomUUID()}, ${randomUUID()}, ${"0".repeat(64)}, ${personId},
+               now(), 'Synthetic interaction', 'note', 1, now(), now())
+          `;
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: database.restoreSandbox,
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /durable M25 interaction state outside the portable restore contract/,
+          );
+          const [interaction] = await database.sql`
+            SELECT summary FROM person_interactions WHERE person_id=${personId}
+          `;
+          assert.equal(interaction.summary, "Synthetic interaction");
+          await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "0024 restore retains the 0023 template and provenance preflight gates",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "interaction-template-target");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticGroupingMediaFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_int_templates",
+        async (database) => {
+          const templateId = randomUUID();
+          await database.sql`
+            INSERT INTO project_templates
+              (id, request_id, name, created_at, updated_at)
+            VALUES
+              (${templateId}, ${randomUUID()}, 'Synthetic template', now(), now())
+          `;
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: database.restoreSandbox,
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /workspace template state outside the portable restore contract/,
+          );
+          await database.sql`DELETE FROM project_templates WHERE id=${templateId}`;
+          await database.sql`
+            INSERT INTO projects
+              (id, request_id, name, state, source_template_id,
+               source_template_kind, source_template_version, created_at,
+               updated_at)
+            VALUES
+              (${randomUUID()}, ${randomUUID()}, 'Synthetic project', 'idea',
+               ${templateId}, 'project', 1, now(), now())
+          `;
+          await assert.rejects(
+            async () =>
+              restoreToDisposable({
+                sandbox: await database.openRestoreSandbox(),
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /workspace template provenance outside the portable restore contract/,
+          );
+          await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "0022 restore rejects existing Discover decisions before provisioning bytes",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
   async () => {
@@ -1398,7 +1518,7 @@ test(
         async (database) => {
           const installed = await database.sql`
             SELECT id FROM schema_migrations
-            WHERE id IN ('0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates')
+            WHERE id IN ('0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions')
             ORDER BY id
           `;
           assert.deepEqual(
@@ -1407,6 +1527,7 @@ test(
               "0021_people_identity",
               "0022_relevance_suggestions",
               "0023_workspace_templates",
+              "0024_people_interactions",
             ],
           );
           const [empty] = await database.sql`
@@ -1415,7 +1536,12 @@ test(
               (SELECT count(*)::int FROM discover_relevance_decisions) AS decisions,
               (SELECT count(*)::int FROM project_templates) AS project_templates,
               (SELECT count(*)::int FROM quest_templates) AS quest_templates,
-              (SELECT count(*)::int FROM template_apply_receipts) AS receipts
+              (SELECT count(*)::int FROM template_apply_receipts) AS receipts,
+              (SELECT count(*)::int FROM person_interactions) AS interactions,
+              (SELECT count(*)::int FROM person_interaction_versions) AS interaction_versions,
+              (SELECT count(*)::int FROM person_interaction_sources) AS interaction_sources,
+              (SELECT count(*)::int FROM person_relationships) AS relationships,
+              (SELECT count(*)::int FROM person_relationship_removals) AS removals
           `;
           assert.deepEqual(
             { ...empty },
@@ -1425,6 +1551,11 @@ test(
               project_templates: 0,
               quest_templates: 0,
               receipts: 0,
+              interactions: 0,
+              interaction_versions: 0,
+              interaction_sources: 0,
+              relationships: 0,
+              removals: 0,
             },
           );
           const first = await restoreToDisposable({
