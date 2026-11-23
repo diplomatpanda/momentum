@@ -125,6 +125,138 @@ test("explicit-ID links and inline media resolve while unreadable Markdown is ac
   );
 });
 
+test("relationships and attachments preserve each authored occurrence", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-occurrences-"));
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const sourceText = [
+    "---",
+    "id: source-note",
+    "---",
+    "`[[Target#Repeat]]`",
+    "```md",
+    "[[Target#Repeat]]",
+    "```",
+    "😀 [[Target#Repeat]] and [[Target#Repeat]]",
+    "[[Target#^block]]",
+    "![[attachments/tiny.png]]",
+    "![inline `caption`](<attachments/tiny.png>)",
+    "",
+  ].join("\r\n");
+  const targetText = [
+    "# Repeat",
+    "# Repeat",
+    "first ^block",
+    "second ^block",
+    "",
+  ].join("\r\n");
+  await writeFile(path.join(vault, "Source.md"), sourceText);
+  await writeFile(path.join(vault, "Target.md"), targetText);
+
+  const { privateReport, portableReport } = await run(
+    vault,
+    root,
+    "occurrences",
+  );
+  const sourceKey = "note:id:source-note";
+  const relationships = privateReport.relationships.filter(
+    ({ sourceKey: key }) => key === sourceKey,
+  );
+  const sourceChecksum = privateReport.source.files.find(
+    ({ path: sourcePath }) => sourcePath === "Source.md",
+  ).sha256;
+
+  assert.equal(relationships.length, 5);
+  assert.deepEqual(
+    relationships.map(({ occurrenceLocator, rawReference }) => [
+      occurrenceLocator,
+      rawReference,
+    ]),
+    [
+      ["line:8:3", "[[Target#Repeat]]"],
+      ["line:8:25", "[[Target#Repeat]]"],
+      ["line:9:0", "[[Target#^block]]"],
+      ["line:10:0", "![[attachments/tiny.png]]"],
+      ["line:11:0", "![inline `caption`](<attachments/tiny.png>)"],
+    ],
+  );
+  assert.ok(
+    relationships.every(
+      ({ sourceChecksum: checksum }) => checksum === sourceChecksum,
+    ),
+  );
+  assert.ok(
+    relationships
+      .filter(({ relationType }) => relationType === "link")
+      .every(
+        ({ status, reason, anchorStatus }) =>
+          status === "ambiguous" &&
+          ["ambiguous-heading", "ambiguous-block"].includes(reason) &&
+          anchorStatus === "ambiguous",
+      ),
+  );
+
+  const attachments = privateReport.attachments.filter(
+    ({ sourceKey: key }) => key === sourceKey,
+  );
+  assert.deepEqual(
+    attachments.map(({ occurrenceLocator, rawReference }) => [
+      occurrenceLocator,
+      rawReference,
+    ]),
+    [
+      ["line:10:0", "![[attachments/tiny.png]]"],
+      ["line:11:0", "![inline `caption`](<attachments/tiny.png>)"],
+    ],
+  );
+  assert.ok(
+    attachments.every(
+      ({ sourceChecksum: checksum, status }) =>
+        checksum === sourceChecksum && status === "hashed",
+    ),
+  );
+  assert.equal(relationships[4].rawLabel, "inline `caption`");
+  assert.equal(attachments[1].rawLabel, "inline `caption`");
+  assert.doesNotMatch(
+    JSON.stringify(portableReport),
+    /Source|Target|tiny\.png|rawReference/,
+  );
+});
+
+test("quoted commas remain part of an alias instead of creating false targets", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-alias-comma-"));
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    path.join(vault, "Contact.md"),
+    `---\naliases: ["Doe, Jane", 'Lead, Engineer', Project Owner]\n---\nContact reference.\n`,
+  );
+  await writeFile(
+    path.join(vault, "Alias references.md"),
+    "[[Doe, Jane]] [[Lead, Engineer]] [[Project Owner]] [[Doe]]\n",
+  );
+  const { privateReport } = await run(vault, root, "quoted-aliases");
+  const related = privateReport.relationships.filter(
+    ({ sourceKey }) => sourceKey === "note:path:alias references.md",
+  );
+  assert.deepEqual(
+    related.map(({ target, status, candidates }) => [
+      target,
+      status,
+      candidates,
+    ]),
+    [
+      ["Doe, Jane", "resolved", ["note:path:contact.md"]],
+      ["Lead, Engineer", "resolved", ["note:path:contact.md"]],
+      ["Project Owner", "resolved", ["note:path:contact.md"]],
+      ["Doe", "unresolved", []],
+    ],
+  );
+});
+
 test("prior manifest proposes an unchanged explicit-ID rename", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "momentum-m26-rename-"));
   const vault = path.join(root, "vault");
