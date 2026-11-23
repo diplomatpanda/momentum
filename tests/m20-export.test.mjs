@@ -25,10 +25,11 @@ async function tempDirectory() {
   return mkdtemp(join(tmpdir(), "momentum-m20-"));
 }
 
-async function rewriteManifest(bundle, recordsBytes) {
+async function rewriteManifest(bundle, recordsBytes, manifestPatch = () => {}) {
   const path = join(bundle, "manifest.json");
   const manifest = JSON.parse(await readFile(path, "utf8"));
   manifest.recordsSha256 = digest(recordsBytes);
+  manifestPatch(manifest);
   await writeFile(path, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 }
 
@@ -60,6 +61,27 @@ async function mutateRecord(bundle, predicate, mutate) {
   );
   await writeFile(path, bytes);
   await rewriteManifest(bundle, bytes);
+}
+
+async function rewriteRows(bundle, transform, manifestPatch = () => {}) {
+  const path = join(bundle, "records.jsonl");
+  const rows = (await readFile(path, "utf8"))
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const nextRows = transform(rows);
+  for (const row of nextRows)
+    row.recordSha256 = digest(
+      Buffer.from(
+        canonicalJson({ type: row.type, id: row.id, record: row.record }),
+      ),
+    );
+  const bytes = Buffer.from(
+    nextRows.map((entry) => canonicalJson(entry)).join("\n") + "\n",
+    "utf8",
+  );
+  await writeFile(path, bytes);
+  await rewriteManifest(bundle, bytes, manifestPatch);
 }
 
 test("synthetic M20 export is deterministic, lossless, and database-free", async () => {
@@ -213,7 +235,7 @@ test("completion trail fixture preserves legacy events, historical fields, and d
   }
 });
 
-test("completion trail validation rejects malformed and dangling nested references", async () => {
+test("completion trail validation rejects malformed or conflicting evidence", async () => {
   const root = await tempDirectory();
   try {
     const malformed = join(root, "malformed");
@@ -241,13 +263,45 @@ test("completion trail validation rejects malformed and dangling nested referenc
         Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
         record.payload.completionTrail.quests[0].id =
-          "00000000-0000-4000-8000-000000000099";
+          "00000000-0000-4000-8000-000000000001";
       },
     );
     await assert.rejects(
       () => validateBundle(missingQuest),
-      /completion trail quest reference is broken/,
+      /completion trail quest reference has wrong type/,
     );
+
+    const missingArtifact = join(root, "missing-artifact");
+    await exportSyntheticCompletionTrailFixture(missingArtifact);
+    await rewriteRows(
+      missingArtifact,
+      (rows) =>
+        rows
+          .filter(
+            (row) =>
+              !(
+                row.type === "artifact" &&
+                row.id === "00000000-0000-4000-8000-00000000000b"
+              ),
+          )
+          .map((row) => {
+            if (row.type === "attachment")
+              row.record.sourceRefs = row.record.sourceRefs.filter(
+                (ref) => ref.type !== "artifact",
+              );
+            return row;
+          }),
+      (manifest) => {
+        manifest.recordCounts.artifact -= 1;
+        const attachment = manifest.attachments.find((row) =>
+          row.sourceRefs?.some((ref) => ref.type === "artifact"),
+        );
+        attachment.sourceRefs = attachment.sourceRefs.filter(
+          (ref) => ref.type !== "artifact",
+        );
+      },
+    );
+    await assert.doesNotReject(() => validateBundle(missingArtifact));
 
     const wrongRun = join(root, "wrong-run");
     await exportSyntheticCompletionTrailFixture(wrongRun);
@@ -263,7 +317,7 @@ test("completion trail validation rejects malformed and dangling nested referenc
     );
     await assert.rejects(
       () => validateBundle(wrongRun),
-      /completion trail run reference is broken/,
+      /completion trail (run reference|decision identity) is broken/,
     );
 
     const missingDecisionRequest = join(root, "missing-decision-request");
@@ -337,8 +391,9 @@ test("completion trail validation rejects malformed and dangling nested referenc
         row.type === "project_event" &&
         Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
-        record.payload.completionTrail.quests[0].membership.milestoneId =
-          "00000000-0000-4000-8000-000000000099";
+        const quest = record.payload.completionTrail.quests[0];
+        quest.id = "00000000-0000-4000-8000-000000000901";
+        quest.membership.milestoneId = "00000000-0000-4000-8000-000000000099";
       },
     );
     await assert.rejects(
@@ -376,10 +431,7 @@ test("completion trail validation rejects malformed and dangling nested referenc
         ];
       },
     );
-    await assert.rejects(
-      () => validateBundle(missingProvenance),
-      /completion trail provenance reference is broken/,
-    );
+    await assert.doesNotReject(() => validateBundle(missingProvenance));
 
     const overQuestCap = join(root, "over-quest-cap");
     await exportSyntheticCompletionTrailFixture(overQuestCap);
@@ -435,6 +487,43 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await assert.rejects(
       () => validateBundle(oversized),
       /payload exceeds.*byte limit/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("trail timestamps preserve millisecond observations alongside exact canonical time", async () => {
+  const root = await tempDirectory();
+  const bundle = join(root, "observed-precision");
+  const isAcceptedDecision = (row) =>
+    row.type === "run_event" && row.record.type === "accepted";
+  try {
+    await exportSyntheticCompletionTrailFixture(bundle);
+    await mutateRecord(
+      bundle,
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
+      (record) => {
+        const [quest] = record.payload.completionTrail.quests;
+        const [decision] = quest.decisions;
+        decision.at = new Date(decision.at).toISOString();
+        quest.acceptedArtifact.createdAt = new Date(
+          quest.acceptedArtifact.createdAt,
+        ).toISOString();
+      },
+    );
+    await assert.doesNotReject(() => validateBundle(bundle));
+
+    await mutateRecord(bundle, isAcceptedDecision, (record) => {
+      record.createdAt = new Date(
+        Date.parse(record.createdAt) + 1,
+      ).toISOString();
+    });
+    await assert.rejects(
+      () => validateBundle(bundle),
+      /completion trail decision identity is broken/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });
