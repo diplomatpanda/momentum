@@ -177,11 +177,25 @@ function ProjectLinks({ projects }: { projects: Project[] }) {
 function QuestViews({
   quests,
   projects = [],
+  milestones = [],
 }: {
   quests: Quest[];
   projects?: Project[];
+  milestones?: Milestone[];
 }) {
   const [view, setView] = useState<"board" | "list">("board");
+  const parentTitleCounts = titleCounts(
+    quests.map((quest) => ({ id: quest.id, title: quest.title })),
+  );
+  const milestoneTitleCounts = titleCounts(
+    milestones.length
+      ? milestones
+      : quests.flatMap((quest) =>
+          quest.milestoneId && quest.milestoneTitle
+            ? [{ id: quest.milestoneId, title: quest.milestoneTitle }]
+            : [],
+        ),
+  );
   return (
     <>
       <div className="workspace-toolbar">
@@ -213,7 +227,13 @@ function QuestViews({
         <ul className="workspace-list">
           {quests.map((quest) => (
             <li key={quest.id}>
-              <QuestCard quest={quest} projects={projects} showStatus />
+              <QuestCard
+                quest={quest}
+                projects={projects}
+                parentTitleCounts={parentTitleCounts}
+                milestoneTitleCounts={milestoneTitleCounts}
+                showStatus
+              />
             </li>
           ))}
         </ul>
@@ -230,7 +250,12 @@ function QuestViews({
                 <ul>
                   {lane.map((quest) => (
                     <li key={quest.id}>
-                      <QuestCard quest={quest} projects={projects} />
+                      <QuestCard
+                        quest={quest}
+                        projects={projects}
+                        parentTitleCounts={parentTitleCounts}
+                        milestoneTitleCounts={milestoneTitleCounts}
+                      />
                     </li>
                   ))}
                 </ul>
@@ -246,10 +271,14 @@ function QuestViews({
 function QuestCard({
   quest,
   projects,
+  parentTitleCounts,
+  milestoneTitleCounts,
   showStatus,
 }: {
   quest: Quest;
   projects: Project[];
+  parentTitleCounts?: Map<string, number>;
+  milestoneTitleCounts?: Map<string, number>;
   showStatus?: boolean;
 }) {
   const project = projects.find(({ id }) => id === quest.projectId);
@@ -257,8 +286,26 @@ function QuestCard({
     <Link className="workspace-quest-card" href={`/quests/${quest.id}`}>
       <strong>{quest.title}</strong>
       {project && <span>{project.name}</span>}
-      {quest.parentQuestTitle && <span>Parent: {quest.parentQuestTitle}</span>}
-      {quest.milestoneTitle && <span>Milestone: {quest.milestoneTitle}</span>}
+      {quest.parentQuestTitle && quest.parentQuestId && (
+        <span>
+          Parent:{" "}
+          {disambiguatedTargetTitle(
+            quest.parentQuestTitle,
+            quest.parentQuestId,
+            parentTitleCounts ?? new Map(),
+          )}
+        </span>
+      )}
+      {quest.milestoneTitle && quest.milestoneId && (
+        <span>
+          Milestone:{" "}
+          {disambiguatedTargetTitle(
+            quest.milestoneTitle,
+            quest.milestoneId,
+            milestoneTitleCounts ?? new Map(),
+          )}
+        </span>
+      )}
       {showStatus && <span>{workspaceLabel(quest.status)}</span>}
       {quest.estimateMinutes !== null && (
         <span>{quest.estimateMinutes} min</span>
@@ -545,7 +592,7 @@ export function ProjectPage({
           )}
         </div>
         <ProjectGroupingSummary quests={quests} milestones={milestones} />
-        <QuestViews quests={quests} />
+        <QuestViews quests={quests} milestones={milestones} />
       </section>
       {edit && (
         <WorkspaceForm
@@ -587,6 +634,13 @@ function disambiguatedTargetTitle(
   return counts.get(title)! > 1 ? `${title} · ${id.slice(0, 8)}` : title;
 }
 
+function titleCounts(items: Array<{ id: string; title: string }>) {
+  const counts = new Map<string, number>();
+  for (const item of items)
+    counts.set(item.title, (counts.get(item.title) ?? 0) + 1);
+  return counts;
+}
+
 function ProjectGroupingSummary({
   quests,
   milestones,
@@ -596,18 +650,10 @@ function ProjectGroupingSummary({
 }) {
   if (!quests.some((quest) => quest.milestoneId || quest.parentQuestId))
     return null;
-  const questTitleCounts = new Map<string, number>();
-  for (const quest of quests)
-    questTitleCounts.set(
-      quest.title,
-      (questTitleCounts.get(quest.title) ?? 0) + 1,
-    );
-  const milestoneTitleCounts = new Map<string, number>();
-  for (const milestone of milestones)
-    milestoneTitleCounts.set(
-      milestone.title,
-      (milestoneTitleCounts.get(milestone.title) ?? 0) + 1,
-    );
+  const questTitleCounts = titleCounts(
+    quests.map((quest) => ({ id: quest.id, title: quest.title })),
+  );
+  const milestoneTitleCounts = titleCounts(milestones);
   const groups = new Map<string, { label: string; count: number }>();
   for (const quest of quests) {
     const key = `${quest.milestoneId ?? ""}:${quest.parentQuestId ?? ""}`;
@@ -878,18 +924,13 @@ function QuestGroupingPanel({
   const mutation = useWorkspaceWrite();
   const [parentQuestId, setParentQuestId] = useState(quest.parentQuestId ?? "");
   const [milestoneId, setMilestoneId] = useState(quest.milestoneId ?? "");
-  const parentTitleCounts = new Map<string, number>();
-  for (const candidate of candidates)
-    parentTitleCounts.set(
-      candidate.title,
-      (parentTitleCounts.get(candidate.title) ?? 0) + 1,
-    );
-  const milestoneTitleCounts = new Map<string, number>();
-  for (const milestone of milestones)
-    milestoneTitleCounts.set(
-      milestone.title,
-      (milestoneTitleCounts.get(milestone.title) ?? 0) + 1,
-    );
+  const parentTitleCounts = titleCounts(
+    candidates.map((candidate) => ({
+      id: candidate.id,
+      title: candidate.title,
+    })),
+  );
+  const milestoneTitleCounts = titleCounts(milestones);
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     void mutation.save(async () => {

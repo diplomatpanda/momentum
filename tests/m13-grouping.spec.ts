@@ -50,6 +50,68 @@ async function currentQuest(request: APIRequestContext, id: string) {
   return (await (await request.get(`/api/quests/${id}`)).json()).quest as Quest;
 }
 
+async function prepareWriteDraftAgent(request: APIRequestContext) {
+  const crew = await (await request.get("/api/crew")).json();
+  const scout = crew.agents.find(
+    (agent: { templateId: string }) => agent.templateId === "scout",
+  ) as { id: string; enabled: boolean; version: number } | undefined;
+  expect(scout).toBeTruthy();
+  const grants = await (
+    await request.get(`/api/crew/${scout!.id}/grants`)
+  ).json();
+  const original = {
+    enabled: scout!.enabled,
+    writeDraft: grants.requested.includes("write_draft"),
+  };
+  if (!scout!.enabled) {
+    const response = await request.patch(`/api/crew/${scout!.id}`, {
+      data: { version: scout!.version, enabled: true },
+    });
+    expect(response.ok()).toBeTruthy();
+  }
+  if (!original.writeDraft) {
+    const response = await request.patch(`/api/crew/${scout!.id}/grants`, {
+      data: {
+        capabilityId: "write_draft",
+        enabled: true,
+        version: grants.agent.version,
+      },
+    });
+    expect(response.ok()).toBeTruthy();
+  }
+  return {
+    id: scout!.id,
+    original,
+    restore: async () => {
+      const currentGrants = await (
+        await request.get(`/api/crew/${scout!.id}/grants`)
+      ).json();
+      if (
+        currentGrants.requested.includes("write_draft") !== original.writeDraft
+      ) {
+        const response = await request.patch(`/api/crew/${scout!.id}/grants`, {
+          data: {
+            capabilityId: "write_draft",
+            enabled: original.writeDraft,
+            version: currentGrants.agent.version,
+          },
+        });
+        expect(response.ok()).toBeTruthy();
+      }
+      const currentCrew = await (await request.get("/api/crew")).json();
+      const currentScout = currentCrew.agents.find(
+        (agent: { id: string }) => agent.id === scout!.id,
+      ) as { enabled: boolean; version: number } | undefined;
+      if (currentScout && currentScout.enabled !== original.enabled) {
+        const response = await request.patch(`/api/crew/${scout!.id}`, {
+          data: { version: currentScout.version, enabled: original.enabled },
+        });
+        expect(response.ok()).toBeTruthy();
+      }
+    },
+  };
+}
+
 async function archiveProject(request: APIRequestContext, project: Project) {
   const latest = await (
     await request.get(`/api/projects/${project.id}`)
@@ -257,13 +319,18 @@ test("active runs survive grouping edits while project moves stay blocked", asyn
   expect(sourceResponse.status()).toBe(201);
   const sourceQuest = (await sourceResponse.json()).quest as Quest;
   let runId: string | undefined;
+  let agentFixture:
+    Awaited<ReturnType<typeof prepareWriteDraftAgent>> | undefined;
   try {
+    const preparedAgent = await prepareWriteDraftAgent(request);
+    agentFixture = preparedAgent;
     const runs = await (
       await request.get(`/api/quests/${sourceQuest.id}/runs`)
     ).json();
     expect(runs.options.workerAvailable).toBe(true);
     const agent = runs.options.agents.find(
-      (entry: { capabilityIds: string[] }) =>
+      (entry: { id: string; capabilityIds: string[] }) =>
+        entry.id === preparedAgent.id &&
         entry.capabilityIds.includes("write_draft"),
     );
     expect(agent).toBeTruthy();
@@ -290,10 +357,11 @@ test("active runs survive grouping edits while project moves stay blocked", asyn
     });
     expect(assigned.status()).toBe(201);
     runId = (await assigned.json()).run.id;
+    const assignedQuest = await currentQuest(request, sourceQuest.id);
 
     const grouped = await request.patch(`/api/quests/${sourceQuest.id}`, {
       data: {
-        version: sourceQuest.version,
+        version: assignedQuest.version,
         parentQuestId: parent.id,
       },
     });
@@ -345,6 +413,7 @@ test("active runs survive grouping edits while project moves stay blocked", asyn
       await request.patch(`/api/library/${item.id}`, {
         data: { version: latestItem.item.version, status: "archived" },
       });
+    if (agentFixture) await agentFixture.restore();
   }
 });
 
