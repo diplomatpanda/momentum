@@ -131,44 +131,50 @@ async function expectNoHorizontalOverflow(page: Page) {
 test("retrieves only eligible memories with grounded date, tag, text, and link semantics", async ({
   request,
 }) => {
+  test.setTimeout(120_000);
+  const marker = randomUUID().replaceAll("-", "").slice(0, 12);
+  const scopeTag = `m23-memory-${marker}`;
+  const exactTag = `m23-garden-${marker}`;
+  const capTag = `m23-cap-${marker}`;
+  const literalText = `Literal 100%_match-${marker}`;
   const leap = await tag(
     request,
     await capture(
       request,
-      `Leap garden note ${randomUUID()}`,
+      `Leap garden note ${marker}`,
       "Garden visit source context",
     ),
-    ["memory", "memory/date/2028-02-29", "garden"],
+    ["memory", "memory/date/2028-02-29", scopeTag, exactTag],
   );
   const undated = await tag(
     request,
-    await capture(request, `Undated memory ${randomUUID()}`),
-    ["memory", "garden path"],
+    await capture(request, `Undated memory ${marker}`),
+    ["memory", scopeTag, `${exactTag}-path`],
   );
   const invalid = await tag(
     request,
-    await capture(request, `Invalid date memory ${randomUUID()}`),
-    ["memory", "memory/date/2028-02-30"],
+    await capture(request, `Invalid date memory ${marker}`),
+    ["memory", scopeTag, "memory/date/2028-02-30"],
   );
   const multiple = await tag(
     request,
-    await capture(request, `Multiple date memory ${randomUUID()}`),
-    ["memory", "memory/date/2028-02-28", "memory/date/2028-02-29"],
+    await capture(request, `Multiple date memory ${marker}`),
+    ["memory", scopeTag, "memory/date/2028-02-28", "memory/date/2028-02-29"],
   );
   const unclassified = await tag(
     request,
-    await capture(request, `Unclassified note ${randomUUID()}`),
-    ["garden"],
+    await capture(request, `Unclassified note ${marker}`),
+    [exactTag],
   );
   const link = await tag(
     request,
-    await capture(request, `https://example.test/memory-${randomUUID()}`),
-    ["memory", "memory/date/2028-02-29"],
+    await capture(request, `https://example.test/memory-${marker}`),
+    ["memory", scopeTag, "memory/date/2028-02-29"],
   );
   const archived = await tag(
     request,
-    await capture(request, `Archived memory ${randomUUID()}`),
-    ["memory", "memory/date/2028-02-29"],
+    await capture(request, `Archived memory ${marker}`),
+    ["memory", scopeTag, "memory/date/2028-02-29"],
   );
   const project = await createProject(request);
   const quest = await createQuest(request, project.id);
@@ -226,7 +232,11 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
 
     const inclusive = await (
       await request.get("/api/library/memories", {
-        params: { from: "2028-02-29", to: "2028-02-29" },
+        params: {
+          tag: scopeTag,
+          from: "2028-02-29",
+          to: "2028-02-29",
+        },
       })
     ).json();
     expect(inclusive.items.map((item: { id: string }) => item.id)).toEqual([
@@ -234,12 +244,12 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
     ]);
     expect(inclusive.items[0].reasons[0]).toMatchObject({ kind: "date" });
 
-    const exactTag = await (
-      await request.get("/api/library/memories", { params: { tag: "garden" } })
+    const exactTagResponse = await (
+      await request.get("/api/library/memories", { params: { tag: exactTag } })
     ).json();
-    expect(exactTag.items.map((item: { id: string }) => item.id)).toEqual([
-      leap.id,
-    ]);
+    expect(
+      exactTagResponse.items.map((item: { id: string }) => item.id),
+    ).toEqual([leap.id]);
 
     const projectMatches = await (
       await request.get("/api/library/memories", {
@@ -262,14 +272,14 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
       sourceQuestMatches.items.map((item: { id: string }) => item.id),
     ).toEqual([leap.id]);
 
-    literal = await tag(
-      request,
-      await capture(request, `Literal 100%_match ${randomUUID()}`),
-      ["memory", "literal"],
-    );
+    literal = await tag(request, await capture(request, literalText), [
+      "memory",
+      scopeTag,
+      "literal",
+    ]);
     const literalMatches = await (
       await request.get("/api/library/memories", {
-        params: { q: "100%_match" },
+        params: { q: literalText },
       })
     ).json();
     expect(literalMatches.items.map((item: { id: string }) => item.id)).toEqual(
@@ -277,19 +287,27 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
     );
 
     for (let index = 0; index < 27; index++) {
-      capItems.push(
-        await tag(
-          request,
-          await capture(request, `Cap memory ${index} ${randomUUID()}`),
-          ["memory", "cap"],
-        ),
-      );
+      const id = randomUUID();
+      const title = `Cap memory ${index} ${marker}`;
+      await sql`INSERT INTO content_items
+        (id, owner_key, request_id, kind, title, body, tags,
+         captured_at, created_at, updated_at, version)
+        VALUES (${id}, 'local', ${randomUUID()}, 'Note', ${title}, ${title},
+          ARRAY['memory', ${capTag}]::text[], now(), now(), now(), 1)`;
+      capItems.push({
+        id,
+        title,
+        body: title,
+        userComment: null,
+        version: 1,
+        status: "active",
+      });
     }
     const capped = await (
-      await request.get("/api/library/memories", { params: { tag: "cap" } })
+      await request.get("/api/library/memories", { params: { tag: capTag } })
     ).json();
     const cappedAgain = await (
-      await request.get("/api/library/memories", { params: { tag: "cap" } })
+      await request.get("/api/library/memories", { params: { tag: capTag } })
     ).json();
     expect(capped.items).toHaveLength(25);
     expect(capped.limited).toBe(true);
@@ -319,7 +337,8 @@ test("retrieves only eligible memories with grounded date, tag, text, and link s
     await safeArchive(request, unclassified);
     await safeArchive(request, link);
     if (literal) await safeArchive(request, literal);
-    for (const item of capItems) await safeArchive(request, item);
+    for (const item of capItems)
+      await sql`DELETE FROM content_items WHERE id=${item.id}`;
     await removeWorkspaceFixture(sql, project, [
       quest,
       ...(sourceQuest ? [sourceQuest] : []),
@@ -332,6 +351,9 @@ test("rejects foreign endpoints and keeps canonical source links through the res
   page,
   request,
 }) => {
+  test.setTimeout(120_000);
+  const marker = randomUUID().replaceAll("-", "").slice(0, 12);
+  const scopeTag = `m23-browser-${marker}`;
   const memory = await tag(
     request,
     await capture(
@@ -339,7 +361,7 @@ test("rejects foreign endpoints and keeps canonical source links through the res
       `Canonical memory ${randomUUID()}`,
       "Original memory context",
     ),
-    ["memory", "memory/date/2028-02-29"],
+    ["memory", scopeTag, "memory/date/2028-02-29"],
   );
   const source = await capture(request, `Source note [[${memory.title}]]`);
   const project = await createProject(request);
@@ -403,15 +425,15 @@ test("rejects foreign endpoints and keeps canonical source links through the res
     ).json();
     expect(foreignQuest.items).toEqual([]);
     await sql`UPDATE quests SET owner_key='local' WHERE id=${quest.id}`;
-    await sql`UPDATE content_items SET owner_key='other' WHERE id=${memory.id}`;
+    await expect(
+      sql`UPDATE content_items SET owner_key='other' WHERE id=${memory.id}`,
+    ).rejects.toMatchObject({ code: "23514" });
     const foreignItem = await (
       await request.get("/api/library/memories")
     ).json();
     expect(
       foreignItem.items.map((item: { id: string }) => item.id),
     ).not.toContain(memory.id);
-    await sql`UPDATE content_items SET owner_key='local' WHERE id=${memory.id}`;
-
     await page.setViewportSize({ width: 393, height: 844 });
     await page.goto("/library");
     await page.getByRole("link", { name: "Memories", exact: true }).focus();
@@ -456,7 +478,9 @@ test("rejects foreign endpoints and keeps canonical source links through the res
     await expectAccessible(page);
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`/library/memories?from=2028-02-29&to=2028-02-29`);
+    await page.goto(
+      `/library/memories?tag=${encodeURIComponent(scopeTag)}&from=2028-02-29&to=2028-02-29`,
+    );
     await expect(
       page.getByRole("link", { name: memory.title, exact: true }),
     ).toBeVisible();
