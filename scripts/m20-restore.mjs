@@ -1,5 +1,14 @@
 import { canonicalJson, provenance, validateBundle } from "./m20-export.mjs";
-import { resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  mkdir,
+  lstat,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const RESTORE_ORDER = [
@@ -75,8 +84,6 @@ const MOVEMENT_PUBLIC_TABLES = [
   "assistant_requests",
 ];
 const EMPTY_OPERATIONAL_TABLES = [
-  "content_asset_blobs",
-  "content_item_attachments",
   "run_approvals",
   "worker_heartbeat",
   "library_suggestions",
@@ -274,18 +281,39 @@ function mapDbRows(type, rows) {
                                 : String(row.request_id),
                             createdAt: iso(row.created_at),
                           }
-                        : {
-                            id: String(row.id),
-                            runId: String(row.run_id),
-                            body: String(row.body),
-                            bodySha256: String(row.checksum),
-                            createdAt: iso(row.created_at),
-                            provenance: {
-                              sources: [],
-                              citations: [],
-                              unknownMarkers: [],
-                            },
-                          };
+                        : type === "attachment"
+                          ? {
+                              id: String(row.id),
+                              contentItemId: String(row.content_item_id),
+                              sourceKey: String(row.source_key),
+                              originalReference: String(row.original_reference),
+                              sourceMediaType:
+                                row.source_media_type == null
+                                  ? null
+                                  : String(row.source_media_type),
+                              detectedMediaType: String(
+                                row.detected_media_type,
+                              ),
+                              checksumSha256: String(row.checksum_sha256),
+                              byteSize: number(row.byte_size),
+                              position: number(row.position),
+                              caption:
+                                row.caption == null
+                                  ? null
+                                  : String(row.caption),
+                            }
+                          : {
+                              id: String(row.id),
+                              runId: String(row.run_id),
+                              body: String(row.body),
+                              bodySha256: String(row.checksum),
+                              createdAt: iso(row.created_at),
+                              provenance: {
+                                sources: [],
+                                citations: [],
+                                unknownMarkers: [],
+                              },
+                            };
     return { type, id: record.id, record };
   });
 }
@@ -322,6 +350,119 @@ function sortAttempts(rows) {
   return ordered;
 }
 
+const SHA256 = /^[a-f0-9]{64}$/;
+const MAX_MEDIA_BYTES = 512 * 1024 * 1024;
+
+function checksum(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+async function assertPrivateRoot(root) {
+  if (typeof root !== "string" || !root || resolve(root) !== root)
+    throw new Error("media restore requires an absolute private asset root");
+  const absolute = resolve(root);
+  await mkdir(absolute, { recursive: true, mode: 0o700 });
+  const entry = await lstat(absolute);
+  if (!entry.isDirectory() || entry.isSymbolicLink())
+    throw new Error("media restore asset root must be a private directory");
+  return absolute;
+}
+
+async function assertNoSymlinkAncestors(target) {
+  let current = resolve(target);
+  const ancestors = [];
+  while (true) {
+    ancestors.push(current);
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  for (const ancestor of ancestors.reverse()) {
+    try {
+      const entry = await lstat(ancestor);
+      if (entry.isSymbolicLink())
+        throw new Error("media restore asset path contains a symbolic link");
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+  }
+}
+
+async function provisionMedia(plan, assetRoot) {
+  if (!plan.mediaAttachments.length) return [];
+  const root = await assertPrivateRoot(assetRoot);
+  const provisioned = new Map();
+  for (const row of plan.mediaAttachments) {
+    const record = row.record;
+    if (
+      !SHA256.test(record.checksumSha256) ||
+      record.byteSize > MAX_MEDIA_BYTES
+    )
+      throw new Error(`invalid media attachment bytes: ${row.id}`);
+    if (provisioned.has(record.checksumSha256)) continue;
+    const source = join(plan.bundle, record.path);
+    const bytes = await readFile(source);
+    if (
+      bytes.length !== record.byteSize ||
+      checksum(bytes) !== record.checksumSha256
+    )
+      throw new Error(`media attachment bytes checksum mismatch: ${row.id}`);
+    const destination = join(
+      root,
+      record.checksumSha256.slice(0, 2),
+      record.checksumSha256,
+    );
+    await assertNoSymlinkAncestors(destination);
+    await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+    let existing = false;
+    try {
+      const entry = await lstat(destination);
+      if (entry.isSymbolicLink() || !entry.isFile() || entry.nlink !== 1)
+        throw new Error(
+          "managed asset destination is not an immutable regular file",
+        );
+      const current = await readFile(destination);
+      if (
+        current.length !== bytes.length ||
+        checksum(current) !== record.checksumSha256
+      )
+        throw new Error(
+          `managed asset checksum mismatch: ${record.checksumSha256}`,
+        );
+      existing = true;
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    if (!existing) {
+      const temporary = join(
+        dirname(destination),
+        `.asset-${record.checksumSha256}-${randomUUID()}.partial`,
+      );
+      await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+      try {
+        await rename(temporary, destination);
+      } catch (error) {
+        await rm(temporary, { force: true });
+        if (error?.code !== "EEXIST") throw error;
+      }
+      const published = await readFile(destination);
+      if (
+        published.length !== bytes.length ||
+        checksum(published) !== record.checksumSha256
+      )
+        throw new Error(
+          `managed asset checksum mismatch: ${record.checksumSha256}`,
+        );
+    }
+    provisioned.set(record.checksumSha256, {
+      checksumSha256: record.checksumSha256,
+      byteSize: record.byteSize,
+      path: destination,
+    });
+  }
+  return [...provisioned.values()];
+}
+
 export async function buildRestorePlan(bundleDirectory) {
   const validated = await validateBundle(bundleDirectory, {
     includeRecords: true,
@@ -346,8 +487,28 @@ export async function buildRestorePlan(bundleDirectory) {
     path: row.record.path,
     sha256: row.record.sha256,
     sourceRefs: row.record.sourceRefs,
-    status: "pending_m24_attachment_contract",
+    ...(row.record.sourceKey !== undefined
+      ? {
+          sourceKey: row.record.sourceKey,
+          position: row.record.position,
+          caption: row.record.caption,
+          status: "validated_m24_media_attachment",
+        }
+      : { status: "pending_m24_attachment_contract" }),
   }));
+  const mediaAttachments = grouped(rows, "attachment")
+    .filter((row) => row.record.sourceKey !== undefined)
+    .sort(
+      (a, b) =>
+        a.record.sourceRefs
+          .find((ref) => ref.type === "content_item")
+          .id.localeCompare(
+            b.record.sourceRefs.find((ref) => ref.type === "content_item").id,
+          ) ||
+        a.record.position - b.record.position ||
+        a.record.sourceKey.localeCompare(b.record.sourceKey) ||
+        byStableId(a, b),
+    );
   const orderedRows = RESTORE_ORDER.flatMap((type) => {
     const typeRows = grouped(rows, type);
     if (type === "attempt") return sortAttempts(typeRows);
@@ -365,6 +526,7 @@ export async function buildRestorePlan(bundleDirectory) {
     rows,
     orderedRows,
     pendingAttachments,
+    mediaAttachments,
     counts: validated.counts,
   };
 }
@@ -377,6 +539,14 @@ export async function dryRunRestore(bundleDirectory) {
     counts: plan.counts,
     restoreOrder: RESTORE_ORDER,
     pendingAttachments: plan.pendingAttachments,
+    mediaAttachments: plan.mediaAttachments.map((row) => ({
+      id: row.id,
+      sourceKey: row.record.sourceKey,
+      position: row.record.position,
+      checksumSha256: row.record.checksumSha256,
+      byteSize: row.record.byteSize,
+      caption: row.record.caption,
+    })),
   };
 }
 
@@ -595,7 +765,9 @@ async function destinationCounts(tx) {
       (SELECT count(*) FROM project_events) AS project_events,
       (SELECT count(*) FROM agent_runs) AS agent_runs,
       (SELECT count(*) FROM run_events) AS run_events,
-      (SELECT count(*) FROM run_artifacts) AS run_artifacts
+      (SELECT count(*) FROM run_artifacts) AS run_artifacts,
+      (SELECT count(*) FROM content_asset_blobs) AS content_asset_blobs,
+      (SELECT count(*) FROM content_item_attachments) AS content_item_attachments
   `;
   return Object.fromEntries(
     Object.entries(row).map(([key, value]) => [key, Number(value)]),
@@ -838,21 +1010,111 @@ async function insertRow(tx, row) {
     case "artifact":
       return tx`INSERT INTO run_artifacts(id,run_id,body,checksum,created_at)
         VALUES(${r.id},${r.runId},${r.body},${r.bodySha256},${r.createdAt}::text::timestamptz)`;
+    case "attachment": {
+      if (r.sourceKey === undefined)
+        throw new Error("legacy attachments require the M24 media contract");
+      const contentRef = r.sourceRefs.find(
+        (ref) => ref.type === "content_item",
+      );
+      if (!contentRef)
+        throw new Error("media attachment content source is missing");
+      return tx`INSERT INTO content_item_attachments(id,owner_key,content_item_id,source_key,original_reference,source_media_type,detected_media_type,checksum_sha256,byte_size,position,caption,version)
+        VALUES(${r.id},'local',${contentRef.id},${r.sourceKey},${r.originalReference},${r.sourceMediaType},${r.detectedMediaType},${r.checksumSha256},${r.byteSize},${r.position},${r.caption},1)`;
+    }
     default:
       throw new Error(`unsupported restore record type: ${row.type}`);
   }
+}
+
+async function insertMediaBlob(tx, media) {
+  return tx`INSERT INTO content_asset_blobs(owner_key,checksum_sha256,byte_size,state,staging_name,published_at)
+    VALUES('local',${media.checksumSha256},${media.byteSize},'published',NULL,now())`;
+}
+
+async function existingMediaRows(tx) {
+  const rows = await tx`
+    SELECT id,content_item_id,source_key,original_reference,source_media_type,
+      detected_media_type,checksum_sha256,byte_size,position,caption
+    FROM content_item_attachments
+    WHERE owner_key='local'
+    ORDER BY content_item_id,position,source_key,id
+  `;
+  return mapDbRows("attachment", rows);
+}
+
+async function existingMediaBlobs(tx) {
+  const rows = await tx`
+    SELECT checksum_sha256,byte_size,state,staging_name
+    FROM content_asset_blobs
+    WHERE owner_key='local'
+    ORDER BY checksum_sha256
+  `;
+  return rows.map((row) => ({
+    checksumSha256: String(row.checksum_sha256),
+    byteSize: number(row.byte_size),
+    state: String(row.state),
+    stagingName: row.staging_name == null ? null : String(row.staging_name),
+  }));
+}
+
+function mediaRecordComparable(record) {
+  const contentItemId =
+    record.contentItemId ??
+    record.sourceRefs?.find((ref) => ref.type === "content_item")?.id ??
+    null;
+  return {
+    id: record.id,
+    contentItemId,
+    sourceKey: record.sourceKey,
+    originalReference: record.originalReference,
+    sourceMediaType: record.sourceMediaType,
+    detectedMediaType: record.detectedMediaType,
+    checksumSha256: record.checksumSha256,
+    byteSize: record.byteSize,
+    position: record.position,
+    caption: record.caption,
+  };
+}
+
+function equalMediaRows(expected, actual) {
+  if (expected.length !== actual.length) return false;
+  return expected.every((row, index) => {
+    const actualRow = actual[index];
+    return (
+      actualRow?.type === "attachment" &&
+      canonicalJson(mediaRecordComparable(row.record)) ===
+        canonicalJson(mediaRecordComparable(actualRow.record))
+    );
+  });
+}
+
+function equalMediaBlobs(expected, actual) {
+  const checksums = new Map();
+  for (const row of expected) {
+    const checksumSha256 = row.record.checksumSha256;
+    if (!checksums.has(checksumSha256))
+      checksums.set(checksumSha256, {
+        checksumSha256,
+        byteSize: row.record.byteSize,
+        state: "published",
+        stagingName: null,
+      });
+  }
+  return canonicalJson([...checksums.values()]) === canonicalJson(actual);
 }
 
 export async function restoreToDisposable({
   sandbox,
   bundleDirectory,
   disposable = false,
+  assetRoot,
 }) {
   if (!disposable) throw new Error("restore requires disposable:true");
   const { requireRestoreSandboxCapability } =
     await import("../tests/disposable-database.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const plan = await buildRestorePlan(bundleDirectory);
+  const provisionedMedia = await provisionMedia(plan, assetRoot);
   return state.begin(async (tx) => {
     await tx`
       SELECT pg_advisory_xact_lock(
@@ -863,23 +1125,35 @@ export async function restoreToDisposable({
     await companionIdentity(tx, plan.rows);
     const counts = await destinationCounts(tx);
     const actual = await existingRows(tx);
+    const actualMedia = await existingMediaRows(tx);
+    const actualBlobs = await existingMediaBlobs(tx);
     if (hasRows(counts)) {
-      if (equalRows(plan.orderedRows, actual))
+      if (
+        equalRows(plan.orderedRows, actual) &&
+        equalMediaRows(plan.mediaAttachments, actualMedia) &&
+        equalMediaBlobs(plan.mediaAttachments, actualBlobs)
+      )
         return {
           mode: "replay",
           counts: plan.counts,
           pendingAttachments: plan.pendingAttachments,
+          restoredMedia: plan.mediaAttachments.length,
+          mediaChecksums: provisionedMedia.map((entry) => entry.checksumSha256),
         };
       throw new Error(
-        `destination is nonempty or conflicts with the bundle (${firstRowMismatch(plan.orderedRows, actual)})`,
+        `destination is nonempty or conflicts with the bundle (${equalRows(plan.orderedRows, actual) ? "media attachment or blob mismatch" : firstRowMismatch(plan.orderedRows, actual)})`,
       );
     }
     for (const row of plan.orderedRows) await insertRow(tx, row);
+    for (const media of provisionedMedia) await insertMediaBlob(tx, media);
+    for (const row of plan.mediaAttachments) await insertRow(tx, row);
     return {
       mode: "restored",
       counts: plan.counts,
       restoredRecords: plan.orderedRows.length,
       pendingAttachments: plan.pendingAttachments,
+      restoredMedia: plan.mediaAttachments.length,
+      mediaChecksums: provisionedMedia.map((entry) => entry.checksumSha256),
     };
   });
 }

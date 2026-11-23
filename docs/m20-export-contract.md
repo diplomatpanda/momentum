@@ -60,7 +60,11 @@ validator pins `manifest.recordFile` to `records.jsonl`, resolves real paths
 before every read, and rejects traversal, absolute paths, unsafe output
 ancestors, separators, symlinks/junctions, hardlinks, unlisted files, size
 mismatches, and raw-byte hash mismatches. Multiple source records may reference
-one attachment checksum.
+one attachment checksum. Media-enabled synthetic records additionally carry
+the M24 source key, normalized source-relative reference, source/detected media
+types, byte size, gallery position and caption. Distinct source keys and
+positions preserve intentional duplicate references while the manifest lists
+one physical file per checksum.
 
 ## Synthetic proof
 
@@ -78,3 +82,8 @@ attachment referenced twice. The test exports twice, compares canonical bytes,
 validates checksums/references/timestamps/path safety, mutates representative
 bytes, rejects duplicate keys/noncanonical JSON/BOM/CRLF, rejects symlinks and
 hash changes, and proves no `DATABASE_URL` or live database is needed.
+
+Use `node scripts/m20-export.mjs --fixture --media --out <new-bundle-directory>`
+for the media-enabled synthetic gallery. It contains three ordered references
+(JPEG, HEIC, and an intentional duplicate JPEG), captions and source refs, but
+only two checksum-addressed byte files.

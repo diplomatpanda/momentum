@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   canonicalJson,
   exportSyntheticFixture,
+  exportSyntheticMediaFixture,
 } from "../scripts/m20-export.mjs";
 import {
   buildRestorePlan,
@@ -102,6 +103,40 @@ test("dry-run rejects an unsupported schema before any destination work", async 
       () => dryRunRestore(bundle),
       /unsupported manifest contract/,
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("media dry-run preserves gallery order, captions, duplicate references, and does not provision bytes", async () => {
+  const root = await tempDirectory();
+  try {
+    const bundle = join(root, "media");
+    const assetRoot = join(root, "managed-assets");
+    await exportSyntheticMediaFixture(bundle);
+    const plan = await buildRestorePlan(bundle);
+    assert.deepEqual(
+      plan.mediaAttachments.map((row) => [
+        row.record.position,
+        row.record.sourceKey,
+      ]),
+      [
+        [0, "note:synthetic-gallery:0"],
+        [1, "note:synthetic-gallery:1"],
+        [2, "note:synthetic-gallery:2"],
+      ],
+    );
+    assert.equal(
+      plan.mediaAttachments[0].record.caption,
+      "A caption with <special> & characters",
+    );
+    assert.equal(
+      plan.mediaAttachments[0].record.checksumSha256,
+      plan.mediaAttachments[2].record.checksumSha256,
+    );
+    const dryRun = await dryRunRestore(bundle);
+    assert.equal(dryRun.mediaAttachments.length, 3);
+    await assert.rejects(() => readFile(assetRoot), /ENOENT|directory/i);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -312,6 +347,87 @@ test(
           SELECT name FROM projects
         `;
         assert.equal(projectAfterConflict.name, "Portable recovery project");
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "media restore provisions verified private bytes before references and proves mismatch has no new refs",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "media");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticMediaFixture(bundle);
+      await withDisposableDatabase("momentum_m20_media", async (database) => {
+        const first = await restoreToDisposable({
+          sandbox: database.restoreSandbox,
+          bundleDirectory: bundle,
+          disposable: true,
+          assetRoot,
+        });
+        assert.equal(first.mode, "restored");
+        assert.equal(first.restoredMedia, 3);
+        assert.equal(new Set(first.mediaChecksums).size, 2);
+        const [counts] = await database.sql`
+          SELECT
+            (SELECT count(*) FROM content_item_attachments) AS attachments,
+            (SELECT count(*) FROM content_asset_blobs) AS blobs
+        `;
+        assert.deepEqual(
+          Object.fromEntries(
+            Object.entries(counts).map(([key, value]) => [key, Number(value)]),
+          ),
+          { attachments: 3, blobs: 2 },
+        );
+        const rows = await database.sql`
+          SELECT source_key,position,caption,original_reference,checksum_sha256
+          FROM content_item_attachments ORDER BY position
+        `;
+        assert.deepEqual(
+          rows.map((row) => [row.source_key, Number(row.position)]),
+          [
+            ["note:synthetic-gallery:0", 0],
+            ["note:synthetic-gallery:1", 1],
+            ["note:synthetic-gallery:2", 2],
+          ],
+        );
+        assert.equal(rows[0].caption, "A caption with <special> & characters");
+        assert.equal(rows[0].checksum_sha256, rows[2].checksum_sha256);
+        const replay = await restoreToDisposable({
+          sandbox: database.restoreSandbox,
+          bundleDirectory: bundle,
+          disposable: true,
+          assetRoot,
+        });
+        assert.equal(replay.mode, "replay");
+        const tampered = join(
+          assetRoot,
+          rows[0].checksum_sha256.slice(0, 2),
+          rows[0].checksum_sha256,
+        );
+        await writeFile(tampered, Buffer.from("tampered"));
+        const mismatchSandbox = await database.openRestoreSandbox();
+        await assert.rejects(
+          () =>
+            restoreToDisposable({
+              sandbox: mismatchSandbox,
+              bundleDirectory: bundle,
+              disposable: true,
+              assetRoot,
+            }),
+          /managed asset checksum mismatch/,
+        );
+        const [after] = await database.sql`
+          SELECT count(*) AS attachments FROM content_item_attachments
+        `;
+        assert.equal(Number(after.attachments), 3);
       });
     } finally {
       await rm(root, { recursive: true, force: true });
