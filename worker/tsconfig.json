@@ -6,10 +6,11 @@
     "rootDir": "..",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "allowJs": true,
     "declaration": false,
     "sourceMap": false,
     "incremental": false
   },
-  "include": ["./**/*.ts"],
+  "include": ["./**/*.ts", "../scripts/m20-canonical-json.mjs"],
   "exclude": ["../node_modules", "../.next", "../tests"]
 }

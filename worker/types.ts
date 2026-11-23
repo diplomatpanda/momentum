@@ -18,7 +18,13 @@ export type RunScopeItem = {
 };
 
 export type RunScope = {
-  kind?: "quest" | "library_enrichment" | "assistant_guide";
+  kind?:
+    | "quest"
+    | "library_enrichment"
+    | "assistant_guide"
+    | "assistant_guide_live"
+    | "assistant_briefing"
+    | "assistant_coordinator";
   contentItemId?: string;
   projectCandidates?: { id: string; name: string; state: string }[];
   sourcePreviewIds?: string[];
@@ -37,13 +43,24 @@ export type RunScope = {
   revisionNote?: string;
   companion?: CompanionInstructions;
   guideSources?: {
-    kind: "project_checkpoint" | "library";
+    kind: "project_checkpoint" | "library" | "project" | "quest" | "run";
     id: string;
     version: number;
     checksum: string;
     title: string;
     body: string;
+    href?: string;
   }[];
+  movement?: {
+    agentVersion: number;
+    destination: "opencode";
+    target: null | {
+      kind: "new_project" | "existing_project" | "standalone";
+      projectId?: string;
+      version?: number;
+      title?: string;
+    };
+  };
 };
 
 export type WorkerResult = {
