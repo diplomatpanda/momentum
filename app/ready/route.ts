@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio')`,
     );
-    if (migration.length !== 26)
+    if (migration.length !== 27)
       throw new Error("Required migrations are not applied");
     await db.execute(
       sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version FROM content_items LIMIT 0`,
@@ -54,10 +54,10 @@ export async function GET() {
       sql`SELECT owner_key, signal_id, request_id, source_item_id, source_item_version, decision, evidence_fingerprint, cooldown_until, created_at, updated_at FROM discover_relevance_decisions LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT id, name, state, last_decision, next_action, checkpoint_at, source_template_id, source_template_kind, source_template_version, version FROM projects LIMIT 0`,
+      sql`SELECT id, name, state, last_decision, next_action, checkpoint_at, priority, target_start_date, target_end_date, source_template_id, source_template_kind, source_template_version, version FROM projects LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT id, project_id, parent_quest_id, milestone_id, source_template_id, source_template_kind, source_template_version, title, status, version FROM quests LIMIT 0`,
+      sql`SELECT id, project_id, parent_quest_id, milestone_id, priority, target_start_date, target_end_date, source_template_id, source_template_kind, source_template_version, title, status, version FROM quests LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, project_id, quest_id, prerequisite_quest_id, removed_at, version FROM quest_prerequisites LIMIT 0`,
@@ -79,6 +79,12 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT id, project_id, event_type, payload FROM project_events LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT owner_key, request_id, fingerprint, http_status, result_json FROM portfolio_batch_receipts LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, quest_id, sequence, event_type, payload, request_id FROM quest_events LIMIT 0`,
     );
     await db.execute(sql`SELECT source_item_id FROM quests LIMIT 0`);
     await db.execute(

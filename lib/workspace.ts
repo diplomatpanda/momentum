@@ -31,6 +31,9 @@ export type Project = {
   state: ProjectState;
   archivedFromState: Exclude<ProjectState, "archived"> | null;
   checkpoint: ProjectCheckpoint | null;
+  priority: 0 | 1 | 2 | 3 | 4;
+  targetStartDate: string | null;
+  targetEndDate: string | null;
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -51,6 +54,9 @@ export type Quest = {
   estimateMinutes: number | null;
   status: QuestStatus;
   blockedReason: string | null;
+  priority: 0 | 1 | 2 | 3 | 4;
+  targetStartDate: string | null;
+  targetEndDate: string | null;
   createdAt: string;
   updatedAt: string;
   version: number;

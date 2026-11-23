@@ -241,18 +241,6 @@ test(
       assert.equal((await fetch(base + "/ready")).status, 503);
       await control`INSERT INTO schema_migrations (id) VALUES (${collectionsMigration})`;
       assert.equal((await fetch(base + "/ready")).status, 200);
-      const [{ id: importLedgerMigration }] =
-        await control`DELETE FROM schema_migrations WHERE id = '0026_synthetic_import_ledger' RETURNING id`;
-      assert.equal((await fetch(base + "/ready")).status, 503);
-      await control`INSERT INTO schema_migrations (id) VALUES (${importLedgerMigration})`;
-      assert.equal((await fetch(base + "/ready")).status, 200);
-      await control`ALTER TABLE import_operation_receipts RENAME TO unavailable_import_operation_receipts`;
-      try {
-        assert.equal((await fetch(base + "/ready")).status, 503);
-      } finally {
-        await control`ALTER TABLE unavailable_import_operation_receipts RENAME TO import_operation_receipts`;
-      }
-      assert.equal((await fetch(base + "/ready")).status, 200);
       await control`ALTER TABLE review_collection_members RENAME TO unavailable_collection_members`;
       try {
         assert.equal((await fetch(base + "/ready")).status, 503);
@@ -272,6 +260,30 @@ test(
         assert.equal((await fetch(base + "/ready")).status, 503);
       } finally {
         await control`ALTER TABLE unavailable_project_templates RENAME TO project_templates`;
+      }
+      assert.equal((await fetch(base + "/ready")).status, 200);
+      const [{ id: importLedgerMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0026_synthetic_import_ledger' RETURNING id`;
+      assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`INSERT INTO schema_migrations (id) VALUES (${importLedgerMigration})`;
+      assert.equal((await fetch(base + "/ready")).status, 200);
+      await control`ALTER TABLE import_operation_receipts RENAME TO unavailable_import_operation_receipts`;
+      try {
+        assert.equal((await fetch(base + "/ready")).status, 503);
+      } finally {
+        await control`ALTER TABLE unavailable_import_operation_receipts RENAME TO import_operation_receipts`;
+      }
+      assert.equal((await fetch(base + "/ready")).status, 200);
+      const [{ id: portfolioMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0027_portfolio' RETURNING id`;
+      assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`INSERT INTO schema_migrations (id) VALUES (${portfolioMigration})`;
+      assert.equal((await fetch(base + "/ready")).status, 200);
+      await control`ALTER TABLE portfolio_batch_receipts RENAME TO unavailable_portfolio_batch_receipts`;
+      try {
+        assert.equal((await fetch(base + "/ready")).status, 503);
+      } finally {
+        await control`ALTER TABLE unavailable_portfolio_batch_receipts RENAME TO portfolio_batch_receipts`;
       }
       assert.equal((await fetch(base + "/ready")).status, 200);
       const [{ id: groupingMigration }] =
@@ -319,6 +331,7 @@ test(
           "0024_people_interactions",
           "0025_review_collections",
           "0026_synthetic_import_ledger",
+          "0027_portfolio",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

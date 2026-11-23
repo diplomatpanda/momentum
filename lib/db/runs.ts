@@ -35,6 +35,7 @@ import { recordProjectEvent } from "./project-events";
 import { readRunOutput } from "./run-output";
 import { readRunComparison } from "./run-comparison";
 import { hasIncompletePrerequisites } from "./quest-prerequisites";
+import { openRunPredicate } from "./run-state";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
@@ -42,10 +43,8 @@ type Row = Record<string, unknown>;
 const PREFLIGHT_MAX_ITEMS = 5;
 const PREFLIGHT_MAX_BYTES = 32768;
 
-const openRun = (sql: Tx) => sql`
-  (status IN ('queued','running','awaiting_approval')
-    OR (status='completed' AND review_state='pending') OR cleanup_pending)
-`;
+export { openRunPredicate };
+const openRun = openRunPredicate;
 const date = (value: unknown) =>
   value instanceof Date ? value.toISOString() : String(value);
 const optionalString = (value: unknown) =>

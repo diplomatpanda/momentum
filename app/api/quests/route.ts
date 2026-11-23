@@ -5,6 +5,7 @@ import {
   workspaceUnavailable,
   rejectCrossOriginWrite,
 } from "../../../lib/db/http";
+import { isPriority, isTargetWindow } from "../../../lib/portfolio";
 const validEstimate = (v: unknown) =>
   v === undefined ||
   v === null ||
@@ -43,7 +44,10 @@ export async function POST(request: Request) {
       !isItemId(payload.parentQuestId)) ||
     (payload.milestoneId !== undefined &&
       payload.milestoneId !== null &&
-      !isItemId(payload.milestoneId))
+      !isItemId(payload.milestoneId)) ||
+    (payload.priority !== undefined && !isPriority(payload.priority)) ||
+    (payload.targetWindow !== undefined &&
+      !isTargetWindow(payload.targetWindow))
   )
     return Response.json(
       { error: "Provide a request ID, quest title and valid optional fields." },
@@ -59,6 +63,8 @@ export async function POST(request: Request) {
       blockedReason: payload.blockedReason ?? null,
       parentQuestId: payload.parentQuestId ?? null,
       milestoneId: payload.milestoneId ?? null,
+      priority: payload.priority,
+      targetWindow: payload.targetWindow,
     });
     return Response.json({ quest }, { status: 201 });
   } catch (error) {

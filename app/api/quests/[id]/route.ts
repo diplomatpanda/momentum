@@ -9,6 +9,7 @@ import {
   rejectCrossOriginWrite,
 } from "../../../../lib/db/http";
 import { QUEST_STATUSES } from "../../../../lib/workspace";
+import { isPriority, isTargetWindow } from "../../../../lib/portfolio";
 const validEstimate = (v: unknown) =>
   v === undefined ||
   v === null ||
@@ -60,7 +61,10 @@ export async function PATCH(
       !isItemId(payload.parentQuestId)) ||
     (payload.milestoneId !== undefined &&
       payload.milestoneId !== null &&
-      !isItemId(payload.milestoneId))
+      !isItemId(payload.milestoneId)) ||
+    (payload.priority !== undefined && !isPriority(payload.priority)) ||
+    (payload.targetWindow !== undefined &&
+      !isTargetWindow(payload.targetWindow))
   )
     return Response.json(
       { error: "Provide a valid quest update and version." },

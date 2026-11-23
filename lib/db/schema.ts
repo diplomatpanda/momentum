@@ -338,6 +338,9 @@ export const projects = pgTable("projects", {
   sourceTemplateId: uuid("source_template_id"),
   sourceTemplateKind: text("source_template_kind"),
   sourceTemplateVersion: integer("source_template_version"),
+  priority: integer("priority").notNull().default(0),
+  targetStartDate: pgDate("target_start_date", { mode: "string" }),
+  targetEndDate: pgDate("target_end_date", { mode: "string" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   version: integer("version").notNull().default(1),
@@ -362,6 +365,9 @@ export const quests = pgTable("quests", {
   sourceTemplateId: uuid("source_template_id"),
   sourceTemplateKind: text("source_template_kind"),
   sourceTemplateVersion: integer("source_template_version"),
+  priority: integer("priority").notNull().default(0),
+  targetStartDate: pgDate("target_start_date", { mode: "string" }),
+  targetEndDate: pgDate("target_end_date", { mode: "string" }),
 });
 
 export const personInteractions = pgTable(
@@ -679,6 +685,50 @@ export const projectEvents = pgTable("project_events", {
     .default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 });
+
+export const portfolioBatchReceipts = pgTable(
+  "portfolio_batch_receipts",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    httpStatus: integer("http_status").notNull(),
+    resultJson: jsonb("result_json").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.ownerKey, table.requestId] }),
+  }),
+);
+
+export const questEvents = pgTable(
+  "quest_events",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    questId: uuid("quest_id").notNull(),
+    sequence: integer("sequence").notNull(),
+    eventType: text("event_type").notNull(),
+    payload: jsonb("payload")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    requestId: uuid("request_id"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    sequenceKey: unique().on(table.ownerKey, table.questId, table.sequence),
+    questOwnerFk: foreignKey({
+      columns: [table.ownerKey, table.questId],
+      foreignColumns: [quests.ownerKey, quests.id],
+      name: "quest_events_owner_quest_fk",
+    }),
+  }),
+);
 
 export const projectLibraryItems = pgTable("project_library_items", {
   projectId: uuid("project_id").notNull(),

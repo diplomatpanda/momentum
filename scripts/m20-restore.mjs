@@ -61,6 +61,7 @@ const TEMPLATES_MIGRATION = "0023_workspace_templates";
 const INTERACTIONS_MIGRATION = "0024_people_interactions";
 const COLLECTIONS_MIGRATION = "0025_review_collections";
 const LEDGER_MIGRATION = "0026_synthetic_import_ledger";
+const PORTFOLIO_MIGRATION = "0027_portfolio";
 const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
@@ -130,6 +131,7 @@ const LEDGER_PUBLIC_TABLES = [
   "import_blob_leases",
   "import_operation_receipts",
 ];
+const PORTFOLIO_PUBLIC_TABLES = ["portfolio_batch_receipts", "quest_events"];
 const EMPTY_OPERATIONAL_TABLES = [
   "run_approvals",
   "worker_heartbeat",
@@ -899,12 +901,18 @@ async function assertDisposableDestination(tx, state) {
     COLLECTIONS_MIGRATION,
     LEDGER_MIGRATION,
   ];
+  const portfolioMigrationIds = [...ledgerMigrationIds, PORTFOLIO_MIGRATION];
+  const hasPortfolioSchema =
+    canonicalJson(migrationIds) === canonicalJson(portfolioMigrationIds);
   const hasCollectionsSchema =
     canonicalJson(migrationIds) ===
       canonicalJson([...interactionsMigrationIds, COLLECTIONS_MIGRATION]) ||
-    canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds);
+    canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds) ||
+    hasPortfolioSchema;
   const hasLedgerSchema =
-    canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds);
+    canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds) ||
+    hasPortfolioSchema;
+  const hasLedgerOrPortfolioSchema = hasLedgerSchema || hasPortfolioSchema;
   const hasInteractionsSchema =
     canonicalJson(migrationIds) === canonicalJson(interactionsMigrationIds) ||
     hasCollectionsSchema ||
@@ -926,7 +934,7 @@ async function assertDisposableDestination(tx, state) {
     !noteRelationMigrations &&
     !groupingNoteRelationMigrations &&
     !hasPeopleSchema &&
-    !hasLedgerSchema
+    !hasLedgerOrPortfolioSchema
   )
     throw new Error(
       "destination migration set is not the exact disposable set",
@@ -957,7 +965,8 @@ async function assertDisposableDestination(tx, state) {
     ...(hasRelevanceSchema ? ["discover_relevance_decisions"] : []),
     ...(hasInteractionsSchema ? INTERACTIONS_PUBLIC_TABLES : []),
     ...(hasCollectionsSchema ? COLLECTIONS_PUBLIC_TABLES : []),
-    ...(hasLedgerSchema ? LEDGER_PUBLIC_TABLES : []),
+    ...(hasLedgerOrPortfolioSchema ? LEDGER_PUBLIC_TABLES : []),
+    ...(hasPortfolioSchema ? PORTFOLIO_PUBLIC_TABLES : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -988,6 +997,34 @@ async function assertDisposableDestination(tx, state) {
     if (ledgerState?.present !== false)
       throw new Error(
         "destination contains durable M26 synthetic import state outside the portable restore contract",
+      );
+  }
+  if (hasPortfolioSchema) {
+    const [portfolioState] = await tx`
+      SELECT
+        EXISTS (SELECT 1 FROM portfolio_batch_receipts) AS receipts,
+        EXISTS (SELECT 1 FROM quest_events) AS events,
+        EXISTS (
+          SELECT 1 FROM projects
+          WHERE priority <> 0
+             OR target_start_date IS NOT NULL
+             OR target_end_date IS NOT NULL
+        ) AS project_values,
+        EXISTS (
+          SELECT 1 FROM quests
+          WHERE priority <> 0
+             OR target_start_date IS NOT NULL
+             OR target_end_date IS NOT NULL
+        ) AS quest_values
+    `;
+    if (
+      portfolioState?.receipts ||
+      portfolioState?.events ||
+      portfolioState?.project_values ||
+      portfolioState?.quest_values
+    )
+      throw new Error(
+        "destination contains portfolio state outside the empty 0027 portability contract",
       );
   }
   if (hasMovementSchema) {
@@ -1147,7 +1184,12 @@ async function assertDisposableDestination(tx, state) {
     EMPTY_OPERATIONAL_TABLES.some((table) => Number(operational[table]) !== 0)
   )
     throw new Error("destination contains noncanonical operational rows");
-  return { hasMovementSchema, hasGroupingSchema, hasNoteRelationsSchema };
+  return {
+    hasMovementSchema,
+    hasGroupingSchema,
+    hasNoteRelationsSchema,
+    hasPortfolioSchema,
+  };
 }
 
 async function destinationCounts(tx, { includeNoteRelations = false } = {}) {
