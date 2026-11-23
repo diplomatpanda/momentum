@@ -200,10 +200,24 @@ export async function getQuestView(id: string): Promise<QuestView | null> {
     ]);
     if (!quests[0]) return null;
     const mapped = mapQuestRow(quests[0]);
-    const edges = await readQuestPrerequisites(tx, [mapped.id]);
+    const projectQuests = mapped.projectId
+      ? await tx`SELECT * FROM quests WHERE project_id=${mapped.projectId} ORDER BY title,id`
+      : [];
+    const mappedProjectQuests = projectQuests.map(mapQuestRow);
+    const edges = await readQuestPrerequisites(tx, [
+      mapped.id,
+      ...mappedProjectQuests.map((quest) => quest.id),
+    ]);
+    const byQuest = new Map<string, ReturnType<typeof mapQuestRow>>(
+      addPrerequisites(mappedProjectQuests, edges).map((quest) => [
+        quest.id,
+        quest,
+      ]),
+    );
     return {
       quest: addPrerequisites([mapped], edges)[0],
       projects: projects.map(project),
+      projectQuests: [...byQuest.values()],
     };
   });
 }

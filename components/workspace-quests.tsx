@@ -23,6 +23,7 @@ import {
 
 import { ProjectResume } from "./project-resume";
 import { OfflineSnapshotControls } from "./offline-snapshot-controls";
+import { requestId } from "./camp";
 
 type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
 
@@ -708,7 +709,7 @@ export function QuestPage({
   view: QuestView;
   children?: ReactNode;
 }) {
-  const { quest, projects } = view;
+  const { quest, projects, projectQuests } = view;
   const project = projects.find(({ id }) => id === quest.projectId);
   const [edit, setEdit] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setEdit(null), []);
@@ -758,6 +759,11 @@ export function QuestPage({
           </p>
         )}
       </section>
+      <QuestPrerequisitePanel
+        quest={quest}
+        candidates={projectQuests}
+        editable={project?.state !== "archived"}
+      />
       {children}
       {edit && (
         <QuestForm
@@ -768,5 +774,130 @@ export function QuestPage({
         />
       )}
     </div>
+  );
+}
+
+function QuestPrerequisitePanel({
+  quest,
+  candidates,
+  editable,
+}: {
+  quest: Quest;
+  candidates: Quest[];
+  editable: boolean;
+}) {
+  const router = useRouter();
+  const mutation = useWorkspaceWrite();
+  const [selected, setSelected] = useState("");
+  const linked = new Set(
+    quest.prerequisites.map((item) => item.prerequisiteQuestId),
+  );
+  const available = candidates.filter(
+    (candidate) => candidate.id !== quest.id && !linked.has(candidate.id),
+  );
+  const save = (action: () => Promise<void>) =>
+    void mutation.save(async () => {
+      await action();
+      setSelected("");
+      router.refresh();
+    });
+  return (
+    <section
+      className="workspace-panel"
+      aria-labelledby="quest-prerequisites-heading"
+    >
+      <div className="workspace-heading">
+        <div>
+          <h2 id="quest-prerequisites-heading">Prerequisites</h2>
+          <p className="workspace-subtitle">
+            Complete these quests before starting new work on this quest.
+          </p>
+        </div>
+      </div>
+      {quest.prerequisites.length ? (
+        <ul className="workspace-prerequisite-list">
+          {quest.prerequisites.map((item) => (
+            <li key={item.id}>
+              <span>
+                <Link href={`/quests/${item.prerequisiteQuestId}`}>
+                  {item.prerequisiteTitle}
+                </Link>{" "}
+                <span className="workspace-state">
+                  {workspaceLabel(item.prerequisiteStatus)}
+                </span>
+              </span>
+              {editable && (
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={mutation.pending}
+                  onClick={() =>
+                    save(() =>
+                      workspaceWrite(
+                        `/api/quests/${quest.id}/prerequisites`,
+                        "DELETE",
+                        {
+                          edgeId: item.id,
+                          version: item.version,
+                          requestId: requestId(),
+                        },
+                      ),
+                    )
+                  }
+                >
+                  Remove
+                  <span className="sr-only"> {item.prerequisiteTitle}</span>
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No prerequisites yet.</p>
+      )}
+      {editable && available.length > 0 && (
+        <form
+          className="workspace-prerequisite-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!selected) return;
+            save(() =>
+              workspaceWrite(`/api/quests/${quest.id}/prerequisites`, "POST", {
+                requestId: requestId(),
+                prerequisiteQuestId: selected,
+              }),
+            );
+          }}
+        >
+          <label>
+            Add prerequisite
+            <select
+              value={selected}
+              disabled={mutation.pending}
+              onChange={(event) => setSelected(event.currentTarget.value)}
+            >
+              <option value="">Choose a quest</option>
+              {available.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="primary-button"
+            type="submit"
+            disabled={mutation.pending || !selected}
+          >
+            Add prerequisite
+          </button>
+        </form>
+      )}
+      {mutation.error && (
+        <p className="workspace-notice" role="alert">
+          {mutation.error}
+        </p>
+      )}
+    </section>
   );
 }

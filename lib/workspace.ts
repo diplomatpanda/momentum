@@ -91,7 +91,11 @@ export type ProjectOverview = ProjectView & {
   nextQuest: Pick<Quest, "id" | "title" | "status"> | null;
   linkedSources: LibraryReference[] | null;
 };
-export type QuestView = { quest: Quest; projects: Project[] };
+export type QuestView = {
+  quest: Quest;
+  projects: Project[];
+  projectQuests: Quest[];
+};
 
 export function workspaceLabel(value: string) {
   return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");

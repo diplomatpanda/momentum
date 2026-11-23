@@ -54,6 +54,11 @@ test("prerequisites are idempotent, reversible, and preserve replacement links",
     `M13 idempotent ${crypto.randomUUID()}`,
   );
   const prerequisite = await createQuest(request, project.id, "Prerequisite");
+  const alternate = await createQuest(
+    request,
+    project.id,
+    "Alternate prerequisite",
+  );
   const dependent = await createQuest(request, project.id, "Dependent");
   try {
     const beforeRuns = await (
@@ -68,6 +73,11 @@ test("prerequisites are idempotent, reversible, and preserve replacement links",
     );
     expect(first.status()).toBe(201);
     const edge = (await first.json()).edge;
+    const mismatchedAdd = await request.post(
+      `/api/quests/${dependent.id}/prerequisites`,
+      { data: { requestId, prerequisiteQuestId: alternate.id } },
+    );
+    expect(mismatchedAdd.status()).toBe(409);
     const afterRuns = await (
       await request.get(`/api/quests/${dependent.id}/runs`)
     ).json();
@@ -81,18 +91,30 @@ test("prerequisites are idempotent, reversible, and preserve replacement links",
     expect(replay.status()).toBe(200);
     expect((await replay.json()).edge.id).toBe(edge.id);
 
+    const removeRequestId = crypto.randomUUID();
     const removed = await request.delete(
       `/api/quests/${dependent.id}/prerequisites`,
       {
         data: {
           edgeId: edge.id,
           version: edge.version,
-          requestId: crypto.randomUUID(),
+          requestId: removeRequestId,
         },
       },
     );
     expect(removed.ok()).toBeTruthy();
     expect((await removed.json()).edge.removedAt).not.toBeNull();
+    const removeReplay = await request.delete(
+      `/api/quests/${dependent.id}/prerequisites`,
+      {
+        data: {
+          edgeId: edge.id,
+          version: edge.version,
+          requestId: removeRequestId,
+        },
+      },
+    );
+    expect(removeReplay.ok()).toBeTruthy();
     const staleAdd = await request.post(
       `/api/quests/${dependent.id}/prerequisites`,
       {
@@ -113,6 +135,17 @@ test("prerequisites are idempotent, reversible, and preserve replacement links",
     );
     expect(replacement.status()).toBe(201);
     const replacementEdge = (await replacement.json()).edge;
+    const mismatchedRemoveReplay = await request.delete(
+      `/api/quests/${dependent.id}/prerequisites`,
+      {
+        data: {
+          edgeId: replacementEdge.id,
+          version: replacementEdge.version,
+          requestId: removeRequestId,
+        },
+      },
+    );
+    expect(mismatchedRemoveReplay.status()).toBe(409);
     const staleRemove = await request.delete(
       `/api/quests/${dependent.id}/prerequisites`,
       {
@@ -171,7 +204,7 @@ test("same-project links reject cycles, including a concurrent disjoint cycle", 
 test("prerequisites gate readiness without changing status and reject cross-project moves", async ({
   request,
   page,
-}) => {
+}, testInfo) => {
   const project = await createProject(
     request,
     `M13 readiness ${crypto.randomUUID()}`,
@@ -184,6 +217,11 @@ test("prerequisites gate readiness without changing status and reject cross-proj
     request,
     project.id,
     "Ready prerequisite",
+  );
+  const alternate = await createQuest(
+    request,
+    project.id,
+    "Alternate prerequisite",
   );
   const dependent = await createQuest(request, project.id, "Waiting dependent");
   try {
@@ -218,6 +256,22 @@ test("prerequisites gate readiness without changing status and reject cross-proj
     await expect(
       page.getByText("Waiting on: Ready prerequisite", { exact: false }),
     ).toBeVisible();
+    await page.goto(`/quests/${dependent.id}`);
+    await page.getByLabel("Add prerequisite").selectOption(alternate.id);
+    await page
+      .getByRole("button", { name: "Add prerequisite", exact: true })
+      .press("Enter");
+    await expect(
+      page.getByRole("link", { name: "Alternate prerequisite", exact: true }),
+    ).toBeVisible();
+    const removeAlternate = page.getByRole("button", {
+      name: /Remove Alternate prerequisite/,
+    });
+    if (testInfo.project.name === "phone") await removeAlternate.tap();
+    else await removeAlternate.click();
+    await expect(
+      page.getByRole("link", { name: "Alternate prerequisite", exact: true }),
+    ).toHaveCount(0);
 
     const move = await request.patch(`/api/quests/${dependent.id}`, {
       data: { version: child.version, projectId: other.id },

@@ -137,7 +137,17 @@ export async function addQuestPrerequisite(input: {
   return sql.begin("isolation level read committed", async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${input.requestId},131))`;
     const replay = await existingRequest(tx, input.requestId);
-    if (replay) return { edge: replay, created: false as const };
+    if (replay) {
+      if (
+        replay.questId !== input.questId ||
+        replay.prerequisiteQuestId !== input.prerequisiteQuestId
+      )
+        throw new WorkspaceError(
+          "This request ID belongs to another prerequisite link.",
+          409,
+        );
+      return { edge: replay, created: false as const };
+    }
     if (input.questId === input.prerequisiteQuestId)
       throw new WorkspaceError("A quest cannot depend on itself.", 409);
 
@@ -154,7 +164,17 @@ export async function addQuestPrerequisite(input: {
     // Recheck after the project lock so a concurrent request ID or pair
     // replay observes the same serialized project state.
     const lockedReplay = await existingRequest(tx, input.requestId);
-    if (lockedReplay) return { edge: lockedReplay, created: false as const };
+    if (lockedReplay) {
+      if (
+        lockedReplay.questId !== input.questId ||
+        lockedReplay.prerequisiteQuestId !== input.prerequisiteQuestId
+      )
+        throw new WorkspaceError(
+          "This request ID belongs to another prerequisite link.",
+          409,
+        );
+      return { edge: lockedReplay, created: false as const };
+    }
     const [pair] = await tx`${edgeSelect(tx)}
       WHERE qp.owner_key='local' AND qp.quest_id=${input.questId}
         AND qp.prerequisite_quest_id=${input.prerequisiteQuestId}
@@ -209,7 +229,11 @@ export async function removeQuestPrerequisite(input: {
     const [requestReplay] = await tx`${edgeSelect(tx)}
       WHERE qp.remove_request_id=${input.requestId}`;
     if (requestReplay) {
-      if (requestReplay.quest_id !== input.questId)
+      if (
+        requestReplay.quest_id !== input.questId ||
+        requestReplay.id !== input.edgeId ||
+        Number(requestReplay.version) !== input.version + 1
+      )
         throw new WorkspaceError(
           "This request ID belongs to another link.",
           409,
