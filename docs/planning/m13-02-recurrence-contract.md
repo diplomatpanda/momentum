@@ -544,19 +544,22 @@ lookups. A foreign-owner ID must not be distinguishable from a missing target.
 Do not bypass `assignSimulation`, `updateQuest`, project close protection, or
 run review commands with direct client-side writes.
 
-## Provisional 0028 field/table options
+## Implemented 0028 field/table shape
 
-No SQL is created in this proposal. The implementation PR must choose and
-document the final schema after reconciling the shipped `0023_workspace_templates`
-inventory from `f89fbf6` and the held 0027 portfolio reservation. Before
-integration, compare the actual migration ledger and public table inventory on
-main; do not infer that 0028 is available from this document alone.
+The isolated schema slice is based on the exact Portfolio candidate
+`5897337c8215cd4e5919f5c847573b1fdd7c08d4`, after reconciling the shipped
+`0023_workspace_templates` tables and held `0027` portfolio reservation.
+`migrations/0028_recurrence.sql` is storage/constraint-only: it does not
+authorize owner execution, add a route or scheduler, or substitute for the
+M20 recovery profile. The authoritative ledger and public table inventory
+remain the integration authority; a filename alone never grants migration
+availability.
 
 Recommended additive shape:
 
 ```text
 recurrences
-  id, owner_key, request_id, mode, template_id, template_version
+  id, owner_key, request_id, mode, template_id, template_kind, template_version
   target_project_id, target_project_version
   timezone, start_date, end_date, frequency, interval
   weekdays, month_day, due_offset_days
@@ -572,6 +575,12 @@ recurrence_occurrences
   CHECK (state IN ('pending', 'materialized', 'skipped'))
   UNIQUE INDEX (owner_key, recurrence_id, scheduled_on)
     WHERE state IN ('pending', 'materialized')
+
+Generated `projects` and `quests` retain nullable owner-scoped
+`recurrence_id`, `recurrence_occurrence_key`, and deterministic generated
+request-ID provenance. The composite workspace-to-occurrence references are
+deferrable so one transaction can write the generated row and occurrence
+together; existing rows remain all-null and unchanged.
 
 recurrence_receipts
   owner_key, request_id, command, payload_hash, normalized_payload
@@ -716,3 +725,9 @@ and remain unchanged.
    of command receipt IDs.
 6. Confirm the `f89fbf6` helper/lock contract and the actual mainline
    0027/0028 migration inventory before integration.
+
+The schema fixture may run against the actual preceding template and portfolio
+migrations, but owner execution remains held until M20 can round-trip the full
+recurrence/template/history set losslessly. The remaining blocker is recovery
+profile integration plus the transaction-local template-helper handoff, not a
+scheduler implementation gap.

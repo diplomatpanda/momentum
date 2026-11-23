@@ -2,18 +2,17 @@
 
 ## Decision
 
-No recurrence migration, DAL, route, scheduler, or materialization code is
-safe to add on the reviewed `m13-02-recurrence` head (`a5201c8`). This is a
-reviewable gate, not an implementation claim.
+The isolated schema slice is now based on the exact Portfolio candidate
+`5897337c8215cd4e5919f5c847573b1fdd7c08d4`, with released `0023` template
+tables and `0027` portfolio inventory present. Migration `0028_recurrence.sql`
+adds only owner-scoped persistence and database constraints; it does not add
+a DAL, route, scheduler, worker, materializer, or provider write.
 
-The held checkout has migrations `0001` through `0018`; it has no
-`0023_workspace_templates`, no `0027` portfolio migration, and no template
-tables or transaction-local template helpers. The current M20 restore profile
-also treats template records as empty-only. Recurrence cannot safely create
-rows that the current template foundation cannot read, or rows that restore
-would reject or omit. Migration `0028` remains reserved but must not be
-created until the predecessor inventory is reconciled on the reviewed
-mainline.
+The M20 restore profile still treats recurrence/template records as an
+unreleased extension. Recurrence owner execution therefore remains disabled:
+schema/fixture work may proceed for review, but no command may write these
+tables until the lossless recovery profile and predecessor transaction helper
+handoff are integrated.
 
 Owner execution remains disabled. No scheduler, worker, route, provider, or
 live write is authorized by this document.
@@ -23,17 +22,16 @@ live write is authorized by this document.
 Before implementation, the integration branch must provide all of the
 following evidence in one clean reviewable checkout:
 
-1. `schema_migrations` contains the released template migration and preserves
-   the held portfolio reservation; the authoritative migration ledger, not a
+1. `schema_migrations` contains the released template and portfolio migrations
+   and preserves the held inventory; the authoritative migration ledger, not a
    filename, establishes whether `0028` is available.
 2. The template schema and DAL are present, owner-scoped, version-checked, and
    transaction-local. The recurrence materializer must call the released
    `insertProjectTx`/`insertQuestTx` helpers inside its outer transaction and
    must not call the public template route or open a nested transaction.
 3. The recovery profile accepts template rows and recurrence rows without
-   synthesis. Until that profile is released, recurrence tests may use only a
-   disposable database and synthetic rows; no owner-facing command may be
-   enabled.
+   synthesis. Until that profile is released, recurrence tests remain
+   disposable and synthetic; no owner-facing command may be enabled.
 
 ## Durable schema handoff
 
