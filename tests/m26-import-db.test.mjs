@@ -407,19 +407,17 @@ test(
              'apply', ${second.requestId}, ${secondAfterFingerprint}, 'created',
              ${secondReceiptChecksum})
         `;
-        const alteredEvidence = {
-          ...ledger.buildSyntheticApplyReceiptEvidence({
-            batchId: plan.batch.id,
-            sequence: second.sequence,
-            entryId: second.id,
-            requestId: second.requestId,
-            result: "created",
-            beforeFingerprint: null,
-            afterFingerprint: secondAfterFingerprint,
-            reasonCode: null,
-          }),
-          result: "reused",
-        };
+        const secondEvidence = ledger.buildSyntheticApplyReceiptEvidence({
+          batchId: plan.batch.id,
+          sequence: second.sequence,
+          entryId: second.id,
+          requestId: second.requestId,
+          result: "created",
+          beforeFingerprint: null,
+          afterFingerprint: secondAfterFingerprint,
+          reasonCode: null,
+        });
+        const alteredEvidence = { ...secondEvidence, result: "reused" };
         await assert.rejects(
           database.sql.unsafe(
             "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
@@ -431,6 +429,58 @@ test(
               started.batch.leaseFence,
               secondReceiptChecksum,
               JSON.stringify(alteredEvidence),
+            ],
+          ),
+          /evidence/,
+        );
+
+        const missingEvidence = { ...secondEvidence };
+        delete missingEvidence.reasonCode;
+        await assert.rejects(
+          database.sql.unsafe(
+            "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
+            [
+              plan.batch.id,
+              second.sequence,
+              second.id,
+              second.requestId,
+              started.batch.leaseFence,
+              secondReceiptChecksum,
+              database.sql.json(missingEvidence),
+            ],
+          ),
+          /evidence/,
+        );
+        await assert.rejects(
+          database.sql.unsafe(
+            "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
+            [
+              plan.batch.id,
+              second.sequence,
+              second.id,
+              second.requestId,
+              started.batch.leaseFence + 1,
+              secondReceiptChecksum,
+              database.sql.json(secondEvidence),
+            ],
+          ),
+          /fence/,
+        );
+        const oversizedEvidence = {
+          ...secondEvidence,
+          padding: "x".repeat(8200),
+        };
+        await assert.rejects(
+          database.sql.unsafe(
+            "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
+            [
+              plan.batch.id,
+              second.sequence,
+              second.id,
+              second.requestId,
+              started.batch.leaseFence,
+              secondReceiptChecksum,
+              database.sql.json(oversizedEvidence),
             ],
           ),
           /evidence/,
@@ -457,37 +507,6 @@ test(
           afterFingerprint: null,
           reasonCode: null,
         });
-        await assert.rejects(
-          database.sql.unsafe(
-            "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
-            [
-              plan.batch.id,
-              third.sequence,
-              third.id,
-              third.requestId,
-              started.batch.leaseFence + 1,
-              thirdReceiptChecksum,
-              JSON.stringify(thirdEvidence),
-            ],
-          ),
-          /fence/,
-        );
-        await assert.rejects(
-          database.sql.unsafe(
-            "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
-            [
-              plan.batch.id,
-              third.sequence,
-              third.id,
-              third.requestId,
-              started.batch.leaseFence,
-              thirdReceiptChecksum,
-              JSON.stringify({ blob: "x".repeat(8200) }),
-            ],
-          ),
-          /evidence/,
-        );
-
         await database.sql.unsafe(`
           CREATE FUNCTION momentum_test_fail_apply_proof_insert()
           RETURNS TRIGGER

@@ -60,19 +60,19 @@ BEGIN
     RAISE EXCEPTION 'apply receipt proof does not match its receipt';
   END IF;
 
-  IF NEW.evidence - ARRAY[
-       'kind', 'batchId', 'sequence', 'entryId', 'requestId', 'result',
-       'beforeFingerprint', 'afterFingerprint', 'reasonCode'
-     ] <> '{}'::jsonb
-     OR NEW.evidence->>'kind' <> 'm26-apply-receipt-v1'
-     OR NEW.evidence->>'batchId' <> NEW.batch_id::text
-     OR NEW.evidence->>'sequence' <> NEW.sequence::text
-     OR NEW.evidence->>'entryId' <> NEW.entry_id::text
-     OR NEW.evidence->>'requestId' <> NEW.request_id::text
-     OR NEW.evidence->>'result' <> receipt.result
-     OR (NEW.evidence->>'beforeFingerprint') IS DISTINCT FROM receipt.before_fingerprint
-     OR (NEW.evidence->>'afterFingerprint') IS DISTINCT FROM receipt.after_fingerprint
-     OR (NEW.evidence->>'reasonCode') IS DISTINCT FROM receipt.reason_code THEN
+  IF jsonb_typeof(NEW.evidence) IS DISTINCT FROM 'object'
+     OR octet_length(NEW.evidence::text) > 8192
+     OR NEW.evidence IS DISTINCT FROM jsonb_build_object(
+       'kind', 'm26-apply-receipt-v1',
+       'batchId', NEW.batch_id::text,
+       'sequence', NEW.sequence,
+       'entryId', NEW.entry_id::text,
+       'requestId', NEW.request_id::text,
+       'result', receipt.result,
+       'beforeFingerprint', receipt.before_fingerprint,
+       'afterFingerprint', receipt.after_fingerprint,
+       'reasonCode', receipt.reason_code
+     ) THEN
     RAISE EXCEPTION 'apply receipt proof evidence does not match its receipt';
   END IF;
 
