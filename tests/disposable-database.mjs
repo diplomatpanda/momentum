@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import postgres from "postgres";
-import { createDisposableRestoreSandbox } from "../scripts/m20-restore.mjs";
 
 const execute = promisify(execFile);
 const migrationScript = fileURLToPath(
@@ -95,10 +94,12 @@ export async function createDisposableDatabase(
     if (cleanupErrors.length) error.cleanupErrors = cleanupErrors;
     throw error;
   }
-  const restoreSandbox = createDisposableRestoreSandbox({
-    sql,
+  // This opaque capability is issued only after the factory created and
+  // attested the temp nonce on the single pooled connection.
+  const restoreSandbox = Object.freeze({
     name,
     nonce: restoreNonce,
+    begin: (callback) => sql.begin(callback),
   });
 
   const handle = {

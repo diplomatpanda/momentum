@@ -17,7 +17,7 @@ const RESTORE_ORDER = [
 ];
 
 const EXPECTED_MIGRATIONS = Array.from(
-  { length: 15 },
+  { length: 17 },
   (_, index) =>
     `${String(index + 1).padStart(4, "0")}_${
       [
@@ -36,6 +36,8 @@ const EXPECTED_MIGRATIONS = Array.from(
         "workstation_relay",
         "library_search_trigrams",
         "quest_prerequisites",
+        "media_attachments",
+        "weekly_shortlist",
       ][index]
     }`,
 );
@@ -43,7 +45,9 @@ const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
   "agents",
+  "content_asset_blobs",
   "content_items",
+  "content_item_attachments",
   "library_discover_decisions",
   "library_item_previews",
   "library_suggestions",
@@ -59,11 +63,15 @@ const EXPECTED_PUBLIC_TABLES = [
   "run_events",
   "schema_migrations",
   "worker_heartbeat",
+  "weekly_quest_memberships",
+  "weekly_weeks",
   "workstation_events",
   "workstation_requests",
   "workstation_runners",
 ];
 const EMPTY_OPERATIONAL_TABLES = [
+  "content_asset_blobs",
+  "content_item_attachments",
   "run_approvals",
   "worker_heartbeat",
   "library_suggestions",
@@ -72,25 +80,9 @@ const EMPTY_OPERATIONAL_TABLES = [
   "workstation_runners",
   "workstation_requests",
   "workstation_events",
+  "weekly_weeks",
+  "weekly_quest_memberships",
 ];
-const SANDBOXES = new WeakMap();
-
-/** Factory-only capability; callers cannot turn an arbitrary SQL client into a restore target. */
-export function createDisposableRestoreSandbox({ sql, name, nonce }) {
-  if (!sql || typeof sql.begin !== "function")
-    throw new Error("restore sandbox requires a transaction-capable client");
-  if (
-    typeof name !== "string" ||
-    typeof nonce !== "string" ||
-    nonce.length < 16
-  )
-    throw new Error(
-      "restore sandbox requires an attested database name and nonce",
-    );
-  const sandbox = Object.freeze({ name });
-  SANDBOXES.set(sandbox, { sql, name, nonce });
-  return sandbox;
-}
 
 function rowKey(row) {
   return `${row.type}:${row.id}`;
@@ -432,8 +424,13 @@ const SEEDED_AGENTS = [
 }));
 
 async function assertDisposableDestination(tx, sandbox) {
-  const state = SANDBOXES.get(sandbox);
-  if (!state)
+  const state = sandbox;
+  if (
+    !state ||
+    typeof state.begin !== "function" ||
+    typeof state.name !== "string" ||
+    typeof state.nonce !== "string"
+  )
     throw new Error("restore requires a factory-issued disposable sandbox");
   if (
     sandbox.name !== state.name ||
@@ -721,6 +718,27 @@ function equalRows(expected, actual) {
   );
 }
 
+function firstRowMismatch(expected, actual) {
+  const actualByKey = new Map(actual.map((row) => [rowKey(row), row]));
+  for (const row of expected) {
+    const counterpart = actualByKey.get(rowKey(row));
+    if (!counterpart) return `${rowKey(row)} missing`;
+    const expectedRecord = comparableRecord(row);
+    const actualRecord = comparableRecord(counterpart);
+    const keys = new Set([
+      ...Object.keys(expectedRecord ?? {}),
+      ...Object.keys(actualRecord ?? {}),
+    ]);
+    const differing = [...keys].filter(
+      (key) =>
+        canonicalJson(expectedRecord?.[key]) !==
+        canonicalJson(actualRecord?.[key]),
+    );
+    if (differing.length) return `${rowKey(row)} fields=${differing.join(",")}`;
+  }
+  return actual.length !== expected.length ? "row count mismatch" : "unknown";
+}
+
 async function insertRow(tx, row) {
   const r = row.record;
   switch (row.type) {
@@ -766,11 +784,10 @@ export async function restoreToDisposable({
   disposable = false,
 }) {
   if (!disposable) throw new Error("restore requires disposable:true");
-  const state = SANDBOXES.get(sandbox);
-  if (!state)
+  if (!sandbox || typeof sandbox.begin !== "function")
     throw new Error("restore requires a factory-issued disposable sandbox");
   const plan = await buildRestorePlan(bundleDirectory);
-  return state.sql.begin(async (tx) => {
+  return sandbox.begin(async (tx) => {
     await assertDisposableDestination(tx, sandbox);
     await companionIdentity(tx, plan.rows);
     const counts = await destinationCounts(tx);
@@ -782,7 +799,9 @@ export async function restoreToDisposable({
           counts: plan.counts,
           pendingAttachments: plan.pendingAttachments,
         };
-      throw new Error("destination is nonempty or conflicts with the bundle");
+      throw new Error(
+        `destination is nonempty or conflicts with the bundle (${firstRowMismatch(plan.orderedRows, actual)})`,
+      );
     }
     for (const row of plan.orderedRows) await insertRow(tx, row);
     return {
