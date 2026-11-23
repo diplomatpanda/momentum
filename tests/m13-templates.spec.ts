@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
 
 test.beforeEach(async ({ baseURL }) => {
@@ -463,36 +464,26 @@ test("stale template preview offers refresh before any saved apply", async ({
   page,
   request,
 }, testInfo) => {
-  test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
+  test.skip(
+    !isLocalTestTarget(baseURL) ||
+      !process.env.TEST_DATABASE_URL ||
+      process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
+    "Use the disposable test database.",
+  );
   test.skip(
     testInfo.project.name !== "desktop",
     "This journey uses one shared browser context.",
   );
+  const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 1 });
   const title = `M13 stale preview ${crypto.randomUUID()}`;
   const created = await request.post("/api/templates/quests", {
     data: { requestId: crypto.randomUUID(), title },
   });
   expect(created.status()).toBe(201);
-  let previewCalls = 0;
-  let applyCalls = 0;
-  await page.route("**/api/templates/*/preview", async (route) => {
-    previewCalls += 1;
-    if (previewCalls === 1) {
-      await route.fulfill({
-        status: 409,
-        contentType: "application/json",
-        body: JSON.stringify({
-          error: "This template changed. Review the latest version.",
-        }),
-      });
-      return;
-    }
-    await route.continue();
-  });
-  await page.route("**/api/templates/*/apply", async (route) => {
-    applyCalls += 1;
-    await route.continue();
-  });
+  const template = (await created.json()).template as {
+    id: string;
+    version: number;
+  };
   try {
     await page.goto("/quests");
     const card = page.getByRole("article").filter({ hasText: title });
@@ -502,21 +493,81 @@ test("stale template preview offers refresh before any saved apply", async ({
     const preview = page.getByRole("dialog", {
       name: "Review template preview",
     });
-    await expect(preview.getByText("saved preview is stale")).toBeVisible();
+    await expect(preview.getByText(title, { exact: true })).toBeVisible();
+    const beforeApply = await (await request.get("/api/quests")).json();
+    const refreshedTitle = `${title} refreshed`;
+    const mutation = await sql`
+      UPDATE quest_templates
+      SET title=${refreshedTitle}, version=${template.version + 1}, updated_at=NOW()
+      WHERE owner_key='local' AND id=${template.id} AND version=${template.version}
+      RETURNING id, version
+    `;
+    expect(mutation).toHaveLength(1);
+    expect(mutation[0].version).toBe(template.version + 1);
+
+    const staleApply = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/templates/${template.id}/apply`) &&
+        response.request().method() === "POST",
+    );
+    await preview
+      .getByRole("button", { name: "Apply reviewed template", exact: true })
+      .click();
+    expect((await staleApply).status()).toBe(409);
     await expect(
-      preview.getByRole("button", {
-        name: "Retry exact saved apply",
+      preview.getByText("The preview is stale. Refresh it before applying.", {
         exact: true,
       }),
-    ).toHaveCount(0);
+    ).toBeVisible();
+    await expect(
+      preview.getByRole("button", {
+        name: "Refresh preview",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      preview.getByRole("button", {
+        name: "Apply reviewed template",
+        exact: true,
+      }),
+    ).toBeDisabled();
+    const afterStaleApply = await (await request.get("/api/quests")).json();
+    expect(afterStaleApply.quests).toHaveLength(beforeApply.quests.length);
+    expect(
+      afterStaleApply.quests.some(
+        (quest: { title: string }) => quest.title === refreshedTitle,
+      ),
+    ).toBeFalsy();
     await preview
       .getByRole("button", { name: "Refresh preview", exact: true })
       .click();
-    await expect(preview.getByText(title, { exact: true })).toBeVisible();
-    expect(applyCalls).toBe(0);
+    await expect(
+      preview.getByText(refreshedTitle, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      preview.getByRole("button", {
+        name: "Apply reviewed template",
+        exact: true,
+      }),
+    ).toBeEnabled();
+    const refreshedApply = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/templates/${template.id}/apply`) &&
+        response.request().method() === "POST",
+    );
+    await preview
+      .getByRole("button", { name: "Apply reviewed template", exact: true })
+      .click();
+    expect((await refreshedApply).status()).toBe(200);
+    await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
+    const afterApply = await (await request.get("/api/quests")).json();
+    expect(
+      afterApply.quests.filter(
+        (quest: { title: string }) => quest.title === refreshedTitle,
+      ),
+    ).toHaveLength(1);
   } finally {
-    await page.unroute("**/api/templates/*/preview");
-    await page.unroute("**/api/templates/*/apply");
+    await sql.end();
   }
 });
 
