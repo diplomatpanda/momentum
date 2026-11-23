@@ -21,7 +21,7 @@ source-linked quest draft, Hideout → last active quest, and visible pending
 review → artifact and decision controls. No note body, URL, credential,
 provider prompt, record ID, or per-step trace is emitted.
 
-The run below used source `8e199b3`, a disposable PostgreSQL 17 database, the
+The run below used source `0f24fee`, a disposable PostgreSQL 17 database, the
 deterministic mock worker, Chromium 159, and the isolated lab runner. Ranking
 is transparent and is based on the primary segment's median taps + keyboard
 activations + route changes, with ties kept in M15 matrix order (Capture,
@@ -41,8 +41,10 @@ Observed primary median/p95 time in milliseconds was Capture 386/513 desktop
 and 249/312 phone; Resume 410/427 and 362/431; Quest blocker 347/350 and
 271/295; Library provenance 198/206 and 161/197; Run review 5,057/5,065 and
 4,563/4,683. Follow-on medians were saved capture → quest draft 969 desktop /
-632 phone, Hideout → quest 201 / 164, and visible review controls 228 / 196.
-These are reproducibility evidence only.
+632 phone, Hideout → quest 175 / 153, visible review controls 228 / 196, and
+stale checkpoint recovery 749 / 349. The stale recovery entered two fields,
+used three taps, and made zero route changes in both viewports. These are
+reproducibility evidence only.
 
 The test's acceptance ceilings are harness guards, not product promises:
 Capture ≤15 s p95, 4 taps, 0 keyboard activations, 1 field, 0 routes and
