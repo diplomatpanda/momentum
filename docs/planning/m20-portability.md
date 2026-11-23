@@ -70,7 +70,11 @@ records, validates the bundle and publishes it as a new private directory.
 
 The [owner export contract](../adr/0024-owner-selected-project-export.md)
 defines the supported graph and data that requires a later profile.
-Versioned gallery edits, additional record families and recovery of the
+Selected-note gallery editing and versioned export are live through M24.
+Recovery for individual attachment records linked to multiple notes or
+agent artifacts remains an M20 follow-up.
+
+Imported embed evidence, additional record families and recovery of the
 accepted M26 pilot are open.
 
 ## Interfaces and acceptance
