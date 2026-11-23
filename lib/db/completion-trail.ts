@@ -75,7 +75,7 @@ async function questCompletionEventId(
   tx: Tx,
   projectId: string,
   questId: string,
-  cutoff: Date,
+  cutoff: string,
 ) {
   const [row] = await tx`
     SELECT id FROM project_events
@@ -121,7 +121,7 @@ async function runSnapshot(
   tx: Tx,
   projectId: string,
   quest: CandidateQuest,
-  cutoff: Date,
+  cutoff: string,
   lockedRuns: Row[],
 ) {
   const questRuns = lockedRuns.filter(
@@ -225,7 +225,7 @@ export async function buildCompletionTrail(
       tx,
       input.projectId,
       quest,
-      input.completedAt,
+      input.completedAt.toISOString(),
       lockedRuns,
     );
     omittedDecisions += run.decisions.omittedCount;

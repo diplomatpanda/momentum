@@ -218,7 +218,13 @@ test("captures a synthetic non-Mock run_accepted artifact without provider use",
     );
     expect(doneQuest.status).toBe("done");
   } finally {
-    await sql`DELETE FROM projects WHERE id=${project.id}`;
+    // Keep grouped quests valid while cleaning the disposable fixture; the
+    // workspace contract intentionally has no destructive project delete.
+    await sql`UPDATE projects
+      SET state='archived',
+          archived_from_state=CASE WHEN state='archived' THEN archived_from_state ELSE state END,
+          version=version+1
+      WHERE id=${project.id}`;
     await sql.end();
   }
 });
