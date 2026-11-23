@@ -87,6 +87,25 @@ The M19-03 return summary shipped in `306c944`. The disposable PostgreSQL
 browser suite verified the recap links and browser-local mute at phone and
 desktop widths. [Project-return checks](../../tests/m19-companion-welcome.spec.ts)
 
+### M19-04 and M19-05 release evidence
+
+Private Unraid release `6ca5a19` serves the immutable completion trail and
+quiet states. The release tree passed 430 browser checks, 38 storage checks,
+and 31 worker checks on disposable Unraid. The browser checks exercised
+keyboard focus, reduced motion, truthful empty and archive states, and
+overflow at 320px, 393px, 768px, 1024px, and 1440px. The completion-trail
+fixtures exercised accepted artifact links, removed-source labels, and
+immutable snapshots across reopen and recompletion.
+
+The live revision and all seven services were healthy. Read-only browser
+smoke passed on private HTTP and HTTPS at 393px and 1440px. Live projects had
+no completed milestone available for trail inspection, so rendering
+evidence comes from disposable fixtures. Both backup restore drills and
+the previous-image rehearsal with retained completion history passed.
+
+The release shipped the product surface while final trail concurrency and
+recovery acceptance are still being verified.
+
 ## Dependencies
 
 M19-01 is the first reviewable task. M12 supplies continuity facts, M13 supplies dependency-aware quest history, M15 and M16 set interaction and friction constraints, and M17 can later use the same signals for assistant proposals.
