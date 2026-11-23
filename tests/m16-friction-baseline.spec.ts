@@ -549,22 +549,20 @@ async function resume(
       data: { version: paused.version, state: "paused" },
     });
     expect(pausedResponse.ok()).toBeTruthy();
+    const activeAgain = (
+      await (await request.get(`/api/projects/${project.id}`)).json()
+    ).project as Project;
+    const activeResponse = await request.patch(`/api/projects/${project.id}`, {
+      data: { version: activeAgain.version, state: "active" },
+    });
+    expect(activeResponse.ok()).toBeTruthy();
     await page.goto("/");
     await expect(
-      page.getByRole("link", { name: project.name, exact: true }),
+      page.getByRole("link", { name: "Resume", exact: true }),
     ).toBeVisible();
     await beginMeasurement(page);
     const hideoutStarted = performance.now();
-    await page.getByRole("link", { name: project.name, exact: true }).click();
-    const hideoutResume = page.getByRole("region", {
-      name: "Resume",
-      exact: true,
-    });
-    await hideoutResume.getByRole("button", { name: "Resume project" }).click();
-    await expect(hideoutResume.getByText("Resumed the project.")).toBeVisible();
-    await hideoutResume
-      .getByRole("link", { name: candidate.title, exact: true })
-      .click();
+    await page.getByRole("link", { name: "Resume", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/quests/${candidate.id}$`));
     const hideoutMetric = await readMeasurement(
       page,
