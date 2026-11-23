@@ -93,3 +93,29 @@ responsive at the synthetic desktop and phone widths covered by
 Library/checkpoint-style canonical items only; filter execution, generated
 collections, agent access, and additional source kinds remain planned follow-up
 work. Readiness requires the collection schema. Portable restore still needs a separate compatibility proof for collection state.
+
+### M23-02 and M23-03 release evidence
+
+Private Unraid release `2578fd4` applied `0025_review_collections` through
+Momentum PR #117 and the exact source pin in server_manager PR #54. The
+Memories view can filter memory notes by an explicitly selected person. The
+Library links to manual collections with ordered items and review decisions.
+Collections show a retryable unavailable state if the database cannot load
+the index or a detail page.
+
+Exact disposable verification passed 433 primary browser checks, 23
+worker-backed browser checks, one queue check, two database-unavailable
+browser checks, 46 storage checks, and 31 worker checks. The previous image
+passed a retained-schema rehearsal with synthetic collection records,
+including member order, decisions, and receipts. Pre-release and post-release
+backup restore drills passed.
+
+All seven services passed live health. Read-only private HTTP and HTTPS
+smoke checks opened the Collections index and the Memories person filter at
+393px and 1440px. Populated collection and linked-person journeys used
+disposable records.
+
+Generated filters and lossless portable recovery for collection state are
+the remaining M23 work. The existing M20 restore gate accepts an empty
+Collections schema and rejects collection records before restoring media or
+database rows.
