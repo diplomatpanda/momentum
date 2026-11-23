@@ -51,11 +51,36 @@ browser, 96 storage, and 31 worker checks. Read-only LAN smoke passed at
 passed before and after deployment. The previous source revision is retained
 for rollback. The proof of editing and recovery used synthetic data.
 
-Imported embed recovery, replacement and rollback reconciliation, and the
-aggregate size review remain open. The published M8 inventory identifies
-format counts and total bytes. The size review needs the private per-file
-metadata to count items above the configured and maximum asset limits.
-PNG and JPEG remain inline. HEIC, MP4, and PDF use labeled downloads.
+PNG and JPEG open inline. HEIC, MP4, and PDF use labeled downloads.
+
+## Imported gallery reconciliation and recovery
+
+M24-03 shipped in Momentum PR #134, pinned on Unraid by server_manager
+PR #62. The deployed app revision is `0d4b9d1b5a61e446cddd029b7b340e9b473b86fb` on
+schema 0036. [ADR](../adr/m24-imported-gallery-recovery.md)
+
+- A canonical note gallery keeps source order, caption provenance, missing
+  and ambiguous placeholders, and intentional repeated embeds. Repeats share
+  checksum-addressed bytes.
+- The named selected-note v2 profile exports and restores that evidence.
+  A disposable database verified mixed-format import, exact replay, replacement
+  proposals, and clean recovery, including a gallery with no available bytes.
+  An isolated M26 rollback rehearsal preserved later caption and order edits.
+- Both exact application verification commands passed with 480
+  browser, 105 storage, and 31 worker checks. The previous web release also passed
+  readiness against the additive schema. Private browser smoke passed at 393px
+  and 1440px. All seven services were healthy, and the pre- and post-release
+  backup restore drills passed. Gallery data was verified on synthetic fixtures.
+- The post-release drill initially rejected the intentional jump from
+  `0027_portfolio` to `0036_gallery_occurrences`. The operations PR recognizes
+  that named transition and requires the restored gallery occurrence table.
+
+## Remaining format and size review
+
+M24-04 remains open. The published M8 inventory identifies format counts and
+total bytes. The review requires verified per-format counts above the deployed
+50 MiB asset limit and the 512 MiB maximum. Keep the underlying paths and
+media private. The vault import and pilot require separate approval in M26.
 
 M24 closure covers one canonical note per gallery, including mixed formats
 and intentional repeats. Recovery of a single attachment record linked to
