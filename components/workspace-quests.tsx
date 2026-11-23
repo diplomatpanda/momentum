@@ -23,6 +23,7 @@ import {
 
 import { ProjectResume } from "./project-resume";
 import { OfflineSnapshotControls } from "./offline-snapshot-controls";
+import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
 import { requestId } from "./camp";
 
 type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
@@ -139,6 +140,7 @@ export function QuestsWorkspace({
           </Link>
         )}
       </div>
+      <WeeklyShortlistPanel workspace={workspace} />
       <QuestViews quests={shown} projects={active} />
       {initialSourceIssue && (
         <SourceIssueNotice
