@@ -9,7 +9,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { createExecutor } from "../scripts/workstation-executor.mjs";
+import {
+  buildDraftPrompt,
+  createExecutor,
+} from "../scripts/workstation-executor.mjs";
 import {
   executorStatus,
   openExecutor,
@@ -18,6 +21,27 @@ import {
 } from "../scripts/workstation-local.mjs";
 
 const execute = promisify(execFile);
+
+test("the native prompt numbers only supplied source snapshots", () => {
+  const prompt = buildDraftPrompt({
+    companion: {
+      name: "Scout",
+      role: "Research",
+      instructions: "Summarize evidence",
+      specialties: [],
+    },
+    title: "Fixture quest",
+    goal: "Draft a summary",
+    sources: [{ title: "Fixture source", body: "A supplied value." }],
+    revisionFeedback: "Be concise.",
+  });
+  const [instruction, payload] = prompt.split("\n\n", 2);
+  assert.match(instruction, /\[source N\]/);
+  assert.deepEqual(JSON.parse(payload).sources, [
+    { reference: 1, title: "Fixture source", body: "A supplied value." },
+  ]);
+  assert.equal(JSON.parse(payload).revisionFeedback, "Be concise.");
+});
 
 test("a slow provider probe stays unavailable and shares its eventual result", async () => {
   const directory = await mkdtemp(join(tmpdir(), "momentum-probe-"));

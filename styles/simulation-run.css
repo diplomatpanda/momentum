@@ -2,6 +2,23 @@
   min-height: 2.5rem;
 }
 
+.simulation-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+}
+
+.simulation-comparison > section {
+  display: grid;
+  align-content: start;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.simulation-comparison h3 {
+  margin: 0;
+}
+
 .simulation-disabled-note,
 .simulation-muted {
   color: var(--muted, #aaa8bf);
