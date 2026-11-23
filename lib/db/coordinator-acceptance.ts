@@ -10,6 +10,10 @@ import {
   readCoordinatorOwnerReviewInTransaction,
   // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
 } from "./coordinator-read.ts";
+import {
+  coordinatorProposalSelectionFingerprint,
+  // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
+} from "./coordinator-edit.ts";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
@@ -353,11 +357,20 @@ async function readPendingReview(tx: Tx, input: CoordinatorAcceptanceInput) {
   const liveScope = scope.kind === "assistant_coordinator";
   const review = await readCoordinatorOwnerReviewInTransaction(tx, input.runId);
   if (!review) fail("integrity", "Coordinator review recipe is invalid.");
+  const expectedSelectionFingerprint = liveScope
+    ? coordinatorProposalSelectionFingerprint(
+        input.runId,
+        review.selection.proposalVersion,
+        review.selection.immutableArtifactChecksum,
+        review.proposal.proposal,
+        input.selectedItemIds,
+      )
+    : review.selection.selectionFingerprint;
   if (
     review.selection.proposalVersion !== input.proposalVersion ||
     review.selection.immutableArtifactChecksum !==
       input.immutableArtifactChecksum ||
-    review.selection.selectionFingerprint !== input.selectionFingerprint ||
+    expectedSelectionFingerprint !== input.selectionFingerprint ||
     runKind !== "assistant_coordinator" ||
     (liveScope
       ? canonicalJson(runScopeValue) !== canonicalJson(scope)
@@ -368,7 +381,7 @@ async function readPendingReview(tx: Tx, input: CoordinatorAcceptanceInput) {
     review.selection.proposalVersion !== input.proposalVersion ||
     review.selection.immutableArtifactChecksum !==
       input.immutableArtifactChecksum ||
-    review.selection.selectionFingerprint !== input.selectionFingerprint
+    expectedSelectionFingerprint !== input.selectionFingerprint
   )
     fail("conflict", "Coordinator approval identity is stale.");
   const proposal = review.proposal.proposal;
@@ -460,7 +473,15 @@ export async function readCoordinatorAcceptedProofInTransaction(
     review.selection.proposalVersion !== proof.proposalVersion ||
     review.selection.immutableArtifactChecksum !==
       proof.immutableArtifactChecksum ||
-    review.selection.selectionFingerprint !== proof.selectionFingerprint
+    (run.destination === "opencode"
+      ? coordinatorProposalSelectionFingerprint(
+          id,
+          review.selection.proposalVersion,
+          review.selection.immutableArtifactChecksum,
+          review.proposal.proposal,
+          proof.selectedItemIds,
+        )
+      : review.selection.selectionFingerprint) !== proof.selectionFingerprint
   )
     fail("integrity", "Coordinator accepted selection identity is invalid.");
   const proposal = review.proposal.proposal;

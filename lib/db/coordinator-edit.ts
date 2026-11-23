@@ -153,12 +153,17 @@ export function coordinatorProposalSelectionFingerprint(
   proposalVersion: number,
   artifactChecksum: string,
   proposal: CoordinatorProposal,
+  selectedItemIds?: string[],
 ) {
-  const edits = [
+  const allEdits = [
     ...proposal.projectEdits,
     ...proposal.questEdits,
     ...proposal.prerequisiteEdits,
   ];
+  const selected = selectedItemIds ? new Set(selectedItemIds) : undefined;
+  const edits = selected
+    ? allEdits.filter((edit) => selected.has(edit.itemId))
+    : allEdits;
   const selection = selectionDescriptor({
     runId,
     proposalVersion,

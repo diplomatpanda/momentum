@@ -16,7 +16,6 @@ import {
   coordinatorEditPayloadChecksum,
   coordinatorSelectionFingerprint,
   selectionDescriptor,
-  validateCoordinatorProposal,
   // @ts-expect-error Node's strip-only test runner needs the explicit source extension.
 } from "../coordinator-codec.ts";
 
@@ -160,8 +159,17 @@ function recipeFromRows(
     // admission recipe. Validate the immutable base through the persistence
     // codec, then return the complete event chain to the review surface.
     const baseEvents = normalizedEvents.filter(
-      (event) => event.type !== "coordinator_edit",
+      (event) => event.type !== "coordinator_edit" && event.type !== "accepted",
     );
+    // The immutable admission codec describes the initial pending review. A
+    // later owner acceptance increments the run version and appends an
+    // acceptance event; validate the same base recipe, then restore the
+    // terminal review state/version for the read DTO.
+    const validationRunState = {
+      ...run,
+      review_state: "pending",
+      run_version: 2,
+    };
     const validated = validateCoordinatorPersistenceRecipe({
       request: {
         id: stringValue(run, "assistant_request_id_row"),
@@ -173,24 +181,33 @@ function recipeFromRows(
         destination: coordinatorDestination(run as Row),
       },
       run: {
-        id: stringValue(run, "run_id"),
-        requestId: stringValue(run, "attempt_request_id"),
+        id: stringValue(validationRunState, "run_id"),
+        requestId: stringValue(validationRunState, "attempt_request_id"),
         assistantRequestId: stringValue(run, "assistant_request_id_row"),
-        runKind: literalValue(run, "run_kind", "assistant_coordinator"),
+        runKind: literalValue(
+          validationRunState,
+          "run_kind",
+          "assistant_coordinator",
+        ),
         scope: run.run_scope as CoordinatorRunScope,
-        scenario: literalValue(run, "scenario", "draft"),
-        adapterId: coordinatorAdapter(run as Row),
-        questId: nullValue(run, "quest_id"),
-        contentItemId: nullValue(run, "content_item_id"),
-        status: literalValue(run, "status", "completed"),
-        reviewState: literalValue(run, "review_state", "pending"),
-        version: literalNumber(run, "run_version", 2),
+        scenario: literalValue(validationRunState, "scenario", "draft"),
+        adapterId: coordinatorAdapter(validationRunState as Row),
+        questId: nullValue(validationRunState, "quest_id"),
+        contentItemId: nullValue(validationRunState, "content_item_id"),
+        status: literalValue(validationRunState, "status", "completed"),
+        reviewState: "pending",
+        version: 2,
       },
       artifact: { body, checksum },
       events: baseEvents as CoordinatorPersistenceRecipe["events"],
     });
     return {
       ...validated,
+      run: {
+        ...validated.run,
+        reviewState: String(run.review_state),
+        version: Number(run.run_version),
+      },
       events: normalizedEvents as CoordinatorPersistenceRecipe["events"],
     };
   } catch (error) {
@@ -279,12 +296,12 @@ export async function readCoordinatorOwnerReviewInTransaction(
     const checksum = String(artifact?.checksum ?? "");
     if (sha256(body) !== checksum)
       integrity("Coordinator artifact checksum does not match its body.");
-    let proposal;
-    try {
-      proposal = validateCoordinatorProposal(JSON.parse(body));
-    } catch {
-      integrity("Coordinator OpenCode artifact is malformed.");
-    }
+    const effective = coordinatorEffectiveProposal(
+      body,
+      normalizedEvents as Row[],
+    );
+    const proposal = effective.proposal;
+    const proposalVersion = effective.proposalVersion;
     const edits = [
       ...proposal.projectEdits,
       ...proposal.questEdits,
@@ -292,7 +309,7 @@ export async function readCoordinatorOwnerReviewInTransaction(
     ];
     const selection = selectionDescriptor({
       runId: String(run.run_id),
-      proposalVersion: 1,
+      proposalVersion,
       immutableArtifactChecksum: checksum,
       items: edits.map((edit) => ({
         itemId: edit.itemId,
@@ -321,16 +338,20 @@ export async function readCoordinatorOwnerReviewInTransaction(
         scope: run.request_scope as Record<string, unknown>,
       },
       selection: {
-        proposalVersion: 1,
+        proposalVersion,
         immutableArtifactChecksum: checksum,
-        selectionFingerprint: coordinatorSelectionFingerprint(selection),
+        selectionFingerprint:
+          effective.selectionFingerprint ||
+          coordinatorSelectionFingerprint(selection),
         sourceRefs: proposal.sourceRefs,
       },
       artifact: { body, checksum },
       proposal: {
         proposal,
-        proposalVersion: 1,
-        selectionFingerprint: coordinatorSelectionFingerprint(selection),
+        proposalVersion,
+        selectionFingerprint:
+          effective.selectionFingerprint ||
+          coordinatorSelectionFingerprint(selection),
       },
       events: normalizedEvents as CoordinatorPersistenceRecipe["events"],
     };

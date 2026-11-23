@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson } from "../../scripts/m20-canonical-json.mjs";
 import type { getDb } from "./client";
+import { normalizeCoordinatorArtifact } from "../movement-execution";
 import {
   coordinatorEditPayloadChecksum,
+  coordinatorProposalChecksum,
   coordinatorSelectionFingerprint,
   validateCoordinatorProposal,
   type CoordinatorEdit,
@@ -486,15 +488,13 @@ export async function applyCoordinatorInTransaction(
     tx,
     input.runId,
   );
-  if (existing)
+  if (existing) {
+    if (!proof) fail("conflict", "Coordinator review has not been accepted.");
     return {
       created: false,
-      result: assertReplay(
-        existing as Row,
-        input,
-        proof as CoordinatorAcceptedProof,
-      ),
+      result: assertReplay(existing as Row, input, proof),
     };
+  }
   if (!proof) fail("conflict", "Coordinator review has not been accepted.");
   const [otherRun] = await tx`
     SELECT request_id FROM coordinator_apply_results
@@ -521,13 +521,27 @@ export async function applyCoordinatorInTransaction(
       "Coordinator artifact checksum does not match its proof.",
     );
   const eventRows = await tx`
-    SELECT type,payload FROM run_events WHERE run_id=${input.runId} ORDER BY sequence
+    SELECT type,payload,request_id FROM run_events WHERE run_id=${input.runId} ORDER BY sequence
   `;
   const effective = coordinatorEffectiveProposal(
     artifactBody,
     eventRows as Row[],
   );
   const proposal = effective.proposal;
+  const [scopeRow] = await tx`
+    SELECT ar.scope
+    FROM assistant_requests ar
+    JOIN agent_runs r ON r.assistant_request_id=ar.id AND r.owner_key=ar.owner_key
+    WHERE r.id=${input.runId} AND ar.owner_key='local'
+  `;
+  const movementScope = scopeRow?.scope as Record<string, unknown> | undefined;
+  if (movementScope?.movement) {
+    const normalized = normalizeCoordinatorArtifact(
+      canonicalJson(proposal),
+      movementScope as never,
+    );
+    if ("error" in normalized) fail("integrity", normalized.error);
+  }
   const selected = selectedEdits(proposal, proof.selectedItemIds);
   const fullSelection = {
     runId: input.runId,
@@ -559,6 +573,7 @@ export async function applyCoordinatorInTransaction(
     proposalVersion: effective.proposalVersion,
     immutableArtifactChecksum: proof.immutableArtifactChecksum,
     proposal,
+    proposalChecksum: coordinatorProposalChecksum(proposal),
     selection: selectedSelection,
     selectionFingerprint: selectedFingerprint,
   };

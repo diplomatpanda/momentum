@@ -48,6 +48,8 @@ export type CoordinatorPreflightInput = {
   proposal: unknown;
   selection: unknown;
   selectionFingerprint: string;
+  /** Effective edited proposal checksum; immutableArtifactChecksum remains the base artifact identity. */
+  proposalChecksum?: string;
 };
 
 export type CoordinatorPreflight = {
@@ -364,16 +366,19 @@ export async function preflightCoordinatorTx(
   input: CoordinatorPreflightInput,
 ): Promise<CoordinatorPreflight> {
   const proposal = validateCoordinatorProposal(input.proposal);
-  const artifactChecksum = coordinatorProposalChecksum(proposal);
-  if (artifactChecksum !== input.immutableArtifactChecksum)
+  const proposalChecksum = coordinatorProposalChecksum(proposal);
+  if (
+    (input.proposalChecksum ?? input.immutableArtifactChecksum) !==
+    proposalChecksum
+  )
     conflict(
       "stale_checksum",
-      "The immutable coordinator artifact checksum changed.",
+      "The effective coordinator proposal checksum changed.",
     );
   const { selection, fingerprint } = rebuildCoordinatorSelection(
     proposal,
     input,
-    artifactChecksum,
+    input.immutableArtifactChecksum,
   );
   const refs = [...proposal.sourceRefs].sort((a, b) =>
     codeUnitCompare(`${a.kind}:${a.id}`, `${b.kind}:${b.id}`),
@@ -449,7 +454,7 @@ export async function preflightCoordinatorTx(
   return {
     runId: input.runId,
     proposalVersion: input.proposalVersion,
-    immutableArtifactChecksum: artifactChecksum,
+    immutableArtifactChecksum: input.immutableArtifactChecksum,
     selectionFingerprint: fingerprint,
     selection,
     proposal,
