@@ -1,5 +1,6 @@
 import type { TransactionSql } from "./note-relations";
 import type postgres from "postgres";
+import { createHash } from "node:crypto";
 import type {
   ImportBatch,
   ImportBlobLease,
@@ -186,6 +187,10 @@ type RawReceiptWithApplyProof = RawReceipt & {
   proof_created_at: DatabaseTimestamp | null;
 };
 
+function sha256(value: string) {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
 function mapBatch(row: RawBatch): ImportBatch {
   return {
     id: row.id,
@@ -346,6 +351,57 @@ export function buildSyntheticApplyReceiptEvidence(input: {
   } as const;
 }
 
+export function buildSyntheticAbsentApplySnapshot(input: {
+  reason: string;
+  outcome?: string;
+  outcomeReason?: string;
+  details?: Record<string, unknown>;
+}) {
+  return {
+    present: false,
+    identity: null,
+    owner: null,
+    destination: null,
+    creationProof: null,
+    version: null,
+    mutableFingerprint: null,
+    absenceReason: input.reason,
+    ...(input.outcome ? { outcome: input.outcome } : {}),
+    ...(input.outcomeReason ? { outcomeReason: input.outcomeReason } : {}),
+    ...(input.details ?? {}),
+  } as const;
+}
+
+export function buildSyntheticPresentApplySnapshot(
+  domain: Record<string, unknown>,
+  input: {
+    identity: string;
+    owner: string;
+    destination: string;
+    creationProof: string;
+    version: number;
+    mutableFingerprint?: string;
+    asset?: {
+      byteChecksum: string;
+      byteLength: number;
+      mediaType: string;
+      sourceKey: string;
+    };
+  },
+) {
+  return {
+    ...domain,
+    present: true,
+    identity: input.identity,
+    owner: input.owner,
+    destination: input.destination,
+    creationProof: input.creationProof,
+    version: input.version,
+    mutableFingerprint: input.mutableFingerprint ?? sha256(stableJson(domain)),
+    ...(input.asset ?? {}),
+  };
+}
+
 function assertApplyReceiptEvidence(
   evidence: Record<string, unknown>,
   input: {
@@ -450,6 +506,345 @@ function assertPlanAuthority(plan: SyntheticImportPlan) {
       AUTHORITATIVE_PERMISSION_CHECKSUM
   )
     throw new SyntheticImportLeaseError("batch-conflict");
+}
+
+function persistedEntryAuthorityShape(entry: RawEntry) {
+  return {
+    sourceKey: entry.source_key,
+    entryKind: entry.entry_kind,
+    sourcePath: entry.source_path,
+    sourceChecksum: entry.source_checksum,
+    occurrenceLocator: entry.occurrence_locator,
+    destinationKind: entry.destination_kind,
+    destinationId: entry.destination_id,
+    plannedFingerprint: entry.planned_fingerprint,
+    decision: entry.decision,
+    candidateDestinations: entry.candidate_destinations,
+    provenance: entry.provenance,
+    reasonCode: entry.reason_code,
+    retryClass: entry.retry_class,
+  };
+}
+
+function plannedEntryAuthorityShape(
+  plan: SyntheticImportPlan,
+  entry: SyntheticImportEntry,
+) {
+  return {
+    sourceKey: entry.sourceKey,
+    entryKind: entry.entryKind,
+    sourcePath: entry.sourcePath,
+    sourceChecksum: entry.sourceChecksum,
+    occurrenceLocator: entry.occurrenceLocator ?? null,
+    destinationKind: entry.destinationKind ?? null,
+    destinationId: entry.destinationId,
+    plannedFingerprint: entry.plannedFingerprint,
+    decision: entry.decision,
+    candidateDestinations: entry.candidateDestinations ?? [],
+    provenance: entryProvenance(plan, entry),
+    reasonCode: entry.reasonCode ?? null,
+    retryClass: entry.retryClass ?? null,
+  };
+}
+
+function assertImmutableApplySnapshot(
+  snapshot: Record<string, unknown> | null,
+  entry: RawEntry,
+  label: string,
+) {
+  if (!snapshot || Array.isArray(snapshot) || typeof snapshot !== "object")
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  if (
+    Object.keys(snapshot).length > 64 ||
+    Buffer.byteLength(stableJson(snapshot), "utf8") > 8192 ||
+    "bytes" in snapshot ||
+    "rawBytes" in snapshot
+  )
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  if (
+    typeof snapshot.present !== "boolean" ||
+    !(typeof snapshot.identity === "string" || snapshot.identity === null) ||
+    !(typeof snapshot.owner === "string" || snapshot.owner === null) ||
+    !(
+      typeof snapshot.destination === "string" || snapshot.destination === null
+    ) ||
+    !(
+      typeof snapshot.creationProof === "string" ||
+      snapshot.creationProof === null
+    ) ||
+    !(typeof snapshot.version === "number" || snapshot.version === null) ||
+    !(
+      typeof snapshot.mutableFingerprint === "string" ||
+      snapshot.mutableFingerprint === null
+    )
+  )
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  if (snapshot.present) {
+    const version = snapshot.version;
+    const mutableFingerprint = snapshot.mutableFingerprint;
+    if (
+      typeof snapshot.identity !== "string" ||
+      typeof snapshot.owner !== "string" ||
+      typeof snapshot.destination !== "string" ||
+      typeof snapshot.creationProof !== "string" ||
+      !Number.isSafeInteger(version) ||
+      (version as number) < 1 ||
+      typeof mutableFingerprint !== "string" ||
+      !/^[0-9a-f]{64}$/.test(mutableFingerprint)
+    )
+      throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  } else if (
+    snapshot.identity !== null ||
+    snapshot.owner !== null ||
+    snapshot.destination !== null ||
+    snapshot.creationProof !== null ||
+    snapshot.version !== null ||
+    snapshot.mutableFingerprint !== null ||
+    typeof snapshot.absenceReason !== "string"
+  ) {
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  }
+  if (
+    entry.entry_kind === "attachment" &&
+    snapshot.present &&
+    (() => {
+      const byteChecksum = snapshot.byteChecksum;
+      const byteLength = snapshot.byteLength;
+      return (
+        typeof byteChecksum !== "string" ||
+        !/^[0-9a-f]{64}$/.test(byteChecksum) ||
+        !Number.isSafeInteger(byteLength) ||
+        (byteLength as number) < 0 ||
+        typeof snapshot.mediaType !== "string" ||
+        typeof snapshot.sourceKey !== "string"
+      );
+    })()
+  )
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  if (label.length === 0) throw new Error("Invalid snapshot label.");
+}
+
+function snapshotChecksum(snapshot: Record<string, unknown>) {
+  return sha256(stableJson(snapshot));
+}
+
+export function syntheticApplyAttestationChecksum(input: {
+  batchId: string;
+  permissionSnapshotChecksum: string;
+  entries: readonly {
+    sequence: number;
+    entryId: string;
+    requestId: string;
+    result: string;
+    status: string;
+    beforeFingerprint: string;
+    afterFingerprint: string;
+    beforeSnapshot: Record<string, unknown>;
+    afterSnapshot: Record<string, unknown>;
+    receiptChecksum: string;
+  }[];
+}) {
+  return sha256(
+    stableJson({
+      kind: "m26-apply-attestation-v1",
+      batchId: input.batchId,
+      permissionSnapshotChecksum: input.permissionSnapshotChecksum,
+      entries: [...input.entries]
+        .sort(
+          (left, right) =>
+            left.sequence - right.sequence ||
+            left.entryId.localeCompare(right.entryId),
+        )
+        .map((entry) => ({
+          sequence: entry.sequence,
+          entryId: entry.entryId,
+          requestId: entry.requestId,
+          result: entry.result,
+          status: entry.status,
+          beforeFingerprint: entry.beforeFingerprint,
+          afterFingerprint: entry.afterFingerprint,
+          beforeSnapshotChecksum: snapshotChecksum(entry.beforeSnapshot),
+          afterSnapshotChecksum: snapshotChecksum(entry.afterSnapshot),
+          receiptChecksum: entry.receiptChecksum,
+        })),
+    }),
+  );
+}
+
+/** Verify every immutable apply proof, then atomically complete this fenced batch. */
+export async function finalizeSyntheticApplyInTransaction(
+  tx: TransactionSql,
+  input: {
+    plan: SyntheticImportPlan;
+    expectedCounts: Record<string, number>;
+    leaseOwner: string;
+    leaseFence: number;
+  },
+) {
+  assertPlanAuthority(input.plan);
+  assertSyntheticImportPlanEntries(input.plan.entries);
+  assertSyntheticImportPlanIntegrity(input.plan, input.expectedCounts);
+  const batch = await assertSyntheticBatchLeaseInTransaction(tx, {
+    batchId: input.plan.batch.id,
+    leaseOwner: input.leaseOwner,
+    leaseFence: input.leaseFence,
+  });
+  if (
+    batch.expectedCounts &&
+    stableJson(batch.expectedCounts) !== stableJson(input.expectedCounts)
+  )
+    throw new SyntheticImportLeaseError("batch-conflict");
+  if (batch.applyReceiptChecksum !== null)
+    throw new SyntheticImportLeaseError("batch-conflict");
+  if (
+    batch.ownerKey !== "local" ||
+    batch.schemaVersion !== input.plan.batch.schemaVersion ||
+    batch.sourceKind !== input.plan.batch.sourceKind ||
+    batch.fixtureRevision !== input.plan.batch.fixtureRevision ||
+    batch.sourceFingerprint !== input.plan.batch.sourceFingerprint ||
+    batch.manifestChecksum !== input.plan.batch.manifestChecksum ||
+    batch.mappingFingerprint !== input.plan.batch.mappingFingerprint ||
+    stableJson(batch.permissionSnapshot) !==
+      stableJson(input.plan.batch.permissionSnapshot) ||
+    batch.permissionSnapshotChecksum !==
+      permissionSnapshotChecksum(input.plan.batch.permissionSnapshot)
+  )
+    throw new SyntheticImportLeaseError("batch-conflict");
+
+  const entryRows = await tx.unsafe<RawEntry[]>(
+    "SELECT * FROM import_ledger_entries WHERE batch_id=$1 ORDER BY sequence, id FOR UPDATE",
+    [input.plan.batch.id],
+  );
+  if (entryRows.length !== input.plan.entries.length)
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  const entryBySequence = new Map(entryRows.map((row) => [row.sequence, row]));
+  const attestationEntries: {
+    sequence: number;
+    entryId: string;
+    requestId: string;
+    result: string;
+    status: string;
+    beforeFingerprint: string;
+    afterFingerprint: string;
+    beforeSnapshot: Record<string, unknown>;
+    afterSnapshot: Record<string, unknown>;
+    receiptChecksum: string;
+  }[] = [];
+  for (const planned of input.plan.entries) {
+    const row = entryBySequence.get(planned.sequence);
+    if (
+      !row ||
+      row.id !== planned.id ||
+      row.batch_id !== input.plan.batch.id ||
+      row.sequence !== planned.sequence ||
+      stableJson(persistedEntryAuthorityShape(row)) !==
+        stableJson(plannedEntryAuthorityShape(input.plan, planned))
+    )
+      throw new SyntheticImportLeaseError("batch-conflict");
+    if (
+      (planned.decision === "unresolved" && row.status !== "unresolved") ||
+      (planned.decision !== "unresolved" &&
+        !["committed", "unchanged"].includes(row.status)) ||
+      (planned.decision === "unresolved" && row.destination_id !== null)
+    )
+      throw new SyntheticImportLeaseError("incomplete-apply-proof");
+    assertImmutableApplySnapshot(row.before_snapshot, row, "before");
+    assertImmutableApplySnapshot(row.after_snapshot, row, "after");
+    if (
+      row.after_snapshot?.present === true &&
+      (row.destination_id === null ||
+        row.after_snapshot.identity !== row.destination_id ||
+        row.after_snapshot.destination !== row.destination_id ||
+        row.after_snapshot.owner !== "local" ||
+        row.after_snapshot.creationProof !== planned.requestId)
+    )
+      throw new SyntheticImportLeaseError("incomplete-apply-proof");
+    if (
+      planned.decision === "unresolved" &&
+      (row.after_snapshot?.present !== false ||
+        row.after_snapshot.outcome !== "unresolved" ||
+        typeof row.after_snapshot.outcomeReason !== "string")
+    )
+      throw new SyntheticImportLeaseError("incomplete-apply-proof");
+    const receipts = await tx.unsafe<RawReceipt[]>(
+      "SELECT * FROM import_operation_receipts WHERE batch_id=$1 AND operation='apply' AND entry_id=$2 AND sequence=$3 FOR UPDATE",
+      [input.plan.batch.id, row.id, row.sequence],
+    );
+    const proofs = await tx.unsafe<RawApplyReceiptProof[]>(
+      "SELECT * FROM import_apply_receipt_proofs WHERE batch_id=$1 AND entry_id=$2 AND sequence=$3 FOR UPDATE",
+      [input.plan.batch.id, row.id, row.sequence],
+    );
+    const receipt = receipts[0];
+    const proof = proofs[0];
+    if (
+      receipts.length !== 1 ||
+      proofs.length !== 1 ||
+      !receipt ||
+      !proof ||
+      receipt.request_id !== planned.requestId ||
+      receipt.receipt_checksum !== row.operation_receipt_checksum ||
+      receipt.before_fingerprint !== snapshotChecksum(row.before_snapshot!) ||
+      receipt.after_fingerprint !== snapshotChecksum(row.after_snapshot!) ||
+      proof.request_id !== receipt.request_id ||
+      safeDatabaseInteger(
+        proof.lease_fence,
+        "apply receipt proof lease fence",
+      ) !== batch.leaseFence ||
+      proof.canonical_apply_hash !== receipt.receipt_checksum
+    )
+      throw new SyntheticImportLeaseError("incomplete-apply-proof");
+    const allowedResults =
+      planned.decision === "unresolved"
+        ? ["unresolved"]
+        : planned.decision === "link"
+          ? ["linked"]
+          : planned.decision === "create"
+            ? ["created", "reused", "unchanged"]
+            : [];
+    if (!allowedResults.includes(receipt.result))
+      throw new SyntheticImportLeaseError("incomplete-apply-proof");
+    if (
+      stableJson(proof.evidence) !==
+      stableJson(
+        buildSyntheticApplyReceiptEvidence({
+          batchId: receipt.batch_id,
+          sequence: receipt.sequence,
+          entryId: receipt.entry_id,
+          requestId: receipt.request_id,
+          result: receipt.result,
+          beforeFingerprint: receipt.before_fingerprint,
+          afterFingerprint: receipt.after_fingerprint,
+          reasonCode: receipt.reason_code,
+        }),
+      )
+    )
+      throw new SyntheticImportLeaseError("incomplete-apply-proof");
+    attestationEntries.push({
+      sequence: row.sequence,
+      entryId: row.id,
+      requestId: receipt.request_id,
+      result: receipt.result,
+      status: row.status,
+      beforeFingerprint: receipt.before_fingerprint!,
+      afterFingerprint: receipt.after_fingerprint!,
+      beforeSnapshot: row.before_snapshot!,
+      afterSnapshot: row.after_snapshot!,
+      receiptChecksum: receipt.receipt_checksum,
+    });
+  }
+  if (stableJson(batch.actualCounts) !== stableJson(input.expectedCounts))
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  const attestation = syntheticApplyAttestationChecksum({
+    batchId: batch.id,
+    permissionSnapshotChecksum: batch.permissionSnapshotChecksum,
+    entries: attestationEntries,
+  });
+  const updated = await tx.unsafe<RawBatch[]>(
+    "UPDATE import_batches SET state='applied', apply_receipt_checksum=$1, lease_owner=NULL, lease_expires_at=NULL, applied_at=now(), updated_at=now() WHERE id=$2 AND owner_key='local' AND state='applying' AND lease_owner=$3 AND lease_fence=$4 AND lease_expires_at > now() RETURNING *",
+    [attestation, batch.id, input.leaseOwner, input.leaseFence],
+  );
+  if (!updated[0]) throw new SyntheticImportLeaseError("stale-fence");
+  return mapBatch(updated[0]);
 }
 
 export async function beginSyntheticApplyInTransaction(
@@ -938,4 +1333,32 @@ export async function lockSyntheticBatchSurfaceInTransaction(
     entries: entries.map(mapEntry),
     leases: leases.map(mapLease),
   };
+}
+
+/** Recompute complete plan counts so mixed domain writers cannot overwrite each other. */
+export async function refreshSyntheticActualCountsInTransaction(
+  tx: TransactionSql,
+  batchId: string,
+) {
+  const rows = await tx.unsafe<{ entry_kind: string; count: string }[]>(
+    "SELECT entry_kind, count(*)::text AS count FROM import_ledger_entries WHERE batch_id=$1 AND status IN ('committed','unchanged','unresolved') GROUP BY entry_kind",
+    [batchId],
+  );
+  const keys: Record<string, string> = {
+    project: "projects",
+    quest: "quests",
+    note: "notes",
+    attachment: "attachments",
+    link: "links",
+  };
+  const counts: Record<string, number> = {};
+  for (const row of rows) {
+    const key = keys[row.entry_kind];
+    if (!key) throw new SyntheticImportLeaseError("batch-conflict");
+    counts[key] = Number(row.count);
+  }
+  await tx.unsafe(
+    "UPDATE import_batches SET actual_counts=$1::jsonb, updated_at=now() WHERE id=$2 AND owner_key='local'",
+    [tx.json(counts as postgres.JSONValue), batchId],
+  );
 }

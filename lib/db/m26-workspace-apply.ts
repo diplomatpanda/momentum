@@ -4,9 +4,12 @@ import { recordProjectEvent } from "./project-events";
 import type { TransactionSql } from "./note-relations";
 import {
   assertSyntheticBatchLeaseInTransaction,
+  buildSyntheticAbsentApplySnapshot,
   buildSyntheticApplyReceiptEvidence,
+  buildSyntheticPresentApplySnapshot,
   readSyntheticApplyReceiptWithProofInTransaction,
   recordSyntheticOperationReceiptInTransaction,
+  refreshSyntheticActualCountsInTransaction,
   SyntheticImportLeaseError,
 } from "./m26-import";
 import {
@@ -155,6 +158,15 @@ function snapshotMutableChecksum(snapshot: Record<string, unknown>) {
                 "ownerKey",
                 "mutableChecksum",
                 "observedVersion",
+                "present",
+                "identity",
+                "owner",
+                "destination",
+                "creationProof",
+                "mutableFingerprint",
+                "absenceReason",
+                "outcome",
+                "outcomeReason",
               ].includes(key),
           ),
         ),
@@ -487,6 +499,7 @@ async function updateEntry(
     batchId: string;
     entry: SyntheticImportEntry;
     status: "committed" | "unchanged";
+    beforeSnapshot: Record<string, unknown>;
     afterSnapshot: Record<string, unknown>;
     observedVersion: number;
     receiptChecksum: string;
@@ -494,10 +507,11 @@ async function updateEntry(
   },
 ) {
   const rows = await tx.unsafe(
-    "UPDATE import_ledger_entries SET status=$1, observed_version=CASE WHEN $5 THEN observed_version ELSE $2 END, after_snapshot=CASE WHEN $5 THEN after_snapshot ELSE $3::jsonb END, operation_receipt_checksum=$4, updated_at=now() WHERE batch_id=$6 AND id=$7 AND sequence=$8 RETURNING id",
+    "UPDATE import_ledger_entries SET status=$1, observed_version=CASE WHEN $6 THEN observed_version ELSE $2 END, before_snapshot=CASE WHEN $6 THEN before_snapshot ELSE $3::jsonb END, after_snapshot=CASE WHEN $6 THEN after_snapshot ELSE $4::jsonb END, operation_receipt_checksum=$5, updated_at=now() WHERE batch_id=$7 AND id=$8 AND sequence=$9 RETURNING id",
     [
       input.status,
       input.observedVersion,
+      tx.json(input.beforeSnapshot as postgres.JSONValue),
       tx.json(input.afterSnapshot as postgres.JSONValue),
       input.receiptChecksum,
       input.preserveAfterSnapshot,
@@ -510,19 +524,7 @@ async function updateEntry(
 }
 
 async function updateActualCounts(tx: TransactionSql, batchId: string) {
-  const rows = await tx.unsafe<{ entry_kind: string; count: string }[]>(
-    "SELECT entry_kind, count(*)::text AS count FROM import_ledger_entries WHERE batch_id=$1 AND status IN ('committed','unchanged','unresolved') GROUP BY entry_kind",
-    [batchId],
-  );
-  const counts: Record<string, number> = {};
-  for (const row of rows)
-    counts[row.entry_kind === "project" ? "projects" : "quests"] = Number(
-      row.count,
-    );
-  await tx.unsafe(
-    "UPDATE import_batches SET actual_counts=$1::jsonb, updated_at=now() WHERE id=$2 AND owner_key='local'",
-    [tx.json(counts as postgres.JSONValue), batchId],
-  );
+  await refreshSyntheticActualCountsInTransaction(tx, batchId);
 }
 
 export async function applySyntheticWorkspaceEntryInTransaction(
@@ -545,10 +547,11 @@ export async function applySyntheticWorkspaceEntryInTransaction(
         {
           status: string;
           observed_version: number | null;
+          before_snapshot: Record<string, unknown> | null;
           after_snapshot: Record<string, unknown> | null;
         }[]
       >(
-        "SELECT status, observed_version, after_snapshot FROM import_ledger_entries WHERE batch_id=$1 AND id=$2 AND sequence=$3 FOR SHARE",
+        "SELECT status, observed_version, before_snapshot, after_snapshot FROM import_ledger_entries WHERE batch_id=$1 AND id=$2 AND sequence=$3 FOR SHARE",
         [input.batchId, input.entry.id, input.entry.sequence],
       )
     : [];
@@ -582,6 +585,39 @@ export async function applySyntheticWorkspaceEntryInTransaction(
     input.entry,
     materialized.row as Record<string, unknown>,
   );
+  let beforeSnapshot: Record<string, unknown> = materialized.created
+    ? buildSyntheticAbsentApplySnapshot({ reason: "not-created" })
+    : buildSyntheticPresentApplySnapshot(afterSnapshot, {
+        identity: String((materialized.row as Record<string, unknown>).id),
+        owner: String(
+          (materialized.row as Record<string, unknown>).owner_key ?? "local",
+        ),
+        destination: String((materialized.row as Record<string, unknown>).id),
+        creationProof: input.entry.requestId,
+        version: Number(
+          (materialized.row as Record<string, unknown>).version ?? 1,
+        ),
+        mutableFingerprint: String(
+          (afterSnapshot as Record<string, unknown>).mutableChecksum,
+        ),
+      });
+  afterSnapshot = buildSyntheticPresentApplySnapshot(afterSnapshot, {
+    identity: String((materialized.row as Record<string, unknown>).id),
+    owner: String(
+      (materialized.row as Record<string, unknown>).owner_key ?? "local",
+    ),
+    destination: String((materialized.row as Record<string, unknown>).id),
+    creationProof: input.entry.requestId,
+    version: Number((materialized.row as Record<string, unknown>).version ?? 1),
+    mutableFingerprint: String(
+      (afterSnapshot as Record<string, unknown>).mutableChecksum,
+    ),
+  });
+  if (previous) {
+    if (!prior?.before_snapshot)
+      throw new SyntheticImportLeaseError("batch-conflict");
+    beforeSnapshot = prior.before_snapshot;
+  }
   let observedVersion = Number(
     (materialized.row as Record<string, unknown>).version ?? 1,
   );
@@ -606,7 +642,9 @@ export async function applySyntheticWorkspaceEntryInTransaction(
         sequence: input.entry.sequence,
         entryId: input.entry.id,
         result,
-        beforeFingerprint: null,
+        beforeFingerprint: createHash("sha256")
+          .update(stableJson(beforeSnapshot), "utf8")
+          .digest("hex"),
         afterFingerprint,
         reasonCode: null,
       }),
@@ -617,7 +655,9 @@ export async function applySyntheticWorkspaceEntryInTransaction(
         entryId: input.entry.id,
         requestId: input.entry.requestId,
         result,
-        beforeFingerprint: null,
+        beforeFingerprint: createHash("sha256")
+          .update(stableJson(beforeSnapshot), "utf8")
+          .digest("hex"),
         afterFingerprint,
         reasonCode: null,
       }),
@@ -637,6 +677,7 @@ export async function applySyntheticWorkspaceEntryInTransaction(
     batchId: input.batchId,
     entry: input.entry,
     status,
+    beforeSnapshot,
     afterSnapshot,
     observedVersion,
     receiptChecksum: receipt.receiptChecksum,

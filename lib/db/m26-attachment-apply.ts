@@ -11,9 +11,12 @@ import {
 import {
   acquireSyntheticBlobLeaseInTransaction,
   assertSyntheticBatchLeaseInTransaction,
+  buildSyntheticAbsentApplySnapshot,
   buildSyntheticApplyReceiptEvidence,
+  buildSyntheticPresentApplySnapshot,
   readSyntheticApplyReceiptWithProofInTransaction,
   recordSyntheticOperationReceiptInTransaction,
+  refreshSyntheticActualCountsInTransaction,
   SyntheticImportLeaseError,
 } from "./m26-import";
 import {
@@ -323,15 +326,17 @@ async function updateEntry(
     batchId: string;
     entry: SyntheticImportEntry;
     status: "committed" | "unchanged";
+    beforeSnapshot: Record<string, unknown>;
     afterSnapshot: Record<string, unknown>;
     receiptChecksum: string;
     preserveAfterSnapshot: boolean;
   },
 ) {
   const rows = await tx.unsafe(
-    "UPDATE import_ledger_entries SET status=$1, after_snapshot=CASE WHEN $5 THEN after_snapshot ELSE $2::jsonb END, operation_receipt_checksum=$3, updated_at=now() WHERE batch_id=$4 AND id=$6 AND sequence=$7 RETURNING id",
+    "UPDATE import_ledger_entries SET status=$1, before_snapshot=CASE WHEN $6 THEN before_snapshot ELSE $2::jsonb END, after_snapshot=CASE WHEN $6 THEN after_snapshot ELSE $3::jsonb END, operation_receipt_checksum=$4, updated_at=now() WHERE batch_id=$5 AND id=$7 AND sequence=$8 RETURNING id",
     [
       input.status,
+      tx.json(input.beforeSnapshot as postgres.JSONValue),
       tx.json(input.afterSnapshot as postgres.JSONValue),
       input.receiptChecksum,
       input.batchId,
@@ -344,20 +349,7 @@ async function updateEntry(
 }
 
 async function updateActualCounts(tx: TransactionSql, batchId: string) {
-  const rows = await tx.unsafe<{ entry_kind: string; count: string }[]>(
-    "SELECT entry_kind, count(*)::text AS count FROM import_ledger_entries WHERE batch_id=$1 AND status IN ('committed','unchanged','unresolved') GROUP BY entry_kind",
-    [batchId],
-  );
-  const counts: Record<string, number> = {};
-  for (const row of rows) {
-    const key =
-      row.entry_kind === "attachment" ? "attachments" : row.entry_kind;
-    counts[key] = Number(row.count);
-  }
-  await tx.unsafe(
-    "UPDATE import_batches SET actual_counts=$1::jsonb, updated_at=now() WHERE id=$2 AND owner_key='local'",
-    [tx.json(counts as postgres.JSONValue), batchId],
-  );
+  await refreshSyntheticActualCountsInTransaction(tx, batchId);
 }
 
 /** Register a previously published synthetic PNG in one fenced transaction. */
@@ -376,8 +368,18 @@ export async function applySyntheticAttachmentInTransaction(
     input.attachmentEntry.id,
     input.attachmentEntry.sequence,
   );
-  const existingRows = await tx.unsafe<{ id: string }[]>(
-    "SELECT id FROM content_item_attachments WHERE owner_key='local' AND content_item_id=$1 AND source_key=$2 FOR SHARE",
+  const existingRows = await tx.unsafe<
+    {
+      id: string;
+      content_item_id: string;
+      source_key: string;
+      checksum_sha256: string;
+      byte_size: number;
+      position: number;
+      detected_media_type: string;
+    }[]
+  >(
+    "SELECT id, content_item_id, source_key, checksum_sha256, byte_size, position, detected_media_type FROM content_item_attachments WHERE owner_key='local' AND content_item_id=$1 AND source_key=$2 FOR SHARE",
     [spec.itemId, spec.sourceKey],
   );
   const attachment = await createContentItemAttachmentInTransaction(tx, {
@@ -387,7 +389,7 @@ export async function applySyntheticAttachmentInTransaction(
     leaseFence: input.leaseFence,
   });
   const result = previous?.result ?? (existingRows[0] ? "reused" : "created");
-  const afterSnapshot = {
+  const afterDomainSnapshot = {
     id: attachment.id,
     itemId: attachment.contentItemId,
     sourceKey: attachment.sourceKey,
@@ -396,6 +398,51 @@ export async function applySyntheticAttachmentInTransaction(
     position: attachment.position,
     detectedMediaType: attachment.detectedMediaType,
   };
+  const afterSnapshot = buildSyntheticPresentApplySnapshot(
+    afterDomainSnapshot,
+    {
+      identity: String(attachment.id),
+      owner: "local",
+      destination: String(attachment.contentItemId),
+      creationProof: input.attachmentEntry.requestId,
+      version: 1,
+      asset: {
+        byteChecksum: attachment.checksumSha256,
+        byteLength: attachment.byteSize,
+        mediaType: attachment.detectedMediaType,
+        sourceKey: attachment.sourceKey,
+      },
+    },
+  );
+  const beforeSnapshot = existingRows[0]
+    ? buildSyntheticPresentApplySnapshot(
+        {
+          id: existingRows[0].id,
+          itemId: existingRows[0].content_item_id,
+          sourceKey: existingRows[0].source_key,
+          checksumSha256: existingRows[0].checksum_sha256,
+          byteSize: existingRows[0].byte_size,
+          position: existingRows[0].position,
+          detectedMediaType: existingRows[0].detected_media_type,
+        },
+        {
+          identity: String(existingRows[0].id),
+          owner: "local",
+          destination: String(existingRows[0].content_item_id),
+          creationProof: input.attachmentEntry.requestId,
+          version: 1,
+          asset: {
+            byteChecksum: existingRows[0].checksum_sha256,
+            byteLength: existingRows[0].byte_size,
+            mediaType: existingRows[0].detected_media_type,
+            sourceKey: existingRows[0].source_key,
+          },
+        },
+      )
+    : buildSyntheticAbsentApplySnapshot({ reason: "not-created" });
+  const beforeFingerprint = createHash("sha256")
+    .update(stableJson(beforeSnapshot), "utf8")
+    .digest("hex");
   let receipt = previous;
   if (!receipt) {
     const afterFingerprint = createHash("sha256")
@@ -415,7 +462,7 @@ export async function applySyntheticAttachmentInTransaction(
         sequence: input.attachmentEntry.sequence,
         entryId: input.attachmentEntry.id,
         result,
-        beforeFingerprint: null,
+        beforeFingerprint,
         afterFingerprint,
         reasonCode: null,
       }),
@@ -426,7 +473,7 @@ export async function applySyntheticAttachmentInTransaction(
         entryId: input.attachmentEntry.id,
         requestId: input.attachmentEntry.requestId,
         result,
-        beforeFingerprint: null,
+        beforeFingerprint,
         afterFingerprint,
         reasonCode: null,
       }),
@@ -455,6 +502,7 @@ export async function applySyntheticAttachmentInTransaction(
     status:
       (prior?.status as "committed" | "unchanged") ??
       (result === "created" ? "committed" : "unchanged"),
+    beforeSnapshot,
     afterSnapshot: prior?.after_snapshot ?? afterSnapshot,
     receiptChecksum: receipt.receiptChecksum,
     preserveAfterSnapshot: Boolean(previous),

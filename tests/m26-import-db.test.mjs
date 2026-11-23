@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -264,11 +266,13 @@ test(
         (error) => error?.code === "incomplete-apply-proof",
       );
       assert.deepEqual(
-        await database.sql`
+        Array.from(
+          await database.sql`
           SELECT count(*)::int AS count
             FROM import_apply_receipt_proofs
            WHERE batch_id=${plan.batch.id}
         `,
+        ),
         [{ count: 0 }],
       );
     } finally {
@@ -373,7 +377,7 @@ test(
         await assert.rejects(
           database.sql`
           UPDATE import_apply_receipt_proofs
-             SET evidence=${JSON.stringify(evidence)}::jsonb
+             SET evidence=${database.sql.json(evidence)}
            WHERE batch_id=${plan.batch.id} AND entry_id=${entry.id}
         `,
           /append-only/,
@@ -428,7 +432,7 @@ test(
               second.requestId,
               started.batch.leaseFence,
               secondReceiptChecksum,
-              JSON.stringify(alteredEvidence),
+              database.sql.json(alteredEvidence),
             ],
           ),
           /evidence/,
@@ -544,19 +548,23 @@ test(
           /injected proof failure/,
         );
         assert.deepEqual(
-          await database.sql`
+          Array.from(
+            await database.sql`
             SELECT count(*)::int AS count
               FROM import_operation_receipts
              WHERE batch_id=${plan.batch.id} AND entry_id=${third.id}
           `,
+          ),
           [{ count: 0 }],
         );
         assert.deepEqual(
-          await database.sql`
+          Array.from(
+            await database.sql`
             SELECT count(*)::int AS count
               FROM import_apply_receipt_proofs
              WHERE batch_id=${plan.batch.id} AND entry_id=${third.id}
           `,
+          ),
           [{ count: 0 }],
         );
         await database.sql.unsafe(
@@ -579,6 +587,391 @@ test(
         assert.equal(retried.proof?.leaseFence, started.batch.leaseFence);
         assert.equal(retried.proof?.canonicalApplyHash, thirdReceiptChecksum);
         assert.deepEqual(retried.proof?.evidence, thirdEvidence);
+      },
+    );
+    if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDatabaseUrl;
+  },
+);
+
+test(
+  "M26 fenced apply finalization attests immutable proofs and retries atomically",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    await withDisposableDatabase(
+      "momentum_m26_apply_finalizer",
+      async (database) => {
+        process.env.DATABASE_URL = database.url;
+        const synthetic = await jiti.import("../lib/m26-synthetic-import.ts");
+        const ledger = await jiti.import("../lib/db/m26-import.ts");
+        const scope = syntheticScope(synthetic);
+        const plan = synthetic.buildSyntheticImportPlan({
+          scope,
+          sourceFingerprint: synthetic.M26_SYNTHETIC_SOURCE_FINGERPRINT,
+          manifestChecksum: synthetic.M26_SYNTHETIC_MANIFEST_CHECKSUM,
+          entries: [
+            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[0],
+            {
+              ...synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[8],
+              candidateDestinations:
+                synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[8].mapping
+                  .candidateSourceKeys,
+              reasonCode: "ambiguous-link",
+              retryClass: "new-review",
+            },
+          ],
+        });
+        const expectedCounts = { projects: 1, links: 1 };
+        await database.sql.begin((tx) =>
+          ledger.persistSyntheticPlanInTransaction(tx, plan, expectedCounts),
+        );
+        const started = await database.sql.begin((tx) =>
+          ledger.claimSyntheticBatchLeaseInTransaction(tx, {
+            batchId: plan.batch.id,
+            leaseOwner: "finalizer-test",
+            leaseMs: 60_000,
+          }),
+        );
+        const hash = (value) =>
+          createHash("sha256")
+            .update(synthetic.stableJson(value), "utf8")
+            .digest("hex");
+        const presentSnapshot = {
+          present: true,
+          identity: plan.entries[0].destinationId,
+          owner: "local",
+          destination: plan.entries[0].destinationId,
+          creationProof: plan.entries[0].requestId,
+          version: 1,
+          mutableFingerprint: "1".repeat(64),
+        };
+        const absentBeforeSnapshot = {
+          present: false,
+          identity: null,
+          owner: null,
+          destination: null,
+          creationProof: null,
+          version: null,
+          mutableFingerprint: null,
+          absenceReason: "not-created",
+        };
+        const unresolvedSnapshot = {
+          present: false,
+          identity: null,
+          owner: null,
+          destination: null,
+          creationProof: null,
+          version: null,
+          mutableFingerprint: null,
+          absenceReason: "unresolved",
+          outcome: "unresolved",
+          outcomeReason: "ambiguous-link",
+        };
+        const inputs = plan.entries.map((entry, index) => {
+          const beforeSnapshot = absentBeforeSnapshot;
+          const afterSnapshot =
+            index === 0 ? presentSnapshot : unresolvedSnapshot;
+          const result = index === 0 ? "created" : "unresolved";
+          const beforeFingerprint = hash(beforeSnapshot);
+          const afterFingerprint = hash(afterSnapshot);
+          const checksum = synthetic.receiptChecksum({
+            batchId: plan.batch.id,
+            operation: "apply",
+            sequence: entry.sequence,
+            entryId: entry.id,
+            result,
+            beforeFingerprint,
+            afterFingerprint,
+            reasonCode: entry.reasonCode ?? null,
+          });
+          return {
+            entry,
+            beforeSnapshot,
+            afterSnapshot,
+            result,
+            beforeFingerprint,
+            afterFingerprint,
+            checksum,
+            evidence: ledger.buildSyntheticApplyReceiptEvidence({
+              batchId: plan.batch.id,
+              sequence: entry.sequence,
+              entryId: entry.id,
+              requestId: entry.requestId,
+              result,
+              beforeFingerprint,
+              afterFingerprint,
+              reasonCode: entry.reasonCode ?? null,
+            }),
+          };
+        });
+        await database.sql.begin(async (tx) => {
+          for (const input of inputs) {
+            await tx.unsafe(
+              "UPDATE import_ledger_entries SET status=$1, before_snapshot=$2::jsonb, after_snapshot=$3::jsonb, operation_receipt_checksum=$4 WHERE batch_id=$5 AND id=$6 AND sequence=$7",
+              [
+                input.result === "unresolved" ? "unresolved" : "committed",
+                tx.json(input.beforeSnapshot),
+                tx.json(input.afterSnapshot),
+                input.checksum,
+                plan.batch.id,
+                input.entry.id,
+                input.entry.sequence,
+              ],
+            );
+            await ledger.recordSyntheticOperationReceiptInTransaction(tx, {
+              id: randomUUID(),
+              batchId: plan.batch.id,
+              sequence: input.entry.sequence,
+              entryId: input.entry.id,
+              operation: "apply",
+              requestId: input.entry.requestId,
+              leaseOwner: "finalizer-test",
+              leaseFence: started.leaseFence,
+              result: input.result,
+              receiptChecksum: input.checksum,
+              beforeFingerprint: input.beforeFingerprint,
+              afterFingerprint: input.afterFingerprint,
+              reasonCode: input.entry.reasonCode ?? null,
+              evidence: input.evidence,
+            });
+          }
+          await tx.unsafe(
+            "UPDATE import_batches SET actual_counts=$1::jsonb WHERE id=$2",
+            [tx.json(expectedCounts), plan.batch.id],
+          );
+        });
+
+        await database.sql.unsafe(`
+          CREATE FUNCTION momentum_test_fail_apply_finalizer() RETURNS trigger
+          LANGUAGE plpgsql AS $$
+          BEGIN
+            IF NEW.state = 'applied' THEN
+              RAISE EXCEPTION 'injected finalizer failure';
+            END IF;
+            RETURN NEW;
+          END;
+          $$;
+          CREATE TRIGGER momentum_test_fail_apply_finalizer
+          BEFORE UPDATE ON import_batches
+          FOR EACH ROW EXECUTE FUNCTION momentum_test_fail_apply_finalizer();
+        `);
+        await assert.rejects(
+          database.sql.begin((tx) =>
+            ledger.finalizeSyntheticApplyInTransaction(tx, {
+              plan,
+              expectedCounts,
+              leaseOwner: "finalizer-test",
+              leaseFence: started.leaseFence,
+            }),
+          ),
+          /injected finalizer failure/,
+        );
+        const failedState = Array.from(
+          await database.sql`
+            SELECT state, lease_owner, lease_fence, apply_receipt_checksum
+              FROM import_batches WHERE id=${plan.batch.id}
+          `,
+        )[0];
+        assert.equal(failedState.state, "applying");
+        assert.equal(failedState.lease_owner, "finalizer-test");
+        assert.equal(Number(failedState.lease_fence), started.leaseFence);
+        assert.equal(failedState.apply_receipt_checksum, null);
+        await database.sql.unsafe(
+          "DROP TRIGGER momentum_test_fail_apply_finalizer ON import_batches; DROP FUNCTION momentum_test_fail_apply_finalizer();",
+        );
+        await assert.rejects(
+          database.sql.begin((tx) =>
+            ledger.finalizeSyntheticApplyInTransaction(tx, {
+              plan,
+              expectedCounts,
+              leaseOwner: "finalizer-test",
+              leaseFence: started.leaseFence + 1,
+            }),
+          ),
+          (error) => error?.code === "stale-fence",
+        );
+        const applied = await database.sql.begin((tx) =>
+          ledger.finalizeSyntheticApplyInTransaction(tx, {
+            plan,
+            expectedCounts,
+            leaseOwner: "finalizer-test",
+            leaseFence: started.leaseFence,
+          }),
+        );
+        assert.equal(applied.state, "applied");
+        assert.match(applied.applyReceiptChecksum, /^[0-9a-f]{64}$/);
+        assert.equal(applied.leaseOwner, null);
+        assert.equal(applied.leaseExpiresAt, null);
+      },
+    );
+    if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDatabaseUrl;
+  },
+);
+
+test(
+  "M26 finalizer attests real workspace, canonical, and attachment writers",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async (t) => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    const previousAssetRoot = process.env.MOMENTUM_ASSET_ROOT;
+    const assetRoot = await fs.mkdtemp(
+      path.join(os.tmpdir(), "momentum-m26-finalizer-assets-"),
+    );
+    process.env.MOMENTUM_ASSET_ROOT = assetRoot;
+    process.env.MOMENTUM_ASSET_MAX_BYTES = String(512 * 1024 * 1024);
+    t.after(async () => {
+      await fs.rm(assetRoot, { recursive: true, force: true });
+      if (previousAssetRoot === undefined)
+        delete process.env.MOMENTUM_ASSET_ROOT;
+      else process.env.MOMENTUM_ASSET_ROOT = previousAssetRoot;
+    });
+    await withDisposableDatabase(
+      "momentum_m26_finalizer_e2e",
+      async (database) => {
+        process.env.DATABASE_URL = database.url;
+        const synthetic = await jiti.import("../lib/m26-synthetic-import.ts");
+        const ledger = await jiti.import("../lib/db/m26-import.ts");
+        const canonical = await jiti.import("../lib/db/m26-canonical-apply.ts");
+        const workspace = await jiti.import("../lib/db/m26-workspace-apply.ts");
+        const attachment = await jiti.import(
+          "../lib/db/m26-attachment-apply.ts",
+        );
+        const scope = syntheticScope(synthetic);
+        const plan = synthetic.buildSyntheticImportPlan({
+          scope,
+          sourceFingerprint: synthetic.M26_SYNTHETIC_SOURCE_FINGERPRINT,
+          manifestChecksum: synthetic.M26_SYNTHETIC_MANIFEST_CHECKSUM,
+          entries: [
+            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[0],
+            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[2],
+            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[3],
+            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[7],
+          ],
+        });
+        const expectedCounts = { projects: 1, notes: 2, attachments: 1 };
+        const started = await database.sql.begin((tx) =>
+          ledger.beginSyntheticApplyInTransaction(tx, {
+            scope,
+            plan,
+            expectedCounts,
+            leaseOwner: "finalizer-e2e",
+            leaseMs: 60_000,
+          }),
+        );
+        const lease = {
+          plan,
+          batchId: plan.batch.id,
+          leaseOwner: "finalizer-e2e",
+          leaseFence: started.batch.leaseFence,
+        };
+        const sourceBodies = {
+          "vault:notes/Shared Source.md": await fs
+            .readFile(
+              path.join(
+                repoRoot,
+                "tests/fixtures/vault-inventory/notes/Shared Source.md",
+              ),
+            )
+            .then((bytes) => bytes.toString("utf8")),
+          "vault:notes/Embed Note.md": await fs
+            .readFile(
+              path.join(
+                repoRoot,
+                "tests/fixtures/vault-inventory/notes/Embed Note.md",
+              ),
+            )
+            .then((bytes) => bytes.toString("utf8")),
+        };
+        await database.sql.begin((tx) =>
+          workspace.applySyntheticWorkspaceInTransaction(tx, lease),
+        );
+        await assert.rejects(
+          (async () => {
+            await database.sql.begin((tx) =>
+              canonical.applySyntheticCanonicalNotesInTransaction(tx, {
+                ...lease,
+                sourceBodies,
+              }),
+            );
+            throw new Error("lost commit response");
+          })(),
+          /lost commit response/,
+        );
+        const replayedNotes = await database.sql.begin((tx) =>
+          canonical.applySyntheticCanonicalNotesInTransaction(tx, {
+            ...lease,
+            sourceBodies,
+          }),
+        );
+        assert.equal(replayedNotes.length, 2);
+        const embedNote = plan.entries.find(
+          (entry) => entry.sourceKey === "vault:notes/Embed Note.md",
+        );
+        const attachmentEntry = plan.entries.find(
+          (entry) => entry.entryKind === "attachment",
+        );
+        assert.ok(embedNote?.destinationId && attachmentEntry);
+        const bytes = await fs.readFile(
+          path.join(
+            repoRoot,
+            "tests/fixtures/vault-inventory/attachments/tiny.png",
+          ),
+        );
+        await attachment.publishSyntheticAttachment({
+          ...lease,
+          attachmentEntry,
+          itemId: embedNote.destinationId,
+          bytes,
+        });
+        await database.sql.begin((tx) =>
+          attachment.applySyntheticAttachmentInTransaction(tx, {
+            ...lease,
+            attachmentEntry,
+            itemId: embedNote.destinationId,
+          }),
+        );
+        const tamperedMapping = "f".repeat(64);
+        await database.sql`
+          UPDATE import_batches SET mapping_fingerprint=${tamperedMapping}
+          WHERE id=${plan.batch.id}
+        `;
+        await assert.rejects(
+          database.sql.begin((tx) =>
+            ledger.finalizeSyntheticApplyInTransaction(tx, {
+              plan,
+              expectedCounts,
+              leaseOwner: lease.leaseOwner,
+              leaseFence: lease.leaseFence,
+            }),
+          ),
+          (error) => error?.code === "batch-conflict",
+        );
+        const rejected = Array.from(
+          await database.sql`
+            SELECT state, lease_owner, apply_receipt_checksum
+            FROM import_batches WHERE id=${plan.batch.id}
+          `,
+        )[0];
+        assert.equal(rejected.state, "applying");
+        assert.equal(rejected.lease_owner, lease.leaseOwner);
+        assert.equal(rejected.apply_receipt_checksum, null);
+        await database.sql`
+          UPDATE import_batches SET mapping_fingerprint=${plan.batch.mappingFingerprint}
+          WHERE id=${plan.batch.id}
+        `;
+        const applied = await database.sql.begin((tx) =>
+          ledger.finalizeSyntheticApplyInTransaction(tx, {
+            plan,
+            expectedCounts,
+            leaseOwner: lease.leaseOwner,
+            leaseFence: lease.leaseFence,
+          }),
+        );
+        assert.equal(applied.state, "applied");
+        assert.match(applied.applyReceiptChecksum, /^[0-9a-f]{64}$/);
+        assert.equal(applied.leaseOwner, null);
       },
     );
     if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;

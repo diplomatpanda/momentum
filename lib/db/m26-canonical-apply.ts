@@ -7,9 +7,12 @@ import {
 import { createCanonicalNoteInTransaction } from "./library";
 import {
   assertSyntheticBatchLeaseInTransaction,
+  buildSyntheticAbsentApplySnapshot,
   buildSyntheticApplyReceiptEvidence,
+  buildSyntheticPresentApplySnapshot,
   readSyntheticApplyReceiptWithProofInTransaction,
   recordSyntheticOperationReceiptInTransaction,
+  refreshSyntheticActualCountsInTransaction,
   SyntheticImportLeaseError,
 } from "./m26-import";
 import {
@@ -290,6 +293,23 @@ function canonicalRelationSnapshotFromMapped(row: CanonicalRelationMappedRow) {
   });
 }
 
+function canonicalDomainSnapshot(snapshot: Record<string, unknown>) {
+  const envelopeKeys = new Set([
+    "present",
+    "identity",
+    "owner",
+    "destination",
+    "creationProof",
+    "mutableFingerprint",
+    "absenceReason",
+    "outcome",
+    "outcomeReason",
+  ]);
+  return Object.fromEntries(
+    Object.entries(snapshot).filter(([key]) => !envelopeKeys.has(key)),
+  );
+}
+
 /** Recheck factory pins and the locked ledger surface before any canonical write. */
 async function assertCanonicalPlanAuthority(
   tx: TransactionSql,
@@ -344,16 +364,18 @@ async function updateEntry(
     entry: SyntheticImportEntry;
     status: "committed" | "unchanged" | "unresolved";
     canonicalRelationId: string | null;
+    beforeSnapshot: Record<string, unknown>;
     afterSnapshot: Record<string, unknown>;
     receiptChecksum: string;
     preserveAfterSnapshot: boolean;
   },
 ) {
   const rows = await tx.unsafe(
-    "UPDATE import_ledger_entries SET status=$1, canonical_relation_id=CASE WHEN $8 THEN canonical_relation_id WHEN $2::uuid IS NULL THEN canonical_relation_id ELSE $2::uuid END, after_snapshot=CASE WHEN $8 THEN after_snapshot ELSE $3::jsonb END, operation_receipt_checksum=$4, updated_at=now() WHERE batch_id=$5 AND id=$6 AND sequence=$7 RETURNING id",
+    "UPDATE import_ledger_entries SET status=$1, canonical_relation_id=CASE WHEN $9 THEN canonical_relation_id WHEN $2::uuid IS NULL THEN canonical_relation_id ELSE $2::uuid END, before_snapshot=CASE WHEN $9 THEN before_snapshot ELSE $3::jsonb END, after_snapshot=CASE WHEN $9 THEN after_snapshot ELSE $4::jsonb END, operation_receipt_checksum=$5, updated_at=now() WHERE batch_id=$6 AND id=$7 AND sequence=$8 RETURNING id",
     [
       input.status,
       input.canonicalRelationId,
+      tx.json(input.beforeSnapshot as postgres.JSONValue),
       tx.json(input.afterSnapshot as postgres.JSONValue),
       input.receiptChecksum,
       input.batchId,
@@ -366,24 +388,7 @@ async function updateEntry(
 }
 
 async function updateActualCounts(tx: TransactionSql, batchId: string) {
-  const rows = await tx.unsafe<{ entry_kind: string; count: string }[]>(
-    "SELECT entry_kind, count(*)::text AS count FROM import_ledger_entries WHERE batch_id=$1 AND status IN ('committed','unchanged','unresolved') GROUP BY entry_kind",
-    [batchId],
-  );
-  const counts: Record<string, number> = {};
-  for (const row of rows) {
-    const key =
-      row.entry_kind === "note"
-        ? "notes"
-        : row.entry_kind === "link"
-          ? "links"
-          : row.entry_kind;
-    counts[key] = Number(row.count);
-  }
-  await tx.unsafe(
-    "UPDATE import_batches SET actual_counts=$1::jsonb, updated_at=now() WHERE id=$2 AND owner_key='local'",
-    [tx.json(counts), batchId],
-  );
+  await refreshSyntheticActualCountsInTransaction(tx, batchId);
 }
 
 /** Apply one note or note-link entry under the current import fence. */
@@ -413,11 +418,24 @@ export async function applySyntheticCanonicalEntryInTransaction(
     input.entry.sequence,
   );
   const entry = input.entry;
+  const priorLedgerRows = previous
+    ? await tx.unsafe<
+        {
+          before_snapshot: Record<string, unknown> | null;
+          after_snapshot: Record<string, unknown> | null;
+        }[]
+      >(
+        "SELECT before_snapshot, after_snapshot FROM import_ledger_entries WHERE batch_id=$1 AND id=$2 AND sequence=$3 FOR SHARE",
+        [input.batchId, input.entry.id, input.entry.sequence],
+      )
+    : [];
+  const priorLedger = priorLedgerRows[0];
   let result: CanonicalApplyResult["result"];
   let status: CanonicalApplyResult["status"];
   let destinationId: string | null = entry.destinationId;
+  let beforeSnapshot: Record<string, unknown>;
   let afterSnapshot: Record<string, unknown>;
-  const beforeFingerprint = previous?.beforeFingerprint ?? null;
+  let beforeFingerprint: string;
   let afterFingerprint = previous?.afterFingerprint ?? null;
   let reasonCode = previous?.reasonCode ?? null;
   let receipt: ReceiptLike | null = previous;
@@ -456,15 +474,44 @@ export async function applySyntheticCanonicalEntryInTransaction(
           title: note.item.title,
           bodyChecksum: entry.sourceChecksum,
         };
+    if (previous) {
+      if (!priorLedger?.before_snapshot || !priorLedger.after_snapshot)
+        throw new SyntheticImportLeaseError("batch-conflict");
+      beforeSnapshot = priorLedger.before_snapshot;
+    } else if (note.created) {
+      beforeSnapshot = buildSyntheticAbsentApplySnapshot({
+        reason: "not-created",
+      });
+    } else {
+      beforeSnapshot = afterSnapshot;
+    }
+    if (!previous) {
+      afterSnapshot = buildSyntheticPresentApplySnapshot(afterSnapshot, {
+        identity: String(note.item.id),
+        owner: "local",
+        destination: String(note.item.id),
+        creationProof: entry.requestId,
+        version: Number(note.item.version),
+      });
+      if (!note.created) beforeSnapshot = afterSnapshot;
+    }
   } else {
     if (entry.decision === "unresolved") {
       result = "unresolved";
       status = "unresolved";
       destinationId = null;
-      afterSnapshot = {
-        targetStatus: "unresolved",
-        candidates: entry.candidateDestinations ?? [],
-      };
+      beforeSnapshot = buildSyntheticAbsentApplySnapshot({
+        reason: "not-created",
+      });
+      afterSnapshot = buildSyntheticAbsentApplySnapshot({
+        reason: "unresolved",
+        outcome: "unresolved",
+        outcomeReason: entry.reasonCode ?? "ambiguous-link",
+        details: {
+          targetStatus: "unresolved",
+          candidates: entry.candidateDestinations ?? [],
+        },
+      });
       reasonCode = entry.reasonCode ?? "ambiguous-link";
     } else {
       if (!entry.destinationId || entry.decision !== "link")
@@ -513,7 +560,7 @@ export async function applySyntheticCanonicalEntryInTransaction(
         if (
           !immutableSnapshot ||
           stableJson(canonicalRelationSnapshot(relation)) !==
-            stableJson(immutableSnapshot)
+            stableJson(canonicalDomainSnapshot(immutableSnapshot))
         )
           throw new SyntheticImportLeaseError("batch-conflict");
         relationAfterSnapshot = canonicalRelationSnapshot(relation);
@@ -539,11 +586,32 @@ export async function applySyntheticCanonicalEntryInTransaction(
         });
         relationAfterSnapshot = canonicalRelationSnapshotFromMapped(relation);
       }
+      beforeSnapshot = buildSyntheticAbsentApplySnapshot({
+        reason: "not-created",
+      });
+      afterSnapshot = buildSyntheticPresentApplySnapshot(
+        relationAfterSnapshot,
+        {
+          identity: entry.destinationId,
+          owner: "local",
+          destination: entry.destinationId,
+          creationProof: entry.requestId,
+          version: Number(relationAfterSnapshot.version),
+        },
+      );
       result = "linked";
       status = previous ? "unchanged" : "committed";
-      afterSnapshot = relationAfterSnapshot;
     }
   }
+
+  if (previous) {
+    if (!priorLedger?.before_snapshot || !priorLedger.after_snapshot)
+      throw new SyntheticImportLeaseError("batch-conflict");
+    beforeSnapshot = priorLedger.before_snapshot;
+    afterSnapshot = priorLedger.after_snapshot;
+  }
+  beforeFingerprint =
+    previous?.beforeFingerprint ?? sha256(stableJson(beforeSnapshot));
 
   if (!receipt) {
     afterFingerprint = sha256(stableJson(afterSnapshot));
@@ -613,6 +681,7 @@ export async function applySyntheticCanonicalEntryInTransaction(
       entry.entryKind === "link" && result === "linked"
         ? entry.destinationId
         : null,
+    beforeSnapshot,
     afterSnapshot,
     receiptChecksum: receipt.receiptChecksum,
     preserveAfterSnapshot,
