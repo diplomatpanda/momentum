@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import postgres from "postgres";
 import {
   canonicalJson,
   exportSyntheticFixture,
@@ -14,7 +13,6 @@ import {
   dryRunRestore,
   restoreToDisposable,
 } from "../scripts/m20-restore.mjs";
-import { createRestoreSandboxCapability } from "../scripts/m20-restore-capability.mjs";
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
@@ -33,27 +31,6 @@ async function rewriteRecords(bundle, rows, manifestPatch = () => {}) {
   manifest.recordsSha256 = digest(bytes);
   manifestPatch(manifest);
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
-}
-
-async function siblingRestoreSandbox(database) {
-  const client = postgres(database.url, {
-    max: 1,
-    prepare: false,
-    onnotice: () => {},
-  });
-  const nonce = randomUUID();
-  await client.unsafe(
-    "CREATE TEMP TABLE momentum_restore_attestation (nonce TEXT PRIMARY KEY) ON COMMIT PRESERVE ROWS",
-  );
-  await client`INSERT INTO momentum_restore_attestation (nonce) VALUES (${nonce})`;
-  return {
-    client,
-    sandbox: createRestoreSandboxCapability({
-      name: database.name,
-      nonce,
-      begin: (callback) => client.begin(callback),
-    }),
-  };
 }
 
 test("dry-run builds the bounded synthetic restore plan without DATABASE_URL or attachment writes", async () => {
@@ -408,19 +385,16 @@ test(
     const { createDisposableDatabase } =
       await import("./disposable-database.mjs");
     const root = await tempDirectory();
-    const database = await createDisposableDatabase(
-      "momentum_m20_concurrent_identical",
-    );
-    const sandboxes = [];
+    const database = await createDisposableDatabase("momentum_m20_same");
     try {
       const bundle = join(root, "bundle");
       await exportSyntheticFixture(bundle);
-      sandboxes.push(
-        await siblingRestoreSandbox(database),
-        await siblingRestoreSandbox(database),
-      );
+      const sandboxes = [
+        database.restoreSandbox,
+        await database.openRestoreSandbox(),
+      ];
       const results = await Promise.all(
-        sandboxes.map(({ sandbox }) =>
+        sandboxes.map((sandbox) =>
           restoreToDisposable({
             sandbox,
             bundleDirectory: bundle,
@@ -433,9 +407,6 @@ test(
         "restored",
       ]);
     } finally {
-      await Promise.all(
-        sandboxes.map(({ client }) => client.end({ timeout: 5 })),
-      );
       await database.close();
       await rm(root, { recursive: true, force: true });
     }
@@ -449,10 +420,7 @@ test(
     const { createDisposableDatabase } =
       await import("./disposable-database.mjs");
     const root = await tempDirectory();
-    const database = await createDisposableDatabase(
-      "momentum_m20_concurrent_divergent",
-    );
-    const sandboxes = [];
+    const database = await createDisposableDatabase("momentum_m20_different");
     try {
       const originalBundle = join(root, "original");
       const divergentBundle = join(root, "divergent");
@@ -474,18 +442,14 @@ test(
         }),
       );
       await rewriteRecords(divergentBundle, divergentRows);
-      sandboxes.push(
-        await siblingRestoreSandbox(database),
-        await siblingRestoreSandbox(database),
-      );
       const settled = await Promise.allSettled([
         restoreToDisposable({
-          sandbox: sandboxes[0].sandbox,
+          sandbox: database.restoreSandbox,
           bundleDirectory: originalBundle,
           disposable: true,
         }),
         restoreToDisposable({
-          sandbox: sandboxes[1].sandbox,
+          sandbox: await database.openRestoreSandbox(),
           bundleDirectory: divergentBundle,
           disposable: true,
         }),
@@ -506,9 +470,6 @@ test(
         ),
       );
     } finally {
-      await Promise.all(
-        sandboxes.map(({ client }) => client.end({ timeout: 5 })),
-      );
       await database.close();
       await rm(root, { recursive: true, force: true });
     }

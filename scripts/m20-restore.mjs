@@ -1,5 +1,4 @@
 import { canonicalJson, provenance, validateBundle } from "./m20-export.mjs";
-import { requireRestoreSandboxCapability } from "./m20-restore-capability.mjs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -778,6 +777,8 @@ export async function restoreToDisposable({
   disposable = false,
 }) {
   if (!disposable) throw new Error("restore requires disposable:true");
+  const { requireRestoreSandboxCapability } =
+    await import("../tests/disposable-database.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const plan = await buildRestorePlan(bundleDirectory);
   return state.begin(async (tx) => {
