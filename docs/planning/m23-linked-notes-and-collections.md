@@ -12,3 +12,22 @@ The owner can follow a note relationship, retrieve a durable memory through a kn
 ## Interfaces and exit
 
 Use canonical content item IDs and versioned relationship records. A stale reorder or decision returns a visible conflict and leaves the prior order intact. Search and detail routes expose link provenance and backlinks. An imported collection never silently changes a project or quest. Exit when a reviewer can follow a renamed note, retrieve a linked memory, reopen a saved review collection and restore all of those relationships from an export.
+
+### M23-01 resolver/read-model handoff
+
+The M26 resolver may emit one local-owner `note_relations` row per authored occurrence:
+`requestId`, stable `callerId`, optional batch `importId`, owner key, source
+canonical item ID/version/checksum, stable occurrence locator, exact
+`rawTarget`/`rawFragment`/`rawLabel`, `relationType`, explicit
+`targetItemId` (only when resolved), `targetStatus`, `anchorStatus`, and
+canonical `targetCandidateIds`. The resolver must not include filesystem paths,
+infer a target from a near match, or mutate the workspace during a dry run.
+The resolver caller must replay the same payload safely; a changed payload uses
+the current relation version for compare-and-swap, and retirement preserves the
+stable relation ID. Momentum validates local ownership and bounded canonical
+candidate IDs before storing those fields and exposes bounded forward/backlink
+lists. The context route re-reads the current canonical target body and returns
+plain sanitized target context plus a bounded source occurrence window. It
+reports source checksum/version drift as stale, never returns a full source
+body, and never returns a target href for unresolved or ambiguous rows. Archive
+and rename preserve canonical IDs and links.

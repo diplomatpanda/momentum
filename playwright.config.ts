@@ -7,6 +7,7 @@ export default defineConfig({
   testDir: "./tests",
   // Node test fixtures have their own runners and may change process environment variables.
   testMatch: /\.spec\.[cm]?[jt]sx?$/,
+  tsconfig: "./tests/tsconfig.playwright.json",
   outputDir: "output/playwright/test-results",
   workers: 3,
   fullyParallel: true,
