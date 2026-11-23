@@ -469,9 +469,7 @@ async function capture(
     ).toBeVisible();
     await beginMeasurement(page);
     const started = performance.now();
-    await page
-      .getByLabel("What did you find?")
-      .fill(sourceUrl);
+    await page.getByLabel("What did you find?").fill(sourceUrl);
     await page.getByRole("button", { name: "Save to Library" }).click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
@@ -505,12 +503,14 @@ async function capture(
     await dialog.getByLabel("Title").fill("M16 synthetic source quest");
     await dialog.getByRole("button", { name: "Create quest" }).click();
     await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/);
-    const createdQuestId = new URL(page.url()).pathname.slice("/quests/".length);
+    const createdQuestId = new URL(page.url()).pathname.slice(
+      "/quests/".length,
+    );
     const createdQuest = await request.get(`/api/quests/${createdQuestId}`);
     expect(createdQuest.ok()).toBeTruthy();
-    expect(((await createdQuest.json()) as { quest: Quest }).quest.sourceItemId).toBe(
-      item.id,
-    );
+    expect(
+      ((await createdQuest.json()) as { quest: Quest }).quest.sourceItemId,
+    ).toBe(item.id);
     metric.segments.savedToQuestDraft = await readMeasurement(
       page,
       performance.now() - followupStarted,
@@ -630,8 +630,9 @@ async function resume(
     await conflictDialog
       .getByLabel("Next action")
       .fill("Review the local synthetic source.");
-    const current = (await (await request.get(`/api/projects/${project.id}`)).json())
-      .project as Project;
+    const current = (
+      await (await request.get(`/api/projects/${project.id}`)).json()
+    ).project as Project;
     const concurrent = await request.patch(`/api/projects/${project.id}`, {
       data: {
         version: current.version,
