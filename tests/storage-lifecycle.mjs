@@ -162,6 +162,7 @@ test(
           "0013_workstation_relay",
           "0014_library_search_trigrams",
           "0015_quest_prerequisites",
+          "0016_media_attachments",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);
