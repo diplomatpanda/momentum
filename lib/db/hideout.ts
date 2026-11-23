@@ -175,6 +175,7 @@ async function loadProjectContinuity(
       SELECT q.id,q.title,q.status
       FROM quests q
       WHERE q.owner_key='local' AND q.project_id=${project.id}
+        AND ${project.state} = 'active'
         AND q.status IN ('in_progress','ready')
         AND NOT COALESCE(q.blocked_reason ~ '[^[:space:]]', FALSE)
         AND NOT EXISTS (

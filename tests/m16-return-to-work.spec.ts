@@ -158,6 +158,23 @@ test.describe("M16-03 return to work", () => {
         ).toHaveCount(1);
       }
 
+      const savedProject = (await checkpoint.json()).project as Project;
+      const paused = await request.patch(`/api/projects/${project.id}`, {
+        data: { version: savedProject.version, state: "paused" },
+      });
+      expect(paused.status()).toBe(200);
+      await page.reload();
+      const continuation = page.getByRole("region", {
+        name: "Continue a project",
+      });
+      await expect(
+        continuation.getByText("Paused", { exact: true }),
+      ).toBeVisible();
+      await expect(continuation).toContainText("Keep the recorded sample.");
+      await expect(
+        page.locator(`a[href="/quests/${projectQuest.id}"]`),
+      ).toHaveCount(0);
+
       await page.getByRole("link", { name: project.name, exact: true }).click();
       await expect(page).toHaveURL(
         new RegExp(`/quests/projects/${project.id}$`),

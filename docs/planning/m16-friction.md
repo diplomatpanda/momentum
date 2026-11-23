@@ -88,7 +88,9 @@ one exists. The selection rule is shown in the entry, archived projects are
 excluded, and an empty candidate set leaves Hideout unchanged. The focused
 disposable journey is `tests/m16-return-to-work.spec.ts`; it checks the
 project link, factual checkpoint text, phone/desktop overflow, and that the
-existing one-action next-quest path remains available. If the project’s
+existing one-action next-quest path remains available. For a paused project,
+the entry keeps its checkpoint and project link and withholds the actionable
+quest until the owner resumes the project. If the project’s
 quest or run is already present in **At camp**, the continuity entry omits
 that repeated description/link so At camp retains the priority and approval
 controls.
