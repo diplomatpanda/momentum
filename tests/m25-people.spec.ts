@@ -2,10 +2,11 @@ import { expect, test } from "@playwright/test";
 import { isLocalTestTarget } from "./local-test-target";
 
 test.beforeEach(async ({ baseURL }, testInfo) => {
+  const nativeEditorJourney = testInfo.title.includes("native People editor");
   test.skip(
     !isLocalTestTarget(baseURL) ||
       !process.env.DATABASE_URL ||
-      testInfo.project.name !== "desktop",
+      (!nativeEditorJourney && testInfo.project.name !== "desktop"),
     "M25 people API tests require one local disposable database run.",
   );
 });
@@ -390,4 +391,63 @@ test("rejects altered decision payloads for a reused request ID", async ({
     },
   );
   expect(alteredVersion.status()).toBe(409);
+});
+
+test("native People editor keeps same-name identities separate on desktop and phone", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) || !process.env.DATABASE_URL,
+    "M25 People editor journey requires one local disposable database run.",
+  );
+  const displayName = `M25 UI Person ${id()}`;
+  await page.goto("/library?view=people");
+  await expect(page.getByRole("tab", { name: "People" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("button", { name: "Add person" }).click();
+  await page.getByLabel("Display name").fill(displayName);
+  await page.getByLabel("Aliases").fill("UI alias to remove");
+  await page.getByLabel("Private notes").fill("Synthetic editor note");
+  await page.getByRole("button", { name: "Save person" }).click();
+  await expect(
+    page.locator(".people-card").filter({ hasText: displayName }),
+  ).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Add person" }).click();
+  await page.getByLabel("Display name").fill(displayName);
+  await page.getByRole("button", { name: "Save person" }).click();
+  await expect(
+    page.locator(".people-card").filter({ hasText: displayName }),
+  ).toHaveCount(2);
+  const review = page.locator(".people-review");
+  await expect(review).toContainText(displayName);
+  await expect(review).toContainText("Status: pending");
+
+  const firstCard = page
+    .locator(".people-card")
+    .filter({ hasText: "UI alias to remove" });
+  await firstCard.getByRole("button", { name: "Edit person" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Edit person" }),
+  ).toBeVisible();
+  await page.getByLabel("Aliases").fill("");
+  await page.getByLabel("Private notes").fill("Edited synthetic note");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(
+    page.locator(".people-card").filter({ hasText: "Edited synthetic note" }),
+  ).toHaveCount(1);
+  await expect(
+    page.locator(".people-card").filter({ hasText: "UI alias to remove" }),
+  ).toHaveCount(0);
+
+  await review.getByRole("button", { name: "Keep separate" }).click();
+  await expect(review).toContainText("Status: keep separate");
+  const search = await request.get(
+    `/api/search?q=${encodeURIComponent(displayName)}`,
+  );
+  expect(JSON.stringify(await search.json())).not.toContain(displayName);
 });

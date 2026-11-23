@@ -77,6 +77,12 @@ textarea:focus-visible {
   display: grid;
   gap: 1rem;
 }
+.people-intro {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
 .people-intro p {
   max-width: 42rem;
   color: var(--muted);
@@ -98,6 +104,61 @@ textarea:focus-visible {
 .people-card p {
   margin: 0;
   overflow-wrap: anywhere;
+}
+.people-card > .secondary-button {
+  justify-self: start;
+}
+.people-editor {
+  display: grid;
+  gap: 0.8rem;
+  border-top: 2px solid var(--plum);
+}
+.people-editor h3 {
+  margin: 0;
+}
+.people-editor-form,
+.people-editor-grid {
+  display: grid;
+  gap: 0.65rem;
+}
+.people-editor-grid {
+  grid-template-columns: minmax(8rem, 0.35fr) minmax(0, 1fr);
+  align-items: center;
+}
+.people-editor-grid input,
+.people-editor-grid textarea,
+.people-contact-row input {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 11px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+.people-editor-grid textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+.people-contact-editor {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.people-contact-editor legend {
+  padding: 0 0.35rem;
+  color: var(--muted);
+  font-weight: 700;
+}
+.people-contact-row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 0.35fr) minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  align-items: center;
 }
 .people-card-heading {
   display: flex;
@@ -129,6 +190,26 @@ textarea:focus-visible {
 @media (max-width: 560px) {
   .people-actions .secondary-button {
     width: 100%;
+  }
+  .people-intro {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .people-intro .primary-button {
+    width: 100%;
+  }
+  .people-editor-grid {
+    grid-template-columns: 1fr;
+    gap: 0.35rem;
+  }
+  .people-editor-grid label:not(:first-child) {
+    margin-top: 0.4rem;
+  }
+  .people-contact-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .people-contact-row .secondary-button {
+    grid-column: 1 / -1;
   }
 }
 
