@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Quest, Workspace } from "../lib/workspace";
 import {
   localCivilDate,
+  type WeeklySuggestion,
   type WeeklyQuest,
   type WeeklyWeek,
 } from "../lib/weekly-shortlist";
@@ -22,6 +23,7 @@ function sameIds(left: string[], right: string[]) {
 
 export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   const [week, setWeek] = useState<WeeklyWeek | null>(null);
+  const [suggestions, setSuggestions] = useState<WeeklySuggestion[]>([]);
   const [draft, setDraft] = useState<string[]>([]);
   const [pristine, setPristine] = useState<string[]>([]);
   const draftRef = useRef<string[]>([]);
@@ -42,10 +44,14 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
         { cache: "no-store" },
       );
       if (!response.ok) throw new Error("Weekly list could not be loaded.");
-      const body = (await response.json()) as { week: WeeklyWeek };
+      const body = (await response.json()) as {
+        week: WeeklyWeek;
+        suggestions?: WeeklySuggestion[];
+      };
       const nextPristine = body.week.quests.map((q) => q.id);
       const dirty = !sameIds(draftRef.current, pristineRef.current);
       setWeek(body.week);
+      setSuggestions(body.suggestions ?? []);
       pristineRef.current = nextPristine;
       setPristine(nextPristine);
       if (!dirty) {
@@ -77,8 +83,12 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   const canonicalById = new Map(
     (week?.quests ?? []).map((quest) => [quest.id, quest]),
   );
+  const suggestionById = new Map(
+    suggestions.map((suggestion) => [suggestion.id, suggestion]),
+  );
   const questFor = (id: string): WeeklyQuest =>
-    canonicalById.get(id) ?? {
+    canonicalById.get(id) ??
+    suggestionById.get(id) ?? {
       id,
       title: titleFor(id, workspace.quests),
       status:
@@ -109,6 +119,15 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
     });
   }
 
+  function addQuest(id: string) {
+    setDraft((current) => {
+      if (current.includes(id)) return current;
+      const next = [...current, id];
+      draftRef.current = next;
+      return next;
+    });
+  }
+
   async function save() {
     if (!week || operation.current) return;
     operation.current = "saving";
@@ -128,10 +147,12 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       );
       const body = (await response.json()) as {
         week?: WeeklyWeek;
+        suggestions?: WeeklySuggestion[];
         error?: string;
       };
       if (response.status === 409 && body.week) {
         setWeek(body.week);
+        setSuggestions(body.suggestions ?? []);
         const nextPristine = body.week.quests.map((quest) => quest.id);
         pristineRef.current = nextPristine;
         setPristine(nextPristine);
@@ -143,6 +164,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       if (!response.ok || !body.week)
         throw new Error(body.error ?? "Weekly list could not be saved.");
       setWeek(body.week);
+      setSuggestions(body.suggestions ?? []);
       const nextPristine = body.week.quests.map((quest) => quest.id);
       pristineRef.current = nextPristine;
       setPristine(nextPristine);
@@ -211,6 +233,61 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
               </span>
             </div>
           )}
+          {suggestions.filter((suggestion) => !draft.includes(suggestion.id))
+            .length > 0 && (
+            <div
+              className="weekly-shortlist-suggestions"
+              aria-labelledby="weekly-suggestions-heading"
+            >
+              <div>
+                <h3 id="weekly-suggestions-heading">Suggested quests</h3>
+                <p className="workspace-subtitle">
+                  Unblocked work from active projects.
+                </p>
+              </div>
+              <ul>
+                {suggestions
+                  .filter((suggestion) => !draft.includes(suggestion.id))
+                  .map((suggestion) => (
+                    <li key={suggestion.id}>
+                      <div>
+                        <Link href={`/quests/${suggestion.id}`}>
+                          <strong>{suggestion.title}</strong>
+                        </Link>
+                        <span>{suggestion.reason}</span>
+                        <span>
+                          {suggestion.project ? (
+                            <Link
+                              href={`/quests/projects/${suggestion.project.id}`}
+                            >
+                              {suggestion.project.name}
+                            </Link>
+                          ) : (
+                            "No project"
+                          )}
+                          {suggestion.source && (
+                            <>
+                              {" · "}
+                              <Link href={`/library/${suggestion.source.id}`}>
+                                {suggestion.source.title}
+                              </Link>
+                            </>
+                          )}
+                        </span>
+                      </div>
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        disabled={saving}
+                        onClick={() => addQuest(suggestion.id)}
+                      >
+                        Add {suggestion.title}
+                      </button>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
           <div className="weekly-shortlist-add">
             <label htmlFor="weekly-quest-add">Add quest</label>
             <select
@@ -231,11 +308,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
               type="button"
               disabled={!selected || saving}
               onClick={() => {
-                setDraft((current) => {
-                  const next = [...current, selected];
-                  draftRef.current = next;
-                  return next;
-                });
+                addQuest(selected);
                 setSelected("");
               }}
             >

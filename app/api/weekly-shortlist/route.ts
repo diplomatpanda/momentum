@@ -30,10 +30,7 @@ export async function GET(request: Request) {
     );
   try {
     const week = await getWeeklyShortlist(weekStart);
-    return Response.json(
-      { week },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+    return Response.json(week, { headers: { "Cache-Control": "no-store" } });
   } catch {
     return workspaceUnavailable();
   }
@@ -74,10 +71,11 @@ export async function PUT(request: Request) {
           {
             error: "This week changed. Review the saved list before retrying.",
             week: result.week,
+            suggestions: result.suggestions,
           },
           { status: 409 },
         )
-      : Response.json({ week: result.week });
+      : Response.json({ week: result.week, suggestions: result.suggestions });
   } catch (error) {
     return mutationError(error, "workspace");
   }
