@@ -25,7 +25,7 @@ M13-01 is the first reviewable task. M12 supplies project context and M20 later 
 
 ## Prerequisite release evidence
 
-Momentum PRs #55 and #57 delivered same-project prerequisite links, versioned removal, and the readiness check for `0015_quest_prerequisites`. The first prerequisite release ran app commit `16a5da807b240fcfa5d30ed641f07a28f2646801`, pinned through server_manager PR #42. Parent and milestone grouping continues in M13-01.
+Momentum PRs #55 and #57 delivered same-project prerequisite links, versioned removal, and the readiness check for `0015_quest_prerequisites`. The first prerequisite release ran app commit `16a5da807b240fcfa5d30ed641f07a28f2646801`, pinned through server_manager PR #42.
 
 Before the first deployment of `0019_quest_grouping`, the migration adds
 owner-and-project foreign keys for parent and milestone links. Those keys
@@ -34,3 +34,25 @@ during rollback. Ungrouped quests retain their existing project-move behavior.
 
 - **Fixture:** Six phone and desktop checks exercised concurrent cycle rejection, replay, readiness ordering, Hideout review attention, and adding or removing links from the quest detail. The exact integrated release passed `npm run verify` and `npm run verify:integration`, with 305 browser checks, 24 worker checks, and three storage checks passing.
 - **Live:** The release marker, current revision, and rollback link matched. All seven containers reported healthy, the migration was present, and the post-release backup restored successfully. Private HTTPS health and readiness passed. Chromium opened Hideout and switched the Quests board and list at 393px and 1440px without overflow. The workspace contained no active project-linked quest for a live prerequisite detail check, so the link behavior evidence comes from the disposable fixtures.
+
+## Grouping release evidence
+
+M13-01 is complete. The grouping release runs app commit
+`fb294c1b725f6d26b64f52b6903381c3ff74a09f` with `0019_quest_grouping`,
+pinned by server_manager PR #45. App PR #66 delivered parent and milestone
+grouping and grouped restore. PR #86 added database constraints that protect
+both endpoints of those links during rollback.
+
+- **Fixture:** The exact release passed `npm run verify` and
+  `npm run verify:integration` with 377 browser checks, 31 worker checks, and
+  25 storage checks. Separate grouping checks exercised project scope,
+  cycle rejection, replay, keyboard controls, and active runs at phone and
+  desktop widths. The old writer could move an unprotected grouped child to
+  another project in the disposable rehearsal. With the release constraints,
+  that attempt failed and the existing link remained intact.
+- **Live:** The release marker, current source, and rollback source matched.
+  All seven containers reported healthy. The migration and its three grouping
+  constraints were validated, and the asset mount remained read-only. Both
+  backup restore drills passed. Chromium opened Hideout and switched the Quests
+  board and list at 393px and 1440px. It also opened Movement over private
+  HTTPS and the legacy LAN HTTP listener.
