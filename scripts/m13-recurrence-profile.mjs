@@ -72,6 +72,8 @@ const RECORD_FIELDS = {
     "monthDay",
     "dueOffsetDays",
     "state",
+    "createdAt",
+    "updatedAt",
   ],
   recurrence_occurrence: [
     "ownerKey",
@@ -88,6 +90,8 @@ const RECORD_FIELDS = {
     "generatedProjectRequestId",
     "generatedQuestRequestId",
     "generatedChildRequestIds",
+    "createdAt",
+    "updatedAt",
   ],
   recurrence_receipt: [
     "ownerKey",
@@ -306,6 +310,8 @@ function validateRecurrence(record, ownerKey, ids) {
     fail("only monthly recurrence may have monthDay");
   boundedInt(record.dueOffsetDays, "recurrence dueOffsetDays", 0, 365);
   if (!STATES.includes(record.state)) fail("recurrence state is invalid");
+  instant(record.createdAt, "recurrence createdAt");
+  instant(record.updatedAt, "recurrence updatedAt");
   ids.recurrences.set(record.id, record);
 }
 
@@ -405,6 +411,8 @@ function validateOccurrence(record, ownerKey, ids) {
     fail("occurrence generated child request ids are invalid");
   if (record.effectiveDueOn < record.effectiveScheduledOn)
     fail("occurrence effectiveDueOn precedes effectiveScheduledOn");
+  instant(record.createdAt, "occurrence createdAt");
+  instant(record.updatedAt, "occurrence updatedAt");
   ids.occurrences.set(record.id, record);
 }
 
@@ -944,6 +952,8 @@ function projectRecurrenceRow(row) {
           : Number(row.month_day),
     dueOffsetDays: Number(row.due_offset_days),
     state: String(row.state),
+    createdAt: databaseText(row.created_at, "recurrence createdAt"),
+    updatedAt: databaseText(row.updated_at, "recurrence updatedAt"),
   };
 }
 
@@ -977,6 +987,8 @@ function projectOccurrenceRow(row, childRequestIds) {
         ? null
         : String(row.generated_quest_request_id),
     generatedChildRequestIds: childRequestIds,
+    createdAt: databaseText(row.created_at, "occurrence createdAt"),
+    updatedAt: databaseText(row.updated_at, "occurrence updatedAt"),
   };
 }
 
@@ -1145,15 +1157,96 @@ export async function readRecurrenceProfileFromDatabase(
       ORDER BY original_scheduled_on,id
     `;
     for (const row of occurrenceRows) {
-      const childRequests = await tx`
-        SELECT recurrence_generated_request_id
-        FROM quests
-        WHERE owner_key=${ownerKey}
-          AND recurrence_id=${recurrenceId}
-          AND recurrence_occurrence_key=${String(row.occurrence_key)}
-          AND recurrence_generated_request_id IS NOT NULL
-        ORDER BY position,id
-      `;
+      let childRequests = [];
+      if (mode === "project") {
+        childRequests = await tx`
+          SELECT q.id AS quest_id,
+                 q.project_id,
+                 q.recurrence_generated_request_id,
+                 q.source_template_id,
+                 q.source_template_kind,
+                 q.source_template_version,
+                 qt.position AS template_position
+          FROM quests q
+          LEFT JOIN quest_templates qt
+            ON qt.owner_key=q.owner_key
+           AND qt.id=q.source_template_id
+           AND qt.version=q.source_template_version
+          WHERE q.owner_key=${ownerKey}
+            AND q.recurrence_id=${recurrenceId}
+            AND q.recurrence_occurrence_key=${String(row.occurrence_key)}
+            AND q.recurrence_generated_request_id IS NOT NULL
+          ORDER BY qt.position,qt.id,q.id
+        `;
+        if (row.state === "materialized") {
+          if (row.instance_project_id == null)
+            fail("materialized project occurrence has no generated project");
+          const projectRows = await tx`
+            SELECT id,recurrence_id,recurrence_occurrence_key,
+                   recurrence_generated_request_id,source_template_id,
+                   source_template_kind,source_template_version
+            FROM projects
+            WHERE owner_key=${ownerKey} AND id=${row.instance_project_id}
+          `;
+          if (
+            projectRows.length !== 1 ||
+            String(projectRows[0].recurrence_id) !== recurrenceId ||
+            String(projectRows[0].recurrence_occurrence_key) !==
+              String(row.occurrence_key) ||
+            String(projectRows[0].source_template_id) !== templateId ||
+            String(projectRows[0].source_template_kind) !== "project" ||
+            Number(projectRows[0].source_template_version) !==
+              Number(recurrenceRow.template_version) ||
+            String(projectRows[0].recurrence_generated_request_id) !==
+              String(row.generated_project_request_id)
+          )
+            fail("generated project provenance is incomplete");
+          if (childRequests.length !== childIds.length)
+            fail("generated quest closure is incomplete");
+          const childById = new Map(
+            childRows.map((child) => [String(child.id), child]),
+          );
+          for (const child of childRequests) {
+            const sourceId = String(child.source_template_id ?? "");
+            const pinned = childById.get(sourceId);
+            if (
+              !pinned ||
+              String(child.source_template_kind) !== "quest" ||
+              Number(child.source_template_version) !==
+                Number(pinned.version) ||
+              String(child.project_id) !== String(row.instance_project_id) ||
+              child.template_position == null ||
+              Number(child.template_position) !== Number(pinned.position)
+            )
+              fail("generated quest provenance is incomplete");
+          }
+        } else if (childRequests.length) {
+          fail("non-materialized occurrence has generated quest rows");
+        }
+      } else if (row.state === "materialized") {
+        if (row.instance_quest_id == null)
+          fail("materialized quest occurrence has no generated quest");
+        const questRows = await tx`
+          SELECT id,project_id,recurrence_id,recurrence_occurrence_key,
+                 recurrence_generated_request_id,source_template_id,
+                 source_template_kind,source_template_version
+          FROM quests
+          WHERE owner_key=${ownerKey} AND id=${row.instance_quest_id}
+        `;
+        if (
+          questRows.length !== 1 ||
+          String(questRows[0].recurrence_id) !== recurrenceId ||
+          String(questRows[0].recurrence_occurrence_key) !==
+            String(row.occurrence_key) ||
+          String(questRows[0].recurrence_generated_request_id) !==
+            String(row.generated_quest_request_id) ||
+          String(questRows[0].source_template_id) !== templateId ||
+          String(questRows[0].source_template_kind) !== "quest" ||
+          Number(questRows[0].source_template_version) !==
+            Number(recurrenceRow.template_version)
+        )
+          fail("generated quest provenance is incomplete");
+      }
       const occurrenceRecord = projectOccurrenceRow(
         row,
         childRequests.map((child) =>
@@ -1248,6 +1341,8 @@ export function createSyntheticRecurrenceProfileFixture() {
     generatedProjectRequestId,
     generatedQuestRequestId: null,
     generatedChildRequestIds: [generatedChildRequestId],
+    createdAt: "2026-03-02T12:00:00.000Z",
+    updatedAt: "2026-03-02T12:30:00.000Z",
   };
   const normalizedPayload = {
     recurrenceId,
@@ -1316,6 +1411,8 @@ export function createSyntheticRecurrenceProfileFixture() {
         monthDay: null,
         dueOffsetDays: 2,
         state: "active",
+        createdAt: "2026-03-01T12:00:00.000Z",
+        updatedAt: "2026-03-02T12:00:00.000Z",
       },
     },
     { type: "recurrence_occurrence", record: occurrence },

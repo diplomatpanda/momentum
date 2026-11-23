@@ -43,6 +43,17 @@ immutable IDs exactly and never rewrites them or accepts caller-supplied
 alternatives. This keeps the disposable round-trip anchored to the actual
 materializer recipe while leaving the held schema and runtime gates closed.
 
+The held projection now carries recurrence and occurrence `created_at` and
+`updated_at` values as UTC instants, and it refuses a materialized occurrence
+whose canonical project/quest rows, source-template provenance, occurrence
+key, or generated request linkage cannot be found. Generated project children
+are ordered from pinned `quest_templates.position`, never a mutable workspace
+sort field. This is evidence only: the profile still does not serialize the
+full M20 project/quest rows (title, description, status, versions, and event
+history), so a clean-database restore must add that companion workspace
+closure before it can claim lossless recovery. No row is synthesized by this
+projection.
+
 ## Required predecessor handoff
 
 Before implementation, the integration branch must provide all of the

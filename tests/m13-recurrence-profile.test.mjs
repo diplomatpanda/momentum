@@ -101,6 +101,13 @@ test("validator rejects checksum-preserving tampering of recurrence provenance",
       },
     ],
     [
+      "malformed occurrence timestamp",
+      (profile) => {
+        record(profile, "recurrence_occurrence").updatedAt =
+          "2026-03-02T12:30:00+00:00";
+      },
+    ],
+    [
       "foreign owner",
       (profile) => {
         record(profile, "recurrence").ownerKey = "foreign";
