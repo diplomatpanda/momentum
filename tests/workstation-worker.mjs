@@ -140,10 +140,11 @@ async function seed(sql) {
   return { questId, runId };
 }
 
+const futureRunKind = "unknown_fixture_kind";
+
 async function allowSyntheticFutureRunKind(sql) {
-  // The shipped schema only knows the two current kinds. This fixture drops
-  // its checks so a disposable database can represent a row from a newer
-  // release without importing that release's migration.
+  // Use a probe kind that stays unknown as named roadmap features ship.
+  // Only the disposable fixture relaxes the schema to represent that row.
   await sql.unsafe(
     "ALTER TABLE agent_runs DROP CONSTRAINT IF EXISTS agent_runs_run_kind_check",
   );
@@ -161,7 +162,7 @@ test(
       const unsupported = await seed(sql);
       const unsupportedRequestId = randomUUID();
       const unsupportedExecutionKey = randomUUID();
-      await sql`UPDATE agent_runs SET run_kind='assistant_guide',status='running',
+      await sql`UPDATE agent_runs SET run_kind=${futureRunKind},status='running',
         execution_key=${unsupportedExecutionKey},native_session_id=${unsupportedRequestId},
         next_step_at=now()+interval '30 seconds' WHERE id=${unsupported.runId}`;
       await sql`INSERT INTO workstation_requests
@@ -217,7 +218,7 @@ test(
       const staleRequestId = randomUUID();
       const staleExecutionKey = randomUUID();
       const staleLeaseToken = randomUUID();
-      await sql`UPDATE agent_runs SET run_kind='assistant_guide',status='running',
+      await sql`UPDATE agent_runs SET run_kind=${futureRunKind},status='running',
         execution_key=${staleExecutionKey},native_session_id=${staleRequestId},
         next_step_at=now()+interval '30 seconds' WHERE id=${stale.runId}`;
       await sql`INSERT INTO workstation_requests
@@ -274,7 +275,7 @@ test(
         input: { goal: "Supported fenced quest" },
       });
       const future = await seed(sql);
-      await sql`UPDATE agent_runs SET run_kind='assistant_guide',status='failed',cleanup_pending=true,
+      await sql`UPDATE agent_runs SET run_kind=${futureRunKind},status='failed',cleanup_pending=true,
         native_session_id=${randomUUID()},next_step_at=now(),updated_at=now()
         WHERE id=${future.runId}`;
 

@@ -18,8 +18,12 @@ test("only eight concurrent assignments are admitted and a full queue still repl
   try {
     const [count] = await sql`SELECT count(*)::int AS count FROM agent_runs`;
     expect(count.count).toBe(0);
-    const agents =
-      await sql`SELECT id,version FROM agents WHERE enabled ORDER BY id`;
+    const agents = await sql`
+      SELECT id,version FROM agents
+      WHERE owner_key='local' AND enabled AND template_id <> 'movement'
+      ORDER BY id
+    `;
+    expect(agents.length).toBeGreaterThan(0);
     for (const agent of agents)
       await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled)
         VALUES(${agent.id},'write_draft',true) ON CONFLICT DO NOTHING`;
