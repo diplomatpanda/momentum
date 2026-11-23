@@ -420,32 +420,50 @@ function validateReceipt(record, ownerKey, ids) {
     "receipt payload hash",
   );
   object(record.result, "receipt result");
-  exactKeys(
-    record.result,
-    [
-      "recurrenceId",
-      "occurrenceId",
-      "recurrenceVersion",
-      "occurrenceVersion",
-      "generatedRequestIds",
-    ],
-    "receipt result",
-  );
-  uuid(record.result.recurrenceId, "receipt result recurrence id");
-  uuid(record.result.occurrenceId, "receipt result occurrence id");
-  positiveInt(
-    record.result.recurrenceVersion,
-    "receipt result recurrence version",
-  );
-  positiveInt(
-    record.result.occurrenceVersion,
-    "receipt result occurrence version",
-  );
-  if (
-    !Array.isArray(record.result.generatedRequestIds) ||
-    record.result.generatedRequestIds.some((id) => !UUID_V4.test(id))
-  )
-    fail("receipt result generated request ids are invalid");
+  if (record.command === "create") {
+    exactKeys(
+      record.result,
+      ["recurrenceId", "requestId", "recurrenceVersion", "previewFingerprint"],
+      "create receipt result",
+    );
+    uuid(record.result.recurrenceId, "create receipt result recurrence id");
+    uuid(record.result.requestId, "create receipt result request id");
+    positiveInt(
+      record.result.recurrenceVersion,
+      "create receipt result recurrence version",
+    );
+    hash(
+      record.result.previewFingerprint,
+      "create receipt preview fingerprint",
+    );
+  } else {
+    exactKeys(
+      record.result,
+      [
+        "recurrenceId",
+        "occurrenceId",
+        "recurrenceVersion",
+        "occurrenceVersion",
+        "generatedRequestIds",
+      ],
+      "receipt result",
+    );
+    uuid(record.result.recurrenceId, "receipt result recurrence id");
+    uuid(record.result.occurrenceId, "receipt result occurrence id");
+    positiveInt(
+      record.result.recurrenceVersion,
+      "receipt result recurrence version",
+    );
+    positiveInt(
+      record.result.occurrenceVersion,
+      "receipt result occurrence version",
+    );
+    if (
+      !Array.isArray(record.result.generatedRequestIds) ||
+      record.result.generatedRequestIds.some((id) => !UUID_V4.test(id))
+    )
+      fail("receipt result generated request ids are invalid");
+  }
   instant(record.createdAt, "receipt createdAt");
   ids.receipts.set(record.requestId, record);
 }
@@ -454,21 +472,36 @@ function validateEvent(record, ownerKey, ids) {
   ensureOwner(record, ownerKey);
   uuid(record.id, "event id");
   uuid(record.recurrenceId, "event recurrence id");
-  uuid(record.occurrenceId, "event occurrence id");
+  nullableUuid(record.occurrenceId, "event occurrence id");
   uuid(record.requestId, "event request id");
   if (!EVENT_TYPES.includes(record.eventType)) fail("event type is invalid");
   positiveInt(record.recurrenceVersion, "event recurrence version");
-  positiveInt(record.occurrenceVersion, "event occurrence version");
+  if (record.eventType === "created" || record.eventType === "series_updated") {
+    if (
+      record.occurrenceId !== null ||
+      record.occurrenceVersion !== null ||
+      record.originalScheduledOn !== null ||
+      record.previousEffectiveScheduledOn !== null ||
+      record.effectiveScheduledOn !== null ||
+      record.previousEffectiveDueOn !== null ||
+      record.effectiveDueOn !== null ||
+      record.instanceVersion !== null
+    )
+      fail("series event contains occurrence fields");
+  } else {
+    uuid(record.occurrenceId, "event occurrence id");
+    positiveInt(record.occurrenceVersion, "event occurrence version");
+    validDate(record.originalScheduledOn, "event originalScheduledOn");
+    nullableDate(
+      record.previousEffectiveScheduledOn,
+      "event previousEffectiveScheduledOn",
+    );
+    validDate(record.effectiveScheduledOn, "event effectiveScheduledOn");
+    nullableDate(record.previousEffectiveDueOn, "event previousEffectiveDueOn");
+    validDate(record.effectiveDueOn, "event effectiveDueOn");
+  }
   if (record.instanceVersion !== null)
     positiveInt(record.instanceVersion, "event instance version");
-  validDate(record.originalScheduledOn, "event originalScheduledOn");
-  nullableDate(
-    record.previousEffectiveScheduledOn,
-    "event previousEffectiveScheduledOn",
-  );
-  validDate(record.effectiveScheduledOn, "event effectiveScheduledOn");
-  nullableDate(record.previousEffectiveDueOn, "event previousEffectiveDueOn");
-  validDate(record.effectiveDueOn, "event effectiveDueOn");
   uuid(record.templateId, "event template id");
   positiveInt(record.templateVersion, "event template version");
   hash(record.payloadHash, "event payloadHash");
@@ -577,8 +610,17 @@ function validateCrossReferences(records, ids, ownerKey) {
     }
     if (record.type === "recurrence_receipt") {
       const receipt = record.record;
-      const occurrence = ids.occurrences.get(receipt.result.occurrenceId);
       const recurrence = ids.recurrences.get(receipt.result.recurrenceId);
+      if (receipt.command === "create") {
+        if (!recurrence)
+          fail("create receipt references an invalid recurrence");
+        if (receipt.result.requestId !== receipt.requestId)
+          fail("create receipt result request id is inconsistent");
+        if (receipt.result.recurrenceVersion !== recurrence.version)
+          fail("create receipt result version is stale");
+        continue;
+      }
+      const occurrence = ids.occurrences.get(receipt.result.occurrenceId);
       if (
         !occurrence ||
         !recurrence ||
@@ -610,31 +652,35 @@ function validateCrossReferences(records, ids, ownerKey) {
     }
     if (record.type === "recurrence_event") {
       const event = record.record;
-      const occurrence = ids.occurrences.get(event.occurrenceId);
       const recurrence = ids.recurrences.get(event.recurrenceId);
       const receipt = ids.receipts.get(event.requestId);
-      if (
-        !occurrence ||
-        !recurrence ||
-        occurrence.recurrenceId !== recurrence.id
-      )
-        fail("event target is unresolved");
+      if (!recurrence) fail("event recurrence is unresolved");
       if (!receipt) fail("event has no matching command receipt");
       if (event.eventType !== RECURRENCE_COMMAND_EVENT_TYPES[receipt.command])
         fail("event type does not match its command");
       if (event.payloadHash !== receipt.payloadHash)
         fail("event payload hash does not match its receipt");
+      if (event.recurrenceVersion !== recurrence.version)
+        fail("event recurrence version is stale");
       if (
-        event.recurrenceVersion !== recurrence.version ||
-        event.occurrenceVersion !== occurrence.version
-      )
-        fail("event version is stale");
-      if (
-        event.originalScheduledOn !== occurrence.originalScheduledOn ||
-        event.effectiveScheduledOn !== occurrence.effectiveScheduledOn ||
-        event.effectiveDueOn !== occurrence.effectiveDueOn
-      )
-        fail("event date projection does not match occurrence");
+        event.eventType === "created" ||
+        event.eventType === "series_updated"
+      ) {
+        if (event.occurrenceId !== null)
+          fail("series event has an occurrence target");
+      } else {
+        const occurrence = ids.occurrences.get(event.occurrenceId);
+        if (!occurrence || occurrence.recurrenceId !== recurrence.id)
+          fail("event target is unresolved");
+        if (event.occurrenceVersion !== occurrence.version)
+          fail("event occurrence version is stale");
+        if (
+          event.originalScheduledOn !== occurrence.originalScheduledOn ||
+          event.effectiveScheduledOn !== occurrence.effectiveScheduledOn ||
+          event.effectiveDueOn !== occurrence.effectiveDueOn
+        )
+          fail("event date projection does not match occurrence");
+      }
       if (
         event.templateId !== recurrence.templateId ||
         event.templateVersion !== recurrence.templateVersion
@@ -785,6 +831,374 @@ export function deserializeRecurrenceProfile(text) {
     fail("recurrence profile is not canonical JSON");
   return profile;
 }
+
+function databaseText(value, label) {
+  if (value === null || value === undefined) fail(`${label} is missing`);
+  return value instanceof Date
+    ? value.toISOString()
+    : string(String(value), label);
+}
+
+function databaseDate(value, label) {
+  return databaseText(value, label).slice(0, 10);
+}
+
+function databaseJson(value, label) {
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      fail(`${label} is not valid JSON`);
+    }
+  }
+  return object(value, label);
+}
+
+function generatedEventType(value) {
+  const prefix = "recurrence_";
+  if (typeof value !== "string" || !value.startsWith(prefix))
+    fail("unsupported recurrence event type");
+  const eventType = value.slice(prefix.length).replace("occurrence_", "");
+  if (!EVENT_TYPES.includes(eventType))
+    fail("unsupported recurrence event type");
+  return eventType;
+}
+
+function projectTemplateRoot(row, mode, children) {
+  const root = {
+    ownerKey: String(row.owner_key),
+    id: String(row.id),
+    version: Number(row.version),
+    kind: mode,
+    children,
+    payload:
+      mode === "project"
+        ? { name: String(row.name), description: String(row.description ?? "") }
+        : {
+            title: String(row.title),
+            notes: String(row.notes ?? ""),
+            estimateMinutes:
+              row.estimate_minutes == null
+                ? null
+                : Number(row.estimate_minutes),
+            blockedReason:
+              row.blocked_reason == null ? null : String(row.blocked_reason),
+            position: Number(row.position),
+          },
+  };
+  return root;
+}
+
+function projectTemplateChild(row, rootTemplateId) {
+  return {
+    ownerKey: String(row.owner_key),
+    id: String(row.id),
+    version: Number(row.version),
+    rootTemplateId,
+    kind: "quest",
+    position: Number(row.position),
+    payload: {
+      title: String(row.title),
+      notes: String(row.notes ?? ""),
+      estimateMinutes:
+        row.estimate_minutes == null ? null : Number(row.estimate_minutes),
+      blockedReason:
+        row.blocked_reason == null ? null : String(row.blocked_reason),
+    },
+  };
+}
+
+function projectRecurrenceRow(row) {
+  const weekdays = Array.isArray(row.weekdays) ? row.weekdays.map(String) : [];
+  return {
+    ownerKey: String(row.owner_key),
+    id: String(row.id),
+    requestId: String(row.request_id),
+    version: Number(row.version),
+    mode: String(row.mode),
+    templateId: String(row.template_id),
+    templateVersion: Number(row.template_version),
+    targetProjectId:
+      row.target_project_id == null ? null : String(row.target_project_id),
+    targetProjectVersion:
+      row.target_project_version == null
+        ? null
+        : Number(row.target_project_version),
+    timezone: String(row.timezone),
+    startDate: databaseDate(row.start_date, "recurrence start date"),
+    endDate:
+      row.end_date == null
+        ? null
+        : databaseDate(row.end_date, "recurrence end date"),
+    frequency: String(row.frequency),
+    interval: Number(row.interval),
+    weekdays,
+    monthDay:
+      row.month_day == null
+        ? null
+        : String(row.month_day) === "last"
+          ? "last"
+          : Number(row.month_day),
+    dueOffsetDays: Number(row.due_offset_days),
+    state: String(row.state),
+  };
+}
+
+function projectOccurrenceRow(row, childRequestIds) {
+  return {
+    ownerKey: String(row.owner_key),
+    id: String(row.id),
+    recurrenceId: String(row.recurrence_id),
+    occurrenceKey: String(row.occurrence_key),
+    version: Number(row.version),
+    originalScheduledOn: databaseDate(
+      row.original_scheduled_on,
+      "occurrence original date",
+    ),
+    effectiveScheduledOn: databaseDate(
+      row.effective_scheduled_on,
+      "occurrence effective date",
+    ),
+    effectiveDueOn: databaseDate(row.effective_due_on, "occurrence due date"),
+    state: String(row.state),
+    instanceProjectId:
+      row.instance_project_id == null ? null : String(row.instance_project_id),
+    instanceQuestId:
+      row.instance_quest_id == null ? null : String(row.instance_quest_id),
+    generatedProjectRequestId:
+      row.generated_project_request_id == null
+        ? null
+        : String(row.generated_project_request_id),
+    generatedQuestRequestId:
+      row.generated_quest_request_id == null
+        ? null
+        : String(row.generated_quest_request_id),
+    generatedChildRequestIds: childRequestIds,
+  };
+}
+
+function projectReceiptRow(row, event, occurrenceById) {
+  const normalizedPayload = databaseJson(
+    row.normalized_payload,
+    "receipt normalized payload",
+  );
+  const command = String(row.command);
+  if (!["create", "materialize", "skip", "reschedule"].includes(command))
+    fail("unsupported recurrence command");
+  let result;
+  if (command === "create") {
+    const source = databaseJson(row.result_json, "create receipt result");
+    result = {
+      recurrenceId: String(source.recurrenceId),
+      requestId: String(source.requestId ?? row.request_id),
+      recurrenceVersion: Number(source.recurrenceVersion),
+      previewFingerprint: String(source.previewFingerprint),
+    };
+  } else {
+    const source = databaseJson(row.result_json, "occurrence receipt result");
+    const generatedRequestIds = [
+      source.generatedProjectRequestId,
+      source.generatedQuestRequestId,
+      ...(Array.isArray(source.questIds) ? source.questIds : []),
+    ].filter((value) => typeof value === "string");
+    result = {
+      recurrenceId: String(source.recurrenceId),
+      occurrenceId: String(source.occurrenceId),
+      recurrenceVersion: Number(source.recurrenceVersion),
+      occurrenceVersion: Number(source.occurrenceVersion),
+      generatedRequestIds,
+    };
+    const occurrence = event ? occurrenceById.get(event.occurrenceId) : null;
+    if (event && !occurrence) fail("occurrence receipt target is unresolved");
+    if (event && occurrence) {
+      result.generatedRequestIds = [
+        occurrence.generatedProjectRequestId,
+        occurrence.generatedQuestRequestId,
+        ...occurrence.generatedChildRequestIds,
+      ].filter((value) => typeof value === "string");
+    }
+  }
+  return {
+    ownerKey: String(row.owner_key),
+    requestId: String(row.request_id),
+    command,
+    payloadHash: String(row.payload_hash),
+    normalizedPayload,
+    result,
+    createdAt: databaseText(row.created_at, "receipt createdAt"),
+  };
+}
+
+function projectEventRow(row) {
+  const eventType = generatedEventType(row.event_type);
+  return {
+    ownerKey: String(row.owner_key),
+    id: String(row.id),
+    recurrenceId: String(row.recurrence_id),
+    occurrenceId: row.occurrence_id == null ? null : String(row.occurrence_id),
+    requestId: String(row.request_id),
+    eventType,
+    recurrenceVersion: Number(row.recurrence_version),
+    occurrenceVersion:
+      row.occurrence_version == null ? null : Number(row.occurrence_version),
+    instanceVersion:
+      row.instance_version == null ? null : Number(row.instance_version),
+    originalScheduledOn:
+      row.original_scheduled_on == null
+        ? null
+        : databaseDate(row.original_scheduled_on, "event original date"),
+    previousEffectiveScheduledOn:
+      row.previous_effective_scheduled_on == null
+        ? null
+        : databaseDate(
+            row.previous_effective_scheduled_on,
+            "event previous date",
+          ),
+    effectiveScheduledOn:
+      row.effective_scheduled_on == null
+        ? null
+        : databaseDate(row.effective_scheduled_on, "event effective date"),
+    previousEffectiveDueOn:
+      row.previous_effective_due_on == null
+        ? null
+        : databaseDate(
+            row.previous_effective_due_on,
+            "event previous due date",
+          ),
+    effectiveDueOn:
+      row.effective_due_on == null
+        ? null
+        : databaseDate(row.effective_due_on, "event due date"),
+    templateId: String(row.template_id),
+    templateVersion: Number(row.template_version),
+    payloadHash: String(row.payload_hash),
+    details: databaseJson(row.details, "event details"),
+    createdAt: databaseText(row.created_at, "event createdAt"),
+  };
+}
+
+/**
+ * Read one owner-scoped recurrence closure from a repeatable-read snapshot.
+ * This is intentionally a projection only: it never writes, restores, or
+ * enables the held runtime.
+ */
+export async function readRecurrenceProfileFromDatabase(
+  sql,
+  { ownerKey = "local", recurrenceId } = {},
+) {
+  if (ownerKey !== "local") fail("unsupported recurrence owner scope");
+  uuid(recurrenceId, "recurrence id");
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const recurrenceRows = await tx`
+      SELECT * FROM recurrences
+      WHERE owner_key=${ownerKey} AND id=${recurrenceId}
+    `;
+    if (recurrenceRows.length !== 1) fail("recurrence is missing or ambiguous");
+    const recurrenceRow = recurrenceRows[0];
+    const mode = String(recurrenceRow.mode);
+    const templateId = String(recurrenceRow.template_id);
+    let templateRow;
+    let childRows = [];
+    if (mode === "project") {
+      const rows = await tx`
+        SELECT * FROM project_templates
+        WHERE owner_key=${ownerKey} AND id=${templateId}
+          AND version=${Number(recurrenceRow.template_version)}
+      `;
+      if (rows.length !== 1)
+        fail("pinned project template is missing or stale");
+      templateRow = rows[0];
+      childRows = await tx`
+        SELECT * FROM quest_templates
+        WHERE owner_key=${ownerKey} AND project_template_id=${templateId}
+        ORDER BY position,id
+      `;
+    } else if (mode === "quest") {
+      const rows = await tx`
+        SELECT * FROM quest_templates
+        WHERE owner_key=${ownerKey} AND id=${templateId}
+          AND project_template_id IS NULL
+          AND version=${Number(recurrenceRow.template_version)}
+      `;
+      if (rows.length !== 1) fail("pinned quest template is missing or stale");
+      templateRow = rows[0];
+    } else fail("unsupported recurrence mode");
+    const childIds = childRows.map((row) => String(row.id));
+    const records = [
+      {
+        type: "template_root",
+        record: projectTemplateRoot(templateRow, mode, childIds),
+      },
+      ...childRows.map((row) => ({
+        type: "template_child",
+        record: projectTemplateChild(row, templateId),
+      })),
+      { type: "recurrence", record: projectRecurrenceRow(recurrenceRow) },
+    ];
+    const occurrenceById = new Map();
+    const occurrenceRows = await tx`
+      SELECT * FROM recurrence_occurrences
+      WHERE owner_key=${ownerKey} AND recurrence_id=${recurrenceId}
+      ORDER BY original_scheduled_on,id
+    `;
+    for (const row of occurrenceRows) {
+      const childRequests = await tx`
+        SELECT recurrence_generated_request_id
+        FROM quests
+        WHERE owner_key=${ownerKey}
+          AND recurrence_id=${recurrenceId}
+          AND recurrence_occurrence_key=${String(row.occurrence_key)}
+          AND recurrence_generated_request_id IS NOT NULL
+        ORDER BY position,id
+      `;
+      const occurrenceRecord = projectOccurrenceRow(
+        row,
+        childRequests.map((child) =>
+          String(child.recurrence_generated_request_id),
+        ),
+      );
+      occurrenceById.set(occurrenceRecord.id, occurrenceRecord);
+      records.push({
+        type: "recurrence_occurrence",
+        record: occurrenceRecord,
+      });
+    }
+    const eventRows = await tx`
+      SELECT * FROM recurrence_events
+      WHERE owner_key=${ownerKey} AND recurrence_id=${recurrenceId}
+      ORDER BY created_at,id
+    `;
+    const eventByRequest = new Map(
+      eventRows.map((row) => [String(row.request_id), projectEventRow(row)]),
+    );
+    const receiptRows = await tx`
+      SELECT DISTINCT r.*
+      FROM recurrence_receipts r
+      JOIN recurrence_events e
+        ON e.owner_key=r.owner_key AND e.request_id=r.request_id
+      WHERE r.owner_key=${ownerKey} AND e.recurrence_id=${recurrenceId}
+      ORDER BY r.created_at,r.request_id
+    `;
+    for (const row of receiptRows)
+      records.push({
+        type: "recurrence_receipt",
+        record: projectReceiptRow(
+          row,
+          eventByRequest.get(String(row.request_id)),
+          occurrenceById,
+        ),
+      });
+    for (const row of eventRows)
+      records.push({
+        type: "recurrence_event",
+        record: eventByRequest.get(String(row.request_id)),
+      });
+    return buildRecurrenceProfile({ ownerKey, records });
+  });
+}
+
+export const projectRecurrenceProfileFromDatabase =
+  readRecurrenceProfileFromDatabase;
 
 export function createSyntheticRecurrenceProfileFixture() {
   const ownerKey = "local";

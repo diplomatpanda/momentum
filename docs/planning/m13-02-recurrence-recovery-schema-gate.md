@@ -25,6 +25,15 @@ Recurrence routes require that marker and otherwise return a private `503` with
 `Cache-Control: no-store`; an old migration-ledger row alone cannot enable
 routes. This marker is not a production enablement or a recovery profile.
 
+The held read-only projection in `scripts/m13-recurrence-profile.mjs` reads a
+single recurrence, its pinned template closure, occurrences, generated
+instance provenance, receipts, and events from one repeatable-read snapshot.
+The SQL `recurrence_created` event and `create` receipt use nullable occurrence
+fields and a command-specific result shape; the projection normalizes those
+two existing SQL shapes to the profile without writing or enabling runtime
+recovery. A missing or stale pinned template and any non-`local` owner scope
+are rejected before a profile is produced.
+
 ## Required predecessor handoff
 
 Before implementation, the integration branch must provide all of the
