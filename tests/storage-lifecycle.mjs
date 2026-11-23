@@ -312,6 +312,17 @@ test(
         await control`ALTER TABLE unavailable_gallery_occurrences RENAME TO content_item_gallery_occurrences`;
       }
       assert.equal((await fetch(base + "/ready")).status, 200);
+      const [{ id: recurrenceMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0028_recurrence' RETURNING id`;
+      assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`INSERT INTO schema_migrations (id) VALUES (${recurrenceMigration})`;
+      await control`ALTER TABLE recurrence_events RENAME TO unavailable_recurrence_events`;
+      try {
+        assert.equal((await fetch(base + "/ready")).status, 503);
+      } finally {
+        await control`ALTER TABLE unavailable_recurrence_events RENAME TO recurrence_events`;
+      }
+      assert.equal((await fetch(base + "/ready")).status, 200);
       const ledgers = await control`DELETE FROM schema_migrations RETURNING id`;
       assert.deepEqual(
         ledgers.map(({ id }) => id).sort(),
@@ -343,6 +354,7 @@ test(
           "0025_review_collections",
           "0026_synthetic_import_ledger",
           "0027_portfolio",
+          "0028_recurrence",
           "0036_gallery_occurrences",
         ].sort(),
       );

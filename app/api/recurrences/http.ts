@@ -84,10 +84,10 @@ export async function recurrenceUnavailable() {
   try {
     if (await isRecurrenceRuntimeEnabled()) return undefined;
   } catch {
-    // A missing held schema remains unavailable and must not leak database details.
+    // Missing recurrence storage and database errors share a private response.
   }
   return Response.json(
-    { error: "Recurrence execution is unavailable pending recovery support." },
+    { error: "Recurrence is unavailable. Try again in a moment." },
     { status: 503, headers: { "Cache-Control": "no-store" } },
   );
 }

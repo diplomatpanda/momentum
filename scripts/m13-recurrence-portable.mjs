@@ -201,7 +201,7 @@ async function insertTemplate(tx, root, children) {
         (${rootRecord.id},${rootRecord.ownerKey},${rootRecord.requestId},
          ${payload(rootRecord, "name", payload(rootRecord, "title"))},
          ${payload(rootRecord, "description")},${rootRecord.version},
-         ${rootRecord.createdAt},${rootRecord.updatedAt})
+         ${rootRecord.createdAt}::text::timestamptz,${rootRecord.updatedAt}::text::timestamptz)
     `;
     for (const child of children) {
       const row = child.record;
@@ -213,7 +213,7 @@ async function insertTemplate(tx, root, children) {
           (${row.id},${row.ownerKey},${row.requestId},${rootRecord.id},
            ${payload(row, "title")},${payload(row, "notes")},
            ${payload(row, "estimateMinutes", null)},${payload(row, "blockedReason", null)},
-           ${row.position},${row.version},${row.createdAt},${row.updatedAt})
+           ${row.position},${row.version},${row.createdAt}::text::timestamptz,${row.updatedAt}::text::timestamptz)
       `;
     }
     return;
@@ -227,7 +227,7 @@ async function insertTemplate(tx, root, children) {
       (${row.id},${row.ownerKey},${row.requestId},NULL,${payload(row, "title")},
        ${payload(row, "notes")},${payload(row, "estimateMinutes", null)},
        ${payload(row, "blockedReason", null)},${payload(row, "position", 0)},
-       ${row.version},${row.createdAt},${row.updatedAt})
+       ${row.version},${row.createdAt}::text::timestamptz,${row.updatedAt}::text::timestamptz)
   `;
 }
 
@@ -299,8 +299,8 @@ async function insertWorkspace(
       VALUES
         (${project.id},${recurrence.ownerKey},${project.requestId},${project.name},
          ${project.description},${project.state},${project.archivedFromState},
-         ${project.lastDecision},${project.nextAction},${project.checkpointAt},
-         ${project.createdAt},${project.updatedAt},${project.version},
+         ${project.lastDecision},${project.nextAction},${project.checkpointAt}::text::timestamptz,
+         ${project.createdAt}::text::timestamptz,${project.updatedAt}::text::timestamptz,${project.version},
          ${project.priority ?? 0},${project.targetStartDate},${project.targetEndDate},
          ${recurrence.id},${occurrence.occurrenceKey},${occurrence.generatedProjectRequestId},
          ${templateEntry.root.record.id},'project',${templateEntry.root.record.version})
@@ -335,7 +335,7 @@ async function insertWorkspace(
       VALUES
         (${row.id},${recurrence.ownerKey},${row.requestId},${row.projectId},${row.title},
          ${row.notes},${row.estimateMinutes},${row.status},${row.blockedReason},
-         ${row.sourceItemId},${row.createdAt},${row.updatedAt},${row.version},
+         ${row.sourceItemId},${row.createdAt}::text::timestamptz,${row.updatedAt}::text::timestamptz,${row.version},
          ${row.parentQuestId},${row.milestoneId},${row.priority ?? 0},
          ${row.targetStartDate},${row.targetEndDate},
          ${recurrence.id},${occurrence.occurrenceKey},
@@ -350,7 +350,7 @@ async function insertWorkspace(
         (id,owner_key,project_id,event_type,payload,created_at)
       VALUES
         (${event.id},${recurrence.ownerKey},${event.projectId},${event.eventType},
-         ${event.payload}::jsonb,${event.createdAt})
+         ${event.payload}::jsonb,${event.createdAt}::text::timestamptz)
     `;
   }
   for (const event of workspace.questEvents ?? []) {
@@ -361,7 +361,7 @@ async function insertWorkspace(
       VALUES
         (${event.id},${recurrence.ownerKey},${event.questId},${event.sequence},
          ${event.eventType},${event.payload}::jsonb,
-         ${event.requestId},${event.createdAt})
+         ${event.requestId},${event.createdAt}::text::timestamptz)
     `;
   }
   for (const link of workspace.sourceLinks ?? []) {
@@ -369,12 +369,12 @@ async function insertWorkspace(
     if (link.targetType === "project") {
       await tx`
         INSERT INTO project_library_items (project_id,item_id,created_at)
-        VALUES (${link.targetId},${link.itemId},${link.createdAt})
+        VALUES (${link.targetId},${link.itemId},${link.createdAt}::text::timestamptz)
       `;
     } else if (link.targetType === "quest") {
       await tx`
         INSERT INTO quest_library_items (quest_id,item_id,created_at)
-        VALUES (${link.targetId},${link.itemId},${link.createdAt})
+        VALUES (${link.targetId},${link.itemId},${link.createdAt}::text::timestamptz)
       `;
     } else fail("unsupported_source_link", "source link target is unsupported");
   }
@@ -395,7 +395,7 @@ async function insertTemplateApplyReceipts(tx, records) {
          ${row.questTemplateId},${row.templateVersion},${row.payloadHash},
          ${row.normalizedPayload}::jsonb,${row.targetProjectId},
          ${row.targetProjectVersion},${row.projectId},${tx.array(row.questIds)},
-         ${row.createdAt})
+         ${row.createdAt}::text::timestamptz)
     `;
   }
 }
@@ -421,8 +421,8 @@ async function insertContentItems(tx, records) {
       VALUES
         (${item.id},'local',${item.requestId},${item.kind},${item.title},${item.body},
          ${item.originalUrl},${item.userComment},${item.originalBody},
-         ${item.originalUserComment},${item.status},${item.capturedAt},
-         ${item.archivedAt},${item.createdAt},${item.updatedAt},${item.version},
+         ${item.originalUserComment},${item.status},${item.capturedAt}::text::timestamptz,
+         ${item.archivedAt}::text::timestamptz,${item.createdAt}::text::timestamptz,${item.updatedAt}::text::timestamptz,${item.version},
          ${tx.array(item.tags)})
     `;
   }
@@ -461,7 +461,7 @@ async function restoreProfile(tx, profile) {
       VALUES
         (${target.id},${recurrence.ownerKey},${target.requestId},${target.name},${target.description},
          ${target.state},${target.archivedFromState},${target.lastDecision},${target.nextAction},
-        ${target.checkpointAt},${target.createdAt},${target.updatedAt},${target.version},
+        ${target.checkpointAt}::text::timestamptz,${target.createdAt}::text::timestamptz,${target.updatedAt}::text::timestamptz,${target.version},
         ${target.priority ?? 0},${target.targetStartDate},${target.targetEndDate})
     `;
   }
@@ -477,7 +477,7 @@ async function restoreProfile(tx, profile) {
        ${recurrence.startDate},${recurrence.endDate},${recurrence.frequency},${recurrence.interval},
        ${tx.array(recurrence.weekdays)},${recurrence.monthDay == null ? null : String(recurrence.monthDay)},
        ${recurrence.dueOffsetDays},${recurrence.state},${recurrence.version},
-       ${recurrence.createdAt},${recurrence.updatedAt})
+       ${recurrence.createdAt}::text::timestamptz,${recurrence.updatedAt}::text::timestamptz)
   `;
   const shared = {
     projectEvents: new Map(),
@@ -506,7 +506,7 @@ async function restoreProfile(tx, profile) {
          ${row.originalScheduledOn},${row.effectiveScheduledOn},${row.effectiveDueOn},
          ${row.state},${row.version},${row.instanceProjectId},${row.instanceQuestId},
          ${row.generatedProjectRequestId},${row.generatedQuestRequestId},
-         ${row.createdAt},${row.updatedAt})
+         ${row.createdAt}::text::timestamptz,${row.updatedAt}::text::timestamptz)
     `;
   }
   // Apply receipts reference the templates and, for materialized records,
@@ -522,7 +522,7 @@ async function restoreProfile(tx, profile) {
       VALUES
         (${row.ownerKey},${row.requestId},${row.command},${row.payloadHash},
          ${row.normalizedPayload}::jsonb,${row.result}::jsonb,
-         ${row.createdAt})
+         ${row.createdAt}::text::timestamptz)
     `;
   }
   for (const wrapper of records.filter(
@@ -561,7 +561,7 @@ async function restoreProfile(tx, profile) {
                root.record.version === row.templateVersion,
            )?.root.record.kind ?? recurrence.mode
          },${row.templateVersion},${row.payloadHash},
-         ${row.details}::jsonb,${row.createdAt})
+         ${row.details}::jsonb,${row.createdAt}::text::timestamptz)
     `;
   }
 }

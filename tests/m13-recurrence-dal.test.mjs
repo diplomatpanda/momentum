@@ -48,9 +48,9 @@ test(
   "recurrence DAL previews and creates one owner-scoped schedule with exact replay",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withRecurrenceDatabase } =
-      await import("./m13-recurrence-fixture.mjs");
-    await withRecurrenceDatabase("m13_recur_dal", async ({ sql, url }) => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase("m13_recur_dal", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const { previewRecurrence, createRecurrence } = loaded.dalModule;
@@ -156,9 +156,9 @@ test(
   "recurrence DAL rejects cross-owner templates and target version drift before writes",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withRecurrenceDatabase } =
-      await import("./m13-recurrence-fixture.mjs");
-    await withRecurrenceDatabase("m13_recur_scope", async ({ sql, url }) => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase("m13_recur_scope", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const { previewRecurrence, createRecurrence } = loaded.dalModule;

@@ -70,9 +70,9 @@ test(
   "materialization creates one project bundle with stable provenance and replay",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withRecurrenceDatabase } =
-      await import("./m13-recurrence-fixture.mjs");
-    await withRecurrenceDatabase("m13_recur_mat", async ({ sql, url }) => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase("m13_recur_mat", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const {
@@ -184,9 +184,9 @@ test(
   "materialization rejects stale preview and closed or foreign target before writes",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withRecurrenceDatabase } =
-      await import("./m13-recurrence-fixture.mjs");
-    await withRecurrenceDatabase(
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase(
       "m13_recur_mat_guard",
       async ({ sql, url }) => {
         const loaded = await importDal(url);

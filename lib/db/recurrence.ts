@@ -133,11 +133,11 @@ export async function isRecurrenceRuntimeEnabled() {
   const { sql } = getDb();
   try {
     const rows = await sql`
-      SELECT EXISTS (
-        SELECT 1
-        FROM momentum_held_runtime_markers
-        WHERE feature='m13-recurrence-v1'
-      ) AS enabled
+      SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE id='0028_recurrence')
+        AND to_regclass('public.recurrences') IS NOT NULL
+        AND to_regclass('public.recurrence_occurrences') IS NOT NULL
+        AND to_regclass('public.recurrence_receipts') IS NOT NULL
+        AND to_regclass('public.recurrence_events') IS NOT NULL AS enabled
     `;
     return rows[0]?.enabled === true;
   } catch {
@@ -2048,7 +2048,7 @@ export async function listRecurrences(
       SELECT *,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_utc
       FROM recurrences
       WHERE owner_key=${OWNER}
-        ${cursor ? tx`AND (created_at,id) > (${cursor.value}::timestamptz,${cursor.id}::uuid)` : tx``}
+        ${cursor ? tx`AND (created_at,id) > (${cursor.value}::text::timestamptz,${cursor.id}::uuid)` : tx``}
       ORDER BY created_at,id
       LIMIT ${limit + 1}
     `;
@@ -2096,7 +2096,7 @@ export async function getRecurrenceHistory(
       FROM recurrence_events
       WHERE owner_key=${OWNER} AND recurrence_id=${recurrenceId}
         ${cursor?.event === "done" ? tx`AND FALSE` : tx``}
-        ${cursor?.event && cursor.event !== "done" ? tx`AND (created_at,id) > (${cursor.event.value}::timestamptz,${cursor.event.id}::uuid)` : tx``}
+        ${cursor?.event && cursor.event !== "done" ? tx`AND (created_at,id) > (${cursor.event.value}::text::timestamptz,${cursor.event.id}::uuid)` : tx``}
       ORDER BY created_at,id
       LIMIT ${limit + 1}
     `;
@@ -2141,12 +2141,19 @@ async function upcomingRecurrenceDates(tx: Sql, recurrence: Recurrence) {
     WHERE owner_key=${OWNER} AND recurrence_id=${recurrence.id}
       AND (original_scheduled_on BETWEEN ${today}::date - ${RECURRENCE_LIMITS.missedLookbackDays}::int
           AND ${today}::date + ${RECURRENCE_LIMITS.defaultPreviewHorizonDays}::int
-        OR (state='pending' AND effective_scheduled_on BETWEEN
+        OR (state IN ('pending','materialized') AND effective_scheduled_on BETWEEN
           ${today}::date - ${RECURRENCE_LIMITS.missedLookbackDays}::int
           AND ${today}::date + ${RECURRENCE_LIMITS.defaultPreviewHorizonDays}::int))
   `;
   const excludeDates = new Set(
-    stored.map((row) => dateOnly(row.original_scheduled_on)),
+    stored.flatMap((row) =>
+      row.state === "skipped"
+        ? [dateOnly(row.original_scheduled_on)]
+        : [
+            dateOnly(row.original_scheduled_on),
+            dateOnly(row.effective_scheduled_on),
+          ],
+    ),
   );
   const { occurrences } = calculateOccurrences({
     recurrenceId: recurrence.id,

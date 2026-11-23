@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { createJiti } from "jiti";
-import { withRecurrenceDatabase } from "./m13-recurrence-fixture.mjs";
+import { withDisposableDatabase } from "./disposable-database.mjs";
 
 const canUseDatabase = Boolean(process.env.TEST_DATABASE_URL);
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -48,7 +48,7 @@ test(
   "series update preserves history, pins the reviewed template and replays exactly",
   { skip: !canUseDatabase, timeout: 120_000 },
   async () => {
-    await withRecurrenceDatabase("m13_recur_series", async ({ sql, url }) => {
+    await withDisposableDatabase("m13_recur_series", async ({ sql, url }) => {
       const series = await importSeries(url);
       const recurrence = series.recurrence;
       const now = "2026-03-01T12:00:00.000Z";

@@ -1,10 +1,4 @@
--- HELD M13-02 recurrence persistence fixture. This file is deliberately
--- outside the default migration runner. A disposable recurrence fixture may
--- apply it, record schema_migrations.id='0028_recurrence' for schema tests,
--- and create the separate runtime marker. Production/default databases must
--- remain unmarked; an old schema_migrations row alone never enables routes.
--- Routes, materialization, scheduling, and provider work remain behind the M20
--- lossless recovery gate.
+-- Owner-reviewed recurrence schedules, occurrences, receipts, and history.
 
 CREATE OR REPLACE FUNCTION momentum_recurrence_weekdays_valid(value TEXT[])
 RETURNS BOOLEAN

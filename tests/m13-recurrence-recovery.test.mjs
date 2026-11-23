@@ -8,7 +8,7 @@ import {
   readRecurrenceProfileFromDatabase,
   serializeRecurrenceProfile,
 } from "../scripts/m13-recurrence-profile.mjs";
-import { withRecurrenceDatabase } from "./m13-recurrence-fixture.mjs";
+import { withDisposableDatabase } from "./disposable-database.mjs";
 
 const runDisposable = Boolean(process.env.TEST_DATABASE_URL);
 
@@ -47,7 +47,7 @@ test(
   "read-only recurrence projection round-trips one DAL-materialized closure",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    await withRecurrenceDatabase("m13_recur_recovery", async ({ sql, url }) => {
+    await withDisposableDatabase("m13_recur_recovery", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const {

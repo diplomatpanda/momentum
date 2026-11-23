@@ -14,7 +14,7 @@ import {
   buildRecurrenceBundle,
   restoreRecurrenceBundle,
 } from "../scripts/m13-recurrence-portable.mjs";
-import { withRecurrenceDatabase } from "./m13-recurrence-fixture.mjs";
+import { withDisposableDatabase } from "./disposable-database.mjs";
 
 function dateFrom(today, offset) {
   const day = new Date(today);
@@ -178,7 +178,7 @@ for (const mode of ["quest", "project"])
     `a real ${mode} series repin restores exact source bytes, links, dates, and receipts`,
     { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
     async () => {
-      await withRecurrenceDatabase(
+      await withDisposableDatabase(
         "m13_recurrence_source",
         async ({ sql: source, url }) => {
           const created = await produceActualSeries(source, url, mode);
@@ -206,7 +206,7 @@ for (const mode of ["quest", "project"])
               join(directory, "records.jsonl"),
               bundle.recordsText,
             );
-            await withRecurrenceDatabase(
+            await withDisposableDatabase(
               "momentum_m20_m13_roundtrip",
               async ({ sql, restoreSandbox, openRestoreSandbox }) => {
                 const options = {
@@ -269,7 +269,6 @@ for (const mode of ["quest", "project"])
                   code: "destination_conflict",
                 });
               },
-              { runtimeMarker: false },
             );
           } finally {
             await rm(directory, { recursive: true, force: true });

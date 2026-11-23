@@ -660,13 +660,8 @@ export function RecurrenceWorkspace({
           className="workspace-panel recurrence-unavailable"
           aria-labelledby="recurrence-unavailable-title"
         >
-          <h2 id="recurrence-unavailable-title">
-            Recurrence is not enabled here
-          </h2>
-          <p>
-            The held recurrence schema or recovery profile is unavailable, so
-            schedules remain read-only. No scheduler or provider is running.
-          </p>
+          <h2 id="recurrence-unavailable-title">Recurrence unavailable</h2>
+          <p>Saved schedules couldn’t load. Try again in a moment.</p>
           <button
             className="secondary-button"
             type="button"
@@ -675,7 +670,7 @@ export function RecurrenceWorkspace({
               void loadRecurrences();
             }}
           >
-            Retry availability
+            Retry
           </button>
         </section>
       )}

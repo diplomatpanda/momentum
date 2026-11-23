@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { createJiti } from "jiti";
 import { withDisposableDatabase } from "./disposable-database.mjs";
-import { withRecurrenceDatabase } from "./m13-recurrence-fixture.mjs";
 
 const canUseDatabase = Boolean(process.env.TEST_DATABASE_URL);
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -75,7 +74,7 @@ test(
   "real recurrence routes settle calendar dates without pre-seeded occurrences",
   { skip: !canUseDatabase, timeout: 120_000 },
   async () => {
-    await withRecurrenceDatabase("m13_calendar_api", async ({ sql, url }) => {
+    await withDisposableDatabase("m13_calendar_api", async ({ sql, url }) => {
       const routes = await importRoutes(url);
       const endpoint = "http://momentum.test/api/recurrences";
       const headers = { origin: "http://momentum.test", host: "momentum.test" };
@@ -279,6 +278,11 @@ test(
               date.effectiveScheduledOn === day(5),
           ),
         );
+        assert.equal(
+          detail.dates.filter((date) => date.effectiveScheduledOn === day(5))
+            .length,
+          1,
+        );
         assert.ok(
           !detail.dates.some(
             (date) => date.occurrenceKey === skipPreview.occurrenceKey,
@@ -386,7 +390,7 @@ test(
   "recurrence API exposes reviewed create/materialize/skip/reschedule and history",
   { skip: !canUseDatabase, timeout: 120_000 },
   async () => {
-    await withRecurrenceDatabase("m13_recur_api", async ({ sql, url }) => {
+    await withDisposableDatabase("m13_recur_api", async ({ sql, url }) => {
       const routes = await importRoutes(url);
       try {
         const now = "2026-03-01T12:00:00.000Z";
@@ -625,7 +629,7 @@ test(
   },
 );
 
-test("recurrence routes reject oversized, unknown schedule, and cross-origin input before the held gate", async () => {
+test("recurrence routes reject oversized, unknown schedule, and cross-origin input before accessing the database", async () => {
   const routes = await importRoutes("postgres://invalid.invalid/momentum");
   try {
     const oversized = await routes.preview.POST(
@@ -668,21 +672,39 @@ test("recurrence routes reject oversized, unknown schedule, and cross-origin inp
 });
 
 test(
-  "recurrence routes remain explicitly disabled without the held fixture marker",
+  "recurrence routes fail closed when the migration or a recurrence table is missing",
   { skip: !canUseDatabase, timeout: 90_000 },
   async () => {
-    await withDisposableDatabase("m13_recur_held_gate", async ({ url }) => {
-      const routes = await importRoutes(url);
-      try {
-        const response = await routes.collection.GET(
-          new Request("http://momentum.test/api/recurrences"),
-        );
-        assert.equal(response.status, 503);
-        assert.match((await response.json()).error, /pending recovery/i);
-        assert.equal(response.headers.get("cache-control"), "no-store");
-      } finally {
-        routes.restore();
-      }
-    });
+    await withDisposableDatabase(
+      "m13_recurrence_gate",
+      async ({ sql, url }) => {
+        const routes = await importRoutes(url);
+        try {
+          const read = () =>
+            routes.collection.GET(
+              new Request("http://momentum.test/api/recurrences"),
+            );
+          assert.equal((await read()).status, 200);
+          await sql`DELETE FROM schema_migrations WHERE id='0028_recurrence'`;
+          const response = await read();
+          assert.equal(response.status, 503);
+          assert.match(
+            (await response.json()).error,
+            /recurrence is unavailable/i,
+          );
+          assert.equal(response.headers.get("cache-control"), "no-store");
+          await sql`INSERT INTO schema_migrations (id) VALUES ('0028_recurrence')`;
+          await sql`ALTER TABLE recurrence_events RENAME TO unavailable_recurrence_events`;
+          try {
+            assert.equal((await read()).status, 503);
+          } finally {
+            await sql`ALTER TABLE unavailable_recurrence_events RENAME TO recurrence_events`;
+          }
+          assert.equal((await read()).status, 200);
+        } finally {
+          routes.restore();
+        }
+      },
+    );
   },
 );

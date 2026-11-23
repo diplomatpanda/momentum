@@ -71,9 +71,9 @@ test(
   "recurrence actions skip and reschedule use owner CAS and durable replay",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withRecurrenceDatabase } =
-      await import("./m13-recurrence-fixture.mjs");
-    await withRecurrenceDatabase("m13_recur_act", async ({ sql, url }) => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase("m13_recur_act", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const {
@@ -195,9 +195,9 @@ test(
   "reschedule rejects effective-date collision atomically",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withRecurrenceDatabase } =
-      await import("./m13-recurrence-fixture.mjs");
-    await withRecurrenceDatabase(
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase(
       "m13_recur_collision",
       async ({ sql, url }) => {
         const loaded = await importDal(url);
@@ -263,9 +263,9 @@ test(
   "materialized quest reschedule fences active runs and keeps the instance CAS",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withRecurrenceDatabase } =
-      await import("./m13-recurrence-fixture.mjs");
-    await withRecurrenceDatabase("m13_recur_run", async ({ sql, url }) => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase("m13_recur_run", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const {
@@ -470,9 +470,9 @@ test(
   "actions require a fresh preview and reject invalid civil dates",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withRecurrenceDatabase } =
-      await import("./m13-recurrence-fixture.mjs");
-    await withRecurrenceDatabase("m13_recur_preview", async ({ sql, url }) => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase("m13_recur_preview", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const {
@@ -526,9 +526,9 @@ test(
   "project recurrence reschedule fences child cleanup and verifies provenance",
   { skip: !runDisposable, timeout: 90_000 },
   async () => {
-    const { withRecurrenceDatabase } =
-      await import("./m13-recurrence-fixture.mjs");
-    await withRecurrenceDatabase("m13_recur_child", async ({ sql, url }) => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase("m13_recur_child", async ({ sql, url }) => {
       const loaded = await importDal(url);
       try {
         const {

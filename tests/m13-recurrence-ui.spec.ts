@@ -17,7 +17,7 @@ test.describe("M13 recurrence planning", () => {
     const response = await request.get("/api/recurrences");
     if (response.status() === 503) {
       await expect(
-        page.getByRole("heading", { name: "Recurrence is not enabled here" }),
+        page.getByRole("heading", { name: "Recurrence unavailable" }),
       ).toBeVisible();
       await expect(
         page.getByText(/No scheduler or provider is running/),

@@ -7,10 +7,29 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0036_gallery_occurrences')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0036_gallery_occurrences')`,
     );
-    if (migration.length !== 28)
+    if (migration.length !== 29)
       throw new Error("Required migrations are not applied");
+    await db.execute(sql`
+      SELECT id, owner_key, mode, template_id, template_version, target_project_id,
+        timezone, start_date, frequency, due_offset_days, state, version
+      FROM recurrences LIMIT 0
+    `);
+    await db.execute(sql`
+      SELECT id, owner_key, recurrence_id, occurrence_key, original_scheduled_on,
+        effective_scheduled_on, effective_due_on, instance_project_id,
+        instance_quest_id, state, version FROM recurrence_occurrences LIMIT 0
+    `);
+    await db.execute(sql`
+      SELECT owner_key, request_id, command, payload_hash, normalized_payload, result_json
+      FROM recurrence_receipts LIMIT 0
+    `);
+    await db.execute(sql`
+      SELECT id, owner_key, recurrence_id, occurrence_id, request_id, event_type,
+        recurrence_version, occurrence_version, template_id, template_version, details
+      FROM recurrence_events LIMIT 0
+    `);
     await db.execute(
       sql`SELECT owner_key, occurrence_key, content_item_id, source_version,
           source_checksum_sha256, occurrence_locator, source_position, raw_reference,
