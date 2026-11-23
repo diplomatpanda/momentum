@@ -7,6 +7,8 @@ export const PEOPLE_PROFILE_RECORD_TYPES = Object.freeze([
   "person_version",
   "person_source_tuple",
 ]);
+export const MAX_CONTACT_CHANNELS = 100;
+export const MAX_CONTACT_STRING_LENGTH = 2000;
 
 const OWNER_KEY = "local";
 const UUID =
@@ -96,7 +98,7 @@ function exactKeys(value, fields, label) {
 function id(value, label) {
   if (typeof value !== "string" || !UUID.test(value))
     fail("invalid_record", `${label} must be a UUID`);
-  return value;
+  return value.toLowerCase();
 }
 
 function positiveInteger(value, label) {
@@ -129,12 +131,17 @@ function timestamp(value, label) {
     Number.isNaN(Date.parse(value))
   )
     fail("invalid_record", `${label} must be a UTC ISO timestamp`);
-  return value;
+  const [datePart, fraction = ""] = value.slice(0, -1).split(".");
+  if (fraction.length > 6)
+    fail("invalid_record", `${label} exceeds PostgreSQL microsecond precision`);
+  return `${datePart}.${fraction.padEnd(6, "0")}Z`;
 }
 
 function contactChannels(value, label) {
   if (!Array.isArray(value))
     fail("invalid_record", `${label} must be an array`);
+  if (value.length > MAX_CONTACT_CHANNELS)
+    fail("invalid_record", `${label} exceeds the channel bound`);
   return value.map((channel, index) => {
     if (!channel || typeof channel !== "object" || Array.isArray(channel))
       fail("invalid_record", `${label}[${index}] must be an object`);
@@ -144,11 +151,38 @@ function contactChannels(value, label) {
       canonicalJson(keys) !== canonicalJson(["kind", "value"])
     )
       fail("invalid_record", `${label}[${index}] has unsupported fields`);
-    text(channel.kind, `${label}[${index}].kind`, { empty: false });
-    text(channel.value, `${label}[${index}].value`, { empty: false });
+    const kind = text(channel.kind, `${label}[${index}].kind`, {
+      empty: false,
+    });
+    const channelValue = text(channel.value, `${label}[${index}].value`, {
+      empty: false,
+    });
+    if (kind.length > MAX_CONTACT_STRING_LENGTH)
+      fail(
+        "invalid_record",
+        `${label}[${index}].kind exceeds the string bound`,
+      );
+    if (channelValue.length > MAX_CONTACT_STRING_LENGTH)
+      fail(
+        "invalid_record",
+        `${label}[${index}].value exceeds the string bound`,
+      );
+    let channelLabel;
     if (Object.hasOwn(channel, "label"))
-      text(channel.label, `${label}[${index}].label`);
-    return { ...channel };
+      channelLabel = text(channel.label, `${label}[${index}].label`);
+    if (
+      channelLabel !== undefined &&
+      channelLabel.length > MAX_CONTACT_STRING_LENGTH
+    )
+      fail(
+        "invalid_record",
+        `${label}[${index}].label exceeds the string bound`,
+      );
+    return {
+      kind,
+      value: channelValue,
+      ...(channelLabel === undefined ? {} : { label: channelLabel }),
+    };
   });
 }
 
@@ -161,8 +195,8 @@ function aliases(value, label) {
 function normalizePerson(value) {
   exactKeys(value, PERSON_FIELDS, "person");
   owner(value.ownerKey, "person.ownerKey");
-  id(value.id, "person.id");
-  id(value.requestId, "person.requestId");
+  const personId = id(value.id, "person.id");
+  const requestId = id(value.requestId, "person.requestId");
   text(value.displayName, "person.displayName", { empty: false });
   text(value.normalizedDisplayName, "person.normalizedDisplayName", {
     empty: false,
@@ -171,16 +205,26 @@ function normalizePerson(value) {
   contactChannels(value.contactChannels, "person.contactChannels");
   text(value.notes, "person.notes");
   positiveInteger(value.version, "person.version");
-  timestamp(value.createdAt, "person.createdAt");
-  timestamp(value.updatedAt, "person.updatedAt");
-  return { ...value };
+  const createdAt = timestamp(value.createdAt, "person.createdAt");
+  const updatedAt = timestamp(value.updatedAt, "person.updatedAt");
+  return {
+    ...value,
+    id: personId,
+    requestId,
+    contactChannels: contactChannels(
+      value.contactChannels,
+      "person.contactChannels",
+    ),
+    createdAt,
+    updatedAt,
+  };
 }
 
 function normalizePersonVersion(value) {
   exactKeys(value, PERSON_VERSION_FIELDS, "person_version");
   owner(value.ownerKey, "person_version.ownerKey");
-  id(value.id, "person_version.id");
-  id(value.personId, "person_version.personId");
+  const versionId = id(value.id, "person_version.id");
+  const personId = id(value.personId, "person_version.personId");
   positiveInteger(value.version, "person_version.version");
   text(value.displayName, "person_version.displayName", { empty: false });
   text(value.normalizedDisplayName, "person_version.normalizedDisplayName", {
@@ -190,8 +234,17 @@ function normalizePersonVersion(value) {
   contactChannels(value.contactChannels, "person_version.contactChannels");
   text(value.notes, "person_version.notes");
   aliases(value.aliases, "person_version.aliases");
-  timestamp(value.recordedAt, "person_version.recordedAt");
-  return { ...value };
+  const recordedAt = timestamp(value.recordedAt, "person_version.recordedAt");
+  return {
+    ...value,
+    id: versionId,
+    personId,
+    contactChannels: contactChannels(
+      value.contactChannels,
+      "person_version.contactChannels",
+    ),
+    recordedAt,
+  };
 }
 
 function normalizeSourceTuple(
@@ -201,11 +254,14 @@ function normalizeSourceTuple(
 ) {
   exactKeys(value, SOURCE_TUPLE_FIELDS, "person_source_tuple");
   owner(value.ownerKey, "person_source_tuple.ownerKey");
-  id(value.id, "person_source_tuple.id");
-  id(value.personId, "person_source_tuple.personId");
+  const tupleId = id(value.id, "person_source_tuple.id");
+  const personId = id(value.personId, "person_source_tuple.personId");
   text(value.fieldName, "person_source_tuple.fieldName", { empty: false });
   nullableText(value.fieldKey, "person_source_tuple.fieldKey");
-  id(value.sourceItemId, "person_source_tuple.sourceItemId");
+  const sourceItemId = id(
+    value.sourceItemId,
+    "person_source_tuple.sourceItemId",
+  );
   positiveInteger(
     value.sourceItemVersion,
     "person_source_tuple.sourceItemVersion",
@@ -221,18 +277,33 @@ function normalizeSourceTuple(
   nullableText(value.sourceLocator, "person_source_tuple.sourceLocator");
   const current = currentSources.find(
     (source) =>
-      source.ownerKey === OWNER_KEY && source.id === value.sourceItemId,
+      source.ownerKey === OWNER_KEY &&
+      typeof source.id === "string" &&
+      source.id.toLowerCase() === sourceItemId,
   );
   if (!current && requireCurrent)
     fail("missing_source_record", "source item is not in the local closure");
-  if (!current) return { ...value };
+  if (!current)
+    return {
+      ...value,
+      id: tupleId,
+      personId,
+      sourceItemId,
+      sourceChecksumSha256: value.sourceChecksumSha256.toLowerCase(),
+    };
   positiveInteger(current.version, "current source version");
   if (value.sourceItemVersion > current.version)
     fail(
       "future_source_version",
       "recorded source version is newer than the current source record",
     );
-  return { ...value };
+  return {
+    ...value,
+    id: tupleId,
+    personId,
+    sourceItemId,
+    sourceChecksumSha256: value.sourceChecksumSha256.toLowerCase(),
+  };
 }
 
 function record(type, value) {
@@ -270,6 +341,63 @@ function recordsDigest(records) {
   return checksum(`${records.map(canonicalJson).join("\n")}\n`);
 }
 
+function validateHistoryLinkage(people, versions) {
+  const peopleById = new Map(people.map((person) => [person.id, person]));
+  const versionsByPerson = new Map();
+  const versionKeys = new Set();
+  for (const version of versions) {
+    const key = `${version.personId}:${version.version}`;
+    if (versionKeys.has(key))
+      fail("duplicate_history", "person history version is duplicated");
+    versionKeys.add(key);
+    if (!peopleById.has(version.personId))
+      fail("missing_person_parent", "person history has no canonical person");
+    const current = versionsByPerson.get(version.personId) ?? [];
+    current.push(version);
+    versionsByPerson.set(version.personId, current);
+  }
+  for (const person of people) {
+    const history = versionsByPerson.get(person.id) ?? [];
+    if (history.length === 0)
+      fail(
+        "missing_person_history",
+        "canonical person has no history snapshot",
+      );
+    const latest = [...history].sort(
+      (left, right) => right.version - left.version,
+    )[0];
+    if (latest.version > person.version)
+      fail(
+        "future_history_version",
+        "person history is newer than the canonical person",
+      );
+    if (latest.version !== person.version)
+      fail(
+        "history_linkage",
+        "latest person history does not match canonical version",
+      );
+    const currentShape = {
+      displayName: person.displayName,
+      normalizedDisplayName: person.normalizedDisplayName,
+      organization: person.organization,
+      contactChannels: person.contactChannels,
+      notes: person.notes,
+    };
+    const latestShape = {
+      displayName: latest.displayName,
+      normalizedDisplayName: latest.normalizedDisplayName,
+      organization: latest.organization,
+      contactChannels: latest.contactChannels,
+      notes: latest.notes,
+    };
+    if (canonicalJson(currentShape) !== canonicalJson(latestShape))
+      fail(
+        "history_linkage",
+        "latest person history does not match canonical fields",
+      );
+  }
+}
+
 export function encodePeopleProfile({
   ownerKey = OWNER_KEY,
   personIds,
@@ -289,17 +417,21 @@ export function encodePeopleProfile({
   const selected = new Set(
     personIds.map((value) => id(value, "selection.personId")),
   );
+  if (selected.size !== personIds.length)
+    fail("invalid_selection", "selection contains duplicate canonical IDs");
   if (!Array.isArray(people) || !Array.isArray(personVersions))
     fail("invalid_selection", "people and person versions are required");
   const normalizedPeople = people.map(normalizePerson);
-  if (normalizedPeople.length !== selected.size)
+  const personSet = new Set(normalizedPeople.map((person) => person.id));
+  if (
+    normalizedPeople.length !== selected.size ||
+    personSet.size !== selected.size ||
+    [...selected].some((personId) => !personSet.has(personId))
+  )
     fail(
       "selection_incomplete",
-      "selection must contain one person record per ID",
+      "selection must contain exactly one person record per ID",
     );
-  for (const person of normalizedPeople)
-    if (!selected.has(person.id))
-      fail("selection_incomplete", "person is not selected");
   const normalizedVersions = personVersions.map(normalizePersonVersion);
   for (const version of normalizedVersions)
     if (!selected.has(version.personId))
@@ -310,6 +442,7 @@ export function encodePeopleProfile({
   for (const source of normalizedSources)
     if (!selected.has(source.personId))
       fail("selection_incomplete", "source tuple is outside the selection");
+  validateHistoryLinkage(normalizedPeople, normalizedVersions);
   if (!includePrivateContacts && hasContact(normalizedPeople))
     fail(
       "private_contact_confirmation_required",
@@ -371,6 +504,8 @@ export function validatePeopleProfile(bundle) {
   if (!Array.isArray(bundle.records))
     fail("invalid_bundle", "records must be an array");
   const seen = new Set();
+  const people = [];
+  const personVersions = [];
   for (const row of bundle.records) {
     exactKeys(
       row,
@@ -394,9 +529,19 @@ export function validatePeopleProfile(bundle) {
       );
     if (checksum(canonicalJson(row.record)) !== row.recordSha256)
       fail("record_checksum_mismatch", "People record checksum does not match");
-    if (row.type === "person") normalizePerson(row.record);
-    else if (row.type === "person_version") normalizePersonVersion(row.record);
-    else normalizeSourceTuple(row.record, [], { requireCurrent: false });
+    const normalized =
+      row.type === "person"
+        ? normalizePerson(row.record)
+        : row.type === "person_version"
+          ? normalizePersonVersion(row.record)
+          : normalizeSourceTuple(row.record, [], { requireCurrent: false });
+    if (canonicalJson(normalized) !== canonicalJson(row.record))
+      fail(
+        "noncanonical_record",
+        "People record is not canonically normalized",
+      );
+    if (row.type === "person") people.push(normalized);
+    if (row.type === "person_version") personVersions.push(normalized);
     const selectedPersonId =
       row.type === "person" ? row.record.id : row.record.personId;
     if (!selected.includes(selectedPersonId))
@@ -410,6 +555,16 @@ export function validatePeopleProfile(bundle) {
         "bundle contains private contacts without approval",
       );
   }
+  validateHistoryLinkage(people, personVersions);
+  const personIds = new Set(people.map((person) => person.id));
+  if (
+    personIds.size !== selected.length ||
+    [...selected].some((personId) => !personIds.has(personId))
+  )
+    fail(
+      "selection_incomplete",
+      "bundle must contain exactly one canonical person per selected ID",
+    );
   const sorted = sortRecords(bundle.records);
   if (canonicalJson(sorted) !== canonicalJson(bundle.records))
     fail("record_order_mismatch", "People records are not in canonical order");

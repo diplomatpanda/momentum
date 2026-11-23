@@ -10,12 +10,27 @@ import {
 
 const personId = "11111111-1111-4111-8111-111111111111";
 const personVersionId = "22222222-2222-4222-8222-222222222222";
+const latestPersonVersionId = "66666666-6666-4666-8666-666666666666";
 const sourceTupleId = "33333333-3333-4333-8333-333333333333";
 const sourceItemId = "44444444-4444-4444-8444-444444444444";
 const requestId = "55555555-5555-4555-8555-555555555555";
 
 function digest(value) {
   return createHash("sha256").update(value).digest("hex");
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
+      .join(",")}}`;
+  return JSON.stringify(value);
+}
+
+function recordsDigest(records) {
+  return digest(`${records.map(canonical).join("\n")}\n`);
 }
 
 function fixture({ currentContacts = [], historicalContacts = [] } = {}) {
@@ -51,6 +66,19 @@ function fixture({ currentContacts = [], historicalContacts = [] } = {}) {
         notes: "Historical snapshot",
         aliases: ["Person A"],
         recordedAt: "2026-11-23T12:00:30.000000Z",
+      },
+      {
+        id: latestPersonVersionId,
+        ownerKey: "local",
+        personId,
+        version: 2,
+        displayName: "M25 Person A",
+        normalizedDisplayName: "m25 person a",
+        organization: "Synthetic Org",
+        contactChannels: currentContacts,
+        notes: "Bounded codec fixture",
+        aliases: ["Person A"],
+        recordedAt: "2026-11-23T12:01:00.000000Z",
       },
     ],
     sourceTuples: [
@@ -93,6 +121,7 @@ test("encodes a deterministic selected local People profile", () => {
     [
       { type: "person", id: personId },
       { type: "person_version", id: personVersionId },
+      { type: "person_version", id: latestPersonVersionId },
       { type: "person_source_tuple", id: sourceTupleId },
     ],
   );
@@ -160,6 +189,85 @@ test("keeps local selection and recorded source version fail-closed", () => {
     () => encodePeopleProfile({ ...future, includePrivateContacts: true }),
     { code: "future_source_version" },
   );
+
+  const futureHistory = fixture();
+  futureHistory.personVersions[1].version = 3;
+  assert.throws(
+    () =>
+      encodePeopleProfile({ ...futureHistory, includePrivateContacts: true }),
+    { code: "future_history_version" },
+  );
+
+  const mismatchedLatest = fixture();
+  mismatchedLatest.personVersions[1].notes = "Different current snapshot";
+  assert.throws(
+    () =>
+      encodePeopleProfile({
+        ...mismatchedLatest,
+        includePrivateContacts: true,
+      }),
+    { code: "history_linkage" },
+  );
+
+  const duplicatePerson = fixture();
+  duplicatePerson.personIds = [personId, requestId];
+  duplicatePerson.people.push({ ...duplicatePerson.people[0] });
+  assert.throws(
+    () =>
+      encodePeopleProfile({ ...duplicatePerson, includePrivateContacts: true }),
+    { code: "selection_incomplete" },
+  );
+});
+
+test("bounds contact channels and their string values", () => {
+  const tooMany = fixture();
+  tooMany.people[0].contactChannels = Array.from(
+    { length: 101 },
+    (_, index) => ({
+      kind: `kind-${index}`,
+      value: "value",
+    }),
+  );
+  assert.throws(
+    () => encodePeopleProfile({ ...tooMany, includePrivateContacts: true }),
+    { code: "invalid_record" },
+  );
+  const tooLong = fixture();
+  tooLong.people[0].contactChannels = [
+    { kind: "email", value: "x".repeat(2001) },
+  ];
+  assert.throws(
+    () => encodePeopleProfile({ ...tooLong, includePrivateContacts: true }),
+    { code: "invalid_record" },
+  );
+});
+
+test("canonicalizes UUID case and PostgreSQL microsecond timestamps", () => {
+  const input = fixture();
+  input.personIds = [personId.toUpperCase()];
+  input.people[0].id = personId.toUpperCase();
+  input.people[0].requestId = requestId.toUpperCase();
+  input.people[0].createdAt = "2026-11-23T12:00:00Z";
+  input.people[0].updatedAt = "2026-11-23T12:01:00.123Z";
+  input.personVersions.forEach((version) => {
+    version.personId = personId.toUpperCase();
+    version.id = version.id.toUpperCase();
+  });
+  input.sourceTuples[0].id = sourceTupleId.toUpperCase();
+  input.sourceTuples[0].personId = personId.toUpperCase();
+  input.sourceTuples[0].sourceItemId = sourceItemId.toUpperCase();
+  input.currentSources[0].id = sourceItemId.toUpperCase();
+
+  const bundle = encodePeopleProfile({
+    ...input,
+    includePrivateContacts: true,
+  });
+  const person = bundle.records.find(({ type }) => type === "person").record;
+  assert.equal(person.id, personId);
+  assert.equal(person.createdAt, "2026-11-23T12:00:00.000000Z");
+  assert.equal(person.updatedAt, "2026-11-23T12:01:00.123000Z");
+  assert.equal(bundle.profile.selection.personIds[0], personId);
+  assert.equal(validatePeopleProfile(bundle), bundle);
 });
 
 test("rejects tampering and unsupported People families", () => {
@@ -177,5 +285,14 @@ test("rejects tampering and unsupported People families", () => {
   unsupported.records[0].type = "person_alias";
   assert.throws(() => validatePeopleProfile(unsupported), {
     code: "unsupported_record_type",
+  });
+
+  const missingParent = structuredClone(bundle);
+  missingParent.records = missingParent.records.filter(
+    (row) => row.type !== "person",
+  );
+  missingParent.recordsSha256 = recordsDigest(missingParent.records);
+  assert.throws(() => validatePeopleProfile(missingParent), {
+    code: "missing_person_parent",
   });
 });
