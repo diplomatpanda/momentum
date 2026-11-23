@@ -5,6 +5,8 @@ import LibraryItemEditor, {
   type LibraryEditorItem,
 } from "../../../components/library-item-editor";
 import { LibraryItemPreview } from "../../../components/library-item-preview";
+import { LibraryMediaGallery } from "../../../components/library-media-gallery";
+import { listContentItemAttachments } from "../../../lib/db/attachments";
 import { getContentItem } from "../../../lib/db/library";
 import { getLibraryPreview } from "../../../lib/db/previews";
 import { isItemId } from "../../../lib/db/http";
@@ -48,12 +50,13 @@ export default async function LibraryItemPage({
     status: item.status === "archived" ? "archived" : "active",
     version: item.version,
   };
-  const [destinations, projects, preview] = await Promise.all([
+  const [destinations, projects, preview, attachments] = await Promise.all([
     getLibraryDestinations(id).catch(() => null),
     getLibraryProjectOptions().catch(() => null),
     item.kind === "Link"
       ? getLibraryPreview(id).catch(() => null)
       : Promise.resolve(null),
+    listContentItemAttachments(id).catch(() => []),
   ]);
   return (
     <>
@@ -71,6 +74,19 @@ export default async function LibraryItemPage({
           editable={item.status === "active"}
         />
       )}
+      <LibraryMediaGallery
+        itemId={id}
+        itemTitle={item.title}
+        attachments={attachments.map((attachment) => ({
+          id: attachment.id,
+          contentItemId: attachment.contentItemId,
+          originalReference: attachment.originalReference,
+          detectedMediaType: attachment.detectedMediaType,
+          byteSize: attachment.byteSize,
+          position: attachment.position,
+          caption: attachment.caption,
+        }))}
+      />
       {item.status === "active" && <LibrarySuggestionPanel itemId={id} />}
     </>
   );
