@@ -76,6 +76,23 @@ The test writes only the aggregate attachment
 4. **M16-04, review shortcut.** Expose pending reviews from relevant project and Hideout contexts while retaining the full Runs page and approval controls. Depend on M15-02 and M16-01.
 5. **M16-05, validation.** Re-run the same journeys at mobile and desktop widths, including offline, conflict, cancellation, and disconnected harness states.
 
+### M16-03 implementation note
+
+Hideout now adds one quiet **Continue a project** entry when its selected
+project differs from the primary next quest's project (including when the
+primary quest is standalone or absent). The entry is read-only and uses the
+canonical M12 project facts: the most recently updated active or paused project
+with a saved checkpoint, meaningful activity, or an actionable quest; its
+stored decision and next action; and a project-scoped unresolved review when
+one exists. The selection rule is shown in the entry, archived projects are
+excluded, and an empty candidate set leaves Hideout unchanged. The focused
+disposable journey is `tests/m16-return-to-work.spec.ts`; it checks the
+project link, factual checkpoint text, phone/desktop overflow, and that the
+existing one-action next-quest path remains available. If the project’s
+quest or run is already present in **At camp**, the continuity entry omits
+that repeated description/link so At camp retains the priority and approval
+controls.
+
 ## Interfaces and acceptance
 
 Measure from fixed starting screens using the same synthetic workspace. Target one action from a successful capture acknowledgement to a source-linked quest draft, one from Hideout to the last active quest, and one from a visible pending-review item to its artifact and decision controls. Count taps and keyboard activations separately. If an existing path already meets the target, retain it. Record before/after counts and the screens visited. Verify that retry creates one canonical item, Undo reverses only the owner's change, a stale edit keeps its conflict message and a shortcut to review still requires an explicit decision.
