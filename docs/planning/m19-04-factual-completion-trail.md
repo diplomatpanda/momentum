@@ -80,23 +80,38 @@ not a duplicate feed or new entity:
 
 The exact event payload may omit optional fields, but it must retain canonical
 IDs, versions, timestamps, event IDs, run IDs, request IDs where available,
-and artifact checksums. `completionEventId` equals the containing event ID and
-is filled from the generated event ID before insertion. The writer must reject
-or fail the milestone transaction if it cannot build a valid same-owner
-snapshot; it must not write a completion event that implies a trail it did not
-capture. The first fixture uses a small milestone, so no pagination or
-truncation behavior is introduced. If a later product limit is needed, it must
-report explicit omitted counts and a missing-evidence state rather than
-silently dropping members.
+and artifact checksums. Generate the event ID before building the payload.
+Extend `recordProjectEvent` to accept that ID and the captured database time
+for completion events. Existing callers retain their defaults.
+
+Keep at most 24 completed quests and eight decisions per retained quest.
+Save exact omitted quest and decision counts. Omitted decisions are counted
+only for retained quests, because their missing quest rows already contribute
+to the omitted quest count. A retained quest is chosen by stable ID and its
+decisions by event time, sequence and ID before the UI orders the facts.
+Artifacts and provenance remain independent of whether the associated
+decision is omitted from the visible list. The complete encoded event may
+use at most 64 KiB. If it still exceeds that bound, reject the completion
+transaction and tell the owner why. A failed transaction leaves the
+milestone and its event history intact.
 
 ## Stable membership and historical decisions
 
-The snapshot is created while the milestone row, project row, grouped quest
-rows, and relevant run rows are locked by the completion transaction. A quest
-is included when it is linked to this milestone and project, has the local
-owner, and is `done` at that boundary. Its saved `version` and membership IDs
-make later title edits, reparenting, reassignment, archive, or status changes
-irrelevant to the historical membership.
+The completion transaction follows the existing quest → project → run
+ordering. Read candidate quest IDs and versions without locks, acquire quest
+locks in stable ID order, then lock the local project and its milestone with
+separate owner-scoped queries. Under the project lock, re-read the complete
+candidate membership and versions. If the set has changed, return a version
+conflict so a retry can acquire the new set in the same lock order. Do not
+acquire a newly discovered quest lock after locking the project. After the
+milestone version and candidate set are stable, lock the relevant runs in
+stable ID order. Capture one PostgreSQL time after the locks are held and use
+it for `completed_at`, the event creation time, and the run-event cutoff.
+
+A quest is included when it is linked to this milestone and project, has
+the local owner, and is `done` at the captured boundary. Its saved `version`
+and membership IDs make later title edits, reparenting, reassignment, archive,
+or status changes irrelevant to the historical membership.
 
 For each included quest, decisions are the allowlisted run-event decisions
 whose event time is no later than the completion boundary and whose run points
@@ -143,14 +158,17 @@ links, change review state, archive records, or create a completion event.
 Missing referenced quests, runs, artifacts, or sources are rendered as
 unavailable historical evidence while preserving their IDs and checksums.
 
-M20 export already preserves project events in chronological order and exports
-run events, artifacts, checkpoints, versions, accepted decisions, and cited
-source versions. The completion payload therefore travels as an existing
-project-event record; no trail table or duplicate artifact record is needed.
-Restore must retain the event ID/order/payload and validate each referenced
-run/artifact/source. If a referenced record is absent from an intentionally
-partial export, restore keeps the trail entry with an explicit unavailable
-state rather than dropping or inventing it.
+The completion payload travels as an existing project-event record. The M20
+event allowlist must accept the exact `milestone_updated` payload including its
+versioned `completionTrail` before shipping the writer. Validate the event,
+milestone, quest, run, artifact and source references and checksums against
+records present in the bundle. A reference to a present record with the
+wrong owner, project, type or checksum is an error. Preserve missing
+references verbatim in the immutable event, and derive the unavailable
+status when the trail is read. Restore retains the event ID, time, order and
+payload. Add portable fixtures for a complete trail, an absent reference and
+a conflicting reference. Coordinate this focused event schema extension with
+the M20 portability owner.
 
 ## Exact acceptance
 
@@ -179,6 +197,10 @@ phone widths (1440px and 393px):
    archived project history remains factual, keyboard focus reaches each
    source link, and neither width overflows. Reduced-motion users see the
    same facts without animation.
+6. Race a grouping edit and a worker decision against milestone completion
+   using separate database transactions. Assert no deadlock and a stable
+   snapshot or an explicit conflict. Exercise omission counts and the encoded
+   size limit, including the unchanged milestone state on failure.
 
 The first slice is complete only when a reviewer can distinguish genuine
 completion, reopen/recomplete history, accepted artifact evidence, and missing
