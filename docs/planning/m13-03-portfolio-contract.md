@@ -291,8 +291,10 @@ owner/request advisory lock using the same namespace for every batch:
 
 ```sql
 SELECT pg_advisory_xact_lock(
-  hashtextextended('momentum:portfolio:' || owner_key, 131),
-  hashtextextended(request_id::text, 131)
+  hashtextextended(
+    'momentum:portfolio:' || owner_key || ':' || request_id::text,
+    131
+  )
 );
 ```
 

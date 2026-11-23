@@ -135,11 +135,9 @@ function activeRun(row: Row) {
 export async function applyPortfolioBatch(input: PortfolioBatchInput) {
   const { sql } = getDb();
   const hash = fingerprint(input);
+  const lockKey = `momentum:portfolio:local:${input.requestId}`;
   return sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(
-      hashtextextended('momentum:portfolio:local', 131),
-      hashtextextended(${input.requestId}::text, 131)
-    )`;
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}::text, 131))`;
     const [receipt] = await tx`
       SELECT fingerprint, http_status, result_json
       FROM portfolio_batch_receipts
