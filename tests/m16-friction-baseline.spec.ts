@@ -630,12 +630,12 @@ async function resume(
     await conflictDialog
       .getByLabel("Next action")
       .fill("Review the local synthetic source.");
-    const current = (
+    const currentProject = (
       await (await request.get(`/api/projects/${project.id}`)).json()
     ).project as Project;
     const concurrent = await request.patch(`/api/projects/${project.id}`, {
       data: {
-        version: current.version,
+        version: currentProject.version,
         checkpoint: {
           lastDecision: "Keep the concurrent synthetic draft.",
           nextAction: "Review the concurrent synthetic source.",
