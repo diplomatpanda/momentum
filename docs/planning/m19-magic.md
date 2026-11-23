@@ -60,6 +60,20 @@ alternate event or checkpoint reasons cannot immediately repeat the same
 source. A changed source version produces a new eligible signal while an
 unrelated source remains eligible.
 
+#### M19-01 and M19-02 release evidence
+
+Private Unraid release `85b39f4` applied `0022_relevance_suggestions` and
+enabled the evidence-linked connection on Hideout. The exact release passed
+422 browser checks, 34 storage checks, and 31 worker checks on disposable
+Unraid. The [Discover fixtures](../../tests/m19-discover-browser.spec.ts)
+verified the evidence links, saved decisions, cooldown, stale evidence,
+and the unrelated Library fallback over keyboard and touch.
+
+Read-only live smoke passed on private HTTP and HTTPS at 393px and 1440px.
+All seven services were healthy. Backup restore drills passed before and
+after deployment. The rollback rehearsal verified that the previous image
+could run against 0022 while preserving a disposable Discover decision.
+
 ### M19-03 project return
 
 The existing project Resume section presents the saved checkpoint, next
@@ -72,6 +86,25 @@ projects. Muting leaves the checkpoint, events, and links visible.
 The M19-03 return summary shipped in `306c944`. The disposable PostgreSQL
 browser suite verified the recap links and browser-local mute at phone and
 desktop widths. [Project-return checks](../../tests/m19-companion-welcome.spec.ts)
+
+### M19-04 and M19-05 release evidence
+
+Private Unraid release `6ca5a19` serves the immutable completion trail and
+quiet states. The release tree passed 430 browser checks, 38 storage checks,
+and 31 worker checks on disposable Unraid. The browser checks exercised
+keyboard focus, reduced motion, truthful empty and archive states, and
+overflow at 320px, 393px, 768px, 1024px, and 1440px. The completion-trail
+fixtures exercised accepted artifact links, removed-source labels, and
+immutable snapshots across reopen and recompletion.
+
+The live revision and all seven services were healthy. Read-only browser
+smoke passed on private HTTP and HTTPS at 393px and 1440px. Live projects had
+no completed milestone available for trail inspection, so rendering
+evidence comes from disposable fixtures. Both backup restore drills and
+the previous-image rehearsal with retained completion history passed.
+
+The release shipped the product surface while final trail concurrency and
+recovery acceptance are still being verified.
 
 ## Dependencies
 

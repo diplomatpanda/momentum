@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import {
   expect,
   test,
@@ -244,15 +245,31 @@ test.describe("M19-02 Hideout timely connection", () => {
     let second = await capture(request, "M19 linked source two");
     const firstProject = await createActiveProject(request);
     const secondProject = await createActiveProject(request);
+    const unrelated = await capture(request, "M19 unrelated Library fallback");
+    const createdNext = await request.post("/api/quests", {
+      data: {
+        title: "M19 standalone next quest",
+        requestId: crypto.randomUUID(),
+      },
+    });
+    expect(createdNext.status()).toBe(201);
+    const nextQuest = (await createdNext.json()).quest as Quest;
+    let nextVersion = nextQuest.version;
     try {
       await link(request, first.id, firstProject.id);
       await link(request, second.id, secondProject.id);
+      const startedNext = await request.patch(`/api/quests/${nextQuest.id}`, {
+        data: { version: nextVersion, status: "in_progress" },
+      });
+      expect(startedNext.status()).toBe(200);
+      nextVersion = ((await startedNext.json()).quest as Quest).version;
       await page.addInitScript(() => {
         Object.defineProperty(globalThis.crypto, "randomUUID", {
           value: undefined,
           configurable: true,
         });
       });
+      await page.emulateMedia({ reducedMotion: "reduce" });
 
       await page.goto("/");
       let card = page.getByRole("region", { name: "A saved source may help" });
@@ -270,16 +287,77 @@ test.describe("M19-02 Hideout timely connection", () => {
       const otherProject =
         selected?.id === first.id ? secondProject : firstProject;
       card = await expectConnectionSurface(page, selected!, selectedProject.id);
+      await test.step("Keep the suggestion usable at narrow widths with reduced motion", async () => {
+        const viewport = await page.evaluate(() => ({
+          width: innerWidth,
+          height: innerHeight,
+        }));
+        for (const width of [320, 393, 768, 1024, 1440]) {
+          await page.setViewportSize({ width, height: viewport.height });
+          await expect(card).toBeVisible();
+          await expect
+            .poll(() =>
+              page.evaluate(() => document.documentElement.scrollWidth),
+            )
+            .toBeLessThanOrEqual(width);
+        }
+        await page.setViewportSize({ width: 320, height: viewport.height });
+        await card.getByRole("link", { name: "Open", exact: true }).focus();
+        await page.keyboard.press("Tab");
+        const keep = card.getByRole("button", { name: "Keep", exact: true });
+        await expect(keep).toBeFocused();
+        await expect(keep).toHaveCSS("outline-style", "solid");
+        await expect(keep).not.toHaveCSS("outline-width", "0px");
+        expect(
+          await keep.evaluate((button) => {
+            const style = getComputedStyle(button);
+            return (
+              matchMedia("(prefers-reduced-motion: reduce)").matches &&
+              [style.transitionDuration, style.animationDuration].every(
+                (durations) =>
+                  durations.split(",").every((value) => {
+                    const duration = Number.parseFloat(value);
+                    return value.trim().endsWith("ms")
+                      ? duration <= 1
+                      : duration <= 0.001;
+                  }),
+              )
+            );
+          }),
+        ).toBe(true);
+        const { violations } = await new AxeBuilder({ page })
+          .include(".connection-suggestion")
+          .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+          .analyze();
+        expect(violations.map(({ id }) => id)).toEqual([]);
+        await page.setViewportSize(viewport);
+      });
+      const expectUnrelatedFallback = async () => {
+        await expect(page.locator(".connection-suggestion")).toHaveCount(0);
+        const fallback = page.locator(".library-suggestion");
+        await expect(fallback).toHaveCount(1);
+        await expect(fallback.locator("a")).toHaveAttribute(
+          "href",
+          `/library/${unrelated.id}`,
+        );
+        await expect(fallback.locator("a")).toContainText(unrelated.title);
+      };
 
       const useTouch = testInfo.project.name === "phone";
-      const dismiss = card.getByRole("button", {
-        name: "Dismiss",
-        exact: true,
-      });
-      await dismiss.focus();
-      await expect(dismiss).toBeFocused();
-      if (useTouch) await dismiss.tap();
-      else await page.keyboard.press("Enter");
+      const applyDecision = async (name: "Dismiss" | "Snooze") => {
+        const button = card.getByRole("button", { name, exact: true });
+        await button.focus();
+        await expect(button).toBeFocused();
+        const submitted = page.waitForResponse(
+          (response) =>
+            response.url().endsWith("/api/hideout/relevance") &&
+            response.request().method() === "POST",
+        );
+        if (useTouch) await button.tap();
+        else await page.keyboard.press("Enter");
+        expect((await submitted).status()).toBe(200);
+      };
+      await applyDecision("Dismiss");
       card = await expectConnectionSurface(page, other, otherProject.id);
       await expect(
         card.locator(`.connection-evidence a[href="/library/${selected!.id}"]`),
@@ -288,18 +366,10 @@ test.describe("M19-02 Hideout timely connection", () => {
         card.getByRole("button", { name: "Snooze", exact: true }),
       ).toBeEnabled();
 
-      const dismissOther = card.getByRole("button", {
-        name: "Dismiss",
-        exact: true,
-      });
-      await dismissOther.focus();
-      if (useTouch) await dismissOther.tap();
-      else await page.keyboard.press("Enter");
+      await applyDecision("Dismiss");
       await expect(page.locator(".connection-suggestion")).toHaveCount(0);
       await page.reload();
-      await expect(
-        page.locator(".connection-suggestion, .library-suggestion"),
-      ).toHaveCount(0);
+      await expectUnrelatedFallback();
 
       const current = (
         await (await request.get(`/api/library/${selected!.id}`)).json()
@@ -309,19 +379,18 @@ test.describe("M19-02 Hideout timely connection", () => {
       else second = revised;
       await page.reload();
       card = await expectConnectionSurface(page, revised, selectedProject.id);
-      const snooze = card.getByRole("button", { name: "Snooze", exact: true });
-      await snooze.focus();
-      await expect(snooze).toBeFocused();
-      if (useTouch) await snooze.tap();
-      else await page.keyboard.press("Enter");
+      await applyDecision("Snooze");
       await expect(page.locator(".connection-suggestion")).toHaveCount(0);
       await page.reload();
-      await expect(
-        page.locator(".connection-suggestion, .library-suggestion"),
-      ).toHaveCount(0);
+      await expectUnrelatedFallback();
     } finally {
+      const finishedNext = await request.patch(`/api/quests/${nextQuest.id}`, {
+        data: { version: nextVersion, status: "done" },
+      });
+      expect(finishedNext.status()).toBe(200);
       await archiveItem(request, first);
       await archiveItem(request, second);
+      await archiveItem(request, unrelated);
       await archiveProject(request, firstProject);
       await archiveProject(request, secondProject);
     }

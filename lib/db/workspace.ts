@@ -13,6 +13,12 @@ import type {
 } from "../workspace";
 import { nextActionableQuest, WorkspaceError } from "../workspace";
 import { recordProjectEvent } from "./project-events";
+import {
+  buildCompletionTrail,
+  lockCompletionTrailRuns,
+} from "./completion-trail";
+import { selectCompletionQuests } from "../completion-trail";
+import { encodeCompletionTrail } from "../completion-trail";
 import { mapQuestRow } from "./workspace-projections";
 import { getWorkspaceLibrary } from "./workspace-library";
 import {
@@ -322,7 +328,7 @@ export async function insertProjectTx(
       id,
       "project_created",
       { name: input.name },
-      ownerKey,
+      { ownerKey },
     );
     return { entity: project(inserted[0]), created: true };
   }
@@ -426,7 +432,7 @@ export async function insertQuestTx(
       input.projectId,
       "quest_created",
       { questId: id, title: input.title },
-      ownerKey,
+      { ownerKey },
     );
   const [resolved] = await tx`
     SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
@@ -849,8 +855,171 @@ export async function updateMilestone(
 ) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
+    // Completing a milestone uses the shared quest -> project -> milestone ->
+    // run lock order. The initial candidate read is deliberately unlocked;
+    // membership is checked again after the project lock and a changed set is
+    // returned as a retryable conflict without locking a newly discovered quest.
+    if (input.completed === true) {
+      // Quest grouping writers serialize on this advisory lock before taking
+      // quest/project/milestone row locks. Taking it before the candidate read
+      // keeps completion and regrouping on one deadlock-free graph boundary.
+      await lockQuestGraph(tx, [projectId]);
+      const initialCandidates = (
+        await tx`
+        SELECT id,version,status,project_id,milestone_id
+        FROM quests
+        WHERE owner_key='local' AND project_id=${projectId}
+          AND milestone_id=${milestoneId}
+        ORDER BY id
+      `
+      ).map((row) => ({
+        id: String(row.id),
+        version: Number(row.version),
+        status: String(row.status),
+        projectId: row.project_id ? String(row.project_id) : null,
+        milestoneId: row.milestone_id ? String(row.milestone_id) : null,
+      }));
+      for (const candidate of initialCandidates)
+        await tx`
+          SELECT id,version,status,project_id,milestone_id
+          FROM quests
+          WHERE id=${candidate.id} AND owner_key='local'
+          FOR UPDATE
+        `;
+      const [lockedProject] = await tx`
+        SELECT id,state,version,checkpoint_at,last_decision,next_action
+        FROM projects
+        WHERE id=${projectId} AND owner_key='local'
+        FOR UPDATE
+      `;
+      if (!lockedProject) return null;
+      const [current] = await tx`
+        SELECT m.*,p.state AS project_state
+        FROM project_milestones m
+        JOIN projects p ON p.id=m.project_id AND p.owner_key='local'
+        WHERE m.id=${milestoneId} AND m.project_id=${projectId}
+          AND m.owner_key='local'
+        FOR UPDATE OF m
+      `;
+      if (!current) return null;
+      const currentMilestone = milestone(current);
+      if (currentMilestone.version !== input.version)
+        return { conflict: true as const, milestone: currentMilestone };
+      if (current.project_state === "archived")
+        throw new WorkspaceError(
+          "Restore the project before editing milestones.",
+          409,
+        );
+      const membership = (
+        await tx`
+        SELECT id,version,status,project_id,milestone_id
+        FROM quests
+        WHERE owner_key='local' AND project_id=${projectId}
+          AND milestone_id=${milestoneId}
+        ORDER BY id
+      `
+      ).map((row) => ({
+        id: String(row.id),
+        version: Number(row.version),
+        status: String(row.status),
+        projectId: row.project_id ? String(row.project_id) : null,
+        milestoneId: row.milestone_id ? String(row.milestone_id) : null,
+      }));
+      if (
+        initialCandidates.length !== membership.length ||
+        initialCandidates.some(
+          (item, index) =>
+            item.id !== membership[index]?.id ||
+            item.version !== membership[index]?.version,
+        )
+      )
+        return {
+          conflict: true as const,
+          milestone: currentMilestone,
+        };
+      const previousCompletedAt = currentMilestone.completedAt;
+      const nextTitle = input.title ?? String(current.title);
+      if (previousCompletedAt && nextTitle === current.title)
+        return { conflict: false as const, milestone: currentMilestone };
+      if (previousCompletedAt) {
+        const rows = await tx`
+          UPDATE project_milestones
+          SET title=${nextTitle},version=version+1
+          WHERE id=${milestoneId} AND owner_key='local' AND version=${input.version}
+          RETURNING *
+        `;
+        if (!rows[0])
+          return { conflict: true as const, milestone: currentMilestone };
+        await recordProjectEvent(tx, projectId, "milestone_updated", {
+          milestoneId,
+          title: { from: current.title, to: nextTitle },
+          completed: { from: true, to: true },
+        });
+        return { conflict: false as const, milestone: milestone(rows[0]) };
+      }
+
+      const retained = selectCompletionQuests(membership).retained;
+      const lockedRuns = await lockCompletionTrailRuns(tx, retained);
+      const [dbNow] = await tx`SELECT now() AS db_time`;
+      const completedAt =
+        dbNow.db_time instanceof Date
+          ? dbNow.db_time
+          : new Date(String(dbNow.db_time));
+      const completionEventId = crypto.randomUUID();
+      let built: Awaited<ReturnType<typeof buildCompletionTrail>>;
+      try {
+        built = await buildCompletionTrail(tx, {
+          projectId,
+          milestoneId,
+          milestoneVersion: Number(current.version) + 1,
+          projectVersion: Number(lockedProject.version),
+          checkpointAt: lockedProject.checkpoint_at,
+          lastDecision: String(lockedProject.last_decision ?? ""),
+          nextAction: String(lockedProject.next_action ?? ""),
+          candidateQuests: membership,
+          completedAt,
+          completionEventId,
+          lockedRuns,
+        });
+      } catch (error) {
+        if (error instanceof Error && /UTF-8 bytes/.test(error.message))
+          throw new WorkspaceError(error.message, 409);
+        throw error;
+      }
+      const rows = await tx`
+        UPDATE project_milestones
+        SET title=${nextTitle},completed_at=${completedAt.toISOString()},version=version+1
+        WHERE id=${milestoneId} AND owner_key='local' AND version=${input.version}
+        RETURNING *
+      `;
+      if (!rows[0])
+        return { conflict: true as const, milestone: currentMilestone };
+      const eventPayload = {
+        milestoneId,
+        title: { from: current.title, to: nextTitle },
+        completed: { from: false, to: true },
+        completionTrail: built.trail,
+      };
+      // The cap applies to the complete immutable project event, including
+      // its existing milestone transition fields.
+      try {
+        encodeCompletionTrail(eventPayload);
+      } catch (error) {
+        if (error instanceof Error && /UTF-8 bytes/.test(error.message))
+          throw new WorkspaceError(error.message, 409);
+        throw error;
+      }
+      await recordProjectEvent(
+        tx,
+        projectId,
+        "milestone_updated",
+        eventPayload,
+        { id: completionEventId, createdAt: completedAt.toISOString() },
+      );
+      return { conflict: false as const, milestone: milestone(rows[0]) };
+    }
     const current =
-      await tx`SELECT m.*, p.state AS project_state FROM project_milestones m JOIN projects p ON p.id=m.project_id WHERE m.id=${milestoneId} AND m.project_id=${projectId} FOR UPDATE`;
+      await tx`SELECT m.*, p.state AS project_state FROM project_milestones m JOIN projects p ON p.id=m.project_id AND p.owner_key='local' WHERE m.id=${milestoneId} AND m.project_id=${projectId} AND m.owner_key='local' FOR UPDATE OF m`;
     if (!current[0]) return null;
     if (current[0].project_state === "archived")
       throw new WorkspaceError(
