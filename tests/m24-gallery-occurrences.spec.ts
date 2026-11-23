@@ -94,7 +94,9 @@ test("M24 imported occurrence gallery stays accessible at narrow and wide widths
     await page.emulateMedia({ reducedMotion: "reduce" });
     for (const width of [320, 393, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto(`/library/${item.id}#media-gallery`);
+      await page.goto(
+        `/library/${item.id}?fixtureViewport=${width}#media-gallery`,
+      );
       const gallery = page.locator("#media-gallery");
       await expect(gallery).toBeVisible();
       await expect(gallery.locator(".media-gallery-position")).toHaveText(
