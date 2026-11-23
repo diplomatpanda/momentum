@@ -280,11 +280,15 @@ function TemplatePreview({
     "ambiguous" | "stale" | null
   >(null);
   const applyRequest = useRef<ApplyIntent | null>(null);
+  const applyFailureRef = useRef<"ambiguous" | "stale" | null>(null);
   const router = useRouter();
+  useEffect(() => {
+    applyFailureRef.current = applyFailure;
+  }, [applyFailure]);
   const close = useCallback(() => {
-    if (applyFailure === "ambiguous") return;
+    if (applyFailureRef.current === "ambiguous") return;
     onClose();
-  }, [applyFailure, onClose]);
+  }, [onClose]);
   const loadPreview = useCallback(async () => {
     setLoading(true);
     setError("");
