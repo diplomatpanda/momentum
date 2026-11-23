@@ -7,6 +7,7 @@ const TOOL = "momentum-vault-dry-run";
 const SCHEMA_VERSION = 1;
 const MAX_RAW_MARKDOWN_BYTES = 8 * 1024 * 1024;
 const MAX_RAW_PLAN_BYTES = 32 * 1024 * 1024;
+const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 const EXCLUDED = new Set([
   ".obsidian",
   ".git",
@@ -49,7 +50,8 @@ function sameFile(first, second) {
     first.ino === second.ino &&
     first.size === second.size &&
     first.mtimeMs === second.mtimeMs &&
-    first.ctimeMs === second.ctimeMs
+    first.ctimeMs === second.ctimeMs &&
+    first.nlink === second.nlink
   );
 }
 
@@ -110,10 +112,13 @@ function extensionFor(sourcePath) {
   );
 }
 
-async function hashFile(filename, decodeText) {
+async function hashFile(filename, decodeText, retainBudget = Infinity) {
   const before = await fs.lstat(filename).catch(() => null);
   if (!before?.isFile() || before.isSymbolicLink() || before.nlink > 1)
     fail(before?.nlink > 1 ? "source-hardlink" : "source-not-regular-file");
+  if (decodeText && before.size > MAX_RAW_MARKDOWN_BYTES)
+    fail("raw-markdown-size-limit");
+  if (decodeText && before.size > retainBudget) fail("raw-plan-size-limit");
 
   const hash = createHash("sha256");
   const decoder = decodeText ? new TextDecoder("utf-8", { fatal: true }) : null;
@@ -174,9 +179,10 @@ async function hashFile(filename, decodeText) {
   };
 }
 
-async function collectSnapshot(snapshot, rawPaths) {
+async function collectSnapshot(snapshot, rawPaths, maxRawPlanBytes) {
   const files = [];
   const excluded = [];
+  let retainedBytes = 0;
   const rel = (filename) =>
     path.relative(snapshot, filename).split(path.sep).join("/");
 
@@ -207,11 +213,14 @@ async function collectSnapshot(snapshot, rawPaths) {
       }
       if (!entry.isFile()) fail("source-not-regular-file");
       const extension = extensionFor(sourcePath);
+      const retainRaw =
+        rawPaths.has(sourcePath) && ["md", "markdown"].includes(extension);
       const hashed = await hashFile(
         filename,
-        rawPaths.has(sourcePath) &&
-          (extension === "md" || extension === "markdown"),
+        retainRaw,
+        maxRawPlanBytes - retainedBytes,
       );
+      if (retainRaw && hashed.text !== null) retainedBytes += hashed.size;
       files.push({
         path: sourcePath,
         lookupPath: keyText(sourcePath),
@@ -229,7 +238,7 @@ async function collectSnapshot(snapshot, rawPaths) {
   excluded.sort(
     (a, b) => cmp(keyText(a.path), keyText(b.path)) || cmp(a.reason, b.reason),
   );
-  return { files, excluded };
+  return { files, excluded, retainedBytes };
 }
 
 function sourceFingerprint(files, excluded) {
@@ -375,6 +384,17 @@ export async function prepareVaultImportPlan(input) {
   ))
     fail("invalid-manifest-bytes");
   validateHash(input.manifestChecksum, "invalid-manifest-checksum");
+  const maxRawPlanBytes = input.maxRawPlanBytes ?? MAX_RAW_PLAN_BYTES;
+  if (
+    !Number.isSafeInteger(maxRawPlanBytes) ||
+    maxRawPlanBytes < 0 ||
+    maxRawPlanBytes > MAX_RAW_PLAN_BYTES
+  )
+    fail("invalid-raw-plan-limit");
+  const manifestByteLength = Buffer.isBuffer(input.manifestBytes)
+    ? input.manifestBytes.length
+    : Buffer.byteLength(input.manifestBytes, "utf8");
+  if (manifestByteLength > MAX_MANIFEST_BYTES) fail("manifest-size-limit");
   const manifestBytes = Buffer.isBuffer(input.manifestBytes)
     ? input.manifestBytes
     : Buffer.from(input.manifestBytes, "utf8");
@@ -401,10 +421,17 @@ export async function prepareVaultImportPlan(input) {
   );
   const rawPaths = new Set(
     manifest.source.files
-      .filter(({ extension }) => ["md", "markdown"].includes(extension))
+      .filter(({ path: sourcePath }) =>
+        manifest.records.some(
+          (record) =>
+            record?.kind === "note" &&
+            typeof record.sourcePath === "string" &&
+            relativePath(record.sourcePath) === relativePath(sourcePath),
+        ),
+      )
       .map(({ path: sourcePath }) => relativePath(sourcePath)),
   );
-  const collected = await collectSnapshot(snapshot, rawPaths);
+  const collected = await collectSnapshot(snapshot, rawPaths, maxRawPlanBytes);
   compareSourceIdentity(manifest.source, collected);
   if (
     sourceFingerprint(collected.files, collected.excluded) !==
@@ -443,7 +470,6 @@ export async function prepareVaultImportPlan(input) {
     attachmentsByPath.set(sourcePath, refs);
   }
 
-  let rawPlanBytes = 0;
   const files = collected.files.map((file) => {
     const records = (recordsByPath.get(file.path) ?? []).sort((a, b) =>
       cmp(a.key, b.key),
@@ -459,8 +485,8 @@ export async function prepareVaultImportPlan(input) {
             : "raw-markdown-unavailable",
         );
       if (file.text !== null) {
-        rawPlanBytes += Buffer.byteLength(file.text, "utf8");
-        if (rawPlanBytes > MAX_RAW_PLAN_BYTES) fail("raw-plan-size-limit");
+        if (Buffer.byteLength(file.text, "utf8") !== file.size)
+          fail("raw-markdown-byte-mismatch");
       }
     }
     return {
@@ -490,7 +516,7 @@ export async function prepareVaultImportPlan(input) {
       files: files.length,
       records: manifest.records.length,
       markdownSources: files.filter((file) => file.rawMarkdown !== null).length,
-      rawMarkdownBytes: rawPlanBytes,
+      rawMarkdownBytes: collected.retainedBytes,
       attachments: manifest.attachments.length,
       unresolved: Array.isArray(manifest.unresolved)
         ? manifest.unresolved.length

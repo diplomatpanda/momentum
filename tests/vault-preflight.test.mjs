@@ -116,6 +116,23 @@ test("preflight prepares a bounded fixture plan with raw Markdown and ordered re
   assert.equal(plan.contract.manifestChecksum.length, 64);
 });
 
+test("preflight does not retain unselected Markdown", async (t) => {
+  const root = await mkdtemp(
+    path.join(tmpdir(), "momentum-m26-preflight-retain-"),
+  );
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  await writeFile(path.join(vault, "malformed.md"), Buffer.from([0xff, 0xfe]));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  const plan = await prepare(vault, root);
+  const unselectedMarkdown = plan.files.find(
+    ({ sourcePath }) => sourcePath === "malformed.md",
+  );
+  assert.equal(unselectedMarkdown.records.length, 0);
+  assert.equal(unselectedMarkdown.rawMarkdown, null);
+});
+
 test("preflight rejects a mismatched manifest checksum and approved identity", async (t) => {
   const root = await mkdtemp(
     path.join(tmpdir(), "momentum-m26-preflight-contract-"),
@@ -157,6 +174,26 @@ test("preflight rejects a mismatched manifest checksum and approved identity", a
         },
       }),
     "approved-snapshot-path-mismatch",
+  );
+  await preflightError(
+    () =>
+      prepareVaultImportPlan({
+        snapshot: vault,
+        ...selected,
+        maxRawPlanBytes: 1,
+      }),
+    "raw-plan-size-limit",
+  );
+  const oversizedManifest = Buffer.alloc(16 * 1024 * 1024 + 1, 32);
+  await preflightError(
+    () =>
+      prepareVaultImportPlan({
+        snapshot: vault,
+        manifestBytes: oversizedManifest,
+        manifestChecksum: checksum(oversizedManifest),
+        approvedSnapshot: selected.approvedSnapshot,
+      }),
+    "manifest-size-limit",
   );
 });
 
