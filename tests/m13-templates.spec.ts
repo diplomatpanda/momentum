@@ -436,6 +436,18 @@ test("template apply replays every request identity after a lost response", asyn
   await created.json();
   const applyRequests: Record<string, unknown>[] = [];
   let lostResponse = true;
+  let previewUnavailable = false;
+  await page.route("**/api/templates/*/preview", async (route) => {
+    if (!previewUnavailable) {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Quest template not found." }),
+    });
+  });
   await page.route("**/api/templates/*/apply", async (route) => {
     const payload = route.request().postDataJSON() as Record<string, unknown>;
     applyRequests.push(payload);
@@ -473,6 +485,7 @@ test("template apply replays every request identity after a lost response", asyn
     await expect(preview.getByText("Simulated lost response.")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(preview).toHaveCount(0);
+    previewUnavailable = true;
     await page.goto("/quests");
     const reopen = page.getByRole("button", {
       name: "Reopen exact apply",
@@ -483,9 +496,12 @@ test("template apply replays every request identity after a lost response", asyn
     const reopened = page.getByRole("dialog", {
       name: "Review template preview",
     });
-    await expect(reopened.getByText("idea project")).toBeVisible();
+    await expect(reopened.getByText("Quest template not found.")).toBeVisible();
     await reopened
-      .getByRole("button", { name: "Apply reviewed template", exact: true })
+      .getByRole("button", {
+        name: "Retry exact saved apply",
+        exact: true,
+      })
       .click();
     await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
     expect(applyRequests).toHaveLength(2);
@@ -503,6 +519,7 @@ test("template apply replays every request identity after a lost response", asyn
     ).quests as Array<{ title: string }>;
     expect(overview.filter((quest) => quest.title === title)).toHaveLength(1);
   } finally {
+    await page.unroute("**/api/templates/*/preview");
     await page.unroute("**/api/templates/*/apply");
     const current = (
       await (await request.get(`/api/projects/${project.id}`)).json()
@@ -511,4 +528,40 @@ test("template apply replays every request identity after a lost response", asyn
       data: { state: "archived", version: current.version },
     });
   }
+});
+
+test("malformed persisted template intent is cleared without resubmission", async ({
+  baseURL,
+  page,
+}, testInfo) => {
+  test.skip(!isLocalTestTarget(baseURL), "Use a local database.");
+  test.skip(
+    testInfo.project.name !== "desktop",
+    "This storage recovery check uses one workspace.",
+  );
+  await page.addInitScript(() => {
+    sessionStorage.setItem(
+      "momentum:template-apply-intent:v1",
+      JSON.stringify({
+        mode: "quest",
+        templateVersion: 0,
+        questRequestIds: [],
+      }),
+    );
+  });
+  await page.goto("/quests");
+  await expect(
+    page.getByText(
+      "A saved template apply intent was invalid and has been cleared.",
+      { exact: false },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Reopen exact apply", exact: true }),
+  ).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      sessionStorage.getItem("momentum:template-apply-intent:v1"),
+    ),
+  ).toBeNull();
 });

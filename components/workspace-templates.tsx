@@ -59,6 +59,7 @@ export function WorkspaceTemplates({
   const [pendingIntent, setPendingIntent] = useState<PendingApplyIntent | null>(
     null,
   );
+  const [storageNotice, setStorageNotice] = useState("");
   const closeForm = useCallback(() => setForm(null), []);
   const closePreview = useCallback(() => setPreview(null), []);
   const router = useRouter();
@@ -77,8 +78,12 @@ export function WorkspaceTemplates({
   }, []);
   useEffect(() => {
     void Promise.resolve().then(() => {
-      const pending = readPendingApplyIntent();
-      if (pending) setPendingIntent(pending);
+      const stored = readPendingApplyIntent();
+      if (stored.intent) setPendingIntent(stored.intent);
+      if (stored.corrupt)
+        setStorageNotice(
+          "A saved template apply intent was invalid and has been cleared. Review before starting again.",
+        );
     });
   }, []);
   const reopenPending = useCallback(
@@ -139,6 +144,11 @@ export function WorkspaceTemplates({
             Reopen exact apply
           </button>
         </div>
+      )}
+      {storageNotice && (
+        <p className="workspace-notice" role="status">
+          {storageNotice}
+        </p>
       )}
       {!projectTemplates.length && !questTemplates.length ? (
         <p>
@@ -399,13 +409,20 @@ function fromPendingApplyIntent(pending: PendingApplyIntent): ApplyIntent {
   };
 }
 
-function readPendingApplyIntent(): PendingApplyIntent | null {
-  if (typeof window === "undefined") return null;
+function readPendingApplyIntent(): {
+  intent: PendingApplyIntent | null;
+  corrupt: boolean;
+} {
+  if (typeof window === "undefined") return { intent: null, corrupt: false };
+  const raw = window.sessionStorage.getItem(PENDING_APPLY_STORAGE_KEY);
+  if (!raw) return { intent: null, corrupt: false };
+  const clearCorrupt = () => {
+    window.sessionStorage.removeItem(PENDING_APPLY_STORAGE_KEY);
+    return { intent: null, corrupt: true };
+  };
   try {
-    const parsed: unknown = JSON.parse(
-      window.sessionStorage.getItem(PENDING_APPLY_STORAGE_KEY) ?? "null",
-    );
-    if (!parsed || typeof parsed !== "object") return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return clearCorrupt();
     const value = parsed as Record<string, unknown>;
     const ids = [
       value.templateId,
@@ -425,6 +442,7 @@ function readPendingApplyIntent(): PendingApplyIntent | null {
         (typeof value.projectRequestId !== "string" ||
           !UUID.test(value.projectRequestId))) ||
       (value.mode === "quest" && value.projectRequestId != null) ||
+      (value.mode === "project" && value.targetProjectId != null) ||
       typeof value.templateVersion !== "number" ||
       !Number.isSafeInteger(value.templateVersion) ||
       value.templateVersion < 1 ||
@@ -444,23 +462,27 @@ function readPendingApplyIntent(): PendingApplyIntent | null {
       !Array.isArray(value.childTemplateIds) ||
       !value.childTemplateIds.every(
         (item) => typeof item === "string" && UUID.test(item),
-      )
+      ) ||
+      value.questRequestIds.length !== value.childTemplateIds.length
     )
-      return null;
+      return clearCorrupt();
     return {
-      mode: value.mode,
-      templateId: value.templateId as string,
-      templateVersion: value.templateVersion as number,
-      targetProjectId: (value.targetProjectId as string | null) ?? null,
-      targetProjectVersion:
-        (value.targetProjectVersion as number | null) ?? null,
-      requestId: value.requestId as string,
-      projectRequestId: value.projectRequestId as string | undefined,
-      questRequestIds: value.questRequestIds as string[],
-      childTemplateIds: value.childTemplateIds as string[],
+      intent: {
+        mode: value.mode,
+        templateId: value.templateId as string,
+        templateVersion: value.templateVersion as number,
+        targetProjectId: (value.targetProjectId as string | null) ?? null,
+        targetProjectVersion:
+          (value.targetProjectVersion as number | null) ?? null,
+        requestId: value.requestId as string,
+        projectRequestId: value.projectRequestId as string | undefined,
+        questRequestIds: value.questRequestIds as string[],
+        childTemplateIds: value.childTemplateIds as string[],
+      },
+      corrupt: false,
     };
   } catch {
-    return null;
+    return clearCorrupt();
   }
 }
 
@@ -494,6 +516,7 @@ function TemplatePreview({
   const [applyFailure, setApplyFailure] = useState<
     "ambiguous" | "stale" | "conflict" | null
   >(null);
+  const [hasSavedIntent, setHasSavedIntent] = useState(Boolean(pendingIntent));
   const applyRequest = useRef<ApplyIntent | null>(
     pendingIntent ? fromPendingApplyIntent(pendingIntent) : null,
   );
@@ -557,63 +580,21 @@ function TemplatePreview({
     void Promise.resolve().then(() => loadPreview());
   }, [loadPreview]);
 
-  async function apply() {
-    if (!body || applying) return;
+  async function submitApply(intent: ApplyIntent) {
+    if (applying) return;
     setApplying(true);
     setError("");
     setNotice("");
-    const children = body.creates.quests;
-    const childTemplateIds = children.map((child) => child.templateId);
-    const targetProjectId = body.targetProject?.id ?? null;
-    const targetProjectVersion = body.targetProject?.version ?? null;
-    const previewIdentity = {
-      mode,
-      templateId,
-      templateVersion,
-      targetProjectId,
-      targetProjectVersion,
-      children,
-      childTemplateIds,
-    } as const;
-    const prior = applyRequest.current;
-    const applyIdentity =
-      prior &&
-      prior.previewIdentity.mode === previewIdentity.mode &&
-      prior.previewIdentity.templateId === previewIdentity.templateId &&
-      prior.previewIdentity.templateVersion ===
-        previewIdentity.templateVersion &&
-      prior.previewIdentity.targetProjectId ===
-        previewIdentity.targetProjectId &&
-      prior.previewIdentity.targetProjectVersion ===
-        previewIdentity.targetProjectVersion &&
-      JSON.stringify(prior.previewIdentity.childTemplateIds) ===
-        JSON.stringify(previewIdentity.childTemplateIds) &&
-      (prior.previewIdentity.children.length === 0 ||
-        JSON.stringify(prior.previewIdentity.children) ===
-          JSON.stringify(previewIdentity.children))
-        ? prior
-        : {
-            previewIdentity,
-            payload: {
-              requestId: requestId(),
-              mode,
-              templateVersion,
-              projectRequestId: mode === "project" ? requestId() : undefined,
-              questRequestIds: children.map(() => requestId()),
-              ...(mode === "quest" && targetProjectId
-                ? { targetProjectId, targetProjectVersion }
-                : {}),
-            },
-          };
-    applyRequest.current = applyIdentity;
-    onPendingIntent(applyIdentity);
+    setHasSavedIntent(true);
+    onPendingIntent(intent);
     try {
       const result = await workspaceWrite(
         `/api/templates/${templateId}/apply`,
         "POST",
-        applyIdentity.payload,
+        intent.payload,
       );
       onPendingIntent(null);
+      setHasSavedIntent(false);
       if (result.projectId) router.push(`/quests/projects/${result.projectId}`);
       else if (result.questIds?.[0])
         router.push(`/quests/${result.questIds[0]}`);
@@ -654,8 +635,64 @@ function TemplatePreview({
     }
   }
 
+  async function apply() {
+    if (applying) return;
+    const prior = applyRequest.current;
+    if (!body && prior) {
+      await submitApply(prior);
+      return;
+    }
+    if (!body) return;
+    const children = body.creates.quests;
+    const childTemplateIds = children.map((child) => child.templateId);
+    const targetProjectId = body.targetProject?.id ?? null;
+    const targetProjectVersion = body.targetProject?.version ?? null;
+    const previewIdentity = {
+      mode,
+      templateId,
+      templateVersion,
+      targetProjectId,
+      targetProjectVersion,
+      children,
+      childTemplateIds,
+    } as const;
+    const priorIntent = applyRequest.current;
+    const applyIdentity =
+      priorIntent &&
+      priorIntent.previewIdentity.mode === previewIdentity.mode &&
+      priorIntent.previewIdentity.templateId === previewIdentity.templateId &&
+      priorIntent.previewIdentity.templateVersion ===
+        previewIdentity.templateVersion &&
+      priorIntent.previewIdentity.targetProjectId ===
+        previewIdentity.targetProjectId &&
+      priorIntent.previewIdentity.targetProjectVersion ===
+        previewIdentity.targetProjectVersion &&
+      JSON.stringify(priorIntent.previewIdentity.childTemplateIds) ===
+        JSON.stringify(previewIdentity.childTemplateIds) &&
+      (priorIntent.previewIdentity.children.length === 0 ||
+        JSON.stringify(priorIntent.previewIdentity.children) ===
+          JSON.stringify(previewIdentity.children))
+        ? priorIntent
+        : {
+            previewIdentity,
+            payload: {
+              requestId: requestId(),
+              mode,
+              templateVersion,
+              projectRequestId: mode === "project" ? requestId() : undefined,
+              questRequestIds: children.map(() => requestId()),
+              ...(mode === "quest" && targetProjectId
+                ? { targetProjectId, targetProjectVersion }
+                : {}),
+            },
+          };
+    applyRequest.current = applyIdentity;
+    await submitApply(applyIdentity);
+  }
+
   const refreshPreview = useCallback(() => {
     applyRequest.current = null;
+    setHasSavedIntent(false);
     void loadPreview();
   }, [loadPreview]);
 
@@ -673,7 +710,9 @@ function TemplatePreview({
           <select
             value={targetProjectId}
             onChange={(event) => setTargetProjectId(event.currentTarget.value)}
-            disabled={loading || applying || applyFailure !== null}
+            disabled={
+              loading || applying || applyFailure !== null || hasSavedIntent
+            }
           >
             <option value="">Standalone quest</option>
             {projects
@@ -708,6 +747,16 @@ function TemplatePreview({
               disabled={loading || applying}
             >
               Retry exact apply
+            </button>
+          )}
+          {!applyFailure && hasSavedIntent && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => void apply()}
+              disabled={loading || applying}
+            >
+              Retry exact saved apply
             </button>
           )}
         </div>
