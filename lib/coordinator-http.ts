@@ -42,6 +42,13 @@ export class CoordinatorHttpUnavailable extends Error {
   }
 }
 
+export class MovementSchemaUnavailable extends Error {
+  constructor() {
+    super("Movement schema is unavailable.");
+    this.name = "MovementSchemaUnavailable";
+  }
+}
+
 export class CoordinatorHttpInputError extends Error {
   constructor(message: string) {
     super(message);
@@ -274,6 +281,63 @@ export function createCoordinatorHttpHandlers(
   };
 }
 
+async function assertMovementSchemaInternal(tx: Tx, requireLedger: boolean) {
+  if (requireLedger) {
+    const [ledger] = await tx`
+      SELECT count(*)::int AS count
+      FROM schema_migrations
+      WHERE id IN ('0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts')
+    `;
+    if (Number(ledger?.count) !== 2) throw new MovementSchemaUnavailable();
+  }
+  const [tables] = await tx`
+    SELECT
+      to_regclass('public.assistant_requests') AS assistant_requests,
+      to_regclass('public.agent_runs') AS agent_runs,
+      to_regclass('public.run_events') AS run_events,
+      to_regclass('public.run_artifacts') AS run_artifacts
+  `;
+  if (!tables || Object.values(tables).some((value) => value === null))
+    throw new MovementSchemaUnavailable();
+  const constraints = await tx`
+    SELECT constraint_name
+    FROM information_schema.table_constraints
+    WHERE table_schema='public'
+      AND constraint_name IN (
+        'assistant_requests_kind_check',
+        'assistant_requests_destination_kind_check',
+        'assistant_requests_movement_scope_check',
+        'agent_runs_run_kind_check',
+        'agent_runs_kind_target_check',
+        'agent_runs_assistant_kind_fk',
+        'agent_runs_assistant_adapter_check'
+      )
+  `;
+  if (new Set(constraints.map((row) => String(row.constraint_name))).size !== 7)
+    throw new MovementSchemaUnavailable();
+  const triggers = await tx`
+    SELECT tgname
+    FROM pg_trigger
+    WHERE NOT tgisinternal
+      AND tgrelid='public.run_events'::regclass
+      AND tgname = 'm17_coordinator_acceptance_event_guard'
+  `;
+  const runTriggers = await tx`
+    SELECT tgname
+    FROM pg_trigger
+    WHERE NOT tgisinternal
+      AND tgrelid='public.agent_runs'::regclass
+      AND tgname = 'm17_coordinator_accepted_run_guard'
+  `;
+  if (triggers.length !== 1 || runTriggers.length !== 1)
+    throw new MovementSchemaUnavailable();
+}
+
+/** Verify the released Movement contract before live admission or execution. */
+export async function assertMovementSchema(tx: Tx) {
+  await assertMovementSchemaInternal(tx, true);
+}
+
 async function assertHeldCoordinatorSchema(tx: Tx) {
   const marker = process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER;
   if (
@@ -281,6 +345,11 @@ async function assertHeldCoordinatorSchema(tx: Tx) {
     !coordinatorSchemaMarkerAccepted(marker)
   )
     throw new CoordinatorHttpUnavailable();
+
+  await assertMovementSchemaInternal(
+    tx,
+    marker === COORDINATOR_HTTP_RELEASED_SCHEMA_MARKER,
+  );
 
   const [tables] = await tx`
     SELECT
