@@ -21,12 +21,34 @@ import {
   type ContentAssetBlob,
   type ContentItemAttachment,
 } from "./schema";
+import type { TransactionSql } from "./note-relations";
+import { assertSyntheticBatchLeaseInTransaction } from "./m26-import";
 
 export const CANONICAL_ASSET_OWNER = "local";
 const SYNTHETIC_ATTACHMENT_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const MAX_GALLERY_POSITION = 2_147_483_647;
 export const MAX_ATTACHMENT_VERSION = 2_147_483_647;
+
+function safeDatabaseInteger(value: unknown, label: string) {
+  let parsed: number;
+  if (typeof value === "bigint") {
+    if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
+      throw new Error(`Invalid ${label} from the database.`);
+    parsed = Number(value);
+  } else if (typeof value === "string") {
+    if (!/^\d+$/.test(value))
+      throw new Error(`Invalid ${label} from the database.`);
+    parsed = Number(value);
+  } else if (typeof value === "number") {
+    parsed = value;
+  } else {
+    throw new Error(`Invalid ${label} from the database.`);
+  }
+  if (!Number.isSafeInteger(parsed) || parsed < 0)
+    throw new Error(`Invalid ${label} from the database.`);
+  return parsed;
+}
 
 export type CreateAttachmentInput = {
   itemId: string;
@@ -414,6 +436,233 @@ export async function publishAndCreateContentItemAttachment(
   await publishStagedAsset(publication);
   await markAssetBlobPublished(valid.checksumSha256);
   return createContentItemAttachment(valid);
+}
+
+/**
+ * Register already-published bytes inside the caller's synthetic-import
+ * transaction. Filesystem publication remains outside the transaction; the
+ * lease fence makes that boundary recoverable without allowing a stale worker
+ * to attach bytes.
+ */
+export async function createContentItemAttachmentInTransaction(
+  tx: TransactionSql,
+  input: CreateAttachmentInput & {
+    attachmentId: string;
+    ledgerSourceKey: string;
+    batchId: string;
+    leaseOwner: string;
+    leaseFence: number;
+  },
+): Promise<ContentItemAttachment> {
+  const valid = validateInput(input);
+  validateOwner();
+  if (
+    !input.batchId ||
+    !input.leaseOwner ||
+    !Number.isSafeInteger(input.leaseFence)
+  )
+    throw new Error("Attachment registration requires a valid import lease.");
+  await assertSyntheticBatchLeaseInTransaction(tx, {
+    batchId: input.batchId,
+    leaseOwner: input.leaseOwner,
+    leaseFence: input.leaseFence,
+  });
+  const entryRows = await tx.unsafe<
+    {
+      destination_id: string | null;
+      source_key: string;
+      entry_kind: string;
+      blob_checksum_sha256: string | null;
+      provenance: Record<string, unknown>;
+    }[]
+  >(
+    "SELECT destination_id, source_key, entry_kind, blob_checksum_sha256, provenance FROM import_ledger_entries WHERE batch_id=$1 AND source_key=$2 FOR SHARE",
+    [input.batchId, input.ledgerSourceKey],
+  );
+  const entry = entryRows[0];
+  const canonicalSourceKey = entry?.destination_id
+    ? canonicalSyntheticAttachmentSourceKey(entry.destination_id)
+    : null;
+  const mapping = entry?.provenance?.mapping;
+  const binding =
+    mapping && typeof mapping === "object" && !Array.isArray(mapping)
+      ? (mapping as Record<string, unknown>)
+      : null;
+  if (
+    !entry ||
+    entry.entry_kind !== "attachment" ||
+    !input.attachmentId ||
+    entry.destination_id !== input.attachmentId ||
+    valid.sourceKey !== canonicalSourceKey ||
+    entry.blob_checksum_sha256 !== valid.checksumSha256 ||
+    !binding ||
+    binding.ownerSourceKey !== "vault:notes/Embed Note.md" ||
+    binding.blobPath !== valid.originalReference ||
+    binding.blobChecksum !== valid.checksumSha256 ||
+    Number(binding.byteSize) !== valid.byteSize
+  )
+    throw new AssetStorageError(
+      "asset-checksum-mismatch",
+      "Attachment does not match the authoritative synthetic fixture binding.",
+    );
+  const ownerRows = await tx.unsafe<
+    { destination_id: string | null; source_key: string; entry_kind: string }[]
+  >(
+    "SELECT destination_id, source_key, entry_kind FROM import_ledger_entries WHERE batch_id=$1 AND source_key=$2 FOR SHARE",
+    [input.batchId, binding.ownerSourceKey],
+  );
+  if (
+    !ownerRows[0] ||
+    ownerRows[0].entry_kind !== "note" ||
+    ownerRows[0].destination_id !== input.itemId
+  )
+    throw new AssetStorageError(
+      "asset-checksum-mismatch",
+      "Attachment owner does not match the canonical synthetic note destination.",
+    );
+  const leaseRows = await tx.unsafe(
+    "SELECT state, lease_owner, lease_fence, expires_at, byte_size, (expires_at > now()) AS lease_active FROM import_blob_leases WHERE owner_key='local' AND batch_id=$1 AND checksum_sha256=$2 FOR UPDATE",
+    [input.batchId, valid.checksumSha256],
+  );
+  const lease = leaseRows[0];
+  if (
+    !lease ||
+    lease.lease_owner !== input.leaseOwner ||
+    safeDatabaseInteger(lease.lease_fence, "attachment lease fence") !==
+      input.leaseFence ||
+    safeDatabaseInteger(lease.byte_size, "attachment lease byte size") !==
+      valid.byteSize ||
+    !["pending", "published"].includes(String(lease.state)) ||
+    lease.lease_active !== true
+  )
+    throw new AssetStorageError("asset-missing", "Attachment lease is stale.");
+  const ledgerRows = await tx.unsafe(
+    "SELECT byte_size, state FROM content_asset_blobs WHERE owner_key='local' AND checksum_sha256=$1 FOR SHARE",
+    [valid.checksumSha256],
+  );
+  const ledger = ledgerRows[0];
+  if (
+    !ledger ||
+    ledger.state !== "published" ||
+    safeDatabaseInteger(ledger.byte_size, "asset ledger byte size") !==
+      valid.byteSize
+  )
+    throw new AssetStorageError(
+      "asset-missing",
+      "Publish and verify asset bytes before committing attachment metadata.",
+    );
+  const bytes = await readPublishedAsset(valid.checksumSha256);
+  if (
+    bytes.byteLength !== valid.byteSize ||
+    detectMediaType(bytes) !== valid.detectedMediaType
+  )
+    throw new AssetStorageError(
+      "asset-checksum-mismatch",
+      "Attachment metadata does not match its published bytes.",
+    );
+  const itemRows = await tx.unsafe(
+    "SELECT id FROM content_items WHERE id=$1 AND owner_key='local' FOR SHARE",
+    [valid.itemId],
+  );
+  if (!itemRows[0]) throw new Error("Library item not found.");
+  const existingRows = await tx.unsafe(
+    "SELECT * FROM content_item_attachments WHERE owner_key='local' AND content_item_id=$1 AND source_key=$2 FOR UPDATE",
+    [valid.itemId, valid.sourceKey],
+  );
+  const mapAttachment = (row: Record<string, unknown>) => {
+    const raw = (snake: string, camel: string) =>
+      row[snake] !== undefined ? row[snake] : row[camel];
+    return {
+      ...row,
+      ownerKey: raw("owner_key", "ownerKey"),
+      contentItemId: raw("content_item_id", "contentItemId"),
+      sourceKey: raw("source_key", "sourceKey"),
+      originalReference: raw("original_reference", "originalReference"),
+      sourceMediaType: raw("source_media_type", "sourceMediaType"),
+      detectedMediaType: raw("detected_media_type", "detectedMediaType"),
+      checksumSha256: raw("checksum_sha256", "checksumSha256"),
+      byteSize: safeDatabaseInteger(
+        raw("byte_size", "byteSize"),
+        "attachment byte size",
+      ),
+      position: safeDatabaseInteger(
+        raw("position", "position"),
+        "attachment position",
+      ),
+      caption: raw("caption", "caption"),
+      version: safeDatabaseInteger(
+        raw("version", "version"),
+        "attachment version",
+      ),
+      createdAt: raw("created_at", "createdAt"),
+      updatedAt: raw("updated_at", "updatedAt"),
+    } as ContentItemAttachment;
+  };
+  const existing = existingRows[0]
+    ? mapAttachment(existingRows[0] as Record<string, unknown>)
+    : undefined;
+  const same = (row: ContentItemAttachment) =>
+    row.originalReference === valid.originalReference &&
+    row.sourceMediaType === (valid.sourceMediaType ?? null) &&
+    row.detectedMediaType === valid.detectedMediaType &&
+    row.checksumSha256 === valid.checksumSha256 &&
+    row.byteSize === valid.byteSize &&
+    row.position === valid.position &&
+    row.caption === (valid.caption ?? null);
+  if (existing) {
+    if (existing.id !== input.attachmentId)
+      throw new Error(
+        "Attachment source key already exists with a different identity.",
+      );
+    if (!same(existing))
+      throw new Error(
+        "Attachment source key already exists with different metadata.",
+      );
+    return existing;
+  }
+  const inserted = await tx.unsafe(
+    "INSERT INTO content_item_attachments (id, owner_key, content_item_id, source_key, original_reference, source_media_type, detected_media_type, checksum_sha256, byte_size, position, caption, version) SELECT $1,'local',$2,$3,$4,$5,$6,$7,$8,$9,$10,1 WHERE EXISTS (SELECT 1 FROM import_blob_leases WHERE owner_key='local' AND batch_id=$11 AND checksum_sha256=$7 AND lease_owner=$12 AND lease_fence=$13 AND state IN ('pending','published') AND expires_at > now()) ON CONFLICT (owner_key, content_item_id, source_key) DO NOTHING RETURNING *",
+    [
+      input.attachmentId,
+      valid.itemId,
+      valid.sourceKey,
+      valid.originalReference,
+      valid.sourceMediaType ?? null,
+      valid.detectedMediaType,
+      valid.checksumSha256,
+      valid.byteSize,
+      valid.position,
+      valid.caption ?? null,
+      input.batchId,
+      input.leaseOwner,
+      input.leaseFence,
+    ],
+  );
+  if (!inserted[0]) {
+    const leaseCheck = await tx.unsafe<{ lease_active: boolean }[]>(
+      "SELECT (expires_at > now()) AS lease_active FROM import_blob_leases WHERE owner_key='local' AND batch_id=$1 AND checksum_sha256=$2 AND lease_owner=$3 AND lease_fence=$4 AND state IN ('pending','published') FOR SHARE",
+      [input.batchId, valid.checksumSha256, input.leaseOwner, input.leaseFence],
+    );
+    if (leaseCheck[0]?.lease_active !== true)
+      throw new AssetStorageError(
+        "asset-missing",
+        "Attachment lease is stale.",
+      );
+  }
+  if (inserted[0]) return mapAttachment(inserted[0] as Record<string, unknown>);
+  const replayRows = await tx.unsafe(
+    "SELECT * FROM content_item_attachments WHERE owner_key='local' AND content_item_id=$1 AND source_key=$2 FOR UPDATE",
+    [valid.itemId, valid.sourceKey],
+  );
+  const replay = replayRows[0]
+    ? mapAttachment(replayRows[0] as Record<string, unknown>)
+    : undefined;
+  if (replay && replay.id === input.attachmentId && same(replay)) return replay;
+  if (replay && replay.id !== input.attachmentId)
+    throw new Error(
+      "Attachment source key already exists with a different identity.",
+    );
+  throw new Error("Attachment replay conflicts with existing metadata.");
 }
 
 export async function getContentItemAttachment(

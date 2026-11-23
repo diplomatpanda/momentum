@@ -30,6 +30,7 @@ const MIN_LEASE_MS = 1_000;
 const MAX_LEASE_MS = 15 * 60 * 1_000;
 const TERMINAL_BATCH_STATES = new Set(["applied", "rolled_back", "blocked"]);
 type DatabaseInteger = number | string | bigint;
+type DatabaseTimestamp = Date | string;
 
 function safeDatabaseInteger(value: DatabaseInteger, label: string) {
   let parsed: number;
@@ -45,6 +46,22 @@ function safeDatabaseInteger(value: DatabaseInteger, label: string) {
     parsed = value;
   }
   if (!Number.isSafeInteger(parsed) || parsed < 0)
+    throw new Error(`Invalid ${label} from the database.`);
+  return parsed;
+}
+
+function safeDatabaseTimestamp(value: DatabaseTimestamp | null, label: string) {
+  if (value === null) return null;
+  if (typeof value !== "string" && !(value instanceof Date))
+    throw new Error(`Invalid ${label} from the database.`);
+  if (
+    typeof value === "string" &&
+    !/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(value)
+  )
+    throw new Error(`Invalid ${label} from the database.`);
+  const parsed =
+    value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  if (!Number.isFinite(parsed.getTime()))
     throw new Error(`Invalid ${label} from the database.`);
   return parsed;
 }
@@ -74,15 +91,17 @@ type RawBatch = {
   actual_counts: Record<string, number>;
   lease_owner: string | null;
   lease_fence: DatabaseInteger;
-  lease_expires_at: Date | null;
+  lease_expires_at: DatabaseTimestamp | null;
   apply_receipt_checksum: string | null;
   rollback_receipt_checksum: string | null;
-  created_at: Date;
-  applied_at: Date | null;
-  reconciled_at: Date | null;
-  rolled_back_at: Date | null;
-  updated_at: Date;
+  created_at: DatabaseTimestamp;
+  applied_at: DatabaseTimestamp | null;
+  reconciled_at: DatabaseTimestamp | null;
+  rolled_back_at: DatabaseTimestamp | null;
+  updated_at: DatabaseTimestamp;
 };
+
+type RawBatchWithLeaseClock = RawBatch & { lease_active: boolean };
 
 type RawEntry = {
   id: string;
@@ -109,8 +128,8 @@ type RawEntry = {
   retry_class: string | null;
   operation_receipt_checksum: string | null;
   blob_checksum_sha256: string | null;
-  created_at: Date;
-  updated_at: Date;
+  created_at: DatabaseTimestamp;
+  updated_at: DatabaseTimestamp;
 };
 
 type RawLease = {
@@ -120,13 +139,13 @@ type RawLease = {
   lease_owner: string;
   lease_fence: DatabaseInteger;
   state: string;
-  expires_at: Date;
-  renewed_at: Date;
+  expires_at: DatabaseTimestamp;
+  renewed_at: DatabaseTimestamp;
   byte_size: DatabaseInteger;
   source_checksum: string;
   source_key: string;
-  created_at: Date;
-  updated_at: Date;
+  created_at: DatabaseTimestamp;
+  updated_at: DatabaseTimestamp;
 };
 
 type RawReceipt = {
@@ -141,7 +160,7 @@ type RawReceipt = {
   result: string;
   reason_code: string | null;
   receipt_checksum: string;
-  created_at: Date;
+  created_at: DatabaseTimestamp;
 };
 
 function mapBatch(row: RawBatch): ImportBatch {
@@ -164,14 +183,29 @@ function mapBatch(row: RawBatch): ImportBatch {
       row.lease_fence,
       "import batch lease fence",
     ),
-    leaseExpiresAt: row.lease_expires_at,
+    leaseExpiresAt: safeDatabaseTimestamp(
+      row.lease_expires_at,
+      "import batch lease expiry",
+    ),
     applyReceiptChecksum: row.apply_receipt_checksum,
     rollbackReceiptChecksum: row.rollback_receipt_checksum,
-    createdAt: row.created_at,
-    appliedAt: row.applied_at,
-    reconciledAt: row.reconciled_at,
-    rolledBackAt: row.rolled_back_at,
-    updatedAt: row.updated_at,
+    createdAt: safeDatabaseTimestamp(
+      row.created_at,
+      "import batch created_at",
+    )!,
+    appliedAt: safeDatabaseTimestamp(row.applied_at, "import batch applied_at"),
+    reconciledAt: safeDatabaseTimestamp(
+      row.reconciled_at,
+      "import batch reconciled_at",
+    ),
+    rolledBackAt: safeDatabaseTimestamp(
+      row.rolled_back_at,
+      "import batch rolled_back_at",
+    ),
+    updatedAt: safeDatabaseTimestamp(
+      row.updated_at,
+      "import batch updated_at",
+    )!,
   };
 }
 
@@ -201,8 +235,14 @@ function mapEntry(row: RawEntry): ImportLedgerEntry {
     retryClass: row.retry_class,
     operationReceiptChecksum: row.operation_receipt_checksum,
     blobChecksumSha256: row.blob_checksum_sha256,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: safeDatabaseTimestamp(
+      row.created_at,
+      "ledger entry created_at",
+    )!,
+    updatedAt: safeDatabaseTimestamp(
+      row.updated_at,
+      "ledger entry updated_at",
+    )!,
   };
 }
 
@@ -214,13 +254,13 @@ function mapLease(row: RawLease): ImportBlobLease {
     leaseOwner: row.lease_owner,
     leaseFence: safeDatabaseInteger(row.lease_fence, "blob lease fence"),
     state: row.state,
-    expiresAt: row.expires_at,
-    renewedAt: row.renewed_at,
+    expiresAt: safeDatabaseTimestamp(row.expires_at, "blob lease expiry")!,
+    renewedAt: safeDatabaseTimestamp(row.renewed_at, "blob lease renewed_at")!,
     byteSize: safeDatabaseInteger(row.byte_size, "blob lease byte size"),
     sourceChecksum: row.source_checksum,
     sourceKey: row.source_key,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    createdAt: safeDatabaseTimestamp(row.created_at, "blob lease created_at")!,
+    updatedAt: safeDatabaseTimestamp(row.updated_at, "blob lease updated_at")!,
   };
 }
 
@@ -237,7 +277,7 @@ function mapReceipt(row: RawReceipt): ImportOperationReceipt {
     result: row.result,
     reasonCode: row.reason_code,
     receiptChecksum: row.receipt_checksum,
-    createdAt: row.created_at,
+    createdAt: safeDatabaseTimestamp(row.created_at, "receipt created_at")!,
   };
 }
 
@@ -300,11 +340,12 @@ export async function assertSyntheticBatchLeaseInTransaction(
   tx: TransactionSql,
   input: { batchId: string; leaseOwner: string; leaseFence: number },
 ) {
-  const rows = await tx.unsafe<RawBatch[]>(
-    "SELECT * FROM import_batches WHERE id=$1 AND owner_key='local' FOR UPDATE",
+  const rows = await tx.unsafe<RawBatchWithLeaseClock[]>(
+    "SELECT *, (lease_expires_at IS NOT NULL AND lease_expires_at > now()) AS lease_active FROM import_batches WHERE id=$1 AND owner_key='local' FOR UPDATE",
     [input.batchId],
   );
-  const batch = rows[0] ? mapBatch(rows[0]) : undefined;
+  const row = rows[0];
+  const batch = row ? mapBatch(row) : undefined;
   if (
     !batch ||
     !["applying", "reconciling"].includes(batch.state) ||
@@ -312,7 +353,7 @@ export async function assertSyntheticBatchLeaseInTransaction(
     batch.leaseOwner !== input.leaseOwner ||
     batch.leaseFence !== input.leaseFence ||
     !batch.leaseExpiresAt ||
-    batch.leaseExpiresAt.getTime() <= Date.now()
+    row.lease_active !== true
   )
     throw new SyntheticImportLeaseError(
       TERMINAL_BATCH_STATES.has(batch?.state ?? "")
@@ -444,27 +485,26 @@ export async function claimSyntheticBatchLeaseInTransaction(
   leaseDuration(input.leaseMs);
   if (!input.leaseOwner || input.leaseOwner.length > 200)
     throw new Error("Invalid synthetic import lease owner.");
-  const rows = await tx.unsafe<RawBatch[]>(
-    "SELECT * FROM import_batches WHERE id=$1 AND owner_key='local' FOR UPDATE",
+  const rows = await tx.unsafe<RawBatchWithLeaseClock[]>(
+    "SELECT *, (lease_expires_at IS NOT NULL AND lease_expires_at > now()) AS lease_active FROM import_batches WHERE id=$1 AND owner_key='local' FOR UPDATE",
     [input.batchId],
   );
-  const batch = rows[0] ? mapBatch(rows[0]) : undefined;
+  const row = rows[0];
+  const batch = row ? mapBatch(row) : undefined;
   if (!batch) throw new SyntheticImportLeaseError("batch-conflict");
   if (TERMINAL_BATCH_STATES.has(batch.state))
     throw new SyntheticImportLeaseError("batch-conflict");
-  const now = Date.now();
   if (
     batch.leaseOwner &&
     batch.leaseOwner !== input.leaseOwner &&
-    batch.leaseExpiresAt &&
-    batch.leaseExpiresAt.getTime() > now
+    row.lease_active === true
   )
     throw new SyntheticImportLeaseError("batch-conflict");
-  const expires = new Date(now + input.leaseMs).toISOString();
   const updated = await tx.unsafe<RawBatch[]>(
-    "UPDATE import_batches SET state='applying', lease_owner=$1, lease_fence=lease_fence+1, lease_expires_at=$2, updated_at=$2 WHERE id=$3 RETURNING *",
-    [input.leaseOwner, expires, input.batchId],
+    "UPDATE import_batches SET state='applying', lease_owner=$1, lease_fence=lease_fence+1, lease_expires_at=now() + ($2::double precision * interval '1 millisecond'), updated_at=now() WHERE id=$3 AND owner_key='local' AND state IN ('pending','applying','reconciling') AND (lease_owner IS NULL OR lease_owner=$1 OR lease_expires_at <= now()) RETURNING *",
+    [input.leaseOwner, input.leaseMs, input.batchId],
   );
+  if (!updated[0]) throw new SyntheticImportLeaseError("batch-conflict");
   return mapBatch(updated[0]);
 }
 
@@ -506,10 +546,9 @@ export async function renewSyntheticBatchLeaseInTransaction(
 ) {
   leaseDuration(input.leaseMs);
   await assertSyntheticBatchLeaseInTransaction(tx, input);
-  const expires = new Date(Date.now() + input.leaseMs).toISOString();
   const updated = await tx.unsafe<RawBatch[]>(
-    "UPDATE import_batches SET lease_expires_at=$1, updated_at=$1 WHERE id=$2 AND owner_key='local' AND lease_owner=$3 AND lease_fence=$4 AND lease_expires_at > now() RETURNING *",
-    [expires, input.batchId, input.leaseOwner, input.leaseFence],
+    "UPDATE import_batches SET lease_expires_at=now() + ($1::double precision * interval '1 millisecond'), updated_at=now() WHERE id=$2 AND owner_key='local' AND lease_owner=$3 AND lease_fence=$4 AND lease_expires_at > now() RETURNING *",
+    [input.leaseMs, input.batchId, input.leaseOwner, input.leaseFence],
   );
   if (!updated[0]) throw new SyntheticImportLeaseError("stale-fence");
   return mapBatch(updated[0]);
@@ -529,10 +568,9 @@ export async function acquireSyntheticBlobLeaseInTransaction(
   },
 ) {
   leaseDuration(input.leaseMs);
-  const expires = new Date(Date.now() + input.leaseMs).toISOString();
   await assertSyntheticBatchLeaseInTransaction(tx, input);
-  const rows = await tx.unsafe<RawLease[]>(
-    "SELECT * FROM import_blob_leases WHERE owner_key='local' AND batch_id=$1 AND checksum_sha256=$2 FOR UPDATE",
+  const rows = await tx.unsafe<(RawLease & { lease_active: boolean })[]>(
+    "SELECT *, (expires_at > now()) AS lease_active FROM import_blob_leases WHERE owner_key='local' AND batch_id=$1 AND checksum_sha256=$2 FOR UPDATE",
     [input.batchId, input.checksumSha256],
   );
   if (rows[0]) {
@@ -542,19 +580,19 @@ export async function acquireSyntheticBlobLeaseInTransaction(
     if (
       current.leaseOwner !== input.leaseOwner ||
       current.leaseFence !== input.leaseFence ||
-      current.expiresAt.getTime() <= Date.now()
+      rows[0].lease_active !== true
     )
       throw new SyntheticImportLeaseError("stale-fence");
     return current;
   }
   const inserted = await tx.unsafe<RawLease[]>(
-    "INSERT INTO import_blob_leases (owner_key, batch_id, checksum_sha256, lease_owner, lease_fence, state, expires_at, renewed_at, byte_size, source_checksum, source_key) VALUES ('local',$1,$2,$3,$4,'pending',$5,$5,$6,$7,$8) RETURNING *",
+    "INSERT INTO import_blob_leases (owner_key, batch_id, checksum_sha256, lease_owner, lease_fence, state, expires_at, renewed_at, byte_size, source_checksum, source_key) VALUES ('local',$1,$2,$3,$4,'pending',now() + ($5::double precision * interval '1 millisecond'),now(),$6,$7,$8) RETURNING *",
     [
       input.batchId,
       input.checksumSha256,
       input.leaseOwner,
       input.leaseFence,
-      expires,
+      input.leaseMs,
       input.byteSize,
       input.sourceChecksum,
       input.sourceKey,

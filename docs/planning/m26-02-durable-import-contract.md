@@ -1,15 +1,15 @@
 # M26-02 — Durable synthetic import contract
 
-Status: bounded ledger and authority boundary implemented; canonical apply and
-authorized rollback handlers remain future work pending independent boundary
-approval.
+Status: bounded ledger and authority boundary, canonical note/link and
+attachment apply, and the synthetic project/quest workspace apply slice are
+implemented. Authorized rollback handlers remain future work pending an
+independent boundary review.
 
 This document defines the smallest durable boundary for the M8/M26 baseline
-fixture. The current implementation does not read a vault, import a
-workspace, create canonical records, or publish an asset. The only current
-input boundary is
-`prepareVaultImportPlan` in `scripts/vault/preflight.mjs`; that function
-validates the exact M26-01 report and returns a bounded in-memory plan.
+fixture. The apply services consume the reviewed plan; they do not read a
+vault or invoke providers. The input boundary is
+`prepareVaultImportPlan` in `scripts/vault/preflight.mjs`, which validates the
+exact M26-01 report and returns a bounded in-memory plan.
 
 ## Fixture and identity contract
 
@@ -72,15 +72,18 @@ relation row ID and source-file checksum; it does not duplicate graph state.
 ## Minimal durable records (provisional migration 0026)
 
 Migration `0026_synthetic_import_ledger.sql` is present as the reviewed
-synthetic-only ledger boundary. It does not authorize canonical apply or
-rollback behavior.
+synthetic-only ledger boundary. It authorizes only the reviewed synthetic
+canonical and workspace apply slices; rollback behavior remains out of scope.
 
 The implementation now includes the synthetic-only ledger schema, immutable
 fixture descriptor, permission snapshot, fenced batch/lease mutations,
-receipt identity checks, and the stable opaque attachment-key helper used by
-fixture validation. These are boundary proofs only. Canonical attachment
-registration, the full apply service, and its explicitly authorized rollback
-handler are future work and must not be inferred from this ledger.
+receipt identity checks, canonical note/link and attachment binding checks,
+and project/quest workspace materialization. Workspace replay preserves later
+title/notes edits, but verifies the committed destination still exists and a
+quest remains under its recorded project before any write. Immutable
+after-snapshots retain the mutable workspace fields, a checksum, and the
+observed version for a future compare-and-rollback handler. Rollback remains
+future work and must not be inferred from the apply services.
 
 ### `import_batches`
 
@@ -443,6 +446,21 @@ ordered attachment references; `pilot.json` provides the two projects, task
 keys, shared-source edges, Embed Note ownership, and ambiguous candidates; and
 the fixture tests provide the repeatability and fail-closed checks. Until then,
 the design is not evidence of an applied import.
+
+## R16 forward-port boundary
+
+The R16 forward port adds only transaction-level DAL helpers and synthetic
+fixture tests. It does not add a numbered migration, import route, worker
+allowlist, provider call, real vault read, live asset root, or push. The exact
+R16 0026 receipt tuple, append-only trigger, composite batch/entry/sequence
+foreign key, M20 empty-ledger restore gate, and existing People, Memories, and
+Collections inventory remain unchanged.
+
+The public product/runtime surfaces still do not invoke these writers. The
+attachment filesystem publication boundary is necessarily outside the database
+transaction; a publication that is followed by a rolled-back transaction is
+retained for quarantine/classification and is not silently deleted. Disposable
+PostgreSQL evidence remains required before any broader release claim.
 
 ## Review gates before implementation
 

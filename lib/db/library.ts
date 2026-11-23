@@ -11,6 +11,86 @@ export type CreateContentInput = {
   requestId: string;
 };
 
+export type CreateCanonicalNoteInput = {
+  id: string;
+  requestId: string;
+  title: string;
+  body: string;
+  originalBody?: string;
+  userComment?: string | null;
+  originalUserComment?: string | null;
+};
+
+type TransactionSql = ReturnType<typeof getDb>["sql"];
+
+function mapContentItemRow(row: Record<string, unknown>): ContentItem {
+  const raw = (snake: string, camel: string) =>
+    row[snake] !== undefined ? row[snake] : row[camel];
+  return {
+    ...row,
+    ownerKey: raw("owner_key", "ownerKey"),
+    requestId: raw("request_id", "requestId"),
+    originalUrl: raw("original_url", "originalUrl"),
+    userComment: raw("user_comment", "userComment"),
+    originalBody: raw("original_body", "originalBody"),
+    originalUserComment: raw("original_user_comment", "originalUserComment"),
+    capturedAt: raw("captured_at", "capturedAt"),
+    archivedAt: raw("archived_at", "archivedAt"),
+    createdAt: raw("created_at", "createdAt"),
+    updatedAt: raw("updated_at", "updatedAt"),
+  } as ContentItem;
+}
+
+/**
+ * Insert or replay a deterministic synthetic-import Note inside a caller's
+ * transaction. This is intentionally Note-only; live capture keeps using
+ * createContentItem and its random idempotency record.
+ */
+export async function createCanonicalNoteInTransaction(
+  tx: TransactionSql,
+  input: CreateCanonicalNoteInput,
+) {
+  if (!input.id || !input.requestId || !input.title.trim())
+    throw new Error("Canonical Note identity and title are required.");
+  if (!input.body) throw new Error("Canonical Note body is required.");
+  const now = new Date().toISOString();
+  const inserted = await tx`
+    INSERT INTO content_items
+      (id, owner_key, request_id, kind, title, body, original_body,
+       original_url, user_comment, original_user_comment, status,
+       captured_at, created_at, updated_at, version)
+    VALUES
+      (${input.id}, 'local', ${input.requestId}, 'Note', ${input.title},
+       ${input.body}, ${input.originalBody ?? input.body}, NULL,
+       ${input.userComment ?? null}, ${input.originalUserComment ?? input.userComment ?? null},
+       'active', ${now}, ${now}, ${now}, 1)
+    ON CONFLICT (request_id) DO NOTHING
+    RETURNING *
+  `;
+  if (inserted[0])
+    return { item: mapContentItemRow(inserted[0]), created: true };
+  const existing = await tx`
+    SELECT * FROM content_items
+    WHERE owner_key='local' AND request_id=${input.requestId}
+    FOR UPDATE
+  `;
+  const row = existing[0]
+    ? mapContentItemRow(existing[0] as Record<string, unknown>)
+    : undefined;
+  if (
+    !row ||
+    row.id !== input.id ||
+    row.kind !== "Note" ||
+    row.title !== input.title ||
+    row.body !== input.body ||
+    (row.originalBody ?? row.body) !== (input.originalBody ?? input.body) ||
+    row.userComment !== (input.userComment ?? null) ||
+    row.status !== "active"
+  )
+    throw new Error("Canonical Note request already binds different content.");
+  return { item: row, created: false };
+}
+
 function titleFor(text: string) {
   const firstLine = text.split(/\r?\n/, 1)[0]?.trim() || "Saved capture";
   return firstLine.length > 120 ? `${firstLine.slice(0, 117)}…` : firstLine;
