@@ -74,6 +74,7 @@ export function WorkspaceForm({
   title,
   opener,
   onClose,
+  onDismiss,
   children,
   submitLabel,
   submitDisabled = false,
@@ -82,6 +83,7 @@ export function WorkspaceForm({
   title: string;
   opener: HTMLElement | null;
   onClose: () => void;
+  onDismiss?: () => void;
   children: ReactNode;
   submitLabel: string;
   submitDisabled?: boolean;
@@ -91,8 +93,8 @@ export function WorkspaceForm({
   const operation = useRef<{ input: string; id: string } | null>(null);
   const saving = useRef(false);
   const close = useCallback(() => {
-    if (!saving.current) onClose();
-  }, [onClose]);
+    if (!saving.current) (onDismiss ?? onClose)();
+  }, [onClose, onDismiss]);
   return (
     <Dialog
       title={title}

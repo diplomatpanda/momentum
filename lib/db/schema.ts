@@ -4,10 +4,14 @@ import {
   timestamp,
   uuid,
   integer,
+  bigint,
   index,
   jsonb,
   boolean,
   primaryKey,
+  date as pgDate,
+  unique,
+  foreignKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -45,6 +49,76 @@ export const contentItems = pgTable(
 
 export type ContentItem = typeof contentItems.$inferSelect;
 
+export const contentAssetBlobs = pgTable(
+  "content_asset_blobs",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    checksumSha256: text("checksum_sha256").notNull(),
+    byteSize: bigint("byte_size", { mode: "number" }).notNull(),
+    state: text("state").notNull(),
+    stagingName: text("staging_name"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.ownerKey, table.checksumSha256] }),
+  }),
+);
+
+export type ContentAssetBlob = typeof contentAssetBlobs.$inferSelect;
+
+export const contentItemAttachments = pgTable(
+  "content_item_attachments",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    contentItemId: uuid("content_item_id")
+      .notNull()
+      .references(() => contentItems.id, { onDelete: "cascade" }),
+    sourceKey: text("source_key").notNull(),
+    originalReference: text("original_reference").notNull(),
+    sourceMediaType: text("source_media_type"),
+    detectedMediaType: text("detected_media_type").notNull(),
+    checksumSha256: text("checksum_sha256").notNull(),
+    byteSize: bigint("byte_size", { mode: "number" }).notNull(),
+    position: integer("position").notNull(),
+    caption: text("caption"),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    blobFk: foreignKey({
+      columns: [table.ownerKey, table.checksumSha256],
+      foreignColumns: [
+        contentAssetBlobs.ownerKey,
+        contentAssetBlobs.checksumSha256,
+      ],
+      name: "content_item_attachments_blob_fk",
+    }),
+    itemPositionIdx: index("content_item_attachments_item_position_idx").on(
+      table.ownerKey,
+      table.contentItemId,
+      table.position,
+    ),
+    checksumIdx: index("content_item_attachments_checksum_idx").on(
+      table.ownerKey,
+      table.checksumSha256,
+    ),
+  }),
+);
+
+export type ContentItemAttachment = typeof contentItemAttachments.$inferSelect;
+
 export const projects = pgTable("projects", {
   id: uuid("id").primaryKey(),
   ownerKey: text("owner_key").notNull().default("local"),
@@ -76,6 +150,36 @@ export const quests = pgTable("quests", {
   version: integer("version").notNull().default(1),
   sourceItemId: uuid("source_item_id"),
 });
+
+export const weeklyWeeks = pgTable(
+  "weekly_weeks",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    weekStart: pgDate("week_start", { mode: "string" }).notNull(),
+    version: integer("version").notNull().default(1),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.ownerKey, table.weekStart] }),
+  }),
+);
+
+export const weeklyQuestMemberships = pgTable(
+  "weekly_quest_memberships",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    weekStart: pgDate("week_start", { mode: "string" }).notNull(),
+    questId: uuid("quest_id")
+      .notNull()
+      .references(() => quests.id, { onDelete: "restrict" }),
+    position: integer("position").notNull(),
+  },
+  (table) => ({
+    primary: primaryKey({
+      columns: [table.ownerKey, table.weekStart, table.questId],
+    }),
+    position: unique().on(table.ownerKey, table.weekStart, table.position),
+  }),
+);
 
 export const questPrerequisites = pgTable("quest_prerequisites", {
   id: uuid("id").primaryKey(),
