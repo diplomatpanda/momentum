@@ -156,9 +156,8 @@ test(
         alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
       });
       const { getDb } = await jiti.import("../lib/db/client.ts");
-      const { coordinatorHttpHandlers } = await jiti.import(
-        "../lib/coordinator-http.ts",
-      );
+      const { coordinatorHttpHandlers, readCoordinatorHttpReview } =
+        await jiti.import("../lib/coordinator-http.ts");
       const {
         getLiveMovementPreflight,
         submitLiveMovement,
@@ -264,6 +263,8 @@ test(
             request,
             runId,
           );
+          if (action === "get" && response.status === 503)
+            await readCoordinatorHttpReview(runId);
           const body = await response.json();
           assert.equal(
             response.status,
