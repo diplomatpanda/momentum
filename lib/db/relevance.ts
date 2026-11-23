@@ -275,6 +275,7 @@ export async function decideRelevanceSuggestion(
       now()
     )
     ON CONFLICT (owner_key, signal_id) DO UPDATE SET
+      request_id=EXCLUDED.request_id,
       decision=EXCLUDED.decision,
       evidence_fingerprint=EXCLUDED.evidence_fingerprint,
       cooldown_until=EXCLUDED.cooldown_until,
