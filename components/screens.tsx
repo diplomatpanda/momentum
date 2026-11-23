@@ -521,7 +521,7 @@ export function CrewScreen({
   );
 }
 
-type LibraryTab = "Discover" | "Browse" | "Notes" | "Archived";
+type LibraryTab = "Discover" | "Browse" | "Notes" | "Archived" | "People";
 
 export function LibraryScreen({
   onOpenItem,
@@ -536,6 +536,7 @@ export function LibraryScreen({
   realOnly = false,
   includeDiscover = false,
   discoverContent,
+  peopleContent,
 }: {
   onOpenItem?: (item: LibraryItem) => void;
   onCapture?: () => void;
@@ -545,6 +546,7 @@ export function LibraryScreen({
   onTabChange?: (value: LibraryTab) => void;
   includeDiscover?: boolean;
   discoverContent?: ReactNode;
+  peopleContent?: ReactNode;
   capturesLoading?: boolean;
   capturesError?: string | null;
   onRetry?: () => void;
@@ -555,10 +557,13 @@ export function LibraryScreen({
   const [selectedTab, setTab] = useState<LibraryTab | null>(null);
   const tab =
     savedTab ?? selectedTab ?? (captures.length ? "Browse" : "Discover");
-  const tabs: readonly LibraryTab[] =
-    realOnly && !includeDiscover
-      ? ["Browse", "Notes", "Archived"]
-      : ["Discover", "Browse", "Notes", "Archived"];
+  const tabs: readonly LibraryTab[] = realOnly
+    ? includeDiscover
+      ? ["Discover", "Browse", "Notes", "Archived", "People"]
+      : ["Browse", "Notes", "Archived", "People"]
+    : includeDiscover
+      ? ["Discover", "Browse", "Notes", "Archived"]
+      : ["Browse", "Notes", "Archived"];
   const selectTab = (value: LibraryTab) => {
     if (onTabChange) onTabChange(value);
     else setTab(value);
@@ -676,7 +681,16 @@ export function LibraryScreen({
           </button>
         </section>
       )}
-      {tab !== "Discover" && (
+      {tab === "People" && (
+        <div
+          id="library-panel"
+          role="tabpanel"
+          aria-labelledby="library-tab-People"
+        >
+          {peopleContent}
+        </div>
+      )}
+      {tab !== "Discover" && tab !== "People" && (
         <div
           className={
             realOnly ? "library-grid saved-library-grid" : "library-grid"
@@ -776,6 +790,7 @@ export function LibraryScreen({
       )}
       {!capturesLoading &&
         !capturesError &&
+        tab !== "People" &&
         (!realOnly || !sessionCaptures.length) && (
           <div className="empty-note">
             <strong>
