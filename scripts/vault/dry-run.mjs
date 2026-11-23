@@ -295,12 +295,15 @@ async function collectFiles(snapshot) {
 }
 
 function frontmatter(text) {
-  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
-  if (lines[0]?.trim() !== "---") return { body: text, values: {} };
+  const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const source = bom ? text.slice(1) : text;
+  const lines = source.split(/\r?\n/);
+  if (lines[0]?.trim() !== "---")
+    return { body: text, bodyStart: 0, values: {} };
   const end = lines.findIndex(
     (line, index) => index > 0 && /^\s*(?:---|\.\.\.)\s*$/.test(line),
   );
-  if (end < 0) return { body: text, values: {} };
+  if (end < 0) return { body: text, bodyStart: 0, values: {} };
   const values = {};
   for (let index = 1; index < end; index += 1) {
     const match = /^\s*([A-Za-z][\w-]*)\s*:\s*(.*?)\s*$/.exec(lines[index]);
@@ -327,32 +330,49 @@ function frontmatter(text) {
     }
     values[name] = value;
   }
-  return { body: lines.slice(end + 1).join("\n"), values };
+  let bodyStart = 0;
+  for (let index = 0; index <= end; index += 1) {
+    bodyStart += lines[index].length;
+    if (index < end) bodyStart += source[bodyStart] === "\r" ? 2 : 1;
+  }
+  if (source[bodyStart] === "\r" && source[bodyStart + 1] === "\n")
+    bodyStart += 2;
+  else if (source[bodyStart] === "\n" || source[bodyStart] === "\r")
+    bodyStart += 1;
+  bodyStart += bom.length;
+  return { body: text.slice(bodyStart), bodyStart, values };
 }
 
 function visibleMarkdown(text) {
   const masked = text
     .replace(/<!--[\s\S]*?-->/g, (match) => match.replace(/[^\n]/g, " "))
     .replace(/%%[\s\S]*?%%/g, (match) => match.replace(/[^\n]/g, " "));
-  const lines = masked.split(/\r?\n/);
+  const lines = masked.split(/(\r\n|\n|\r)/);
   const visible = [];
   let fence = null;
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index += 2) {
+    const line = lines[index];
+    const separator = lines[index + 1] ?? "";
     const open = /^\s*(`{3,}|~{3,})/.exec(line);
     if (!fence && open) {
       fence = { ch: open[1][0], n: open[1].length };
-      visible.push("");
+      visible.push(line.replace(/[^\r\n]/g, " "), separator);
       continue;
     }
     if (fence) {
       if (new RegExp(`^\\s*${fence.ch}{${fence.n},}\\s*$`).test(line))
         fence = null;
-      visible.push("");
+      visible.push(line.replace(/[^\r\n]/g, " "), separator);
       continue;
     }
-    visible.push(line.replace(/(`+)([\s\S]*?)\1/g, ""));
+    visible.push(
+      line.replace(/(`+)([\s\S]*?)\1/g, (match) =>
+        match.replace(/[^\r\n]/g, " "),
+      ),
+      separator,
+    );
   }
-  return visible.join("\n");
+  return visible.join("");
 }
 
 function taskRows(body) {
@@ -375,7 +395,8 @@ function taskRows(body) {
 }
 
 function splitLink(raw) {
-  const cleanRaw = clean(raw);
+  const authored = String(raw ?? "");
+  const cleanRaw = clean(authored);
   const pipe = cleanRaw.indexOf("|");
   const target = pipe < 0 ? cleanRaw : cleanRaw.slice(0, pipe).trim();
   const label = pipe < 0 ? null : cleanRaw.slice(pipe + 1).trim();
@@ -384,17 +405,47 @@ function splitLink(raw) {
     target: hash < 0 ? target : target.slice(0, hash),
     fragment: hash < 0 ? null : target.slice(hash + 1),
     label,
+    rawTarget: hash < 0 ? target : target.slice(0, hash),
+    rawFragment: hash < 0 ? null : target.slice(hash + 1),
+    rawLabel: label,
   };
 }
 
-function extractLinks(body) {
+function locator(text, index) {
+  const before = text.slice(0, index);
+  const line = (before.match(/\n/g) ?? []).length + 1;
+  const lastBreak = Math.max(
+    before.lastIndexOf("\n"),
+    before.lastIndexOf("\r"),
+  );
+  return `line:${line}:${index - lastBreak - 1}`;
+}
+
+function compareLocators(first, second) {
+  const [, firstLine, firstColumn] = /^line:(\d+):(\d+)$/.exec(first) ?? [];
+  const [, secondLine, secondColumn] = /^line:(\d+):(\d+)$/.exec(second) ?? [];
+  return (
+    Number(firstLine) - Number(secondLine) ||
+    Number(firstColumn) - Number(secondColumn)
+  );
+}
+
+function extractLinks(body, original = body, originalOffset = 0) {
   const wiki = /!?\[\[([^\]\n]+)\]\]/g;
   const inline =
     /!?\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^\s)]+))(?:\s+"[^"\n]*")?\)/g;
   const result = [];
   for (const match of body.matchAll(wiki)) {
     if (body[match.index - 1] !== "\\")
-      result.push({ ...splitLink(match[1]), embedded: match[0][0] === "!" });
+      result.push({
+        ...splitLink(match[1]),
+        embedded: match[0][0] === "!",
+        occurrenceLocator: locator(original, originalOffset + match.index),
+        rawReference: original.slice(
+          originalOffset + match.index,
+          originalOffset + match.index + match[0].length,
+        ),
+      });
   }
   for (const match of body.matchAll(inline)) {
     if (body[match.index - 1] !== "\\")
@@ -402,13 +453,21 @@ function extractLinks(body) {
         ...splitLink(match[2] ?? match[3]),
         label: match[1] || null,
         embedded: match[0][0] === "!",
+        occurrenceLocator: locator(original, originalOffset + match.index),
+        rawReference: original.slice(
+          originalOffset + match.index,
+          originalOffset + match.index + match[0].length,
+        ),
       });
   }
+  result.sort((a, b) =>
+    compareLocators(a.occurrenceLocator, b.occurrenceLocator),
+  );
   return result;
 }
 
 function parseNote(text) {
-  const { body, values } = frontmatter(text);
+  const { body, bodyStart, values } = frontmatter(text);
   const visible = visibleMarkdown(body);
   return {
     explicit:
@@ -419,20 +478,30 @@ function parseNote(text) {
     aliases: [values.aliases, values.alias].flat().map(clean).filter(Boolean),
     anchors: anchorSet(visible),
     tasks: taskRows(visible),
-    links: extractLinks(visible),
+    links: extractLinks(visible, text, bodyStart),
   };
 }
 
 function anchorSet(body) {
   const headings = new Set();
   const blocks = new Set();
+  const duplicateHeadings = new Set();
+  const duplicateBlocks = new Set();
   for (const line of body.split(/\r?\n/)) {
     const heading = /^\s*#+\s+(.+?)\s*#*\s*$/.exec(line);
-    if (heading) headings.add(keyText(heading[1]).replaceAll(" ", "-"));
+    if (heading) {
+      const key = keyText(heading[1]).replaceAll(" ", "-");
+      if (headings.has(key)) duplicateHeadings.add(key);
+      headings.add(key);
+    }
     const block = /\^([A-Za-z0-9_-]+)\s*$/.exec(line);
-    if (block) blocks.add(keyText(block[1]));
+    if (block) {
+      const key = keyText(block[1]);
+      if (blocks.has(key)) duplicateBlocks.add(key);
+      blocks.add(key);
+    }
   }
-  return { headings, blocks };
+  return { headings, blocks, duplicateHeadings, duplicateBlocks };
 }
 
 function sourceFingerprint(files, excluded) {
@@ -648,6 +717,7 @@ function resolveRelationships(files, built) {
         : [];
       const attachmentCandidate =
         media.length === 1 && !possibleNotes.length ? media[0] : null;
+      let anchorStatus = split.fragment ? "missing" : "none";
       let status =
         possibleNotes.length + media.length > 1
           ? "ambiguous"
@@ -669,22 +739,43 @@ function resolveRelationships(files, built) {
       ) {
         const targetNote = possibleNotes[0];
         const fragmentKey = keyText(split.fragment.replace(/^\^/, ""));
-        const anchorFound = split.fragment.startsWith("^")
-          ? targetNote.anchors.blocks.has(fragmentKey)
-          : targetNote.anchors.headings.has(fragmentKey.replaceAll(" ", "-"));
-        if (!anchorFound) {
+        const block = split.fragment.startsWith("^");
+        const anchorKey = block
+          ? fragmentKey
+          : fragmentKey.replaceAll(" ", "-");
+        const anchorFound = block
+          ? targetNote.anchors.blocks.has(anchorKey)
+          : targetNote.anchors.headings.has(anchorKey);
+        const anchorAmbiguous = block
+          ? targetNote.anchors.duplicateBlocks.has(anchorKey)
+          : targetNote.anchors.duplicateHeadings.has(anchorKey);
+        if (anchorAmbiguous) {
+          anchorStatus = "ambiguous";
+          status = "ambiguous";
+          reason = block ? "ambiguous-block" : "ambiguous-heading";
+        } else if (!anchorFound) {
+          anchorStatus = "missing";
           status = "unresolved";
-          reason = split.fragment.startsWith("^")
-            ? "missing-block"
-            : "missing-heading";
+          reason = block ? "missing-block" : "missing-heading";
+        } else {
+          anchorStatus = "resolved";
         }
+      } else if (split.fragment && possibleNotes.length > 1) {
+        anchorStatus = "ambiguous";
       }
       const relation = {
         sourceKey: source.key,
+        sourceChecksum: source.checksum,
+        occurrenceLocator: split.occurrenceLocator,
+        rawReference: split.rawReference,
+        rawTarget: split.rawTarget,
+        rawFragment: split.rawFragment,
+        rawLabel: split.rawLabel,
         target: split.target,
         fragment: split.fragment,
         label: split.label,
         relationType: embedded ? "embed" : "link",
+        anchorStatus,
         candidates,
         candidatePaths: uniqueCandidates([
           ...possibleNotes.map((candidate) => candidate.file.path),
@@ -702,7 +793,14 @@ function resolveRelationships(files, built) {
         if (attachmentCandidate)
           attachments.push({
             sourceKey: source.key,
+            sourceChecksum: source.checksum,
+            occurrenceLocator: split.occurrenceLocator,
+            rawReference: split.rawReference,
+            rawTarget: split.rawTarget,
+            rawFragment: split.rawFragment,
+            rawLabel: split.rawLabel,
             sourcePath: attachmentCandidate.path,
+            anchorStatus: split.fragment ? "missing" : "none",
             size: attachmentCandidate.size,
             sha256: attachmentCandidate.sha256,
             status: "hashed",
@@ -710,7 +808,14 @@ function resolveRelationships(files, built) {
         else
           attachments.push({
             sourceKey: source.key,
+            sourceChecksum: source.checksum,
+            occurrenceLocator: split.occurrenceLocator,
+            rawReference: split.rawReference,
+            rawTarget: split.rawTarget,
+            rawFragment: split.rawFragment,
+            rawLabel: split.rawLabel,
             sourcePath: split.target,
+            anchorStatus: split.fragment ? "missing" : "none",
             size: null,
             sha256: null,
             status: "unresolved",
@@ -718,14 +823,15 @@ function resolveRelationships(files, built) {
       }
     }
   }
-  relationships.sort((a, b) =>
-    cmp(
-      `${a.sourceKey}\t${a.target}\t${a.fragment ?? ""}`,
-      `${b.sourceKey}\t${b.target}\t${b.fragment ?? ""}`,
-    ),
+  relationships.sort(
+    (a, b) =>
+      cmp(a.sourceKey, b.sourceKey) ||
+      compareLocators(a.occurrenceLocator, b.occurrenceLocator),
   );
-  attachments.sort((a, b) =>
-    cmp(`${a.sourceKey}\t${a.sourcePath}`, `${b.sourceKey}\t${b.sourcePath}`),
+  attachments.sort(
+    (a, b) =>
+      cmp(a.sourceKey, b.sourceKey) ||
+      compareLocators(a.occurrenceLocator, b.occurrenceLocator),
   );
   return { relationships, unresolved, attachments };
 }
