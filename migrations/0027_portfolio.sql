@@ -1,5 +1,4 @@
 -- M13-03 portfolio fields, replay receipts, and standalone quest history.
--- Existing standalone quests intentionally receive no synthetic event rows.
 
 ALTER TABLE projects
   ADD COLUMN priority SMALLINT NOT NULL DEFAULT 0,

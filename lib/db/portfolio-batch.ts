@@ -114,6 +114,16 @@ function mapProject(row: Row): Project {
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
     version: Number(row.version),
+    sourceTemplate:
+      row.source_template_id &&
+      row.source_template_kind &&
+      row.source_template_version
+        ? {
+            id: String(row.source_template_id),
+            kind: String(row.source_template_kind) as "project" | "quest",
+            version: Number(row.source_template_version),
+          }
+        : null,
   };
 }
 function activeRun(row: Row) {

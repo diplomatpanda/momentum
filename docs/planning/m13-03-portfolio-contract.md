@@ -14,6 +14,10 @@ The existing project and quest detail pages remain the canonical editors. The
 portfolio view links to those details and submits typed, versioned mutations;
 it is not a second source of truth.
 
+The later recovery requirements for `0027_portfolio` are held separately in
+the [portfolio recovery profile](m13-03-portfolio-recovery-profile.md). This
+slice does not broaden the accepted M20 export/restore contract.
+
 ## Exact prerequisite gates
 
 Implementation may start only after all of these are true on the same reviewed

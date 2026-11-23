@@ -371,8 +371,6 @@ export type CreateQuestInput = {
   milestoneId?: string | null;
   priority?: 0 | 1 | 2 | 3 | 4;
   targetWindow?: { start: string | null; end: string | null };
-  priority?: 0 | 1 | 2 | 3 | 4;
-  targetWindow?: { start: string | null; end: string | null };
 };
 export async function insertQuestTx(
   tx: WorkspaceTx,
@@ -605,6 +603,8 @@ export type UpdateQuestInput = {
   blockedReason?: string | null;
   parentQuestId?: string | null;
   milestoneId?: string | null;
+  priority?: 0 | 1 | 2 | 3 | 4;
+  targetWindow?: { start: string | null; end: string | null };
 };
 export async function updateQuest(id: string, input: UpdateQuestInput) {
   const { sql } = getDb();
