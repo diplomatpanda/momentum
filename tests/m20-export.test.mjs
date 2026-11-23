@@ -5,13 +5,14 @@ import {
   readFile,
   rm,
   symlink,
+  link,
   writeFile,
-  cp,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  canonicalJson,
   exportSyntheticFixture,
   validateBundle,
 } from "../scripts/m20-export.mjs";
@@ -37,6 +38,28 @@ async function mutateRecords(bundle, mutate) {
   await rewriteManifest(bundle, mutated);
 }
 
+async function mutateRecord(bundle, predicate, mutate) {
+  const path = join(bundle, "records.jsonl");
+  const rows = (await readFile(path, "utf8"))
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  const row = rows.find(predicate);
+  assert.ok(row, "fixture record exists");
+  mutate(row.record);
+  row.recordSha256 = digest(
+    Buffer.from(
+      canonicalJson({ type: row.type, id: row.id, record: row.record }),
+    ),
+  );
+  const bytes = Buffer.from(
+    rows.map((entry) => canonicalJson(entry)).join("\n") + "\n",
+    "utf8",
+  );
+  await writeFile(path, bytes);
+  await rewriteManifest(bundle, bytes);
+}
+
 test("synthetic M20 export is deterministic, lossless, and database-free", async () => {
   const root = await tempDirectory();
   const first = join(root, "first");
@@ -47,7 +70,7 @@ test("synthetic M20 export is deterministic, lossless, and database-free", async
     const firstResult = await exportSyntheticFixture(first, {
       generatedAt: "2026-01-04T03:04:05.123456Z",
     });
-    const secondResult = await exportSyntheticFixture(second, {
+    await exportSyntheticFixture(second, {
       generatedAt: "2026-01-05T03:04:05.123456Z",
     });
     assert.deepEqual(firstResult.counts, {
@@ -174,6 +197,43 @@ test("validator rejects duplicate keys, noncanonical bytes, BOM, CRLF, and alter
   }
 });
 
+test("validator binds review revisions and citation identities", async () => {
+  const root = await tempDirectory();
+  try {
+    const badReview = join(root, "bad-review");
+    await exportSyntheticFixture(badReview);
+    await mutateRecord(
+      badReview,
+      (row) =>
+        row.type === "attempt" &&
+        row.record.reviewState === "changes_requested",
+      (record) => {
+        record.reviewDecisions[0].resultRunId = record.id;
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(badReview),
+      /review decision resultRunId is not a linked revision/,
+    );
+
+    const badCitation = join(root, "bad-citation");
+    await exportSyntheticFixture(badCitation);
+    await mutateRecord(
+      badCitation,
+      (row) => row.type === "artifact" && row.id.endsWith("00b"),
+      (record) => {
+        record.provenance.citations[0].sourceVersion += 1;
+      },
+    );
+    await assert.rejects(
+      () => validateBundle(badCitation),
+      /citation source identity is broken/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("validator rejects unsafe attachment paths, changed bytes, and symlinks", async (t) => {
   const root = await tempDirectory();
   try {
@@ -193,6 +253,47 @@ test("validator rejects unsafe attachment paths, changed bytes, and symlinks", a
       () => validateBundle(unsafe),
       /unsafe attachment path/,
     );
+
+    const outsideRecords = join(root, "outside-records");
+    await exportSyntheticFixture(outsideRecords);
+    const outsideManifestPath = join(outsideRecords, "manifest.json");
+    const outsideManifest = await readFile(outsideManifestPath, "utf8");
+    await writeFile(
+      outsideManifestPath,
+      outsideManifest.replace(
+        '"recordFile": "records.jsonl"',
+        '"recordFile": "../records.jsonl"',
+      ),
+      "utf8",
+    );
+    await assert.rejects(
+      () => validateBundle(outsideRecords),
+      /manifest.recordFile must be records.jsonl/,
+    );
+
+    const outputTarget = await tempDirectory();
+    const outputAlias = join(root, "output-alias");
+    let outputAliasSupported = true;
+    try {
+      await symlink(outputTarget, outputAlias, "junction");
+    } catch (error) {
+      if (
+        process.platform === "win32" &&
+        ["EPERM", "EACCES"].includes(error?.code)
+      ) {
+        t.diagnostic(
+          "output ancestor symlink creation is unavailable on this Windows host",
+        );
+        outputAliasSupported = false;
+      } else {
+        throw error;
+      }
+    }
+    if (outputAliasSupported)
+      await assert.rejects(
+        () => exportSyntheticFixture(join(outputAlias, "bundle")),
+        /symlink|junction/,
+      );
 
     const changed = join(root, "changed");
     await exportSyntheticFixture(changed);
@@ -218,6 +319,7 @@ test("validator rejects unsafe attachment paths, changed bytes, and symlinks", a
     const outside = join(root, "outside.bin");
     await writeFile(outside, Buffer.from("outside\n", "utf8"));
     await rm(symlinkPath);
+    let symlinkSupported = true;
     try {
       await symlink(outside, symlinkPath);
     } catch (error) {
@@ -226,14 +328,58 @@ test("validator rejects unsafe attachment paths, changed bytes, and symlinks", a
         ["EPERM", "EACCES"].includes(error?.code)
       ) {
         t.diagnostic("symlink creation is unavailable on this Windows host");
-        return;
+        symlinkSupported = false;
+      } else {
+        throw error;
       }
-      throw error;
     }
-    await assert.rejects(
-      () => validateBundle(symlinkBundle),
-      /regular non-symlink/,
+    if (symlinkSupported)
+      await assert.rejects(
+        () => validateBundle(symlinkBundle),
+        /symlink|junction/,
+      );
+
+    const parentSymlinkBundle = join(root, "symlink-parent");
+    await exportSyntheticFixture(parentSymlinkBundle);
+    const parentSymlinkPath = join(parentSymlinkBundle, "attachments");
+    const outsideAttachments = await tempDirectory();
+    await rm(parentSymlinkPath, { recursive: true });
+    let parentSymlinkSupported = true;
+    try {
+      await symlink(outsideAttachments, parentSymlinkPath, "junction");
+    } catch (error) {
+      if (
+        process.platform === "win32" &&
+        ["EPERM", "EACCES"].includes(error?.code)
+      ) {
+        t.diagnostic(
+          "attachment-parent symlink creation is unavailable on this Windows host",
+        );
+        parentSymlinkSupported = false;
+      } else {
+        throw error;
+      }
+    }
+    if (parentSymlinkSupported)
+      await assert.rejects(
+        () => validateBundle(parentSymlinkBundle),
+        /symlink|junction/,
+      );
+
+    const hardlinkBundle = join(root, "hardlink");
+    await exportSyntheticFixture(hardlinkBundle);
+    const hardlinkManifest = JSON.parse(
+      await readFile(join(hardlinkBundle, "manifest.json"), "utf8"),
     );
+    const hardlinkPath = join(
+      hardlinkBundle,
+      hardlinkManifest.attachments[0].path,
+    );
+    const outsideAttachment = join(root, "outside-attachment.bin");
+    await writeFile(outsideAttachment, Buffer.from("outside\n", "utf8"));
+    await rm(hardlinkPath);
+    await link(outsideAttachment, hardlinkPath);
+    await assert.rejects(() => validateBundle(hardlinkBundle), /hardlink/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

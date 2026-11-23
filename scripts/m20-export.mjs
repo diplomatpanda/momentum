@@ -4,10 +4,10 @@ import {
   readFile,
   readdir,
   lstat,
-  stat,
+  realpath,
   writeFile,
 } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, parse, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const FORMAT = "momentum-portable-export";
@@ -335,7 +335,7 @@ function sourceChecksum(source) {
 }
 
 function provenance(body, scope) {
-  const sources = scope.items.map((item, index) => ({
+  const sources = scope.items.map((item) => ({
     id: item.id,
     version: item.version,
     title: item.title,
@@ -616,9 +616,7 @@ function makeRecords(fixture) {
   fixture.companions.forEach((row) => add("companion", row));
   fixture.attempts.forEach((row) => add("attempt", row));
   fixture.artifacts.forEach((row) => add("artifact", row));
-  fixture.attachments.forEach(({ bytes: _bytes, ...row }) =>
-    add("attachment", row),
-  );
+  fixture.attachments.forEach((row) => add("attachment", withoutBytes(row)));
   const rank = new Map(RECORD_ORDER.map((type, index) => [type, index]));
   rows.sort((a, b) => {
     const typeOrder = rank.get(a.type) - rank.get(b.type);
@@ -638,6 +636,12 @@ function makeRecords(fixture) {
   }));
 }
 
+function withoutBytes(attachment) {
+  return Object.fromEntries(
+    Object.entries(attachment).filter(([key]) => key !== "bytes"),
+  );
+}
+
 function manifestFor(fixture, rows, recordsSha256) {
   return {
     format: FORMAT,
@@ -653,7 +657,7 @@ function manifestFor(fixture, rows, recordsSha256) {
       ]),
     ),
     recordsSha256,
-    attachments: fixture.attachments.map(({ bytes: _bytes, ...row }) => row),
+    attachments: fixture.attachments.map(withoutBytes),
   };
 }
 
@@ -668,6 +672,88 @@ function safeAttachmentPath(path) {
   if (path.split("/").some((part) => !part || part === "." || part === ".."))
     return false;
   return /^attachments\/[a-f0-9]{64}$/.test(path);
+}
+
+function isWithin(root, candidate) {
+  const normalize = (path) =>
+    process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+  const rootPath = normalize(root);
+  const candidatePath = normalize(candidate);
+  const separator = process.platform === "win32" ? "\\" : "/";
+  return (
+    candidatePath === rootPath ||
+    candidatePath.startsWith(`${rootPath}${separator}`)
+  );
+}
+
+async function assertSafeEntry(path, { directory = false } = {}) {
+  const entry = await lstat(path);
+  if (entry.isSymbolicLink())
+    throw new Error(`symlink or junction is not portable: ${path}`);
+  if (directory) {
+    if (!entry.isDirectory()) throw new Error(`expected a directory: ${path}`);
+  } else {
+    if (!entry.isFile()) throw new Error(`expected a regular file: ${path}`);
+    if (entry.nlink !== 1) throw new Error(`hardlink is not portable: ${path}`);
+  }
+  return entry;
+}
+
+async function assertSafeAncestors(path) {
+  let current = resolve(dirname(path));
+  const root = parse(current).root;
+  while (true) {
+    try {
+      const entry = await lstat(current);
+      if (entry.isSymbolicLink())
+        throw new Error(
+          `symlink or junction ancestor is not portable: ${current}`,
+        );
+      if (!entry.isDirectory())
+        throw new Error(`non-directory ancestor: ${current}`);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    if (current === root) return;
+    current = dirname(current);
+  }
+}
+
+async function assertSafeTree(path) {
+  const entry = await lstat(path);
+  if (entry.isSymbolicLink())
+    throw new Error(`symlink or junction is not portable: ${path}`);
+  if (!entry.isDirectory()) {
+    if (!entry.isFile()) throw new Error(`unsupported bundle entry: ${path}`);
+    if (entry.nlink !== 1) throw new Error(`hardlink is not portable: ${path}`);
+    return;
+  }
+  for (const name of await readdir(path))
+    await assertSafeTree(join(path, name));
+}
+
+async function assertConfinedFile(root, path) {
+  const rootReal = await realpath(root);
+  const fileReal = await realpath(path);
+  if (!isWithin(rootReal, fileReal))
+    throw new Error(`path escapes bundle: ${path}`);
+  await assertSafeEntry(path);
+}
+
+async function assertConfinedDirectory(root, path) {
+  const rootReal = await realpath(root);
+  const directoryReal = await realpath(path);
+  if (!isWithin(rootReal, directoryReal))
+    throw new Error(`directory escapes bundle: ${path}`);
+  await assertSafeEntry(path, { directory: true });
+}
+
+async function assertConfinedNewFile(root, path) {
+  await assertSafeAncestors(path);
+  const rootReal = await realpath(root);
+  const parentReal = await realpath(dirname(path));
+  if (!isWithin(rootReal, parentReal))
+    throw new Error(`path escapes bundle: ${path}`);
 }
 
 function assertNoForbiddenKeys(value, path = "record") {
@@ -822,6 +908,14 @@ function validateReferences(rows) {
         unresolvedSourceIds.add(source.id);
   });
   const has = (type, id) => id === null || byType.has(`${type}:${id}`);
+  for (const row of rows.filter((entry) => entry.type === "attempt")) {
+    for (const decision of row.record.reviewDecisions) {
+      if (decision.resultRunId === null) continue;
+      const revision = byType.get(`attempt:${decision.resultRunId}`);
+      if (!revision || revision.record.previousRunId !== row.id)
+        throw new Error("review decision resultRunId is not a linked revision");
+    }
+  }
   for (const row of rows) {
     const record = row.record;
     if (row.type === "milestone" && !has("project", record.projectId))
@@ -856,13 +950,29 @@ function validateReferences(rows) {
       for (const ref of record.sourceRefs)
         if (!has(ref.type, ref.id))
           throw new Error("attachment source reference is broken");
-    if (row.type === "artifact")
+    if (row.type === "artifact") {
       for (const source of record.provenance.sources)
         if (
           !has("content_item", source.id) &&
           !unresolvedSourceIds.has(source.id)
         )
           throw new Error("cited source reference is broken");
+      for (const citation of record.provenance.citations) {
+        if (
+          !Number.isInteger(citation.sourceIndex) ||
+          citation.sourceIndex < 1 ||
+          citation.sourceIndex > record.provenance.sources.length
+        )
+          throw new Error("citation source index is broken");
+        const source = record.provenance.sources[citation.sourceIndex - 1];
+        if (
+          citation.sourceId !== source.id ||
+          citation.sourceVersion !== source.version ||
+          citation.sourceChecksum !== source.checksum
+        )
+          throw new Error("citation source identity is broken");
+      }
+    }
   }
   return byType;
 }
@@ -893,10 +1003,13 @@ export async function exportSyntheticFixture(
   { generatedAt } = {},
 ) {
   const output = resolve(outputDirectory);
+  await assertSafeAncestors(output);
   await mkdir(output, { recursive: true });
+  await assertSafeEntry(output, { directory: true });
+  await assertSafeTree(output);
   for (const name of ["manifest.json", "records.jsonl"]) {
     try {
-      await stat(join(output, name));
+      await lstat(join(output, name));
       throw new Error(`refusing to overwrite ${join(output, name)}`);
     } catch (error) {
       if (error?.code !== "ENOENT") throw error;
@@ -909,24 +1022,39 @@ export async function exportSyntheticFixture(
     rows.map((row) => canonicalJson(row)).join("\n") + "\n",
     "utf8",
   );
-  await writeFile(join(output, "records.jsonl"), recordsBytes);
-  await mkdir(join(output, "attachments"), { recursive: true });
-  for (const attachment of fixture.attachments)
-    await writeFile(join(output, attachment.path), attachment.bytes, {
-      flag: "wx",
-    });
+  const recordsPath = join(output, "records.jsonl");
+  await assertConfinedNewFile(output, recordsPath);
+  await writeFile(recordsPath, recordsBytes, { flag: "wx" });
+  const attachmentsDirectory = join(output, "attachments");
+  await mkdir(attachmentsDirectory, { recursive: true });
+  await assertConfinedDirectory(output, attachmentsDirectory);
+  for (const attachment of fixture.attachments) {
+    if (!safeAttachmentPath(attachment.path))
+      throw new Error("synthetic attachment path is unsafe");
+    const attachmentPath = join(output, attachment.path);
+    if (!isWithin(output, attachmentPath))
+      throw new Error("synthetic attachment escapes output");
+    await assertConfinedNewFile(output, attachmentPath);
+    await writeFile(attachmentPath, attachment.bytes, { flag: "wx" });
+  }
   const manifest = manifestFor(fixture, rows, sha256(recordsBytes));
-  await writeFile(
-    join(output, "manifest.json"),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-    "utf8",
-  );
+  const manifestPath = join(output, "manifest.json");
+  await assertConfinedNewFile(output, manifestPath);
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, {
+    encoding: "utf8",
+    flag: "wx",
+  });
   return validateBundle(output);
 }
 
 export async function validateBundle(bundleDirectory) {
   const bundle = resolve(bundleDirectory);
-  const manifestBytes = await readFile(join(bundle, "manifest.json"));
+  await assertSafeAncestors(bundle);
+  await assertSafeEntry(bundle, { directory: true });
+  await assertSafeTree(bundle);
+  const manifestPath = join(bundle, "manifest.json");
+  await assertConfinedFile(bundle, manifestPath);
+  const manifestBytes = await readFile(manifestPath);
   if (
     manifestBytes[0] === 0xef &&
     manifestBytes[1] === 0xbb &&
@@ -962,9 +1090,13 @@ export async function validateBundle(bundleDirectory) {
   )
     throw new Error("unsupported manifest contract");
   assertIso(manifest.generatedAt, "manifest.generatedAt");
+  if (manifest.recordFile !== "records.jsonl")
+    throw new Error("manifest.recordFile must be records.jsonl");
   if (canonicalJson(manifest.recordOrder) !== canonicalJson(RECORD_ORDER))
     throw new Error("unsupported record order");
-  const recordsBytes = await readFile(join(bundle, manifest.recordFile));
+  const recordsPath = join(bundle, manifest.recordFile);
+  await assertConfinedFile(bundle, recordsPath);
+  const recordsBytes = await readFile(recordsPath);
   if (sha256(recordsBytes) !== manifest.recordsSha256)
     throw new Error("records file checksum mismatch");
   if (
@@ -998,6 +1130,8 @@ export async function validateBundle(bundleDirectory) {
   if (manifest.attachments.length !== attachmentRows.length)
     throw new Error("attachment manifest mismatch");
   const attachmentPaths = new Set();
+  const attachmentsDirectory = join(bundle, "attachments");
+  await assertConfinedDirectory(bundle, attachmentsDirectory);
   for (const attachment of manifest.attachments) {
     assertExactKeys(
       attachment,
@@ -1012,10 +1146,11 @@ export async function validateBundle(bundleDirectory) {
     if (attachmentPaths.has(attachment.path))
       throw new Error("duplicate attachment path");
     attachmentPaths.add(attachment.path);
-    const attachmentFile = await lstat(join(bundle, attachment.path));
-    if (!attachmentFile.isFile() || attachmentFile.isSymbolicLink())
-      throw new Error("attachment must be a regular non-symlink file");
-    const bytes = await readFile(join(bundle, attachment.path));
+    const attachmentPath = join(bundle, attachment.path);
+    if (!isWithin(bundle, attachmentPath))
+      throw new Error("attachment escapes bundle");
+    await assertConfinedFile(bundle, attachmentPath);
+    const bytes = await readFile(attachmentPath);
     if (bytes.length !== attachment.size || sha256(bytes) !== attachment.sha256)
       throw new Error("attachment bytes checksum mismatch");
     const row = byType.get(`attachment:${attachment.id}`);

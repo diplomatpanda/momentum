@@ -46,9 +46,11 @@ provider settings are excluded; unknown nested scope/event properties fail
 closed.
 
 Attachment paths are exactly `attachments/<lowercase-64-hex-sha256>`. The
-validator rejects traversal, absolute paths, separators, symlinks, unlisted
-files, size mismatches, and raw-byte hash mismatches. Multiple source records
-may reference one attachment checksum.
+validator pins `manifest.recordFile` to `records.jsonl`, resolves real paths
+before every read, and rejects traversal, absolute paths, unsafe output
+ancestors, separators, symlinks/junctions, hardlinks, unlisted files, size
+mismatches, and raw-byte hash mismatches. Multiple source records may reference
+one attachment checksum.
 
 ## Synthetic proof
 
