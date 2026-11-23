@@ -113,6 +113,12 @@ test(
             ),
             params(),
           );
+          if (reviewResponse.status === 503) {
+            const { readCoordinatorHttpReview } = await jiti.import(
+              "../lib/coordinator-http.ts",
+            );
+            await readCoordinatorHttpReview(fixtureIds.run);
+          }
           assert.equal(reviewResponse.status, 200);
           const review = await reviewResponse.json();
           assert.equal(review.run.id, fixtureIds.run);

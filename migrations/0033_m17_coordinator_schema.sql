@@ -104,7 +104,7 @@ BEGIN
     OR EXISTS (SELECT 1 FROM jsonb_array_elements(value->'capabilityIds') AS capability
       WHERE jsonb_typeof(capability) IS DISTINCT FROM 'string')
     OR jsonb_typeof(value->'guideSources') IS DISTINCT FROM 'array'
-    OR jsonb_array_length(value->'guideSources') > 25
+    OR jsonb_array_length(value->'guideSources') > 5
     OR jsonb_typeof(value->'movement') IS DISTINCT FROM 'object'
     OR ((value->'movement') - ARRAY['agentVersion', 'destination', 'target']::text[]) <> '{}'::jsonb
     OR jsonb_typeof(value->'movement'->'agentVersion') IS DISTINCT FROM 'number'
@@ -145,6 +145,7 @@ BEGIN
       OR (source_ref - 'kind' - 'id' - 'version' - 'title' - 'body' - 'checksum' - 'href') <> '{}'::jsonb
       OR jsonb_typeof(source_ref->'kind') IS DISTINCT FROM 'string'
       OR source_ref->>'kind' NOT IN ('library', 'project_checkpoint', 'project', 'quest', 'run')
+      OR (expected_kind = 'assistant_coordinator' AND source_ref->>'kind' NOT IN ('library', 'project_checkpoint', 'quest'))
       OR jsonb_typeof(source_ref->'id') IS DISTINCT FROM 'string'
       OR source_ref->>'id' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
       OR jsonb_typeof(source_ref->'version') IS DISTINCT FROM 'number'

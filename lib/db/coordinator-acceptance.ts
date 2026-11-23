@@ -279,22 +279,38 @@ async function readExistingAcceptance(tx: Tx, requestId: string) {
   return eventProof(row as Row);
 }
 
-function assertSelectedProposalItems(
+export function assertSelectedProposalItems(
   proposal: CoordinatorProposal,
   selected: string[],
 ) {
-  const known = new Set(
+  const edits = new Map(
     [
       ...proposal.projectEdits,
       ...proposal.questEdits,
       ...proposal.prerequisiteEdits,
-    ].map((edit) => edit.itemId),
+    ].map((edit) => [edit.itemId, edit] as const),
   );
-  if (selected.some((itemId) => !known.has(itemId)))
-    fail(
-      "conflict",
-      "Selected item is not part of the immutable coordinator proposal.",
-    );
+  const selectedIds = new Set(selected);
+  for (const id of selectedIds) {
+    const edit = edits.get(id);
+    if (!edit) fail("conflict", "A selected proposal item is stale.");
+    const payload = edit.payload as Record<string, unknown>;
+    for (const field of [
+      "projectId",
+      "questId",
+      "prerequisiteQuestId",
+      "parentQuestId",
+      "milestoneId",
+    ]) {
+      const reference = payload[field];
+      if (
+        typeof reference === "string" &&
+        edits.has(reference) &&
+        !selectedIds.has(reference)
+      )
+        fail("conflict", "Also select its required project or quest.");
+    }
+  }
 }
 
 async function readPendingReview(tx: Tx, input: CoordinatorAcceptanceInput) {

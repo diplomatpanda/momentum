@@ -158,6 +158,9 @@ test(
       const { getDb } = await jiti.import("../lib/db/client.ts");
       const { coordinatorHttpHandlers, readCoordinatorHttpReview } =
         await jiti.import("../lib/coordinator-http.ts");
+      const { coordinatorProposalSelectionFingerprint } = await jiti.import(
+        "../lib/db/coordinator-edit.ts",
+      );
       const {
         getLiveMovementPreflight,
         submitLiveMovement,
@@ -333,6 +336,23 @@ test(
           selectionFingerprint: checked.selectionFingerprint,
           selectedItemIds: checked.selectedItemIds,
         };
+        const incomplete = [replace.prerequisiteEdits[0].itemId];
+        await reviewCommand(
+          "accept",
+          {
+            ...accept,
+            requestId: randomUUID(),
+            selectedItemIds: incomplete,
+            selectionFingerprint: coordinatorProposalSelectionFingerprint(
+              runId,
+              checked.proposalVersion,
+              checked.immutableArtifactChecksum,
+              edited.proposal.proposal,
+              incomplete,
+            ),
+          },
+          409,
+        );
         await reviewCommand(
           "accept",
           { ...accept, selectedItemIds: [chosen[0]] },

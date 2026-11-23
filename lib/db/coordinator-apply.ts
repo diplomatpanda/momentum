@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson } from "../../scripts/m20-canonical-json.mjs";
 import type { getDb } from "./client";
 import { normalizeCoordinatorArtifact } from "../movement-execution";
+import type { RunScope } from "../../worker/types";
+import { readMovementSources, readMovementTarget } from "./movement-sources";
 import {
   coordinatorEditPayloadChecksum,
   coordinatorProposalChecksum,
@@ -535,11 +537,11 @@ export async function applyCoordinatorInTransaction(
     JOIN agent_runs r ON r.assistant_request_id=ar.id AND r.owner_key=ar.owner_key
     WHERE r.id=${input.runId} AND ar.owner_key='local'
   `;
-  const movementScope = scopeRow?.scope as Record<string, unknown> | undefined;
+  const movementScope = scopeRow?.scope as RunScope | undefined;
   if (movementScope?.movement) {
     const normalized = normalizeCoordinatorArtifact(
       canonicalJson(proposal),
-      movementScope as never,
+      movementScope,
     );
     if ("error" in normalized) fail("integrity", normalized.error);
   }
@@ -581,6 +583,28 @@ export async function applyCoordinatorInTransaction(
   const first = await preflightCoordinatorTx(tx, preflightInput);
   await lockSourcesAndGraph(tx, first);
   await preflightCoordinatorTx(tx, preflightInput);
+  if (movementScope?.movement) {
+    const { unresolved } = await readMovementSources(
+      tx,
+      movementScope.guideSources ?? [],
+    );
+    if (unresolved.length)
+      fail("stale", "The reviewed Movement sources have changed.");
+    const target = movementScope.movement.target;
+    if (target?.kind === "existing_project") {
+      if (!target.projectId)
+        fail("integrity", "The reviewed Movement target is invalid.");
+      const current = await readMovementTarget(tx, {
+        kind: "existing_project",
+        projectId: target.projectId,
+      });
+      if (
+        current?.kind !== "existing_project" ||
+        current.version !== target.version
+      )
+        fail("stale", "The reviewed Movement project has changed.");
+    }
+  }
   const lockedProof = await readCoordinatorAcceptedProofInTransaction(
     tx,
     input.runId,

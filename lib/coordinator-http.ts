@@ -3,6 +3,7 @@ import type {
   CoordinatorAcceptanceInput,
   CoordinatorAcceptanceResult,
 } from "./db/coordinator-acceptance";
+import { assertSelectedProposalItems } from "./db/coordinator-acceptance";
 import type {
   CoordinatorApplyOutcome,
   CoordinatorApplyResult,
@@ -535,38 +536,8 @@ export async function previewCoordinatorHttp(
         409,
       );
     const { proposal, proposalVersion } = review.proposal;
-    const edits = new Map(
-      [
-        ...proposal.projectEdits,
-        ...proposal.questEdits,
-        ...proposal.prerequisiteEdits,
-      ].map((edit) => [edit.itemId, edit] as const),
-    );
+    assertSelectedProposalItems(proposal, selectedItemIds);
     const selected = new Set(selectedItemIds);
-    for (const id of selected) {
-      const edit = edits.get(id);
-      if (!edit)
-        throw new WorkspaceError("A selected proposal item is stale.", 409);
-      const payload = edit.payload as Record<string, unknown>;
-      for (const ref of [
-        "projectId",
-        "questId",
-        "prerequisiteQuestId",
-        "parentQuestId",
-        "milestoneId",
-      ]) {
-        const target = payload[ref];
-        if (
-          typeof target === "string" &&
-          edits.has(target) &&
-          !selected.has(target)
-        )
-          throw new WorkspaceError(
-            "Also select its required project or quest.",
-            409,
-          );
-      }
-    }
     const scope = review.request.scope as {
       kind?: string;
       guideSources?: MovementSourceRef[];
