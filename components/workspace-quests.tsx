@@ -149,8 +149,11 @@ export function QuestsWorkspace({
         />
       )}
       {active.length > 0 && (
-        <section className="workspace-panel">
-          <h2>Projects</h2>
+        <section
+          className="workspace-panel"
+          aria-labelledby="projects-list-heading"
+        >
+          <h2 id="projects-list-heading">Projects</h2>
           <ProjectLinks projects={active} />
         </section>
       )}

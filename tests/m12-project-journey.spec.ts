@@ -28,10 +28,9 @@ test("opens the factual overview from Quests and Hideout at phone and desktop wi
   try {
     await page.setViewportSize({ width: 393, height: 844 });
     await page.goto("/quests");
-    const projectLink = page.getByRole("link", {
-      name: project.name,
-      exact: true,
-    });
+    const projectLink = page
+      .getByRole("region", { name: "Projects", exact: true })
+      .getByRole("link", { name: project.name, exact: true });
     await projectLink.focus();
     await projectLink.press("Enter");
     await expect(page).toHaveURL(new RegExp(`${path}$`));
