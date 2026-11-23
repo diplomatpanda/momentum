@@ -219,6 +219,30 @@ test("template apply rolls back all rows on request reuse and protects closed ta
     id: string;
     version: number;
   };
+  const currentPreview = await request.post(
+    `/api/templates/${template.id}/preview`,
+    {
+      data: {
+        mode: "quest",
+        templateVersion: template.version,
+        targetProjectId: project.id,
+      },
+    },
+  );
+  expect(currentPreview.ok()).toBeTruthy();
+  const omittedApplyVersion = await request.post(
+    `/api/templates/${template.id}/apply`,
+    {
+      data: {
+        requestId: crypto.randomUUID(),
+        mode: "quest",
+        templateVersion: template.version,
+        targetProjectId: project.id,
+        questRequestIds: [crypto.randomUUID()],
+      },
+    },
+  );
+  expect(omittedApplyVersion.status()).toBe(400);
   const archived = await request.patch(`/api/projects/${project.id}`, {
     data: { version: project.version, state: "archived" },
   });
@@ -372,15 +396,23 @@ test("template apply replays every request identity after a lost response", asyn
     testInfo.project.name !== "desktop",
     "This journey sets one shared browser context.",
   );
-  const title = `M13 lost response ${crypto.randomUUID()}`;
-  const created = await request.post("/api/templates/projects", {
+  const projectResponse = await request.post("/api/projects", {
     data: {
       requestId: crypto.randomUUID(),
-      name: title,
-      quests: [
-        { title: "Recovered first quest" },
-        { title: "Recovered second quest" },
-      ],
+      name: `M13 replay target ${crypto.randomUUID()}`,
+    },
+  });
+  expect(projectResponse.status()).toBe(201);
+  const project = (await projectResponse.json()).project as {
+    id: string;
+    version: number;
+  };
+  const title = `M13 lost response ${crypto.randomUUID()}`;
+  const created = await request.post("/api/templates/quests", {
+    data: {
+      requestId: crypto.randomUUID(),
+      title,
+      notes: "Recover this targeted quest without duplicating it.",
     },
   });
   expect(created.status()).toBe(201);
@@ -415,6 +447,10 @@ test("template apply replays every request identity after a lost response", asyn
       name: "Review template preview",
     });
     await preview
+      .getByLabel("Add to project (optional)", { exact: true })
+      .selectOption(project.id);
+    await expect(preview.getByText("idea project")).toBeVisible();
+    await preview
       .getByRole("button", { name: "Apply reviewed template", exact: true })
       .click();
     await expect(preview.getByText("Simulated lost response.")).toBeVisible();
@@ -424,21 +460,24 @@ test("template apply replays every request identity after a lost response", asyn
     await preview
       .getByRole("button", { name: "Apply reviewed template", exact: true })
       .click();
-    await expect(page).toHaveURL(/\/quests\/projects\/[0-9a-f-]+$/i);
+    await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
     expect(applyRequests).toHaveLength(2);
-    for (const key of ["requestId", "projectRequestId", "questRequestIds"]) {
+    for (const key of ["requestId", "questRequestIds"]) {
       expect(applyRequests[1][key]).toEqual(applyRequests[0][key]);
     }
+    expect(applyRequests[1].targetProjectId).toBe(
+      applyRequests[0].targetProjectId,
+    );
+    expect(applyRequests[1].targetProjectVersion).toBe(
+      applyRequests[0].targetProjectVersion,
+    );
   } finally {
     await page.unroute("**/api/templates/*/apply");
-    if (/\/quests\/projects\/[0-9a-f-]+$/i.test(page.url())) {
-      const projectId = new URL(page.url()).pathname.split("/").pop();
-      const current = (
-        await (await request.get(`/api/projects/${projectId}`)).json()
-      ).project;
-      await request.patch(`/api/projects/${projectId}`, {
-        data: { state: "archived", version: current.version },
-      });
-    }
+    const current = (
+      await (await request.get(`/api/projects/${project.id}`)).json()
+    ).project;
+    await request.patch(`/api/projects/${project.id}`, {
+      data: { state: "archived", version: current.version },
+    });
   }
 });

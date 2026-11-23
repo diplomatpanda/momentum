@@ -242,6 +242,18 @@ type PreviewBody = {
   };
 };
 
+type ApplyIntent = {
+  payload: Record<string, unknown>;
+  previewIdentity: {
+    mode: "project" | "quest";
+    templateId: string;
+    templateVersion: number;
+    targetProjectId: string | null;
+    targetProjectVersion: number | null;
+    childTemplateIds: string[];
+  };
+};
+
 function TemplatePreview({
   mode,
   templateId,
@@ -263,21 +275,16 @@ function TemplatePreview({
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const applyRequest = useRef<{
-    requestId: string;
-    mode: "project" | "quest";
-    templateId: string;
-    templateVersion: number;
-    targetProjectId: string | null;
-    projectRequestId?: string;
-    questRequestIds: string[];
-    childTemplateIds: string[];
-  } | null>(null);
+  const [applyFailure, setApplyFailure] = useState<
+    "ambiguous" | "stale" | null
+  >(null);
+  const applyRequest = useRef<ApplyIntent | null>(null);
   const router = useRouter();
   const loadPreview = useCallback(async () => {
     setLoading(true);
     setError("");
     setNotice("");
+    setApplyFailure(null);
     try {
       const result = await workspaceWrite(
         `/api/templates/${templateId}/preview`,
@@ -313,46 +320,39 @@ function TemplatePreview({
     const children = body.creates.quests;
     const childTemplateIds = children.map((child) => child.templateId);
     const targetProjectId = body.targetProject?.id ?? null;
+    const targetProjectVersion = body.targetProject?.version ?? null;
+    const previewIdentity = {
+      mode,
+      templateId,
+      templateVersion,
+      targetProjectId,
+      targetProjectVersion,
+      childTemplateIds,
+    } as const;
     const prior = applyRequest.current;
     const applyIdentity =
       prior &&
-      prior.mode === mode &&
-      prior.templateId === templateId &&
-      prior.templateVersion === templateVersion &&
-      prior.targetProjectId === targetProjectId &&
-      prior.childTemplateIds.length === childTemplateIds.length &&
-      prior.childTemplateIds.every(
-        (templateId, index) => templateId === childTemplateIds[index],
-      )
+      JSON.stringify(prior.previewIdentity) === JSON.stringify(previewIdentity)
         ? prior
         : {
-            requestId: requestId(),
-            mode,
-            templateId,
-            templateVersion,
-            targetProjectId,
-            projectRequestId: mode === "project" ? requestId() : undefined,
-            questRequestIds: children.map(() => requestId()),
-            childTemplateIds,
+            previewIdentity,
+            payload: {
+              requestId: requestId(),
+              mode,
+              templateVersion,
+              projectRequestId: mode === "project" ? requestId() : undefined,
+              questRequestIds: children.map(() => requestId()),
+              ...(mode === "quest" && targetProjectId
+                ? { targetProjectId, targetProjectVersion }
+                : {}),
+            },
           };
     applyRequest.current = applyIdentity;
     try {
       const result = await workspaceWrite(
         `/api/templates/${templateId}/apply`,
         "POST",
-        {
-          requestId: applyIdentity.requestId,
-          mode,
-          templateVersion,
-          projectRequestId: applyIdentity.projectRequestId,
-          questRequestIds: applyIdentity.questRequestIds,
-          ...(mode === "quest" && targetProjectId
-            ? {
-                targetProjectId,
-                targetProjectVersion: body.targetProject?.version,
-              }
-            : {}),
-        },
+        applyIdentity.payload,
       );
       if (result.projectId) router.push(`/quests/projects/${result.projectId}`);
       else if (result.questIds?.[0])
@@ -360,9 +360,25 @@ function TemplatePreview({
       else router.refresh();
       onClose();
     } catch (failure) {
-      if (failure instanceof WorkspaceWriteError && failure.status === 409) {
+      const stale =
+        failure instanceof WorkspaceWriteError &&
+        failure.status === 409 &&
+        failure.message ===
+          "The target project changed. Review the latest version.";
+      const ambiguous =
+        !(failure instanceof WorkspaceWriteError) || failure.status >= 500;
+      if (stale) {
+        setApplyFailure("stale");
         setError("The preview is stale. Refresh it before applying.");
+      } else if (ambiguous) {
+        setApplyFailure("ambiguous");
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : "The result is unknown. Retry the exact apply before refreshing.",
+        );
       } else {
+        setApplyFailure(null);
         setError(
           failure instanceof Error
             ? failure.message
@@ -373,6 +389,11 @@ function TemplatePreview({
       setApplying(false);
     }
   }
+
+  const refreshPreview = useCallback(() => {
+    applyRequest.current = null;
+    void loadPreview();
+  }, [loadPreview]);
 
   return (
     <Dialog
@@ -388,7 +409,7 @@ function TemplatePreview({
           <select
             value={targetProjectId}
             onChange={(event) => setTargetProjectId(event.currentTarget.value)}
-            disabled={loading || applying}
+            disabled={loading || applying || applyFailure !== null}
           >
             <option value="">Standalone quest</option>
             {projects
@@ -405,14 +426,26 @@ function TemplatePreview({
       {error && (
         <div className="workspace-notice" role="alert">
           <p>{error}</p>
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => void loadPreview()}
-            disabled={loading || applying}
-          >
-            Refresh preview
-          </button>
+          {applyFailure === "stale" && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={refreshPreview}
+              disabled={loading || applying}
+            >
+              Refresh preview
+            </button>
+          )}
+          {applyFailure === "ambiguous" && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => void apply()}
+              disabled={loading || applying}
+            >
+              Retry exact apply
+            </button>
+          )}
         </div>
       )}
       {notice && <p role="status">{notice}</p>}
@@ -455,7 +488,13 @@ function TemplatePreview({
           className="primary-button"
           type="button"
           onClick={() => void apply()}
-          disabled={!body || loading || applying || Boolean(error)}
+          disabled={
+            !body ||
+            loading ||
+            applying ||
+            Boolean(error) ||
+            applyFailure !== null
+          }
         >
           {applying ? "Applying…" : "Apply reviewed template"}
         </button>

@@ -176,6 +176,16 @@ function validateTargetReference(input: TemplateReferenceInput) {
   }
 }
 
+function requireApplyTargetVersion(input: ApplyTemplateInput) {
+  validateTargetReference(input);
+  if (input.targetProjectId && input.targetProjectVersion == null) {
+    throw new WorkspaceError(
+      "Applying to a project requires its current version.",
+      400,
+    );
+  }
+}
+
 async function readProjectTemplate(
   tx: Tx,
   ownerKey: string,
@@ -496,7 +506,7 @@ export async function applyTemplate(input: ApplyTemplateInput) {
       input.targetProjectVersion < 1)
   )
     throw new WorkspaceError("Invalid target project version.", 400);
-  validateTargetReference(input);
+  requireApplyTargetVersion(input);
   if (!Array.isArray(input.questRequestIds))
     throw new WorkspaceError("Provide quest request IDs.", 400);
   const { sql } = getDb();
