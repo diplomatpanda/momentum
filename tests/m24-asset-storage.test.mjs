@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile, symlink, link } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+const {
+  AssetStorageError,
+  classifyAssetBlobs,
+  checksumForBytes,
+  detectMediaType,
+  isSafeInlineMediaType,
+  normalizeOriginalReference,
+  publishAssetBytes,
+  publishAssetFile,
+  readPublishedAsset,
+} = await import("../lib/asset-storage.ts");
+
+const fixtures = [
+  ["png", Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]), "image/png"],
+  ["jpeg", Uint8Array.from([255, 216, 255, 224]), "image/jpeg"],
+  [
+    "heic",
+    Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99]),
+    "image/heic",
+  ],
+  [
+    "mp4",
+    Uint8Array.from([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109]),
+    "video/mp4",
+  ],
+  ["pdf", Uint8Array.from([37, 80, 68, 70, 45]), "application/pdf"],
+];
+
+test("M24 metadata fixtures detect supported media and preserve safe delivery policy", () => {
+  for (const [, bytes, mediaType] of fixtures)
+    assert.equal(detectMediaType(bytes), mediaType);
+  assert.equal(isSafeInlineMediaType("image/png"), true);
+  assert.equal(isSafeInlineMediaType("image/jpeg"), true);
+  assert.equal(isSafeInlineMediaType("image/heic"), false);
+  assert.equal(isSafeInlineMediaType("video/mp4"), false);
+  assert.equal(isSafeInlineMediaType("application/pdf"), false);
+});
+
+test("M24 publishes immutable checksum blobs and classifies, but never removes, orphans", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "momentum-m24-assets-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = root;
+  process.env.MOMENTUM_ASSET_MAX_BYTES = "64";
+  const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const published = await publishAssetBytes(bytes);
+  assert.equal(published.checksum, checksumForBytes(bytes));
+  assert.deepEqual(
+    Buffer.from(await readPublishedAsset(published.checksum)),
+    Buffer.from(bytes),
+  );
+  await publishAssetBytes(bytes, published.checksum);
+  const classification = await classifyAssetBlobs([]);
+  assert.deepEqual(classification.unreferenced, [published.checksum]);
+  assert.deepEqual(
+    Buffer.from(await readPublishedAsset(published.checksum)),
+    Buffer.from(bytes),
+  );
+});
+
+test("M24 rejects traversal, oversized, missing, symlink and hard-linked sources", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "momentum-m24-sources-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = path.join(root, "assets");
+  process.env.MOMENTUM_ASSET_MAX_BYTES = "4";
+  assert.throws(
+    () => normalizeOriginalReference("../outside.png"),
+    AssetStorageError,
+  );
+  await assert.rejects(
+    () => publishAssetFile(path.join(root, "missing.bin")),
+    /missing/i,
+  );
+  const source = path.join(root, "source.bin");
+  await writeFile(source, Buffer.from([1, 2, 3, 4, 5]));
+  await assert.rejects(() => publishAssetFile(source), /exceeds/i);
+  process.env.MOMENTUM_ASSET_MAX_BYTES = "64";
+  const alias = path.join(root, "alias.bin");
+  await link(source, alias);
+  await assert.rejects(() => publishAssetFile(source), /hard-linked/i);
+  const linkRoot = path.join(root, "linked");
+  try {
+    await symlink(root, linkRoot, "junction");
+    await assert.rejects(
+      () => publishAssetFile(path.join(linkRoot, "source.bin")),
+      /symbolic/i,
+    );
+  } catch (error) {
+    if (error?.code !== "EPERM") throw error;
+  }
+});

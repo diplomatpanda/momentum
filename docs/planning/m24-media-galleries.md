@@ -5,6 +5,11 @@ The owner can open media captured from the vault, see the intended gallery order
 ## Work packages
 
 1. **M24-01 · First PR — asset records and safe delivery.** Define attachment records with canonical source item, original relative reference, media type, byte size, checksum and stable order. Store bytes in the managed private asset area used by [M26](m26-vault-migration.md). Enforce bounded size and allowed delivery types, preserve unsupported files for download or a clear fallback, and never execute embedded content. Test PNG, JPEG, HEIC, MP4 and PDF metadata with a tiny fixture.
+
+M24-01 uses the private `MOMENTUM_ASSET_ROOT` volume and never writes files
+under `app/static` or `public`. The database reference is created only after a
+bounded, checksum-addressed blob has been flushed and atomically published.
+Missing configuration or bytes fails closed. See [ADR 0013](../adr/0013-private-asset-storage.md).
 2. **M24-02 · Gallery view.** Add a media view for a source note with ordered items, optional captions and links back to the source section. Preserve duplicate references only when the source document intentionally repeats them. Add keyboard navigation, touch controls, reduced motion and a readable unavailable-asset state. Test a multi-image gallery, a mixed image and video gallery, a missing asset and a caption containing special characters.
 3. **M24-03 · Import and reconciliation.** Extend the [M26](m26-vault-migration.md) manifest with asset checksums, source-relative references, gallery order and caption provenance. Re-importing an unchanged source reuses one asset record. A changed asset creates a reviewable replacement. A later user caption or reorder survives rollback. [M20](m20-portability.md) exports the bytes or a verified asset reference and restores the gallery in a clean environment.
 4. **M24-04 · Content review.** Sample the private vault's actual formats and sizes using aggregate metadata. Decide which formats receive inline previews, download links or preserved source references. Keep real paths and media bytes in private evidence.
