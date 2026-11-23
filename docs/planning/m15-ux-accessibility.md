@@ -14,6 +14,8 @@ The five most frequent work journeys feel clear on a phone and remain efficient 
 
 ## Work packages
 
+See the [M15-01 journey baseline](m15-journey-baseline.md) for the shipped flows and reproducible findings.
+
 For the baseline, capture the starting screen, action and destination of each journey. The proposed phone flow keeps a capture acknowledgement next to the draft, opens the next eligible quest from Resume, opens a blocker from the board, returns from a Library source to the same quest, and keeps the artifact, its sources and review actions reachable in one run detail. If the current screen already meets a target, retain it and add coverage. Use the shipped manual blocker for the first pass and add dependency cases once M13-01 lands.
 
 1. **M15-01, evidence pass.** Record current taps, focus order, labels, responsive layout, loading, empty, offline, conflict, and failure states for each journey. The first PR is a sanitized journey matrix with synthetic-fixture screenshots and accessibility findings. Check that titles, URLs, checkpoints, browser chrome and notifications reveal no private data before attaching evidence.
