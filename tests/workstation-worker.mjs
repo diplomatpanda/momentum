@@ -251,6 +251,73 @@ test(
     }),
 );
 
+test(
+  "rollback worker waits on an unsupported cleanup fence before supported work",
+  { timeout: 30_000 },
+  () =>
+    withDatabase(async (sql, url) => {
+      await allowSyntheticFutureRunKind(sql);
+      const supported = await seed(sql);
+      const supportedExecutionKey = randomUUID();
+      const supportedRequestId = randomUUID();
+      await sql`UPDATE agent_runs SET status='running',execution_key=${supportedExecutionKey},
+        native_session_id=${supportedRequestId},next_step_at=now()
+        WHERE id=${supported.runId}`;
+      await enqueueWorkstationRequest(sql, {
+        runnerId,
+        runId: supported.runId,
+        executionKey: supportedExecutionKey,
+        adapterId: descriptor.id,
+        model,
+        version,
+        requestId: supportedRequestId,
+        input: { goal: "Supported fenced quest" },
+      });
+      const future = await seed(sql);
+      await sql`UPDATE agent_runs SET run_kind='assistant_guide',status='failed',cleanup_pending=true,
+        native_session_id=${randomUUID()},next_step_at=now(),updated_at=now()
+        WHERE id=${future.runId}`;
+
+      const worker = createWorker(url, new HarnessRegistry([]));
+      try {
+        assert.deepEqual(await worker.runOnce(), {
+          processed: false,
+          status: "idle",
+        });
+        assert.equal(await claimWorkstationRequest(sql, runnerId), null);
+        const [supportedRow] =
+          await sql`SELECT status,next_step,version FROM agent_runs WHERE id=${supported.runId}`;
+        assert.deepEqual(supportedRow, {
+          status: "running",
+          next_step: 0,
+          version: 1,
+        });
+        const [futureRow] =
+          await sql`SELECT status,next_step,version,cleanup_pending FROM agent_runs WHERE id=${future.runId}`;
+        assert.deepEqual(futureRow, {
+          status: "failed",
+          next_step: 0,
+          version: 1,
+          cleanup_pending: true,
+        });
+        const events =
+          await sql`SELECT id FROM run_events WHERE run_id IN (${sql.array([supported.runId, future.runId], 2950)}::uuid[])`;
+        assert.equal(events.length, 0);
+        const relay =
+          await sql`SELECT id FROM workstation_requests WHERE run_id IN (${sql.array([supported.runId, future.runId], 2950)}::uuid[])`;
+        assert.equal(relay.length, 1);
+        assert.equal(
+          (
+            await sql`SELECT state FROM workstation_requests WHERE request_id=${supportedRequestId}`
+          )[0].state,
+          "queued",
+        );
+      } finally {
+        await worker.sql.end({ timeout: 5 });
+      }
+    }),
+);
+
 async function waitForDispatch(sql) {
   for (let i = 0; i < 80; i++) {
     const dispatch = await claimWorkstationRequest(sql, runnerId);

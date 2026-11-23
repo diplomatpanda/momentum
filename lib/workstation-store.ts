@@ -120,6 +120,14 @@ export async function claimWorkstationRequest(
         AND last_seen_at > now()-interval '8 seconds' FOR UPDATE`;
     if (!runner) return null;
     await expireWorkstationLeases(tx, runnerId);
+    const [unsupportedActive] = await tx`
+      SELECT id FROM agent_runs
+      WHERE owner_key='local'
+        AND (status='running' OR cleanup_pending)
+        AND run_kind NOT IN (${SUPPORTED_RUN_KINDS[0]},${SUPPORTED_RUN_KINDS[1]})
+      LIMIT 1
+    `;
+    if (unsupportedActive) return null;
     const [row] = await tx`
       SELECT w.request_id,w.run_id,w.execution_key,w.adapter_id,w.model,w.runtime_version,w.payload
       FROM workstation_requests w JOIN agent_runs r ON r.id=w.run_id
