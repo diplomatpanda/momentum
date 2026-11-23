@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { createJiti } from "jiti";
 import { fileURLToPath } from "node:url";
@@ -9,15 +8,6 @@ import {
   fixtureIds,
   seedCoordinatorSources,
 } from "./fixtures/m17-coordinator-db.mjs";
-
-async function applyHeldSql(sql, path) {
-  const id = path.includes("0034")
-    ? "0034_m17_coordinator_apply_receipts"
-    : "0033_m17_coordinator_schema";
-  const [applied] = await sql`SELECT 1 FROM schema_migrations WHERE id=${id}`;
-  if (applied) return;
-  await sql.unsafe(await readFile(new URL(path, import.meta.url), "utf8"));
-}
 
 function request(url, body) {
   return new Request(`http://momentum.test${url}`, {
@@ -37,14 +27,16 @@ function params() {
 }
 
 test(
-  "held coordinator HTTP routes fail closed, then use real review/accept/apply DAL",
+  "released coordinator HTTP stays disabled until activation, then uses real review and apply",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
   async () => {
     const previousDatabaseUrl = process.env.DATABASE_URL;
     const previousEnabled = process.env.MOMENTUM_ENABLE_COORDINATOR_HTTP;
     const previousMarker = process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER;
-    process.env.MOMENTUM_ENABLE_COORDINATOR_HTTP = "1";
-    process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER = "held-0033-0034";
+    const previousLive = process.env.MOMENTUM_ENABLE_MOVEMENT_LIVE;
+    delete process.env.MOMENTUM_ENABLE_COORDINATOR_HTTP;
+    delete process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER;
+    process.env.MOMENTUM_ENABLE_MOVEMENT_LIVE = "0";
 
     try {
       await withDisposableDatabase(
@@ -92,14 +84,7 @@ test(
         `;
           assert.equal(afterEvents.count, beforeEvents.count);
 
-          await applyHeldSql(
-            database.sql,
-            "../held-migrations/0033_m17_coordinator_schema.sql",
-          );
-          await applyHeldSql(
-            database.sql,
-            "../held-migrations/0034_m17_coordinator_apply_receipts.sql",
-          );
+          process.env.MOMENTUM_ENABLE_MOVEMENT_LIVE = "1";
           await seedCoordinatorSources(database.sql);
           const { admitCoordinatorInTransaction } = await jiti.import(
             "../lib/db/coordinator-admission.ts",
@@ -176,7 +161,10 @@ test(
             params(),
           );
           assert.equal(acceptedReplay.status, 200);
-          assert.deepEqual(await acceptedReplay.json(), acceptedBody);
+          assert.deepEqual(await acceptedReplay.json(), {
+            ...acceptedBody,
+            created: false,
+          });
 
           const applyBody = {
             requestId: "30000000-0000-4000-8000-000000000061",
@@ -200,7 +188,10 @@ test(
             params(),
           );
           assert.equal(appliedReplay.status, 200);
-          assert.deepEqual(await appliedReplay.json(), appliedBody);
+          assert.deepEqual(await appliedReplay.json(), {
+            ...appliedBody,
+            created: false,
+          });
 
           const [counts] = await database.sql`
           SELECT
@@ -221,6 +212,9 @@ test(
       if (previousMarker === undefined)
         delete process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER;
       else process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER = previousMarker;
+      if (previousLive === undefined)
+        delete process.env.MOMENTUM_ENABLE_MOVEMENT_LIVE;
+      else process.env.MOMENTUM_ENABLE_MOVEMENT_LIVE = previousLive;
     }
   },
 );

@@ -346,6 +346,10 @@ test(
         const applied = await reviewCommand("apply", apply, 201);
         const replay = await reviewCommand("apply", apply, 200);
         assert.deepEqual(replay.result, applied.result);
+        assert.deepEqual(
+          (await reviewCommand("get", null, 200)).applyResult,
+          applied.result,
+        );
         assert.equal(applied.result.items.length, 4);
         assert.deepEqual(
           (await sql`SELECT title FROM quests ORDER BY title`).map(

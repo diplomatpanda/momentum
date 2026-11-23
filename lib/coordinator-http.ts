@@ -3,7 +3,10 @@ import type {
   CoordinatorAcceptanceInput,
   CoordinatorAcceptanceResult,
 } from "./db/coordinator-acceptance";
-import type { CoordinatorApplyOutcome } from "./db/coordinator-apply";
+import type {
+  CoordinatorApplyOutcome,
+  CoordinatorApplyResult,
+} from "./db/coordinator-apply";
 import type { CoordinatorOwnerReview } from "./db/coordinator-read";
 import type {
   CoordinatorEditInput,
@@ -66,10 +69,14 @@ export class CoordinatorHttpInputError extends Error {
   }
 }
 
-export type CoordinatorReviewDto = Omit<CoordinatorOwnerReview, "events">;
+type CoordinatorHttpReview = CoordinatorOwnerReview & {
+  applyResult?: CoordinatorApplyResult;
+};
+
+export type CoordinatorReviewDto = Omit<CoordinatorHttpReview, "events">;
 
 export type CoordinatorHttpDependencies = {
-  read: (runId: string) => Promise<CoordinatorOwnerReview | null>;
+  read: (runId: string) => Promise<CoordinatorHttpReview | null>;
   accept: (
     input: CoordinatorAcceptanceInput,
   ) => Promise<CoordinatorAcceptanceResult>;
@@ -103,13 +110,14 @@ function jsonError(message: string, status: number) {
   );
 }
 
-function reviewDto(review: CoordinatorOwnerReview): CoordinatorReviewDto {
+function reviewDto(review: CoordinatorHttpReview): CoordinatorReviewDto {
   return {
     run: review.run,
     request: review.request,
     selection: review.selection,
     artifact: review.artifact,
     proposal: review.proposal,
+    ...(review.applyResult ? { applyResult: review.applyResult } : {}),
   };
 }
 
@@ -455,10 +463,14 @@ export async function readCoordinatorHttpReview(runId: string) {
   const { getDb } = await import("./db/client");
   const { readCoordinatorOwnerReviewInTransaction } =
     await import("./db/coordinator-read");
+  const { readCoordinatorApplyResult } = await import("./db/coordinator-apply");
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     await assertHeldCoordinatorSchema(tx);
-    return readCoordinatorOwnerReviewInTransaction(tx, runId);
+    const review = await readCoordinatorOwnerReviewInTransaction(tx, runId);
+    if (!review) return null;
+    const applyResult = await readCoordinatorApplyResult(tx, runId);
+    return applyResult ? { ...review, applyResult } : review;
   });
 }
 

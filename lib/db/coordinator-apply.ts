@@ -173,6 +173,17 @@ function parseResult(row: Row): CoordinatorApplyResult {
   return result;
 }
 
+export async function readCoordinatorApplyResult(tx: Tx, runId: string) {
+  const [row] =
+    await tx`SELECT result,result_checksum FROM coordinator_apply_results
+    WHERE owner_key='local' AND run_id=${runId}`;
+  if (!row) return null;
+  const result = parseResult(row as Row);
+  if (result.runId !== runId || !Array.isArray(result.items))
+    fail("integrity", "Coordinator apply result identity is invalid.");
+  return result;
+}
+
 function assertReplay(
   row: Row,
   input: CoordinatorApplyInput,

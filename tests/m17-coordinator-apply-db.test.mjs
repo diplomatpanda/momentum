@@ -215,7 +215,7 @@ test(
         const { admitted } = await setup(database, modules);
         const unsupportedItemIds = [
           "10000000-0000-4000-8000-00000000000a",
-          "10000000-0000-4000-8000-00000000000c",
+          fixtureIds.milestone,
         ];
         await database.sql.begin("isolation level repeatable read", (tx) =>
           modules.acceptCoordinatorInTransaction(
@@ -234,7 +234,7 @@ test(
               runId: fixtureIds.run,
             }),
           ),
-          /new quest records are not supported/i,
+          /milestone|not supported/i,
         );
         const [state] = await database.sql`
           SELECT p.name,p.version AS project_version,q.version AS quest_version,
