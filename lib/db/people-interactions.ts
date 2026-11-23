@@ -108,6 +108,9 @@ export type RelationshipView = {
   personId: string;
   targetKind: RelationshipTargetKind;
   targetId: string;
+  targetTitle: string;
+  targetStatus: string | null;
+  targetState: string | null;
   version: number;
   removedAt: string | null;
   removedRequestId: string | null;
@@ -663,6 +666,9 @@ function mapRelationship(row: Record<string, unknown>): RelationshipView {
     personId: String(row.person_id),
     targetKind: target[0] as RelationshipTargetKind,
     targetId: String(target[1]),
+    targetTitle: String(row.target_title ?? ""),
+    targetStatus: row.target_status ? String(row.target_status) : null,
+    targetState: row.target_state ? String(row.target_state) : null,
     version: Number(row.version),
     removedAt: row.removed_at ? timestamp(row.removed_at) : null,
     removedRequestId: row.removed_request_id
@@ -679,8 +685,14 @@ async function readRelationship(
   ownerKey: string,
 ) {
   const [row] = await tx`
-    SELECT * FROM person_relationships
-    WHERE id=${relationshipId} AND owner_key=${ownerKey}
+    SELECT r.*, COALESCE(c.title, p.name, q.title) AS target_title,
+      COALESCE(c.status, q.status) AS target_status,
+      p.state AS target_state
+    FROM person_relationships r
+    LEFT JOIN content_items c ON c.id=r.library_item_id AND c.owner_key=r.owner_key
+    LEFT JOIN projects p ON p.id=r.project_id AND p.owner_key=r.owner_key
+    LEFT JOIN quests q ON q.id=r.quest_id AND q.owner_key=r.owner_key
+    WHERE r.id=${relationshipId} AND r.owner_key=${ownerKey}
   `;
   return row ? mapRelationship(row) : null;
 }
@@ -691,9 +703,10 @@ export async function createRelationship(input: CreateRelationshipInput) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     const [replayed] =
-      await tx`SELECT * FROM person_relationships WHERE request_id=${input.requestId} AND owner_key=${ownerKey}`;
+      await tx`SELECT id FROM person_relationships WHERE request_id=${input.requestId} AND owner_key=${ownerKey}`;
     if (replayed) {
-      const current = mapRelationship(replayed);
+      const current = await readRelationship(tx, String(replayed.id), ownerKey);
+      if (!current) throw new Error("Relationship replay was not readable.");
       if (
         current.personId !== input.personId ||
         current.targetKind !== input.targetKind ||
@@ -712,11 +725,15 @@ export async function createRelationship(input: CreateRelationshipInput) {
         : column === "project_id"
           ? await tx`SELECT * FROM person_relationships WHERE owner_key=${ownerKey} AND person_id=${input.personId} AND project_id=${input.targetId} AND removed_at IS NULL`
           : await tx`SELECT * FROM person_relationships WHERE owner_key=${ownerKey} AND person_id=${input.personId} AND quest_id=${input.targetId} AND removed_at IS NULL`;
-    if (duplicate.length)
-      return {
-        relationship: mapRelationship(duplicate[0]),
-        created: false as const,
-      };
+    if (duplicate.length) {
+      const current = await readRelationship(
+        tx,
+        String(duplicate[0].id),
+        ownerKey,
+      );
+      if (!current) throw new Error("Duplicate relationship was not readable.");
+      return { relationship: current, created: false as const };
+    }
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     if (input.targetKind === "library") {
@@ -757,9 +774,15 @@ export async function listRelationships(personId: string, ownerKey = "local") {
   const key = owner(ownerKey);
   await requirePerson(getDb().sql, personId, key);
   const rows = await getDb().sql`
-    SELECT * FROM person_relationships
-    WHERE owner_key=${key} AND person_id=${personId} AND removed_at IS NULL
-    ORDER BY created_at, id
+    SELECT r.*, COALESCE(c.title, p.name, q.title) AS target_title,
+      COALESCE(c.status, q.status) AS target_status,
+      p.state AS target_state
+    FROM person_relationships r
+    LEFT JOIN content_items c ON c.id=r.library_item_id AND c.owner_key=r.owner_key
+    LEFT JOIN projects p ON p.id=r.project_id AND p.owner_key=r.owner_key
+    LEFT JOIN quests q ON q.id=r.quest_id AND q.owner_key=r.owner_key
+    WHERE r.owner_key=${key} AND r.person_id=${personId} AND r.removed_at IS NULL
+    ORDER BY r.created_at, r.id
   `;
   return rows.map(mapRelationship);
 }
