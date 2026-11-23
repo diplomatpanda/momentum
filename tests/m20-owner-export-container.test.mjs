@@ -54,7 +54,7 @@ test("owner export fails before database or output activity without the reviewed
   if (process.platform === "linux") {
     try {
       await access("/usr/bin/python3", constants.X_OK);
-      t.skip("host has the reviewed Python prerequisite");
+      return t.skip("host has the reviewed Python prerequisite");
     } catch {
       // This is the synthetic host case under test.
     }
