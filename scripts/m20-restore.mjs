@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
   lstat,
+  readdir,
   readFile,
   rename,
   rm,
@@ -361,11 +362,24 @@ async function assertPrivateRoot(root) {
   if (typeof root !== "string" || !root || resolve(root) !== root)
     throw new Error("media restore requires an absolute private asset root");
   const absolute = resolve(root);
-  await mkdir(absolute, { recursive: true, mode: 0o700 });
-  const entry = await lstat(absolute);
-  if (!entry.isDirectory() || entry.isSymbolicLink())
-    throw new Error("media restore asset root must be a private directory");
+  await assertNoSymlinkAncestors(absolute);
+  try {
+    const entry = await lstat(absolute);
+    assertPrivateDirectory(entry, "media restore asset root");
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    await mkdir(absolute, { recursive: true, mode: 0o700 });
+    const entry = await lstat(absolute);
+    assertPrivateDirectory(entry, "media restore asset root");
+  }
   return absolute;
+}
+
+function assertPrivateDirectory(entry, label) {
+  if (!entry.isDirectory() || entry.isSymbolicLink())
+    throw new Error(`${label} must be a private directory`);
+  if (process.platform !== "win32" && (entry.mode & 0o077) !== 0)
+    throw new Error(`${label} permissions are too broad`);
 }
 
 async function assertNoSymlinkAncestors(target) {
@@ -414,6 +428,8 @@ async function provisionMedia(plan, assetRoot) {
     );
     await assertNoSymlinkAncestors(destination);
     await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+    const destinationParent = await lstat(dirname(destination));
+    assertPrivateDirectory(destinationParent, "managed asset directory");
     let existing = false;
     try {
       const entry = await lstat(destination);
@@ -434,16 +450,59 @@ async function provisionMedia(plan, assetRoot) {
       if (error?.code !== "ENOENT") throw error;
     }
     if (!existing) {
-      const temporary = join(
-        dirname(destination),
-        `.asset-${record.checksumSha256}-${randomUUID()}.partial`,
+      const stagingDirectory = join(root, ".staging");
+      await assertNoSymlinkAncestors(stagingDirectory);
+      await mkdir(stagingDirectory, { recursive: true, mode: 0o700 });
+      const stagingEntry = await lstat(stagingDirectory);
+      assertPrivateDirectory(stagingEntry, "managed asset staging directory");
+      const stagedNames = (await readdir(stagingDirectory)).filter((name) =>
+        new RegExp(`^\\.asset-${record.checksumSha256}-[0-9a-f-]+\\.tmp$`).test(
+          name,
+        ),
       );
-      await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+      let stagedPath = null;
+      for (const name of stagedNames.sort()) {
+        const candidate = join(stagingDirectory, name);
+        await assertNoSymlinkAncestors(candidate);
+        const entry = await lstat(candidate);
+        if (entry.isSymbolicLink() || !entry.isFile() || entry.nlink !== 1)
+          throw new Error(
+            "managed asset staging entry is not an immutable regular file",
+          );
+        const stagedBytes = await readFile(candidate);
+        if (
+          stagedBytes.length !== bytes.length ||
+          checksum(stagedBytes) !== record.checksumSha256
+        )
+          throw new Error(
+            `managed asset staging checksum mismatch: ${record.checksumSha256}`,
+          );
+        stagedPath = candidate;
+        break;
+      }
+      if (!stagedPath) {
+        stagedPath = join(
+          stagingDirectory,
+          `.asset-${record.checksumSha256}-${randomUUID()}.tmp`,
+        );
+        await writeFile(stagedPath, bytes, { flag: "wx", mode: 0o600 });
+      }
       try {
-        await rename(temporary, destination);
+        await rename(stagedPath, destination);
       } catch (error) {
-        await rm(temporary, { force: true });
-        if (error?.code !== "EEXIST") throw error;
+        if (error?.code !== "EEXIST") {
+          await rm(stagedPath, { force: true });
+          throw error;
+        }
+        const raced = await readFile(destination);
+        if (
+          raced.length !== bytes.length ||
+          checksum(raced) !== record.checksumSha256
+        )
+          throw new Error(
+            `managed asset checksum mismatch: ${record.checksumSha256}`,
+          );
+        await rm(stagedPath, { force: true });
       }
       const published = await readFile(destination);
       if (

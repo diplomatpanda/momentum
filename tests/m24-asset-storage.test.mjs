@@ -160,3 +160,24 @@ test("M24 publication replays valid stages and tolerates concurrent publish", as
     Buffer.from(bytes),
   );
 });
+
+test("M24 classifies an interrupted complete staging file without publishing a direct blob", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "momentum-m24-staging-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = root;
+  const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const checksum = checksumForBytes(bytes);
+  await mkdir(path.join(root, ".staging"), { recursive: true, mode: 0o700 });
+  await writeFile(
+    path.join(
+      root,
+      ".staging",
+      `.asset-${checksum}-11111111-1111-4111-8111-111111111111.tmp`,
+    ),
+    bytes,
+    { mode: 0o600 },
+  );
+  const classification = await classifyAssetBlobs([]);
+  assert.deepEqual(classification.staged, [checksum]);
+  await assert.rejects(() => readPublishedAsset(checksum), /missing/i);
+});
