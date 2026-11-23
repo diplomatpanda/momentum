@@ -13,7 +13,13 @@ import {
 } from "./m16-friction-thresholds";
 
 type Project = { id: string; version: number; state: string; name: string };
-type Quest = { id: string; version: number; status: string; title: string };
+type Quest = {
+  id: string;
+  version: number;
+  status: string;
+  title: string;
+  sourceItemId?: string | null;
+};
 type LibraryItem = {
   id: string;
   version: number;
@@ -447,6 +453,7 @@ async function capture(
   page: Page,
   request: APIRequestContext,
 ): Promise<RawMetric> {
+  const sourceUrl = `https://example.test/m16-capture-${crypto.randomUUID()}`;
   let disconnected = true;
   await page.route("**/api/library**", async (route) => {
     if (route.request().method() !== "POST" || !disconnected) {
@@ -464,7 +471,7 @@ async function capture(
     const started = performance.now();
     await page
       .getByLabel("What did you find?")
-      .fill("https://example.test/m16-capture");
+      .fill(sourceUrl);
     await page.getByRole("button", { name: "Save to Library" }).click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
@@ -477,12 +484,11 @@ async function capture(
     const listed = await request.get("/api/library?q=m16-capture");
     expect(listed.ok()).toBeTruthy();
     const listedItems = (await listed.json()).items as LibraryItem[];
-    const item =
-      listedItems.find(
-        (candidate) =>
-          candidate.originalUrl === "https://example.test/m16-capture",
-      ) ?? listedItems[0];
-    expect(item).toBeTruthy();
+    const matchingItems = listedItems.filter(
+      (candidate) => candidate.originalUrl === sourceUrl,
+    );
+    expect(matchingItems).toHaveLength(1);
+    const item = matchingItems[0];
     await beginMeasurement(page);
     const followupStarted = performance.now();
     await page.getByRole("link", { name: "Open Library" }).click();
@@ -499,6 +505,12 @@ async function capture(
     await dialog.getByLabel("Title").fill("M16 synthetic source quest");
     await dialog.getByRole("button", { name: "Create quest" }).click();
     await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/);
+    const createdQuestId = new URL(page.url()).pathname.slice("/quests/".length);
+    const createdQuest = await request.get(`/api/quests/${createdQuestId}`);
+    expect(createdQuest.ok()).toBeTruthy();
+    expect(((await createdQuest.json()) as { quest: Quest }).quest.sourceItemId).toBe(
+      item.id,
+    );
     metric.segments.savedToQuestDraft = await readMeasurement(
       page,
       performance.now() - followupStarted,
@@ -599,6 +611,56 @@ async function resume(
       .click();
     await expect(page).toHaveURL(new RegExp(`/quests/${candidate.id}$`));
     const metric = await readMeasurement(page, performance.now() - started);
+    await page.goto(`/quests/projects/${project.id}`);
+    await expect(
+      page.getByRole("heading", { name: project.name }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Edit checkpoint" }),
+    ).toBeVisible();
+    await beginMeasurement(page);
+    const conflictStarted = performance.now();
+    await page.getByRole("button", { name: "Edit checkpoint" }).click();
+    const conflictDialog = page.getByRole("dialog", {
+      name: "Project checkpoint",
+    });
+    await conflictDialog
+      .getByLabel("Last decision")
+      .fill("Keep the local synthetic draft.");
+    await conflictDialog
+      .getByLabel("Next action")
+      .fill("Review the local synthetic source.");
+    const current = (await (await request.get(`/api/projects/${project.id}`)).json())
+      .project as Project;
+    const concurrent = await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: current.version,
+        checkpoint: {
+          lastDecision: "Keep the concurrent synthetic draft.",
+          nextAction: "Review the concurrent synthetic source.",
+        },
+      },
+    });
+    expect(concurrent.ok()).toBeTruthy();
+    await conflictDialog
+      .getByRole("button", { name: "Save checkpoint", exact: true })
+      .click();
+    await expect(conflictDialog.getByRole("alert")).toContainText(
+      "This project changed",
+    );
+    await expect(
+      conflictDialog.getByRole("region", { name: "Latest saved checkpoint" }),
+    ).toBeVisible();
+    await conflictDialog
+      .getByRole("button", { name: "Save my checkpoint", exact: true })
+      .click();
+    await expect(conflictDialog).toBeHidden();
+    const conflictMetric = await readMeasurement(
+      page,
+      performance.now() - conflictStarted,
+    );
+    metric.conflictRecoveries = 1;
+    metric.segments.staleCheckpointRecovery = conflictMetric;
     metric.segments.hideoutToLastQuest = currentSegments;
     return metric;
   } finally {
@@ -837,7 +899,9 @@ function assertThresholds(metric: AggregateMetric) {
 }
 
 test.describe("M16-01 friction baseline", () => {
-  test.beforeEach(async ({ baseURL }) => {
+  test.use({ screenshot: "off", trace: "off" });
+
+  test.beforeEach(async ({ baseURL }, testInfo) => {
     test.setTimeout(180_000);
     test.skip(
       !evidenceOptIn,
@@ -855,6 +919,10 @@ test.describe("M16-01 friction baseline", () => {
     test.skip(
       !workerOptIn,
       "M16 run-review evidence requires the opt-in local mock worker.",
+    );
+    test.skip(
+      testInfo.config.workers !== 1,
+      "M16 worker-backed evidence requires --workers=1 to isolate Scout grants.",
     );
   });
 
@@ -889,16 +957,26 @@ test.describe("M16-01 friction baseline", () => {
       aggregate(journey, viewport, starts[journey], samples[journey]),
     );
     metrics.forEach(assertThresholds);
+    const tieOrder: M16Journey[] = [
+      "capture",
+      "resume",
+      "questBlocker",
+      "libraryProvenance",
+      "runReview",
+    ];
     metrics.sort((left, right) => {
       const leftScore =
-        left.durationMs.median +
-        left.taps.max * 250 +
-        left.navigationChanges.max * 500;
+        left.taps.median +
+        left.keyboardActivations.median +
+        left.navigationChanges.median;
       const rightScore =
-        right.durationMs.median +
-        right.taps.max * 250 +
-        right.navigationChanges.max * 500;
-      return rightScore - leftScore;
+        right.taps.median +
+        right.keyboardActivations.median +
+        right.navigationChanges.median;
+      return (
+        rightScore - leftScore ||
+        tieOrder.indexOf(left.journey) - tieOrder.indexOf(right.journey)
+      );
     });
     const evidence = JSON.stringify(
       { source: "M15 synthetic journey matrix", viewport, metrics },

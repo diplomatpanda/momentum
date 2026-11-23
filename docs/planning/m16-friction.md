@@ -24,14 +24,15 @@ provider prompt, record ID, or per-step trace is emitted.
 The run below used source `8e199b3`, a disposable PostgreSQL 17 database, the
 deterministic mock worker, Chromium 159, and the isolated lab runner. Ranking
 is transparent and is based on the primary segment's median taps + keyboard
-activations + route changes; timing is an observed baseline, not a performance
-promise. The saved-capture follow-on is shown separately because it is the
+activations + route changes, with ties kept in M15 matrix order (Capture,
+Resume, Quest blocker, Library provenance, Run review); timing is an observed
+baseline, not a performance promise. The saved-capture follow-on is shown separately because it is the
 candidate M16-02 path.
 
 | Rank | Journey | Primary desktop (taps / keys / routes / fields) | Primary phone (taps / keys / routes / fields) | Recovery | Follow-on segment |
 | ---: | --- | --- | --- | --- | --- |
 | 1 | Run review | 3 / 1 / 1 / 1 | 3 / 1 / 1 / 1 | 0 offline, 0 conflict | visible controls: 1 tap, 1 route |
-| 2 (tie) | Resume | 2 / 0 / 1 / 0 | 2 / 0 / 1 / 0 | 0 offline, 0 conflict | Hideout → quest: 1 tap, 1 route |
+| 2 (tie) | Resume | 2 / 0 / 1 / 0 | 2 / 0 / 1 / 0 | 0 offline, 1 conflict | Hideout → quest: 1 tap, 1 route; stale checkpoint recovery |
 | 2 (tie) | Quest blocker | 2 / 0 / 1 / 0 | 2 / 0 / 1 / 0 | 0 offline, 0 conflict | — |
 | 4 (tie) | Capture | 2 / 0 / 0 / 1 | 2 / 0 / 0 / 1 | 1 offline, 0 conflict | saved → quest draft: 4 taps, 3 routes, 1 field |
 | 4 (tie) | Library provenance | 1 / 0 / 1 / 0 | 1 / 0 / 1 / 0 | 0 offline, 0 conflict | — |
@@ -49,7 +50,8 @@ exactly one offline recovery; Resume ≤10 s, 2 taps, 0 keys, 0 fields, 1
 route; Quest blocker ≤10 s, 3 taps, 0 keys, 0 fields, 1 route; Library
 provenance ≤10 s, 1 tap, 0 keys, 0 fields, 1 route; Run review ≤30 s, 7
 taps, 1 keyboard activation, 1 field, 1 route. All journeys require zero
-conflict recoveries. Future M16 behavior work should compare against the
+conflict recoveries except the Resume stale-checkpoint fixture, which requires
+one explicit recovery. Future M16 behavior work should compare against the
 segments above and preserve explicit Undo and approval.
 
 Reproduce with a disposable database and local production server/worker:

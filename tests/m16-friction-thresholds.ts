@@ -17,7 +17,7 @@ export const M16_FRICTION_THRESHOLDS = {
     maxFieldsEntered: 0,
     maxNavigationChanges: 1,
     offlineRecoveries: 0,
-    conflictRecoveries: 0,
+    conflictRecoveries: 1,
   },
   questBlocker: {
     maxP95DurationMs: 10_000,
