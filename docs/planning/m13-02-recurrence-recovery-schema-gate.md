@@ -34,11 +34,14 @@ two existing SQL shapes to the profile without writing or enabling runtime
 recovery. A missing or stale pinned template and any non-`local` owner scope
 are rejected before a profile is produced.
 
-The proof fixture uses the currently documented profile request-ID tuple. A
-command-produced row whose generated IDs were derived with a different tuple
-(for example, an occurrence database ID or a different child process label)
-fails profile validation rather than being silently rewritten; reconciling
-that runtime/profile generator is a separate held compatibility task.
+The profile and DAL now share one held generated-request codec. Its
+domain-separated SHA-256 input is the owner, recurrence ID, immutable
+occurrence database ID, and process label; project children additionally use
+the pinned child template ID/version/position, while standalone quests use the
+pinned quest template ID/version/position. The projection validates those
+immutable IDs exactly and never rewrites them or accepts caller-supplied
+alternatives. This keeps the disposable round-trip anchored to the actual
+materializer recipe while leaving the held schema and runtime gates closed.
 
 ## Required predecessor handoff
 

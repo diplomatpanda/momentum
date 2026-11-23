@@ -42,6 +42,14 @@ test("versioned recurrence profile round-trips canonically and preserves receipt
   assert.notEqual(receipt.requestId, occurrence.generatedProjectRequestId);
   assert.match(occurrence.generatedProjectRequestId, /^[0-9a-f-]{36}$/);
   assert.match(occurrence.generatedChildRequestIds[0], /^[0-9a-f-]{36}$/);
+  assert.equal(
+    occurrence.generatedProjectRequestId,
+    "ced79a0f-9ab1-4c38-8b43-76b25750d578",
+  );
+  assert.equal(
+    occurrence.generatedChildRequestIds[0],
+    "992fd3a2-7cf5-45c2-8f4c-042e39865c25",
+  );
 });
 
 test("generated request IDs are stable but domain-separated", () => {
@@ -68,7 +76,7 @@ test("generated request IDs are stable but domain-separated", () => {
     project,
     deterministicGeneratedRequestId({
       ...base,
-      processKind: "quest-child",
+      processKind: "project-child",
       childTemplateId: "00000000-0000-4000-8000-000000000002",
       childTemplateVersion: 2,
       childPosition: 0,

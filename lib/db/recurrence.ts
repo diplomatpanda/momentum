@@ -7,6 +7,7 @@ import {
   type TemplateProvenance,
 } from "./workspace";
 import { WorkspaceError } from "../workspace";
+import { generatedRecurrenceRequestId } from "../recurrence-generated-request.mjs";
 import {
   calculateOccurrences,
   CivilScheduleError,
@@ -92,17 +93,6 @@ function stable(value: unknown): string {
 
 function hash(value: unknown) {
   return createHash("sha256").update(stable(value), "utf8").digest("hex");
-}
-
-function generatedRequestId(parts: string[]) {
-  const bytes = createHash("sha256")
-    .update(`momentum:m13:recurrence:${parts.join("|")}`, "utf8")
-    .digest()
-    .subarray(0, 16);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = bytes.toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function uuid(value: unknown, label: string) {
@@ -1290,7 +1280,7 @@ export async function materializeRecurrenceOccurrence(
     let generatedQuestRequestId: string | null = null;
     let instanceVersion = 1;
     if (template.mode === "project") {
-      generatedProjectRequestId = generatedRequestId([
+      generatedProjectRequestId = generatedRecurrenceRequestId([
         OWNER,
         recurrence.id,
         occurrence.id,
@@ -1314,7 +1304,7 @@ export async function materializeRecurrenceOccurrence(
       projectId = projectResult.entity.id;
       instanceVersion = Number(projectResult.entity.version);
       for (const child of template.children) {
-        const childRequestId = generatedRequestId([
+        const childRequestId = generatedRecurrenceRequestId([
           OWNER,
           recurrence.id,
           occurrence.id,
@@ -1364,7 +1354,7 @@ export async function materializeRecurrenceOccurrence(
         WHERE owner_key=${OWNER} AND id=${projectId}
       `;
     } else {
-      generatedQuestRequestId = generatedRequestId([
+      generatedQuestRequestId = generatedRecurrenceRequestId([
         OWNER,
         recurrence.id,
         occurrence.id,

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { generatedRecurrenceRequestId } from "../lib/recurrence-generated-request.mjs";
 
 export const RECURRENCE_PROFILE_FORMAT = "momentum-recurrence-recovery";
 export const RECURRENCE_PROFILE_VERSION = 1;
@@ -309,21 +310,25 @@ function validateRecurrence(record, ownerKey, ids) {
 }
 
 function deterministicRequestTuple(input) {
-  const fields = [
-    "ownerKey",
-    "recurrenceId",
-    "occurrenceKey",
-    "processKind",
-    "templateId",
-    "templateVersion",
-    "childTemplateId",
-    "childTemplateVersion",
-    "childPosition",
+  const parts = [
+    input.ownerKey,
+    input.recurrenceId,
+    input.occurrenceId ?? input.occurrenceKey,
+    input.processKind,
   ];
-  return [
-    "momentum:m13:generated-request:v1",
-    ...fields.map((field) => input[field] ?? null),
-  ];
+  if (input.childTemplateId !== null && input.childTemplateId !== undefined)
+    parts.push(
+      input.childTemplateId,
+      String(input.childTemplateVersion),
+      String(input.childPosition),
+    );
+  else if (input.processKind === "quest")
+    parts.push(
+      input.templateId,
+      String(input.templateVersion),
+      String(input.childPosition),
+    );
+  return parts;
 }
 
 export function canonicalJson(value) {
@@ -345,6 +350,7 @@ export function deterministicGeneratedRequestId(input) {
     ownerKey: string(input.ownerKey, "ownerKey"),
     recurrenceId: uuid(input.recurrenceId, "recurrenceId"),
     occurrenceKey: string(input.occurrenceKey, "occurrenceKey"),
+    occurrenceId: input.occurrenceId ?? null,
     processKind: string(input.processKind, "processKind"),
     templateId: uuid(input.templateId, "templateId"),
     templateVersion: input.templateVersion,
@@ -363,13 +369,7 @@ export function deterministicGeneratedRequestId(input) {
     positiveInt(tupleInput.childTemplateVersion, "childTemplateVersion");
   if (tupleInput.childPosition !== null)
     boundedInt(tupleInput.childPosition, "childPosition", 0, 2147483647);
-  const digest = createHash("sha256")
-    .update(canonicalJson(deterministicRequestTuple(tupleInput)), "utf8")
-    .digest();
-  digest[6] = (digest[6] & 0x0f) | 0x40;
-  digest[8] = (digest[8] & 0x3f) | 0x80;
-  const hex = digest.subarray(0, 16).toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  return generatedRecurrenceRequestId(deterministicRequestTuple(tupleInput));
 }
 
 function validateOccurrence(record, ownerKey, ids) {
@@ -574,27 +574,30 @@ function validateCrossReferences(records, ids, ownerKey) {
         occurrence.generatedChildRequestIds.length
       )
         fail("standalone quest occurrence provenance is invalid");
+      const root = ids.templateRoots.get(recurrence.templateId);
       const expectedRoot = deterministicGeneratedRequestId({
         ownerKey,
         recurrenceId: recurrence.id,
         occurrenceKey: occurrence.occurrenceKey,
+        occurrenceId: occurrence.id,
         processKind: expectedProject ? "project" : "quest",
         templateId: recurrence.templateId,
         templateVersion: recurrence.templateVersion,
+        childPosition: expectedProject ? null : root.payload.position,
       });
       const actualRoot = expectedProject
         ? occurrence.generatedProjectRequestId
         : occurrence.generatedQuestRequestId;
       if (actualRoot !== null && actualRoot !== expectedRoot)
         fail("generated root request id is not deterministic");
-      const root = ids.templateRoots.get(recurrence.templateId);
       const expectedChildren = root.children.map((childId) => {
         const child = ids.templateChildren.get(childId);
         return deterministicGeneratedRequestId({
           ownerKey,
           recurrenceId: recurrence.id,
           occurrenceKey: occurrence.occurrenceKey,
-          processKind: "quest-child",
+          occurrenceId: occurrence.id,
+          processKind: "project-child",
           templateId: recurrence.templateId,
           templateVersion: recurrence.templateVersion,
           childTemplateId: child.id,
@@ -1213,6 +1216,7 @@ export function createSyntheticRecurrenceProfileFixture() {
     ownerKey,
     recurrenceId,
     occurrenceKey,
+    occurrenceId,
     processKind: "project",
     templateId,
     templateVersion: 3,
@@ -1221,7 +1225,8 @@ export function createSyntheticRecurrenceProfileFixture() {
     ownerKey,
     recurrenceId,
     occurrenceKey,
-    processKind: "quest-child",
+    occurrenceId,
+    processKind: "project-child",
     templateId,
     templateVersion: 3,
     childTemplateId: childId,
