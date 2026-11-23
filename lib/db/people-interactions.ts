@@ -10,6 +10,15 @@ const PROVENANCE_FIELDS = new Set([
 ]);
 
 type SqlClient = ReturnType<typeof getDb>["sql"];
+type SourcePair = { id: string | null; version: number | null };
+type NormalizedProvenance = {
+  fieldName: InteractionProvenanceInput["fieldName"];
+  fieldKey: string;
+  sourceItemId: string;
+  sourceItemVersion: number;
+  sourceLocator: string;
+  importBatchKey: string | null;
+};
 
 export class InteractionInputError extends Error {
   readonly status = 400;
@@ -155,7 +164,7 @@ function sourcePair(
     sourceItemVersion?: number | null;
   },
   required: boolean,
-) {
+): SourcePair | undefined {
   const hasId = Object.hasOwn(input, "sourceItemId");
   const hasVersion = Object.hasOwn(input, "sourceItemVersion");
   if (required && (!hasId || !hasVersion))
@@ -167,37 +176,44 @@ function sourcePair(
     throw new InteractionInputError(
       "sourceItemId and sourceItemVersion must be supplied together.",
     );
-  if (input.sourceItemId === null || input.sourceItemVersion === null) {
+  const sourceItemId = input.sourceItemId;
+  const sourceItemVersion = input.sourceItemVersion;
+  if (sourceItemId === null || sourceItemVersion === null) {
     if (input.sourceItemId !== null || input.sourceItemVersion !== null)
       throw new InteractionInputError(
         "sourceItemId and sourceItemVersion must be supplied together.",
       );
-    return { id: null, version: null } as const;
+    return { id: null, version: null };
   }
   if (
-    typeof input.sourceItemId !== "string" ||
-    !input.sourceItemId.trim() ||
-    !Number.isSafeInteger(input.sourceItemVersion) ||
-    input.sourceItemVersion < 1
+    typeof sourceItemId !== "string" ||
+    !sourceItemId.trim() ||
+    typeof sourceItemVersion !== "number" ||
+    !Number.isSafeInteger(sourceItemVersion) ||
+    sourceItemVersion < 1
   )
     throw new InteractionInputError(
       "A source pair requires an item ID and positive version.",
     );
   return {
-    id: input.sourceItemId,
-    version: input.sourceItemVersion,
-  } as const;
+    id: sourceItemId,
+    version: sourceItemVersion,
+  };
 }
 
-function canonicalProvenance(values: InteractionProvenanceInput[] = []) {
+function canonicalProvenance(
+  values: InteractionProvenanceInput[] = [],
+): NormalizedProvenance[] {
   const seen = new Set<string>();
   return values
     .map((source) => {
       if (!PROVENANCE_FIELDS.has(source.fieldName))
         throw new InteractionInputError("Unsupported provenance field.");
+      const sourceItemVersion = source.sourceItemVersion;
       if (
-        !Number.isSafeInteger(source.sourceItemVersion) ||
-        source.sourceItemVersion < 1
+        typeof sourceItemVersion !== "number" ||
+        !Number.isSafeInteger(sourceItemVersion) ||
+        sourceItemVersion < 1
       )
         throw new InteractionInputError(
           "Imported provenance requires a positive source version.",
@@ -218,7 +234,7 @@ function canonicalProvenance(values: InteractionProvenanceInput[] = []) {
         fieldName: source.fieldName,
         fieldKey,
         sourceItemId: source.sourceItemId.toLowerCase(),
-        sourceItemVersion: source.sourceItemVersion,
+        sourceItemVersion,
         sourceLocator,
         importBatchKey,
       };
@@ -263,8 +279,8 @@ function createPayloadHash(values: {
   summary: string;
   channel: string;
   followUpOn: string | null;
-  source: { id: string | null; version: number | null };
-  provenance: InteractionProvenanceInput[];
+  source: SourcePair;
+  provenance: NormalizedProvenance[];
 }) {
   const normalized = {
     ownerKey: values.ownerKey,
@@ -410,7 +426,7 @@ async function appendProvenance(
   tx: SqlClient,
   interactionId: string,
   ownerKey: string,
-  provenance: InteractionProvenanceInput[],
+  provenance: NormalizedProvenance[],
 ) {
   for (const source of provenance) {
     await tx`
@@ -419,8 +435,9 @@ async function appendProvenance(
          source_item_version, source_locator, import_batch_key, recorded_at)
       VALUES
         (${crypto.randomUUID()}, ${ownerKey}, ${interactionId}, ${source.fieldName},
-         ${source.fieldKey}, ${source.sourceItemId}, ${source.sourceItemVersion},
-         ${source.sourceLocator}, ${source.importBatchKey}, ${new Date().toISOString()})
+         ${source.fieldKey ?? ""}, ${source.sourceItemId},
+         ${source.sourceItemVersion}, ${source.sourceLocator ?? ""},
+         ${source.importBatchKey ?? null}, ${new Date().toISOString()})
       ON CONFLICT DO NOTHING
     `;
   }
