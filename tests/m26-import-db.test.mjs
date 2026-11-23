@@ -802,6 +802,17 @@ test(
         assert.equal(applied.state, "applied");
         assert.match(applied.applyReceiptChecksum, /^[0-9a-f]{64}$/);
         assert.equal(applied.leaseOwner, null);
+        await assert.rejects(
+          database.sql.begin((tx) =>
+            ledger.finalizeSyntheticApplyInTransaction(tx, {
+              plan,
+              expectedCounts,
+              leaseOwner: lease.leaseOwner,
+              leaseFence: lease.leaseFence,
+            }),
+          ),
+          (error) => error?.code === "batch-conflict",
+        );
         assert.equal(applied.leaseExpiresAt, null);
       },
     );

@@ -1092,6 +1092,15 @@ export const importApplyReceiptProofs = pgTable(
   },
   (table) => ({
     primary: primaryKey({ columns: [table.batchId, table.entryId] }),
+    ledgerEntry: foreignKey({
+      name: "import_apply_proofs_entry_sequence_batch_fk",
+      columns: [table.batchId, table.entryId, table.sequence],
+      foreignColumns: [
+        importLedgerEntries.batchId,
+        importLedgerEntries.id,
+        importLedgerEntries.sequence,
+      ],
+    }).onDelete("restrict"),
     batchSequenceIdx: index(
       "import_apply_receipt_proofs_batch_sequence_idx",
     ).on(table.batchId, table.sequence),

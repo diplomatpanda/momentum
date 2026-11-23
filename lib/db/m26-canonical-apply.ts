@@ -435,7 +435,6 @@ export async function applySyntheticCanonicalEntryInTransaction(
   let destinationId: string | null = entry.destinationId;
   let beforeSnapshot: Record<string, unknown>;
   let afterSnapshot: Record<string, unknown>;
-  let beforeFingerprint: string;
   let afterFingerprint = previous?.afterFingerprint ?? null;
   let reasonCode = previous?.reasonCode ?? null;
   let receipt: ReceiptLike | null = previous;
@@ -610,7 +609,7 @@ export async function applySyntheticCanonicalEntryInTransaction(
     beforeSnapshot = priorLedger.before_snapshot;
     afterSnapshot = priorLedger.after_snapshot;
   }
-  beforeFingerprint =
+  const beforeFingerprint =
     previous?.beforeFingerprint ?? sha256(stableJson(beforeSnapshot));
 
   if (!receipt) {

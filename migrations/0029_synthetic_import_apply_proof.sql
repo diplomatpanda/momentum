@@ -4,7 +4,7 @@
 CREATE TABLE import_apply_receipt_proofs (
   batch_id UUID NOT NULL REFERENCES import_batches(id) ON DELETE RESTRICT,
   sequence INTEGER NOT NULL CHECK (sequence > 0),
-  entry_id UUID NOT NULL REFERENCES import_ledger_entries(id) ON DELETE RESTRICT,
+  entry_id UUID NOT NULL,
   request_id UUID NOT NULL,
   lease_fence BIGINT NOT NULL CHECK (lease_fence > 0),
   canonical_apply_hash TEXT NOT NULL CHECK (canonical_apply_hash ~ '^[0-9a-f]{64}$'),
@@ -15,7 +15,10 @@ CREATE TABLE import_apply_receipt_proofs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (batch_id, entry_id),
   UNIQUE (batch_id, sequence),
-  UNIQUE (request_id)
+  UNIQUE (request_id),
+  CONSTRAINT import_apply_proofs_entry_sequence_batch_fk
+    FOREIGN KEY (batch_id, entry_id, sequence)
+    REFERENCES import_ledger_entries (batch_id, id, sequence) ON DELETE RESTRICT
 );
 
 CREATE INDEX import_apply_receipt_proofs_batch_sequence_idx
@@ -28,7 +31,6 @@ AS $$
 DECLARE
   batch RECORD;
   receipt RECORD;
-  database_now TIMESTAMPTZ := now();
 BEGIN
   SELECT lease_fence, lease_owner, lease_expires_at, state
     INTO batch
@@ -40,7 +42,7 @@ BEGIN
      OR batch.state NOT IN ('applying', 'reconciling')
      OR batch.lease_owner IS NULL
      OR batch.lease_expires_at IS NULL
-     OR batch.lease_expires_at <= database_now
+     OR batch.lease_expires_at <= clock_timestamp()
      OR batch.lease_fence <> NEW.lease_fence THEN
     RAISE EXCEPTION 'apply receipt proof fence is not active for its batch';
   END IF;
