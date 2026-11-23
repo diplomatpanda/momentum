@@ -66,7 +66,7 @@ export async function GET(_: Request, context: Context) {
       SELECT a.id,a.name,a.role,a.instructions,a.specialties,a.version,
         ARRAY(SELECT g.capability_id FROM agent_grants g
           WHERE g.agent_id=a.id AND g.enabled ORDER BY g.capability_id) AS capabilities
-      FROM agents a WHERE a.owner_key='local' AND a.enabled
+      FROM agents a WHERE a.owner_key='local' AND a.template_id <> 'movement' AND a.enabled
       ORDER BY a.name,a.id
     `;
     return Response.json(

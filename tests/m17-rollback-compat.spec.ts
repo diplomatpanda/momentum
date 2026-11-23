@@ -110,6 +110,42 @@ test("prior runtime ignores queued Movement rows while processing a known quest"
     const retained = await request.get(`/api/runs/${unsupportedRunId}`);
     expect(retained.status()).toBe(200);
     expect((await retained.json()).unsupported).toBe(true);
+    for (const action of ["cancel", "accept"] as const) {
+      const decision = await request.post(
+        `/api/runs/${unsupportedRunId}/commands`,
+        {
+          data: { action, requestId: crypto.randomUUID(), version: 1 },
+        },
+      );
+      expect(decision.status()).toBe(404);
+    }
+    const retry = await request.post(`/api/runs/${unsupportedRunId}/commands`, {
+      data: {
+        action: "retry",
+        requestId: crypto.randomUUID(),
+        version: 1,
+        assignment: {
+          requestId: crypto.randomUUID(),
+          questVersion: 1,
+          agentId: movement.id,
+          agentVersion: 1,
+          harnessId: "mock",
+          goal: "Unsupported retry",
+          includeQuestNotes: false,
+          items: [],
+          capabilityIds: ["write_draft"],
+          scenario: "draft",
+        },
+      },
+    });
+    expect(retry.status()).toBe(404);
+    const [unchanged] =
+      await sql`SELECT status,next_step,version FROM agent_runs WHERE id=${unsupportedRunId}`;
+    expect(unchanged).toMatchObject({
+      status: "queued",
+      next_step: 0,
+      version: 1,
+    });
     const crew = await request.get("/api/crew");
     const agents = (await crew.json()).agents as { templateId: string }[];
     expect(agents).toHaveLength(5);
