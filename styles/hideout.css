@@ -133,6 +133,43 @@
   font-weight: 700;
 }
 
+.connection-suggestion {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.connection-suggestion h2,
+.connection-suggestion h3,
+.connection-suggestion p {
+  margin: 0;
+}
+
+.connection-suggestion h2 {
+  font: 700 21px/1.3 var(--serif);
+}
+
+.connection-suggestion h3 {
+  color: var(--ink);
+  font-size: 17px;
+}
+
+.connection-suggestion > p:not(.eyebrow):not(.tiny-note):not(.form-note) {
+  color: var(--muted);
+}
+
+.connection-evidence {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.connection-evidence a {
+  color: var(--plum);
+  font-weight: 700;
+}
+
 .local-briefing-fact span,
 .local-briefing-empty span,
 .local-briefing-dismissed p {
@@ -158,6 +195,13 @@
 
 .local-briefing-dismissed-row p {
   margin: 0;
+}
+
+.connection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
 }
 
 .journey-project {

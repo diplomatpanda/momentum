@@ -45,6 +45,21 @@ to three. The current Discover item, kept items, and skipped items whose
 decision inputs. M19-01 adds no route, mutation, migration, second feed, or
 presentation behavior; M19-02 owns consuming these signals.
 
+### M19-02 implementation notes
+
+Hideout now consumes one bounded signal from a repeatable canonical snapshot
+and shows its two source links and fixed server-derived explanation in the
+existing Hideout Library suggestion slot. It replaces that compact slot while
+present, so Hideout still has one suggestion surface; the full Library Discover
+surface remains unchanged. Open is a link-only action. Keep records a
+permanent signal decision; Snooze records a seven-day cooldown; Dismiss records
+a thirty-day cooldown. These decisions are stored separately from Library,
+project, quest, and run records, so the surface cannot mutate workspace data.
+Decisions are item-scoped for the selected canonical Library source, so
+alternate event or checkpoint reasons cannot immediately repeat the same
+source. A changed source version produces a new eligible signal while an
+unrelated source remains eligible.
+
 ### M19-03 project return
 
 The existing project Resume section presents the saved checkpoint, next
