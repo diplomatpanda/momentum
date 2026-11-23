@@ -14,7 +14,7 @@ M8 delivered its verified inventory and synthetic handoff. M9 delivered its benc
 | [M11 · PWA and offline work](m11-offline-work.md) | Complete. Selected project and quest copies and the offline reader are live. | M15 and M16 can use the verified offline states. |
 | [M12 · Project continuity](m12-project-continuity.md) | Factual project overview and checkpoint conflict recovery are live on private Unraid. | M13 extends the existing quest eligibility with prerequisites. |
 | [M13 · Quest planning](m13-quest-planning.md) | Introduce prerequisite links and reject cycles. | Portfolio uses M12's overview. Later M13 slices add routines and batch planning. |
-| [M15 · UX and accessibility](m15-ux-accessibility.md) | Record the five current journeys at phone and desktop sizes. | Start now, then cover the additional offline and planning states as M11–M13 land. |
+| [M15 · UX and accessibility](m15-ux-accessibility.md) | Baseline, fixes for shipped journeys, and responsive checks are available. | Verify M13-01 prerequisites, TalkBack and NVDA, and the release before closeout. |
 | [M16 · Everyday friction](m16-friction.md) | Count actions and screen changes on repeatable journeys. | Use M15's journey evidence. Confirm measurable gains without skipping review or losing context. |
 | [M17 · Movement assistant](m17-movement.md) | Trace one synthetic, sourced guide question through an assistant-targeted run. | Use M21 preflight for live guide requests. Coordination consumes M13 breakdown and M21 revision review. |
 | [M18 · Harness evaluation](m18-harness-evaluation.md) | Specify identical synthetic research, drafting and planning inputs. | Use the existing registry as the baseline. Candidate qualification draws on M21 reliability and artifact tests. |

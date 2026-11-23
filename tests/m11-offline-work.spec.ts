@@ -422,32 +422,28 @@ test("refreshes and removes one local snapshot without changing the server recor
   expect((await refreshed).ok()).toBeTruthy();
   await expect(refreshButton).toBeEnabled();
   await expectPinned(page);
-  await page.goto("/offline");
-  await expect(offlineCopy(page, renamed)).toBeVisible();
 
-  await page.goto(`/quests/projects/${project.id}`);
+  const secondTab = await context.newPage();
   let respondToRefresh!: () => void;
-  let refreshStarted!: () => void;
+  let refreshStarted = false;
   const holdRefresh = new Promise<void>((resolve) => {
     respondToRefresh = resolve;
   });
-  const refreshInFlight = new Promise<void>((resolve) => {
-    refreshStarted = resolve;
-  });
-  await page.route(
-    `**/api/offline-snapshots/project/${project.id}`,
-    async (route) => {
-      refreshStarted();
-      await holdRefresh;
-      await route.continue();
-    },
-    { times: 1 },
-  );
-  await refreshButton.click();
-  await refreshInFlight;
-  const secondTab = await context.newPage();
   try {
     await secondTab.goto("/offline");
+    await expect(offlineCopy(secondTab, renamed)).toBeVisible();
+    await page.route(
+      `**/api/offline-snapshots/project/${project.id}`,
+      async (route) => {
+        refreshStarted = true;
+        await holdRefresh;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    await page.bringToFront();
+    await activateAction(page, /^Refresh copy$/, true);
+    await expect.poll(() => refreshStarted).toBe(true);
     await offlineCopy(secondTab, renamed).click();
     await clickAction(secondTab, /^Remove copy$/i);
     await expect(offlineCopy(secondTab, renamed)).toHaveCount(0);
