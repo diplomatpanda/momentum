@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS person_interactions (
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL,
-  CHECK ((source_item_id IS NULL) = (source_item_version IS NULL))
+  CONSTRAINT person_interactions_source_pair_ck
+    CHECK ((source_item_id IS NULL) = (source_item_version IS NULL))
 );
 
 CREATE INDEX IF NOT EXISTS person_interactions_owner_person_occurred_idx
@@ -37,7 +38,8 @@ CREATE TABLE IF NOT EXISTS person_interaction_versions (
   source_item_id UUID REFERENCES content_items(id) ON DELETE RESTRICT,
   source_item_version INTEGER CHECK (source_item_version IS NULL OR source_item_version > 0),
   recorded_at TIMESTAMPTZ NOT NULL,
-  CHECK ((source_item_id IS NULL) = (source_item_version IS NULL)),
+  CONSTRAINT person_interaction_versions_source_pair_ck
+    CHECK ((source_item_id IS NULL) = (source_item_version IS NULL)),
   UNIQUE (interaction_id, version)
 );
 
@@ -83,8 +85,10 @@ CREATE TABLE IF NOT EXISTS person_relationships (
   removed_request_id UUID,
   created_at TIMESTAMPTZ NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL,
-  CHECK (num_nonnulls(library_item_id, project_id, quest_id) = 1),
-  CHECK ((removed_at IS NULL) = (removed_request_id IS NULL))
+  CONSTRAINT person_relationships_target_ck
+    CHECK (num_nonnulls(library_item_id, project_id, quest_id) = 1),
+  CONSTRAINT person_relationships_removal_pair_ck
+    CHECK ((removed_at IS NULL) = (removed_request_id IS NULL))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS person_relationships_owner_library_active_uq
