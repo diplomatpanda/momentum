@@ -23,3 +23,12 @@ For “Where did the garden plan stop?”, cite the selected checkpoint or say t
 ## Acceptance and first PR
 
 The first PR in M17-01 implements one synthetic guide question through the new target and MockAdapter, including history after reload. Expand to a shipped adapter once M21-01 preflight can display the selected context. M17-03 uses M13-01 for dependency-aware breakdown and M21-03 for revision comparison. Tests cover selected-source-only answers, missing evidence, offline runners, cancellation, stale sources and repeated Apply. Exit when the owner can use all three modes and dismiss or revise a proposal before it changes workspace records. Live provider rehearsal requires separate opt-in.
+
+## Compatibility handoff
+
+The prior-release worker and server intentionally allowlist only `quest` and
+`library_enrichment` run kinds after additive migration 0018. They leave
+Movement rows untouched and retain a read-only unsupported detail. Once the
+M17 branch is merged, extend this allowlist and the readiness schema checks in
+the M17 implementation change set; that is a separate next step from this
+rollback-compatibility patch.

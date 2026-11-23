@@ -128,6 +128,7 @@ export async function getRunHistory(
   const status = filters.status ? sql`AND r.status=${filters.status}` : sql``;
   const where = sql`
     WHERE r.owner_key='local' AND a.owner_key='local'
+      AND r.run_kind IN ('quest','library_enrichment')
     ${laneWhere(sql, lane)} ${agent} ${harness} ${status}
   `;
   const offset = (page - 1) * PAGE_SIZE;

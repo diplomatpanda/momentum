@@ -227,7 +227,8 @@ async function runOnce(
         await heartbeat(tx, "idle", registry.connections());
         const [active] = await tx<(Candidate & { adapter_id: string })[]>`
         SELECT id,adapter_id FROM agent_runs
-        WHERE owner_key='local' AND (status='running' OR cleanup_pending)
+        WHERE owner_key='local' AND run_kind IN ('quest','library_enrichment')
+          AND (status='running' OR cleanup_pending)
         ORDER BY CASE WHEN status='running' THEN 0 ELSE 1 END,next_step_at,created_at,id
         LIMIT 1
       `;
@@ -235,7 +236,8 @@ async function runOnce(
           ? [active]
           : await tx<(Candidate & { adapter_id: string })[]>`
         SELECT id,adapter_id FROM agent_runs
-        WHERE status='queued' AND owner_key='local' AND next_step_at<=now()
+        WHERE status='queued' AND owner_key='local'
+          AND run_kind IN ('quest','library_enrichment') AND next_step_at<=now()
         ORDER BY next_step_at,created_at,id LIMIT 1
       `;
         if (!candidate || stopping.aborted)

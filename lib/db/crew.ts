@@ -52,7 +52,8 @@ async function readCrew(
         WHEN 'running' THEN 2 ELSE 3 END, r.created_at DESC, r.id DESC
       LIMIT 1
     ) current_run ON true
-    WHERE a.owner_key='local' AND (${id}::uuid IS NULL OR a.id=${id}::uuid)
+    WHERE a.owner_key='local' AND a.template_id <> 'movement'
+      AND (${id}::uuid IS NULL OR a.id=${id}::uuid)
     ORDER BY CASE a.template_id WHEN 'scout' THEN 0 WHEN 'patch' THEN 1
       WHEN 'muse' THEN 2 WHEN 'sage' THEN 3 WHEN 'pip' THEN 4 ELSE 5 END,a.id
   `,
@@ -111,8 +112,9 @@ export async function updateAgentEnabled(
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     const current =
-      await tx`SELECT id FROM agents WHERE id = ${id} AND owner_key='local' FOR UPDATE`;
+      await tx`SELECT id,template_id FROM agents WHERE id = ${id} AND owner_key='local' FOR UPDATE`;
     if (!current[0]) return null;
+    if (current[0].template_id === "movement") return null;
     const [currentAgent] = await readCrew(tx, id);
     if (currentAgent.version !== input.version)
       return { conflict: true as const, agent: currentAgent };

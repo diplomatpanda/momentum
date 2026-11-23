@@ -246,7 +246,7 @@ export async function POST(request: Request, context: Context) {
       if (Number(item.version) !== Number(payload.itemVersion))
         conflict("The Library item changed. Refresh the suggestion preview.");
       const [agent] =
-        await tx`SELECT id,name,role,instructions,specialties,version,enabled FROM agents WHERE id=${agentId} AND owner_key='local' FOR UPDATE`;
+        await tx`SELECT id,name,role,instructions,specialties,version,enabled FROM agents WHERE id=${agentId} AND owner_key='local' AND template_id <> 'movement' FOR UPDATE`;
       if (
         !agent?.enabled ||
         Number(agent.version) !== Number(payload.agentVersion)
