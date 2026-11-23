@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { publishMediaPortableProjection } from "../scripts/m24-media-portable-read.mjs";
 import {
   IMPORTED_MEDIA_PROFILE_ID,
   MEDIA_PORTABLE_PROFILE_ID,
@@ -67,3 +71,35 @@ test("an imported gallery may contain only unresolved placeholders", () => {
     /requires an attachment/,
   );
 });
+
+test(
+  "an all-placeholder imported media profile publishes with no binary files",
+  { skip: process.platform !== "linux" },
+  async (t) => {
+    const options = importedGalleryFixture({ onlyMissing: true });
+    const projection = makeMediaPortableProjection(options);
+    const root = await mkdtemp(join(tmpdir(), "momentum-m24-placeholder-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const assetRoot = join(root, "assets");
+    await mkdir(assetRoot, { mode: 0o700 });
+    const out = join(root, "gallery");
+    const exportGallery = () =>
+      publishMediaPortableProjection(projection, {
+        exportRoot: root,
+        assetRoot,
+        out,
+      });
+    const result = await exportGallery();
+    assert.equal(result.profileId, IMPORTED_MEDIA_PROFILE_ID);
+    assert.equal(result.attachmentCount, 0);
+    const manifest = JSON.parse(
+      await readFile(join(out, "manifest.json"), "utf8"),
+    );
+    assert.deepEqual(manifest, projection.manifest);
+    assert.deepEqual(await readdir(join(out, "attachments")), []);
+    await assert.rejects(
+      exportGallery,
+      (error) => error.code === "output_exists",
+    );
+  },
+);
