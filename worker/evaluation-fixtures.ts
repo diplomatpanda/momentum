@@ -4,6 +4,8 @@ import type { CapabilityId } from "../lib/agent-policy";
 import type { RunScope, RunScopeItem } from "./types";
 import type { ExecutionInput, HarnessEvent } from "./adapters/contract";
 
+export { deriveRunProvenance } from "../lib/run-provenance";
+
 /** The first revision of the credential-free M18 comparison input. */
 export const M18_FIXTURE_REVISION = "M18-01-fixture-v1" as const;
 
@@ -213,7 +215,12 @@ export type M18Outcome =
   "completed" | "cancelled" | "timed_out" | "failed" | "blocked";
 
 export type M18Coverage =
-  "adapter-boundary" | "wire-boundary" | "codex-payload-parity" | "scope-only";
+  | "adapter-boundary"
+  | "wire-boundary"
+  | "opencode-wire"
+  | "codex-relay"
+  | "codex-payload-parity"
+  | "scope-only";
 
 export const M18_HARNESS_LABELS = {
   mock: { name: "Local simulation", simulated: true },
