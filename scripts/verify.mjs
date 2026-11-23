@@ -16,7 +16,9 @@ const env = Object.fromEntries(
 
 function node(args, overrides) {
   execFileSync(process.execPath, args, {
-    env: { ...env, ...overrides },
+    // Fixtures use different Jiti interop modes for the same TypeScript modules.
+    // Keep one test process's generated modules out of the next test's cache.
+    env: { ...env, ...overrides, JITI_FS_CACHE: "0" },
     stdio: "inherit",
   });
 }
