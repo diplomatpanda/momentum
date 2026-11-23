@@ -1995,7 +1995,7 @@ function projectOccurrenceRow(row, childRequestIds, workspace) {
   };
 }
 
-function projectReceiptRow(row, event, occurrenceById) {
+function projectReceiptRow(row) {
   const normalizedPayload = databaseJson(
     row.normalized_payload,
     "receipt normalized payload",
@@ -2202,7 +2202,6 @@ export async function readRecurrenceProfileFromDatabase(
         record: projectRecurrenceRow(recurrenceRow, targetProject),
       },
     ];
-    const occurrenceById = new Map();
     const occurrenceRows = await tx`
       SELECT * FROM recurrence_occurrences
       WHERE owner_key=${ownerKey} AND recurrence_id=${recurrenceId}
@@ -2509,15 +2508,11 @@ export async function readRecurrenceProfileFromDatabase(
         ),
         workspace,
       );
-      occurrenceById.set(occurrenceRecord.id, occurrenceRecord);
       records.push({
         type: "recurrence_occurrence",
         record: occurrenceRecord,
       });
     }
-    const eventByRequest = new Map(
-      projectedEvents.map((event) => [event.requestId, event]),
-    );
     const receiptRows = await tx`
       SELECT DISTINCT r.*
       FROM recurrence_receipts r
@@ -2529,11 +2524,7 @@ export async function readRecurrenceProfileFromDatabase(
     for (const row of receiptRows)
       records.push({
         type: "recurrence_receipt",
-        record: projectReceiptRow(
-          row,
-          eventByRequest.get(String(row.request_id)),
-          occurrenceById,
-        ),
+        record: projectReceiptRow(row),
       });
     for (const event of projectedEvents)
       records.push({

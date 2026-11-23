@@ -6,7 +6,6 @@ import { createJiti } from "jiti";
 import { withDisposableDatabase } from "./disposable-database.mjs";
 
 const canUseDatabase = Boolean(process.env.TEST_DATABASE_URL);
-const root = fileURLToPath(new URL("../", import.meta.url));
 
 async function importSeries(databaseUrl) {
   const previous = process.env.DATABASE_URL;
@@ -17,9 +16,9 @@ async function importSeries(databaseUrl) {
     alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
   });
   try {
-    const module = await jiti.import("../lib/db/recurrence-series.ts");
+    const commands = await jiti.import("../lib/db/recurrence-series.ts");
     return {
-      ...module,
+      ...commands,
       recurrence: await jiti.import("../lib/db/recurrence.ts"),
       restore() {
         if (previous === undefined) delete process.env.DATABASE_URL;
