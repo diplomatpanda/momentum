@@ -12,6 +12,7 @@ import {
   rejectCrossOriginWrite,
 } from "../../../../lib/db/http";
 import { PROJECT_STATES } from "../../../../lib/workspace";
+import { isPriority, isTargetWindow } from "../../../../lib/portfolio";
 export const dynamic = "force-dynamic";
 export async function GET(
   _: Request,
@@ -62,6 +63,9 @@ export async function PATCH(
     (payload.action !== undefined &&
       payload.action !== "restore" &&
       payload.action !== "resume") ||
+    (payload.priority !== undefined && !isPriority(payload.priority)) ||
+    (payload.targetWindow !== undefined &&
+      !isTargetWindow(payload.targetWindow)) ||
     (payload.checkpoint !== undefined &&
       (!validCheckpoint(payload.checkpoint) ||
         payload.action !== undefined ||

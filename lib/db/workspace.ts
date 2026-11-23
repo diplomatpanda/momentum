@@ -21,6 +21,7 @@ import { selectCompletionQuests } from "../completion-trail";
 import { encodeCompletionTrail } from "../completion-trail";
 import { mapQuestRow } from "./workspace-projections";
 import { getWorkspaceLibrary } from "./workspace-library";
+import { recordQuestEvent } from "./quest-events";
 import {
   lockQuestEndpoints,
   lockQuestGraph,
@@ -51,6 +52,15 @@ function addPrerequisites(
 function date(value: unknown) {
   return value instanceof Date ? value.toISOString() : String(value);
 }
+function dateOnly(value: unknown) {
+  return value == null ? null : String(value).slice(0, 10);
+}
+function priority(value: unknown): 0 | 1 | 2 | 3 | 4 {
+  const parsed = Number(value ?? 0);
+  return ([0, 1, 2, 3, 4] as const).includes(parsed as 0 | 1 | 2 | 3 | 4)
+    ? (parsed as 0 | 1 | 2 | 3 | 4)
+    : 0;
+}
 function project(row: Row): Project {
   return {
     id: String(row.id),
@@ -67,6 +77,9 @@ function project(row: Row): Project {
           savedAt: date(row.checkpoint_at),
         }
       : null,
+    priority: priority(row.priority),
+    targetStartDate: dateOnly(row.target_start_date),
+    targetEndDate: dateOnly(row.target_end_date),
     createdAt: date(row.created_at),
     updatedAt: date(row.updated_at),
     version: Number(row.version),
@@ -118,11 +131,12 @@ export async function getWorkspace(): Promise<Workspace> {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [projects, quests] = await Promise.all([
-      tx`SELECT * FROM projects ORDER BY updated_at DESC, id`,
+      tx`SELECT * FROM projects WHERE owner_key='local' ORDER BY updated_at DESC, id`,
       tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
          FROM quests q
          LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
          LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+         WHERE q.owner_key='local'
          ORDER BY q.updated_at DESC, q.id`,
     ]);
     const mapped = quests.map(mapQuestRow);
@@ -257,8 +271,8 @@ export async function getQuestView(id: string): Promise<QuestView | null> {
          FROM quests q
          LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
          LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
-         WHERE q.id = ${id}`,
-      tx`SELECT * FROM projects ORDER BY updated_at DESC, id`,
+         WHERE q.id = ${id} AND q.owner_key='local'`,
+      tx`SELECT * FROM projects WHERE owner_key='local' ORDER BY updated_at DESC, id`,
     ]);
     if (!quests[0]) return null;
     const mapped = mapQuestRow(quests[0]);
@@ -270,7 +284,7 @@ export async function getQuestView(id: string): Promise<QuestView | null> {
           FROM quests q
           LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
           LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
-          WHERE q.project_id=${mapped.projectId} ORDER BY q.title,q.id`
+          WHERE q.owner_key='local' AND q.project_id=${mapped.projectId} ORDER BY q.title,q.id`
       : [];
     const mappedProjectQuests = projectQuests.map(mapQuestRow);
     const edges = await readQuestPrerequisites(tx, [
@@ -296,6 +310,8 @@ export type CreateProjectInput = {
   requestId: string;
   name: string;
   description?: string;
+  priority?: 0 | 1 | 2 | 3 | 4;
+  targetWindow?: { start: string | null; end: string | null };
 };
 export type TemplateProvenance = {
   id: string;
@@ -315,9 +331,9 @@ export async function insertProjectTx(
   const id = crypto.randomUUID();
   const inserted = await tx`
     INSERT INTO projects
-      (id, owner_key, request_id, name, description, source_template_id, source_template_kind, source_template_version, created_at, updated_at)
+      (id, owner_key, request_id, name, description, priority, target_start_date, target_end_date, source_template_id, source_template_kind, source_template_version, created_at, updated_at)
     VALUES
-      (${id}, ${ownerKey}, ${input.requestId}, ${input.name}, ${input.description ?? ""},
+      (${id}, ${ownerKey}, ${input.requestId}, ${input.name}, ${input.description ?? ""}, ${input.priority ?? 0}, ${input.targetWindow?.start ?? null}, ${input.targetWindow?.end ?? null},
        ${provenance?.id ?? null}, ${provenance?.kind ?? null}, ${provenance?.version ?? null}, ${now}, ${now})
     ON CONFLICT (request_id) DO NOTHING
     RETURNING *
@@ -353,6 +369,10 @@ export type CreateQuestInput = {
   blockedReason?: string | null;
   parentQuestId?: string | null;
   milestoneId?: string | null;
+  priority?: 0 | 1 | 2 | 3 | 4;
+  targetWindow?: { start: string | null; end: string | null };
+  priority?: 0 | 1 | 2 | 3 | 4;
+  targetWindow?: { start: string | null; end: string | null };
 };
 export async function insertQuestTx(
   tx: WorkspaceTx,
@@ -416,11 +436,11 @@ export async function insertQuestTx(
   const inserted = await tx`
     INSERT INTO quests
       (id, owner_key, request_id, project_id, title, notes, estimate_minutes, blocked_reason,
-       parent_quest_id, milestone_id, source_template_id, source_template_kind,
+       priority, target_start_date, target_end_date, parent_quest_id, milestone_id, source_template_id, source_template_kind,
        source_template_version, created_at, updated_at)
     VALUES
       (${id}, ${ownerKey}, ${input.requestId}, ${input.projectId ?? null}, ${input.title},
-       ${input.notes ?? ""}, ${input.estimateMinutes ?? null}, ${input.blockedReason?.trim() || null},
+       ${input.notes ?? ""}, ${input.estimateMinutes ?? null}, ${input.blockedReason?.trim() || null}, ${input.priority ?? 0}, ${input.targetWindow?.start ?? null}, ${input.targetWindow?.end ?? null},
        ${input.parentQuestId ?? null}, ${input.milestoneId ?? null},
        ${provenance?.id ?? null}, ${provenance?.kind ?? null}, ${provenance?.version ?? null}, ${now}, ${now})
     ON CONFLICT (request_id) DO NOTHING
@@ -433,6 +453,14 @@ export async function insertQuestTx(
       "quest_created",
       { questId: id, title: input.title },
       { ownerKey },
+    );
+  else if (inserted[0])
+    await recordQuestEvent(
+      tx,
+      id,
+      "quest_created",
+      { title: input.title, projectId: null },
+      input.requestId,
     );
   const [resolved] = await tx`
     SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
@@ -458,12 +486,14 @@ export type UpdateProjectInput = {
   state?: ProjectState;
   action?: "restore" | "resume";
   checkpoint?: Omit<ProjectCheckpoint, "savedAt">;
+  priority?: 0 | 1 | 2 | 3 | 4;
+  targetWindow?: { start: string | null; end: string | null };
 };
 export async function updateProject(id: string, input: UpdateProjectInput) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     const current =
-      await tx`SELECT * FROM projects WHERE id = ${id} FOR UPDATE`;
+      await tx`SELECT * FROM projects WHERE id = ${id} AND owner_key='local' FOR UPDATE`;
     if (!current[0]) return null;
     if (Number(current[0].version) !== input.version)
       return { conflict: true as const, project: project(current[0]) };
@@ -483,6 +513,15 @@ export async function updateProject(id: string, input: UpdateProjectInput) {
     const archivedFrom = nextState === "archived" ? previous.state : null;
     const nextName = input.name ?? previous.name;
     const nextDescription = input.description ?? previous.description;
+    const nextPriority = input.priority ?? priority(current[0].priority);
+    const nextTargetStart =
+      input.targetWindow === undefined
+        ? dateOnly(current[0].target_start_date)
+        : input.targetWindow.start;
+    const nextTargetEnd =
+      input.targetWindow === undefined
+        ? dateOnly(current[0].target_end_date)
+        : input.targetWindow.end;
     const checkpointChanged =
       input.checkpoint !== undefined &&
       (input.checkpoint.lastDecision !==
@@ -493,6 +532,9 @@ export async function updateProject(id: string, input: UpdateProjectInput) {
       nextName === previous.name &&
       nextDescription === previous.description &&
       nextState === previous.state &&
+      nextPriority === previous.priority &&
+      nextTargetStart === previous.targetStartDate &&
+      nextTargetEnd === previous.targetEndDate &&
       !checkpointChanged
     )
       return { conflict: false as const, project: previous };
@@ -502,7 +544,7 @@ export async function updateProject(id: string, input: UpdateProjectInput) {
     ) {
       const [unresolved] = await tx`
         SELECT 1 FROM agent_runs r JOIN quests q ON q.id=r.quest_id
-        WHERE q.project_id=${id} AND (
+        WHERE q.project_id=${id} AND q.owner_key='local' AND r.owner_key='local' AND (
           r.status IN ('queued','running','awaiting_approval')
           OR (r.status='completed' AND r.review_state='pending')
         ) LIMIT 1
@@ -520,8 +562,10 @@ export async function updateProject(id: string, input: UpdateProjectInput) {
         last_decision = ${input.checkpoint?.lastDecision ?? previous.checkpoint?.lastDecision ?? ""},
         next_action = ${input.checkpoint?.nextAction ?? previous.checkpoint?.nextAction ?? ""},
         checkpoint_at = ${checkpointChanged ? now : (previous.checkpoint?.savedAt ?? null)},
+        priority = ${nextPriority}, target_start_date = ${nextTargetStart},
+        target_end_date = ${nextTargetEnd},
         updated_at = ${now}, version = version + 1
-      WHERE id = ${id} AND version = ${input.version} RETURNING *
+      WHERE id = ${id} AND owner_key='local' AND version = ${input.version} RETURNING *
     `;
     if (checkpointChanged) {
       await recordProjectEvent(tx, id, "checkpoint_saved", {});
@@ -539,6 +583,14 @@ export async function updateProject(id: string, input: UpdateProjectInput) {
         to: nextState,
         name: { from: previous.name, to: nextName },
         descriptionChanged: previous.description !== nextDescription,
+        priority: { from: previous.priority, to: nextPriority },
+        targetWindow: {
+          from: {
+            start: previous.targetStartDate,
+            end: previous.targetEndDate,
+          },
+          to: { start: nextTargetStart, end: nextTargetEnd },
+        },
       });
     }
     return { conflict: false as const, project: project(rows[0]) };
@@ -561,7 +613,7 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
   return sql.begin(async (tx) => {
     const [observed] = await tx`
       SELECT q.*, p.state AS project_state
-      FROM quests q LEFT JOIN projects p ON p.id=q.project_id
+      FROM quests q LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key='local'
       WHERE q.id=${id} AND q.owner_key='local'
     `;
     if (!observed) return null;
@@ -593,7 +645,7 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
       SELECT q.*, p.state AS project_state,
         parent.title AS parent_quest_title, m.title AS milestone_title
       FROM quests q
-      LEFT JOIN projects p ON p.id=q.project_id
+      LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key='local'
       LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
       LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
       WHERE q.id=${id} AND q.owner_key='local' FOR UPDATE OF q
@@ -731,7 +783,7 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
     if (nextStatus !== current.status || nextProjectId !== sourceProjectId) {
       const [unresolved] = await tx`
         SELECT 1 FROM agent_runs
-        WHERE quest_id=${id} AND (
+        WHERE owner_key='local' AND quest_id=${id} AND (
           status IN ('queued','running','awaiting_approval')
           OR (status='completed' AND review_state='pending')
         ) LIMIT 1
@@ -746,6 +798,15 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
       input.blockedReason === undefined
         ? current.blocked_reason
         : input.blockedReason?.trim() || null;
+    const nextPriority = input.priority ?? priority(current.priority);
+    const nextTargetStart =
+      input.targetWindow === undefined
+        ? dateOnly(current.target_start_date)
+        : input.targetWindow.start;
+    const nextTargetEnd =
+      input.targetWindow === undefined
+        ? dateOnly(current.target_end_date)
+        : input.targetWindow.end;
     const currentParent = current.parent_quest_id
       ? String(current.parent_quest_id)
       : null;
@@ -760,15 +821,19 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
       milestoneId === currentMilestone &&
       nextEstimate === current.estimate_minutes &&
       nextStatus === current.status &&
-      nextBlockedReason === current.blocked_reason
+      nextBlockedReason === current.blocked_reason &&
+      nextPriority === priority(current.priority) &&
+      nextTargetStart === dateOnly(current.target_start_date) &&
+      nextTargetEnd === dateOnly(current.target_end_date)
     )
       return { conflict: false as const, quest: mapQuestRow(current) };
     const rows = await tx`
       UPDATE quests SET title=${nextTitle},notes=${nextNotes},project_id=${nextProjectId},
         parent_quest_id=${parentQuestId},milestone_id=${milestoneId},
         estimate_minutes=${nextEstimate},status=${nextStatus},blocked_reason=${nextBlockedReason},
+        priority=${nextPriority},target_start_date=${nextTargetStart},target_end_date=${nextTargetEnd},
         updated_at=${new Date().toISOString()},version=version+1
-      WHERE id=${id} AND version=${input.version} RETURNING *
+      WHERE id=${id} AND owner_key='local' AND version=${input.version} RETURNING *
     `;
     if (!rows[0])
       return {
@@ -780,7 +845,7 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
               FROM quests q
               LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
               LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
-              WHERE q.id=${id}
+              WHERE q.id=${id} AND q.owner_key='local'
             `
           )[0],
         ),
@@ -790,6 +855,11 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
       await recordProjectEvent(tx, sourceProjectId, "quest_moved_out", {
         questId: id,
         title: nextTitle,
+      });
+    if (sourceProjectId === null && projectId !== null)
+      await recordQuestEvent(tx, id, "quest_project_linked", {
+        projectId: { from: null, to: projectId },
+        title: { from: current.title, to: nextTitle },
       });
     if (projectId)
       await recordProjectEvent(
@@ -803,6 +873,33 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
           projectId: { from: sourceProjectId, to: projectId },
           parentQuestId: { from: currentParent, to: parentQuestId },
           milestoneId: { from: currentMilestone, to: milestoneId },
+          priority: { from: priority(current.priority), to: nextPriority },
+          targetWindow: {
+            from: {
+              start: dateOnly(current.target_start_date),
+              end: dateOnly(current.target_end_date),
+            },
+            to: { start: nextTargetStart, end: nextTargetEnd },
+          },
+        },
+      );
+    else if (projectId === null)
+      await recordQuestEvent(
+        tx,
+        id,
+        sourceProjectId === null ? "quest_updated" : "quest_project_unlinked",
+        {
+          title: { from: current.title, to: nextTitle },
+          status: { from: current.status, to: nextStatus },
+          projectId: { from: sourceProjectId, to: projectId },
+          priority: { from: priority(current.priority), to: nextPriority },
+          targetWindow: {
+            from: {
+              start: dateOnly(current.target_start_date),
+              end: dateOnly(current.target_end_date),
+            },
+            to: { start: nextTargetStart, end: nextTargetEnd },
+          },
         },
       );
     const [fresh] = await tx`
@@ -810,7 +907,7 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
       FROM quests q
       LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
       LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
-      WHERE q.id=${id}
+      WHERE q.id=${id} AND q.owner_key='local'
     `;
     return { conflict: false as const, quest: mapQuestRow(fresh) };
   });

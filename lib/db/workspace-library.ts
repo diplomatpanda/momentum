@@ -1,6 +1,7 @@
 import { getDb } from "./client";
 import { WorkspaceError } from "../workspace";
 import { recordProjectEvent } from "./project-events";
+import { recordQuestEvent } from "./quest-events";
 import { mapQuestRow } from "./workspace-projections";
 import type {
   LibraryDestinations,
@@ -207,6 +208,11 @@ export async function convertLibraryItemToQuest(input: {
           questTitle: input.title,
         },
       );
+    } else {
+      await recordQuestEvent(tx, id, "quest_created", {
+        title: input.title,
+        projectId: null,
+      });
     }
     return { quest: mapQuestRow(rows[0]), created: true };
   });

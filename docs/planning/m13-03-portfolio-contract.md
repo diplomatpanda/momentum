@@ -328,25 +328,78 @@ quest_events
 
 The migration must first establish the owner/id uniqueness required by that
 composite foreign key. Event rows are append-only and are written in the same
-transaction as their quest mutation. Quest creation appends sequence 1
-(`quest_created`); subsequent typed edits append the next sequence with
-before/after fields, and a batch records its request ID in every affected
+transaction as their quest mutation. Quest creation after 0027 appends
+sequence 1 (`quest_created`); subsequent typed edits append the next sequence
+with before/after fields, and a batch records its request ID in every affected
 quest event. The event writer locks the quest row before calculating the next
 sequence, so two concurrent edits cannot create duplicate or out-of-order
 sequences. `event_type` and payload fields are allowlisted; unknown payload
 keys, non-local owners, missing quests, duplicate sequences, and cross-owner
 references fail closed.
 
+#### Pre-0027 standalone quests
+
+0027 must not fabricate a `quest_created` row for a standalone quest that
+already exists when the table is introduced. Its owner-scoped event stream is
+truthfully empty: there is no sequence 1, and no project event is synthesized
+as a substitute. The migration inventory check must assert that these legacy
+standalone quests have zero `quest_events` rows after migration. This empty
+stream is distinct from a missing event caused by a failed new write because
+all post-0027 standalone mutations insert their event in the same transaction
+as the quest mutation.
+
+The first post-0027 mutation of a legacy standalone quest starts its recorded
+history at sequence 1 with `event_type:
+"quest_history_started"`. Its payload contains only the factual detach
+operation plus typed before/after values; it never claims that the quest was
+created at that time. A newly created standalone quest still starts with
+`quest_created` at sequence 1. Later edits use the normal allowlisted event
+types and continue from the highest sequence. If the first mutation is a
+portfolio batch, its `requestId` is preserved on the `quest_history_started`
+row and the batch result still reports one event for the accepted quest.
+
+Relinking is an existing single-quest feature and remains in scope. A
+standalone-to-project move appends a factual `quest_project_linked` event to
+the quest's existing stream (or `quest_history_started` when the stream is
+empty) and a `quest_moved_in` event to the destination project, in one
+transaction. A project-to-standalone move appends `quest_moved_out` to the
+source project and a factual `quest_project_unlinked` event to the quest
+stream, using `quest_history_started` when no earlier standalone history
+exists. A project-to-project move updates both project histories and does not
+invent a standalone event. These operations retain the existing quest-then-
+project lock order; their event writes are atomic with the quest row update.
+While a quest with a preserved standalone stream is currently linked, ordinary
+edits remain represented in the project history. The stream is retained and
+the next detach records the next factual standalone transition.
+
 M20 export adds `quest_event` after its referenced `quest` and before records
-that depend on event history. It emits records ordered by `(questId, sequence)`
-and preserves event ID, owner, request ID, type, payload, and timestamp. M20
-restore validates the quest reference, owner, contiguous sequence starting at
-1 for exported new-schema quests, payload allowlist, record checksum, and
-deterministic order before inserting. Restore inserts event rows directly in
-dependency order without firing new application events. Exact replay compares
-the event rows and checksums; any nonempty mismatch rolls back the complete
-restore. Legacy bundles without `quest_event` records receive no synthesized
-history and remain byte-compatible.
+that depend on event history. Schema-3 quest records carry an explicit
+`eventHistory` value: `"not_applicable"` for project-linked quests,
+`"legacy_empty"` for pre-0027 standalone quests with no event rows, or
+`"recorded"` for standalone quests with one or more event rows. It emits
+event records ordered by `(questId, sequence)` and preserves event ID, owner,
+request ID, type, payload, and timestamp. M20 restore validates the quest
+reference, owner, event-history state, payload allowlist, record checksum, and
+deterministic order before inserting:
+
+- `not_applicable` requires a non-null `projectId` and zero `quest_event`
+  records;
+- `legacy_empty` requires `projectId: null` and zero `quest_event` records;
+- `recorded` requires at least one event and contiguous sequences beginning at
+  1, whether the quest is currently standalone or linked. Sequence 1 may be
+  either `quest_created` (a new post-0027 quest) or `quest_history_started`
+  (the first recorded mutation of an older standalone quest); the importer
+  validates the actual type and payload rather than inferring or synthesizing
+  one. A recorded stream remains in the export after a quest is linked to a
+  project.
+
+Restore inserts event rows directly in dependency order without firing new
+application events. Exact replay compares the event-history state, event rows,
+and checksums; any nonempty mismatch rolls back the complete restore. A
+schema-2 bundle has no `eventHistory` or `quest_event` records, so importing it
+into a schema-3 database defaults linked quests to `not_applicable` and
+standalone quests to `legacy_empty`. Legacy bundles therefore remain truthful
+and byte-compatible without fake backfills.
 
 ### M20 portability version/default/replay policy
 
@@ -359,7 +412,8 @@ schema-version 3 M20 extension before 0027 is eligible for release:
 
 - schema 3 keeps the same format and owner, adds portfolio fields and the
   `quest_event` record type/order, and preserves stable IDs, request IDs,
-  timestamps, versions, and per-record SHA-256 checksums;
+  timestamps, versions, and per-record SHA-256 checksums. Every schema-3 quest
+  record includes the explicit `eventHistory` value described above;
 - pre-0027 rows export with `priority: 0`, `targetStartDate: null`, and
   `targetEndDate: null`; these are the exact database defaults, not inferred
   display values;
@@ -432,10 +486,12 @@ replays it exactly.
    mutate, or reveal the foreign records. A mixed local/foreign batch aborts
    before any local target or receipt mutation.
 8. **Standalone history.** Creating and editing a standalone quest appends
-   owner-scoped ordered quest events; a batch appends one event per changed
-   quest; event IDs, sequences, request IDs, payload integrity, and restore
-   order survive schema-3 export, initial restore, exact replay, and mismatch
-   rejection.
+   owner-scoped ordered quest events; moving standalone → project → standalone
+   preserves the stream, records the factual link/unlink transitions under
+   the existing locks, and exports the stream even while the quest is linked.
+   A batch appends one event per changed standalone quest; event IDs,
+   sequences, request IDs, payload integrity, and restore order survive
+   schema-3 export, initial restore, exact replay, and mismatch rejection.
 9. **M20 round trip.** Schema-2 legacy defaults and schema-3 explicit
    portfolio/event fields pass strict validation, checksum comparison, empty
    restore, and exact-equal replay. Unknown versions and nonempty conflicts fail

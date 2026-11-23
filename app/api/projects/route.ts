@@ -5,6 +5,7 @@ import {
   workspaceUnavailable,
   rejectCrossOriginWrite,
 } from "../../../lib/db/http";
+import { isPriority, isTargetWindow } from "../../../lib/portfolio";
 
 export const dynamic = "force-dynamic";
 export async function GET() {
@@ -27,7 +28,10 @@ export async function POST(request: Request) {
     !payload.name.trim() ||
     payload.name.length > 200 ||
     (payload.description !== undefined &&
-      typeof payload.description !== "string")
+      typeof payload.description !== "string") ||
+    (payload.priority !== undefined && !isPriority(payload.priority)) ||
+    (payload.targetWindow !== undefined &&
+      !isTargetWindow(payload.targetWindow))
   )
     return Response.json(
       { error: "Provide a request ID, project name and optional description." },
@@ -38,6 +42,8 @@ export async function POST(request: Request) {
       requestId: payload.requestId,
       name: payload.name.trim(),
       description: payload.description ?? "",
+      priority: payload.priority,
+      targetWindow: payload.targetWindow,
     });
     return Response.json({ project }, { status: 201 });
   } catch (error) {
