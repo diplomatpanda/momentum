@@ -47,6 +47,9 @@ export default async function QuestRoute({
     disabledReason = "Resume the project before assigning a simulation.";
   else if (view.quest.status !== "ready" || view.quest.blockedReason)
     disabledReason = "Assignment requires a Ready, unblocked quest.";
+  else if (view.quest.prerequisiteBlocked)
+    disabledReason =
+      "Complete the quest’s prerequisites before assigning a simulation.";
   else if (!simulations.options.workerAvailable)
     disabledReason = "The simulation worker is unavailable.";
   const liveAvailable =

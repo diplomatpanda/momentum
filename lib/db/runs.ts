@@ -34,6 +34,7 @@ import { requireRunQueueSlot } from "./run-admission";
 import { recordProjectEvent } from "./project-events";
 import { readRunOutput } from "./run-output";
 import { readRunComparison } from "./run-comparison";
+import { hasIncompletePrerequisites } from "./quest-prerequisites";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
@@ -212,6 +213,12 @@ export async function getRunDetail(id: string): Promise<RunDetail | null> {
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [run] = await tx`SELECT r.*,a.name AS agent_name,
       (q.status='ready' AND btrim(COALESCE(q.blocked_reason,''))='' AND
+        NOT EXISTS (
+          SELECT 1 FROM quest_prerequisites qp
+          JOIN quests prerequisite ON prerequisite.id=qp.prerequisite_quest_id
+          WHERE qp.quest_id=q.id AND qp.owner_key='local' AND qp.removed_at IS NULL
+            AND prerequisite.status <> 'done'
+        ) AND
         (q.project_id IS NULL OR p.state IN ('idea','exploring','active'))) AS retry_target_ready
       FROM agent_runs r JOIN agents a ON a.id=r.agent_id
       JOIN quests q ON q.id=r.quest_id AND q.owner_key='local'
@@ -293,7 +300,14 @@ export async function getAssignmentQuests() {
   const { sql } = getDb();
   const rows =
     await sql`SELECT q.id,q.title,q.version FROM quests q LEFT JOIN projects p ON p.id=q.project_id
-    WHERE q.owner_key='local' AND q.status='ready' AND q.blocked_reason IS NULL
+    WHERE q.owner_key='local' AND q.status='ready'
+      AND NOT COALESCE(q.blocked_reason ~ '[^[:space:]]', FALSE)
+      AND NOT EXISTS (
+        SELECT 1 FROM quest_prerequisites qp
+        JOIN quests prerequisite ON prerequisite.id=qp.prerequisite_quest_id
+        WHERE qp.quest_id=q.id AND qp.owner_key='local' AND qp.removed_at IS NULL
+          AND prerequisite.status <> 'done'
+      )
       AND (q.project_id IS NULL OR p.state IN ('idea','exploring','active'))
       AND NOT EXISTS(SELECT 1 FROM agent_runs WHERE quest_id=q.id AND ${openRun(sql)})
     ORDER BY q.title,q.id`;
@@ -388,6 +402,13 @@ async function validateScope(
     conflict("The quest changed. Refresh the preview before assigning.");
   if (quest.status !== allowedLane || String(quest.blocked_reason ?? "").trim())
     conflict("The quest must be unblocked and in the expected lane.");
+  if (
+    allowedLane === "ready" &&
+    (await hasIncompletePrerequisites(tx, String(quest.id)))
+  )
+    conflict(
+      "Complete the quest’s prerequisites before starting a new simulation.",
+    );
   if (projectId && (!state || !["idea", "exploring", "active"].includes(state)))
     conflict("Resume the project before starting a new simulation.");
   const { harnesses } = await getHarnessAvailability(tx);

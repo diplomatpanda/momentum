@@ -51,6 +51,12 @@ async function loadNext(tx: HideoutTransaction) {
     LEFT JOIN projects p ON p.id = q.project_id
     WHERE q.status IN ('in_progress', 'ready')
       AND NOT COALESCE(q.blocked_reason ~ '[^[:space:]]', FALSE)
+      AND NOT EXISTS (
+        SELECT 1 FROM quest_prerequisites qp
+        JOIN quests prerequisite ON prerequisite.id=qp.prerequisite_quest_id
+        WHERE qp.quest_id=q.id AND qp.owner_key='local' AND qp.removed_at IS NULL
+          AND prerequisite.status <> 'done'
+      )
       AND (q.project_id IS NULL OR p.state IN ('idea', 'exploring', 'active'))
       AND NOT EXISTS (
         SELECT 1 FROM agent_runs r WHERE r.quest_id=q.id
@@ -90,7 +96,12 @@ async function loadAttention(tx: HideoutTransaction, nextId: string | null) {
         r.id IS NOT NULL OR
         q.status = 'review' OR
         q.blocked_reason ~ '[^[:space:]]' OR
-        q.status = 'ready'
+        (q.status = 'ready' AND NOT EXISTS (
+          SELECT 1 FROM quest_prerequisites qp
+          JOIN quests prerequisite ON prerequisite.id=qp.prerequisite_quest_id
+          WHERE qp.quest_id=q.id AND qp.owner_key='local' AND qp.removed_at IS NULL
+            AND prerequisite.status <> 'done'
+        ))
       )
     ORDER BY CASE
       WHEN r.status='awaiting_approval' THEN 0
