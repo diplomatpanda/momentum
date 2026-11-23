@@ -84,6 +84,10 @@ test.describe("M13 civil recurrence codec", () => {
     expect(
       preview.occurrences.map(({ effectiveDueOn }) => effectiveDueOn),
     ).toEqual(["2024-01-03", "2024-01-04", "2024-01-05"]);
+    expect(
+      new Set(preview.occurrences.map(({ occurrenceKey }) => occurrenceKey))
+        .size,
+    ).toBe(preview.occurrences.length);
     expect(preview.upcoming.every(({ missed }) => !missed)).toBeTruthy();
     expect(effectiveDueDate(daily({ dueOffsetDays: 365 }), "2024-02-29")).toBe(
       "2025-02-28",
@@ -194,5 +198,111 @@ test.describe("M13 civil recurrence codec", () => {
         () => calculateOccurrences({ ...base, horizonDays }),
         "preview_limit_out_of_range",
       );
+  });
+
+  test("keeps upcoming rows reachable when missed rows fill the cap", () => {
+    const oldSchedule = daily({ startDate: "2024-01-01" });
+    const preview = calculateOccurrences({
+      recurrenceId: "rec-old",
+      schedule: oldSchedule,
+      evaluationDate: "2024-02-01",
+      count: 2,
+      horizonDays: 2,
+    });
+    expect(
+      preview.occurrences.map(({ originalScheduledOn }) => originalScheduledOn),
+    ).toEqual(["2024-01-01", "2024-02-01"]);
+    expect(preview.missed).toHaveLength(1);
+    expect(preview.upcoming).toHaveLength(1);
+    expect(
+      calculateOccurrences({
+        recurrenceId: "rec-old-one",
+        schedule: oldSchedule,
+        evaluationDate: "2024-02-01",
+        count: 1,
+        horizonDays: 2,
+      }).occurrences.map(({ originalScheduledOn }) => originalScheduledOn),
+    ).toEqual(["2024-02-01"]);
+  });
+
+  test("clips elapsed schedules and supports future-start schedules", () => {
+    const elapsed = calculateOccurrences({
+      recurrenceId: "rec-elapsed",
+      schedule: daily({ startDate: "2024-01-01", endDate: "2024-01-03" }),
+      evaluationDate: "2024-02-01",
+      count: 10,
+      horizonDays: 2,
+    });
+    expect(
+      elapsed.occurrences.map(({ originalScheduledOn }) => originalScheduledOn),
+    ).toEqual(["2024-01-01", "2024-01-02", "2024-01-03"]);
+    expect(elapsed.upcoming).toHaveLength(0);
+
+    const future = calculateOccurrences({
+      recurrenceId: "rec-future",
+      schedule: daily({ startDate: "2024-03-01" }),
+      evaluationDate: "2024-02-01",
+      count: 10,
+      horizonDays: 29,
+    });
+    expect(
+      future.occurrences.map(({ originalScheduledOn }) => originalScheduledOn),
+    ).toEqual(["2024-03-01"]);
+    expect(future.missed).toHaveLength(0);
+  });
+
+  test("intersects preview windows with supported dates and rejects due overflow", () => {
+    const atMinimum = calculateOccurrences({
+      recurrenceId: "rec-minimum",
+      schedule: daily({ startDate: "0001-01-01" }),
+      evaluationDate: "0001-01-01",
+      count: 1,
+      horizonDays: 0,
+    });
+    expect(atMinimum).toMatchObject({
+      horizonStart: "0001-01-01",
+      horizonEnd: "0001-01-01",
+    });
+    expect(atMinimum.occurrences[0]).toMatchObject({
+      occurrenceKey: "rec-minimum:0001-01-01",
+      originalScheduledOn: "0001-01-01",
+      effectiveDueOn: "0001-01-01",
+    });
+
+    const atMaximum = calculateOccurrences({
+      recurrenceId: "rec-maximum",
+      schedule: daily({ startDate: "9999-12-31" }),
+      evaluationDate: "9999-12-31",
+      count: 1,
+      horizonDays: 1,
+    });
+    expect(atMaximum).toMatchObject({
+      horizonStart: "9999-12-31",
+      horizonEnd: "9999-12-31",
+    });
+    expect(atMaximum.occurrences[0]).toMatchObject({
+      occurrenceKey: "rec-maximum:9999-12-31",
+      originalScheduledOn: "9999-12-31",
+      effectiveDueOn: "9999-12-31",
+    });
+
+    expectCode(
+      () =>
+        calculateOccurrences({
+          recurrenceId: "rec-due-overflow",
+          schedule: daily({
+            startDate: "9999-12-31",
+            dueOffsetDays: 1,
+          }),
+          evaluationDate: "9999-12-31",
+          count: 1,
+          horizonDays: 0,
+        }),
+      "invalid_date",
+    );
+    expectCode(
+      () => effectiveDueDate(daily({ dueOffsetDays: 1 }), "9999-12-31"),
+      "invalid_date",
+    );
   });
 });

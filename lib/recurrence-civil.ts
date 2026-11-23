@@ -1,3 +1,13 @@
+import {
+  addCivilDays,
+  civilDateObject,
+  civilDaysInMonth,
+  civilDaysBetween,
+  mondayForCivilDate,
+  parseCivilDateParts,
+  type CivilDateParts,
+} from "./civil-date";
+
 export const RECURRENCE_LIMITS = {
   maxInterval: 365,
   maxDueOffsetDays: 365,
@@ -8,12 +18,12 @@ export const RECURRENCE_LIMITS = {
   missedLookbackDays: 366,
 } as const;
 
-const CIVIL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const WEEKDAY_VALUES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
 const WEEKDAY_INDEX = new Map<string, number>(
   WEEKDAY_VALUES.map((weekday, index) => [weekday, index]),
 );
-const DAY_MS = 86_400_000;
+const MIN_SUPPORTED_CIVIL_DATE = "0001-01-01";
+const MAX_SUPPORTED_CIVIL_DATE = "9999-12-31";
 
 export type CivilWeekday = (typeof WEEKDAY_VALUES)[number];
 export type CivilFrequency = "daily" | "weekly" | "monthly";
@@ -78,60 +88,46 @@ function fail(code: CivilScheduleError["code"], message: string): never {
   throw new CivilScheduleError(code, message);
 }
 
-function dateParts(value: string) {
-  if (typeof value !== "string")
-    fail("invalid_date", "Use a YYYY-MM-DD civil date.");
-  const match = CIVIL_DATE.exec(value);
-  if (!match) fail("invalid_date", "Use a YYYY-MM-DD civil date.");
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (
-    year < 1 ||
-    year > 9999 ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > daysInMonth(year, month)
-  )
-    fail("invalid_date", "Use a valid Gregorian civil date.");
-  return { year, month, day };
+function dateParts(value: unknown): CivilDateParts {
+  const parts = parseCivilDateParts(value);
+  if (!parts) fail("invalid_date", "Use a valid Gregorian civil date.");
+  return parts;
 }
 
 function dateObject(value: string) {
-  const { year, month, day } = dateParts(value);
-  const date = new Date(0);
-  date.setUTCHours(0, 0, 0, 0);
-  date.setUTCFullYear(year, month - 1, day);
-  return date;
-}
-
-function formatDate(date: Date) {
-  const year = date.getUTCFullYear();
-  if (year < 1 || year > 9999)
-    fail("invalid_date", "Civil date is outside the supported range.");
-  return `${String(year).padStart(4, "0")}-${String(
-    date.getUTCMonth() + 1,
-  ).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
-}
-
-function daysInMonth(year: number, month: number) {
-  const date = new Date(0);
-  date.setUTCHours(0, 0, 0, 0);
-  date.setUTCFullYear(year, month, 0);
-  return date.getUTCDate();
+  return civilDateObject(value);
 }
 
 function addDays(value: string, amount: number) {
-  const date = dateObject(value);
-  date.setUTCDate(date.getUTCDate() + amount);
-  return formatDate(date);
+  try {
+    return addCivilDays(value, amount);
+  } catch {
+    fail("invalid_date", "Civil date is outside the supported range.");
+  }
+}
+
+/**
+ * Preview windows are intersections with the supported civil-date domain.
+ * Due-date arithmetic intentionally uses addDays so overflow is rejected.
+ */
+function boundedAddDays(value: string, amount: number) {
+  try {
+    return addCivilDays(value, amount);
+  } catch {
+    return amount < 0 ? MIN_SUPPORTED_CIVIL_DATE : MAX_SUPPORTED_CIVIL_DATE;
+  }
+}
+
+function tryAddDays(value: string, amount: number) {
+  try {
+    return addCivilDays(value, amount);
+  } catch {
+    return null;
+  }
 }
 
 function daysBetween(from: string, to: string) {
-  return Math.round(
-    (dateObject(to).getTime() - dateObject(from).getTime()) / DAY_MS,
-  );
+  return civilDaysBetween(from, to);
 }
 
 function compareDates(left: string, right: string) {
@@ -289,15 +285,14 @@ export function civilDateInTimezone(instant: Date, timezone: string) {
 }
 
 function monday(value: string) {
-  const day = dateObject(value).getUTCDay();
-  return addDays(value, -((day + 6) % 7));
+  return mondayForCivilDate(value);
 }
 
 function monthlyDate(year: number, month: number, monthDay: CivilMonthDay) {
   const day =
     monthDay === "last"
-      ? daysInMonth(year, month)
-      : Math.min(monthDay, daysInMonth(year, month));
+      ? civilDaysInMonth(year, month)
+      : Math.min(monthDay, civilDaysInMonth(year, month));
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
@@ -316,25 +311,23 @@ function candidateDates(schedule: CivilSchedule, from: string, to: string) {
   if (compareDates(from, to) > 0) return dates;
   if (schedule.frequency === "daily") {
     const offset = daysBetween(schedule.startDate, from);
-    const first = addDays(
+    const first = tryAddDays(
       from,
       (schedule.interval - (offset % schedule.interval)) % schedule.interval,
     );
-    for (
-      let date = first;
-      compareDates(date, to) <= 0;
-      date = addDays(date, schedule.interval)
-    )
+    if (!first) return dates;
+    for (let date = first; compareDates(date, to) <= 0;) {
       dates.push(date);
+      if (compareDates(date, to) === 0) break;
+      const next = tryAddDays(date, schedule.interval);
+      if (!next) break;
+      date = next;
+    }
     return dates;
   }
   if (schedule.frequency === "weekly") {
     const weekStart = monday(schedule.startDate);
-    for (
-      let date = from;
-      compareDates(date, to) <= 0;
-      date = addDays(date, 1)
-    ) {
+    for (let date = from; compareDates(date, to) <= 0;) {
       const week = Math.floor(daysBetween(weekStart, monday(date)) / 7);
       const weekday =
         WEEKDAY_VALUES[
@@ -349,6 +342,10 @@ function candidateDates(schedule: CivilSchedule, from: string, to: string) {
         compareDates(date, schedule.startDate) >= 0
       )
         dates.push(date);
+      if (compareDates(date, to) === 0) break;
+      const next = tryAddDays(date, 1);
+      if (!next) break;
+      date = next;
     }
     return dates;
   }
@@ -394,6 +391,23 @@ function previewNumber(
   return result;
 }
 
+/** Keep the total cap while preventing an old schedule from hiding its next date. */
+function selectPreviewDates(
+  candidates: string[],
+  evaluationDate: string,
+  count: number,
+) {
+  if (candidates.length <= count) return candidates;
+  const upcoming = candidates.filter(
+    (date) => compareDates(date, evaluationDate) >= 0,
+  );
+  const selected = candidates.slice(0, count);
+  if (upcoming.length === 0 || selected.some((date) => date >= evaluationDate))
+    return selected;
+  if (count === 1) return [upcoming[0]];
+  return [...selected.slice(0, count - 1), upcoming[0]].sort(compareDates);
+}
+
 export function calculateOccurrences(input: {
   recurrenceId: string;
   schedule: CivilScheduleInput | CivilSchedule;
@@ -416,21 +430,24 @@ export function calculateOccurrences(input: {
   );
   const horizonStart = maxDate(
     schedule.startDate,
-    addDays(evaluationDate, -RECURRENCE_LIMITS.missedLookbackDays),
+    boundedAddDays(evaluationDate, -RECURRENCE_LIMITS.missedLookbackDays),
   );
+  const boundedHorizonEnd = boundedAddDays(evaluationDate, horizonDays);
   const horizonEnd = minDate(
-    schedule.endDate ?? addDays(evaluationDate, horizonDays),
-    addDays(evaluationDate, horizonDays),
+    schedule.endDate ?? boundedHorizonEnd,
+    boundedHorizonEnd,
   );
-  const candidates = candidateDates(schedule, horizonStart, horizonEnd)
-    .slice(0, count)
-    .map((originalScheduledOn) => ({
-      occurrenceKey: `${input.recurrenceId}:${originalScheduledOn}`,
-      originalScheduledOn,
-      effectiveScheduledOn: originalScheduledOn,
-      effectiveDueOn: addDays(originalScheduledOn, schedule.dueOffsetDays),
-      missed: compareDates(originalScheduledOn, evaluationDate) < 0,
-    }));
+  const candidates = selectPreviewDates(
+    candidateDates(schedule, horizonStart, horizonEnd),
+    evaluationDate,
+    count,
+  ).map((originalScheduledOn) => ({
+    occurrenceKey: `${input.recurrenceId}:${originalScheduledOn}`,
+    originalScheduledOn,
+    effectiveScheduledOn: originalScheduledOn,
+    effectiveDueOn: addDays(originalScheduledOn, schedule.dueOffsetDays),
+    missed: compareDates(originalScheduledOn, evaluationDate) < 0,
+  }));
   return {
     evaluationDate,
     horizonStart,
