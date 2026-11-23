@@ -707,11 +707,15 @@ export async function buildRestorePlan(bundleDirectory) {
     if (type === "note_relation")
       return [...typeRows].sort(byNoteRelationOccurrence);
     return [...typeRows].sort((a, b) =>
-      type === "run_event"
-        ? a.record.runId.localeCompare(b.record.runId) ||
-          a.record.sequence - b.record.sequence ||
+      type === "project_event"
+        ? a.record.projectId.localeCompare(b.record.projectId) ||
+          a.record.createdAt.localeCompare(b.record.createdAt) ||
           byStableId(a, b)
-        : byStableId(a, b),
+        : type === "run_event"
+          ? a.record.runId.localeCompare(b.record.runId) ||
+            a.record.sequence - b.record.sequence ||
+            byStableId(a, b)
+          : byStableId(a, b),
     );
   }).filter((row) => row.type !== "companion");
   return {

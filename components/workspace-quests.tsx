@@ -13,6 +13,7 @@ import {
   PROJECT_STATES,
   workspaceLabel,
   QUEST_STATUSES,
+  type CompletionTrailRead,
   type Milestone,
   type Project,
   type ProjectOverview,
@@ -37,6 +38,11 @@ import type { ProjectTemplate, QuestTemplate } from "../lib/db/templates";
 type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
 type SourceItem = { id: string; title: string };
 type SourceIssue = "archived" | "missing" | "unavailable";
+
+const eventDate = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeZone: "UTC",
+});
 
 export function WorkspaceUnavailable() {
   return (
@@ -675,6 +681,7 @@ export function ProjectPage({
         project={project}
         milestones={milestones}
         milestoneProgress={view.milestoneProgress}
+        completionTrails={view.completionTrails}
       />
       {children}
       <section
@@ -807,10 +814,12 @@ function MilestonePanel({
   project,
   milestones,
   milestoneProgress,
+  completionTrails,
 }: {
   project: Project;
   milestones: Milestone[];
   milestoneProgress: ProjectOverview["milestoneProgress"];
+  completionTrails?: ProjectOverview["completionTrails"];
 }) {
   const router = useRouter();
   const mutation = useWorkspaceWrite();
@@ -887,6 +896,13 @@ function MilestonePanel({
                 Edit<span className="sr-only"> {milestone.title}</span>
               </button>
             )}
+            {(milestone.completedAt ||
+              (completionTrails?.[milestone.id]?.length ?? 0) > 0) && (
+              <CompletionTrail
+                milestone={milestone}
+                entries={completionTrails?.[milestone.id] ?? []}
+              />
+            )}
           </li>
         ))}
       </ol>
@@ -926,6 +942,181 @@ function MilestonePanel({
         </WorkspaceForm>
       )}
     </section>
+  );
+}
+
+function TrailLink({
+  href,
+  children,
+  available,
+}: {
+  href: string;
+  children: ReactNode;
+  available: boolean;
+}) {
+  return available ? (
+    <Link href={href}>{children}</Link>
+  ) : (
+    <span>{children}</span>
+  );
+}
+
+function CompletionTrail({
+  milestone,
+  entries,
+}: {
+  milestone: Milestone;
+  entries: CompletionTrailRead[];
+}) {
+  return (
+    <section
+      className="completion-trail"
+      aria-labelledby={`completion-trail-${milestone.id}`}
+    >
+      <h3 id={`completion-trail-${milestone.id}`}>Completion trail</h3>
+      {!entries.length && (
+        <p className="completion-trail-empty">
+          Prior completion — provenance unavailable.
+        </p>
+      )}
+      {entries.map((entry) => (
+        <TrailEntry key={entry.eventId} entry={entry} />
+      ))}
+    </section>
+  );
+}
+
+function TrailEntry({ entry }: { entry: CompletionTrailRead }) {
+  if (!entry.trail)
+    return (
+      <article className="completion-trail-entry">
+        <p className="eyebrow">Prior completion</p>
+        <p>Provenance unavailable.</p>
+        <p className="completion-trail-meta">
+          Completion event <code>{entry.eventId}</code>
+        </p>
+      </article>
+    );
+  const trail = entry.trail;
+  const evidence = entry.evidence;
+  return (
+    <article className="completion-trail-entry">
+      <p className="eyebrow">
+        Completed{" "}
+        <time dateTime={trail.completedAt}>
+          {eventDate.format(new Date(trail.completedAt))}
+        </time>
+      </p>
+      <ol className="completion-trail-list">
+        {trail.checkpoint && (
+          <li>
+            <time dateTime={trail.checkpoint.savedAt}>
+              {eventDate.format(new Date(trail.checkpoint.savedAt))}
+            </time>
+            <span>
+              Checkpoint saved
+              {trail.checkpoint.nextAction
+                ? ` · Next: ${trail.checkpoint.nextAction}`
+                : ""}
+            </span>
+          </li>
+        )}
+        {trail.quests.map((quest) => {
+          const questAvailable =
+            evidence?.quests[quest.id]?.status === "available";
+          return (
+            <li key={quest.id}>
+              <span>
+                Quest:{" "}
+                <TrailLink
+                  href={`/quests/${quest.id}`}
+                  available={questAvailable}
+                >
+                  {questAvailable
+                    ? quest.id.slice(0, 8)
+                    : "historical quest unavailable"}
+                </TrailLink>
+              </span>
+              {quest.decisions.length > 0 && (
+                <ul className="completion-trail-details">
+                  {quest.decisions.map((decision) => {
+                    const runAvailable =
+                      evidence?.runs[decision.runId]?.status === "available";
+                    return (
+                      <li key={decision.eventId}>
+                        <time dateTime={decision.at}>
+                          {eventDate.format(new Date(decision.at))}
+                        </time>{" "}
+                        {decision.type.replaceAll("_", " ")} ·{" "}
+                        <TrailLink
+                          href={`/runs/${decision.runId}`}
+                          available={runAvailable}
+                        >
+                          {runAvailable ? "Open run" : "run unavailable"}
+                        </TrailLink>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {quest.acceptedArtifact && (
+                <p className="completion-trail-details">
+                  Accepted artifact:{" "}
+                  {evidence?.artifacts[quest.acceptedArtifact.runId]?.status ===
+                  "available" ? (
+                    <TrailLink
+                      href={`/runs/${quest.acceptedArtifact.runId}`}
+                      available={true}
+                    >
+                      Open artifact in run
+                    </TrailLink>
+                  ) : (
+                    "artifact unavailable"
+                  )}
+                </p>
+              )}
+              {quest.provenance?.status === "recorded" && (
+                <ul className="completion-trail-details">
+                  {quest.provenance.sourceIds.map((sourceId) => {
+                    const sourceAvailable =
+                      evidence?.provenance[sourceId]?.status === "available";
+                    return (
+                      <li key={sourceId}>
+                        Source:{" "}
+                        <TrailLink
+                          href={`/library/${sourceId}`}
+                          available={sourceAvailable}
+                        >
+                          {sourceAvailable
+                            ? "Open source"
+                            : "source unavailable"}
+                        </TrailLink>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {quest.provenance?.status === "missing" && (
+                <p className="completion-trail-details">
+                  Provenance missing: {quest.provenance.reason}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {(trail.omitted.completedQuestCount > 0 ||
+        trail.omitted.decisionCount > 0) && (
+        <p className="completion-trail-meta">
+          {trail.omitted.completedQuestCount > 0
+            ? `${trail.omitted.completedQuestCount} completed quest${trail.omitted.completedQuestCount === 1 ? "" : "s"} omitted. `
+            : ""}
+          {trail.omitted.decisionCount > 0
+            ? `${trail.omitted.decisionCount} decision${trail.omitted.decisionCount === 1 ? "" : "s"} omitted.`
+            : ""}
+        </p>
+      )}
+    </article>
   );
 }
 
