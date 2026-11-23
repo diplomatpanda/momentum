@@ -123,7 +123,70 @@ export type Assignment = {
   items: Pick<ScopeItem, "id" | "version">[];
   capabilityIds: CapabilityId[];
   scenario: RunScenario;
+  /** Set after the owner confirms the server-generated preflight. */
+  preflightFingerprint?: string;
 };
+
+export type PreflightAction = {
+  action: "assign" | "retry" | "revise";
+  runId?: string;
+  version?: number;
+  note?: string;
+};
+
+export type PreflightPermission = {
+  id: CapabilityId;
+  label: string;
+  requested: boolean;
+  granted: boolean;
+  supported: boolean;
+  effective: boolean;
+  approvalRequired: boolean;
+  reason: string;
+};
+
+/**
+ * Server-evaluated assignment details. This is intentionally a read model:
+ * it contains no queue or execution state and cannot authorize a run by
+ * itself. Admission must repeat the same checks in its own transaction.
+ */
+export type RunPreflight = {
+  fingerprint: string;
+  action: PreflightAction;
+  quest: { id: string; title: string; version: number; notes: string };
+  companion: CompanionInstructions & {
+    id: string;
+    version: number;
+    equippedCapabilities: CapabilityId[];
+  };
+  sources: ScopeItem[];
+  permissions: {
+    selected: CapabilityId[];
+    granted: CapabilityId[];
+    effective: CapabilityId[];
+    capabilities: PreflightPermission[];
+  };
+  harness: HarnessOption;
+  adapter: {
+    features: HarnessOption["features"];
+    model: string | null;
+    version: string | null;
+  };
+  limits: {
+    maxItems: number;
+    maxBytes: number;
+    estimatedBytes: number;
+  };
+  approvals: {
+    required: boolean;
+    capabilities: CapabilityId[];
+    scenario: boolean;
+  };
+  scope: RunScope;
+};
+
+/** UI-facing name for the same server-owned read model. */
+export type AssignmentPreflight = RunPreflight;
 
 const STATUS_LABELS: Record<RunStatus, string> = {
   queued: "Queued",

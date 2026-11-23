@@ -93,6 +93,7 @@ async function integrationChecks() {
       node(
         [
           ...playwright,
+          "tests/preflight-api.spec.ts",
           "tests/simulation-workflow.spec.ts",
           "tests/cursor-availability.spec.ts",
           "--workers=1",

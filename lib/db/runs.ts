@@ -1,4 +1,11 @@
-import { allowsHarnessCapability, type CapabilityId } from "../agent-policy";
+import { createHash } from "node:crypto";
+import {
+  allowsHarnessCapability,
+  capabilityDefinition,
+  capabilityReason,
+  CAPABILITIES,
+  type CapabilityId,
+} from "../agent-policy";
 import {
   CODEX_HARNESS,
   CURSOR_HARNESS,
@@ -7,12 +14,13 @@ import {
   OPENCODE_HARNESS,
   type HarnessOption,
 } from "../harness";
-import type { readRunCommand } from "../run-input";
+import { readRunCommand, type PreflightRequest } from "../run-input";
 import type {
   Assignment,
   AssignmentOptions,
   QuestRuns,
   RunDetail,
+  RunPreflight,
   RunScope,
   RunSummary,
   ScopeItem,
@@ -26,6 +34,9 @@ import { readRunOutput } from "./run-output";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
+
+const PREFLIGHT_MAX_ITEMS = 5;
+const PREFLIGHT_MAX_BYTES = 32768;
 
 const openRun = (sql: Tx) => sql`
   (status IN ('queued','running','awaiting_approval')
@@ -226,12 +237,32 @@ export async function getAssignmentQuests() {
 async function lockQuest(tx: Tx, id: string) {
   const [quest] =
     await tx`SELECT * FROM quests WHERE id=${id} AND owner_key='local' FOR UPDATE`;
+  return questContext(tx, quest, true);
+}
+
+async function readQuest(tx: Tx, id: string) {
+  const [quest] = await tx`
+    SELECT * FROM quests WHERE id=${id} AND owner_key='local'
+  `;
+  return questContext(tx, quest, false);
+}
+
+async function questContext(tx: Tx, quest: Row | undefined, lock: boolean) {
   if (!quest) missing("Quest not found.");
-  const projectId = quest.project_id ? String(quest.project_id) : null;
+  const currentQuest = quest as Row;
+  const projectId = currentQuest.project_id
+    ? String(currentQuest.project_id)
+    : null;
   const [project] = projectId
-    ? await tx`SELECT id,state FROM projects WHERE id=${projectId} FOR UPDATE`
+    ? lock
+      ? await tx`SELECT id,state FROM projects WHERE id=${projectId} FOR UPDATE`
+      : await tx`SELECT id,state FROM projects WHERE id=${projectId}`
     : [];
-  return { quest, projectId, state: project?.state as string | undefined };
+  return {
+    quest: currentQuest,
+    projectId,
+    state: project?.state as string | undefined,
+  };
 }
 
 async function recordEvent(
@@ -253,7 +284,7 @@ async function changeLane(
   event: string,
   runId: string,
 ) {
-  await tx`UPDATE quests SET status=${status},version=version+1,updated_at=now() WHERE id=${locked.quest.id}`;
+  await tx`UPDATE quests SET status=${status},version=version+1,updated_at=now() WHERE id=${String(locked.quest.id)}`;
   if (locked.projectId)
     await recordProjectEvent(tx, locked.projectId, event, {
       questId: locked.quest.id,
@@ -268,7 +299,20 @@ async function validateScope(
   assignment: Assignment,
   allowedLane: "ready" | "review",
   revisionNote?: string,
-): Promise<{ scope: RunScope; harness: HarnessOption }> {
+  lockAgent = true,
+): Promise<{
+  scope: RunScope;
+  harness: HarnessOption;
+  agent: {
+    id: string;
+    version: number;
+    name: string;
+    role: string;
+    instructions: string;
+    specialties: string[];
+  };
+  granted: CapabilityId[];
+}> {
   const { quest, projectId, state } = locked;
   if (quest.version !== assignment.questVersion)
     conflict("The quest changed. Refresh the preview before assigning.");
@@ -282,17 +326,19 @@ async function validateScope(
     return conflict("The selected runner is unavailable.");
   if (assignment.scenario === "approval" && !harness.features.simulatedApproval)
     conflict("This runner does not support the demo approval scenario.");
-  const [agent] =
-    await tx`SELECT id,version,enabled,name,role,instructions,specialties FROM agents WHERE id=${assignment.agentId}
-    AND owner_key='local' FOR UPDATE`;
+  const [agent] = lockAgent
+    ? await tx`SELECT id,version,enabled,name,role,instructions,specialties FROM agents WHERE id=${assignment.agentId}
+      AND owner_key='local' FOR UPDATE`
+    : await tx`SELECT id,version,enabled,name,role,instructions,specialties FROM agents WHERE id=${assignment.agentId}
+      AND owner_key='local'`;
   if (!agent?.enabled)
     conflict("Enable the companion before assigning a simulation.");
   if (agent.version !== assignment.agentVersion)
     conflict("The companion or its permissions changed. Refresh the preview.");
   const grants = (
-    await tx`SELECT capability_id FROM agent_grants WHERE agent_id=${assignment.agentId} AND enabled`
+    await tx`SELECT capability_id FROM agent_grants WHERE agent_id=${assignment.agentId} AND enabled ORDER BY capability_id`
   ).map((grant) => String(grant.capability_id));
-  const selected = assignment.capabilityIds;
+  const selected = [...assignment.capabilityIds].sort() as CapabilityId[];
   const allowed = (id: string) =>
     allowsHarnessCapability(id, grants, selected, harness.capabilities);
   if (
@@ -339,7 +385,185 @@ async function validateScope(
       "Select a smaller set of inputs. A simulation can include up to 32 KiB of approved content.",
       400,
     );
-  return { scope, harness };
+  return {
+    scope,
+    harness,
+    agent: {
+      id: String(agent.id),
+      version: Number(agent.version),
+      name: String(agent.name),
+      role: String(agent.role),
+      instructions: String(agent.instructions),
+      specialties: agent.specialties as string[],
+    },
+    granted: grants as CapabilityId[],
+  };
+}
+
+function preflightFingerprint(value: Omit<RunPreflight, "fingerprint">) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function permissionReason(
+  id: CapabilityId,
+  requested: boolean,
+  granted: boolean,
+  supported: boolean,
+  effective: boolean,
+) {
+  const definition = capabilityDefinition(id)!;
+  if (!requested) return capabilityReason(definition, false, false);
+  if (!granted) return "Not granted to this companion.";
+  if (!supported) return "Unavailable in the selected runner.";
+  if (!effective) return "Denied by the runner policy.";
+  return capabilityReason(definition, true, true);
+}
+
+export async function getRunPreflight(
+  questId: string,
+  request: PreflightRequest,
+): Promise<RunPreflight> {
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const locked = await readQuest(tx, questId);
+    const { action } = request;
+    if (action.action === "assign") {
+      const [open] = await tx`
+        SELECT id FROM agent_runs WHERE quest_id=${questId} AND ${openRun(tx)}
+      `;
+      if (open)
+        conflict("Resolve the current simulation before assigning another.");
+    } else {
+      const [run] = await tx`
+        SELECT id,status,review_state,version,quest_id
+        FROM agent_runs
+        WHERE id=${action.runId!} AND quest_id=${questId} AND owner_key='local'
+      `;
+      if (!run) missing("Simulation not found.");
+      if (Number(run.version) !== action.version)
+        conflict(
+          "The simulation advanced. Review its current state and try again.",
+        );
+      const revision = action.action === "revise";
+      const valid = revision
+        ? run.status === "completed" && run.review_state === "pending"
+        : ["failed", "cancelled", "blocked"].includes(String(run.status));
+      if (!valid)
+        conflict(
+          "This simulation is outside the state required for that action.",
+        );
+      if (!revision) {
+        const [latest] = await tx`
+          SELECT id FROM agent_runs
+          WHERE quest_id=${questId}
+          ORDER BY created_at DESC,id DESC LIMIT 1
+        `;
+        if (latest?.id !== action.runId)
+          conflict("Retry from the latest attempt.");
+      }
+    }
+    const evaluated = await validateScope(
+      tx,
+      locked,
+      request.assignment,
+      action.action === "revise" ? "review" : "ready",
+      action.note,
+      false,
+    );
+    const selected = evaluated.scope.capabilityIds;
+    const granted = evaluated.granted;
+    const harness = {
+      id: evaluated.harness.id,
+      name: evaluated.harness.name,
+      simulated: evaluated.harness.simulated,
+      capabilities: [...evaluated.harness.capabilities].sort(),
+      features: evaluated.harness.features,
+      available: evaluated.harness.available,
+      ...(evaluated.harness.reason ? { reason: evaluated.harness.reason } : {}),
+      ...(evaluated.harness.model ? { model: evaluated.harness.model } : {}),
+      ...(evaluated.harness.version
+        ? { version: evaluated.harness.version }
+        : {}),
+    } satisfies HarnessOption;
+    const supported = harness.capabilities;
+    const capabilities = CAPABILITIES.map((definition) => {
+      const requested = selected.includes(definition.id);
+      const isGranted = granted.includes(definition.id);
+      const isSupported = supported.includes(definition.id);
+      const effective = allowsHarnessCapability(
+        definition.id,
+        granted,
+        selected,
+        supported,
+      );
+      return {
+        id: definition.id,
+        label: definition.label,
+        requested,
+        granted: isGranted,
+        supported: isSupported,
+        effective,
+        approvalRequired: definition.approvalRequired,
+        reason: permissionReason(
+          definition.id,
+          requested,
+          isGranted,
+          isSupported,
+          effective,
+        ),
+      };
+    });
+    const scope = evaluated.scope;
+    const estimatedBytes = Buffer.byteLength(JSON.stringify(scope), "utf8");
+    const approvalCapabilities = selected.filter(
+      (id) => capabilityDefinition(id)?.approvalRequired,
+    );
+    const preflightWithoutFingerprint = {
+      action,
+      quest: {
+        id: String(locked.quest.id),
+        title: String(locked.quest.title),
+        version: Number(locked.quest.version),
+        notes: request.assignment.includeQuestNotes
+          ? String(locked.quest.notes)
+          : "",
+      },
+      companion: {
+        ...evaluated.agent,
+        equippedCapabilities: granted,
+      },
+      sources: scope.items,
+      permissions: {
+        selected,
+        granted,
+        effective: capabilities
+          .filter(({ effective }) => effective)
+          .map(({ id }) => id),
+        capabilities,
+      },
+      harness,
+      adapter: {
+        features: harness.features,
+        model: harness.model ?? null,
+        version: harness.version ?? null,
+      },
+      limits: {
+        maxItems: PREFLIGHT_MAX_ITEMS,
+        maxBytes: PREFLIGHT_MAX_BYTES,
+        estimatedBytes,
+      },
+      approvals: {
+        required: request.assignment.scenario === "approval",
+        capabilities: approvalCapabilities,
+        scenario: request.assignment.scenario === "approval",
+      },
+      scope,
+    } satisfies Omit<RunPreflight, "fingerprint">;
+    return {
+      ...preflightWithoutFingerprint,
+      fingerprint: preflightFingerprint(preflightWithoutFingerprint),
+    };
+  });
 }
 
 async function enqueue(
@@ -352,7 +576,7 @@ async function enqueue(
   await requireRunQueueSlot(tx);
   const id = crypto.randomUUID();
   await tx`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,previous_run_id,scenario,scope,status,adapter_id,model,harness_version)
-    VALUES(${id},${locked.quest.id},${assignment.agentId},${assignment.requestId},${previous},
+    VALUES(${id},${String(locked.quest.id)},${assignment.agentId},${assignment.requestId},${previous},
       ${assignment.scenario},${JSON.stringify(scope)}::text::jsonb,'queued',${harness.id},${harness.model ?? null},${harness.version ?? null})`;
   await recordEvent(tx, id, "queued", {
     previousRunId: previous,
@@ -449,7 +673,7 @@ export async function commandSimulation(id: string, input: Command) {
         );
       if (!revision) {
         const [latest] =
-          await tx`SELECT id FROM agent_runs WHERE quest_id=${locked.quest.id} ORDER BY created_at DESC,id DESC LIMIT 1`;
+          await tx`SELECT id FROM agent_runs WHERE quest_id=${String(locked.quest.id)} ORDER BY created_at DESC,id DESC LIMIT 1`;
         if (latest?.id !== id) conflict("Retry from the latest attempt.");
       }
       const assignment = input.assignment!;
