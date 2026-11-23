@@ -1,31 +1,31 @@
 # Planning the next Momentum releases
 
-These briefs start from the M6 release at `f44c9e7`. Treat each exit scenario as a future acceptance test. Use one numbered work package per focused change, splitting a package at its stated first PR when useful. The [roadmap](../../ROADMAP.md) records the release history and milestone outcomes.
+These briefs describe the acceptance criteria and dependencies for each Momentum milestone. The roadmap and release evidence show which work is live. Use one numbered work package per focused change, splitting a package at its stated first PR when useful. The [roadmap](../../ROADMAP.md) records the release history and milestone outcomes.
 
 ## Where to begin
 
-M8 delivered its verified inventory and synthetic handoff. M9 delivered its benchmark tooling and Unraid evidence. M27 delivered shared maintenance and verification. M10 shipped capture recovery and stale review handling. M11 shipped read-only offline copies of selected work. M12 shipped the factual project overview and checkpoint conflict recovery. M13 can extend quest eligibility with prerequisites. M21 shipped assignment preflight, run recovery, and revision comparison. The M26-01 synthetic import dry run can start independently.
+The active work includes recurrence, reviewed Movement proposals, owner-selected project recovery, generated collections, gallery editing and recovery, People follow-ups, and the vault pilot. Keep independent work moving, then exercise the supported workflows and a clean restore before an owner-approved batch cutover.
 
-| Brief | First reviewable task | Dependency or handoff |
+| Brief | State or next reviewable task | Dependency or handoff |
 | --- | --- | --- |
 | [M8 · Vault discovery](m08-vault-discovery.md) | Complete. | The inventory, coverage decisions and synthetic cases guide M22–M26. |
 | [M9 · Performance](m09-performance.md) | Complete at the owner's direction. | The controls still exceeded 15% variation. Resume M9-03 when both Unraid controls pass. |
 | [M10 · Maintainability](m10-maintainability.md) | Complete. Durable capture and stale review recovery are live. | M11 reuses the capture and update checks. |
 | [M11 · PWA and offline work](m11-offline-work.md) | Complete. Selected project and quest copies and the offline reader are live. | M15 and M16 can use the verified offline states. |
 | [M12 · Project continuity](m12-project-continuity.md) | Factual project overview and checkpoint conflict recovery are live on private Unraid. | M13 extends the existing quest eligibility with prerequisites. |
-| [M13 · Quest planning](m13-quest-planning.md) | Introduce prerequisite links and reject cycles. | Portfolio uses M12's overview. Later M13 slices add routines and batch planning. |
-| [M15 · UX and accessibility](m15-ux-accessibility.md) | Baseline, fixes for shipped journeys, and responsive checks are available. | Verify M13-01 prerequisites, TalkBack and NVDA, and the release before closeout. |
-| [M16 · Everyday friction](m16-friction.md) | Count actions and screen changes on repeatable journeys. | Use M15's journey evidence. Confirm measurable gains without skipping review or losing context. |
-| [M17 · Movement assistant](m17-movement.md) | Trace one synthetic, sourced guide question through an assistant-targeted run. | Use M21 preflight for live guide requests. Coordination consumes M13 breakdown and M21 revision review. |
-| [M18 · Harness evaluation](m18-harness-evaluation.md) | Specify identical synthetic research, drafting and planning inputs. | Use the existing registry as the baseline. Candidate qualification draws on M21 reliability and artifact tests. |
-| [M19 · Contextual RPG experiences](m19-magic.md) | Pair synthetic project events with explainable, optional suggestions. | Welcome-back and milestone trails consume M12/M13 facts. M15/M16 supply interaction constraints. |
-| [M20 · Portability and recovery](m20-portability.md) | Define a readable export and a representative recovery fixture. | Design alongside M8. Prove the restore on the M26 pilot before broader imports. |
+| [M13 · Quest planning](m13-quest-planning.md) | Dependencies, grouping, reviewed templates, and Portfolio are live. Recurrence is next. | Use M12 project continuity and prove reviewed dates, active-run protection, and recovery. |
+| [M15 · UX and accessibility](m15-ux-accessibility.md) | Complete. Core journey and accessibility evidence is available. | Reuse its measured journeys for M16 and later interface work. |
+| [M16 · Everyday friction](m16-friction.md) | Complete. Faster capture, resume, and review are live. | Preserve Undo, canonical context, and explicit review. |
+| [M17 · Movement assistant](m17-movement.md) | The factual briefing and guide history are live. Reviewed coordinator proposals remain open. | Use M13 breakdown and M21 preflight and revision review. |
+| [M18 · Harness evaluation](m18-harness-evaluation.md) | Fixture evaluation complete. Hermes and Octop runtime qualification is deferred. | Reuse the role-matched fixture evidence for any separately approved qualification. |
+| [M19 · Contextual RPG experiences](m19-magic.md) | Complete. Factual suggestions, return summaries, trails, and quiet states are live. | Use the checked M12/M13 facts and interaction evidence. |
+| [M20 · Portability and recovery](m20-portability.md) | Advance owner-selected export and a clean representative restore. | Prove recovery of the M26 pilot before a broader batch. |
 | [M21 · Shared agent system](m21-agent-system.md) | Complete. Assignment preflight, run recovery, and revision comparison are live. | M17 consumes the shared preflight and review flows. M18 owns harness qualification. |
 | [M22 · Weekly shortlist](m22-weekly-shortlist.md) | Complete. Weekly selection, ordering, and carry-forward are live. | Weekly migration remains subject to the M26 batch acceptance process. |
-| [M23 · Linked notes, memory, and review collections](m23-linked-notes-and-collections.md) | Prove stable navigation between synthetic notes. | Supplies canonical relationships and collection behavior for the relevant M26 batches. |
-| [M24 · Media library and galleries](m24-media-galleries.md) | Establish the media record and original-file contract with synthetic images. | M26 imports through this storage contract. M20 exercises gallery recovery. |
-| [M25 · People and relationships](m25-people-and-relationships.md) | Model two similar names with distinct identities and source links. | Contact batches require identity checks and follow-up workflow evidence. |
-| [M26 · Vault migration](m26-vault-migration.md) | Dry-run the baseline pilot and add cases from the M8 matrix. | Each workflow must pass its own checks. Broader batches also require M20's pilot restore. |
+| [M23 · Linked notes, memory, and review collections](m23-linked-notes-and-collections.md) | Note links, person-linked Memories, and manual collections are live. | Generated collections and portable recovery remain open for the relevant M26 batches. |
+| [M24 · Media library and galleries](m24-media-galleries.md) | Gallery reading and the mixed-media restore guard are live. | Prove owner edits, media provenance, and clean restore for M26. |
+| [M25 · People and relationships](m25-people-and-relationships.md) | People, dated interactions, related work, and opt-in search are live. | Prove follow-up actions, agent-context permission, and portable People history. |
+| [M26 · Vault migration](m26-vault-migration.md) | The synthetic dry run and durable ledger are live. | Prove canonical apply, rollback, and clean pilot recovery before a wider batch. |
 | [M27 · Code quality and agent maintainability](m27-maintainability.md) | Complete. The maintainer guide and verification commands are available. | Use the shared API and database seams for future changes. |
 
 ## Scheduling decisions
