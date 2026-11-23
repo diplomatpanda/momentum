@@ -502,6 +502,8 @@ async function assertDisposableDestination(tx, sandbox) {
     throw new Error("destination contains noncanonical grants");
   const [operational] = await tx`
     SELECT
+      (SELECT count(*) FROM content_asset_blobs) AS content_asset_blobs,
+      (SELECT count(*) FROM content_item_attachments) AS content_item_attachments,
       (SELECT count(*) FROM run_approvals) AS run_approvals,
       (SELECT count(*) FROM worker_heartbeat) AS worker_heartbeat,
       (SELECT count(*) FROM library_suggestions) AS library_suggestions,
@@ -509,7 +511,9 @@ async function assertDisposableDestination(tx, sandbox) {
       (SELECT count(*) FROM library_discover_decisions) AS library_discover_decisions,
       (SELECT count(*) FROM workstation_runners) AS workstation_runners,
       (SELECT count(*) FROM workstation_requests) AS workstation_requests,
-      (SELECT count(*) FROM workstation_events) AS workstation_events
+      (SELECT count(*) FROM workstation_events) AS workstation_events,
+      (SELECT count(*) FROM weekly_weeks) AS weekly_weeks,
+      (SELECT count(*) FROM weekly_quest_memberships) AS weekly_quest_memberships
   `;
   if (
     EMPTY_OPERATIONAL_TABLES.some((table) => Number(operational[table]) !== 0)
