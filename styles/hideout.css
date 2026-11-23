@@ -41,6 +41,44 @@
   overflow-wrap: anywhere;
 }
 
+.project-continuity-card {
+  overflow-wrap: anywhere;
+}
+
+.project-continuity-card h3 {
+  margin: 5px 0 8px;
+  font-size: 18px;
+}
+
+.project-continuity-card h3 a,
+.project-continuity-card p a {
+  color: var(--plum);
+  font-weight: 700;
+}
+
+.project-continuity-card > p {
+  margin: 8px 0;
+}
+
+.project-continuity-facts {
+  display: grid;
+  gap: 9px;
+  margin: 14px 0;
+}
+
+.project-continuity-facts dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.project-continuity-facts dd {
+  margin: 2px 0 0;
+}
+
+.project-continuity-card .secondary-button {
+  margin-top: 8px;
+}
+
 .journey-project {
   display: inline-flex;
   align-items: center;

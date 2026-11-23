@@ -4,7 +4,8 @@ import {
   type APIRequestContext,
   type Page,
 } from "@playwright/test";
-import { writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { isLocalTestTarget } from "./local-test-target";
 import {
   M16_FRICTION_THRESHOLDS,
@@ -86,6 +87,7 @@ type AggregateMetric = {
 
 const workerOptIn = process.env.MOMENTUM_WORKER_TEST === "1";
 const evidenceOptIn = process.env.MOMENTUM_M16_EVIDENCE === "1";
+const afterOptIn = process.env.MOMENTUM_M16_AFTER === "1";
 const repetitions = Math.max(
   1,
   Math.min(
@@ -102,6 +104,17 @@ test.use({ screenshot: "off", trace: "off" });
 const measuredPages = new WeakSet<Page>();
 const fullNavigationChanges = new WeakMap<Page, number>();
 const navigationPaths = new WeakMap<Page, string>();
+
+async function evidencePathFor(
+  testInfo: { outputPath: (name: string) => string },
+  filename: string,
+  viewport: "phone" | "desktop",
+) {
+  const evidenceDir = process.env.MOMENTUM_M16_EVIDENCE_DIR;
+  if (!evidenceDir) return testInfo.outputPath(filename);
+  await mkdir(evidenceDir, { recursive: true });
+  return join(evidenceDir, filename.replace(".json", `-${viewport}.json`));
+}
 
 function percentile(values: number[], percentileValue: number) {
   const sorted = [...values].sort((left, right) => left - right);
@@ -489,6 +502,30 @@ async function capture(
     );
     expect(matchingItems).toHaveLength(1);
     const item = matchingItems[0];
+    if (afterOptIn) {
+      await beginMeasurement(page);
+      const directStarted = performance.now();
+      await page.getByRole("link", { name: "Make quest" }).click();
+      await expect(page).toHaveURL(
+        new RegExp(`/quests\\?new=quest&sourceItemId=${item!.id}$`),
+      );
+      const dialog = page.getByRole("dialog", { name: "New quest" });
+      await expect(dialog).toBeVisible();
+      const directMetric = await readMeasurement(
+        page,
+        performance.now() - directStarted,
+      );
+      metric.segments.captureToQuestDraft = directMetric;
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await page.goto("/capture");
+      await expect(
+        page.getByRole("heading", { name: "Save something for later" }),
+      ).toBeVisible();
+      await request.patch(`/api/library/${item!.id}`, {
+        data: { version: item!.version, status: "archived" },
+      });
+      return metric;
+    }
     await beginMeasurement(page);
     const followupStarted = performance.now();
     await page.getByRole("link", { name: "Open Library" }).click();
@@ -753,6 +790,7 @@ async function runReview(
   expect(linked.ok()).toBeTruthy();
   let agentId: string | undefined;
   let grants: { agent: { version: number }; requested: string[] } | undefined;
+  let projectShortcutMetric: RawMetric | undefined;
   try {
     const optionsResponse = await request.get(`/api/quests/${quest.id}/runs`);
     expect(optionsResponse.ok()).toBeTruthy();
@@ -808,6 +846,29 @@ async function runReview(
     const runId = ((await assigned.json()) as { run: { id: string } }).run.id;
     const completed = await waitForRun(request, runId);
     expect(completed.artifact?.body).toBeTruthy();
+    if (afterOptIn) {
+      await page.goto(`/quests/projects/${project.id}`);
+      const shortcut = page.locator(".workspace-review-shortcut");
+      await expect(
+        shortcut.getByRole("heading", { name: "Needs review" }),
+      ).toBeVisible();
+      const reviewLink = shortcut.getByRole("link", {
+        name: "Open full review",
+        exact: true,
+      });
+      await expect(reviewLink).toHaveAttribute("href", `/runs/${runId}`);
+      await beginMeasurement(page);
+      const shortcutStarted = performance.now();
+      await reviewLink.click();
+      await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
+      await expect(
+        page.getByRole("heading", { name: "Durable artifact" }),
+      ).toBeVisible();
+      projectShortcutMetric = await readMeasurement(
+        page,
+        performance.now() - shortcutStarted,
+      );
+    }
     await page.goto("/runs?lane=review&harnessId=mock");
     const openRun = page
       .getByRole("listitem")
@@ -854,6 +915,8 @@ async function runReview(
     ).toBeVisible();
     const metric = await readMeasurement(page, performance.now() - started);
     metric.segments.visibleReviewControls = controlsMetric;
+    if (projectShortcutMetric)
+      metric.segments.projectReviewShortcut = projectShortcutMetric;
     return metric;
   } finally {
     await archiveProject(request, project.id);
@@ -979,14 +1042,65 @@ test.describe("M16-01 friction baseline", () => {
         tieOrder.indexOf(left.journey) - tieOrder.indexOf(right.journey)
       );
     });
-    const evidence = JSON.stringify(
-      { source: "M15 synthetic journey matrix", viewport, metrics },
-      null,
-      2,
-    );
-    const evidencePath = testInfo.outputPath("m16-friction-baseline.json");
+    let payload: Record<string, unknown> = {
+      source: "M15 synthetic journey matrix",
+      viewport,
+      metrics,
+    };
+    const filename = afterOptIn
+      ? "m16-friction-after.json"
+      : "m16-friction-baseline.json";
+    if (afterOptIn) {
+      const evidenceDir = process.env.MOMENTUM_M16_EVIDENCE_DIR;
+      if (!evidenceDir)
+        throw new Error(
+          "MOMENTUM_M16_EVIDENCE_DIR is required for the after comparison.",
+        );
+      const baselinePath = join(
+        evidenceDir,
+        `m16-friction-baseline-${viewport}.json`,
+      );
+      const baseline = JSON.parse(await readFile(baselinePath, "utf8")) as {
+        metrics: AggregateMetric[];
+      };
+      expect(baseline.metrics).toHaveLength(5);
+      for (const metric of metrics) {
+        const baselineMetric = baseline.metrics.find(
+          (candidate) => candidate.journey === metric.journey,
+        );
+        expect(baselineMetric).toBeTruthy();
+      }
+      const directCapture = metrics.find(
+        (metric) => metric.journey === "capture",
+      )?.segments.captureToQuestDraft;
+      const projectShortcut = metrics.find(
+        (metric) => metric.journey === "runReview",
+      )?.segments.projectReviewShortcut;
+      expect(directCapture).toMatchObject({
+        taps: { max: 1 },
+        navigationChanges: { max: 1 },
+      });
+      expect(projectShortcut).toMatchObject({
+        taps: { max: 1 },
+        navigationChanges: { max: 1 },
+      });
+      payload = {
+        ...payload,
+        phase: "after",
+        baseline,
+        comparison: metrics.map((metric) => ({
+          journey: metric.journey,
+          baseline: baseline.metrics.find(
+            (candidate) => candidate.journey === metric.journey,
+          ),
+          after: metric,
+        })),
+      };
+    }
+    const evidence = JSON.stringify(payload, null, 2);
+    const evidencePath = await evidencePathFor(testInfo, filename, viewport);
     await writeFile(evidencePath, evidence, "utf8");
-    await testInfo.attach("m16-friction-baseline.json", {
+    await testInfo.attach(filename, {
       path: evidencePath,
       contentType: "application/json",
     });

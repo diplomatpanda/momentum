@@ -22,3 +22,10 @@ Dependency and recurrence APIs must expose stable IDs, versions, source-template
 ## Dependencies
 
 M13-01 is the first reviewable task. M12 supplies project context and M20 later verifies export of relationships. M15 and M16 cover the planning UX. M17 can propose a breakdown only after M13-01 is stable.
+
+## Prerequisite release evidence
+
+Momentum PRs #55 and #57 delivered same-project prerequisite links, versioned removal, and the readiness check for `0015_quest_prerequisites`. Unraid is running app commit `16a5da807b240fcfa5d30ed641f07a28f2646801`, pinned through server_manager PR #42. Parent and milestone grouping continues in M13-01.
+
+- **Fixture:** Six phone and desktop checks exercised concurrent cycle rejection, replay, readiness ordering, Hideout review attention, and adding or removing links from the quest detail. The exact integrated release passed `npm run verify` and `npm run verify:integration`, with 305 browser checks, 24 worker checks, and three storage checks passing.
+- **Live:** The release marker, current revision, and rollback link matched. All seven containers reported healthy, the migration was present, and the post-release backup restored successfully. Private HTTPS health and readiness passed. Chromium opened Hideout and switched the Quests board and list at 393px and 1440px without overflow. The workspace contained no active project-linked quest for a live prerequisite detail check, so the link behavior evidence comes from the disposable fixtures.

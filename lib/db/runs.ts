@@ -163,7 +163,7 @@ async function assignmentOptions(
     sql`SELECT a.id,a.name,a.version,
       ARRAY(SELECT g.capability_id FROM agent_grants g WHERE g.agent_id=a.id AND g.enabled
         AND g.capability_id IN ('read_library','write_draft') ORDER BY g.capability_id) AS capabilities
-      FROM agents a WHERE a.owner_key='local' AND a.enabled ORDER BY a.name,a.id`,
+      FROM agents a WHERE a.owner_key='local' AND a.template_id <> 'movement' AND a.enabled ORDER BY a.name,a.id`,
     scopeItems(
       sql,
       String(quest.id),
@@ -240,7 +240,9 @@ export async function getRunDetail(id: string): Promise<RunDetail | null> {
       const lastConfirmedEvent = output.events.findLast(({ type }) =>
         confirmedExecutionEvents.has(type),
       );
-      const latest = await latestAttempt(tx, current.questId);
+      const latest = current.questId
+        ? await latestAttempt(tx, current.questId)
+        : current.id;
       recovery = {
         lastConfirmedEvent: lastConfirmedEvent
           ? {
@@ -418,11 +420,11 @@ async function validateScope(
   if (assignment.scenario === "approval" && !harness.features.simulatedApproval)
     conflict("This runner does not support the demo approval scenario.");
   const [agent] = lockAgent
-    ? await tx`SELECT id,version,enabled,name,role,instructions,specialties FROM agents WHERE id=${assignment.agentId}
+    ? await tx`SELECT id,version,enabled,name,role,instructions,specialties,template_id FROM agents WHERE id=${assignment.agentId}
       AND owner_key='local' FOR UPDATE`
-    : await tx`SELECT id,version,enabled,name,role,instructions,specialties FROM agents WHERE id=${assignment.agentId}
+    : await tx`SELECT id,version,enabled,name,role,instructions,specialties,template_id FROM agents WHERE id=${assignment.agentId}
       AND owner_key='local'`;
-  if (!agent?.enabled)
+  if (!agent?.enabled || agent.template_id === "movement")
     conflict("Enable the companion before assigning a simulation.");
   if (agent.version !== assignment.agentVersion)
     conflict("The companion or its permissions changed. Refresh the preview.");
@@ -788,7 +790,7 @@ export async function commandSimulation(id: string, input: Command) {
       return { id: payload.resultRunId ?? id };
     }
     const [pointer] =
-      await tx`SELECT quest_id FROM agent_runs WHERE id=${id} AND owner_key='local'`;
+      await tx`SELECT quest_id FROM agent_runs WHERE id=${id} AND owner_key='local' AND run_kind='quest'`;
     if (!pointer) missing("Simulation not found.");
     const locked = await lockQuest(tx, String(pointer.quest_id));
     const [run] = await tx`SELECT * FROM agent_runs WHERE id=${id} FOR UPDATE`;

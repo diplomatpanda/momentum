@@ -4,10 +4,14 @@ import {
   timestamp,
   uuid,
   integer,
+  bigint,
   index,
   jsonb,
   boolean,
   primaryKey,
+  date as pgDate,
+  unique,
+  foreignKey,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -45,6 +49,76 @@ export const contentItems = pgTable(
 
 export type ContentItem = typeof contentItems.$inferSelect;
 
+export const contentAssetBlobs = pgTable(
+  "content_asset_blobs",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    checksumSha256: text("checksum_sha256").notNull(),
+    byteSize: bigint("byte_size", { mode: "number" }).notNull(),
+    state: text("state").notNull(),
+    stagingName: text("staging_name"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.ownerKey, table.checksumSha256] }),
+  }),
+);
+
+export type ContentAssetBlob = typeof contentAssetBlobs.$inferSelect;
+
+export const contentItemAttachments = pgTable(
+  "content_item_attachments",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    contentItemId: uuid("content_item_id")
+      .notNull()
+      .references(() => contentItems.id, { onDelete: "cascade" }),
+    sourceKey: text("source_key").notNull(),
+    originalReference: text("original_reference").notNull(),
+    sourceMediaType: text("source_media_type"),
+    detectedMediaType: text("detected_media_type").notNull(),
+    checksumSha256: text("checksum_sha256").notNull(),
+    byteSize: bigint("byte_size", { mode: "number" }).notNull(),
+    position: integer("position").notNull(),
+    caption: text("caption"),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    blobFk: foreignKey({
+      columns: [table.ownerKey, table.checksumSha256],
+      foreignColumns: [
+        contentAssetBlobs.ownerKey,
+        contentAssetBlobs.checksumSha256,
+      ],
+      name: "content_item_attachments_blob_fk",
+    }),
+    itemPositionIdx: index("content_item_attachments_item_position_idx").on(
+      table.ownerKey,
+      table.contentItemId,
+      table.position,
+    ),
+    checksumIdx: index("content_item_attachments_checksum_idx").on(
+      table.ownerKey,
+      table.checksumSha256,
+    ),
+  }),
+);
+
+export type ContentItemAttachment = typeof contentItemAttachments.$inferSelect;
+
 export const projects = pgTable("projects", {
   id: uuid("id").primaryKey(),
   ownerKey: text("owner_key").notNull().default("local"),
@@ -78,6 +152,36 @@ export const quests = pgTable("quests", {
   parentQuestId: uuid("parent_quest_id"),
   milestoneId: uuid("milestone_id"),
 });
+
+export const weeklyWeeks = pgTable(
+  "weekly_weeks",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    weekStart: pgDate("week_start", { mode: "string" }).notNull(),
+    version: integer("version").notNull().default(1),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.ownerKey, table.weekStart] }),
+  }),
+);
+
+export const weeklyQuestMemberships = pgTable(
+  "weekly_quest_memberships",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    weekStart: pgDate("week_start", { mode: "string" }).notNull(),
+    questId: uuid("quest_id")
+      .notNull()
+      .references(() => quests.id, { onDelete: "restrict" }),
+    position: integer("position").notNull(),
+  },
+  (table) => ({
+    primary: primaryKey({
+      columns: [table.ownerKey, table.weekStart, table.questId],
+    }),
+    position: unique().on(table.ownerKey, table.weekStart, table.position),
+  }),
+);
 
 export const questPrerequisites = pgTable("quest_prerequisites", {
   id: uuid("id").primaryKey(),
@@ -142,6 +246,32 @@ export const agents = pgTable("agents", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 });
 
+export const assistantRequests = pgTable(
+  "assistant_requests",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull().unique(),
+    kind: text("kind").notNull().default("guide"),
+    question: text("question").notNull(),
+    scope: jsonb("scope")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    fingerprint: text("fingerprint").notNull(),
+    destination: text("destination").notNull().default("mock"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("assistant_requests_owner_id_key").on(table.ownerKey, table.id),
+  ],
+);
+
 export const agentGrants = pgTable(
   "agent_grants",
   {
@@ -162,41 +292,55 @@ export const agentGrants = pgTable(
 
 const runTimestamp = (name: string) => timestamp(name, { withTimezone: true });
 
-export const agentRuns = pgTable("agent_runs", {
-  id: uuid("id").primaryKey(),
-  ownerKey: text("owner_key").notNull().default("local"),
-  questId: uuid("quest_id").references(() => quests.id, {
-    onDelete: "cascade",
-  }),
-  runKind: text("run_kind").notNull().default("quest"),
-  contentItemId: uuid("content_item_id").references(() => contentItems.id, {
-    onDelete: "cascade",
-  }),
-  agentId: uuid("agent_id")
-    .notNull()
-    .references(() => agents.id),
-  requestId: uuid("request_id").notNull().unique(),
-  previousRunId: uuid("previous_run_id"),
-  scenario: text("scenario").notNull(),
-  adapterId: text("adapter_id").notNull().default("mock"),
-  nativeSessionId: text("native_session_id"),
-  model: text("model"),
-  harnessVersion: text("harness_version"),
-  startedAt: runTimestamp("started_at"),
-  finishedAt: runTimestamp("finished_at"),
-  cancellationRequestedAt: runTimestamp("cancellation_requested_at"),
-  cleanupPending: boolean("cleanup_pending").notNull().default(false),
-  executionKey: uuid("execution_key"),
-  status: text("status").notNull(),
-  reviewState: text("review_state"),
-  scope: jsonb("scope").$type<Record<string, unknown>>().notNull().default({}),
-  nextStep: integer("next_step").notNull().default(0),
-  nextStepAt: runTimestamp("next_step_at").notNull().defaultNow(),
-  version: integer("version").notNull().default(1),
-  errorMessage: text("error_message"),
-  createdAt: runTimestamp("created_at").notNull().defaultNow(),
-  updatedAt: runTimestamp("updated_at").notNull().defaultNow(),
-});
+export const agentRuns = pgTable(
+  "agent_runs",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    questId: uuid("quest_id").references(() => quests.id, {
+      onDelete: "cascade",
+    }),
+    runKind: text("run_kind").notNull().default("quest"),
+    contentItemId: uuid("content_item_id").references(() => contentItems.id, {
+      onDelete: "cascade",
+    }),
+    assistantRequestId: uuid("assistant_request_id"),
+    agentId: uuid("agent_id")
+      .notNull()
+      .references(() => agents.id),
+    requestId: uuid("request_id").notNull().unique(),
+    previousRunId: uuid("previous_run_id"),
+    scenario: text("scenario").notNull(),
+    adapterId: text("adapter_id").notNull().default("mock"),
+    nativeSessionId: text("native_session_id"),
+    model: text("model"),
+    harnessVersion: text("harness_version"),
+    startedAt: runTimestamp("started_at"),
+    finishedAt: runTimestamp("finished_at"),
+    cancellationRequestedAt: runTimestamp("cancellation_requested_at"),
+    cleanupPending: boolean("cleanup_pending").notNull().default(false),
+    executionKey: uuid("execution_key"),
+    status: text("status").notNull(),
+    reviewState: text("review_state"),
+    scope: jsonb("scope")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    nextStep: integer("next_step").notNull().default(0),
+    nextStepAt: runTimestamp("next_step_at").notNull().defaultNow(),
+    version: integer("version").notNull().default(1),
+    errorMessage: text("error_message"),
+    createdAt: runTimestamp("created_at").notNull().defaultNow(),
+    updatedAt: runTimestamp("updated_at").notNull().defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: "agent_runs_assistant_owner_fk",
+      columns: [table.ownerKey, table.assistantRequestId],
+      foreignColumns: [assistantRequests.ownerKey, assistantRequests.id],
+    }).onDelete("cascade"),
+  ],
+);
 
 export const librarySuggestions = pgTable("library_suggestions", {
   id: uuid("id").primaryKey(),

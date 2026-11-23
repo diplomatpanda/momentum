@@ -141,7 +141,11 @@ function RunRecords({ records }: { records: RunHistoryRecord[] }) {
         <li className="runs-record" key={run.id}>
           <div className="runs-record-main">
             <span className="eyebrow">
-              {run.runKind === "quest" ? "Quest run" : "Library enrichment"}
+              {run.runKind === "quest"
+                ? "Quest run"
+                : run.runKind === "library_enrichment"
+                  ? "Library enrichment"
+                  : "Movement guide"}
             </span>
             <h2>
               <Link href={run.targetHref}>{run.targetTitle}</Link>

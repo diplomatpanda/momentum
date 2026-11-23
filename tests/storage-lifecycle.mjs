@@ -138,10 +138,20 @@ test(
         archivedList.items.find(({ id }) => id === legacyArchivedId).tags,
         [],
       );
-      const [{ id: prerequisiteMigration }] =
-        await control`DELETE FROM schema_migrations WHERE id = '0015_quest_prerequisites' RETURNING id`;
+      const [{ id: groupingMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0019_quest_grouping' RETURNING id`;
       assert.equal((await fetch(base + "/ready")).status, 503);
-      await control`INSERT INTO schema_migrations (id) VALUES (${prerequisiteMigration})`;
+      await control`INSERT INTO schema_migrations (id) VALUES (${groupingMigration})`;
+      assert.equal((await fetch(base + "/ready")).status, 200);
+      const [{ id: movementMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0018_movement_assistant' RETURNING id`;
+      assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`INSERT INTO schema_migrations (id) VALUES (${movementMigration})`;
+      assert.equal((await fetch(base + "/ready")).status, 200);
+      const [{ id: weeklyMigration }] =
+        await control`DELETE FROM schema_migrations WHERE id = '0017_weekly_shortlist' RETURNING id`;
+      assert.equal((await fetch(base + "/ready")).status, 503);
+      await control`INSERT INTO schema_migrations (id) VALUES (${weeklyMigration})`;
       assert.equal((await fetch(base + "/ready")).status, 200);
       const ledgers = await control`DELETE FROM schema_migrations RETURNING id`;
       assert.deepEqual(
@@ -162,6 +172,10 @@ test(
           "0013_workstation_relay",
           "0014_library_search_trigrams",
           "0015_quest_prerequisites",
+          "0016_media_attachments",
+          "0017_weekly_shortlist",
+          "0018_movement_assistant",
+          "0019_quest_grouping",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

@@ -657,3 +657,108 @@ dialog.dialog::backdrop {
     animation-iteration-count: 1 !important;
   }
 }
+
+.movement-entry p {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+.movement-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(260px, 0.8fr);
+  gap: 20px;
+}
+.movement-form,
+.movement-history {
+  display: grid;
+  gap: 12px;
+}
+.movement-form textarea,
+.movement-form input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  color: var(--ink);
+  background: #111327;
+  padding: 12px 13px;
+  outline: none;
+}
+.movement-form textarea {
+  min-height: 130px;
+  resize: vertical;
+}
+.movement-preflight,
+.movement-source {
+  display: grid;
+  gap: 8px;
+}
+.movement-preflight {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.movement-source {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.movement-source span {
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.movement-history ul {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.movement-history li {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.movement-history li span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.movement-selected {
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid var(--plum);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.movement-selected span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.movement-artifact pre {
+  white-space: pre-wrap;
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.6;
+}
+.movement-artifact small {
+  color: var(--muted);
+}
+.movement-sources {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+.movement-sources article {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.movement-sources article p {
+  white-space: pre-wrap;
+  color: var(--muted);
+}
+@media (max-width: 760px) {
+  .movement-layout {
+    grid-template-columns: 1fr;
+  }
+}

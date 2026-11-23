@@ -18,7 +18,7 @@ export type RunScopeItem = {
 };
 
 export type RunScope = {
-  kind?: "quest" | "library_enrichment";
+  kind?: "quest" | "library_enrichment" | "assistant_guide";
   contentItemId?: string;
   projectCandidates?: { id: string; name: string; state: string }[];
   sourcePreviewIds?: string[];
@@ -36,6 +36,14 @@ export type RunScope = {
   capabilityIds: string[];
   revisionNote?: string;
   companion?: CompanionInstructions;
+  guideSources?: {
+    kind: "project_checkpoint" | "library";
+    id: string;
+    version: number;
+    checksum: string;
+    title: string;
+    body: string;
+  }[];
 };
 
 export type WorkerResult = {

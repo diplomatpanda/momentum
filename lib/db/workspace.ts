@@ -105,8 +105,8 @@ export async function getWorkspace(): Promise<Workspace> {
       tx`SELECT * FROM projects ORDER BY updated_at DESC, id`,
       tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
          FROM quests q
-         LEFT JOIN quests parent ON parent.id=q.parent_quest_id
-         LEFT JOIN project_milestones m ON m.id=q.milestone_id
+         LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+         LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
          ORDER BY q.updated_at DESC, q.id`,
     ]);
     const mapped = quests.map(mapQuestRow);
@@ -128,25 +128,45 @@ export async function getProjectOverview(
   const snapshot = await sql.begin(
     "isolation level repeatable read read only",
     async (tx) => {
-      const [projects, milestones, quests, events] = await Promise.all([
-        tx`SELECT * FROM projects WHERE id = ${id}`,
-        tx`SELECT * FROM project_milestones WHERE project_id = ${id} ORDER BY position, id`,
-        tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title,
+      const [projects, milestones, quests, events, pendingReview] =
+        await Promise.all([
+          tx`SELECT * FROM projects WHERE id = ${id} AND owner_key='local'`,
+          tx`SELECT * FROM project_milestones WHERE project_id = ${id} AND owner_key='local' ORDER BY position, id`,
+          tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title,
               r.id AS active_run_id,
               (SELECT r_latest.status FROM agent_runs r_latest
-               WHERE r_latest.quest_id=q.id
+               WHERE r_latest.quest_id=q.id AND r_latest.owner_key='local'
                ORDER BY r_latest.created_at DESC, r_latest.id DESC
                LIMIT 1) AS latest_run_status
           FROM quests q
-          LEFT JOIN quests parent ON parent.id=q.parent_quest_id
-          LEFT JOIN project_milestones m ON m.id=q.milestone_id
-          LEFT JOIN agent_runs r ON r.quest_id=q.id AND (
+          LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+          LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+          LEFT JOIN agent_runs r ON r.quest_id=q.id AND r.owner_key='local' AND (
             r.status IN ('queued','running','awaiting_approval')
             OR (r.status='completed' AND r.review_state='pending')
           )
-          WHERE q.project_id = ${id} ORDER BY q.updated_at DESC,q.id`,
-        tx`SELECT * FROM project_events WHERE project_id = ${id} AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
-      ]);
+          WHERE q.project_id = ${id} AND q.owner_key='local' ORDER BY q.updated_at DESC,q.id`,
+          tx`SELECT * FROM project_events WHERE project_id = ${id} AND owner_key='local' AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
+          tx`SELECT q.id AS quest_id,q.title AS quest_title,r.id AS run_id,
+                  r.status AS run_status,r.review_state
+          FROM quests q
+          LEFT JOIN LATERAL (
+            SELECT r_latest.id,r_latest.status,r_latest.review_state
+            FROM agent_runs r_latest
+            WHERE r_latest.owner_key='local' AND r_latest.quest_id=q.id
+            ORDER BY r_latest.created_at DESC,r_latest.id DESC
+            LIMIT 1
+          ) r ON true
+          WHERE q.owner_key='local' AND q.project_id=${id}
+            AND r.id IS NOT NULL
+            AND (r.status='awaiting_approval'
+              OR (r.status='completed' AND r.review_state='pending'))
+          ORDER BY CASE WHEN r.status='awaiting_approval' THEN 0
+                        WHEN r.status='completed' THEN 1
+                        ELSE 2 END,
+                   q.updated_at DESC,q.id
+          LIMIT 1`,
+        ]);
       if (!projects[0]) return null;
       const mapped = quests.map(mapQuestRow);
       const edges = await readQuestPrerequisites(
@@ -158,6 +178,15 @@ export async function getProjectOverview(
         milestones: milestones.map(milestone),
         quests: addPrerequisites(mapped, edges),
         events: events.map(event),
+        pendingReview: pendingReview[0]
+          ? {
+              runId: String(pendingReview[0].run_id),
+              questId: String(pendingReview[0].quest_id),
+              questTitle: String(pendingReview[0].quest_title),
+              status: String(pendingReview[0].run_status) as
+                "awaiting_approval" | "completed",
+            }
+          : null,
         blockedQuestIds: new Set(
           quests
             .filter((row) => row.latest_run_status === "blocked")
@@ -199,6 +228,8 @@ export async function getProjectOverview(
         }
       : null,
     linkedSources: linkedSources?.items ?? null,
+    pendingReview:
+      snapshot.project.state === "archived" ? null : snapshot.pendingReview,
   };
 }
 
@@ -208,8 +239,8 @@ export async function getQuestView(id: string): Promise<QuestView | null> {
     const [quests, projects] = await Promise.all([
       tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
          FROM quests q
-         LEFT JOIN quests parent ON parent.id=q.parent_quest_id
-         LEFT JOIN project_milestones m ON m.id=q.milestone_id
+         LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+         LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
          WHERE q.id = ${id}`,
       tx`SELECT * FROM projects ORDER BY updated_at DESC, id`,
     ]);
@@ -221,8 +252,8 @@ export async function getQuestView(id: string): Promise<QuestView | null> {
     const projectQuests = mapped.projectId
       ? await tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
           FROM quests q
-          LEFT JOIN quests parent ON parent.id=q.parent_quest_id
-          LEFT JOIN project_milestones m ON m.id=q.milestone_id
+          LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+          LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
           WHERE q.project_id=${mapped.projectId} ORDER BY q.title,q.id`
       : [];
     const mappedProjectQuests = projectQuests.map(mapQuestRow);
@@ -289,8 +320,8 @@ export async function createQuest(input: CreateQuestInput) {
     const existing =
       await tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
         FROM quests q
-        LEFT JOIN quests parent ON parent.id=q.parent_quest_id
-        LEFT JOIN project_milestones m ON m.id=q.milestone_id
+        LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+        LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
         WHERE q.request_id = ${input.requestId}`;
     if (existing[0]) return mapQuestRow(existing[0]);
     if ((input.parentQuestId || input.milestoneId) && !input.projectId)
@@ -345,8 +376,8 @@ export async function createQuest(input: CreateQuestInput) {
       const [created] = await tx`
         SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
         FROM quests q
-        LEFT JOIN quests parent ON parent.id=q.parent_quest_id
-        LEFT JOIN project_milestones m ON m.id=q.milestone_id
+        LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+        LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
         WHERE q.id=${id}
       `;
       return mapQuestRow(created);
@@ -354,8 +385,8 @@ export async function createQuest(input: CreateQuestInput) {
     const retry = await tx`
       SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
       FROM quests q
-      LEFT JOIN quests parent ON parent.id=q.parent_quest_id
-      LEFT JOIN project_milestones m ON m.id=q.milestone_id
+      LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+      LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
       WHERE q.request_id = ${input.requestId}
     `;
     if (!retry[0])
@@ -507,8 +538,8 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
         parent.title AS parent_quest_title, m.title AS milestone_title
       FROM quests q
       LEFT JOIN projects p ON p.id=q.project_id
-      LEFT JOIN quests parent ON parent.id=q.parent_quest_id
-      LEFT JOIN project_milestones m ON m.id=q.milestone_id
+      LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+      LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
       WHERE q.id=${id} AND q.owner_key='local' FOR UPDATE OF q
     `;
     if (!current) return null;
@@ -691,8 +722,8 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
             await tx`
               SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
               FROM quests q
-              LEFT JOIN quests parent ON parent.id=q.parent_quest_id
-              LEFT JOIN project_milestones m ON m.id=q.milestone_id
+              LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+              LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
               WHERE q.id=${id}
             `
           )[0],
@@ -721,8 +752,8 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
     const [fresh] = await tx`
       SELECT q.*,parent.title AS parent_quest_title,m.title AS milestone_title
       FROM quests q
-      LEFT JOIN quests parent ON parent.id=q.parent_quest_id
-      LEFT JOIN project_milestones m ON m.id=q.milestone_id
+      LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+      LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
       WHERE q.id=${id}
     `;
     return { conflict: false as const, quest: mapQuestRow(fresh) };

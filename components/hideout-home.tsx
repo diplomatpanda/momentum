@@ -5,7 +5,11 @@ import { useCamp } from "./camp";
 import { CampNavigation } from "./camp-navigation";
 import { Avatar, CampIcon } from "./art";
 import { ScreenHeading } from "./screens";
-import type { HideoutQuest, HideoutView } from "../lib/hideout";
+import type {
+  HideoutProjectContinuity,
+  HideoutQuest,
+  HideoutView,
+} from "../lib/hideout";
 import type { AgentProfile } from "../lib/crew";
 import { runStatusLabel } from "../lib/runs";
 import { workspaceLabel } from "../lib/workspace";
@@ -36,6 +40,10 @@ export function HideoutHome({
         <div className="home-grid">
           <div className="home-main">
             <NextQuest quest={view.next} onCapture={openCapture} />
+            <MovementEntry />
+            {view.continuity && (
+              <ProjectContinuity continuity={view.continuity} />
+            )}
             <AttentionItems items={view.attention} />
             {view.suggestion && (
               <LibrarySuggestion suggestion={view.suggestion} />
@@ -48,6 +56,114 @@ export function HideoutHome({
         </div>
       )}
     </>
+  );
+}
+
+function MovementEntry() {
+  return (
+    <section
+      className="section-block movement-entry"
+      aria-labelledby="movement-entry-title"
+    >
+      <div className="section-title">
+        <h2 id="movement-entry-title">
+          <CampIcon name="spark" /> Movement
+        </h2>
+        <Link href="/movement">
+          Open guide <span aria-hidden="true">›</span>
+        </Link>
+      </div>
+      <p>
+        Ask a grounded question from selected project checkpoints or Library
+        facts.
+      </p>
+    </section>
+  );
+}
+
+const continuityDate = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeZone: "UTC",
+});
+
+function ProjectContinuity({
+  continuity,
+}: {
+  continuity: HideoutProjectContinuity;
+}) {
+  return (
+    <section
+      className="section-block"
+      aria-labelledby="project-continuity-title"
+    >
+      <div className="section-title">
+        <h2 id="project-continuity-title">Continue a project</h2>
+        <span className="project-state">
+          {workspaceLabel(continuity.projectState)}
+        </span>
+      </div>
+      <article className="panel project-continuity-card">
+        <p className="eyebrow">Project continuity</p>
+        <h3>
+          <Link href={`/quests/projects/${continuity.projectId}`}>
+            {continuity.projectName}
+          </Link>
+        </h3>
+        <p className="tiny-note">{continuity.selectionReason}</p>
+        {continuity.latestActivityAt && (
+          <p className="tiny-note">
+            Last recorded activity:{" "}
+            {continuityDate.format(new Date(continuity.latestActivityAt))}
+          </p>
+        )}
+        {continuity.checkpoint ? (
+          <dl className="project-continuity-facts">
+            {continuity.checkpoint.lastDecision && (
+              <div>
+                <dt>Last decision</dt>
+                <dd>{continuity.checkpoint.lastDecision}</dd>
+              </div>
+            )}
+            {continuity.checkpoint.nextAction && (
+              <div>
+                <dt>Next action</dt>
+                <dd>{continuity.checkpoint.nextAction}</dd>
+              </div>
+            )}
+          </dl>
+        ) : (
+          <p className="tiny-note">No checkpoint saved.</p>
+        )}
+        {continuity.nextQuest && (
+          <p>
+            Next quest:{" "}
+            <Link href={`/quests/${continuity.nextQuest.id}`}>
+              {continuity.nextQuest.title}
+            </Link>
+          </p>
+        )}
+        {continuity.review && (
+          <p>
+            {continuity.review.label}:{" "}
+            <Link
+              href={
+                continuity.review.runId
+                  ? `/runs/${continuity.review.runId}`
+                  : `/quests/${continuity.review.questId}`
+              }
+            >
+              {continuity.review.questTitle}
+            </Link>
+          </p>
+        )}
+        <Link
+          className="secondary-button"
+          href={`/quests/projects/${continuity.projectId}`}
+        >
+          Open project
+        </Link>
+      </article>
+    </section>
   );
 }
 
@@ -66,6 +182,9 @@ function NextQuest({
         </h2>
         <Link href="/quests">
           All quests <span aria-hidden="true">›</span>
+        </Link>
+        <Link href="/quests#weekly-shortlist">
+          Weekly list <span aria-hidden="true">›</span>
         </Link>
       </div>
       {quest ? (

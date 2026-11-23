@@ -18,6 +18,33 @@ Hideout already shows one Discover item and a milestone trail. Discover stores K
 
 Signals and explanations must be server-derived and retain source IDs. Suggestions are dismissible and never change a project, quest, Library item, or run automatically. Acceptance includes a relevant source with two visible evidence links, a project with no history showing a plain empty state, a muted companion, a dismissed suggestion staying quiet through its cooldown, and a milestone trail whose entries match event history. The exit condition is a factual, optional experience that remains understandable without RPG language.
 
+### M19-01 signal contract
+
+The first slice is a pure, read-only derivation over one canonical snapshot.
+The caller injects `asOf` and a non-negative `recentWindowMs`; derivation never
+reads the clock, writes storage, or compares titles, notes, bodies, URLs, or
+other free-form text. A project is eligible only when its state is `idea`,
+`exploring`, or `active` and its `updatedAt` is inside the injected window.
+Library evidence must be active and recent. Finished quests, archived or stale
+projects, archived or stale Library items, removed prerequisites, and completed
+prerequisites are omitted.
+
+The reviewable signal kinds are exact shared tags, exact shared active-project
+links, a current project checkpoint, a recent allowlisted project event, an
+unresolved quest, and an unsatisfied prerequisite. The checkpoint field
+identity is explicit: `checkpoint.nextAction` wins when present, otherwise
+`checkpoint.lastDecision`; both are factual fields from the existing project
+record. Every returned signal has exactly two distinct evidence references,
+using canonical IDs (Library item, project, quest, or event). Signals lacking
+two real references are omitted.
+
+Signal IDs are deterministic from `kind`, `qualifier`, and the stable sorted
+evidence references. Results are de-duplicated, sorted by that ID, and bounded
+to three. The current Discover item, kept items, and skipped items whose
+`skippedUntil` is after `asOf` are excluded using the canonical Discover
+decision inputs. M19-01 adds no route, mutation, migration, second feed, or
+presentation behavior; M19-02 owns consuming these signals.
+
 ## Dependencies
 
 M19-01 is the first reviewable task. M12 supplies continuity facts, M13 supplies dependency-aware quest history, M15 and M16 set interaction and friction constraints, and M17 can later use the same signals for assistant proposals.
