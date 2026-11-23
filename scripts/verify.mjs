@@ -137,6 +137,7 @@ try {
     }
     node([
       "--test",
+      "tests/vault-preflight.test.mjs",
       "tests/vault-inventory.test.mjs",
       "tests/vault-dry-run.test.mjs",
       "tests/m20-export.test.mjs",
