@@ -75,7 +75,31 @@ passed. Read-only smoke confirmed the template listings and dialog at
 393px and 1440px, including Escape and focus restoration. Template creation
 and application were exercised on disposable data.
 
-Recurrence and portfolio remain open. The current portable profile stores
+Recurrence remains open. The current portable profile stores
 supported workspace data and rejects existing template state before writing
 a restore. Lossless recovery of template definitions, versions, and receipts
 is the next portability prerequisite for recurrence.
+
+## Portfolio release evidence
+
+M13-03 is live on app commit `87ad9c8333a449f840f9a15a715819788a6bc7eb`
+with migration `0027_portfolio`. Momentum PR #121 added cross-project
+planning, priority and target windows, and reviewed batches that report
+per-record conflicts. server_manager PR #56 pins the exact release.
+
+- **Fixture:** The exact merged tree passed `npm run verify` and
+  `npm run verify:integration` on disposable Unraid. The integration
+  run passed 466 browser, 68 storage, and 31 worker checks. A separate
+  offline Collections check added two browser passes. Focused Portfolio
+  coverage exercised stale edit conflicts, replay after a lost response,
+  active-run protection, and retained state. The previous app image
+  booted against disposable 0027 data and preserved Portfolio fields,
+  receipts, quest history, and the earlier synthetic ledger.
+- **Live:** The deployed revision and rollback link matched the reviewed
+  commits. All seven services were healthy, the 0027 constraints
+  were present, and both backup restore drills passed. Chromium opened
+  Portfolio and changed its sort order at 393px and 1440px without
+  horizontal overflow. The browser smoke used read-only operations.
+
+M13-02 recurrence and the corresponding M13-04 review remain open.
+M20 tracks deterministic portability of nonempty Portfolio state.
