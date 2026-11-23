@@ -66,12 +66,21 @@ async function createPendingReview(questId: string) {
   const [agent] =
     await sql`SELECT id FROM agents WHERE owner_key='local' LIMIT 1`;
   expect(agent).toBeTruthy();
-  await sql`INSERT INTO agent_runs(
-      id,owner_key,quest_id,agent_id,request_id,scenario,status,review_state,scope
-    ) VALUES(
-      ${runId},'local',${questId},${agent.id},${requestId},'draft',
-      'completed','pending','{}'::jsonb
-    )`;
+  await sql.begin(async (tx) => {
+    await tx`INSERT INTO agent_runs(
+        id,owner_key,quest_id,agent_id,request_id,scenario,status,review_state,scope
+      ) VALUES(
+        ${runId},'local',${questId},${agent.id},${requestId},'draft',
+        'completed','pending','{}'::jsonb
+      )`;
+    // A completed quest run and its review lane change together in the worker.
+    const quest = await tx`
+      UPDATE quests SET status='review', updated_at=now(), version=version+1
+      WHERE id=${questId} AND owner_key='local'
+      RETURNING id
+    `;
+    expect(quest).toHaveLength(1);
+  });
   return { runId, sql };
 }
 
