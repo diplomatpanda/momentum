@@ -182,7 +182,7 @@ test(
         FROM project_events
         WHERE project_id=${fixture.projectId}
       `;
-      assert.deepEqual(events, []);
+      assert.equal(events.length, 0);
     } finally {
       await removeFixture(fixture);
     }
