@@ -5,7 +5,9 @@ import {
 } from "../../../../lib/db/enrichment-runs";
 import { isItemId, workspaceUnavailable } from "../../../../lib/db/http";
 import { getAssistantRunDetail } from "../../../../lib/db/assistant";
+import { getLiveMovementDetail } from "../../../../lib/db/movement-live";
 import { getUnsupportedRunDetail } from "../../../../lib/db/unsupported-runs";
+import { movementModeForRun } from "../../../../lib/movement-contract";
 
 export const dynamic = "force-dynamic";
 
@@ -26,8 +28,11 @@ export async function GET(
           })
         : Response.json({ error: "Run not found." }, { status: 404 });
     }
-    if (kind === "assistant_guide") {
-      const assistant = await getAssistantRunDetail(id);
+    if (kind === "assistant_guide" || movementModeForRun(kind)) {
+      const assistant =
+        kind === "assistant_guide"
+          ? await getAssistantRunDetail(id)
+          : await getLiveMovementDetail(id);
       return assistant
         ? Response.json(assistant, { headers: { "Cache-Control": "no-store" } })
         : Response.json({ error: "Run not found." }, { status: 404 });

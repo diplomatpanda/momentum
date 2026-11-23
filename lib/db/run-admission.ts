@@ -8,7 +8,8 @@ export async function requireRunQueueSlot(tx: ReturnType<typeof getDb>["sql"]) {
   await tx`SELECT pg_advisory_xact_lock(hashtext('momentum:run-admission'))`;
   const [waiting] = await tx`SELECT count(*)::int AS count FROM (
     SELECT 1 FROM agent_runs WHERE status='queued' AND owner_key='local'
-      AND run_kind IN ('quest','library_enrichment','assistant_guide')
+      AND run_kind IN ('quest','library_enrichment','assistant_guide',
+        'assistant_guide_live','assistant_briefing','assistant_coordinator')
     LIMIT ${WAITING_RUN_LIMIT}
   ) AS waiting`;
   if (Number(waiting.count) >= WAITING_RUN_LIMIT)
