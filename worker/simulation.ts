@@ -2,6 +2,32 @@ import { createHash } from "node:crypto";
 import type { RunScope } from "./types";
 
 export function simulatedArtifact(scope: RunScope) {
+  if (scope.kind === "assistant_guide") {
+    const sources = scope.guideSources ?? [];
+    const lines = [
+      "# Movement guide",
+      "",
+      "> MockAdapter result. No live provider or external action was used.",
+      "",
+      `## ${scope.goal || "Workspace question"}`,
+      "",
+    ];
+    if (!sources.length) {
+      lines.push(
+        "No selected evidence supports an answer yet. Select a project checkpoint or Library fact and try again.",
+      );
+    } else {
+      lines.push("Based only on the selected Momentum records:", "");
+      for (const [index, source] of sources.entries())
+        lines.push(
+          `${source.body}`,
+          `\n[Source ${index + 1}: ${source.title} · v${source.version}]`,
+          "",
+        );
+    }
+    const body = `${lines.join("\n").trimEnd()}\n`;
+    return { body, checksum: createHash("sha256").update(body).digest("hex") };
+  }
   const lines = [
     "# Simulated Momentum draft",
     "",

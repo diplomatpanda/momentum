@@ -1,0 +1,146 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+
+type Detail = {
+  run: {
+    id: string;
+    requestId: string;
+    goal: string;
+    status: string;
+    reviewState: string | null;
+    version: number;
+    error: string | null;
+  };
+  request: {
+    question: string;
+    sources: {
+      id: string;
+      title: string;
+      version: number;
+      body: string;
+      kind: string;
+    }[];
+  };
+  artifact: { body: string; checksum: string } | null;
+  workerAvailable: boolean;
+};
+
+export function MovementRun({ runId }: { runId: string }) {
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    fetch(`/api/runs/${runId}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Movement run unavailable.");
+        setDetail(await response.json());
+      })
+      .catch((reason) =>
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : "Movement run unavailable.",
+        ),
+      );
+  }, [runId]);
+  if (error)
+    return (
+      <section className="library-detail">
+        <Link className="back-link" href="/movement">
+          ← Back to Movement
+        </Link>
+        <h1>Movement unavailable</h1>
+        <p>{error}</p>
+      </section>
+    );
+  if (!detail)
+    return (
+      <section className="library-detail">
+        <p role="status">Loading Movement result…</p>
+      </section>
+    );
+  return (
+    <section
+      className="library-detail movement-run"
+      aria-labelledby="movement-run-title"
+    >
+      <Link className="back-link" href="/movement">
+        ← Back to Movement
+      </Link>
+      <p className="eyebrow">Movement guide · {detail.run.status}</p>
+      <h1 id="movement-run-title">{detail.request.question}</h1>
+      {!detail.workerAvailable && (
+        <p className="empty-note" role="status">
+          <strong>Worker disconnected</strong>
+          <span>The result will remain in history.</span>
+        </p>
+      )}
+      {detail.run.error && (
+        <p className="empty-note" role="alert">
+          <strong>Movement stopped</strong>
+          <span>{detail.run.error}</span>
+        </p>
+      )}
+      {detail.artifact ? (
+        <article className="panel movement-artifact">
+          <pre>{detail.artifact.body}</pre>
+          <small>Checksum · {detail.artifact.checksum}</small>
+        </article>
+      ) : (
+        <p role="status">Waiting for the local MockAdapter…</p>
+      )}
+      {!!detail.request.sources.length && (
+        <section
+          className="panel movement-sources"
+          aria-labelledby="movement-sources-title"
+        >
+          <h2 id="movement-sources-title">Selected evidence</h2>
+          {detail.request.sources.map((source) => (
+            <article key={`${source.kind}:${source.id}`}>
+              <strong>
+                {source.title} · v{source.version}
+              </strong>
+              <p>{source.body}</p>
+            </article>
+          ))}
+        </section>
+      )}
+      {detail.run.status === "completed" &&
+        detail.run.reviewState === "pending" && (
+          <div className="dialog-actions">
+            <button className="primary-button" onClick={() => decide("accept")}>
+              Save review
+            </button>
+            <button
+              className="secondary-button"
+              onClick={() => decide("discard")}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+    </section>
+  );
+  async function decide(action: "accept" | "discard") {
+    if (!detail) return;
+    const response = await fetch(`/api/runs/${runId}/commands`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action,
+        requestId: crypto.randomUUID(),
+        version: detail.run.version,
+      }),
+    });
+    if (response.ok)
+      setDetail({
+        ...detail,
+        run: {
+          ...detail.run,
+          reviewState: action === "accept" ? "accepted" : "discarded",
+          version: detail.run.version + 1,
+        },
+      });
+  }
+}

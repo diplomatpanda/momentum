@@ -140,6 +140,23 @@ export const agents = pgTable("agents", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
 });
 
+export const assistantRequests = pgTable("assistant_requests", {
+  id: uuid("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("local"),
+  requestId: uuid("request_id").notNull().unique(),
+  kind: text("kind").notNull().default("guide"),
+  question: text("question").notNull(),
+  scope: jsonb("scope").$type<Record<string, unknown>>().notNull().default({}),
+  fingerprint: text("fingerprint").notNull(),
+  destination: text("destination").notNull().default("mock"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 export const agentGrants = pgTable(
   "agent_grants",
   {
@@ -170,6 +187,10 @@ export const agentRuns = pgTable("agent_runs", {
   contentItemId: uuid("content_item_id").references(() => contentItems.id, {
     onDelete: "cascade",
   }),
+  assistantRequestId: uuid("assistant_request_id").references(
+    () => assistantRequests.id,
+    { onDelete: "cascade" },
+  ),
   agentId: uuid("agent_id")
     .notNull()
     .references(() => agents.id),

@@ -240,7 +240,9 @@ export async function getRunDetail(id: string): Promise<RunDetail | null> {
       const lastConfirmedEvent = output.events.findLast(({ type }) =>
         confirmedExecutionEvents.has(type),
       );
-      const latest = await latestAttempt(tx, current.questId);
+      const latest = current.questId
+        ? await latestAttempt(tx, current.questId)
+        : current.id;
       recovery = {
         lastConfirmedEvent: lastConfirmedEvent
           ? {

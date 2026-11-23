@@ -4,6 +4,7 @@ import {
   getRunKind,
 } from "../../../../lib/db/enrichment-runs";
 import { isItemId, workspaceUnavailable } from "../../../../lib/db/http";
+import { getAssistantRunDetail } from "../../../../lib/db/assistant";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,12 @@ export async function GET(
         ? Response.json(enrichment, {
             headers: { "Cache-Control": "no-store" },
           })
+        : Response.json({ error: "Run not found." }, { status: 404 });
+    }
+    if (kind === "assistant_guide") {
+      const assistant = await getAssistantRunDetail(id);
+      return assistant
+        ? Response.json(assistant, { headers: { "Cache-Control": "no-store" } })
         : Response.json({ error: "Run not found." }, { status: 404 });
     }
     const detail = await getRunDetail(id);

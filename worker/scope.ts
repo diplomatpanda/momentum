@@ -1,4 +1,5 @@
 import type { Sql } from "postgres";
+import { createHash } from "node:crypto";
 import { allowsHarnessCapability } from "../lib/agent-policy";
 import type { CompanionInstructions } from "../lib/harness";
 import type { RunScope } from "./types";
@@ -47,7 +48,12 @@ export function parseScope(value: unknown): RunScope | null {
   )
     return null;
   return {
-    kind: record.kind === "library_enrichment" ? "library_enrichment" : "quest",
+    kind:
+      record.kind === "library_enrichment"
+        ? "library_enrichment"
+        : record.kind === "assistant_guide"
+          ? "assistant_guide"
+          : "quest",
     ...(typeof record.contentItemId === "string"
       ? { contentItemId: record.contentItemId }
       : {}),
@@ -88,6 +94,24 @@ export function parseScope(value: unknown): RunScope | null {
     items: record.items as RunScope["items"],
     capabilityIds: record.capabilityIds,
     companion: companion(record.companion),
+    ...(Array.isArray(record.guideSources)
+      ? {
+          guideSources: record.guideSources.filter(
+            (source): source is NonNullable<RunScope["guideSources"]>[number] =>
+              Boolean(source) &&
+              typeof source === "object" &&
+              ((source as Record<string, unknown>).kind === "library" ||
+                (source as Record<string, unknown>).kind ===
+                  "project_checkpoint") &&
+              typeof (source as Record<string, unknown>).id === "string" &&
+              typeof (source as Record<string, unknown>).version === "number" &&
+              typeof (source as Record<string, unknown>).checksum ===
+                "string" &&
+              typeof (source as Record<string, unknown>).title === "string" &&
+              typeof (source as Record<string, unknown>).body === "string",
+          ),
+        }
+      : {}),
     revisionNote:
       typeof record.revisionNote === "string" ? record.revisionNote : undefined,
   };
@@ -100,6 +124,7 @@ export async function scopedPermissions(
     quest_id: string | null;
     run_kind?: string;
     content_item_id?: string | null;
+    assistant_request_id?: string | null;
   },
   scope: RunScope,
   projectId: string | null,
@@ -119,6 +144,53 @@ export async function scopedPermissions(
   const enrichment =
     run.run_kind === "library_enrichment" ||
     scope.kind === "library_enrichment";
+  if (run.run_kind === "assistant_guide" || scope.kind === "assistant_guide") {
+    if (!run.assistant_request_id || !scope.guideSources)
+      return "The Movement scope is missing its assistant request target.";
+    if (
+      scope.capabilityIds.some((id) => !allowed(id)) ||
+      !allowed("write_draft")
+    )
+      return "A required capability is not granted for the current Movement scope.";
+    if (
+      scope.guideSources.length !==
+      scope.items.length +
+        scope.guideSources.filter(
+          (source) => source.kind === "project_checkpoint",
+        ).length
+    )
+      return "The Movement scope is invalid.";
+    for (const source of scope.guideSources) {
+      if (source.kind === "library") {
+        const [row] =
+          await tx`SELECT version,body FROM content_items WHERE id=${source.id} AND owner_key='local' AND status='active'`;
+        if (
+          !row ||
+          Number(row.version) !== source.version ||
+          createHash("sha256").update(String(row.body)).digest("hex") !==
+            source.checksum
+        )
+          return "A selected Movement source is stale or unavailable.";
+      } else {
+        const [row] =
+          await tx`SELECT version,last_decision,next_action,checkpoint_at FROM projects WHERE id=${source.id} AND owner_key='local'`;
+        const body = row
+          ? [
+              `Decision: ${String(row.last_decision).trim() || "Not recorded."}`,
+              `Next action: ${String(row.next_action).trim() || "Not recorded."}`,
+            ].join("\n")
+          : "";
+        if (
+          !row ||
+          row.checkpoint_at == null ||
+          Number(row.version) !== source.version ||
+          createHash("sha256").update(body).digest("hex") !== source.checksum
+        )
+          return "A selected Movement checkpoint is stale or unavailable.";
+      }
+    }
+    return null;
+  }
   if (
     !allowed("write_draft") ||
     (scope.items.length > 0 && !allowed("read_library")) ||

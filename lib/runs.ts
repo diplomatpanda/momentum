@@ -31,7 +31,7 @@ export type ScopeItem = {
   body: string;
 };
 export type RunScope = {
-  kind?: "quest" | "library_enrichment";
+  kind?: "quest" | "library_enrichment" | "assistant_guide";
   contentItemId?: string;
   projectCandidates?: { id: string; name: string; state: string }[];
   sourcePreviewIds?: string[];
@@ -49,7 +49,17 @@ export type RunScope = {
   capabilityIds: CapabilityId[];
   revisionNote?: string;
   companion?: CompanionInstructions;
+  guideSources?: GuideSource[];
   acceptedPreflight?: AcceptedPreflight;
+};
+
+export type GuideSource = {
+  kind: "project_checkpoint" | "library";
+  id: string;
+  version: number;
+  checksum: string;
+  title: string;
+  body: string;
 };
 
 export type AcceptedPreflight = {
@@ -76,6 +86,7 @@ export type AcceptedPreflight = {
 export type RunSummary = {
   id: string;
   questId: string;
+  assistantRequestId?: string | null;
   agentId: string;
   agentName: string;
   questTitle: string;
