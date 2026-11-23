@@ -33,7 +33,7 @@ export const RECORD_ORDER = [
 ];
 export const NOTE_RELATION_RECORD_ORDER = [...RECORD_ORDER, "note_relation"];
 
-function recordOrderForSchema(schemaVersion) {
+export function recordOrderForSchema(schemaVersion) {
   if (schemaVersion === LEGACY_SCHEMA_VERSION) return RECORD_ORDER;
   if (schemaVersion === SCHEMA_VERSION) return NOTE_RELATION_RECORD_ORDER;
   throw new Error("unsupported manifest contract");
@@ -314,7 +314,7 @@ const timestamps = {
   accepted: "2026-01-03T05:04:05.123456Z",
 };
 
-function sha256(value) {
+export function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
 }
 
@@ -1565,7 +1565,7 @@ function detectFixtureMediaType(bytes) {
   return "application/octet-stream";
 }
 
-function makeRecords(fixture) {
+export function makeRecords(fixture, { schemaVersion } = {}) {
   const rows = [];
   const add = (type, record) => rows.push({ type, id: record.id, record });
   fixture.projects.forEach((row) => add("project", row));
@@ -1601,9 +1601,14 @@ function makeRecords(fixture) {
   fixture.artifacts.forEach((row) => add("artifact", row));
   fixture.attachments.forEach((row) => add("attachment", withoutBytes(row)));
   (fixture.noteRelations ?? []).forEach((row) => add("note_relation", row));
-  const recordOrder = fixture.noteRelations?.length
-    ? NOTE_RELATION_RECORD_ORDER
-    : RECORD_ORDER;
+  const recordOrder =
+    schemaVersion === SCHEMA_VERSION
+      ? NOTE_RELATION_RECORD_ORDER
+      : schemaVersion === LEGACY_SCHEMA_VERSION
+        ? RECORD_ORDER
+        : fixture.noteRelations?.length
+          ? NOTE_RELATION_RECORD_ORDER
+          : RECORD_ORDER;
   const rank = new Map(recordOrder.map((type, index) => [type, index]));
   const questOrder = new Map(
     orderedQuests.map((row, index) => [row.id, index]),
@@ -1661,15 +1666,19 @@ function withoutBytes(attachment) {
   );
 }
 
-function manifestFor(fixture, rows, recordsSha256) {
-  const recordOrder = fixture.noteRelations?.length
-    ? NOTE_RELATION_RECORD_ORDER
-    : RECORD_ORDER;
+export function manifestFor(
+  fixture,
+  rows,
+  recordsSha256,
+  { schemaVersion } = {},
+) {
+  const selectedSchemaVersion =
+    schemaVersion ??
+    (fixture.noteRelations?.length ? SCHEMA_VERSION : LEGACY_SCHEMA_VERSION);
+  const recordOrder = recordOrderForSchema(selectedSchemaVersion);
   return {
     format: FORMAT,
-    schemaVersion: fixture.noteRelations?.length
-      ? SCHEMA_VERSION
-      : LEGACY_SCHEMA_VERSION,
+    schemaVersion: selectedSchemaVersion,
     owner: "local",
     generatedAt: fixture.generatedAt,
     recordFile: "records.jsonl",
@@ -1685,7 +1694,7 @@ function manifestFor(fixture, rows, recordsSha256) {
   };
 }
 
-function safeAttachmentPath(path) {
+export function safeAttachmentPath(path) {
   if (
     typeof path !== "string" ||
     !path.startsWith("attachments/") ||
@@ -1867,7 +1876,7 @@ function validateNoteRelationRecord(record) {
   assertIso(record.updatedAt, "note_relation.updatedAt");
 }
 
-function isWithin(root, candidate) {
+export function isWithin(root, candidate) {
   const normalize = (path) =>
     process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
   const rootPath = normalize(root);
@@ -1879,7 +1888,7 @@ function isWithin(root, candidate) {
   );
 }
 
-async function assertSafeEntry(path, { directory = false } = {}) {
+export async function assertSafeEntry(path, { directory = false } = {}) {
   const entry = await lstat(path);
   if (entry.isSymbolicLink())
     throw new Error(`symlink or junction is not portable: ${path}`);
@@ -1892,7 +1901,7 @@ async function assertSafeEntry(path, { directory = false } = {}) {
   return entry;
 }
 
-async function assertSafeAncestors(path) {
+export async function assertSafeAncestors(path) {
   let current = resolve(dirname(path));
   const root = parse(current).root;
   while (true) {
@@ -1912,7 +1921,7 @@ async function assertSafeAncestors(path) {
   }
 }
 
-async function assertSafeTree(path) {
+export async function assertSafeTree(path) {
   const entry = await lstat(path);
   if (entry.isSymbolicLink())
     throw new Error(`symlink or junction is not portable: ${path}`);
@@ -1925,7 +1934,7 @@ async function assertSafeTree(path) {
     await assertSafeTree(join(path, name));
 }
 
-async function assertConfinedFile(root, path) {
+export async function assertConfinedFile(root, path) {
   const rootReal = await realpath(root);
   const fileReal = await realpath(path);
   if (!isWithin(rootReal, fileReal))
@@ -1933,7 +1942,7 @@ async function assertConfinedFile(root, path) {
   await assertSafeEntry(path);
 }
 
-async function assertConfinedDirectory(root, path) {
+export async function assertConfinedDirectory(root, path) {
   const rootReal = await realpath(root);
   const directoryReal = await realpath(path);
   if (!isWithin(rootReal, directoryReal))
@@ -1941,7 +1950,7 @@ async function assertConfinedDirectory(root, path) {
   await assertSafeEntry(path, { directory: true });
 }
 
-async function assertConfinedNewFile(root, path) {
+export async function assertConfinedNewFile(root, path) {
   await assertSafeAncestors(path);
   const rootReal = await realpath(root);
   const parentReal = await realpath(dirname(path));
@@ -2496,6 +2505,29 @@ function validateOrder(rows, recordOrder) {
   }
 }
 
+/** Validate canonical rows without reading or writing a bundle directory. */
+export function validateCanonicalRows(rows, manifest) {
+  if (!Array.isArray(rows) || !manifest || typeof manifest !== "object")
+    throw new Error("canonical rows and manifest are required");
+  const recordOrder = recordOrderForSchema(manifest.schemaVersion);
+  if (manifest.format !== FORMAT || manifest.owner !== "local")
+    throw new Error("unsupported manifest contract");
+  if (canonicalJson(manifest.recordOrder) !== canonicalJson(recordOrder))
+    throw new Error("unsupported record order");
+  rows.forEach((row) => validateRecord(row, recordOrder));
+  validateOrder(rows, recordOrder);
+  const byType = validateReferences(rows);
+  const counts = Object.fromEntries(
+    recordOrder.map((type) => [
+      type,
+      rows.filter((row) => row.type === type).length,
+    ]),
+  );
+  if (canonicalJson(counts) !== canonicalJson(manifest.recordCounts))
+    throw new Error("record counts mismatch");
+  return { byType, counts };
+}
+
 export async function exportSyntheticFixture(
   outputDirectory,
   {
@@ -2712,17 +2744,7 @@ export async function validateBundle(
   if (lines.some((line) => line.length === 0))
     throw new Error("records must not contain blank lines");
   const rows = lines.map(parseCanonicalLine);
-  rows.forEach((row) => validateRecord(row, recordOrder));
-  validateOrder(rows, recordOrder);
-  const byType = validateReferences(rows);
-  const counts = Object.fromEntries(
-    recordOrder.map((type) => [
-      type,
-      rows.filter((row) => row.type === type).length,
-    ]),
-  );
-  if (canonicalJson(counts) !== canonicalJson(manifest.recordCounts))
-    throw new Error("record counts mismatch");
+  const { byType, counts } = validateCanonicalRows(rows, manifest);
   const attachmentRows = rows.filter((row) => row.type === "attachment");
   if (manifest.attachments.length !== attachmentRows.length)
     throw new Error("attachment manifest mismatch");
@@ -2781,21 +2803,40 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const args = process.argv.slice(2);
-  const fixture = args.includes("--fixture");
-  const media = args.includes("--media");
-  const outIndex = args.indexOf("--out");
-  const output = outIndex >= 0 ? args[outIndex + 1] : undefined;
-  if (!fixture || !output) {
-    console.error(
-      "Usage: node scripts/m20-export.mjs --fixture --out <bundle-directory>",
-    );
-    process.exitCode = 2;
-  } else {
-    exportSyntheticFixture(output, { media })
-      .then((result) => console.log(JSON.stringify(result)))
-      .catch((error) => {
-        console.error(error instanceof Error ? error.message : error);
+  if (args.includes("--project")) {
+    import("./m20-project-export-publish.mjs")
+      .then(async ({ runProjectExportCli, projectExportFailureCode }) => {
+        try {
+          const result = await runProjectExportCli(args);
+          console.log(JSON.stringify(result));
+        } catch (error) {
+          console.error(
+            JSON.stringify({ error: projectExportFailureCode(error) }),
+          );
+          process.exitCode = 1;
+        }
+      })
+      .catch(() => {
+        console.error(JSON.stringify({ error: "project_export_failed" }));
         process.exitCode = 1;
       });
+  } else {
+    const fixture = args.includes("--fixture");
+    const media = args.includes("--media");
+    const outIndex = args.indexOf("--out");
+    const output = outIndex >= 0 ? args[outIndex + 1] : undefined;
+    if (!fixture || !output) {
+      console.error(
+        "Usage: node scripts/m20-export.mjs --fixture --out <bundle-directory>",
+      );
+      process.exitCode = 2;
+    } else {
+      exportSyntheticFixture(output, { media })
+        .then((result) => console.log(JSON.stringify(result)))
+        .catch((error) => {
+          console.error(error instanceof Error ? error.message : error);
+          process.exitCode = 1;
+        });
+    }
   }
 }

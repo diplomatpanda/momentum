@@ -142,6 +142,7 @@ try {
       "tests/vault-inventory.test.mjs",
       "tests/vault-dry-run.test.mjs",
       "tests/m20-export.test.mjs",
+      "tests/m20-owner-export-container.test.mjs",
       "tests/performance-benchmark.mjs",
     ]);
     console.log(
