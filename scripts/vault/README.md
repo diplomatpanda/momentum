@@ -76,3 +76,8 @@ reparse/symlink path, hardlink, invalid manifest checksum, or contract mismatch
 fails closed before a plan is returned. The module has no standalone CLI and
 must be exercised with synthetic fixtures until a later task defines the
 durable import boundary.
+
+Preflight uses a 50 MiB per-asset limit by default. The caller can supply the
+effective managed-asset limit with `maxAssetBytes` up to 512 MiB. A reference
+above the limit retains its original source, size, and checksum in the private
+plan. Its reference-only delivery decision prevents a managed attachment write.

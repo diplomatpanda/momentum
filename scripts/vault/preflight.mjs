@@ -8,6 +8,8 @@ const SCHEMA_VERSION = 1;
 const MAX_RAW_MARKDOWN_BYTES = 8 * 1024 * 1024;
 const MAX_RAW_PLAN_BYTES = 32 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
+const DEFAULT_ASSET_BYTES = 50 * 1024 * 1024;
+const MAX_ASSET_BYTES = 512 * 1024 * 1024;
 const MAX_EMBED_RECONCILIATION = 256;
 const EXCLUDED = new Set([
   ".obsidian",
@@ -482,6 +484,13 @@ export async function prepareVaultImportPlan(input) {
     fail("invalid-manifest-bytes");
   validateHash(input.manifestChecksum, "invalid-manifest-checksum");
   const maxRawPlanBytes = input.maxRawPlanBytes ?? MAX_RAW_PLAN_BYTES;
+  const maxAssetBytes = input.maxAssetBytes ?? DEFAULT_ASSET_BYTES;
+  if (
+    !Number.isSafeInteger(maxAssetBytes) ||
+    maxAssetBytes < 1 ||
+    maxAssetBytes > MAX_ASSET_BYTES
+  )
+    fail("invalid-asset-limit");
   if (
     !Number.isSafeInteger(maxRawPlanBytes) ||
     maxRawPlanBytes < 0 ||
@@ -572,9 +581,17 @@ export async function prepareVaultImportPlan(input) {
     const records = (recordsByPath.get(file.path) ?? []).sort((a, b) =>
       cmp(a.key, b.key),
     );
-    const attachmentRefs = (attachmentsByPath.get(file.path) ?? []).sort(
-      compareOccurrences,
-    );
+    const attachmentRefs = (attachmentsByPath.get(file.path) ?? [])
+      .sort(compareOccurrences)
+      .map((attachment) => ({
+        ...attachment,
+        delivery:
+          attachment.status !== "hashed"
+            ? { kind: "reference-only", reason: attachment.status }
+            : attachment.size > maxAssetBytes
+              ? { kind: "reference-only", reason: "asset-size-limit" }
+              : { kind: "managed" },
+      }));
     if (["md", "markdown"].includes(file.extension)) {
       if (records.length && file.text === null)
         fail(
@@ -608,6 +625,7 @@ export async function prepareVaultImportPlan(input) {
       batchId: manifest.batch.id,
       manifestChecksum: input.manifestChecksum,
       sourceFingerprint: manifest.source.fingerprint,
+      maxAssetBytes,
     },
     report: {
       status: "ready",

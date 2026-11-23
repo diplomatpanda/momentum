@@ -95,7 +95,7 @@ function projectSelectedFixture(plan) {
   fixture.attachments = [];
   const galleryOccurrences = selected.attachmentRefs.map((ref) => {
     const id =
-      ref.status === "hashed"
+      ref.delivery.kind === "managed"
         ? `00000000-0000-4000-8000-${String(300 + ref.position).padStart(12, "0")}`
         : null;
     if (id) {
@@ -140,7 +140,11 @@ function projectSelectedFixture(plan) {
       caption: ref.caption,
       altText: ref.altText,
       confirmedWidth: ref.displayWidthPx,
-      status: id ? "resolved" : ref.status,
+      status: id
+        ? "resolved"
+        : ref.status === "ambiguous"
+          ? "ambiguous"
+          : "unresolved",
       attachmentId: id,
       createdAt: GENERATED_AT,
       updatedAt: GENERATED_AT,
