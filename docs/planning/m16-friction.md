@@ -95,6 +95,19 @@ quest or run is already present in **At camp**, the continuity entry omits
 that repeated description/link so At camp retains the priority and approval
 controls.
 
+### M16-04 implementation note
+
+Project Resume now exposes the same owner-scoped unresolved review selection
+used by Hideout: the latest actionable approval or completed pending review
+for a quest in that project. The shortcut is a direct link to the
+full run route and never accepts, discards, retries, or otherwise changes run
+state. Archived projects suppress the shortcut, and the project read model
+only joins local-owner quests and runs so another workspace cannot leak into
+the panel. Hideout, At camp, the full Runs page, and their existing approval
+controls remain available. The focused desktop/phone fixture is
+`tests/m16-project-review.spec.ts`; future M16 slices can extend the same
+review shortcut to additional contexts without adding provider behavior.
+
 ## Interfaces and acceptance
 
 Measure from fixed starting screens using the same synthetic workspace. Target one action from a successful capture acknowledgement to a source-linked quest draft, one from Hideout to the last active quest, and one from a visible pending-review item to its artifact and decision controls. Count taps and keyboard activations separately. If an existing path already meets the target, retain it. Record before/after counts and the screens visited. Verify that retry creates one canonical item, Undo reverses only the owner's change, a stale edit keeps its conflict message and a shortcut to review still requires an explicit decision.
