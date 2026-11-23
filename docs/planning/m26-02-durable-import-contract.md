@@ -450,7 +450,6 @@ An independent schema reviewer must approve key sizes, JSON retention limits,
 foreign keys, uniqueness, state transitions, receipt hashing and migration
 rollback. An independent permission reviewer must approve the explicit
 operation, owner-only invocation, batch limits, fail-closed behavior and
-rollback conflict rules. Only after both reviews may a follow-up task add
-`0026`, a synthetic-only transaction service and tests that run against a
-disposable database and managed asset root.
-
+rollback conflict rules. The `0026` ledger and its synthetic-only service were
+reviewed and tested against disposable PostgreSQL. Canonical apply, archive,
+and asset publication require separate acceptance and release evidence.
