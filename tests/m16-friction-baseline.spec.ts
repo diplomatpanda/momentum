@@ -4,6 +4,7 @@ import {
   type APIRequestContext,
   type Page,
 } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
 import { isLocalTestTarget } from "./local-test-target";
 import {
   M16_FRICTION_THRESHOLDS,
@@ -896,12 +897,15 @@ test.describe("M16-01 friction baseline", () => {
         right.navigationChanges.max * 500;
       return rightScore - leftScore;
     });
+    const evidence = JSON.stringify(
+      { source: "M15 synthetic journey matrix", viewport, metrics },
+      null,
+      2,
+    );
+    const evidencePath = testInfo.outputPath("m16-friction-baseline.json");
+    await writeFile(evidencePath, evidence, "utf8");
     await testInfo.attach("m16-friction-baseline.json", {
-      body: JSON.stringify(
-        { source: "M15 synthetic journey matrix", viewport, metrics },
-        null,
-        2,
-      ),
+      path: evidencePath,
       contentType: "application/json",
     });
     expect(metrics).toHaveLength(5);
