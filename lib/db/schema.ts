@@ -13,6 +13,7 @@ import {
   unique,
   uniqueIndex,
   foreignKey,
+  check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
@@ -358,6 +359,187 @@ export const quests = pgTable("quests", {
   sourceTemplateKind: text("source_template_kind"),
   sourceTemplateVersion: integer("source_template_version"),
 });
+
+export const personInteractions = pgTable(
+  "person_interactions",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull().unique(),
+    requestPayloadHash: text("request_payload_hash").notNull(),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    summary: text("summary").notNull(),
+    channel: text("channel").notNull(),
+    followUpOn: pgDate("follow_up_on", { mode: "string" }),
+    sourceItemId: uuid("source_item_id").references(() => contentItems.id, {
+      onDelete: "restrict",
+    }),
+    sourceItemVersion: integer("source_item_version"),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ownerPersonOccurredIdx: index(
+      "person_interactions_owner_person_occurred_idx",
+    ).on(table.ownerKey, table.personId, table.occurredAt.desc(), table.id),
+    ownerFollowUpIdx: index("person_interactions_owner_follow_up_idx").on(
+      table.ownerKey,
+      table.followUpOn,
+      table.id,
+    ),
+    ownerSourceIdx: index("person_interactions_owner_source_idx").on(
+      table.ownerKey,
+      table.sourceItemId,
+      table.id,
+    ),
+    sourcePairCheck: check(
+      "person_interactions_source_pair_ck",
+      sql`(${table.sourceItemId} IS NULL) = (${table.sourceItemVersion} IS NULL)`,
+    ),
+  }),
+);
+
+export type PersonInteraction = typeof personInteractions.$inferSelect;
+
+export const personInteractionVersions = pgTable(
+  "person_interaction_versions",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    interactionId: uuid("interaction_id")
+      .notNull()
+      .references(() => personInteractions.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    summary: text("summary").notNull(),
+    channel: text("channel").notNull(),
+    followUpOn: pgDate("follow_up_on", { mode: "string" }),
+    sourceItemId: uuid("source_item_id").references(() => contentItems.id, {
+      onDelete: "restrict",
+    }),
+    sourceItemVersion: integer("source_item_version"),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    interactionVersionUnique: uniqueIndex(
+      "person_interaction_versions_interaction_version_uq",
+    ).on(table.interactionId, table.version),
+    sourcePairCheck: check(
+      "person_interaction_versions_source_pair_ck",
+      sql`(${table.sourceItemId} IS NULL) = (${table.sourceItemVersion} IS NULL)`,
+    ),
+  }),
+);
+
+export type PersonInteractionVersion =
+  typeof personInteractionVersions.$inferSelect;
+
+export const personInteractionSources = pgTable(
+  "person_interaction_sources",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    interactionId: uuid("interaction_id")
+      .notNull()
+      .references(() => personInteractions.id, { onDelete: "cascade" }),
+    fieldName: text("field_name").notNull(),
+    fieldKey: text("field_key").notNull().default(""),
+    sourceItemId: uuid("source_item_id")
+      .notNull()
+      .references(() => contentItems.id, { onDelete: "restrict" }),
+    sourceItemVersion: integer("source_item_version").notNull(),
+    sourceLocator: text("source_locator").notNull().default(""),
+    importBatchKey: text("import_batch_key"),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    interactionIdx: index("person_interaction_sources_interaction_idx").on(
+      table.ownerKey,
+      table.interactionId,
+      table.recordedAt,
+      table.id,
+    ),
+  }),
+);
+
+export type PersonInteractionSource =
+  typeof personInteractionSources.$inferSelect;
+
+export const personRelationships = pgTable(
+  "person_relationships",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull().unique(),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "restrict" }),
+    libraryItemId: uuid("library_item_id").references(() => contentItems.id, {
+      onDelete: "restrict",
+    }),
+    projectId: uuid("project_id").references(() => projects.id, {
+      onDelete: "restrict",
+    }),
+    questId: uuid("quest_id").references(() => quests.id, {
+      onDelete: "restrict",
+    }),
+    version: integer("version").notNull().default(1),
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedRequestId: uuid("removed_request_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ownerPersonIdx: index("person_relationships_owner_person_idx").on(
+      table.ownerKey,
+      table.personId,
+      table.removedAt,
+      table.id,
+    ),
+    targetCheck: check(
+      "person_relationships_target_ck",
+      sql`num_nonnulls(${table.libraryItemId}, ${table.projectId}, ${table.questId}) = 1`,
+    ),
+    removalPairCheck: check(
+      "person_relationships_removal_pair_ck",
+      sql`(${table.removedAt} IS NULL) = (${table.removedRequestId} IS NULL)`,
+    ),
+  }),
+);
+
+export type PersonRelationship = typeof personRelationships.$inferSelect;
+
+export const personRelationshipRemovals = pgTable(
+  "person_relationship_removals",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    relationshipId: uuid("relationship_id")
+      .notNull()
+      .references(() => personRelationships.id, { onDelete: "restrict" }),
+    relationshipVersion: integer("relationship_version").notNull(),
+    requestId: uuid("request_id").notNull().unique(),
+    removedAt: timestamp("removed_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    relationshipVersionUnique: uniqueIndex(
+      "person_relationship_removals_relationship_version_uq",
+    ).on(table.relationshipId, table.relationshipVersion),
+    relationshipIdx: index("person_relationship_removals_relationship_idx").on(
+      table.ownerKey,
+      table.relationshipId,
+      table.relationshipVersion,
+      table.id,
+    ),
+  }),
+);
+
+export type PersonRelationshipRemoval =
+  typeof personRelationshipRemovals.$inferSelect;
 
 export const projectTemplates = pgTable(
   "project_templates",

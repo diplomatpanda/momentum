@@ -11,6 +11,7 @@
   --line: #34314d;
   --plum: #c59bea;
   --plum-deep: #7c5da5;
+  --accent: #c59bea;
   --gold: #f2c96c;
   --green: #93d5c2;
   --sans:
@@ -203,6 +204,128 @@ textarea:focus-visible {
 .people-card > .secondary-button {
   justify-self: start;
 }
+.people-disclosure {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--plum) 16%, transparent);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.people-disclosure:hover,
+.people-disclosure:focus-visible {
+  border-color: var(--accent);
+}
+.people-detail {
+  display: grid;
+  gap: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line);
+}
+.people-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+.people-detail-section {
+  display: grid;
+  align-content: start;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.people-detail-heading,
+.interaction-card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+.people-detail-section h4,
+.interaction-form h5,
+.relationship-group h5 {
+  margin: 0.15rem 0 0;
+}
+.interaction-list,
+.relationship-group {
+  display: grid;
+  gap: 0.55rem;
+}
+.interaction-card {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 70%, var(--plum));
+}
+.interaction-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.people-source-link,
+.relationship-group a {
+  overflow-wrap: anywhere;
+}
+.interaction-form,
+.people-link-form {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.interaction-form input,
+.interaction-form textarea,
+.interaction-form select,
+.people-link-form select {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 11px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+}
+.interaction-form textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+.relationship-group {
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--line);
+}
+.relationship-group ul {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0;
+  padding-left: 1.15rem;
+}
+.relationship-group li {
+  overflow-wrap: anywhere;
+}
+.text-button {
+  min-height: 44px;
+  padding: 0 0.25rem;
+  margin-left: 0.4rem;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.relationship-remove-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-left: 0.4rem;
+}
 .people-editor {
   display: grid;
   gap: 0.8rem;
@@ -305,6 +428,20 @@ textarea:focus-visible {
   }
   .people-contact-row .secondary-button {
     grid-column: 1 / -1;
+  }
+  .people-detail-grid {
+    grid-template-columns: 1fr;
+  }
+  .people-detail-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .people-detail-heading .secondary-button {
+    width: 100%;
+  }
+  .relationship-remove-actions {
+    display: flex;
+    margin: 0.4rem 0 0;
   }
 }
 

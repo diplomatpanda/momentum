@@ -58,6 +58,7 @@ const NOTE_RELATIONS_MIGRATION = "0020_note_relations";
 const PEOPLE_MIGRATION = "0021_people_identity";
 const RELEVANCE_MIGRATION = "0022_relevance_suggestions";
 const TEMPLATES_MIGRATION = "0023_workspace_templates";
+const INTERACTIONS_MIGRATION = "0024_people_interactions";
 const EXPECTED_PUBLIC_TABLES = [
   "agent_grants",
   "agent_runs",
@@ -108,6 +109,13 @@ const PEOPLE_PUBLIC_TABLES = [
   "person_identity_decisions",
   "person_merge_candidates",
   "person_versions",
+];
+const INTERACTIONS_PUBLIC_TABLES = [
+  "person_interactions",
+  "person_interaction_versions",
+  "person_interaction_sources",
+  "person_relationships",
+  "person_relationship_removals",
 ];
 const EMPTY_OPERATIONAL_TABLES = [
   "run_approvals",
@@ -869,14 +877,23 @@ async function assertDisposableDestination(tx, state) {
   const peopleMigrationIds = [...groupedNoteRelationIds, PEOPLE_MIGRATION];
   const relevanceMigrationIds = [...peopleMigrationIds, RELEVANCE_MIGRATION];
   const templateMigrationIds = [...relevanceMigrationIds, TEMPLATES_MIGRATION];
+  const interactionsMigrationIds = [
+    ...templateMigrationIds,
+    INTERACTIONS_MIGRATION,
+  ];
+  const hasInteractionsSchema =
+    canonicalJson(migrationIds) === canonicalJson(interactionsMigrationIds);
   const hasTemplateSchema =
-    canonicalJson(migrationIds) === canonicalJson(templateMigrationIds);
+    canonicalJson(migrationIds) === canonicalJson(templateMigrationIds) ||
+    hasInteractionsSchema;
   const hasRelevanceSchema =
     canonicalJson(migrationIds) === canonicalJson(relevanceMigrationIds) ||
-    hasTemplateSchema;
+    hasTemplateSchema ||
+    hasInteractionsSchema;
   const hasPeopleSchema =
     canonicalJson(migrationIds) === canonicalJson(peopleMigrationIds) ||
-    hasRelevanceSchema;
+    hasRelevanceSchema ||
+    hasInteractionsSchema;
   if (
     !coreMigrations &&
     !movementMigrations &&
@@ -884,7 +901,8 @@ async function assertDisposableDestination(tx, state) {
     !noteRelationMigrations &&
     !groupingNoteRelationMigrations &&
     !hasPeopleSchema &&
-    !hasTemplateSchema
+    !hasTemplateSchema &&
+    !hasInteractionsSchema
   )
     throw new Error(
       "destination migration set is not the exact disposable set",
@@ -902,17 +920,20 @@ async function assertDisposableDestination(tx, state) {
   `;
   const actualTables = tables.map((row) => String(row.table_name));
   const expectedTables = [
-    ...(hasTemplateSchema
+    ...(hasInteractionsSchema
       ? TEMPLATES_PUBLIC_TABLES
-      : hasNoteRelationsSchema
-        ? NOTE_RELATIONS_PUBLIC_TABLES
-        : hasGroupingSchema
-          ? GROUPING_PUBLIC_TABLES
-          : hasMovementSchema
-            ? MOVEMENT_PUBLIC_TABLES
-            : EXPECTED_PUBLIC_TABLES),
+      : hasTemplateSchema
+        ? TEMPLATES_PUBLIC_TABLES
+        : hasNoteRelationsSchema
+          ? NOTE_RELATIONS_PUBLIC_TABLES
+          : hasGroupingSchema
+            ? GROUPING_PUBLIC_TABLES
+            : hasMovementSchema
+              ? MOVEMENT_PUBLIC_TABLES
+              : EXPECTED_PUBLIC_TABLES),
     ...(hasPeopleSchema ? PEOPLE_PUBLIC_TABLES : []),
     ...(hasRelevanceSchema ? ["discover_relevance_decisions"] : []),
+    ...(hasInteractionsSchema ? INTERACTIONS_PUBLIC_TABLES : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -930,6 +951,21 @@ async function assertDisposableDestination(tx, state) {
     )
       throw new Error(
         "destination contains durable Movement state outside the portable restore contract",
+      );
+  }
+  if (hasInteractionsSchema) {
+    const [interactionState] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM person_interactions
+        UNION ALL SELECT 1 FROM person_interaction_versions
+        UNION ALL SELECT 1 FROM person_interaction_sources
+        UNION ALL SELECT 1 FROM person_relationships
+        UNION ALL SELECT 1 FROM person_relationship_removals
+      ) AS present
+    `;
+    if (interactionState?.present !== false)
+      throw new Error(
+        "destination contains durable M25 interaction state outside the portable restore contract",
       );
   }
   if (hasPeopleSchema) {
