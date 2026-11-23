@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { promisify } from "node:util";
 import { createJiti } from "jiti";
-import { withDisposableDatabase } from "./disposable-database.mjs";
+import {
+  createDisposableDatabase,
+  withDisposableDatabase,
+} from "./disposable-database.mjs";
 
 const jiti = createJiti(fileURLToPath(import.meta.url), {
   interopDefault: false,
@@ -14,6 +20,59 @@ const jiti = createJiti(fileURLToPath(import.meta.url), {
     ),
   },
 });
+
+const execute = promisify(execFile);
+const repoRoot = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
+const migrationScript = path.join(repoRoot, "scripts", "migrate.mjs");
+
+async function migrateThrough(database, lastMigration) {
+  await database.sql`
+    CREATE TABLE schema_migrations (
+      id TEXT PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+  const migrationDirectory = path.join(repoRoot, "migrations");
+  const files = (await fs.readdir(migrationDirectory))
+    .filter((file) => file.endsWith(".sql"))
+    .sort()
+    .filter((file) => file.replace(/\.sql$/, "") <= lastMigration);
+  for (const file of files) {
+    const source = await fs.readFile(
+      path.join(migrationDirectory, file),
+      "utf8",
+    );
+    const id = file.replace(/\.sql$/, "");
+    await database.sql.begin(async (tx) => {
+      await tx.unsafe(source);
+      await tx`INSERT INTO schema_migrations (id) VALUES (${id})`;
+    });
+  }
+}
+
+async function applyRemainingMigrations(database) {
+  await execute(process.execPath, [migrationScript], {
+    env: { ...process.env, DATABASE_URL: database.url },
+    windowsHide: true,
+  });
+}
+
+function syntheticScope(synthetic) {
+  return {
+    ownerKey: "local",
+    sourceKind: synthetic.M26_SOURCE_KIND,
+    fixtureRevision: synthetic.M26_FIXTURE_REVISION,
+    operation: "synthetic-import",
+    permissionVersion: synthetic.M26_PERMISSION_VERSION,
+    externalNetwork: false,
+    providers: [],
+    mounts: [],
+    sockets: [],
+    secrets: [],
+    fixtureRoot: synthetic.M26_SYNTHETIC_FIXTURE_ROOT,
+    pilotPath: synthetic.M26_SYNTHETIC_PILOT_PATH,
+  };
+}
 
 test("M26 attachment identity derives a stable opaque source key", async () => {
   const attachments = await jiti.import("../lib/db/attachments.ts");
@@ -145,6 +204,236 @@ test(
 );
 
 test(
+  "M26 legacy apply receipts remain readable but fail closed without proof",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    const database = await createDisposableDatabase("momentum_m26_legacy", {
+      migrate: false,
+    });
+    try {
+      process.env.DATABASE_URL = database.url;
+      await migrateThrough(database, "0026_synthetic_import_ledger");
+      const synthetic = await jiti.import("../lib/m26-synthetic-import.ts");
+      const ledger = await jiti.import("../lib/db/m26-import.ts");
+      const scope = syntheticScope(synthetic);
+      const plan = synthetic.buildSyntheticImportPlan({
+        scope,
+        sourceFingerprint: synthetic.M26_SYNTHETIC_SOURCE_FINGERPRINT,
+        manifestChecksum: synthetic.M26_SYNTHETIC_MANIFEST_CHECKSUM,
+        entries: [synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[0]],
+      });
+      const entry = plan.entries[0];
+      await database.sql.begin((tx) =>
+        ledger.persistSyntheticPlanInTransaction(tx, plan, { projects: 1 }),
+      );
+      const legacyReceiptChecksum = "a".repeat(64);
+      await database.sql`
+        INSERT INTO import_operation_receipts
+          (id, batch_id, sequence, entry_id, operation, request_id,
+           after_fingerprint, result, receipt_checksum)
+        VALUES
+          (${randomUUID()}, ${plan.batch.id}, ${entry.sequence}, ${entry.id},
+           'apply', ${entry.requestId}, ${"b".repeat(64)}, 'created',
+           ${legacyReceiptChecksum})
+      `;
+      await database.sql`
+        UPDATE import_batches
+           SET state='applied', applied_at=now(), updated_at=now()
+         WHERE id=${plan.batch.id}
+      `;
+
+      await applyRemainingMigrations(database);
+      const readable = await database.sql.begin((tx) =>
+        ledger.readSyntheticApplyReceiptWithProofInTransaction(tx, {
+          batchId: plan.batch.id,
+          entryId: entry.id,
+          sequence: entry.sequence,
+        }),
+      );
+      assert.equal(readable?.receipt.receiptChecksum, legacyReceiptChecksum);
+      assert.equal(readable?.proof, null);
+      await assert.rejects(
+        database.sql.begin((tx) =>
+          ledger.assertSyntheticApplyReceiptProofInTransaction(tx, {
+            batchId: plan.batch.id,
+            entryId: entry.id,
+            sequence: entry.sequence,
+          }),
+        ),
+        (error) => error?.code === "incomplete-apply-proof",
+      );
+      assert.deepEqual(
+        await database.sql`
+          SELECT count(*)::int AS count
+            FROM import_apply_receipt_proofs
+           WHERE batch_id=${plan.batch.id}
+        `,
+        [{ count: 0 }],
+      );
+    } finally {
+      if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousDatabaseUrl;
+      await database.close();
+    }
+  },
+);
+
+test(
+  "M26 new apply receipt proofs are bounded, immutable, and fence-bound",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const previousDatabaseUrl = process.env.DATABASE_URL;
+    await withDisposableDatabase(
+      "momentum_m26_apply_proof",
+      async (database) => {
+        process.env.DATABASE_URL = database.url;
+        const synthetic = await jiti.import("../lib/m26-synthetic-import.ts");
+        const ledger = await jiti.import("../lib/db/m26-import.ts");
+        const scope = syntheticScope(synthetic);
+        const plan = synthetic.buildSyntheticImportPlan({
+          scope,
+          sourceFingerprint: synthetic.M26_SYNTHETIC_SOURCE_FINGERPRINT,
+          manifestChecksum: synthetic.M26_SYNTHETIC_MANIFEST_CHECKSUM,
+          entries: [
+            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[0],
+            synthetic.M26_SYNTHETIC_FIXTURE_DESCRIPTOR[1],
+          ],
+        });
+        const started = await database.sql.begin((tx) =>
+          ledger.beginSyntheticApplyInTransaction(tx, {
+            scope,
+            plan,
+            expectedCounts: { projects: 2 },
+            leaseOwner: "m26-proof-test",
+            leaseMs: 60_000,
+          }),
+        );
+        const entry = plan.entries[0];
+        const evidence = ledger.buildSyntheticApplyReceiptEvidence({
+          batchId: plan.batch.id,
+          sequence: entry.sequence,
+          entryId: entry.id,
+          requestId: entry.requestId,
+          result: "created",
+          beforeFingerprint: null,
+          afterFingerprint: "b".repeat(64),
+          reasonCode: null,
+        });
+        const receipt = await database.sql.begin((tx) =>
+          ledger.recordSyntheticOperationReceiptInTransaction(tx, {
+            id: randomUUID(),
+            batchId: plan.batch.id,
+            sequence: entry.sequence,
+            entryId: entry.id,
+            operation: "apply",
+            requestId: entry.requestId,
+            leaseOwner: "m26-proof-test",
+            leaseFence: started.batch.leaseFence,
+            result: "created",
+            receiptChecksum: synthetic.receiptChecksum({
+              batchId: plan.batch.id,
+              operation: "apply",
+              sequence: entry.sequence,
+              entryId: entry.id,
+              result: "created",
+              beforeFingerprint: null,
+              afterFingerprint: "b".repeat(64),
+              reasonCode: null,
+            }),
+            afterFingerprint: "b".repeat(64),
+            evidence,
+          }),
+        );
+        const readback = await database.sql.begin((tx) =>
+          ledger.assertSyntheticApplyReceiptProofInTransaction(tx, {
+            batchId: plan.batch.id,
+            entryId: entry.id,
+            sequence: entry.sequence,
+          }),
+        );
+        assert.equal(readback.receipt.id, receipt.id);
+        assert.equal(readback.proof?.leaseFence, started.batch.leaseFence);
+        assert.equal(
+          readback.proof?.canonicalApplyHash,
+          synthetic.receiptChecksum({
+            batchId: plan.batch.id,
+            operation: "apply",
+            sequence: entry.sequence,
+            entryId: entry.id,
+            result: "created",
+            beforeFingerprint: null,
+            afterFingerprint: "b".repeat(64),
+            reasonCode: null,
+          }),
+        );
+        assert.deepEqual(readback.proof?.evidence, evidence);
+
+        await assert.rejects(
+          database.sql`
+          UPDATE import_apply_receipt_proofs
+             SET evidence=${JSON.stringify(evidence)}::jsonb
+           WHERE batch_id=${plan.batch.id} AND entry_id=${entry.id}
+        `,
+          /append-only/,
+        );
+        await assert.rejects(
+          database.sql`
+          DELETE FROM import_apply_receipt_proofs
+           WHERE batch_id=${plan.batch.id} AND entry_id=${entry.id}
+        `,
+          /append-only/,
+        );
+
+        const second = plan.entries[1];
+        const secondEvidence = ledger.buildSyntheticApplyReceiptEvidence({
+          batchId: plan.batch.id,
+          sequence: second.sequence,
+          entryId: second.id,
+          requestId: second.requestId,
+          result: "created",
+          beforeFingerprint: null,
+          afterFingerprint: null,
+          reasonCode: null,
+        });
+        await assert.rejects(
+          database.sql.unsafe(
+            "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
+            [
+              plan.batch.id,
+              second.sequence,
+              second.id,
+              second.requestId,
+              0,
+              "d".repeat(64),
+              JSON.stringify(secondEvidence),
+            ],
+          ),
+          /lease_fence/,
+        );
+        await assert.rejects(
+          database.sql.unsafe(
+            "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
+            [
+              plan.batch.id,
+              second.sequence,
+              second.id,
+              second.requestId,
+              started.batch.leaseFence,
+              "d".repeat(64),
+              JSON.stringify({ blob: "x".repeat(8200) }),
+            ],
+          ),
+          /evidence/,
+        );
+      },
+    );
+    if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previousDatabaseUrl;
+  },
+);
+
+test(
   "M26 ledger enforces authoritative permission and terminal transitions",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
   async () => {
@@ -263,20 +552,31 @@ test(
         (error) => error?.code === "stale-fence",
       );
       await assert.rejects(
-        database.sql.begin((tx) =>
-          ledger.recordSyntheticOperationReceiptInTransaction(tx, {
+        database.sql.begin((tx) => {
+          const requestId = randomUUID();
+          return ledger.recordSyntheticOperationReceiptInTransaction(tx, {
             id: randomUUID(),
             batchId: plan.batch.id,
             sequence: 1,
             entryId: plan.entries[0].id,
             operation: "apply",
-            requestId: randomUUID(),
+            requestId,
             leaseOwner: "wrong-owner",
             leaseFence: result.batch.leaseFence,
             result: "created",
             receiptChecksum: "1".repeat(64),
-          }),
-        ),
+            evidence: ledger.buildSyntheticApplyReceiptEvidence({
+              batchId: plan.batch.id,
+              sequence: 1,
+              entryId: plan.entries[0].id,
+              requestId,
+              result: "created",
+              beforeFingerprint: null,
+              afterFingerprint: null,
+              reasonCode: null,
+            }),
+          });
+        }),
         (error) => error?.code === "stale-fence",
       );
       await assert.rejects(
@@ -291,6 +591,16 @@ test(
         (error) => error?.code === "stale-fence",
       );
       const firstReceiptRequestId = randomUUID();
+      const firstReceiptChecksum = synthetic.receiptChecksum({
+        batchId: plan.batch.id,
+        operation: "apply",
+        sequence: 1,
+        entryId: plan.entries[0].id,
+        result: "created",
+        beforeFingerprint: null,
+        afterFingerprint: null,
+        reasonCode: null,
+      });
       await database.sql.begin((tx) =>
         ledger.recordSyntheticOperationReceiptInTransaction(tx, {
           id: randomUUID(),
@@ -302,24 +612,45 @@ test(
           leaseOwner: "m26-db-test",
           leaseFence: result.batch.leaseFence,
           result: "created",
-          receiptChecksum: "1".repeat(64),
+          receiptChecksum: firstReceiptChecksum,
+          evidence: ledger.buildSyntheticApplyReceiptEvidence({
+            batchId: plan.batch.id,
+            sequence: 1,
+            entryId: plan.entries[0].id,
+            requestId: firstReceiptRequestId,
+            result: "created",
+            beforeFingerprint: null,
+            afterFingerprint: null,
+            reasonCode: null,
+          }),
         }),
       );
       await assert.rejects(
-        database.sql.begin((tx) =>
-          ledger.recordSyntheticOperationReceiptInTransaction(tx, {
+        database.sql.begin((tx) => {
+          const requestId = randomUUID();
+          return ledger.recordSyntheticOperationReceiptInTransaction(tx, {
             id: randomUUID(),
             batchId: plan.batch.id,
             sequence: 1,
             entryId: plan.entries[0].id,
             operation: "apply",
-            requestId: randomUUID(),
+            requestId,
             leaseOwner: "m26-db-test",
             leaseFence: result.batch.leaseFence,
             result: "created",
             receiptChecksum: "1".repeat(64),
-          }),
-        ),
+            evidence: ledger.buildSyntheticApplyReceiptEvidence({
+              batchId: plan.batch.id,
+              sequence: 1,
+              entryId: plan.entries[0].id,
+              requestId,
+              result: "created",
+              beforeFingerprint: null,
+              afterFingerprint: null,
+              reasonCode: null,
+            }),
+          });
+        }),
         (error) => error?.code === "batch-conflict",
       );
       await database.sql`
@@ -384,20 +715,31 @@ test(
         (error) => error?.code === "batch-conflict",
       );
       await assert.rejects(
-        database.sql.begin((tx) =>
-          ledger.recordSyntheticOperationReceiptInTransaction(tx, {
+        database.sql.begin((tx) => {
+          const requestId = randomUUID();
+          return ledger.recordSyntheticOperationReceiptInTransaction(tx, {
             id: randomUUID(),
             batchId: plan.batch.id,
             sequence: 1,
             entryId: plan.entries[0].id,
             operation: "apply",
-            requestId: randomUUID(),
+            requestId,
             leaseOwner: "m26-db-test",
             leaseFence: result.batch.leaseFence,
             result: "created",
             receiptChecksum: "1".repeat(64),
-          }),
-        ),
+            evidence: ledger.buildSyntheticApplyReceiptEvidence({
+              batchId: plan.batch.id,
+              sequence: 1,
+              entryId: plan.entries[0].id,
+              requestId,
+              result: "created",
+              beforeFingerprint: null,
+              afterFingerprint: null,
+              reasonCode: null,
+            }),
+          });
+        }),
         (error) => error?.code === "batch-conflict",
       );
       await assert.rejects(

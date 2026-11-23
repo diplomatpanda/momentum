@@ -7,6 +7,8 @@ import {
 import { createCanonicalNoteInTransaction } from "./library";
 import {
   assertSyntheticBatchLeaseInTransaction,
+  buildSyntheticApplyReceiptEvidence,
+  readSyntheticApplyReceiptWithProofInTransaction,
   recordSyntheticOperationReceiptInTransaction,
   SyntheticImportLeaseError,
 } from "./m26-import";
@@ -140,12 +142,16 @@ async function existingReceipt(
   tx: TransactionSql,
   batchId: string,
   entryId: string,
+  sequence: number,
 ) {
-  const rows = await tx.unsafe<ReceiptLike[]>(
-    'SELECT id, request_id AS "requestId", before_fingerprint AS "beforeFingerprint", after_fingerprint AS "afterFingerprint", result, reason_code AS "reasonCode", receipt_checksum AS "receiptChecksum" FROM import_operation_receipts WHERE batch_id=$1 AND operation=\'apply\' AND entry_id=$2 FOR UPDATE',
-    [batchId, entryId],
-  );
-  return rows[0] ?? null;
+  const result = await readSyntheticApplyReceiptWithProofInTransaction(tx, {
+    batchId,
+    entryId,
+    sequence,
+  });
+  if (result && !result.proof)
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  return (result?.receipt as ReceiptLike | undefined) ?? null;
 }
 
 function entryAuthorityShape(entry: SyntheticImportEntry) {
@@ -400,7 +406,12 @@ export async function applySyntheticCanonicalEntryInTransaction(
       stableJson(entryExecutionAuthorityShape(input.entry))
   )
     throw new SyntheticImportLeaseError("batch-conflict");
-  const previous = await existingReceipt(tx, input.batchId, input.entry.id);
+  const previous = await existingReceipt(
+    tx,
+    input.batchId,
+    input.entry.id,
+    input.entry.sequence,
+  );
   const entry = input.entry;
   let result: CanonicalApplyResult["result"];
   let status: CanonicalApplyResult["status"];
@@ -558,6 +569,16 @@ export async function applySyntheticCanonicalEntryInTransaction(
       beforeFingerprint,
       afterFingerprint,
       reasonCode,
+      evidence: buildSyntheticApplyReceiptEvidence({
+        batchId: input.batchId,
+        sequence: entry.sequence,
+        entryId: entry.id,
+        requestId: entry.requestId,
+        result,
+        beforeFingerprint,
+        afterFingerprint,
+        reasonCode,
+      }),
       leaseOwner: input.leaseOwner,
       leaseFence: input.leaseFence,
     });

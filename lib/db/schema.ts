@@ -1076,6 +1076,31 @@ export const importOperationReceipts = pgTable(
 export type ImportOperationReceipt =
   typeof importOperationReceipts.$inferSelect;
 
+export const importApplyReceiptProofs = pgTable(
+  "import_apply_receipt_proofs",
+  {
+    batchId: uuid("batch_id").notNull(),
+    sequence: integer("sequence").notNull(),
+    entryId: uuid("entry_id").notNull(),
+    requestId: uuid("request_id").notNull().unique(),
+    leaseFence: bigint("lease_fence", { mode: "number" }).notNull(),
+    canonicalApplyHash: text("canonical_apply_hash").notNull(),
+    evidence: jsonb("evidence").$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.batchId, table.entryId] }),
+    batchSequenceIdx: index(
+      "import_apply_receipt_proofs_batch_sequence_idx",
+    ).on(table.batchId, table.sequence),
+  }),
+);
+
+export type ImportApplyReceiptProof =
+  typeof importApplyReceiptProofs.$inferSelect;
+
 export const reviewCollections = pgTable(
   "review_collections",
   {

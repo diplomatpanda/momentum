@@ -11,6 +11,8 @@ import {
 import {
   acquireSyntheticBlobLeaseInTransaction,
   assertSyntheticBatchLeaseInTransaction,
+  buildSyntheticApplyReceiptEvidence,
+  readSyntheticApplyReceiptWithProofInTransaction,
   recordSyntheticOperationReceiptInTransaction,
   SyntheticImportLeaseError,
 } from "./m26-import";
@@ -188,12 +190,16 @@ async function existingReceipt(
   tx: TransactionSql,
   batchId: string,
   entryId: string,
+  sequence: number,
 ) {
-  const rows = await tx.unsafe<ReceiptLike[]>(
-    'SELECT id, request_id AS "requestId", before_fingerprint AS "beforeFingerprint", after_fingerprint AS "afterFingerprint", result, reason_code AS "reasonCode", receipt_checksum AS "receiptChecksum" FROM import_operation_receipts WHERE batch_id=$1 AND operation=\'apply\' AND entry_id=$2 FOR UPDATE',
-    [batchId, entryId],
-  );
-  return rows[0] ?? null;
+  const result = await readSyntheticApplyReceiptWithProofInTransaction(tx, {
+    batchId,
+    entryId,
+    sequence,
+  });
+  if (result && !result.proof)
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  return (result?.receipt as ReceiptLike | undefined) ?? null;
 }
 
 async function assertAttachmentAuthority(
@@ -368,6 +374,7 @@ export async function applySyntheticAttachmentInTransaction(
     tx,
     input.batchId,
     input.attachmentEntry.id,
+    input.attachmentEntry.sequence,
   );
   const existingRows = await tx.unsafe<{ id: string }[]>(
     "SELECT id FROM content_item_attachments WHERE owner_key='local' AND content_item_id=$1 AND source_key=$2 FOR SHARE",
@@ -412,6 +419,16 @@ export async function applySyntheticAttachmentInTransaction(
         afterFingerprint,
       }),
       afterFingerprint,
+      evidence: buildSyntheticApplyReceiptEvidence({
+        batchId: input.batchId,
+        sequence: input.attachmentEntry.sequence,
+        entryId: input.attachmentEntry.id,
+        requestId: input.attachmentEntry.requestId,
+        result,
+        beforeFingerprint: null,
+        afterFingerprint,
+        reasonCode: null,
+      }),
       leaseOwner: input.leaseOwner,
       leaseFence: input.leaseFence,
     });

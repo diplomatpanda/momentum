@@ -19,6 +19,7 @@ import {
   M26_SYNTHETIC_PERMISSION_SNAPSHOT,
   M26_SYNTHETIC_SOURCE_FINGERPRINT,
   permissionSnapshotChecksum,
+  receiptChecksum,
   stableJson,
 } from "../m26-synthetic-import";
 
@@ -163,6 +164,28 @@ type RawReceipt = {
   created_at: DatabaseTimestamp;
 };
 
+type RawApplyReceiptProof = {
+  batch_id: string;
+  sequence: number;
+  entry_id: string;
+  request_id: string;
+  lease_fence: DatabaseInteger;
+  canonical_apply_hash: string;
+  evidence: Record<string, unknown>;
+  created_at: DatabaseTimestamp;
+};
+
+type RawReceiptWithApplyProof = RawReceipt & {
+  proof_batch_id: string | null;
+  proof_sequence: number | null;
+  proof_entry_id: string | null;
+  proof_request_id: string | null;
+  proof_lease_fence: DatabaseInteger | null;
+  proof_canonical_apply_hash: string | null;
+  proof_evidence: Record<string, unknown> | null;
+  proof_created_at: DatabaseTimestamp | null;
+};
+
 function mapBatch(row: RawBatch): ImportBatch {
   return {
     id: row.id,
@@ -281,6 +304,128 @@ function mapReceipt(row: RawReceipt): ImportOperationReceipt {
   };
 }
 
+function mapApplyReceiptProof(row: RawApplyReceiptProof) {
+  return {
+    batchId: row.batch_id,
+    sequence: row.sequence,
+    entryId: row.entry_id,
+    requestId: row.request_id,
+    leaseFence: safeDatabaseInteger(
+      row.lease_fence,
+      "apply receipt proof lease fence",
+    ),
+    canonicalApplyHash: row.canonical_apply_hash,
+    evidence: row.evidence,
+    createdAt: safeDatabaseTimestamp(
+      row.created_at,
+      "apply receipt proof created_at",
+    )!,
+  };
+}
+
+export function buildSyntheticApplyReceiptEvidence(input: {
+  batchId: string;
+  sequence: number;
+  entryId: string;
+  requestId: string;
+  result: string;
+  beforeFingerprint: string | null;
+  afterFingerprint: string | null;
+  reasonCode: string | null;
+}) {
+  return {
+    kind: "m26-apply-receipt-v1",
+    batchId: input.batchId,
+    sequence: input.sequence,
+    entryId: input.entryId,
+    requestId: input.requestId,
+    result: input.result,
+    beforeFingerprint: input.beforeFingerprint,
+    afterFingerprint: input.afterFingerprint,
+    reasonCode: input.reasonCode,
+  } as const;
+}
+
+function assertApplyReceiptEvidence(
+  evidence: Record<string, unknown>,
+  input: {
+    batchId: string;
+    sequence: number;
+    entryId: string;
+    requestId: string;
+    result: string;
+    beforeFingerprint: string | null;
+    afterFingerprint: string | null;
+    reasonCode: string | null;
+  },
+) {
+  const expected = buildSyntheticApplyReceiptEvidence(input);
+  if (stableJson(evidence) !== stableJson(expected))
+    throw new Error("Invalid synthetic apply receipt proof evidence.");
+  if (Buffer.byteLength(stableJson(evidence), "utf8") > 8192)
+    throw new Error("Synthetic apply receipt proof evidence is too large.");
+}
+
+export async function readSyntheticApplyReceiptWithProofInTransaction(
+  tx: TransactionSql,
+  input: { batchId: string; entryId: string; sequence: number },
+) {
+  const rows = await tx.unsafe<RawReceiptWithApplyProof[]>(
+    `SELECT r.*,
+            p.batch_id AS proof_batch_id,
+            p.sequence AS proof_sequence,
+            p.entry_id AS proof_entry_id,
+            p.request_id AS proof_request_id,
+            p.lease_fence AS proof_lease_fence,
+            p.canonical_apply_hash AS proof_canonical_apply_hash,
+            p.evidence AS proof_evidence,
+            p.created_at AS proof_created_at
+       FROM import_operation_receipts r
+       LEFT JOIN import_apply_receipt_proofs p
+         ON p.batch_id = r.batch_id
+        AND p.sequence = r.sequence
+        AND p.entry_id = r.entry_id
+      WHERE r.batch_id=$1
+        AND r.operation='apply'
+        AND r.entry_id=$2
+        AND r.sequence=$3`,
+    [input.batchId, input.entryId, input.sequence],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const proof = row.proof_batch_id
+    ? mapApplyReceiptProof({
+        batch_id: row.proof_batch_id,
+        sequence: row.proof_sequence!,
+        entry_id: row.proof_entry_id!,
+        request_id: row.proof_request_id!,
+        lease_fence: row.proof_lease_fence!,
+        canonical_apply_hash: row.proof_canonical_apply_hash!,
+        evidence: row.proof_evidence!,
+        created_at: row.proof_created_at!,
+      })
+    : null;
+  return { receipt: mapReceipt(row), proof };
+}
+
+export async function assertSyntheticApplyReceiptProofInTransaction(
+  tx: TransactionSql,
+  input: { batchId: string; entryId: string; sequence: number },
+) {
+  const result = await readSyntheticApplyReceiptWithProofInTransaction(
+    tx,
+    input,
+  );
+  if (
+    !result ||
+    !result.proof ||
+    result.proof.requestId !== result.receipt.requestId ||
+    result.proof.canonicalApplyHash !== result.receipt.receiptChecksum
+  )
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
+  return result;
+}
+
 function assertPlanAuthority(plan: SyntheticImportPlan) {
   if (
     plan.batch.sourceFingerprint !== M26_SYNTHETIC_SOURCE_FINGERPRINT ||
@@ -327,7 +472,11 @@ export async function beginSyntheticApplyInTransaction(
 }
 
 export class SyntheticImportLeaseError extends Error {
-  readonly code: "lease-expired" | "stale-fence" | "batch-conflict";
+  readonly code:
+    | "lease-expired"
+    | "stale-fence"
+    | "batch-conflict"
+    | "incomplete-apply-proof";
 
   constructor(code: SyntheticImportLeaseError["code"]) {
     super(code);
@@ -617,9 +766,37 @@ export async function recordSyntheticOperationReceiptInTransaction(
     beforeFingerprint?: string | null;
     afterFingerprint?: string | null;
     reasonCode?: string | null;
+    evidence: Record<string, unknown>;
   },
 ) {
   await assertSyntheticBatchLeaseInTransaction(tx, input);
+  if (input.operation !== "apply")
+    throw new SyntheticImportLeaseError("batch-conflict");
+  const proofInput = {
+    batchId: input.batchId,
+    sequence: input.sequence,
+    entryId: input.entryId,
+    requestId: input.requestId,
+    result: input.result,
+    beforeFingerprint: input.beforeFingerprint ?? null,
+    afterFingerprint: input.afterFingerprint ?? null,
+    reasonCode: input.reasonCode ?? null,
+  };
+  if (
+    input.receiptChecksum !==
+    receiptChecksum({
+      batchId: input.batchId,
+      operation: "apply",
+      sequence: input.sequence,
+      entryId: input.entryId,
+      result: input.result,
+      beforeFingerprint: input.beforeFingerprint ?? null,
+      afterFingerprint: input.afterFingerprint ?? null,
+      reasonCode: input.reasonCode ?? null,
+    })
+  )
+    throw new SyntheticImportLeaseError("batch-conflict");
+  assertApplyReceiptEvidence(input.evidence, proofInput);
   const entryRows = await tx.unsafe<RawEntry[]>(
     "SELECT * FROM import_ledger_entries WHERE batch_id=$1 AND id=$2 AND sequence=$3 FOR SHARE",
     [input.batchId, input.entryId, input.sequence],
@@ -641,9 +818,38 @@ export async function recordSyntheticOperationReceiptInTransaction(
       input.receiptChecksum,
     ],
   );
-  if (rows[0]) return mapReceipt(rows[0]);
-  const replay = await tx.unsafe<RawReceipt[]>(
-    "SELECT * FROM import_operation_receipts WHERE batch_id=$1 AND operation=$2 AND entry_id=$3 FOR UPDATE",
+  if (rows[0]) {
+    await tx.unsafe(
+      "INSERT INTO import_apply_receipt_proofs (batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)",
+      [
+        input.batchId,
+        input.sequence,
+        input.entryId,
+        input.requestId,
+        input.leaseFence,
+        input.receiptChecksum,
+        tx.json(input.evidence as postgres.JSONValue),
+      ],
+    );
+    return mapReceipt(rows[0]);
+  }
+  const replay = await tx.unsafe<RawReceiptWithApplyProof[]>(
+    `SELECT r.*,
+            p.batch_id AS proof_batch_id,
+            p.sequence AS proof_sequence,
+            p.entry_id AS proof_entry_id,
+            p.request_id AS proof_request_id,
+            p.lease_fence AS proof_lease_fence,
+            p.canonical_apply_hash AS proof_canonical_apply_hash,
+            p.evidence AS proof_evidence,
+            p.created_at AS proof_created_at
+       FROM import_operation_receipts r
+       LEFT JOIN import_apply_receipt_proofs p
+         ON p.batch_id = r.batch_id
+        AND p.sequence = r.sequence
+        AND p.entry_id = r.entry_id
+      WHERE r.batch_id=$1 AND r.operation=$2 AND r.entry_id=$3
+      FOR UPDATE OF r`,
     [input.batchId, input.operation, input.entryId],
   );
   const existing = replay[0] ? mapReceipt(replay[0]) : undefined;
@@ -653,6 +859,25 @@ export async function recordSyntheticOperationReceiptInTransaction(
     existing.requestId !== input.requestId
   )
     throw new SyntheticImportLeaseError("batch-conflict");
+  const replayProof = replay[0]?.proof_batch_id
+    ? mapApplyReceiptProof({
+        batch_id: replay[0].proof_batch_id,
+        sequence: replay[0].proof_sequence!,
+        entry_id: replay[0].proof_entry_id!,
+        request_id: replay[0].proof_request_id!,
+        lease_fence: replay[0].proof_lease_fence!,
+        canonical_apply_hash: replay[0].proof_canonical_apply_hash!,
+        evidence: replay[0].proof_evidence!,
+        created_at: replay[0].proof_created_at!,
+      })
+    : null;
+  if (
+    !replayProof ||
+    replayProof.requestId !== existing.requestId ||
+    replayProof.canonicalApplyHash !== existing.receiptChecksum ||
+    stableJson(replayProof.evidence) !== stableJson(input.evidence)
+  )
+    throw new SyntheticImportLeaseError("incomplete-apply-proof");
   return existing;
 }
 
