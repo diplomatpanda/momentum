@@ -186,7 +186,7 @@ test("captures a synthetic non-Mock run_accepted artifact without provider use",
     await page.goto(`/quests/projects/${project.id}`);
     const trail = page.getByRole("region", { name: "Completion trail" });
     await expect(trail).toBeVisible();
-    await expect(trail.getByText("accepted", { exact: false })).toBeVisible();
+    await expect(trail.getByText(/accepted\s*·/)).toBeVisible();
     await expect(trail.getByRole("link", { name: "Open run" })).toHaveAttribute(
       "href",
       `/runs/${runId}`,
