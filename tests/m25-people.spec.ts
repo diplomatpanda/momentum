@@ -6,6 +6,7 @@ test.beforeEach(async ({ baseURL }, testInfo) => {
   test.skip(
     !isLocalTestTarget(baseURL) ||
       !process.env.DATABASE_URL ||
+      process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL ||
       (!nativeEditorJourney && testInfo.project.name !== "desktop"),
     "M25 people API tests require one local disposable database run.",
   );
@@ -403,6 +404,12 @@ test("native People editor keeps same-name identities separate on desktop and ph
     "M25 People editor journey requires one local disposable database run.",
   );
   const displayName = `M25 UI Person ${id()}`;
+  await page.addInitScript(() => {
+    Object.defineProperty(globalThis.crypto, "randomUUID", {
+      value: undefined,
+      configurable: true,
+    });
+  });
   await page.goto("/library?view=people");
   await expect(page.getByRole("tab", { name: "People" })).toHaveAttribute(
     "aria-selected",
