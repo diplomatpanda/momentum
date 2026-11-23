@@ -269,7 +269,7 @@ export async function submitGuide(input: GuideInput) {
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${input.requestId},131))`;
     const [existing] =
       await tx`SELECT ar.*,r.id AS run_id,r.request_id AS run_request_id
-      FROM assistant_requests ar LEFT JOIN agent_runs r ON r.assistant_request_id=ar.id
+      FROM assistant_requests ar LEFT JOIN agent_runs r ON r.assistant_request_id=ar.id AND r.owner_key=ar.owner_key
       WHERE ar.request_id=${input.requestId} AND ar.owner_key='local'
       ORDER BY r.created_at DESC NULLS LAST LIMIT 1`;
     if (existing) {
@@ -415,7 +415,8 @@ export async function getAssistantRunDetail(
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [run] =
       await tx`SELECT r.*,a.name AS agent_name,ar.request_id AS assistant_request_id_logical,ar.question,ar.scope AS request_scope,ar.created_at AS request_created_at
-      FROM agent_runs r JOIN agents a ON a.id=r.agent_id JOIN assistant_requests ar ON ar.id=r.assistant_request_id
+      FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+      JOIN assistant_requests ar ON ar.id=r.assistant_request_id AND ar.owner_key=r.owner_key
       WHERE r.id=${id} AND r.run_kind='assistant_guide' AND r.owner_key='local' AND a.owner_key='local'`;
     if (!run) return null;
     const output = await readRunOutput(tx, id);
@@ -495,7 +496,10 @@ export async function getAssistantRequestHistory(limit = 20) {
   const { sql } = getDb();
   const rows = await sql`SELECT ar.id,ar.request_id,ar.question,ar.created_at,
     r.id AS run_id,r.status,r.review_state,r.created_at AS run_created_at
-    FROM assistant_requests ar LEFT JOIN LATERAL (SELECT * FROM agent_runs WHERE assistant_request_id=ar.id ORDER BY created_at DESC,id DESC LIMIT 1) r ON TRUE
+    FROM assistant_requests ar LEFT JOIN LATERAL (
+      SELECT * FROM agent_runs WHERE assistant_request_id=ar.id AND owner_key=ar.owner_key
+      ORDER BY created_at DESC,id DESC LIMIT 1
+    ) r ON TRUE
     WHERE ar.owner_key='local' ORDER BY ar.created_at DESC,ar.id DESC LIMIT ${Math.min(Math.max(limit, 1), 50)}`;
   return rows.map((row) => ({
     id: String(row.id),

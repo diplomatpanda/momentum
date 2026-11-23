@@ -8,11 +8,14 @@ CREATE TABLE assistant_requests (
   fingerprint TEXT NOT NULL CHECK (fingerprint ~ '^[a-f0-9]{64}$'),
   destination TEXT NOT NULL DEFAULT 'mock' CHECK (destination = 'mock'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT assistant_requests_owner_id_key UNIQUE (owner_key, id)
 );
 
 ALTER TABLE agent_runs
-  ADD COLUMN assistant_request_id UUID REFERENCES assistant_requests(id) ON DELETE CASCADE;
+  ADD COLUMN assistant_request_id UUID,
+  ADD CONSTRAINT agent_runs_assistant_owner_fk FOREIGN KEY (owner_key, assistant_request_id)
+    REFERENCES assistant_requests(owner_key, id) ON DELETE CASCADE;
 
 ALTER TABLE agent_runs DROP CONSTRAINT IF EXISTS agent_runs_kind_target_check;
 ALTER TABLE agent_runs DROP CONSTRAINT IF EXISTS agent_runs_run_kind_check;

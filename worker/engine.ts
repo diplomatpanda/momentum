@@ -49,7 +49,7 @@ async function processAssistantCandidate(
     (RunRow & { assistant_request_id: string; question: string })[]
   >`
     SELECT r.*, ar.question
-    FROM agent_runs r JOIN assistant_requests ar ON ar.id=r.assistant_request_id
+    FROM agent_runs r JOIN assistant_requests ar ON ar.id=r.assistant_request_id AND ar.owner_key=r.owner_key
     WHERE r.id=${candidate.id} AND r.run_kind='assistant_guide' AND r.owner_key='local'
       AND r.status IN ('queued','running') AND r.next_step_at <= now()
     FOR UPDATE OF r`;

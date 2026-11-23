@@ -15,6 +15,36 @@ function fixtureReady(
   );
 }
 
+test("Movement runs cannot bind a request belonging to another owner", async ({
+  baseURL,
+}, testInfo) => {
+  test.skip(
+    !fixtureReady(baseURL, testInfo),
+    "Use a disposable local database and the Movement fixture worker.",
+  );
+  const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 1 });
+  const requestId = crypto.randomUUID();
+  const requestRowId = crypto.randomUUID();
+  const owner = `fixture-${requestId}`;
+  try {
+    const [movement] =
+      await sql`SELECT id FROM agents WHERE owner_key='local' AND template_id='movement'`;
+    expect(movement).toBeTruthy();
+    await sql`INSERT INTO assistant_requests(id,owner_key,request_id,question,fingerprint)
+      VALUES(${requestRowId},${owner},${requestId},'Synthetic foreign-owner request',${"a".repeat(64)})`;
+    await expect(
+      sql`INSERT INTO agent_runs(id,owner_key,assistant_request_id,agent_id,request_id,run_kind,scenario,status)
+        VALUES(${crypto.randomUUID()},'local',${requestRowId},${movement.id},${crypto.randomUUID()},'assistant_guide','draft','cancelled')`,
+    ).rejects.toMatchObject({
+      code: "23503",
+      constraint_name: "agent_runs_assistant_owner_fk",
+    });
+  } finally {
+    await sql`DELETE FROM assistant_requests WHERE id=${requestRowId} AND owner_key=${owner}`;
+    await sql.end();
+  }
+});
+
 test("Movement guide replays one request, cites selected evidence, and never writes workspace records", async ({
   baseURL,
   request,
