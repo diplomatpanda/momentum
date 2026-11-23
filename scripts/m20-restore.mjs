@@ -719,6 +719,23 @@ export async function buildRestorePlan(bundleDirectory) {
         a.record.sourceKey.localeCompare(b.record.sourceKey) ||
         byStableId(a, b),
     );
+  const unsupportedMediaAttachments = mediaAttachments
+    .filter((row) => {
+      const contentRefs = row.record.sourceRefs.filter(
+        (ref) => ref.type === "content_item",
+      );
+      return (
+        contentRefs.length !== 1 ||
+        row.record.sourceRefs.some((ref) => ref.type !== "content_item")
+      );
+    })
+    .map((row) => ({
+      id: row.id,
+      sourceRefs: row.record.sourceRefs,
+      status: "unsupported_m24_media_source_refs",
+      reason:
+        "media source references include provenance that the current destination schema cannot persist losslessly",
+    }));
   const orderedRows = RESTORE_ORDER.flatMap((type) => {
     const typeRows = grouped(rows, type);
     if (type === "attempt") return sortAttempts(typeRows);
@@ -748,6 +765,7 @@ export async function buildRestorePlan(bundleDirectory) {
     orderedRows,
     pendingAttachments,
     mediaAttachments,
+    unsupportedMediaAttachments,
     grouping,
     noteRelations,
     counts: validated.counts,
@@ -764,6 +782,7 @@ export async function dryRunRestore(bundleDirectory) {
     noteRelations: plan.noteRelations,
     restoreOrder: RESTORE_ORDER,
     pendingAttachments: plan.pendingAttachments,
+    unsupportedMediaAttachments: plan.unsupportedMediaAttachments,
     mediaAttachments: plan.mediaAttachments.map((row) => ({
       id: row.id,
       sourceKey: row.record.sourceKey,
@@ -1596,6 +1615,12 @@ export async function restoreToDisposable({
     await import("../tests/disposable-database.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const plan = await buildRestorePlan(bundleDirectory);
+  if (plan.unsupportedMediaAttachments.length) {
+    const first = plan.unsupportedMediaAttachments[0];
+    throw new Error(
+      `unsupported M24 media source references require an M24 persistence extension: ${first.id}`,
+    );
+  }
   const capabilities = await state.begin((tx) =>
     assertDisposableDestination(tx, state),
   );
