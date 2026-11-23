@@ -901,7 +901,7 @@ async function assertDisposableDestination(tx, state) {
   ];
   const hasCollectionsSchema =
     canonicalJson(migrationIds) ===
-    canonicalJson([...interactionsMigrationIds, COLLECTIONS_MIGRATION]) ||
+      canonicalJson([...interactionsMigrationIds, COLLECTIONS_MIGRATION]) ||
     canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds);
   const hasLedgerSchema =
     canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds);

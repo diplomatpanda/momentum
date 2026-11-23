@@ -817,12 +817,14 @@ export const importLedgerEntries = pgTable(
       .$type<Record<string, unknown>>()
       .notNull()
       .default({}),
-    beforeSnapshot: jsonb("before_snapshot").$type<
-      Record<string, unknown> | null
-    >(),
-    afterSnapshot: jsonb("after_snapshot").$type<
-      Record<string, unknown> | null
-    >(),
+    beforeSnapshot: jsonb("before_snapshot").$type<Record<
+      string,
+      unknown
+    > | null>(),
+    afterSnapshot: jsonb("after_snapshot").$type<Record<
+      string,
+      unknown
+    > | null>(),
     reasonCode: text("reason_code"),
     reasonEvidence: jsonb("reason_evidence")
       .$type<Record<string, unknown>>()
@@ -941,9 +943,11 @@ export const importOperationReceipts = pgTable(
         importLedgerEntries.sequence,
       ],
     }),
-    operationEntryIdx: unique(
-      "import_receipts_batch_operation_entry_idx",
-    ).on(table.batchId, table.operation, table.entryId),
+    operationEntryIdx: unique("import_receipts_batch_operation_entry_idx").on(
+      table.batchId,
+      table.operation,
+      table.entryId,
+    ),
     operationSequenceIdx: unique(
       "import_receipts_batch_operation_sequence_idx",
     ).on(table.batchId, table.operation, table.sequence),
