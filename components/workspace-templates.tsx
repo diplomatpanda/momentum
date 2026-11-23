@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 import { useRouter } from "next/navigation";
 import type { ProjectTemplate, QuestTemplate } from "../lib/db/templates";
 import type { Project } from "../lib/workspace";
@@ -23,6 +29,20 @@ type OpenTemplateForm = {
   opener: HTMLElement | null;
 } | null;
 
+const PENDING_APPLY_STORAGE_KEY = "momentum:template-apply-intent:v1";
+
+export type PendingApplyIntent = {
+  mode: "project" | "quest";
+  templateId: string;
+  templateVersion: number;
+  targetProjectId: string | null;
+  targetProjectVersion: number | null;
+  requestId: string;
+  projectRequestId?: string;
+  questRequestIds: string[];
+  childTemplateIds: string[];
+};
+
 export function WorkspaceTemplates({
   projectTemplates,
   questTemplates,
@@ -34,10 +54,46 @@ export function WorkspaceTemplates({
     id: string;
     version: number;
     opener: HTMLElement | null;
+    pendingIntent?: PendingApplyIntent;
   } | null>(null);
+  const [pendingIntent, setPendingIntent] = useState<PendingApplyIntent | null>(
+    null,
+  );
   const closeForm = useCallback(() => setForm(null), []);
   const closePreview = useCallback(() => setPreview(null), []);
   const router = useRouter();
+  const rememberPendingIntent = useCallback((intent: ApplyIntent | null) => {
+    const pending = intent ? toPendingApplyIntent(intent) : null;
+    setPendingIntent(pending);
+    if (typeof window === "undefined") return;
+    if (pending) {
+      window.sessionStorage.setItem(
+        PENDING_APPLY_STORAGE_KEY,
+        JSON.stringify(pending),
+      );
+    } else {
+      window.sessionStorage.removeItem(PENDING_APPLY_STORAGE_KEY);
+    }
+  }, []);
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      const pending = readPendingApplyIntent();
+      if (pending) setPendingIntent(pending);
+    });
+  }, []);
+  const reopenPending = useCallback(
+    (event: MouseEvent<HTMLButtonElement>) => {
+      if (!pendingIntent) return;
+      setPreview({
+        mode: pendingIntent.mode,
+        id: pendingIntent.templateId,
+        version: pendingIntent.templateVersion,
+        opener: event.currentTarget,
+        pendingIntent,
+      });
+    },
+    [pendingIntent],
+  );
   return (
     <section className="workspace-panel" aria-labelledby="templates-heading">
       <div className="workspace-heading">
@@ -69,6 +125,21 @@ export function WorkspaceTemplates({
           </button>
         </div>
       </div>
+      {pendingIntent && (
+        <div className="workspace-notice" role="alert">
+          <p>
+            An apply request is unresolved. Reopen it to retry the exact saved
+            request before starting anything new.
+          </p>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={reopenPending}
+          >
+            Reopen exact apply
+          </button>
+        </div>
+      )}
       {!projectTemplates.length && !questTemplates.length ? (
         <p>
           No templates yet. Save an ordered starting point when it is useful.
@@ -81,12 +152,24 @@ export function WorkspaceTemplates({
               label="Project template"
               title={template.name}
               detail={`${template.quests.length} ordered quest${template.quests.length === 1 ? "" : "s"}`}
+              disabled={Boolean(
+                pendingIntent &&
+                (pendingIntent.mode !== "project" ||
+                  pendingIntent.templateId !== template.id ||
+                  pendingIntent.templateVersion !== template.version),
+              )}
               onPreview={(opener) =>
                 setPreview({
                   mode: "project",
                   id: template.id,
                   version: template.version,
                   opener,
+                  pendingIntent:
+                    pendingIntent?.mode === "project" &&
+                    pendingIntent.templateId === template.id &&
+                    pendingIntent.templateVersion === template.version
+                      ? pendingIntent
+                      : undefined,
                 })
               }
             />
@@ -97,12 +180,24 @@ export function WorkspaceTemplates({
               label="Quest template"
               title={template.title}
               detail="Standalone or add to an active project"
+              disabled={Boolean(
+                pendingIntent &&
+                (pendingIntent.mode !== "quest" ||
+                  pendingIntent.templateId !== template.id ||
+                  pendingIntent.templateVersion !== template.version),
+              )}
               onPreview={(opener) =>
                 setPreview({
                   mode: "quest",
                   id: template.id,
                   version: template.version,
                   opener,
+                  pendingIntent:
+                    pendingIntent?.mode === "quest" &&
+                    pendingIntent.templateId === template.id &&
+                    pendingIntent.templateVersion === template.version
+                      ? pendingIntent
+                      : undefined,
                 })
               }
             />
@@ -188,6 +283,8 @@ export function WorkspaceTemplates({
           templateVersion={preview.version}
           opener={preview.opener}
           projects={projects}
+          pendingIntent={preview.pendingIntent}
+          onPendingIntent={rememberPendingIntent}
           onClose={closePreview}
         />
       )}
@@ -199,11 +296,13 @@ function TemplateCard({
   label,
   title,
   detail,
+  disabled,
   onPreview,
 }: {
   label: string;
   title: string;
   detail: string;
+  disabled?: boolean;
   onPreview: (opener: HTMLElement) => void;
 }) {
   return (
@@ -216,6 +315,7 @@ function TemplateCard({
       <button
         className="secondary-button"
         type="button"
+        disabled={disabled}
         onClick={(event) => onPreview(event.currentTarget)}
       >
         Preview and apply<span className="sr-only"> {title}</span>
@@ -255,12 +355,123 @@ type ApplyIntent = {
   };
 };
 
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function toPendingApplyIntent(intent: ApplyIntent): PendingApplyIntent {
+  const payload = intent.payload;
+  return {
+    mode: intent.previewIdentity.mode,
+    templateId: intent.previewIdentity.templateId,
+    templateVersion: intent.previewIdentity.templateVersion,
+    targetProjectId: intent.previewIdentity.targetProjectId,
+    targetProjectVersion: intent.previewIdentity.targetProjectVersion,
+    childTemplateIds: intent.previewIdentity.childTemplateIds,
+    requestId: String(payload.requestId),
+    ...(payload.projectRequestId
+      ? { projectRequestId: String(payload.projectRequestId) }
+      : {}),
+    questRequestIds: (payload.questRequestIds as string[]).map(String),
+  };
+}
+
+function fromPendingApplyIntent(pending: PendingApplyIntent): ApplyIntent {
+  return {
+    payload: {
+      requestId: pending.requestId,
+      mode: pending.mode,
+      templateVersion: pending.templateVersion,
+      ...(pending.projectRequestId
+        ? { projectRequestId: pending.projectRequestId }
+        : {}),
+      questRequestIds: pending.questRequestIds,
+      ...(pending.targetProjectId
+        ? {
+            targetProjectId: pending.targetProjectId,
+            targetProjectVersion: pending.targetProjectVersion,
+          }
+        : {}),
+    },
+    previewIdentity: {
+      ...pending,
+      children: [],
+    },
+  };
+}
+
+function readPendingApplyIntent(): PendingApplyIntent | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const parsed: unknown = JSON.parse(
+      window.sessionStorage.getItem(PENDING_APPLY_STORAGE_KEY) ?? "null",
+    );
+    if (!parsed || typeof parsed !== "object") return null;
+    const value = parsed as Record<string, unknown>;
+    const ids = [
+      value.templateId,
+      value.requestId,
+      value.targetProjectId,
+      value.projectRequestId,
+      ...(Array.isArray(value.questRequestIds) ? value.questRequestIds : []),
+      ...(Array.isArray(value.childTemplateIds) ? value.childTemplateIds : []),
+    ];
+    if (
+      (value.mode !== "project" && value.mode !== "quest") ||
+      typeof value.templateId !== "string" ||
+      typeof value.requestId !== "string" ||
+      !UUID.test(value.templateId) ||
+      !UUID.test(value.requestId) ||
+      (value.mode === "project" &&
+        (typeof value.projectRequestId !== "string" ||
+          !UUID.test(value.projectRequestId))) ||
+      (value.mode === "quest" && value.projectRequestId != null) ||
+      typeof value.templateVersion !== "number" ||
+      !Number.isSafeInteger(value.templateVersion) ||
+      value.templateVersion < 1 ||
+      !ids.every(
+        (item) => item == null || (typeof item === "string" && UUID.test(item)),
+      ) ||
+      (value.targetProjectId != null && value.targetProjectVersion == null) ||
+      (value.targetProjectVersion != null &&
+        (typeof value.targetProjectVersion !== "number" ||
+          !Number.isSafeInteger(value.targetProjectVersion) ||
+          value.targetProjectVersion < 1)) ||
+      !Array.isArray(value.questRequestIds) ||
+      (value.mode === "quest" && value.questRequestIds.length !== 1) ||
+      !value.questRequestIds.every(
+        (item) => typeof item === "string" && UUID.test(item),
+      ) ||
+      !Array.isArray(value.childTemplateIds) ||
+      !value.childTemplateIds.every(
+        (item) => typeof item === "string" && UUID.test(item),
+      )
+    )
+      return null;
+    return {
+      mode: value.mode,
+      templateId: value.templateId as string,
+      templateVersion: value.templateVersion as number,
+      targetProjectId: (value.targetProjectId as string | null) ?? null,
+      targetProjectVersion:
+        (value.targetProjectVersion as number | null) ?? null,
+      requestId: value.requestId as string,
+      projectRequestId: value.projectRequestId as string | undefined,
+      questRequestIds: value.questRequestIds as string[],
+      childTemplateIds: value.childTemplateIds as string[],
+    };
+  } catch {
+    return null;
+  }
+}
+
 function TemplatePreview({
   mode,
   templateId,
   templateVersion,
   opener,
   projects,
+  pendingIntent,
+  onPendingIntent,
   onClose,
 }: {
   mode: "project" | "quest";
@@ -268,27 +479,26 @@ function TemplatePreview({
   templateVersion: number;
   opener: HTMLElement | null;
   projects: Project[];
+  pendingIntent?: PendingApplyIntent;
+  onPendingIntent: (intent: ApplyIntent | null) => void;
   onClose: () => void;
 }) {
-  const [targetProjectId, setTargetProjectId] = useState("");
+  const [targetProjectId, setTargetProjectId] = useState(
+    pendingIntent?.targetProjectId ?? "",
+  );
   const [body, setBody] = useState<PreviewBody | null>(null);
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [applyFailure, setApplyFailure] = useState<
-    "ambiguous" | "stale" | null
+    "ambiguous" | "stale" | "conflict" | null
   >(null);
-  const applyRequest = useRef<ApplyIntent | null>(null);
-  const applyFailureRef = useRef<"ambiguous" | "stale" | null>(null);
+  const applyRequest = useRef<ApplyIntent | null>(
+    pendingIntent ? fromPendingApplyIntent(pendingIntent) : null,
+  );
   const router = useRouter();
-  useEffect(() => {
-    applyFailureRef.current = applyFailure;
-  }, [applyFailure]);
-  const close = useCallback(() => {
-    if (applyFailureRef.current === "ambiguous") return;
-    onClose();
-  }, [onClose]);
+  const close = useCallback(() => onClose(), [onClose]);
   const loadPreview = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -301,17 +511,43 @@ function TemplatePreview({
         {
           mode,
           templateVersion,
-          ...(mode === "quest" && targetProjectId ? { targetProjectId } : {}),
+          ...(mode === "quest" && targetProjectId
+            ? {
+                targetProjectId,
+                ...(applyRequest.current?.previewIdentity.targetProjectId ===
+                  targetProjectId &&
+                applyRequest.current.previewIdentity.targetProjectVersion !=
+                  null
+                  ? {
+                      targetProjectVersion:
+                        applyRequest.current.previewIdentity
+                          .targetProjectVersion,
+                    }
+                  : {}),
+              }
+            : {}),
         },
       );
       setBody(result as PreviewBody);
     } catch (failure) {
       setBody(null);
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : "Preview could not be loaded.",
-      );
+      const stale =
+        failure instanceof WorkspaceWriteError &&
+        failure.status === 409 &&
+        (failure.message ===
+          "The target project changed. Review the latest version." ||
+          failure.message ===
+            "This template changed. Review the latest version.");
+      if (stale) {
+        setApplyFailure("stale");
+        setError("The preview is stale. Refresh it before applying.");
+      } else {
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : "Preview could not be loaded.",
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -342,7 +578,19 @@ function TemplatePreview({
     const prior = applyRequest.current;
     const applyIdentity =
       prior &&
-      JSON.stringify(prior.previewIdentity) === JSON.stringify(previewIdentity)
+      prior.previewIdentity.mode === previewIdentity.mode &&
+      prior.previewIdentity.templateId === previewIdentity.templateId &&
+      prior.previewIdentity.templateVersion ===
+        previewIdentity.templateVersion &&
+      prior.previewIdentity.targetProjectId ===
+        previewIdentity.targetProjectId &&
+      prior.previewIdentity.targetProjectVersion ===
+        previewIdentity.targetProjectVersion &&
+      JSON.stringify(prior.previewIdentity.childTemplateIds) ===
+        JSON.stringify(previewIdentity.childTemplateIds) &&
+      (prior.previewIdentity.children.length === 0 ||
+        JSON.stringify(prior.previewIdentity.children) ===
+          JSON.stringify(previewIdentity.children))
         ? prior
         : {
             previewIdentity,
@@ -358,12 +606,14 @@ function TemplatePreview({
             },
           };
     applyRequest.current = applyIdentity;
+    onPendingIntent(applyIdentity);
     try {
       const result = await workspaceWrite(
         `/api/templates/${templateId}/apply`,
         "POST",
         applyIdentity.payload,
       );
+      onPendingIntent(null);
       if (result.projectId) router.push(`/quests/projects/${result.projectId}`);
       else if (result.questIds?.[0])
         router.push(`/quests/${result.questIds[0]}`);
@@ -388,7 +638,11 @@ function TemplatePreview({
             : "The result is unknown. Retry the exact apply before refreshing.",
         );
       } else {
-        setApplyFailure(null);
+        setApplyFailure(
+          failure instanceof WorkspaceWriteError && failure.status === 409
+            ? "conflict"
+            : null,
+        );
         setError(
           failure instanceof Error
             ? failure.message
@@ -446,7 +700,7 @@ function TemplatePreview({
               Refresh preview
             </button>
           )}
-          {applyFailure === "ambiguous" && (
+          {(applyFailure === "ambiguous" || applyFailure === "conflict") && (
             <button
               type="button"
               className="secondary-button"

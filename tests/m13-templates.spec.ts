@@ -351,16 +351,27 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
       .getByRole("button", { name: "Apply reviewed template", exact: true })
       .click();
     await expect(phonePreview.getByText("preview is stale")).toBeVisible();
-    await phonePreview
+    await page.keyboard.press("Escape");
+    await expect(phonePreview).toHaveCount(0);
+    const reopen = page.getByRole("button", {
+      name: "Reopen exact apply",
+      exact: true,
+    });
+    await reopen.click();
+    const reopened = page.getByRole("dialog", {
+      name: "Review template preview",
+    });
+    await expect(reopened.getByText("preview is stale")).toBeVisible();
+    await reopened
       .getByRole("button", { name: "Refresh preview", exact: true })
       .click();
     await expect(
-      phonePreview.getByRole("button", {
+      reopened.getByRole("button", {
         name: "Apply reviewed template",
         exact: true,
       }),
     ).toBeEnabled();
-    await phonePreview
+    await reopened
       .getByRole("button", { name: "Apply reviewed template", exact: true })
       .click();
     await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
@@ -376,6 +387,12 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
       projectId: project.id,
       sourceTemplate: { kind: "quest" },
     });
+    const overview = (
+      await (await request.get(`/api/projects/${project.id}`)).json()
+    ).quests as Array<{ title: string }>;
+    expect(
+      overview.filter((item) => item.title === templateTitle),
+    ).toHaveLength(1);
   } finally {
     const current = (
       await (await request.get(`/api/projects/${project.id}`)).json()
@@ -454,10 +471,20 @@ test("template apply replays every request identity after a lost response", asyn
       .getByRole("button", { name: "Apply reviewed template", exact: true })
       .click();
     await expect(preview.getByText("Simulated lost response.")).toBeVisible();
-    await preview
-      .getByRole("button", { name: "Refresh preview", exact: true })
-      .click();
-    await preview
+    await page.keyboard.press("Escape");
+    await expect(preview).toHaveCount(0);
+    await page.goto("/quests");
+    const reopen = page.getByRole("button", {
+      name: "Reopen exact apply",
+      exact: true,
+    });
+    await expect(reopen).toBeVisible();
+    await reopen.click();
+    const reopened = page.getByRole("dialog", {
+      name: "Review template preview",
+    });
+    await expect(reopened.getByText("idea project")).toBeVisible();
+    await reopened
       .getByRole("button", { name: "Apply reviewed template", exact: true })
       .click();
     await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
@@ -471,6 +498,10 @@ test("template apply replays every request identity after a lost response", asyn
     expect(applyRequests[1].targetProjectVersion).toBe(
       applyRequests[0].targetProjectVersion,
     );
+    const overview = (
+      await (await request.get(`/api/projects/${project.id}`)).json()
+    ).quests as Array<{ title: string }>;
+    expect(overview.filter((quest) => quest.title === title)).toHaveLength(1);
   } finally {
     await page.unroute("**/api/templates/*/apply");
     const current = (
