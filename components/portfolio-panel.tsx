@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { requestId } from "./camp";
 import {
   applyPortfolioBatchResult,
@@ -44,6 +44,7 @@ export function PortfolioPanel({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const batchRequestId = useRef<string | null>(null);
 
   if (!portfolio)
     return (
@@ -130,11 +131,13 @@ export function PortfolioPanel({
     setError("");
     setMessage("");
     try {
+      const currentRequestId = batchRequestId.current ?? requestId();
+      batchRequestId.current = currentRequestId;
       const response = await fetch("/api/portfolio/batch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          requestId: requestId(),
+          requestId: currentRequestId,
           operations: buildPortfolioOperations(portfolio, drafts, selected),
         }),
       });
@@ -143,6 +146,7 @@ export function PortfolioPanel({
       if (!body || (!response.ok && !body.outcome)) {
         throw new Error(body?.error ?? "Could not save portfolio changes.");
       }
+      batchRequestId.current = null;
       const next = applyPortfolioBatchResult(portfolio, drafts, selected, body);
       setPortfolio(next.view);
       setDrafts(next.drafts);
