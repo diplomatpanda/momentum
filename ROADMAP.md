@@ -92,7 +92,7 @@ parallel first tasks and release evidence. Each linked brief records its scope a
 | [M10 · Maintainability](docs/planning/m10-maintainability.md) | **Complete.** Verify durable capture through reconnect and update, and recover stale run reviews. |
 | [M11 · PWA and offline work](docs/planning/m11-offline-work.md) | **Complete.** Read selected projects and quests offline alongside the capture outbox. |
 | [M12 · Project continuity (complete)](docs/planning/m12-project-continuity.md) | **Complete.** Reopen a project to see its goal, state, checkpoint, linked sources, milestones, and next eligible quest. |
-| [M13 · Quest planning](docs/planning/m13-quest-planning.md) | Break down work, repeat useful routines and plan across projects. |
+| [M13 · Quest planning](docs/planning/m13-quest-planning.md) | Dependencies, grouping, and reviewed templates are live. Recurrence and portfolio planning remain open. |
 | [M15 · UX and accessibility](docs/planning/m15-ux-accessibility.md) | Complete five core journeys with touch, keyboard or assistive technology. |
 | [M16 · Everyday friction](docs/planning/m16-friction.md) | **Complete.** Capture to a quest draft in one action, resume from Hideout, and open a pending review from its project. |
 | [M17 · Movement assistant](docs/planning/m17-movement.md) | Ask a sourced question, request a briefing or review a proposed quest breakdown. |
