@@ -7,11 +7,8 @@ import {
   interactionError,
   parseCreateRelationship,
 } from "../../../../../lib/db/people-interactions-http";
-import {
-  isItemId,
-  readJsonBody,
-  rejectCrossOriginWrite,
-} from "../../../../../lib/db/http";
+import { isItemId, rejectCrossOriginWrite } from "../../../../../lib/db/http";
+import { readBoundedJsonBody } from "../../../../../lib/db/people-interactions-http";
 
 export const dynamic = "force-dynamic";
 
@@ -80,7 +77,13 @@ export async function POST(
       { error: "Send a JSON relationship record." },
       { status: 415 },
     );
-  const payload = parseCreateRelationship(await readJsonBody(request));
+  let body: unknown;
+  try {
+    body = await readBoundedJsonBody(request);
+  } catch (error) {
+    return interactionError(error);
+  }
+  const payload = parseCreateRelationship(body);
   if (!payload)
     return Response.json(
       { error: "Provide a request ID and valid relationship target." },

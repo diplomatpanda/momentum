@@ -10,9 +10,9 @@ import {
 import {
   isItemId,
   mutationEntityResponse,
-  readJsonBody,
   rejectCrossOriginWrite,
 } from "../../../../../../lib/db/http";
+import { readBoundedJsonBody } from "../../../../../../lib/db/people-interactions-http";
 
 export const dynamic = "force-dynamic";
 
@@ -56,7 +56,13 @@ export async function PATCH(
       { error: "Send a JSON interaction update." },
       { status: 415 },
     );
-  const payload = parseUpdateInteraction(await readJsonBody(request));
+  let body: unknown;
+  try {
+    body = await readBoundedJsonBody(request);
+  } catch (error) {
+    return interactionError(error);
+  }
+  const payload = parseUpdateInteraction(body);
   if (!payload)
     return Response.json(
       { error: "Provide the current version and valid interaction fields." },

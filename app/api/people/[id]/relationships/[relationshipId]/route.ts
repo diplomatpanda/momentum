@@ -6,9 +6,9 @@ import {
 } from "../../../../../../lib/db/people-interactions-http";
 import {
   isItemId,
-  readJsonBody,
   rejectCrossOriginWrite,
 } from "../../../../../../lib/db/http";
+import { readBoundedJsonBody } from "../../../../../../lib/db/people-interactions-http";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +29,13 @@ export async function DELETE(
       { error: "Send a JSON relationship removal." },
       { status: 415 },
     );
-  const payload = parseRemoveRelationship(await readJsonBody(request));
+  let body: unknown;
+  try {
+    body = await readBoundedJsonBody(request);
+  } catch (error) {
+    return interactionError(error);
+  }
+  const payload = parseRemoveRelationship(body);
   if (!payload)
     return Response.json(
       { error: "Provide a request ID and current relationship version." },

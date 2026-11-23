@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
 
 test.beforeEach(async ({ baseURL }, testInfo) => {
@@ -188,4 +189,214 @@ test("groups relationships and removes a link through versioned HTTP replay", as
   expect(staleRemoval.status()).toBe(409);
   const after = await request.get(`/api/people/${person.id}/relationships`);
   expect((await after.json()).relationships.projects).toEqual([]);
+});
+
+test("rejects malformed, unknown, oversized, cross-origin, and wrong-content writes", async ({
+  request,
+}) => {
+  const personId = id();
+  const interactionPath = `/api/people/${personId}/interactions`;
+  const interactionDetailPath = `${interactionPath}/${id()}`;
+  const relationshipsPath = `/api/people/${personId}/relationships`;
+  const relationshipDetailPath = `${relationshipsPath}/${id()}`;
+  const validInteraction = {
+    requestId: id(),
+    occurredAt: "2026-11-23T15:00:00.000Z",
+    summary: "Bounded test",
+    channel: "note",
+  };
+
+  const malformed = await request.post(interactionPath, {
+    headers: { "content-type": "application/json" },
+    data: "{",
+  });
+  expect(malformed.status()).toBe(400);
+
+  const unknown = await request.post(interactionPath, {
+    data: { ...validInteraction, unexpected: true },
+  });
+  expect(unknown.status()).toBe(400);
+  const unknownProvenance = await request.post(interactionPath, {
+    data: {
+      ...validInteraction,
+      provenance: [
+        {
+          fieldName: "summary",
+          sourceItemId: id(),
+          sourceItemVersion: 1,
+          unexpected: true,
+        },
+      ],
+    },
+  });
+  expect(unknownProvenance.status()).toBe(400);
+  const longBatchKey = await request.post(interactionPath, {
+    data: {
+      ...validInteraction,
+      provenance: [
+        {
+          fieldName: "summary",
+          sourceItemId: id(),
+          sourceItemVersion: 1,
+          importBatchKey: "x".repeat(201),
+        },
+      ],
+    },
+  });
+  expect(longBatchKey.status()).toBe(400);
+  const tooManyProvenance = await request.post(interactionPath, {
+    data: {
+      ...validInteraction,
+      provenance: Array.from({ length: 101 }, () => ({
+        fieldName: "summary",
+        sourceItemId: id(),
+        sourceItemVersion: 1,
+      })),
+    },
+  });
+  expect(tooManyProvenance.status()).toBe(400);
+  const unknownPatch = await request.patch(interactionDetailPath, {
+    data: { version: 1, unexpected: true },
+  });
+  expect(unknownPatch.status()).toBe(400);
+  const unknownRelationship = await request.post(relationshipsPath, {
+    data: {
+      requestId: id(),
+      targetKind: "project",
+      targetId: id(),
+      unexpected: true,
+    },
+  });
+  expect(unknownRelationship.status()).toBe(400);
+  const unknownRemoval = await request.delete(relationshipDetailPath, {
+    data: { requestId: id(), version: 1, unexpected: true },
+  });
+  expect(unknownRemoval.status()).toBe(400);
+
+  const oversized = "x".repeat(70_000);
+  for (const response of [
+    await request.post(interactionPath, {
+      data: { ...validInteraction, summary: oversized },
+    }),
+    await request.patch(interactionDetailPath, {
+      data: { version: 1, summary: oversized },
+    }),
+    await request.post(relationshipsPath, {
+      data: {
+        requestId: id(),
+        targetKind: "project",
+        targetId: id(),
+        padding: oversized,
+      },
+    }),
+    await request.delete(relationshipDetailPath, {
+      data: { requestId: id(), version: 1, padding: oversized },
+    }),
+  ])
+    expect(response.status()).toBe(413);
+
+  const crossOriginRequests = [
+    request.post(interactionPath, {
+      headers: { origin: "https://unrelated.example" },
+      data: validInteraction,
+    }),
+    request.patch(interactionDetailPath, {
+      headers: { origin: "https://unrelated.example" },
+      data: { version: 1, summary: "blocked" },
+    }),
+    request.post(relationshipsPath, {
+      headers: { origin: "https://unrelated.example" },
+      data: { requestId: id(), targetKind: "project", targetId: id() },
+    }),
+    request.delete(relationshipDetailPath, {
+      headers: { origin: "https://unrelated.example" },
+      data: { requestId: id(), version: 1 },
+    }),
+  ];
+  for (const response of await Promise.all(crossOriginRequests))
+    expect(response.status()).toBe(403);
+
+  const wrongContentRequests = [
+    request.post(interactionPath, {
+      headers: { "content-type": "text/plain" },
+      data: JSON.stringify(validInteraction),
+    }),
+    request.patch(interactionDetailPath, {
+      headers: { "content-type": "text/plain" },
+      data: JSON.stringify({ version: 1 }),
+    }),
+    request.post(relationshipsPath, {
+      headers: { "content-type": "text/plain" },
+      data: JSON.stringify({
+        requestId: id(),
+        targetKind: "project",
+        targetId: id(),
+      }),
+    }),
+    request.delete(relationshipDetailPath, {
+      headers: { "content-type": "text/plain" },
+      data: JSON.stringify({ requestId: id(), version: 1 }),
+    }),
+  ];
+  for (const response of await Promise.all(wrongContentRequests))
+    expect(response.status()).toBe(415);
+});
+
+test("rejects foreign-project quests and serializes same-target relationship creates", async ({
+  request,
+}) => {
+  const sql = postgres(process.env.DATABASE_URL!, { max: 1 });
+  try {
+    const person = await createPerson(request);
+    const foreignProjectId = id();
+    const foreignQuestId = id();
+    await sql`
+      INSERT INTO projects
+        (id, owner_key, request_id, name, state, created_at, updated_at)
+      VALUES
+        (${foreignProjectId}, 'synthetic-other', ${id()}, 'Foreign project',
+         'active', now(), now())
+    `;
+    await sql`
+      INSERT INTO quests
+        (id, owner_key, request_id, project_id, title, created_at, updated_at)
+      VALUES
+        (${foreignQuestId}, 'local', ${id()}, ${foreignProjectId},
+         'Foreign-parent quest', now(), now())
+    `;
+    const foreign = await request.post(
+      `/api/people/${person.id}/relationships`,
+      {
+        data: {
+          requestId: id(),
+          targetKind: "quest",
+          targetId: foreignQuestId,
+        },
+      },
+    );
+    expect(foreign.status()).toBe(400);
+
+    const projectResponse = await request.post("/api/projects", {
+      data: { requestId: id(), name: `M25 race project ${id()}` },
+    });
+    expect(projectResponse.status()).toBe(201);
+    const project = (await projectResponse.json()).project as { id: string };
+    const concurrent = await Promise.all(
+      [id(), id()].map((requestId) =>
+        request.post(`/api/people/${person.id}/relationships`, {
+          data: { requestId, targetKind: "project", targetId: project.id },
+        }),
+      ),
+    );
+    expect(concurrent.map((response) => response.status()).sort()).toEqual([
+      200, 201,
+    ]);
+    const grouped = await request.get(`/api/people/${person.id}/relationships`);
+    const matches = (await grouped.json()).relationships.projects.filter(
+      (item: { targetId: string }) => item.targetId === project.id,
+    );
+    expect(matches).toHaveLength(1);
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
 });

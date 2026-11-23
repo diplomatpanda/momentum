@@ -638,8 +638,8 @@ async function requireTarget(
           ? await tx`SELECT id,state FROM projects WHERE id=${id} AND owner_key=${ownerKey} FOR UPDATE`
           : await tx`SELECT id,state FROM projects WHERE id=${id} AND owner_key=${ownerKey}`
         : lock
-          ? await tx`SELECT q.id,p.state AS project_state FROM quests q LEFT JOIN projects p ON p.id=q.project_id WHERE q.id=${id} AND q.owner_key=${ownerKey} FOR UPDATE OF q`
-          : await tx`SELECT q.id,p.state AS project_state FROM quests q LEFT JOIN projects p ON p.id=q.project_id WHERE q.id=${id} AND q.owner_key=${ownerKey}`;
+          ? await tx`SELECT q.id,q.project_id,p.state AS project_state FROM quests q LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key=${ownerKey} WHERE q.id=${id} AND q.owner_key=${ownerKey} AND (q.project_id IS NULL OR p.id IS NOT NULL) FOR UPDATE OF q`
+          : await tx`SELECT q.id,q.project_id,p.state AS project_state FROM quests q LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key=${ownerKey} WHERE q.id=${id} AND q.owner_key=${ownerKey} AND (q.project_id IS NULL OR p.id IS NOT NULL)`;
   if (!rows.length)
     throw new InteractionInputError("The relationship target is unavailable.");
   if (
@@ -651,6 +651,18 @@ async function requireTarget(
     throw new InteractionConflictError(
       "Restore the relationship target before changing links.",
     );
+  if (lock && kind === "quest" && rows[0].project_id) {
+    const [project] =
+      await tx`SELECT id,state FROM projects WHERE id=${rows[0].project_id} AND owner_key=${ownerKey} FOR UPDATE`;
+    if (!project)
+      throw new InteractionInputError(
+        "The relationship target is unavailable.",
+      );
+    if (project.state === "archived")
+      throw new InteractionConflictError(
+        "Restore the relationship target before changing links.",
+      );
+  }
 }
 
 function mapRelationship(row: Record<string, unknown>): RelationshipView {

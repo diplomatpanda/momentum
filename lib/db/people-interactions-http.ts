@@ -9,6 +9,85 @@ import {
 } from "./people-interactions";
 import { isItemId, mutationError } from "./http";
 
+export const MAX_INTERACTION_JSON_BYTES = 64 * 1024;
+const CREATE_INTERACTION_KEYS = new Set([
+  "requestId",
+  "occurredAt",
+  "summary",
+  "channel",
+  "followUpOn",
+  "sourceItemId",
+  "sourceItemVersion",
+  "provenance",
+]);
+const UPDATE_INTERACTION_KEYS = new Set([
+  "version",
+  "occurredAt",
+  "summary",
+  "channel",
+  "followUpOn",
+  "sourceItemId",
+  "sourceItemVersion",
+  "provenance",
+]);
+const CREATE_RELATIONSHIP_KEYS = new Set([
+  "requestId",
+  "targetKind",
+  "targetId",
+]);
+const REMOVE_RELATIONSHIP_KEYS = new Set(["requestId", "version"]);
+const PROVENANCE_KEYS = new Set([
+  "fieldName",
+  "fieldKey",
+  "sourceItemId",
+  "sourceItemVersion",
+  "sourceLocator",
+  "importBatchKey",
+]);
+
+export class InteractionJsonTooLargeError extends Error {
+  readonly status = 413;
+}
+
+export async function readBoundedJsonBody(request: Request): Promise<unknown> {
+  const declared = request.headers.get("content-length");
+  if (
+    declared &&
+    Number.isFinite(Number(declared)) &&
+    Number(declared) > MAX_INTERACTION_JSON_BYTES
+  )
+    throw new InteractionJsonTooLargeError("Request body is too large.");
+  if (!request.body) return null;
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > MAX_INTERACTION_JSON_BYTES) {
+        await reader.cancel();
+        throw new InteractionJsonTooLargeError("Request body is too large.");
+      }
+      chunks.push(part.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+  } catch {
+    return null;
+  }
+}
+
 const PROVENANCE_FIELDS = new Set([
   "occurred_at",
   "summary",
@@ -28,13 +107,18 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function onlyKeys(value: Record<string, unknown>, allowed: Set<string>) {
+  return Object.keys(value).every((key) => allowed.has(key));
+}
+
 function provenance(value: unknown): InteractionProvenanceInput[] | null {
-  if (!Array.isArray(value)) return null;
+  if (!Array.isArray(value) || value.length > 100) return null;
   const result: InteractionProvenanceInput[] = [];
   for (const item of value) {
     const source = record(item);
     if (
       !source ||
+      !onlyKeys(source, PROVENANCE_KEYS) ||
       typeof source.fieldName !== "string" ||
       !PROVENANCE_FIELDS.has(source.fieldName) ||
       !isItemId(source.sourceItemId) ||
@@ -48,7 +132,12 @@ function provenance(value: unknown): InteractionProvenanceInput[] | null {
         typeof source.sourceLocator !== "string") ||
       (source.importBatchKey !== undefined &&
         source.importBatchKey !== null &&
-        typeof source.importBatchKey !== "string")
+        typeof source.importBatchKey !== "string") ||
+      (typeof source.fieldKey === "string" && source.fieldKey.length > 200) ||
+      (typeof source.sourceLocator === "string" &&
+        source.sourceLocator.length > 500) ||
+      (typeof source.importBatchKey === "string" &&
+        source.importBatchKey.length > 200)
     )
       return null;
     result.push({
@@ -97,12 +186,15 @@ export function parseCreateInteraction(
   const payload = record(value);
   if (
     !payload ||
+    !onlyKeys(payload, CREATE_INTERACTION_KEYS) ||
     !isItemId(payload.requestId) ||
     typeof payload.occurredAt !== "string" ||
     typeof payload.summary !== "string" ||
     !payload.summary.trim() ||
+    payload.summary.length > 10000 ||
     typeof payload.channel !== "string" ||
     !payload.channel.trim() ||
+    payload.channel.length > 80 ||
     (payload.followUpOn !== undefined &&
       payload.followUpOn !== null &&
       typeof payload.followUpOn !== "string") ||
@@ -136,6 +228,7 @@ export function parseUpdateInteraction(
   const payload = record(value);
   if (
     !payload ||
+    !onlyKeys(payload, UPDATE_INTERACTION_KEYS) ||
     !Number.isInteger(payload.version) ||
     Number(payload.version) < 1
   )
@@ -145,6 +238,10 @@ export function parseUpdateInteraction(
       return null;
   }
   if (payload.summary !== undefined && !String(payload.summary).trim())
+    return null;
+  if (typeof payload.summary === "string" && payload.summary.length > 10000)
+    return null;
+  if (typeof payload.channel === "string" && payload.channel.length > 80)
     return null;
   if (
     (payload.followUpOn !== undefined &&
@@ -186,6 +283,7 @@ export function parseCreateRelationship(
   const payload = record(value);
   if (
     !payload ||
+    !onlyKeys(payload, CREATE_RELATIONSHIP_KEYS) ||
     !isItemId(payload.requestId) ||
     typeof payload.targetKind !== "string" ||
     !TARGET_KINDS.has(payload.targetKind as RelationshipTargetKind) ||
@@ -203,6 +301,7 @@ export function parseRemoveRelationship(value: unknown) {
   const payload = record(value);
   if (
     !payload ||
+    !onlyKeys(payload, REMOVE_RELATIONSHIP_KEYS) ||
     !isItemId(payload.requestId) ||
     !Number.isInteger(payload.version) ||
     Number(payload.version) < 1
@@ -214,7 +313,8 @@ export function parseRemoveRelationship(value: unknown) {
 export function interactionError(error: unknown) {
   if (
     error instanceof InteractionInputError ||
-    error instanceof InteractionConflictError
+    error instanceof InteractionConflictError ||
+    error instanceof InteractionJsonTooLargeError
   )
     return Response.json({ error: error.message }, { status: error.status });
   return mutationError(error, "library");
