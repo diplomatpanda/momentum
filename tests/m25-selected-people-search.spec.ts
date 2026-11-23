@@ -24,8 +24,10 @@ test("People search returns only explicitly selected local identities and opt-in
   const alias = `Alias-${randomUUID()}`;
   const email = `${randomUUID()}@example.test`;
   const notes = `M25 unsearchable note ${randomUUID()}`;
+  const extraStoredField = `M25 unsearchable extra field ${randomUUID()}`;
   const contacts = [{ kind: "email", label: "Fixture channel", value: email }];
-  const personIds = [selectedId, selectedId, foreignId, randomUUID()];
+  const storedContacts = [{ ...contacts[0], internal: extraStoredField }];
+  const personIds = [selectedId, foreignId, randomUUID()];
   try {
     for (const [id, owner] of [
       [selectedId, "local"],
@@ -37,7 +39,7 @@ test("People search returns only explicitly selected local identities and opt-in
           (id, owner_key, request_id, display_name, normalized_display_name,
            organization, contact_channels, notes, created_at, updated_at)
         VALUES (${id}, ${owner}, ${randomUUID()}, ${sharedName}, ${sharedName.toLowerCase()},
-                'Fixture organization', ${JSON.stringify(contacts)}::jsonb,
+                'Fixture organization', ${JSON.stringify(storedContacts)}::jsonb,
                 ${notes}, now(), now())
       `;
       await sql`
@@ -84,10 +86,13 @@ test("People search returns only explicitly selected local identities and opt-in
     expect(await contactMatch.json()).toEqual({
       people: [{ ...identity, contactChannels: contacts }],
     });
-    const noteMatch = await request.post(endpoint, {
-      data: { query: notes, personIds, includeContacts: true },
-    });
-    expect(await noteMatch.json()).toEqual({ people: [] });
+    for (const query of [notes, extraStoredField]) {
+      const hidden = await request.post(endpoint, {
+        data: { query, personIds, includeContacts: true },
+      });
+      expect(hidden.status()).toBe(200);
+      expect(await hidden.json()).toEqual({ people: [] });
+    }
   } finally {
     try {
       await sql`DELETE FROM people WHERE id = ANY(${[selectedId, unselectedId, foreignId]}::uuid[])`;
@@ -106,6 +111,7 @@ test("People search denies malformed or cross-origin requests before lookup", as
   const valid = { query: "Fixture", personIds: [id], includeContacts: false };
   const badInputs = [
     { ...valid, personIds: [] },
+    { ...valid, personIds: [id, id] },
     { ...valid, personIds: [id.toUpperCase()] },
     { ...valid, personIds: Array.from({ length: 13 }, () => randomUUID()) },
     { ...valid, ownerKey: "synthetic-other" },

@@ -560,6 +560,7 @@ export async function searchSelectedPeople(
     !Array.isArray(personIds) ||
     personIds.length < 1 ||
     personIds.length > MAX_PERSON_SEARCH_IDS ||
+    new Set(personIds).size !== personIds.length ||
     !personIds.every(
       (id): id is string => isItemId(id) && id === id.toLowerCase(),
     ) ||
@@ -574,7 +575,6 @@ export async function searchSelectedPeople(
     );
   }
 
-  const selected = [...new Set(personIds)];
   const term = normalizePersonText(query);
   const { sql } = getDb();
   const contactColumns = includeContacts ? sql`, p.contact_channels` : sql``;
@@ -584,8 +584,13 @@ export async function searchSelectedPeople(
           CASE WHEN jsonb_typeof(p.contact_channels) = 'array'
                THEN p.contact_channels ELSE '[]'::jsonb END
         ) AS channel(value)
-        WHERE strpos(lower(channel.value->>'value'), ${term}) > 0
-           OR strpos(lower(channel.value->>'label'), ${term}) > 0
+        WHERE jsonb_typeof(channel.value->'kind') = 'string'
+          AND jsonb_typeof(channel.value->'value') = 'string'
+          AND (
+            strpos(lower(channel.value->>'value'), ${term}) > 0
+            OR (jsonb_typeof(channel.value->'label') = 'string'
+                AND strpos(lower(channel.value->>'label'), ${term}) > 0)
+          )
       )`
     : sql``;
   const matches = await sql<
@@ -598,7 +603,7 @@ export async function searchSelectedPeople(
   >`
     SELECT p.id, p.display_name, p.organization ${contactColumns}
     FROM people p
-    WHERE p.owner_key = 'local' AND p.id = ANY(${selected}::uuid[])
+    WHERE p.owner_key = 'local' AND p.id = ANY(${personIds}::uuid[])
       AND (
         strpos(p.normalized_display_name, ${term}) > 0
         OR strpos(lower(p.organization), ${term}) > 0
@@ -616,7 +621,15 @@ export async function searchSelectedPeople(
     displayName: row.display_name,
     organization: row.organization,
     ...(includeContacts
-      ? { contactChannels: channels(row.contact_channels) }
+      ? {
+          contactChannels: channels(row.contact_channels).map(
+            ({ kind, value, label }) => ({
+              kind,
+              value,
+              ...(typeof label === "string" ? { label } : {}),
+            }),
+          ),
+        }
       : {}),
   }));
 }
