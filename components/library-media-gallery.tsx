@@ -150,14 +150,13 @@ export function LibraryMediaGallery({
       {attachments.length > 1 && (
         <div
           className="media-gallery-thumbs"
-          role="tablist"
+          role="group"
           aria-label="Gallery items"
         >
           {attachments.map((attachment, index) => (
             <button
               type="button"
-              role="tab"
-              aria-selected={index === activeIndex}
+              aria-pressed={index === activeIndex}
               aria-label={`Show gallery item ${index + 1}`}
               key={attachment.id}
               onClick={() => setIndex(index)}

@@ -141,7 +141,7 @@
   font-weight: 750;
 }
 
-.media-gallery-thumbs button[aria-selected="true"] {
+.media-gallery-thumbs button[aria-pressed="true"] {
   border-color: var(--plum);
   color: var(--ink);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--plum) 30%, transparent);

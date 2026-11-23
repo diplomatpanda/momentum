@@ -1,20 +1,11 @@
 import { expect, test } from "@playwright/test";
 import postgres from "postgres";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { checksumForBytes, publishAssetBytes } from "../lib/asset-storage";
 import { isLocalTestTarget } from "./local-test-target";
 
-const pngBytes = Uint8Array.from([
-  137,
-  80,
-  78,
-  71,
-  13,
-  10,
-  26,
-  10,
-  ...Buffer.from("gallery-fixture"),
-]);
 const videoBytes = Uint8Array.from([
   0,
   0,
@@ -53,10 +44,22 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
     });
     expect(itemResponse.status()).toBe(201);
     const { item } = await itemResponse.json();
-    const image = await publishAssetBytes(pngBytes);
+    const pngBytes = new Uint8Array(
+      await readFile(
+        join(
+          process.cwd(),
+          "tests",
+          "fixtures",
+          "vault-inventory",
+          "attachments",
+          "tiny.png",
+        ),
+      ),
+    );
+    const imageAsset = await publishAssetBytes(pngBytes);
     const video = await publishAssetBytes(videoBytes);
     for (const [checksum, bytes] of [
-      [image.checksum, pngBytes],
+      [imageAsset.checksum, pngBytes],
       [video.checksum, videoBytes],
     ] as const) {
       await sql`
@@ -84,7 +87,7 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
       {
         sourceKey: "embed:second",
         reference: "images/repeated.png",
-        checksum: image.checksum,
+        checksum: imageAsset.checksum,
         bytes: pngBytes,
         mediaType: "image/png",
         position: 2,
@@ -93,7 +96,7 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
       {
         sourceKey: "embed:first",
         reference: "images/first.png",
-        checksum: image.checksum,
+        checksum: imageAsset.checksum,
         bytes: pngBytes,
         mediaType: "image/png",
         position: 0,
@@ -155,12 +158,16 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
     );
     await expect(gallery).toContainText("Asset unavailable");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await gallery.getByRole("tab", { name: "Show gallery item 1" }).click();
-    await expect(gallery.locator(".media-gallery-figure img")).toBeVisible();
-    await expect(gallery.locator(".media-gallery-figure img")).not.toHaveCSS(
-      "animation-name",
-      "media-gallery-fade",
-    );
+    await gallery.getByRole("button", { name: "Show gallery item 1" }).click();
+    const image = gallery.locator(".media-gallery-figure img");
+    await expect(image).toBeVisible();
+    await expect
+      .poll(() =>
+        image.evaluate((element) => (element as HTMLImageElement).naturalWidth),
+      )
+      .toBeGreaterThan(0);
+    await expect(gallery).not.toContainText("Asset unavailable");
+    await expect(image).not.toHaveCSS("animation-name", "media-gallery-fade");
     expect(testInfo.project.name).toMatch(/desktop|phone/);
   } finally {
     await sql.end();
