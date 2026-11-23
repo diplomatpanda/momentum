@@ -37,5 +37,26 @@ and the read-only web asset mount. Both backup restore drills passed.
 Read-only private Chromium checks passed at 393px and 1440px. Restore
 behavior was exercised on disposable data.
 
-Owner gallery edits, full mixed-source recovery, and vault batch
-reconciliation remain open.
+## Gallery editing and selected-note release
+
+Momentum PR #132 and server_manager PR #61 shipped `5734f72` on schema 0027.
+Owners can change captions and reorder a note's gallery. The packaged
+selected-note export keeps the attachment IDs, versions, caption and order,
+and writes each checksum once. Disposable recovery reproduced the same
+attachments and refused conflicting or corrupt data.
+
+The exact application tree passed both verification commands with 478
+browser, 96 storage, and 31 worker checks. Read-only LAN smoke passed at
+393px and 1440px, and all seven services were healthy. Backup restore drills
+passed before and after deployment. The previous source revision is retained
+for rollback. The proof of editing and recovery used synthetic data.
+
+Imported embed recovery, replacement and rollback reconciliation, and the
+aggregate size review remain open. The published M8 inventory identifies
+format counts and total bytes. The size review needs the private per-file
+metadata to count items above the configured and maximum asset limits.
+PNG and JPEG remain inline. HEIC, MP4, and PDF use labeled downloads.
+
+M24 closure covers one canonical note per gallery, including mixed formats
+and intentional repeats. Recovery of a single attachment record linked to
+multiple notes or agent artifacts is tracked with [M20](m20-portability.md).
