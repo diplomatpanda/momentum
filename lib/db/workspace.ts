@@ -15,8 +15,28 @@ import { nextActionableQuest, WorkspaceError } from "../workspace";
 import { recordProjectEvent } from "./project-events";
 import { mapQuestRow } from "./workspace-projections";
 import { getWorkspaceLibrary } from "./workspace-library";
+import { readQuestPrerequisites } from "./quest-prerequisites";
 
 type Row = Record<string, unknown>;
+
+function addPrerequisites(
+  quests: ReturnType<typeof mapQuestRow>[],
+  edges: Awaited<ReturnType<typeof readQuestPrerequisites>>,
+) {
+  const byQuest = new Map<string, typeof edges>();
+  for (const item of edges)
+    byQuest.set(item.questId, [...(byQuest.get(item.questId) ?? []), item]);
+  return quests.map((quest) => {
+    const prerequisites = byQuest.get(quest.id) ?? [];
+    return {
+      ...quest,
+      prerequisites,
+      prerequisiteBlocked: prerequisites.some(
+        (item) => item.prerequisiteStatus !== "done",
+      ),
+    };
+  });
+}
 
 function date(value: unknown) {
   return value instanceof Date ? value.toISOString() : String(value);
@@ -76,45 +96,73 @@ function event(row: Row): ProjectEvent {
 
 export async function getWorkspace(): Promise<Workspace> {
   const { sql } = getDb();
-  const [projects, quests] = await Promise.all([
-    sql`SELECT * FROM projects ORDER BY updated_at DESC, id`,
-    sql`SELECT * FROM quests ORDER BY updated_at DESC, id`,
-  ]);
-  return { projects: projects.map(project), quests: quests.map(mapQuestRow) };
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const [projects, quests] = await Promise.all([
+      tx`SELECT * FROM projects ORDER BY updated_at DESC, id`,
+      tx`SELECT * FROM quests ORDER BY updated_at DESC, id`,
+    ]);
+    const mapped = quests.map(mapQuestRow);
+    const edges = await readQuestPrerequisites(
+      tx,
+      mapped.map((quest) => quest.id),
+    );
+    return {
+      projects: projects.map(project),
+      quests: addPrerequisites(mapped, edges),
+    };
+  });
 }
 
 export async function getProjectOverview(
   id: string,
 ): Promise<ProjectOverview | null> {
   const { sql } = getDb();
-  const [projects, milestones, quests, events] = await Promise.all([
-    sql`SELECT * FROM projects WHERE id = ${id}`,
-    sql`SELECT * FROM project_milestones WHERE project_id = ${id} ORDER BY position, id`,
-    sql`SELECT q.*,r.id AS active_run_id,
-          (SELECT r_latest.status FROM agent_runs r_latest
-           WHERE r_latest.quest_id=q.id
-           ORDER BY r_latest.created_at DESC, r_latest.id DESC
-           LIMIT 1) AS latest_run_status
-      FROM quests q
-      LEFT JOIN agent_runs r ON r.quest_id=q.id AND (
-        r.status IN ('queued','running','awaiting_approval')
-        OR (r.status='completed' AND r.review_state='pending')
-      )
-      WHERE q.project_id = ${id} ORDER BY q.updated_at DESC,q.id`,
-    sql`SELECT * FROM project_events WHERE project_id = ${id} AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
-  ]);
-  if (!projects[0]) return null;
-  const view: ProjectView = {
-    project: project(projects[0]),
-    milestones: milestones.map(milestone),
-    quests: quests.map(mapQuestRow),
-    events: events.map(event),
-  };
-  const blockedQuestIds = new Set(
-    quests
-      .filter((row) => row.latest_run_status === "blocked")
-      .map((row) => String(row.id)),
+  const snapshot = await sql.begin(
+    "isolation level repeatable read read only",
+    async (tx) => {
+      const [projects, milestones, quests, events] = await Promise.all([
+        tx`SELECT * FROM projects WHERE id = ${id}`,
+        tx`SELECT * FROM project_milestones WHERE project_id = ${id} ORDER BY position, id`,
+        tx`SELECT q.*,r.id AS active_run_id,
+              (SELECT r_latest.status FROM agent_runs r_latest
+               WHERE r_latest.quest_id=q.id
+               ORDER BY r_latest.created_at DESC, r_latest.id DESC
+               LIMIT 1) AS latest_run_status
+          FROM quests q
+          LEFT JOIN agent_runs r ON r.quest_id=q.id AND (
+            r.status IN ('queued','running','awaiting_approval')
+            OR (r.status='completed' AND r.review_state='pending')
+          )
+          WHERE q.project_id = ${id} ORDER BY q.updated_at DESC,q.id`,
+        tx`SELECT * FROM project_events WHERE project_id = ${id} AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
+      ]);
+      if (!projects[0]) return null;
+      const mapped = quests.map(mapQuestRow);
+      const edges = await readQuestPrerequisites(
+        tx,
+        mapped.map((quest) => quest.id),
+      );
+      return {
+        project: project(projects[0]),
+        milestones: milestones.map(milestone),
+        quests: addPrerequisites(mapped, edges),
+        events: events.map(event),
+        blockedQuestIds: new Set(
+          quests
+            .filter((row) => row.latest_run_status === "blocked")
+            .map((row) => String(row.id)),
+        ),
+      };
+    },
   );
+  if (!snapshot) return null;
+  const view: ProjectView = {
+    project: snapshot.project,
+    milestones: snapshot.milestones,
+    quests: snapshot.quests,
+    events: snapshot.events,
+  };
+  const blockedQuestIds = snapshot.blockedQuestIds;
   const linkedSources = await getWorkspaceLibrary("project", id).catch(
     () => null,
   );
@@ -145,12 +193,19 @@ export async function getProjectOverview(
 
 export async function getQuestView(id: string): Promise<QuestView | null> {
   const { sql } = getDb();
-  const [quests, projects] = await Promise.all([
-    sql`SELECT * FROM quests WHERE id = ${id}`,
-    sql`SELECT * FROM projects ORDER BY updated_at DESC, id`,
-  ]);
-  if (!quests[0]) return null;
-  return { quest: mapQuestRow(quests[0]), projects: projects.map(project) };
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const [quests, projects] = await Promise.all([
+      tx`SELECT * FROM quests WHERE id = ${id}`,
+      tx`SELECT * FROM projects ORDER BY updated_at DESC, id`,
+    ]);
+    if (!quests[0]) return null;
+    const mapped = mapQuestRow(quests[0]);
+    const edges = await readQuestPrerequisites(tx, [mapped.id]);
+    return {
+      quest: addPrerequisites([mapped], edges)[0],
+      projects: projects.map(project),
+    };
+  });
 }
 
 export type CreateProjectInput = {
@@ -374,6 +429,19 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
     const nextNotes = input.notes ?? String(current[0].notes);
     const nextProjectId =
       input.projectId === undefined ? sourceProjectId : input.projectId;
+    if (nextProjectId !== sourceProjectId) {
+      const [incident] = await tx`
+        SELECT 1 FROM quest_prerequisites
+        WHERE owner_key='local' AND removed_at IS NULL
+          AND (quest_id=${id} OR prerequisite_quest_id=${id})
+        LIMIT 1
+      `;
+      if (incident)
+        throw new WorkspaceError(
+          "Remove this quest’s active prerequisite links before moving it.",
+          409,
+        );
+    }
     const nextEstimate =
       input.estimateMinutes === undefined
         ? current[0].estimate_minutes

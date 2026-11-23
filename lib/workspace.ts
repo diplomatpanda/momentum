@@ -48,6 +48,18 @@ export type Quest = {
   createdAt: string;
   updatedAt: string;
   version: number;
+  prerequisites: QuestPrerequisite[];
+  prerequisiteBlocked: boolean;
+};
+
+export type QuestPrerequisite = {
+  id: string;
+  questId: string;
+  prerequisiteQuestId: string;
+  prerequisiteTitle: string;
+  prerequisiteStatus: QuestStatus;
+  version: number;
+  createdAt: string;
 };
 
 export type Milestone = {
@@ -90,6 +102,7 @@ export function nextActionableQuest(quests: readonly Quest[]) {
   const actionable = quests.filter(
     (quest): quest is Quest & { status: keyof typeof laneOrder } =>
       !quest.blockedReason &&
+      !quest.prerequisiteBlocked &&
       !quest.activeRunId &&
       (quest.status === "in_progress" || quest.status === "ready"),
   );

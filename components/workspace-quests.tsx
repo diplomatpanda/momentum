@@ -265,6 +265,12 @@ function QuestCard({
           Blocked · {quest.blockedReason}
         </span>
       )}
+      {quest.prerequisiteBlocked && (
+        <span className="workspace-blocker">
+          Waiting on:{" "}
+          {quest.prerequisites.map((item) => item.prerequisiteTitle).join(", ")}
+        </span>
+      )}
     </Link>
   );
 }
@@ -742,6 +748,14 @@ export function QuestPage({
         <p className="workspace-subtitle">{quest.notes || "No notes yet."}</p>
         {quest.blockedReason && (
           <p className="workspace-blocker">Blocked · {quest.blockedReason}</p>
+        )}
+        {quest.prerequisiteBlocked && (
+          <p className="workspace-blocker">
+            Waiting on:{" "}
+            {quest.prerequisites
+              .map((item) => item.prerequisiteTitle)
+              .join(", ")}
+          </p>
         )}
       </section>
       {children}

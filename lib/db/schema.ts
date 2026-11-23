@@ -77,6 +77,19 @@ export const quests = pgTable("quests", {
   sourceItemId: uuid("source_item_id"),
 });
 
+export const questPrerequisites = pgTable("quest_prerequisites", {
+  id: uuid("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("local"),
+  requestId: uuid("request_id").notNull().unique(),
+  projectId: uuid("project_id").notNull(),
+  questId: uuid("quest_id").notNull(),
+  prerequisiteQuestId: uuid("prerequisite_quest_id").notNull(),
+  version: integer("version").notNull().default(1),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  removedAt: timestamp("removed_at", { withTimezone: true }),
+  removeRequestId: uuid("remove_request_id").unique(),
+});
+
 export const projectMilestones = pgTable("project_milestones", {
   id: uuid("id").primaryKey(),
   ownerKey: text("owner_key").notNull().default("local"),
