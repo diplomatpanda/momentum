@@ -103,8 +103,21 @@ no completed milestone available for trail inspection, so rendering
 evidence comes from disposable fixtures. Both backup restore drills and
 the previous-image rehearsal with retained completion history passed.
 
-The release shipped the product surface while final trail concurrency and
-recovery acceptance are still being verified.
+The completion-trail acceptance finished with private release `e47f909`,
+integrated in Momentum PR #112 and pinned in server_manager PR #52. The exact
+release tree passed 43 storage tests, 31 worker tests, 420 primary browser
+tests, and 23 worker-backed browser tests. PostgreSQL fixtures exercised
+concurrent milestone completion and run acceptance, stale conflict and retry,
+and an oversized UTF-8 snapshot that left the milestone unchanged. Portable
+recovery retained the exact snapshot with missing historical records, showed
+the unavailable links on read, and rejected conflicting records that were
+present.
+
+All seven live services were healthy on 0023. The prior image rehearsal and
+the backup restore drills before and after release passed. Private read-only
+HTTP and HTTPS browser checks passed at 393px and 1440px. The live workspace
+had no completed milestone available for inspection, so the completion-trail
+rendering evidence is from disposable fixtures.
 
 ## Dependencies
 
