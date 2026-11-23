@@ -284,6 +284,30 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
     id: string;
     version: number;
   };
+  const reverseResponse = await request.post("/api/projects", {
+    data: {
+      requestId: crypto.randomUUID(),
+      name: `M13 reverse version ${crypto.randomUUID()}`,
+    },
+  });
+  expect(reverseResponse.status()).toBe(201);
+  const reverseProject = (await reverseResponse.json()).project as {
+    id: string;
+    version: number;
+  };
+  const reverseUpdated = await request.patch(
+    `/api/projects/${reverseProject.id}`,
+    {
+      data: {
+        version: reverseProject.version,
+        description: "Reverse version fixture",
+      },
+    },
+  );
+  expect(reverseUpdated.ok()).toBeTruthy();
+  const reverseCurrent = (await reverseUpdated.json()).project as {
+    version: number;
+  };
   const templateTitle = `M13 UI template ${crypto.randomUUID()}`;
   const applyRequests: Record<string, unknown>[] = [];
   page.on("request", (outgoing) => {
@@ -314,6 +338,28 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
       .click();
     const card = page.getByRole("article").filter({ hasText: templateTitle });
     await expect(card).toBeVisible();
+    const questTemplate = (
+      await (await request.get("/api/templates/quests")).json()
+    ).templates.find(
+      (item: { title: string }) => item.title === templateTitle,
+    ) as {
+      id: string;
+      version: number;
+    };
+    const reverseMismatch = await request.post(
+      `/api/templates/${questTemplate.id}/apply`,
+      {
+        data: {
+          requestId: crypto.randomUUID(),
+          mode: "quest",
+          templateVersion: questTemplate.version,
+          targetProjectId: project.id,
+          targetProjectVersion: reverseCurrent.version,
+          questRequestIds: [crypto.randomUUID()],
+        },
+      },
+    );
+    expect(reverseMismatch.status()).toBe(409);
     const previewButton = card.getByRole("button", {
       name: `Preview and apply ${templateTitle}`,
     });
@@ -400,6 +446,12 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
     await request.patch(`/api/projects/${project.id}`, {
       data: { state: "archived", version: current.version },
     });
+    const reverseLatest = (
+      await (await request.get(`/api/projects/${reverseProject.id}`)).json()
+    ).project;
+    await request.patch(`/api/projects/${reverseProject.id}`, {
+      data: { state: "archived", version: reverseLatest.version },
+    });
   }
 });
 
@@ -413,23 +465,15 @@ test("template apply replays every request identity after a lost response", asyn
     testInfo.project.name !== "desktop",
     "This journey sets one shared browser context.",
   );
-  const projectResponse = await request.post("/api/projects", {
-    data: {
-      requestId: crypto.randomUUID(),
-      name: `M13 replay target ${crypto.randomUUID()}`,
-    },
-  });
-  expect(projectResponse.status()).toBe(201);
-  const project = (await projectResponse.json()).project as {
-    id: string;
-    version: number;
-  };
   const title = `M13 lost response ${crypto.randomUUID()}`;
-  const created = await request.post("/api/templates/quests", {
+  const created = await request.post("/api/templates/projects", {
     data: {
       requestId: crypto.randomUUID(),
-      title,
-      notes: "Recover this targeted quest without duplicating it.",
+      name: title,
+      quests: [
+        { title: "Recovered first quest" },
+        { title: "Recovered second quest" },
+      ],
     },
   });
   expect(created.status()).toBe(201);
@@ -443,9 +487,11 @@ test("template apply replays every request identity after a lost response", asyn
       return;
     }
     await route.fulfill({
-      status: 404,
+      status: 409,
       contentType: "application/json",
-      body: JSON.stringify({ error: "Quest template not found." }),
+      body: JSON.stringify({
+        error: "This template changed. Review the latest version.",
+      }),
     });
   });
   await page.route("**/api/templates/*/apply", async (route) => {
@@ -476,10 +522,6 @@ test("template apply replays every request identity after a lost response", asyn
       name: "Review template preview",
     });
     await preview
-      .getByLabel("Add to project (optional)", { exact: true })
-      .selectOption(project.id);
-    await expect(preview.getByText("idea project")).toBeVisible();
-    await preview
       .getByRole("button", { name: "Apply reviewed template", exact: true })
       .click();
     await expect(preview.getByText("Simulated lost response.")).toBeVisible();
@@ -496,37 +538,49 @@ test("template apply replays every request identity after a lost response", asyn
     const reopened = page.getByRole("dialog", {
       name: "Review template preview",
     });
-    await expect(reopened.getByText("Quest template not found.")).toBeVisible();
+    await expect(
+      reopened.getByText("saved preview is stale", { exact: false }),
+    ).toBeVisible();
     await reopened
       .getByRole("button", {
         name: "Retry exact saved apply",
         exact: true,
       })
       .click();
-    await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
+    await expect(page).toHaveURL(/\/quests\/projects\/[0-9a-f-]+$/i);
     expect(applyRequests).toHaveLength(2);
-    for (const key of ["requestId", "questRequestIds"]) {
+    for (const key of ["requestId", "projectRequestId", "questRequestIds"]) {
       expect(applyRequests[1][key]).toEqual(applyRequests[0][key]);
     }
-    expect(applyRequests[1].targetProjectId).toBe(
-      applyRequests[0].targetProjectId,
+    const projectId = new URL(page.url()).pathname.split("/").pop();
+    const projects = (await (await request.get("/api/projects")).json())
+      .projects as Array<{ id: string; name: string }>;
+    expect(projects.filter((project) => project.name === title)).toHaveLength(
+      1,
     );
-    expect(applyRequests[1].targetProjectVersion).toBe(
-      applyRequests[0].targetProjectVersion,
-    );
+    const createdProject = projects.find((project) => project.id === projectId);
+    expect(createdProject?.name).toBe(title);
     const overview = (
-      await (await request.get(`/api/projects/${project.id}`)).json()
+      await (await request.get(`/api/projects/${projectId}`)).json()
     ).quests as Array<{ title: string }>;
-    expect(overview.filter((quest) => quest.title === title)).toHaveLength(1);
+    expect(
+      overview.filter((quest) => quest.title === "Recovered first quest"),
+    ).toHaveLength(1);
+    expect(
+      overview.filter((quest) => quest.title === "Recovered second quest"),
+    ).toHaveLength(1);
   } finally {
     await page.unroute("**/api/templates/*/preview");
     await page.unroute("**/api/templates/*/apply");
-    const current = (
-      await (await request.get(`/api/projects/${project.id}`)).json()
-    ).project;
-    await request.patch(`/api/projects/${project.id}`, {
-      data: { state: "archived", version: current.version },
-    });
+    if (/\/quests\/projects\/[0-9a-f-]+$/i.test(page.url())) {
+      const projectId = new URL(page.url()).pathname.split("/").pop();
+      const current = (
+        await (await request.get(`/api/projects/${projectId}`)).json()
+      ).project;
+      await request.patch(`/api/projects/${projectId}`, {
+        data: { state: "archived", version: current.version },
+      });
+    }
   }
 });
 

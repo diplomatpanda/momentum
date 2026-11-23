@@ -514,7 +514,7 @@ function TemplatePreview({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [applyFailure, setApplyFailure] = useState<
-    "ambiguous" | "stale" | "conflict" | null
+    "ambiguous" | "preview-stale" | "apply-stale" | "conflict" | null
   >(null);
   const [hasSavedIntent, setHasSavedIntent] = useState(Boolean(pendingIntent));
   const applyRequest = useRef<ApplyIntent | null>(
@@ -562,8 +562,10 @@ function TemplatePreview({
           failure.message ===
             "This template changed. Review the latest version.");
       if (stale) {
-        setApplyFailure("stale");
-        setError("The preview is stale. Refresh it before applying.");
+        setApplyFailure("preview-stale");
+        setError(
+          "The saved preview is stale. Retry the exact apply to reconcile its receipt.",
+        );
       } else {
         setError(
           failure instanceof Error
@@ -609,7 +611,7 @@ function TemplatePreview({
       const ambiguous =
         !(failure instanceof WorkspaceWriteError) || failure.status >= 500;
       if (stale) {
-        setApplyFailure("stale");
+        setApplyFailure("apply-stale");
         setError("The preview is stale. Refresh it before applying.");
       } else if (ambiguous) {
         setApplyFailure("ambiguous");
@@ -657,7 +659,7 @@ function TemplatePreview({
       childTemplateIds,
     } as const;
     const priorIntent = applyRequest.current;
-    const applyIdentity =
+    const samePreview =
       priorIntent &&
       priorIntent.previewIdentity.mode === previewIdentity.mode &&
       priorIntent.previewIdentity.templateId === previewIdentity.templateId &&
@@ -671,7 +673,9 @@ function TemplatePreview({
         JSON.stringify(previewIdentity.childTemplateIds) &&
       (priorIntent.previewIdentity.children.length === 0 ||
         JSON.stringify(priorIntent.previewIdentity.children) ===
-          JSON.stringify(previewIdentity.children))
+          JSON.stringify(previewIdentity.children));
+    const applyIdentity =
+      priorIntent && (pendingIntent || samePreview)
         ? priorIntent
         : {
             previewIdentity,
@@ -729,7 +733,7 @@ function TemplatePreview({
       {error && (
         <div className="workspace-notice" role="alert">
           <p>{error}</p>
-          {applyFailure === "stale" && (
+          {applyFailure === "apply-stale" && (
             <button
               type="button"
               className="secondary-button"
@@ -749,7 +753,8 @@ function TemplatePreview({
               Retry exact apply
             </button>
           )}
-          {!applyFailure && hasSavedIntent && (
+          {(applyFailure === "preview-stale" ||
+            (!applyFailure && hasSavedIntent)) && (
             <button
               type="button"
               className="secondary-button"
