@@ -9,6 +9,10 @@ import {
   provenance,
   validateCanonicalRows,
 } from "./m20-export.mjs";
+import {
+  GALLERY_OCCURRENCE_MIGRATION,
+  hasGalleryOccurrenceSchema,
+} from "./m24-gallery-occurrence-storage.mjs";
 
 const OWNER_KEY = "local";
 const UUID =
@@ -375,6 +379,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   "0025_review_collections",
   "0026_synthetic_import_ledger",
   "0027_portfolio",
+  GALLERY_OCCURRENCE_MIGRATION,
 ]);
 
 async function sourceRevision(tx) {
@@ -387,6 +392,8 @@ async function sourceRevision(tx) {
     .map((file) => file.slice(0, -4))
     .filter((id) => id <= latest)
     .sort();
+  if (latest === GALLERY_OCCURRENCE_MIGRATION && !expected.includes(latest))
+    expected.push(latest);
   if (
     !SUPPORTED_SOURCE_MIGRATIONS.has(latest) ||
     canonicalJson(expected) !== canonicalJson(applied)
@@ -395,6 +402,7 @@ async function sourceRevision(tx) {
       "unsupported_source_profile",
       "source schema cannot be exported by this profile",
     );
+  await hasGalleryOccurrenceSchema(tx);
   return Number(latest.slice(0, 4));
 }
 
@@ -587,6 +595,11 @@ async function assertLaterSourceBoundary(
       `,
     ]);
   }
+  if (revision === Number(GALLERY_OCCURRENCE_MIGRATION.slice(0, 4)))
+    unsupported.push([
+      "gallery_occurrences",
+      await tx`SELECT DISTINCT content_item_id AS id FROM content_item_gallery_occurrences WHERE owner_key=${ownerKey} AND content_item_id = ANY(${itemIds}::uuid[]) ORDER BY id LIMIT 12`,
+    ]);
   for (const [family, rows] of unsupported)
     if (rows.length)
       throw new UnsupportedReachableStateError(family, idList(rows));

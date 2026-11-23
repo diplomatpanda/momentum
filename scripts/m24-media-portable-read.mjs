@@ -14,6 +14,10 @@ import {
   sha256,
 } from "./m20-export.mjs";
 import { makeMediaPortableProjection } from "./m24-media-portable-profile.mjs";
+import {
+  hasGalleryOccurrenceSchema,
+  readGalleryOccurrenceRows,
+} from "./m24-gallery-occurrence-storage.mjs";
 import { dirname, join, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -175,7 +179,10 @@ export async function readSelectedMediaGallery(
         WHERE owner_key = ${OWNER_KEY} AND content_item_id = ${sourceItemId}
         ORDER BY position, created_at, id
       `;
-    if (!attachments.length)
+    const occurrences = (await hasGalleryOccurrenceSchema(tx))
+      ? await readGalleryOccurrenceRows(tx, sourceItemId)
+      : [];
+    if (!attachments.length && !occurrences.length)
       fail("gallery_empty", "selected Library item has no media attachments", {
         sourceItemId,
       });
@@ -265,6 +272,7 @@ export async function readSelectedMediaGallery(
       generatedAt,
       sourceItemId,
       attachmentVersions,
+      galleryOccurrences: occurrences.length ? occurrences : undefined,
     });
   });
 }

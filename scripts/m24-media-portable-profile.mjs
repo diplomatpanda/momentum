@@ -10,6 +10,8 @@ import {
 
 export const MEDIA_PORTABLE_PROFILE_ID = "m24.media-portable.v1";
 export const MEDIA_PORTABLE_PROFILE_VERSION = 1;
+export const IMPORTED_MEDIA_PROFILE_ID = "m24.media-portable.v2";
+export const IMPORTED_MEDIA_PROFILE_VERSION = 2;
 export const MEDIA_PORTABLE_SCHEMA_VERSION = SCHEMA_VERSION;
 export const MEDIA_PORTABLE_RECORD_ORDER = Object.freeze([
   ...NOTE_RELATION_RECORD_ORDER,
@@ -20,6 +22,26 @@ const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SHA256 = /^[a-f0-9]{64}$/;
 const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+const GALLERY_OCCURRENCE_FIELDS = [
+  "ownerKey",
+  "occurrenceKey",
+  "contentItemId",
+  "sourceVersion",
+  "sourceChecksumSha256",
+  "occurrenceLocator",
+  "sourcePosition",
+  "rawReference",
+  "rawTarget",
+  "rawFragment",
+  "rawPipe",
+  "caption",
+  "altText",
+  "confirmedWidth",
+  "status",
+  "attachmentId",
+  "createdAt",
+  "updatedAt",
+];
 
 function fail(message) {
   throw new Error(message);
@@ -81,21 +103,112 @@ function recordsBytes(rows) {
   );
 }
 
-function closureFingerprint(rows, selection) {
-  return sha256(
-    canonicalJson({
-      profile: {
+function profileIdentity(imported) {
+  return imported
+    ? { id: IMPORTED_MEDIA_PROFILE_ID, version: IMPORTED_MEDIA_PROFILE_VERSION }
+    : {
         id: MEDIA_PORTABLE_PROFILE_ID,
         version: MEDIA_PORTABLE_PROFILE_VERSION,
-      },
+      };
+}
+
+function closureFingerprint(rows, selection, galleryOccurrences) {
+  const imported = galleryOccurrences !== undefined;
+  return sha256(
+    canonicalJson({
+      profile: profileIdentity(imported),
       selection,
       records: rows.map(({ type, id, recordSha256 }) => ({
         type,
         id,
         recordSha256,
       })),
+      ...(imported ? { galleryOccurrences } : {}),
     }),
   );
+}
+
+function validateGalleryText(value, field, limit, required = false) {
+  if (value === null && !required) return;
+  if (
+    typeof value !== "string" ||
+    (required && !value.trim()) ||
+    value.includes("\0") ||
+    Array.from(value).length > limit
+  )
+    fail(`gallery occurrence ${field} is invalid`);
+}
+
+function validateGalleryOccurrences(occurrences, item, attachments) {
+  if (
+    !Array.isArray(occurrences) ||
+    occurrences.length < 1 ||
+    occurrences.length > 2000
+  )
+    fail("imported media profile requires a bounded gallery occurrence list");
+  const attachmentIds = new Set(attachments.map(({ id }) => id));
+  const occupiedPositions = new Set(
+    attachments.map(({ record }) => record.position),
+  );
+  const keys = new Set();
+  const locators = new Set();
+  const sourceChecksum =
+    typeof item.originalBody === "string"
+      ? sha256(Buffer.from(item.originalBody, "utf8"))
+      : null;
+  let previousPosition = -1;
+  for (const entry of occurrences) {
+    exactKeys(entry, GALLERY_OCCURRENCE_FIELDS, "gallery occurrence");
+    if (
+      entry.ownerKey !== "local" ||
+      entry.contentItemId !== item.id ||
+      item.kind !== "Note"
+    )
+      fail("gallery occurrence must belong to the selected local note");
+    positiveInt32(entry.sourceVersion, "gallery occurrence source version");
+    if (
+      sourceChecksum === null ||
+      entry.sourceVersion > item.version ||
+      entry.sourceChecksumSha256 !== sourceChecksum
+    )
+      fail("gallery occurrence source evidence is invalid");
+    timestamp(entry.createdAt, "gallery occurrence createdAt");
+    timestamp(entry.updatedAt, "gallery occurrence updatedAt");
+    validateGalleryText(entry.occurrenceKey, "key", 256, true);
+    validateGalleryText(entry.occurrenceLocator, "locator", 2048, true);
+    validateGalleryText(entry.rawReference, "raw reference", 4096, true);
+    for (const field of [
+      "rawTarget",
+      "rawFragment",
+      "rawPipe",
+      "caption",
+      "altText",
+    ])
+      validateGalleryText(entry[field], field, 4096);
+    nonNegativeInt(entry.sourcePosition, "gallery occurrence source position");
+    if (
+      entry.sourcePosition > POSTGRESQL_INT32_MAX ||
+      entry.sourcePosition <= previousPosition ||
+      keys.has(entry.occurrenceKey) ||
+      locators.has(entry.occurrenceLocator)
+    )
+      fail("gallery occurrence evidence is duplicate or out of source order");
+    previousPosition = entry.sourcePosition;
+    keys.add(entry.occurrenceKey);
+    locators.add(entry.occurrenceLocator);
+    if (entry.confirmedWidth !== null)
+      positiveInt32(entry.confirmedWidth, "gallery occurrence confirmed width");
+    if (entry.status === "resolved") {
+      if (!attachmentIds.delete(entry.attachmentId))
+        fail("gallery occurrence repeats or lacks a canonical attachment");
+    } else if (
+      !["unresolved", "ambiguous"].includes(entry.status) ||
+      entry.attachmentId !== null ||
+      occupiedPositions.has(entry.sourcePosition)
+    ) {
+      fail("gallery occurrence placeholder conflicts with an attachment slot");
+    }
+  }
 }
 
 function attachmentRecord(record, version, bytes) {
@@ -220,7 +333,8 @@ function normalizeVersions(versions, attachments) {
   fail("attachment versions are required");
 }
 
-function buildManifest(rows, generatedAt, sourceItemId) {
+function buildManifest(rows, generatedAt, sourceItemId, galleryOccurrences) {
+  const imported = galleryOccurrences !== undefined;
   const bytes = recordsBytes(rows);
   const selection = { kind: "content_item", contentItemId: sourceItemId };
   return {
@@ -241,11 +355,15 @@ function buildManifest(rows, generatedAt, sourceItemId) {
       .filter((row) => row.type === "attachment")
       .map((row) => row.record),
     profile: {
-      id: MEDIA_PORTABLE_PROFILE_ID,
-      version: MEDIA_PORTABLE_PROFILE_VERSION,
+      ...profileIdentity(imported),
       selection,
-      closureFingerprint: closureFingerprint(rows, selection),
+      closureFingerprint: closureFingerprint(
+        rows,
+        selection,
+        galleryOccurrences,
+      ),
     },
+    ...(imported ? { galleryOccurrences } : {}),
   };
 }
 
@@ -254,6 +372,7 @@ export function makeMediaPortableProjection({
   generatedAt = fixture?.generatedAt,
   sourceItemId,
   attachmentVersions,
+  galleryOccurrences,
 }) {
   if (!fixture || !Array.isArray(fixture.attachments))
     fail("media portable fixture is required");
@@ -284,7 +403,12 @@ export function makeMediaPortableProjection({
     validateSource(record, sourceId);
     return { ...row, record, recordSha256: recordChecksum({ ...row, record }) };
   });
-  const manifest = buildManifest(rows, generatedAt, sourceId);
+  const manifest = buildManifest(
+    rows,
+    generatedAt,
+    sourceId,
+    galleryOccurrences,
+  );
   const projection = {
     manifest,
     rows,
@@ -298,6 +422,7 @@ export function validateMediaPortableProjection(projection) {
   if (!projection || !projection.manifest || !Array.isArray(projection.rows))
     fail("media portable projection is required");
   const manifest = projection.manifest;
+  const imported = manifest.profile?.id === IMPORTED_MEDIA_PROFILE_ID;
   exactKeys(
     manifest,
     [
@@ -311,6 +436,7 @@ export function validateMediaPortableProjection(projection) {
       "recordsSha256",
       "attachments",
       "profile",
+      ...(imported ? ["galleryOccurrences"] : []),
     ],
     "media portable manifest",
   );
@@ -334,8 +460,8 @@ export function validateMediaPortableProjection(projection) {
     "media portable profile",
   );
   if (
-    manifest.profile.id !== MEDIA_PORTABLE_PROFILE_ID ||
-    manifest.profile.version !== MEDIA_PORTABLE_PROFILE_VERSION
+    manifest.profile.id !== profileIdentity(imported).id ||
+    manifest.profile.version !== profileIdentity(imported).version
   )
     fail("unsupported media portable profile");
   exactKeys(
@@ -384,7 +510,7 @@ export function validateMediaPortableProjection(projection) {
   const attachments = projection.rows.filter(
     (row) => row.type === "attachment",
   );
-  if (attachments.length === 0)
+  if (attachments.length === 0 && !imported)
     fail("media portable profile requires an attachment");
   for (const row of attachments) {
     const record = attachmentRecord(row.record, row.record.version);
@@ -399,6 +525,12 @@ export function validateMediaPortableProjection(projection) {
   );
   if (!contentIds.has(sourceId))
     fail("selected media source is not canonical content");
+  if (imported)
+    validateGalleryOccurrences(
+      manifest.galleryOccurrences,
+      selectedContentRows[0].record,
+      attachments,
+    );
   if (
     !Array.isArray(manifest.attachments) ||
     canonicalJson(manifest.attachments) !==
@@ -414,7 +546,11 @@ export function validateMediaPortableProjection(projection) {
   if (
     !SHA256.test(manifest.profile.closureFingerprint) ||
     manifest.profile.closureFingerprint !==
-      closureFingerprint(projection.rows, manifest.profile.selection)
+      closureFingerprint(
+        projection.rows,
+        manifest.profile.selection,
+        manifest.galleryOccurrences,
+      )
   )
     fail("media portable closure fingerprint mismatch");
   return projection;
