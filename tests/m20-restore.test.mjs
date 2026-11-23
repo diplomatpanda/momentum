@@ -239,14 +239,25 @@ test("v3 note relation fixture is deterministic and preserves raw states", async
     assert.equal(relations.length, 4);
     assert.equal(relations[0].record.occurrenceLocator, "line:1:0");
     assert.equal(relations[1].record.relationStatus, "retired");
-    assert.deepEqual(relations[2].record.targetCandidateIds, [
+    assert.equal(relations[2].record.occurrenceLocator, "line:2:0");
+    assert.deepEqual(relations[3].record.targetCandidateIds, [
       "00000000-0000-4000-8000-000000000031",
       "00000000-0000-4000-8000-000000000032",
     ]);
-    assert.equal(relations[2].record.targetStatus, "ambiguous");
-    assert.equal(relations[3].record.targetStatus, "unresolved");
-    assert.equal(relations[3].record.anchorStatus, "missing");
+    assert.equal(relations[3].record.occurrenceLocator, "line:10:0");
+    assert.equal(relations[3].record.targetStatus, "ambiguous");
+    assert.equal(relations[2].record.targetStatus, "unresolved");
+    assert.equal(relations[2].record.anchorStatus, "missing");
     assert.equal(relations[1].record.retiredAt, "2026-01-03T05:04:05.123456Z");
+    assert.equal(relations[1].record.sourceVersion, 3);
+    assert.equal(
+      relations[1].record.sourceChecksum,
+      digest("[[Target note#Garden|read this]]\n[[Alias|maybe]]\n"),
+    );
+    assert.notEqual(
+      relations[1].record.sourceChecksum,
+      digest(noteSource.record.body),
+    );
     assert.equal((await dryRunRestore(firstBundle)).noteRelations, true);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -875,7 +886,8 @@ test(
           assert.equal(first.mode, "restored");
           assert.equal(first.restoredRelations, 4);
           const rows = await database.sql`
-            SELECT id,target_status,anchor_status,target_candidate_ids,relation_status,retired_at
+            SELECT id,target_status,anchor_status,target_candidate_ids,relation_status,
+              to_char(retired_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS retired_at
             FROM note_relations ORDER BY id
           `;
           assert.equal(rows.length, 4);
@@ -886,6 +898,7 @@ test(
           ]);
           assert.equal(rows[2].target_status, "unresolved");
           assert.equal(rows[3].relation_status, "retired");
+          assert.equal(rows[3].retired_at, "2026-01-03T05:04:05.123456Z");
           const uppercaseBundle = join(root, "relations-uppercase");
           await exportSyntheticNoteRelationFixture(uppercaseBundle);
           const uppercaseRows = (

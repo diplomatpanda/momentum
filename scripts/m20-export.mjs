@@ -846,7 +846,12 @@ export function createSyntheticNoteRelationFixture({
     : createSyntheticFixture();
   if (grouping) withSyntheticGrouping(fixture);
   const noteSourceBody =
-    "[[Target note#Garden|read this]]\n[[Alias|maybe]]\n[[Missing|unknown]]\n";
+    [
+      "[[Target note#Garden|read this]]",
+      "[[Missing|unknown]]",
+      ...Array(7).fill(""),
+      "[[Alias|maybe]]",
+    ].join("\n") + "\n";
   fixture.contentItems.push(
     {
       id: ids.noteSource,
@@ -904,6 +909,9 @@ export function createSyntheticNoteRelationFixture({
     },
   );
   const sourceChecksum = sha256(noteSourceBody);
+  const historicalSourceChecksum = sha256(
+    "[[Target note#Garden|read this]]\n[[Alias|maybe]]\n",
+  );
   fixture.noteRelations = [
     {
       id: ids.relationResolved,
@@ -936,7 +944,7 @@ export function createSyntheticNoteRelationFixture({
       sourceItemId: ids.noteSource,
       sourceVersion: 4,
       sourceChecksum,
-      occurrenceLocator: "line:2:0",
+      occurrenceLocator: "line:10:0",
       rawTarget: "Alias",
       rawFragment: null,
       rawLabel: "maybe",
@@ -959,7 +967,7 @@ export function createSyntheticNoteRelationFixture({
       sourceItemId: ids.noteSource,
       sourceVersion: 4,
       sourceChecksum,
-      occurrenceLocator: "line:3:0",
+      occurrenceLocator: "line:2:0",
       rawTarget: "Missing",
       rawFragment: "section",
       rawLabel: "unknown",
@@ -980,8 +988,8 @@ export function createSyntheticNoteRelationFixture({
       callerId: "fixture:relation:retired",
       importId: "m23-fixture",
       sourceItemId: ids.noteSource,
-      sourceVersion: 4,
-      sourceChecksum,
+      sourceVersion: 3,
+      sourceChecksum: historicalSourceChecksum,
       occurrenceLocator: "line:1:0",
       rawTarget: "Target note",
       rawFragment: null,
@@ -1095,8 +1103,7 @@ function makeRecords(fixture) {
       const bt = `${b.record.projectId}\0${b.record.createdAt}\0${b.id}`;
       return at < bt ? -1 : at > bt ? 1 : 0;
     }
-    if (a.type === "note_relation")
-      return noteRelationOrderKey(a).localeCompare(noteRelationOrderKey(b));
+    if (a.type === "note_relation") return compareNoteRelationRows(a, b);
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
   return rows.map(({ type, id, record }) => ({
@@ -1107,8 +1114,30 @@ function makeRecords(fixture) {
   }));
 }
 
-function noteRelationOrderKey(row) {
-  return `${row.record.sourceItemId}\0${row.record.occurrenceLocator}\0${row.id}`;
+function occurrenceOrder(value) {
+  const match = /^line:(\d+):(\d+)$/.exec(value ?? "");
+  return match
+    ? [Number(match[1]), Number(match[2])]
+    : [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
+}
+
+function compareNoteRelationRows(left, right) {
+  const source = left.record.sourceItemId.localeCompare(
+    right.record.sourceItemId,
+  );
+  if (source) return source;
+  const [leftLine, leftColumn] = occurrenceOrder(left.record.occurrenceLocator);
+  const [rightLine, rightColumn] = occurrenceOrder(
+    right.record.occurrenceLocator,
+  );
+  return (
+    leftLine - rightLine ||
+    leftColumn - rightColumn ||
+    left.record.occurrenceLocator.localeCompare(
+      right.record.occurrenceLocator,
+    ) ||
+    left.id.localeCompare(right.id)
+  );
 }
 
 function withoutBytes(attachment) {
@@ -1805,7 +1834,7 @@ function validateOrder(rows, recordOrder) {
         throw new Error("project events are out of order");
     }
     if (left.type === "note_relation" && right.type === "note_relation") {
-      if (noteRelationOrderKey(left) > noteRelationOrderKey(right))
+      if (compareNoteRelationRows(left, right) > 0)
         throw new Error("note relations are out of authored-occurrence order");
     }
   }

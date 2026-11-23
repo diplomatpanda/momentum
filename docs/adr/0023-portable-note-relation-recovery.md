@@ -2,9 +2,9 @@
 
 ## Status
 
-Proposed for the forthcoming M20/M23 recovery slice. This note defines the
-export/restore contract only; it does not add migration, exporter, restore, or
-CLI code.
+Accepted for the M20/M23 recovery slice; implemented on the isolated
+`m23-relations-contract` branch. No production restore, vault read, live asset
+root, or real migration is part of this implementation.
 
 ## Context
 
@@ -47,10 +47,13 @@ provisioning, as in ADR 0016 and the reviewed grouping restore.
 
 The new `note_relation` record type is appended after the existing record
 types in v3. Within that type, records are ordered by canonical authored
-occurrence: source item ID, occurrence locator, then durable relation ID.
-This matches the M23 reader ordering while retaining the stable ID as the
-final tie-breaker. All source and target content items are already available,
-while v2 record order remains byte-compatible.
+occurrence: source item ID, numeric `line:<line>:<column>` locator, then
+durable relation ID. This reuses the vault dry-run/preflight line and column
+semantics, avoiding lexical drift such as `line:10` preceding `line:2`.
+Malformed locators sort after valid locators and use their literal locator as a
+deterministic fallback before the durable ID tie-breaker. All source and
+target content items are already available, while v2 record order remains
+byte-compatible.
 
 ### 2. Canonical exported record
 
@@ -140,8 +143,10 @@ success. A first restore inserts the stable ID and all allowlisted fields.
 An equal replay returns the existing row without changing its ID, request or
 caller identity, raw fields, candidate order, lifecycle, timestamps, or
 version. Database comparison normalizes only database representation details:
-UTC timestamp formatting, nullable values, UUID casing, and the lowercase
-checksum. It must not normalize array order or relation text.
+UTC timestamp formatting (including PostgreSQL timestamp text and the
+six-digit microsecond `...Z` projection used by the bundle), nullable values,
+UUID casing, and the lowercase checksum. It must not normalize array order or
+relation text.
 
 Any mismatch at the same relation ID, owner-scoped caller ID, or unique
 request ID is a pre-transaction conflict. This includes changing only the
@@ -164,7 +169,9 @@ The disposable proof must additionally show:
 1. a v3 grouped/media/relation bundle is rejected on a target with `0019` but
    without `0020` before any relation rows, attachment rows, or asset bytes;
 2. first restore and exact replay preserve every relation projection,
-   including lowercase checksum equality and retired state;
+   including lowercase checksum equality, a retired timestamp, and a retired
+   relation whose historical source version/checksum differs from the current
+   note body;
 3. a changed raw field, candidate order, lifecycle, or version fails closed
    with no new visible reference; and
 4. a v2 `0019` grouped/media bundle remains accepted by the existing path and

@@ -389,10 +389,24 @@ function byStableId(a, b) {
   return a.id.localeCompare(b.id);
 }
 
+function occurrenceOrder(value) {
+  const match = /^line:(\d+):(\d+)$/.exec(value ?? "");
+  return match
+    ? [Number(match[1]), Number(match[2])]
+    : [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
+}
+
 function byNoteRelationOccurrence(a, b) {
-  const left = `${a.record.sourceItemId}\0${a.record.occurrenceLocator}\0${a.id}`;
-  const right = `${b.record.sourceItemId}\0${b.record.occurrenceLocator}\0${b.id}`;
-  return left.localeCompare(right);
+  const source = a.record.sourceItemId.localeCompare(b.record.sourceItemId);
+  if (source) return source;
+  const [aLine, aColumn] = occurrenceOrder(a.record.occurrenceLocator);
+  const [bLine, bColumn] = occurrenceOrder(b.record.occurrenceLocator);
+  return (
+    aLine - bLine ||
+    aColumn - bColumn ||
+    a.record.occurrenceLocator.localeCompare(b.record.occurrenceLocator) ||
+    a.id.localeCompare(b.id)
+  );
 }
 
 function sortAttempts(rows) {
@@ -1130,7 +1144,7 @@ async function existingRows(
     rows.push(
       ...mapDbRows(
         "note_relation",
-        await tx`SELECT id,request_id,caller_id,import_id,source_item_id,source_version,source_checksum,occurrence_locator,raw_target,raw_fragment,raw_label,relation_type,target_item_id,target_status,anchor_status,target_candidate_ids,relation_status,retired_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM note_relations WHERE owner_key='local' ORDER BY source_item_id,occurrence_locator,id`,
+        await tx`SELECT id,request_id,caller_id,import_id,source_item_id,source_version,source_checksum,occurrence_locator,raw_target,raw_fragment,raw_label,relation_type,target_item_id,target_status,anchor_status,target_candidate_ids,relation_status,to_char(retired_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS retired_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM note_relations WHERE owner_key='local' ORDER BY source_item_id,occurrence_locator,id`,
       ),
     );
   return rows;
@@ -1154,7 +1168,7 @@ function normalizeDatabaseValue(value, key = "") {
     return value.toLowerCase();
   if (
     typeof value === "string" &&
-    /^(?:checkpointAt|createdAt|updatedAt|capturedAt|archivedAt|completedAt|startedAt|finishedAt|at)$/i.test(
+    /^(?:checkpointAt|createdAt|updatedAt|capturedAt|archivedAt|completedAt|startedAt|finishedAt|retiredAt|at)$/i.test(
       key,
     ) &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)
