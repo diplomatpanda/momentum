@@ -1100,7 +1100,10 @@ function equalMediaBlobs(expected, actual) {
         stagingName: null,
       });
   }
-  return canonicalJson([...checksums.values()]) === canonicalJson(actual);
+  const expectedBlobs = [...checksums.values()].sort((a, b) =>
+    a.checksumSha256.localeCompare(b.checksumSha256),
+  );
+  return canonicalJson(expectedBlobs) === canonicalJson(actual);
 }
 
 export async function restoreToDisposable({

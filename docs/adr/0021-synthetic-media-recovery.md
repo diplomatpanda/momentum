@@ -1,4 +1,4 @@
-# ADR 0017: Synthetic media recovery boundary
+# ADR 0021: Synthetic media recovery boundary
 
 ## Status
 
