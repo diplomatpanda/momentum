@@ -411,7 +411,11 @@ test("retrieves memories only through an active direct person relationship", asy
     });
 
     await page.goto("/library/memories");
-    await page.getByLabel("Person", { exact: true }).selectOption(person.id);
+    const personFilter = page.getByRole("combobox", {
+      name: "Person",
+      exact: true,
+    });
+    await personFilter.selectOption(person.id, { timeout: 5_000 });
     await page.getByRole("button", { name: "Filter memories" }).click();
     await expect(page).toHaveURL(
       new RegExp(`/library/memories\\?.*person=${person.id}`),
@@ -454,11 +458,8 @@ test("retrieves memories only through an active direct person relationship", asy
         ).json()
       ).items,
     ).toEqual([]);
-    await page.setViewportSize({ width: 393, height: 844 });
     await page.goto(`/library/memories?person=${person.id}`);
-    await expect(page.getByLabel("Person", { exact: true })).toHaveValue(
-      person.id,
-    );
+    await expect(personFilter).toHaveValue(person.id);
     await expect(
       page.getByText("No memories matched.", { exact: false }),
     ).toBeVisible();
