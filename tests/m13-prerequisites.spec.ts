@@ -228,11 +228,16 @@ test("prerequisites gate readiness without changing status and reject cross-proj
   });
   expect(alternateDone.ok()).toBeTruthy();
   const reviewGate = await createQuest(request, project.id, "Review gate");
-  const reviewGateDone = await request.patch(`/api/quests/${reviewGate.id}`, {
-    data: { version: reviewGate.version, status: "done" },
-  });
-  expect(reviewGateDone.ok()).toBeTruthy();
-  const finishedReviewGate = (await reviewGateDone.json()).quest as Quest;
+  const blockedReviewGate = await request.patch(
+    `/api/quests/${reviewGate.id}`,
+    {
+      data: {
+        version: reviewGate.version,
+        blockedReason: "Waiting on fixture evidence",
+      },
+    },
+  );
+  expect(blockedReviewGate.ok()).toBeTruthy();
   const reviewQuest = await createQuest(
     request,
     project.id,
@@ -281,11 +286,6 @@ test("prerequisites gate readiness without changing status and reject cross-proj
     await expect(
       page.getByText("Waiting on: Ready prerequisite", { exact: false }),
     ).toBeVisible();
-    const reopenedReviewGate = await request.patch(
-      `/api/quests/${reviewGate.id}`,
-      { data: { version: finishedReviewGate.version, status: "ready" } },
-    );
-    expect(reopenedReviewGate.ok()).toBeTruthy();
     const reviewDetail = await request.get(`/api/quests/${reviewQuest.id}`);
     expect((await reviewDetail.json()).quest).toMatchObject({
       status: "review",
