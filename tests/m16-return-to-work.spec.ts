@@ -25,7 +25,6 @@ async function createQuest(
       requestId: crypto.randomUUID(),
       title,
       projectId: projectId ?? null,
-      status: "in_progress",
     },
   });
   expect(response.status()).toBe(201);
@@ -35,7 +34,7 @@ async function createQuest(
 async function moveQuest(
   request: APIRequestContext,
   quest: Quest,
-  status: "ready" | "in_progress",
+  status: "in_progress" | "done",
 ) {
   const response = await request.patch(`/api/quests/${quest.id}`, {
     data: { version: quest.version, status },
@@ -96,10 +95,14 @@ test.describe("M16-03 return to work", () => {
     );
     try {
       await moveQuest(request, standalone, "in_progress");
+      const activated = await request.patch(`/api/projects/${project.id}`, {
+        data: { version: project.version, state: "active" },
+      });
+      expect(activated.status()).toBe(200);
+      const current = (await activated.json()).project as Project;
       const checkpoint = await request.patch(`/api/projects/${project.id}`, {
         data: {
-          version: project.version,
-          state: "active",
+          version: current.version,
           checkpoint: {
             lastDecision: "Keep the recorded sample.",
             nextAction: "Review the project source.",
@@ -127,10 +130,7 @@ test.describe("M16-03 return to work", () => {
           "Most recently updated active or paused project",
         );
         await expect(
-          continuity.getByRole("link", {
-            name: projectQuest.title,
-            exact: true,
-          }),
+          continuity.locator(`a[href="/quests/${projectQuest.id}"]`),
         ).toHaveCount(0);
         await expectNoOverflow(page);
 
@@ -138,7 +138,7 @@ test.describe("M16-03 return to work", () => {
           page.getByRole("link", { name: standalone.title, exact: true }),
         ).toHaveAttribute("href", `/quests/${standalone.id}`);
         await expect(
-          page.getByRole("link", { name: projectQuest.title, exact: true }),
+          page.locator(`a[href="/quests/${projectQuest.id}"]`),
         ).toHaveCount(1);
       }
 
@@ -148,6 +148,10 @@ test.describe("M16-03 return to work", () => {
       );
     } finally {
       await archiveProject(request, project);
+      const current = (
+        await (await request.get(`/api/quests/${standalone.id}`)).json()
+      ).quest as Quest;
+      if (current.status !== "done") await moveQuest(request, current, "done");
     }
   });
 });
