@@ -107,7 +107,7 @@ const eventDate = new Intl.DateTimeFormat("en", {
 });
 
 export function ProjectResume({ view }: { view: ProjectOverview }) {
-  const { project, events, nextQuest } = view;
+  const { project, events, nextQuest, pendingReview } = view;
   const [edit, setEdit] = useState<{
     opener: HTMLElement;
     project: Project;
@@ -246,6 +246,28 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
             ))}
           </ol>
         </>
+      )}
+      {pendingReview && (
+        <section
+          className="workspace-review-shortcut"
+          aria-labelledby="project-review-heading"
+        >
+          <div>
+            <h3 id="project-review-heading">Needs review</h3>
+            <p>
+              {pendingReview.questTitle} ·{" "}
+              {pendingReview.status === "completed"
+                ? "result ready"
+                : "approval needed"}
+            </p>
+          </div>
+          <Link
+            className="secondary-button"
+            href={`/runs/${pendingReview.runId}`}
+          >
+            Open full review
+          </Link>
+        </section>
       )}
       {edit && (
         <WorkspaceForm

@@ -120,22 +120,42 @@ export async function getProjectOverview(
   const snapshot = await sql.begin(
     "isolation level repeatable read read only",
     async (tx) => {
-      const [projects, milestones, quests, events] = await Promise.all([
-        tx`SELECT * FROM projects WHERE id = ${id}`,
-        tx`SELECT * FROM project_milestones WHERE project_id = ${id} ORDER BY position, id`,
-        tx`SELECT q.*,r.id AS active_run_id,
+      const [projects, milestones, quests, events, pendingReview] =
+        await Promise.all([
+          tx`SELECT * FROM projects WHERE id = ${id} AND owner_key='local'`,
+          tx`SELECT * FROM project_milestones WHERE project_id = ${id} AND owner_key='local' ORDER BY position, id`,
+          tx`SELECT q.*,r.id AS active_run_id,
               (SELECT r_latest.status FROM agent_runs r_latest
-               WHERE r_latest.quest_id=q.id
+               WHERE r_latest.quest_id=q.id AND r_latest.owner_key='local'
                ORDER BY r_latest.created_at DESC, r_latest.id DESC
                LIMIT 1) AS latest_run_status
           FROM quests q
-          LEFT JOIN agent_runs r ON r.quest_id=q.id AND (
+          LEFT JOIN agent_runs r ON r.quest_id=q.id AND r.owner_key='local' AND (
             r.status IN ('queued','running','awaiting_approval')
             OR (r.status='completed' AND r.review_state='pending')
           )
-          WHERE q.project_id = ${id} ORDER BY q.updated_at DESC,q.id`,
-        tx`SELECT * FROM project_events WHERE project_id = ${id} AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
-      ]);
+          WHERE q.project_id = ${id} AND q.owner_key='local' ORDER BY q.updated_at DESC,q.id`,
+          tx`SELECT * FROM project_events WHERE project_id = ${id} AND owner_key='local' AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
+          tx`SELECT q.id AS quest_id,q.title AS quest_title,r.id AS run_id,
+                  r.status AS run_status,r.review_state
+          FROM quests q
+          LEFT JOIN LATERAL (
+            SELECT r_latest.id,r_latest.status,r_latest.review_state
+            FROM agent_runs r_latest
+            WHERE r_latest.owner_key='local' AND r_latest.quest_id=q.id
+            ORDER BY r_latest.created_at DESC,r_latest.id DESC
+            LIMIT 1
+          ) r ON true
+          WHERE q.owner_key='local' AND q.project_id=${id}
+            AND r.id IS NOT NULL
+            AND (r.status='awaiting_approval'
+              OR (r.status='completed' AND r.review_state='pending'))
+          ORDER BY CASE WHEN r.status='awaiting_approval' THEN 0
+                        WHEN r.status='completed' THEN 1
+                        ELSE 2 END,
+                   q.updated_at DESC,q.id
+          LIMIT 1`,
+        ]);
       if (!projects[0]) return null;
       const mapped = quests.map(mapQuestRow);
       const edges = await readQuestPrerequisites(
@@ -147,6 +167,15 @@ export async function getProjectOverview(
         milestones: milestones.map(milestone),
         quests: addPrerequisites(mapped, edges),
         events: events.map(event),
+        pendingReview: pendingReview[0]
+          ? {
+              runId: String(pendingReview[0].run_id),
+              questId: String(pendingReview[0].quest_id),
+              questTitle: String(pendingReview[0].quest_title),
+              status: String(pendingReview[0].run_status) as
+                "awaiting_approval" | "completed",
+            }
+          : null,
         blockedQuestIds: new Set(
           quests
             .filter((row) => row.latest_run_status === "blocked")
@@ -188,6 +217,8 @@ export async function getProjectOverview(
         }
       : null,
     linkedSources: linkedSources?.items ?? null,
+    pendingReview:
+      snapshot.project.state === "archived" ? null : snapshot.pendingReview,
   };
 }
 
