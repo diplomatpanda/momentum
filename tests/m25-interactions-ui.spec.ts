@@ -162,20 +162,109 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   await expect(card.getByRole("button", { name: "Save changes" })).toHaveCount(
     0,
   );
+  await expect(
+    card.getByRole("button", { name: "Edit interaction" }),
+  ).toBeFocused();
+
+  const sourceCurrentResponse = await request.get(`/api/library/${source.id}`);
+  const sourceCurrent = (await sourceCurrentResponse.json()).item as {
+    version: number;
+    title: string;
+  };
+  const sourceRevision = await request.patch(`/api/library/${source.id}`, {
+    data: {
+      version: sourceCurrent.version,
+      title: sourceCurrent.title,
+      context: null,
+    },
+  });
+  expect(sourceRevision.ok()).toBeTruthy();
+  await card.getByRole("button", { name: "Edit interaction" }).click();
+  await card.getByLabel("Summary").fill("Draft with stale source");
+  await card.getByRole("button", { name: "Save changes" }).click();
+  await expect(card.getByRole("alert")).toContainText(
+    "Your draft is preserved.",
+  );
+  await expect(card.getByRole("button", { name: "Load latest" })).toBeVisible();
+  await card.getByRole("button", { name: "Load latest" }).click();
+  await expect(card.getByLabel("Summary")).toHaveValue("My preserved draft");
+  await page.keyboard.press("Escape");
+  await expect(
+    card.getByRole("button", { name: "Edit interaction" }),
+  ).toBeFocused();
 
   await card.getByLabel("Link type").selectOption("project");
   await card.getByLabel("Canonical target").selectOption(project.id);
+  let lostLinkResponse = true;
+  const linkRequestIds: string[] = [];
+  await page.route("**/api/people/*/relationships", async (route) => {
+    if (route.request().method() !== "POST" || !lostLinkResponse) {
+      if (route.request().method() === "POST")
+        linkRequestIds.push(
+          (route.request().postDataJSON() as { requestId: string }).requestId,
+        );
+      await route.continue();
+      return;
+    }
+    lostLinkResponse = false;
+    linkRequestIds.push(
+      (route.request().postDataJSON() as { requestId: string }).requestId,
+    );
+    await route.fetch();
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Synthetic link response loss." }),
+    });
+  });
   await card.getByRole("button", { name: "Add canonical link" }).click();
+  await expect(card.getByRole("alert")).toContainText(
+    "The canonical link could not be added.",
+  );
+  await card.getByRole("button", { name: "Add canonical link" }).click();
+  await page.unroute("**/api/people/*/relationships");
+  expect(linkRequestIds).toHaveLength(2);
+  expect(linkRequestIds[1]).toBe(linkRequestIds[0]);
   await expect(
     card.getByRole("link", { name: `M25 UI project ${suffix}` }),
   ).toBeVisible();
+  let lostRemoveResponse = true;
+  const removeRequestIds: string[] = [];
+  await page.route("**/api/people/*/relationships/*", async (route) => {
+    if (route.request().method() !== "DELETE" || !lostRemoveResponse) {
+      if (route.request().method() === "DELETE")
+        removeRequestIds.push(
+          (route.request().postDataJSON() as { requestId: string }).requestId,
+        );
+      await route.continue();
+      return;
+    }
+    lostRemoveResponse = false;
+    removeRequestIds.push(
+      (route.request().postDataJSON() as { requestId: string }).requestId,
+    );
+    await route.fetch();
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Synthetic removal response loss." }),
+    });
+  });
   await card.getByRole("button", { name: "Remove link" }).click();
   const confirmRemove = card.getByRole("button", { name: "Confirm remove" });
   await expect(confirmRemove).toBeFocused();
   await confirmRemove.click();
+  await expect(card.getByRole("alert")).toContainText(
+    "The canonical link could not be removed.",
+  );
+  await card.getByRole("button", { name: "Confirm remove" }).click();
+  await page.unroute("**/api/people/*/relationships/*");
+  expect(removeRequestIds).toHaveLength(2);
+  expect(removeRequestIds[1]).toBe(removeRequestIds[0]);
   await expect(card.getByRole("status")).toContainText(
     "Canonical link removed.",
   );
+  await expect(card.getByRole("status")).toBeFocused();
   await expect(
     card.getByRole("link", { name: `M25 UI project ${suffix}` }),
   ).toHaveCount(0);

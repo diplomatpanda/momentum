@@ -53,6 +53,16 @@ type TargetOption = {
   title: string;
   unavailableReason?: string;
 };
+type LinkRequest = {
+  requestId: string;
+  targetKind: "library" | "project" | "quest";
+  targetId: string;
+};
+type RemovalRequest = {
+  requestId: string;
+  relationshipId: string;
+  version: number;
+};
 type InteractionDraft = {
   occurredAt: string;
   channel: string;
@@ -81,6 +91,8 @@ type PersonDetail = {
   linkTargetId: string;
   linkError: string | null;
   status: string | null;
+  linkRequest: LinkRequest | null;
+  removalRequest: RemovalRequest | null;
   linking: boolean;
   removingId: string | null;
   removingBusy: boolean;
@@ -226,6 +238,8 @@ function emptyPersonDetail(): PersonDetail {
     linkTargetId: "",
     linkError: null,
     status: null,
+    linkRequest: null,
+    removalRequest: null,
     linking: false,
     removingId: null,
     removingBusy: false,
@@ -479,9 +493,9 @@ function PersonDetailPanel({
   sources: Capture[];
   targets: Record<"library" | "project" | "quest", TargetOption[]>;
   targetsError: string | null;
-  onStartCreate: () => void;
+  onStartCreate: (opener: HTMLButtonElement) => void;
   onCancel: () => void;
-  onStartEdit: (interaction: Interaction) => void;
+  onStartEdit: (interaction: Interaction, opener: HTMLButtonElement) => void;
   onDraftChange: <K extends keyof InteractionDraft>(
     field: K,
     value: InteractionDraft[K],
@@ -500,9 +514,23 @@ function PersonDetailPanel({
   const form = detail.form;
   const options = targets[detail.linkKind];
   const removeConfirmRef = useRef<HTMLButtonElement>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (detail.removingId) removeConfirmRef.current?.focus();
   }, [detail.removingId]);
+  useEffect(() => {
+    if (detail.status) statusRef.current?.focus();
+  }, [detail.status]);
+  useEffect(() => {
+    if (!form) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      onCancel();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [form, onCancel]);
   const sourceTitle = (sourceId: string | null) =>
     sources.find((source) => source.id === sourceId)?.title ?? "Library note";
   return (
@@ -522,7 +550,13 @@ function PersonDetailPanel({
         </div>
       )}
       {detail.status && (
-        <p className="form-note" role="status" aria-live="polite">
+        <p
+          className="form-note"
+          role="status"
+          aria-live="polite"
+          tabIndex={-1}
+          ref={statusRef}
+        >
           {detail.status}
         </p>
       )}
@@ -540,7 +574,7 @@ function PersonDetailPanel({
               <button
                 type="button"
                 className="secondary-button"
-                onClick={onStartCreate}
+                onClick={(event) => onStartCreate(event.currentTarget)}
               >
                 Add interaction
               </button>
@@ -578,7 +612,9 @@ function PersonDetailPanel({
                   <button
                     type="button"
                     className="secondary-button"
-                    onClick={() => onStartEdit(interaction)}
+                    onClick={(event) =>
+                      onStartEdit(interaction, event.currentTarget)
+                    }
                   >
                     Edit interaction
                   </button>
@@ -593,7 +629,11 @@ function PersonDetailPanel({
                   onSave();
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === "Escape") onCancel();
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onCancel();
+                  }
                 }}
               >
                 <h5>
@@ -901,6 +941,9 @@ export function PeopleView() {
   const [targetsError, setTargetsError] = useState<string | null>(null);
   const targetLoadSequence = useRef(0);
   const detailLoadSequence = useRef<Record<string, number>>({});
+  const interactionOpeners = useRef<Record<string, HTMLButtonElement | null>>(
+    {},
+  );
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -1069,6 +1112,11 @@ export function PeopleView() {
     }));
   };
 
+  const cancelInteraction = (personId: string) => {
+    updateDetail(personId, (current) => ({ ...current, form: null }));
+    interactionOpeners.current[personId]?.focus();
+  };
+
   const changeInteractionDraft = <K extends keyof InteractionDraft>(
     personId: string,
     field: K,
@@ -1181,6 +1229,30 @@ export function PeopleView() {
       );
       return;
     }
+    if (response.status === 409 && body.error === "source_stale")
+      void loadTargets();
+    let latestConflict = body.interaction;
+    if (
+      response.status === 409 &&
+      !latestConflict &&
+      form.mode === "edit" &&
+      form.interactionId
+    ) {
+      try {
+        const latestResponse = await fetch(
+          `/api/people/${personId}/interactions/${form.interactionId}`,
+          { cache: "no-store" },
+        );
+        if (latestResponse.ok) {
+          const latestBody = (await latestResponse.json()) as {
+            interaction?: Interaction;
+          };
+          latestConflict = latestBody.interaction;
+        }
+      } catch {
+        // Keep the draft visible even when the latest read also fails.
+      }
+    }
     if (!response.ok) {
       updateDetail(personId, (current) =>
         current.form
@@ -1191,16 +1263,16 @@ export function PeopleView() {
                 saving: false,
                 error:
                   response.status === 409
-                    ? "This interaction changed elsewhere. Your draft is preserved."
+                    ? latestConflict
+                      ? "This interaction changed elsewhere. Your draft is preserved."
+                      : "This interaction changed elsewhere. Your draft is preserved, but the latest record could not be loaded."
                     : safeMutationError(
                         response.status,
                         body.error,
                         "The interaction could not be saved. Try again.",
                       ),
                 conflict:
-                  response.status === 409 && body.interaction
-                    ? body.interaction
-                    : null,
+                  response.status === 409 ? (latestConflict ?? null) : null,
               },
             }
           : current,
@@ -1246,11 +1318,22 @@ export function PeopleView() {
   const linkRelationship = async (personId: string) => {
     const detail = details[personId];
     if (!detail?.linkTargetId) return;
+    const request =
+      detail.linkRequest &&
+      detail.linkRequest.targetKind === detail.linkKind &&
+      detail.linkRequest.targetId === detail.linkTargetId
+        ? detail.linkRequest
+        : {
+            requestId: createBrowserRequestId(),
+            targetKind: detail.linkKind,
+            targetId: detail.linkTargetId,
+          };
     updateDetail(personId, (current) => ({
       ...current,
       linking: true,
       linkError: null,
       status: null,
+      linkRequest: request,
     }));
     let response: Response;
     let body: { error?: string } = {};
@@ -1259,9 +1342,9 @@ export function PeopleView() {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          requestId: createBrowserRequestId(),
-          targetKind: detail.linkKind,
-          targetId: detail.linkTargetId,
+          requestId: request.requestId,
+          targetKind: request.targetKind,
+          targetId: request.targetId,
         }),
       });
       body = (await response.json().catch(() => ({}))) as {
@@ -1291,6 +1374,7 @@ export function PeopleView() {
       ...current,
       linking: false,
       linkTargetId: "",
+      linkRequest: null,
     }));
     await loadPersonDetails(personId);
   };
@@ -1301,12 +1385,23 @@ export function PeopleView() {
   ) => {
     const detail = details[personId];
     if (!detail) return;
+    const request =
+      detail.removalRequest &&
+      detail.removalRequest.relationshipId === relationship.id &&
+      detail.removalRequest.version === relationship.version
+        ? detail.removalRequest
+        : {
+            requestId: createBrowserRequestId(),
+            relationshipId: relationship.id,
+            version: relationship.version,
+          };
     updateDetail(personId, (current) => ({
       ...current,
       removingId: relationship.id,
       removingBusy: true,
       linkError: null,
       status: null,
+      removalRequest: request,
     }));
     let response: Response;
     let body: { error?: string } = {};
@@ -1317,8 +1412,8 @@ export function PeopleView() {
           method: "DELETE",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            requestId: createBrowserRequestId(),
-            version: relationship.version,
+            requestId: request.requestId,
+            version: request.version,
           }),
         },
       );
@@ -1328,17 +1423,19 @@ export function PeopleView() {
     } catch {
       updateDetail(personId, (current) => ({
         ...current,
-        removingId: null,
+        removingId: relationship.id,
         removingBusy: false,
         linkError: "The canonical link could not be confirmed. Try again.",
       }));
       return;
     }
     if (!response.ok) {
+      const retryable = response.status >= 500;
       updateDetail(personId, (current) => ({
         ...current,
-        removingId: null,
+        removingId: retryable ? relationship.id : null,
         removingBusy: false,
+        removalRequest: retryable ? request : null,
         linkError: safeMutationError(
           response.status,
           body.error,
@@ -1352,6 +1449,7 @@ export function PeopleView() {
       ...current,
       removingId: null,
       removingBusy: false,
+      removalRequest: null,
       status: "Canonical link removed.",
     }));
   };
@@ -1626,16 +1724,15 @@ export function PeopleView() {
                   sources={sources}
                   targets={targets}
                   targetsError={targetsError}
-                  onStartCreate={() => startInteraction(person.id)}
-                  onCancel={() =>
-                    updateDetail(person.id, (current) => ({
-                      ...current,
-                      form: null,
-                    }))
-                  }
-                  onStartEdit={(interaction) =>
-                    startInteraction(person.id, interaction)
-                  }
+                  onStartCreate={(opener) => {
+                    interactionOpeners.current[person.id] = opener;
+                    startInteraction(person.id);
+                  }}
+                  onCancel={() => cancelInteraction(person.id)}
+                  onStartEdit={(interaction, opener) => {
+                    interactionOpeners.current[person.id] = opener;
+                    startInteraction(person.id, interaction);
+                  }}
                   onDraftChange={(field, value) =>
                     changeInteractionDraft(person.id, field, value)
                   }
@@ -1647,12 +1744,14 @@ export function PeopleView() {
                       ...current,
                       linkKind: kind,
                       linkTargetId: "",
+                      linkRequest: null,
                     }))
                   }
                   onLinkTargetChange={(targetId) =>
                     updateDetail(person.id, (current) => ({
                       ...current,
                       linkTargetId: targetId,
+                      linkRequest: null,
                     }))
                   }
                   onLink={() => void linkRelationship(person.id)}
@@ -1662,6 +1761,7 @@ export function PeopleView() {
                       ...current,
                       removingId: relationship.id,
                       removingBusy: false,
+                      removalRequest: null,
                       linkError: null,
                       status: null,
                     }))
@@ -1671,6 +1771,7 @@ export function PeopleView() {
                       ...current,
                       removingId: null,
                       removingBusy: false,
+                      removalRequest: null,
                     }))
                   }
                   onRemoveConfirm={(relationship) =>
