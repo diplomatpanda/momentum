@@ -128,6 +128,19 @@ export function normalizeCoordinatorArtifact(
         ...(edit.targetId ? [edit.targetId] : []),
       ]),
     );
+    const approvedOrProposedQuestIds = new Set([
+      ...approvedQuests.keys(),
+      ...proposalQuestIds,
+    ]);
+    if (
+      proposal.recommendations.assignments.some(
+        ({ questId }) => !approvedOrProposedQuestIds.has(questId),
+      )
+    )
+      return {
+        error:
+          "The coordinator recommended an unrelated quest outside the confirmed project.",
+      };
     const wrongProject = [
       ...proposal.projectEdits,
       ...proposal.questEdits,
@@ -149,12 +162,11 @@ export function normalizeCoordinatorArtifact(
         return payload.projectId !== projectId;
       }
       if (payload.projectId !== projectId) return true;
-      const questIds = new Set([...approvedQuests.keys(), ...proposalQuestIds]);
       return (
         typeof payload.questId !== "string" ||
         typeof payload.prerequisiteQuestId !== "string" ||
-        !questIds.has(payload.questId) ||
-        !questIds.has(payload.prerequisiteQuestId)
+        !approvedOrProposedQuestIds.has(payload.questId) ||
+        !approvedOrProposedQuestIds.has(payload.prerequisiteQuestId)
       );
     });
     if (wrongProject)
