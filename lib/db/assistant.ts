@@ -417,7 +417,8 @@ export async function getAssistantRunDetail(
       await tx`SELECT r.*,a.name AS agent_name,ar.request_id AS assistant_request_id_logical,ar.question,ar.scope AS request_scope,ar.created_at AS request_created_at
       FROM agent_runs r JOIN agents a ON a.id=r.agent_id
       JOIN assistant_requests ar ON ar.id=r.assistant_request_id AND ar.owner_key=r.owner_key
-      WHERE r.id=${id} AND r.run_kind='assistant_guide' AND r.owner_key='local' AND a.owner_key='local'`;
+      WHERE r.id=${id} AND r.run_kind='assistant_guide' AND ar.kind='guide'
+        AND r.owner_key='local' AND a.owner_key='local'`;
     if (!run) return null;
     const output = await readRunOutput(tx, id);
     return {
@@ -497,10 +498,12 @@ export async function getAssistantRequestHistory(limit = 20) {
   const rows = await sql`SELECT ar.id,ar.request_id,ar.question,ar.created_at,
     r.id AS run_id,r.status,r.review_state,r.created_at AS run_created_at
     FROM assistant_requests ar LEFT JOIN LATERAL (
-      SELECT * FROM agent_runs WHERE assistant_request_id=ar.id AND owner_key=ar.owner_key
+      SELECT id,status,review_state,created_at FROM agent_runs
+      WHERE assistant_request_id=ar.id AND owner_key=ar.owner_key AND run_kind='assistant_guide'
       ORDER BY created_at DESC,id DESC LIMIT 1
     ) r ON TRUE
-    WHERE ar.owner_key='local' ORDER BY ar.created_at DESC,ar.id DESC LIMIT ${Math.min(Math.max(limit, 1), 50)}`;
+    WHERE ar.owner_key='local' AND ar.kind='guide'
+    ORDER BY ar.created_at DESC,ar.id DESC LIMIT ${Math.min(Math.max(limit, 1), 50)}`;
   return rows.map((row) => ({
     id: String(row.id),
     requestId: String(row.request_id),
