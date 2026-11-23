@@ -7,6 +7,7 @@ import LibraryItemEditor, {
 import { LibraryItemPreview } from "../../../components/library-item-preview";
 import { LibraryMediaGallery } from "../../../components/library-media-gallery";
 import { listContentItemAttachments } from "../../../lib/db/attachments";
+import { listGalleryOccurrences } from "../../../lib/db/gallery-occurrences";
 import { getContentItem } from "../../../lib/db/library";
 import { getLibraryPreview } from "../../../lib/db/previews";
 import { isItemId } from "../../../lib/db/http";
@@ -55,17 +56,25 @@ export default async function LibraryItemPage({
     status: item.status === "archived" ? "archived" : "active",
     version: item.version,
   };
-  const [destinations, projects, preview, attachments, forward, backlinks] =
-    await Promise.all([
-      getLibraryDestinations(id).catch(() => null),
-      getLibraryProjectOptions().catch(() => null),
-      item.kind === "Link"
-        ? getLibraryPreview(id).catch(() => null)
-        : Promise.resolve(null),
-      listContentItemAttachments(id).catch(() => []),
-      listForwardNoteRelations(id).catch(() => []),
-      listBacklinkNoteRelations(id).catch(() => []),
-    ]);
+  const [
+    destinations,
+    projects,
+    preview,
+    attachments,
+    occurrences,
+    forward,
+    backlinks,
+  ] = await Promise.all([
+    getLibraryDestinations(id).catch(() => null),
+    getLibraryProjectOptions().catch(() => null),
+    item.kind === "Link"
+      ? getLibraryPreview(id).catch(() => null)
+      : Promise.resolve(null),
+    listContentItemAttachments(id).catch(() => []),
+    listGalleryOccurrences(id).catch(() => []),
+    listForwardNoteRelations(id).catch(() => []),
+    listBacklinkNoteRelations(id).catch(() => []),
+  ]);
   return (
     <>
       <LibraryItemEditor
@@ -97,6 +106,31 @@ export default async function LibraryItemPage({
           position: attachment.position,
           caption: attachment.caption,
           version: attachment.version,
+        }))}
+        occurrences={occurrences.map((occurrence) => ({
+          occurrenceKey: occurrence.occurrenceKey,
+          sourcePosition: occurrence.sourcePosition,
+          rawReference: occurrence.rawReference,
+          rawTarget: occurrence.rawTarget,
+          rawFragment: occurrence.rawFragment,
+          rawPipe: occurrence.rawPipe,
+          caption: occurrence.caption,
+          altText: occurrence.altText,
+          confirmedWidth: occurrence.confirmedWidth,
+          status: occurrence.status as "resolved" | "unresolved" | "ambiguous",
+          attachment: occurrence.attachment
+            ? {
+                id: occurrence.attachment.id,
+                contentItemId: occurrence.attachment.contentItemId,
+                sourceKey: occurrence.attachment.sourceKey,
+                originalReference: occurrence.attachment.originalReference,
+                detectedMediaType: occurrence.attachment.detectedMediaType,
+                byteSize: occurrence.attachment.byteSize,
+                position: occurrence.attachment.position,
+                caption: occurrence.attachment.caption,
+                version: occurrence.attachment.version,
+              }
+            : null,
         }))}
       />
       {item.status === "active" && <LibrarySuggestionPanel itemId={id} />}
