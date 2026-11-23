@@ -67,6 +67,7 @@ async function integrationChecks() {
     assert.equal(Math.floor(Number(version.server_version_num) / 10000), 17);
     npm("run", "build");
     npm("run", "test:storage");
+    npm("run", "test:movement");
     npm("run", "test:worker");
 
     assetRoot = await mkdtemp(join(tmpdir(), "momentum-verify-assets-"));
@@ -146,6 +147,7 @@ try {
       "tests/m20-export.test.mjs",
       "tests/m20-owner-export-container.test.mjs",
       "tests/m13-recurrence-profile.test.mjs",
+      "tests/m17-live-movement.test.mjs",
       "tests/performance-benchmark.mjs",
     ]);
     console.log(

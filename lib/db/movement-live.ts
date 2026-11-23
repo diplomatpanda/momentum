@@ -1,6 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson } from "../../scripts/m20-canonical-json.mjs";
-import { OPENCODE_GO_MODEL, OPENCODE_HARNESS } from "../harness";
+import {
+  assertMovementSchema,
+  MovementSchemaUnavailable,
+} from "../coordinator-http";
+import {
+  OPENCODE_GO_HARNESS,
+  OPENCODE_GO_MODEL,
+  OPENCODE_HARNESS,
+} from "../harness";
 import {
   MOVEMENT_KINDS,
   MOVEMENT_MAX_BYTES,
@@ -113,15 +121,17 @@ async function preflightTx(
     : [];
   const granted = new Set(grants.map(({ capability_id }) => capability_id));
   const { harnesses } = await getHarnessAvailability(tx);
-  const runner = harnesses.find(({ id }) => id === OPENCODE_HARNESS.id);
-  const external = runner?.model === OPENCODE_GO_MODEL;
+  const runner =
+    harnesses.find(({ id }) => id === OPENCODE_GO_HARNESS.id) ??
+    harnesses.find(({ id }) => id === OPENCODE_HARNESS.id);
+  const external = runner?.id === OPENCODE_GO_HARNESS.id;
   const encodedSources = sources.map(({ title, body }) => ({ title, body }));
   const estimatedBytes = Buffer.byteLength(
     canonicalJson([input.question, input.revisionNote, target, encodedSources]),
   );
   let reason: string | undefined;
-  if (!movementLiveEnabled())
-    reason = "Live Movement is disabled for this release.";
+  const enabled = movementLiveEnabled();
+  if (!enabled) reason = "Live Movement is disabled for this release.";
   else if (
     !agent?.enabled ||
     !capabilities.every((capability) => granted.has(capability))
@@ -132,6 +142,9 @@ async function preflightTx(
     !runner.model ||
     !runner.version ||
     runner.simulated ||
+    (external
+      ? runner.model !== OPENCODE_GO_MODEL
+      : !/^momentum\/[A-Za-z0-9_.-]{1,80}$/.test(runner.model)) ||
     !capabilities.every((capability) =>
       runner.capabilities.includes(capability),
     )
@@ -142,6 +155,14 @@ async function preflightTx(
   else if (unresolved.length) reason = "Review the selected sources again.";
   else if (estimatedBytes > MOVEMENT_MAX_BYTES)
     reason = "Choose less source material for this request.";
+  if (!reason) {
+    try {
+      await assertMovementSchema(tx);
+    } catch (error) {
+      if (!(error instanceof MovementSchemaUnavailable)) throw error;
+      reason = "Movement's reviewed execution schema is unavailable.";
+    }
+  }
 
   const fingerprint = digest(
     canonicalJson({
@@ -164,7 +185,7 @@ async function preflightTx(
         ? { id: String(agent.id), version: Number(agent.version) }
         : null,
       destination: {
-        adapter: "opencode",
+        adapter: runner?.id ?? null,
         model: runner?.model ?? null,
         version: runner?.version ?? null,
       },
@@ -196,6 +217,7 @@ async function preflightTx(
       model: runner?.model ?? null,
       available: !reason,
       external,
+      ...(!enabled && mode === "guide" ? { legacyGuideAvailable: true } : {}),
       ...(reason ? { reason } : {}),
     },
     sources,
@@ -300,12 +322,12 @@ export async function submitLiveMovement(
     await tx`INSERT INTO agent_runs(id,assistant_request_id,agent_id,request_id,run_kind,scenario,scope,
       status,adapter_id,model,harness_version,previous_run_id)
       VALUES(${runId},${id},${agent.id},${runRequestId},${scope.kind},'draft',${scopeJson}::text::jsonb,
-        'queued','opencode',${runner.model ?? null},${runner.version ?? null},${input.previousRunId})`;
+        'queued',${runner.id},${runner.model ?? null},${runner.version ?? null},${input.previousRunId})`;
     await appendEvent(
       tx,
       runId,
       "queued",
-      { assistantRequestId: id, destination: "opencode" },
+      { assistantRequestId: id, destination: runner.id },
       runRequestId,
     );
     if (

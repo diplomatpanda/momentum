@@ -26,6 +26,13 @@ review and artifact.
 - **Failed** or **Cancelled** records the outcome and keeps the history
   available for a manual retry.
 
+Movement uses the same live leases and one-attempt execution budget. Its
+requests target the Movement identity, with separate run kinds for the Guide,
+written Briefing, and Coordinator. An answer or written briefing only changes
+its own review state. The Coordinator requires an explicit selection preview,
+acceptance, and apply command before it changes workspace records. See the
+[review decision](docs/adr/0029-movement-live-review.md).
+
 ## Adapter contract
 
 The [typed worker contract](worker/adapters/contract.ts) defines connection

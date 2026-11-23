@@ -10,12 +10,19 @@ import type {
   CoordinatorEditResult,
 } from "./db/coordinator-edit";
 import { coordinatorProposalSelectionFingerprint } from "./db/coordinator-edit";
-import { validateCoordinatorProposal } from "./coordinator-codec";
+import { movementLiveEnabled } from "./movement-contract";
+import type {
+  MovementSourceRef,
+  ReviewedMovementTarget,
+} from "./movement-contract";
 import {
   isItemId,
+  readBoundedJson,
   rejectCrossOriginWrite,
   workspaceUnavailable,
 } from "./db/http";
+import { readMovementSources, readMovementTarget } from "./db/movement-sources";
+import { WorkspaceError } from "./workspace";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 
@@ -50,7 +57,10 @@ export class MovementSchemaUnavailable extends Error {
 }
 
 export class CoordinatorHttpInputError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
     super(message);
     this.name = "CoordinatorHttpInputError";
   }
@@ -68,7 +78,7 @@ export type CoordinatorHttpDependencies = {
     runId: string;
   }) => Promise<CoordinatorApplyOutcome>;
   edit: (input: CoordinatorEditInput) => Promise<CoordinatorEditResult>;
-  preview: (runId: string, replace?: unknown) => Promise<unknown>;
+  preview: (runId: string, selectedItemIds: string[]) => Promise<unknown>;
 };
 
 export type CoordinatorHttpHandlers = {
@@ -174,7 +184,9 @@ function mapReadError(error: unknown): Response {
 
 function mapMutationError(error: unknown): Response {
   if (error instanceof CoordinatorHttpInputError)
-    return jsonError(error.message, 400);
+    return jsonError(error.message, error.status);
+  if (error instanceof WorkspaceError)
+    return jsonError(error.message, error.status);
   if (error instanceof Error && error.name === "CoordinatorEditError") {
     const reason = (error as Error & { reason?: string }).reason;
     if (reason === "invalid") return jsonError(error.message, 400);
@@ -204,6 +216,37 @@ function assertRunId(runId: string) {
   return null;
 }
 
+async function coordinatorPayload(request: Request) {
+  const { payload, tooLarge } = await readBoundedJson(request, 131072);
+  if (tooLarge)
+    throw new CoordinatorHttpInputError(
+      "Coordinator request is too large.",
+      413,
+    );
+  return payload;
+}
+
+function previewSelection(payload: unknown) {
+  const value = payload as { selectedItemIds?: unknown } | null;
+  const ids = value?.selectedItemIds;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Object.keys(value).length !== 1 ||
+    !Array.isArray(ids) ||
+    ids.length < 1 ||
+    ids.length > 25 ||
+    !ids.every(isItemId)
+  )
+    throw new CoordinatorHttpInputError(
+      "Select between one and 25 proposal items.",
+    );
+  const normalized = ids.map((id) => id.toLowerCase());
+  if (new Set(normalized).size !== normalized.length)
+    throw new CoordinatorHttpInputError("Select each proposal item once.");
+  return normalized.sort();
+}
+
 export function createCoordinatorHttpHandlers(
   dependencies: CoordinatorHttpDependencies,
 ): CoordinatorHttpHandlers {
@@ -227,7 +270,7 @@ export function createCoordinatorHttpHandlers(
       if (denied) return denied;
       try {
         const result = await dependencies.accept(
-          acceptanceInput(await request.json().catch(() => null), runId),
+          acceptanceInput(await coordinatorPayload(request), runId),
         );
         return mutationResult(result);
       } catch (error) {
@@ -241,7 +284,7 @@ export function createCoordinatorHttpHandlers(
       if (denied) return denied;
       try {
         const result = await dependencies.apply(
-          applyInput(await request.json().catch(() => null), runId),
+          applyInput(await coordinatorPayload(request), runId),
         );
         return mutationResult(result);
       } catch (error) {
@@ -255,7 +298,7 @@ export function createCoordinatorHttpHandlers(
       if (denied) return denied;
       try {
         const result = await dependencies.edit(
-          editInput(await request.json().catch(() => null), runId),
+          editInput(await coordinatorPayload(request), runId),
         );
         return mutationResult(result);
       } catch (error) {
@@ -265,13 +308,12 @@ export function createCoordinatorHttpHandlers(
     async preview(request, runId) {
       const invalid = assertRunId(runId);
       if (invalid) return invalid;
+      const denied = rejectCrossOriginWrite(request);
+      if (denied) return denied;
       try {
-        const body = await request.json().catch(() => null);
-        const value =
-          body && typeof body === "object"
-            ? (body as Record<string, unknown>)
-            : {};
-        return Response.json(await dependencies.preview(runId, value.replace), {
+        const selected = previewSelection(await coordinatorPayload(request));
+        const preview = await dependencies.preview(runId, selected);
+        return Response.json(preview, {
           headers: noStoreHeaders(),
         });
       } catch (error) {
@@ -319,6 +361,7 @@ async function assertMovementSchemaInternal(tx: Tx, requireLedger: boolean) {
     SELECT tgname
     FROM pg_trigger
     WHERE NOT tgisinternal
+      AND tgenabled IN ('O','A')
       AND tgrelid='public.run_events'::regclass
       AND tgname = 'm17_coordinator_acceptance_event_guard'
   `;
@@ -326,6 +369,7 @@ async function assertMovementSchemaInternal(tx: Tx, requireLedger: boolean) {
     SELECT tgname
     FROM pg_trigger
     WHERE NOT tgisinternal
+      AND tgenabled IN ('O','A')
       AND tgrelid='public.agent_runs'::regclass
       AND tgname = 'm17_coordinator_accepted_run_guard'
   `;
@@ -341,14 +385,15 @@ export async function assertMovementSchema(tx: Tx) {
 async function assertHeldCoordinatorSchema(tx: Tx) {
   const marker = process.env.MOMENTUM_COORDINATOR_SCHEMA_MARKER;
   if (
-    process.env.MOMENTUM_ENABLE_COORDINATOR_HTTP !== "1" ||
-    !coordinatorSchemaMarkerAccepted(marker)
+    !movementLiveEnabled() &&
+    (process.env.MOMENTUM_ENABLE_COORDINATOR_HTTP !== "1" ||
+      !coordinatorSchemaMarkerAccepted(marker))
   )
     throw new CoordinatorHttpUnavailable();
 
   await assertMovementSchemaInternal(
     tx,
-    marker === COORDINATOR_HTTP_RELEASED_SCHEMA_MARKER,
+    movementLiveEnabled() || marker === COORDINATOR_HTTP_RELEASED_SCHEMA_MARKER,
   );
 
   const [tables] = await tx`
@@ -386,6 +431,7 @@ async function assertHeldCoordinatorSchema(tx: Tx) {
     SELECT tgname
     FROM pg_trigger
     WHERE NOT tgisinternal
+      AND tgenabled IN ('O','A')
       AND tgrelid='public.coordinator_apply_results'::regclass
       AND tgname IN ('coordinator_apply_results_no_update','coordinator_apply_results_no_delete')
   `;
@@ -394,6 +440,7 @@ async function assertHeldCoordinatorSchema(tx: Tx) {
 }
 
 function assertCoordinatorHttpConfigured() {
+  if (movementLiveEnabled()) return;
   if (
     process.env.MOMENTUM_ENABLE_COORDINATOR_HTTP !== "1" ||
     !coordinatorSchemaMarkerAccepted(
@@ -454,7 +501,10 @@ export async function editCoordinatorHttp(input: CoordinatorEditInput) {
   });
 }
 
-export async function previewCoordinatorHttp(runId: string, replace?: unknown) {
+export async function previewCoordinatorHttp(
+  runId: string,
+  selectedItemIds: string[],
+) {
   assertCoordinatorHttpConfigured();
   const { getDb } = await import("./db/client");
   const { readCoordinatorOwnerReviewInTransaction } =
@@ -463,26 +513,71 @@ export async function previewCoordinatorHttp(runId: string, replace?: unknown) {
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     await assertHeldCoordinatorSchema(tx);
     const review = await readCoordinatorOwnerReviewInTransaction(tx, runId);
-    if (!review) return null;
-    let proposal = review.proposal.proposal;
-    let proposalVersion = review.proposal.proposalVersion;
-    if (replace !== undefined) {
-      if (!replace || typeof replace !== "object" || Array.isArray(replace))
-        throw new CoordinatorHttpInputError(
-          "Coordinator replacement must be an object.",
+    if (!review) throw new WorkspaceError("Coordinator review not found.", 404);
+    if (
+      review.run.status !== "completed" ||
+      review.run.reviewState !== "pending"
+    )
+      throw new WorkspaceError(
+        "The coordinator review is no longer pending.",
+        409,
+      );
+    const { proposal, proposalVersion } = review.proposal;
+    const edits = new Map(
+      [
+        ...proposal.projectEdits,
+        ...proposal.questEdits,
+        ...proposal.prerequisiteEdits,
+      ].map((edit) => [edit.itemId, edit] as const),
+    );
+    const selected = new Set(selectedItemIds);
+    for (const id of selected) {
+      const edit = edits.get(id);
+      if (!edit)
+        throw new WorkspaceError("A selected proposal item is stale.", 409);
+      const payload = edit.payload as Record<string, unknown>;
+      for (const ref of [
+        "projectId",
+        "questId",
+        "prerequisiteQuestId",
+        "parentQuestId",
+        "milestoneId",
+      ]) {
+        const target = payload[ref];
+        if (
+          typeof target === "string" &&
+          edits.has(target) &&
+          !selected.has(target)
+        )
+          throw new WorkspaceError(
+            "Also select its required project or quest.",
+            409,
+          );
+      }
+    }
+    const scope = review.request.scope as {
+      kind?: string;
+      guideSources?: MovementSourceRef[];
+      movement?: { target: ReviewedMovementTarget | null };
+    };
+    if (scope.kind === "assistant_coordinator") {
+      const checked = await readMovementSources(tx, scope.guideSources ?? []);
+      const target = scope.movement?.target;
+      const current = await readMovementTarget(tx, target ?? null);
+      if (
+        checked.unresolved.length ||
+        (target?.kind === "existing_project" &&
+          (current?.kind !== "existing_project" ||
+            target.version !== current.version))
+      )
+        throw new WorkspaceError(
+          "The reviewed sources or target have changed.",
+          409,
         );
-      const value = replace as Record<string, unknown>;
-      proposal = validateCoordinatorProposal({
-        ...proposal,
-        projectEdits: value.projectEdits,
-        questEdits: value.questEdits,
-        prerequisiteEdits: value.prerequisiteEdits,
-        recommendations: value.recommendations,
-      });
-      proposalVersion += 1;
     }
     return {
       runId,
+      runVersion: review.run.version,
       proposalVersion,
       immutableArtifactChecksum: review.artifact.checksum,
       selectionFingerprint: coordinatorProposalSelectionFingerprint(
@@ -490,8 +585,21 @@ export async function previewCoordinatorHttp(runId: string, replace?: unknown) {
         proposalVersion,
         review.artifact.checksum,
         proposal,
+        scope.kind === "assistant_coordinator" ? selectedItemIds : undefined,
       ),
-      proposal,
+      selectedItemIds,
+      proposal: {
+        ...proposal,
+        projectEdits: proposal.projectEdits.filter((item) =>
+          selected.has(item.itemId),
+        ),
+        questEdits: proposal.questEdits.filter((item) =>
+          selected.has(item.itemId),
+        ),
+        prerequisiteEdits: proposal.prerequisiteEdits.filter((item) =>
+          selected.has(item.itemId),
+        ),
+      },
     };
   });
 }

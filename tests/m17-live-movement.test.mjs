@@ -7,7 +7,6 @@ import { withDisposableDatabase } from "./disposable-database.mjs";
 
 function imports() {
   return createJiti(fileURLToPath(import.meta.url), {
-    moduleCache: false,
     alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
   });
 }
@@ -85,15 +84,16 @@ test(
       );
       const { getLiveMovementDetail, commandLiveMovement, submitLiveMovement } =
         await jiti.import("../lib/db/movement-live.ts");
-      const { OPENCODE_HARNESS } = await jiti.import("../lib/harness.ts");
+      const { OPENCODE_GO_HARNESS, OPENCODE_GO_MODEL } =
+        await jiti.import("../lib/harness.ts");
       const contextId = randomUUID();
       const privateId = randomUUID();
-      const model = "momentum/fixture";
+      const model = OPENCODE_GO_MODEL;
       const context = "Water the synthetic seedlings on Tuesday.";
       const contentMarker = "unselected synthetic note";
       try {
         await sql`INSERT INTO worker_heartbeat(id,checked_at,status,harnesses)
-        VALUES(1,now(),'idle',${sql.json([{ ...OPENCODE_HARNESS, available: true, version: "fixture.1", model }])})`;
+        VALUES(1,now(),'idle',${sql.json([{ ...OPENCODE_GO_HARNESS, available: true, version: "fixture.1", model }])})`;
         await sql`INSERT INTO content_items(id,request_id,kind,title,body,captured_at,created_at,updated_at)
         VALUES(${contextId},${randomUUID()},'Note','Approved source',${context},now(),now(),now()),
         (${privateId},${randomUUID()},'Note','Other source',${contentMarker},now(),now(),now())`;
@@ -125,7 +125,7 @@ test(
           );
           const checked = await preview(mode, input);
           assert.equal(checked.destination.available, true);
-          assert.equal(checked.destination.external, false);
+          assert.equal(checked.destination.external, true);
           assert.equal(checked.sources[0].body, context);
           assert.equal(checked.sources.length, 1);
           assert.equal(JSON.stringify(checked).includes(contentMarker), false);
@@ -138,7 +138,7 @@ test(
           FROM agent_runs r JOIN assistant_requests ar ON ar.id=r.assistant_request_id
           WHERE r.id=${created.run.id}`;
           assert.equal(stored.destination, "opencode");
-          assert.equal(stored.adapter_id, "opencode");
+          assert.equal(stored.adapter_id, "opencode-go");
           assert.equal(stored.status, "queued");
           assert.equal(stored.model, model);
           assert.deepEqual(stored.scope.items, []);

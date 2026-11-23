@@ -38,6 +38,14 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 
 ## Migration / seed notes
 
+Migrations `0033_m17_coordinator_schema` and
+`0034_m17_coordinator_apply_receipts` extend the owner-scoped assistant
+request and run targets. The resolved scope captures approved source
+references, versions and checksums. A run keeps its own immutable result.
+Coordinator edits and acceptance are ordered events. One append-only apply
+result records the selection, canonical workspace IDs, and replay checksum.
+Use the operational database backup to recover Movement history.
+
 Migration `0013_workstation_relay` adds workstation presence and delivery
 records. A delivery references the canonical run and its current execution
 fence. The worker takes verified events and the draft into the existing run
