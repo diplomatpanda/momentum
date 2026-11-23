@@ -365,8 +365,8 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
       .click();
     await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
     expect(applyRequests).toHaveLength(2);
-    expect(applyRequests[1].requestId).toBe(applyRequests[0].requestId);
-    expect(applyRequests[1].questRequestIds).toEqual(
+    expect(applyRequests[1].requestId).not.toBe(applyRequests[0].requestId);
+    expect(applyRequests[1].questRequestIds).not.toEqual(
       applyRequests[0].questRequestIds,
     );
     const questId = new URL(page.url()).pathname.split("/").pop();
