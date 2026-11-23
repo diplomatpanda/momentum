@@ -13,3 +13,41 @@ The owner can open Momentum and answer “What matters this week?” even when m
 Start the list on shipped quest IDs. Reuse [M13](m13-quest-planning.md) priority and dependency fields as they become available. [M17](m17-movement.md) may summarize a confirmed week later. M26 can preserve historical dashboards and source tasks independently. This milestone gates retiring the weekly planning workflow in Obsidian.
 
 Use the [M8 pilot](../vault-audit/pilot.json). Two quests are eligible. Only the selected important quest appears on the week. Completing it removes it from remaining work and preserves a link to its source in week history. A later candidate never silently replaces it. Check week rollover, a stale reorder from a second browser, phone layout, and keyboard access.
+
+### M22-02 candidate contract
+
+Candidate suggestions are a read-only projection in the existing weekly-list
+response. The server selects at most three local-owner quests with status
+`ready`, `in_progress`, or `review`, no manual blocker, no blocked active run,
+an active project (`idea`, `exploring`, or `active`) when project-linked, an
+active source when source-linked, and no incomplete prerequisite. Done quests,
+archived or paused/done projects, archived Library sources, selected week
+members, and incomplete-prerequisite work are excluded. Ranking uses only
+shipped facts: status lane (`in_progress`, then `review`, then `ready`),
+`updated_at DESC`, and quest ID. No future priority or target-window field is
+introduced.
+
+Each suggestion carries its canonical quest, project, and source projection
+plus a concrete persisted reason (`Already in progress.`, `Needs review.`,
+`Prerequisites are complete.`, or `Ready to start.`). Refresh replaces only
+the suggestion projection; a dirty local ordered draft remains intact. Adding
+a suggestion changes the draft and requires the existing explicit Save list
+action. M22-02 adds no migration, mutation, rollover, carry-forward, or second
+feed/API.
+
+### M22-03 follow-through contract
+
+The current-week response also includes the immediately prior civil Monday's
+membership as read-only history. Each quest projection derives
+`followThrough` from canonical current facts: `done` is `completed`; a manual
+blocker, latest local blocked run, incomplete prerequisite, or terminal project
+state is `newly_blocked`; all other selected work is `remaining`. No membership
+change, quest mutation, run mutation, or silent replacement occurs when a week
+changes.
+
+The owner may explicitly append the prior week's ordered IDs to the current
+local draft with “Carry forward last week”; the existing optimistic Save action
+is still required. Prior membership, order, version, project, source, status,
+and run history remain intact. Week arithmetic is civil-date based, including
+the year boundary. Hideout links quietly to `/quests#weekly-shortlist` while
+the four camp buttons remain unchanged.

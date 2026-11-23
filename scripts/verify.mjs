@@ -100,6 +100,7 @@ async function integrationChecks() {
         [
           ...playwright,
           "tests/preflight-api.spec.ts",
+          "tests/m17-movement.spec.ts",
           "tests/run-recovery.spec.ts",
           "tests/simulation-workflow.spec.ts",
           "tests/cursor-availability.spec.ts",
@@ -137,6 +138,7 @@ try {
     }
     node([
       "--test",
+      "tests/vault-preflight.test.mjs",
       "tests/vault-inventory.test.mjs",
       "tests/vault-dry-run.test.mjs",
       "tests/m20-export.test.mjs",

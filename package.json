@@ -17,6 +17,7 @@
     "format:check": "prettier . --check",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "playwright test",
+    "test:restore": "node --test tests/m20-restore.test.mjs",
     "test:worker": "npm run worker:build && node --test tests/worker-lifecycle.mjs tests/harness-worker.mjs tests/workstation-worker.mjs tests/m18-harness-fixtures.mjs tests/m18-controls.mjs tests/m18-candidate-probe.mjs",
     "test:m18-candidates": "npm run worker:build && node --test tests/m18-candidate-probe.mjs",
     "m18:candidates": "npm run worker:build && node scripts/m18-candidate-probe.mjs",
@@ -24,7 +25,7 @@
     "test:relay": "node --test tests/workstation-relay.mjs tests/workstation-executor.mjs tests/workstation-native-events.mjs tests/workstation-boundary.mjs tests/workstation-proxy.mjs tests/cursor-sandbox-check.mjs",
     "test:assets": "node --experimental-strip-types --test tests/m24-asset-storage.test.mjs",
     "test:previews": "node --test tests/source-preview.mjs",
-    "test:storage": "node --test tests/disposable-database-check.mjs tests/storage-lifecycle.mjs",
+    "test:storage": "node --test tests/disposable-database-check.mjs tests/m20-restore.test.mjs tests/storage-lifecycle.mjs",
     "verify": "node scripts/verify.mjs",
     "verify:integration": "node scripts/verify.mjs --integration",
     "perf:benchmark": "node scripts/perf/benchmark.mjs"

@@ -21,8 +21,8 @@ each candidate, but keep the probe outside the Momentum adapter registry.
 The workstation has Docker tooling, but no completed reviewed candidate runtime
 boundary. The digest-pinned Hermes image was attempted but did not finish
 pulling (the manifest contains a roughly 1.6 GB compressed layer). Octop's
-official wheel requires Python `>=3.12` and many external dependencies, while
-the host has Python `3.11`. The wheel's supported `octop run` command failed
+official wheel requires Python `>=3.12` and many external dependencies.
+The initial package smoke used CPython `3.11`. The wheel's `octop run` command failed
 under a no-install smoke check at `ModuleNotFoundError: langchain_core`, and
 the packaged launcher loads installed plugins with `install_deps=True`. No
 dependency installation was attempted because the wheel provides no exact lock

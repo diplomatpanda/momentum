@@ -424,7 +424,7 @@ export default function LibraryItemEditor({
   }
 
   return (
-    <article className="library-detail library-editor">
+    <article id="source-note" className="library-detail library-editor">
       <Link
         className="detail-link"
         href={archived ? "/library?status=archived" : "/library"}

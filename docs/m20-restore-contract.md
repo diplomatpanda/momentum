@@ -1,0 +1,48 @@
+# M20-02 bounded restore preflight
+
+The first M20-02 slice consumes the schema-version 2 extension bundle only
+after `validateBundle` succeeds.
+`node scripts/m20-restore.mjs --dry-run --bundle <bundle>` performs a
+credential-free preflight and reports restore counts, topological insertion
+order, and attachment metadata. It does not open a database or write asset
+bytes. Legacy attachment records remain explicit
+`pending_m24_attachment_contract` entries.
+
+Database restore is exposed only as `restoreToDisposable({ sandbox,
+bundleDirectory, disposable: true })`, where `sandbox` is issued by the
+disposable test factory in the same process after migration. The factory keeps
+the transaction capability private and issues only an opaque begin/name/nonce
+handle after attestation. A raw SQL client, spoofed handle, `DATABASE_URL` fallback, stale nonce, or implicit production
+selection is rejected. The attested destination name must use the
+`momentum_m20_` fixture prefix; the exact public table inventory and migrations
+`0001` through `0017` (or the empty assistant extension `0018`) are checked on
+every initial/replay transaction. Canonical
+seeded companion identities are checked, grants and unrelated operational
+tables, and clean weekly tables must be empty. M24 asset tables must be empty
+for an initial restore or exactly equal to the media bundle for an idempotent
+replay; all other product tables follow the same empty-or-equal rule.
+
+The M17 additive `0018_movement_assistant` schema is accepted only when its
+`assistant_requests` table and `assistant_guide` runs are empty. Its canonical
+Movement identity and two grants are part of the destination attestation, but
+Movement request history is outside this portable bundle and is never silently
+discarded or merged. Bundles containing `assistant_guide` attempts are rejected
+before any destination work.
+
+The restore transaction inserts content, projects, milestones, quests,
+prerequisites, source links, project events, attempts, review run events, and
+artifacts in dependency order. A conflict or constraint failure rolls back the
+single transaction. Attachments remain validated and reported, never silently
+dropped. Media-enabled synthetic records are provisioned only when the caller
+supplies an explicit private `assetRoot` to the disposable restore. Each
+unique checksum is verified from the bundle, atomically published under the
+M24 checksum-addressed root, and then inserted as one published blob row
+before ordered attachment references. Replay compares attachment metadata and
+reuses immutable bytes. Mismatch fails before the transaction and cannot
+create a new database reference. No production restore, vault read, or
+ambient `MOMENTUM_ASSET_ROOT` fallback is allowed.
+
+The M13 prerequisite schema has no prerequisite-specific event table or event
+payload contract. This slice therefore restores the versioned prerequisite row
+(`id`, request, links, removal fields, and timestamps) as the authoritative
+history and does not synthesize a `prerequisite_added` event.

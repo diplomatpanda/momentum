@@ -109,7 +109,7 @@ async function readWithin(
   const agents = await sql<AgentRow[]>`
     SELECT id, version, enabled
     FROM agents
-    WHERE id = ${agentId}::uuid AND owner_key = 'local'
+    WHERE id = ${agentId}::uuid AND owner_key = 'local' AND template_id <> 'movement'
   `;
   const agent = agents[0];
   if (!agent) throw new AgentNotFoundError();
@@ -157,7 +157,7 @@ export async function setAgentGrant({
     const agents = await tx<AgentRow[]>`
       SELECT id, version, enabled
       FROM agents
-      WHERE id = ${agentId}::uuid AND owner_key = 'local'
+      WHERE id = ${agentId}::uuid AND owner_key = 'local' AND template_id <> 'movement'
       FOR UPDATE
     `;
     const agent = agents[0];

@@ -90,6 +90,12 @@ export type ProjectOverview = ProjectView & {
   milestoneProgress: { completed: number; total: number };
   nextQuest: Pick<Quest, "id" | "title" | "status"> | null;
   linkedSources: LibraryReference[] | null;
+  pendingReview: {
+    runId: string;
+    questId: string;
+    questTitle: string;
+    status: "awaiting_approval" | "completed";
+  } | null;
 };
 export type QuestView = {
   quest: Quest;

@@ -5,6 +5,8 @@ import {
   workspaceMutationError,
 } from "../../../../../lib/db/http";
 import { readRunCommand } from "../../../../../lib/run-input";
+import { getRunKind } from "../../../../../lib/db/enrichment-runs";
+import { commandAssistantRun } from "../../../../../lib/db/assistant";
 
 export async function POST(
   request: Request,
@@ -17,6 +19,10 @@ export async function POST(
     return Response.json({ error: "Simulation not found." }, { status: 404 });
   try {
     const input = readRunCommand(await request.json().catch(() => null));
+    if ((await getRunKind(id)) === "assistant_guide") {
+      const run = await commandAssistantRun(id, input);
+      return Response.json({ run });
+    }
     const run = await commandSimulation(id, input);
     return Response.json({ run });
   } catch (error) {

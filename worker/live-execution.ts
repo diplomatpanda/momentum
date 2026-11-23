@@ -62,7 +62,8 @@ async function lockRun(tx: Sql, id: string) {
       content_item_id: string | null;
     }[]
   >`
-    SELECT run_kind,quest_id,content_item_id FROM agent_runs WHERE id=${id} AND owner_key='local'
+    SELECT run_kind,quest_id,content_item_id FROM agent_runs
+    WHERE id=${id} AND owner_key='local' AND run_kind IN ('quest','library_enrichment')
   `;
   if (!pointer) return null;
   if (pointer.run_kind === "library_enrichment") {
@@ -71,7 +72,8 @@ async function lockRun(tx: Sql, id: string) {
       WHERE id=${pointer.content_item_id} AND owner_key='local' FOR UPDATE
     `;
     const [run] = await tx<LiveRun[]>`
-      SELECT *,next_step_at<=now() AS due FROM agent_runs WHERE id=${id} AND owner_key='local' FOR UPDATE
+      SELECT *,next_step_at<=now() AS due FROM agent_runs
+      WHERE id=${id} AND owner_key='local' AND run_kind='library_enrichment' FOR UPDATE
     `;
     if (run)
       await tx`SELECT id FROM library_suggestions WHERE run_id=${id} AND owner_key='local' FOR UPDATE`;
@@ -89,7 +91,8 @@ async function lockRun(tx: Sql, id: string) {
       >`SELECT state FROM projects WHERE id=${quest.project_id} FOR UPDATE`
     : [];
   const [run] = await tx<LiveRun[]>`
-    SELECT *,next_step_at<=now() AS due FROM agent_runs WHERE id=${id} AND owner_key='local' FOR UPDATE
+      SELECT *,next_step_at<=now() AS due FROM agent_runs
+      WHERE id=${id} AND owner_key='local' AND run_kind='quest' FOR UPDATE
   `;
   if (!run) return null;
   return { run, quest, project, item: null };

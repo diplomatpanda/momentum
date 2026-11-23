@@ -23,3 +23,35 @@ For “Where did the garden plan stop?”, cite the selected checkpoint or say t
 ## Acceptance and first PR
 
 The first PR in M17-01 implements one synthetic guide question through the new target and MockAdapter, including history after reload. Expand to a shipped adapter once M21-01 preflight can display the selected context. M17-03 uses M13-01 for dependency-aware breakdown and M21-03 for revision comparison. Tests cover selected-source-only answers, missing evidence, offline runners, cancellation, stale sources and repeated Apply. Exit when the owner can use all three modes and dismiss or revise a proposal before it changes workspace records. Live provider rehearsal requires separate opt-in.
+
+## Compatibility handoff
+
+The prior-release worker and server intentionally allowlist only `quest` and
+`library_enrichment` run kinds after additive migration 0018. They leave
+Movement rows untouched and retain a read-only unsupported detail. Once the
+M17 branch is merged, extend this allowlist and the readiness schema checks in
+the M17 implementation change set; that is a separate next step from this
+rollback-compatibility patch.
+
+This M17 runtime change set is that extension: the current worker and readiness
+checks recognize `assistant_guide` alongside the two existing run kinds, while
+quest assignment and companion-grant commands continue to exclude Movement.
+The workstation relay intentionally remains limited to quest and Library
+enrichment runs; Movement uses the local MockAdapter boundary in this slice.
+Unknown future kinds still take the global active/cleanup fence and remain
+read-only in the prior runtime.
+
+### Release and rollback sequencing
+
+For a normal release, stop admission, let queued supported attempts drain or
+reach a truthful terminal state, and stop the worker and workstation relay
+before applying the additive schema. Start the new runtime only after the
+migration and readiness checks pass, then resume the worker and relay.
+
+For an emergency rollback after a newer run kind has been written, first
+quiesce the worker and every workstation relay so no provider process can keep
+working against a future row. Preserve active fences and inspect them before
+starting the prior runtime. The prior worker returns idle while any local run
+with an unsupported kind is still `running` or has `cleanup_pending`; it does
+not claim the known queue or mutate that row. Resume the prior worker only
+after those future rows are terminal or the newer runtime has been restored.

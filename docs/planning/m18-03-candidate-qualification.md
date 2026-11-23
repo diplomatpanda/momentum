@@ -61,11 +61,18 @@ pulling them. A workstation check reported Docker `29.2.0`, but no exact Hermes
 image was present. A digest-pinned Hermes pull was attempted in the disposable
 `desktop-linux` context and did not complete; its manifest includes a roughly
 1.6 GB compressed layer, and no image was created. Octop's official wheel is
-fetchable but declares Python `>=3.12` and a broad dependency graph; this host
-has Python `3.11`, and no dependency installation was attempted. If the daemon
+fetchable but declares Python `>=3.12` and a broad dependency graph. The initial package smoke used CPython `3.11`, and no dependency installation was attempted. If the daemon
 is unavailable at probe time, the report says so explicitly. Consequently both
 candidates remain `defer` for every role. This is a precise evidence gap, not a
 claim that either runtime failed its protocol.
+
+| Role | Hermes | Octop |
+| --- | --- | --- |
+| Research | Deferred pending a complete pinned image and sandbox rehearsal | Deferred pending a runnable pinned environment and sandbox rehearsal |
+| Drafting | Deferred pending a complete pinned image and sandbox rehearsal | Deferred pending a runnable pinned environment and sandbox rehearsal |
+| Planning | Deferred pending a complete pinned image and sandbox rehearsal | Deferred pending a runnable pinned environment and sandbox rehearsal |
+
+Each role has reproducible lifecycle fixture evidence. Runtime performance and production eligibility require separate verification.
 
 ## Octop Python 3.12 staging attempt
 

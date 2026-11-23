@@ -49,3 +49,21 @@ Attachments record the source-relative path, owning record, size, SHA-256, and
 whether hashing succeeded. Unsupported Markdown bytes remain accounted for as
 preserved originals. The portable report contains aggregate counts and
 statuses without private source or batch details.
+
+## M26-02 fixture preflight
+
+`scripts/vault/preflight.mjs` is a library-only preparation boundary for a
+later durable import worker. `prepareVaultImportPlan` accepts the exact private
+dry-run bytes and checksum, an approved snapshot identity, and the selected
+snapshot directory. It validates the dry-run schema and source fingerprint,
+binds every listed source path to a regular non-symlink, non-hardlinked file,
+re-hashes the snapshot with mutation checks, and returns an in-memory plan.
+
+The plan retains bounded raw Markdown for record-bearing notes and preserves
+attachment references in authored occurrence order. It reports only counts and
+checksums in its contract metadata; it does not write a database row, managed
+asset, import ledger, or output file. A changed snapshot, path escape,
+reparse/symlink path, hardlink, invalid manifest checksum, or contract mismatch
+fails closed before a plan is returned. The module has no standalone CLI and
+must be exercised with synthetic fixtures until a later task defines the
+durable import boundary.

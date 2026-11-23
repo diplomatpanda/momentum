@@ -11,16 +11,18 @@ import { dirname, join, parse, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const FORMAT = "momentum-portable-export";
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const RECORD_ORDER = [
   "project",
   "content_item",
   "milestone",
   "quest",
+  "quest_prerequisite",
   "source_link",
   "project_event",
   "companion",
   "attempt",
+  "run_event",
   "artifact",
   "attachment",
 ];
@@ -81,6 +83,17 @@ const RECORD_FIELDS = {
     "updatedAt",
     "version",
   ],
+  quest_prerequisite: [
+    "id",
+    "requestId",
+    "projectId",
+    "questId",
+    "prerequisiteQuestId",
+    "version",
+    "createdAt",
+    "removedAt",
+    "removeRequestId",
+  ],
   source_link: ["id", "targetType", "targetId", "itemId", "createdAt"],
   project_event: ["id", "projectId", "eventType", "payload", "createdAt"],
   companion: [
@@ -117,9 +130,35 @@ const RECORD_FIELDS = {
     "startedAt",
     "finishedAt",
   ],
+  run_event: [
+    "id",
+    "runId",
+    "sequence",
+    "type",
+    "payload",
+    "requestId",
+    "createdAt",
+  ],
   artifact: ["id", "runId", "body", "bodySha256", "createdAt", "provenance"],
   attachment: ["id", "path", "sha256", "size", "mediaType", "sourceRefs"],
 };
+
+const MEDIA_ATTACHMENT_FIELDS = [
+  "id",
+  "path",
+  "sha256",
+  "size",
+  "mediaType",
+  "sourceRefs",
+  "sourceKey",
+  "originalReference",
+  "sourceMediaType",
+  "detectedMediaType",
+  "checksumSha256",
+  "byteSize",
+  "position",
+  "caption",
+];
 
 const SCOPE_FIELDS = [
   "kind",
@@ -152,6 +191,10 @@ const EVENT_PAYLOAD_FIELDS = {
   project_created: ["name"],
   checkpoint_saved: ["lastDecision", "nextAction"],
 };
+const RUN_EVENT_PAYLOAD_FIELDS = {
+  changes_requested: ["command", "note", "resultRunId"],
+  accepted: ["command"],
+};
 const TIMESTAMP_FIELDS = new Set([
   "checkpointAt",
   "createdAt",
@@ -169,13 +212,18 @@ const ids = {
   item: "00000000-0000-4000-8000-000000000002",
   milestone: "00000000-0000-4000-8000-000000000003",
   quest: "00000000-0000-4000-8000-000000000004",
+  prerequisiteQuest: "00000000-0000-4000-8000-000000000010",
   event: "00000000-0000-4000-8000-000000000005",
   checkpointEvent: "00000000-0000-4000-8000-000000000006",
-  agent: "00000000-0000-4000-8000-000000000007",
+  agent: "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a04",
   priorRun: "00000000-0000-4000-8000-000000000008",
   run: "00000000-0000-4000-8000-000000000009",
   priorArtifact: "00000000-0000-4000-8000-00000000000a",
   artifact: "00000000-0000-4000-8000-00000000000b",
+  prerequisite: "00000000-0000-4000-8000-00000000000c",
+  prerequisiteEvent: "00000000-0000-4000-8000-00000000000d",
+  priorReviewEvent: "00000000-0000-4000-8000-00000000000e",
+  acceptedReviewEvent: "00000000-0000-4000-8000-00000000000f",
 };
 
 const timestamps = {
@@ -334,7 +382,7 @@ function sourceChecksum(source) {
   return sha256(source.body);
 }
 
-function provenance(body, scope) {
+export function provenance(body, scope) {
   const sources = scope.items.map((item) => ({
     id: item.id,
     version: item.version,
@@ -343,8 +391,11 @@ function provenance(body, scope) {
     checksum: sourceChecksum(item),
   }));
   const citations = [];
-  for (const match of body.matchAll(/\[source ([1-9]\d*)\]/g)) {
-    const sourceIndex = Number(match[1]);
+  const unknownMarkers = [];
+  const markerPattern = /\[source[ \t]+([^\][\r\n]+)\]/gi;
+  for (const match of body.matchAll(markerPattern)) {
+    const token = match[1].trim();
+    const sourceIndex = /^[1-9]\d*$/.test(token) ? Number(token) : Number.NaN;
     const source = sources[sourceIndex - 1];
     if (source) {
       citations.push({
@@ -357,9 +408,14 @@ function provenance(body, scope) {
         status: "authorized_reference",
         claimVerified: false,
       });
+    } else {
+      const label =
+        match[0].length > 128 ? `${match[0].slice(0, 125)}…` : match[0];
+      if (!unknownMarkers.includes(label) && unknownMarkers.length < 32)
+        unknownMarkers.push(label);
     }
   }
-  return { sources, citations, unknownMarkers: [] };
+  return { sources, citations, unknownMarkers };
 }
 
 export function createSyntheticFixture() {
@@ -406,7 +462,8 @@ export function createSyntheticFixture() {
     revisionNote: "Use the cited historical source version.",
   };
   const priorBody = "Initial draft based on [source 1].";
-  const acceptedBody = "Accepted recovery draft based on [source 1].";
+  const acceptedBody =
+    "Accepted recovery draft based on [SOURCE 1]. Unknown [source 9].";
   const attachmentBytes = Buffer.from(
     "M20 synthetic attachment bytes\n",
     "utf8",
@@ -458,6 +515,33 @@ export function createSyntheticFixture() {
         updatedAt: timestamps.updated,
         version: 2,
       },
+      {
+        id: ids.prerequisiteQuest,
+        requestId: "00000000-0000-4000-8000-000000000110",
+        projectId: ids.project,
+        title: "Check the source snapshot",
+        notes: "Confirm the source remains available.",
+        estimateMinutes: 10,
+        status: "done",
+        blockedReason: null,
+        sourceItemId: null,
+        createdAt: timestamps.created,
+        updatedAt: timestamps.updated,
+        version: 1,
+      },
+    ],
+    prerequisites: [
+      {
+        id: ids.prerequisite,
+        requestId: "00000000-0000-4000-8000-000000000111",
+        projectId: ids.project,
+        questId: ids.quest,
+        prerequisiteQuestId: ids.prerequisiteQuest,
+        version: 1,
+        createdAt: timestamps.created,
+        removedAt: null,
+        removeRequestId: null,
+      },
     ],
     sourceLinks: [
       {
@@ -500,11 +584,10 @@ export function createSyntheticFixture() {
         templateId: "sage",
         name: "Sage",
         role: "Planning companion",
-        purpose: "Turns evidence into a clear next step.",
-        instructions:
-          "Use only the supplied context and flag missing information.",
+        purpose: "Helps turn scattered thoughts into a gentle next step.",
+        instructions: "Distill the supplied material into a useful reference.",
         specialties: ["Synthesis", "Knowledge organization"],
-        version: 2,
+        version: 1,
         createdAt: timestamps.created,
         updatedAt: timestamps.updated,
       },
@@ -587,6 +670,30 @@ export function createSyntheticFixture() {
         provenance: provenance(acceptedBody, scope),
       },
     ],
+    runEvents: [
+      {
+        id: ids.priorReviewEvent,
+        runId: ids.priorRun,
+        sequence: 1,
+        type: "changes_requested",
+        payload: {
+          command: "revise",
+          note: "Cite the historical source version.",
+          resultRunId: ids.run,
+        },
+        requestId: "00000000-0000-4000-8000-000000000107",
+        createdAt: timestamps.priorDecision,
+      },
+      {
+        id: ids.acceptedReviewEvent,
+        runId: ids.run,
+        sequence: 1,
+        type: "accepted",
+        payload: { command: "accept" },
+        requestId: "00000000-0000-4000-8000-000000000108",
+        createdAt: timestamps.accepted,
+      },
+    ],
     attachments: [
       {
         id: attachmentSha256,
@@ -604,6 +711,110 @@ export function createSyntheticFixture() {
   };
 }
 
+function mediaAttachment({
+  id,
+  bytes,
+  sourceKey,
+  originalReference,
+  position,
+  caption,
+  sourceRefs,
+  sourceMediaType = null,
+}) {
+  const checksum = sha256(bytes);
+  const detectedMediaType = detectFixtureMediaType(bytes);
+  return {
+    id,
+    path: `attachments/${checksum}`,
+    sha256: checksum,
+    size: bytes.length,
+    mediaType: detectedMediaType,
+    sourceRefs,
+    sourceKey,
+    originalReference,
+    sourceMediaType,
+    detectedMediaType,
+    checksumSha256: checksum,
+    byteSize: bytes.length,
+    position,
+    caption,
+    bytes,
+  };
+}
+
+export function createSyntheticMediaFixture() {
+  const fixture = createSyntheticFixture();
+  const jpeg = Buffer.from([255, 216, 255, 224, 77, 50, 52]);
+  const heic = Buffer.from([
+    0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99, 77, 50, 52,
+  ]);
+  fixture.attachments = [
+    mediaAttachment({
+      id: "00000000-0000-4000-8000-000000000020",
+      bytes: jpeg,
+      sourceKey: "note:synthetic-gallery:0",
+      originalReference: "attachments/gallery.jpg",
+      position: 0,
+      caption: "A caption with <special> & characters",
+      sourceRefs: [{ type: "content_item", id: ids.item, field: "gallery[0]" }],
+      sourceMediaType: "image/jpeg",
+    }),
+    mediaAttachment({
+      id: "00000000-0000-4000-8000-000000000021",
+      bytes: heic,
+      sourceKey: "note:synthetic-gallery:1",
+      originalReference: "attachments/gallery.heic",
+      position: 1,
+      caption: null,
+      sourceRefs: [{ type: "content_item", id: ids.item, field: "gallery[1]" }],
+      sourceMediaType: "image/heic",
+    }),
+    mediaAttachment({
+      id: "00000000-0000-4000-8000-000000000022",
+      bytes: jpeg,
+      sourceKey: "note:synthetic-gallery:2",
+      originalReference: "attachments/gallery.jpg",
+      position: 2,
+      caption: "Intentional duplicate reference",
+      sourceRefs: [{ type: "content_item", id: ids.item, field: "gallery[2]" }],
+      sourceMediaType: "image/jpeg",
+    }),
+  ];
+  return fixture;
+}
+
+function detectFixtureMediaType(bytes) {
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  )
+    return "image/jpeg";
+  if (
+    bytes.length >= 12 &&
+    Buffer.from(bytes.subarray(4, 8)).toString() === "ftyp"
+  ) {
+    const brand = Buffer.from(bytes.subarray(8, 12)).toString();
+    return ["heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(brand)
+      ? "image/heic"
+      : "video/mp4";
+  }
+  if (
+    bytes.length >= 8 &&
+    Buffer.from(bytes.subarray(0, 8)).equals(
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    )
+  )
+    return "image/png";
+  if (
+    bytes.length >= 5 &&
+    Buffer.from(bytes.subarray(0, 5)).toString() === "%PDF-"
+  )
+    return "application/pdf";
+  return "application/octet-stream";
+}
+
 function makeRecords(fixture) {
   const rows = [];
   const add = (type, record) => rows.push({ type, id: record.id, record });
@@ -611,10 +822,12 @@ function makeRecords(fixture) {
   fixture.contentItems.forEach((row) => add("content_item", row));
   fixture.milestones.forEach((row) => add("milestone", row));
   fixture.quests.forEach((row) => add("quest", row));
+  fixture.prerequisites.forEach((row) => add("quest_prerequisite", row));
   fixture.sourceLinks.forEach((row) => add("source_link", row));
   fixture.projectEvents.forEach((row) => add("project_event", row));
   fixture.companions.forEach((row) => add("companion", row));
   fixture.attempts.forEach((row) => add("attempt", row));
+  fixture.runEvents.forEach((row) => add("run_event", row));
   fixture.artifacts.forEach((row) => add("artifact", row));
   fixture.attachments.forEach((row) => add("attachment", withoutBytes(row)));
   const rank = new Map(RECORD_ORDER.map((type, index) => [type, index]));
@@ -672,6 +885,55 @@ function safeAttachmentPath(path) {
   if (path.split("/").some((part) => !part || part === "." || part === ".."))
     return false;
   return /^attachments\/[a-f0-9]{64}$/.test(path);
+}
+
+function validateMediaAttachmentRecord(record) {
+  const media = record.sourceKey !== undefined;
+  if (!media) return false;
+  assertExactKeys(record, MEDIA_ATTACHMENT_FIELDS, "media attachment");
+  if (
+    typeof record.sourceKey !== "string" ||
+    !/^[^\x00-\x1f\x7f/\\]{1,200}$/.test(record.sourceKey)
+  )
+    throw new Error("invalid media attachment source key");
+  if (
+    typeof record.originalReference !== "string" ||
+    !record.originalReference.trim() ||
+    record.originalReference.includes("\\") ||
+    record.originalReference.includes("\0") ||
+    record.originalReference.startsWith("/") ||
+    /^[a-z][a-z0-9+.-]*:/i.test(record.originalReference) ||
+    record.originalReference.split("/").some((part) => !part || part === "..")
+  )
+    throw new Error("invalid media attachment original reference");
+  if (
+    record.sourceMediaType !== null &&
+    (typeof record.sourceMediaType !== "string" ||
+      record.sourceMediaType.length < 1 ||
+      record.sourceMediaType.length > 127)
+  )
+    throw new Error("invalid media attachment source media type");
+  if (
+    typeof record.detectedMediaType !== "string" ||
+    record.detectedMediaType.length < 1 ||
+    record.detectedMediaType.length > 127 ||
+    record.detectedMediaType.includes("\0")
+  )
+    throw new Error("invalid media attachment detected media type");
+  if (
+    record.checksumSha256 !== record.sha256 ||
+    record.byteSize !== record.size ||
+    record.mediaType !== record.detectedMediaType ||
+    !/^[a-f0-9]{64}$/.test(record.checksumSha256) ||
+    !Number.isSafeInteger(record.byteSize) ||
+    record.byteSize < 0 ||
+    record.byteSize > 512 * 1024 * 1024 ||
+    !Number.isInteger(record.position) ||
+    record.position < 0 ||
+    (record.caption !== null && typeof record.caption !== "string")
+  )
+    throw new Error("invalid media attachment metadata");
+  return true;
 }
 
 function isWithin(root, candidate) {
@@ -785,7 +1047,11 @@ function validateRecord(record) {
     ["type", "id", "record", "recordSha256"],
     `${record.type} envelope`,
   );
-  assertExactKeys(record.record, RECORD_FIELDS[record.type], record.type);
+  if (
+    record.type !== "attachment" ||
+    !validateMediaAttachmentRecord(record.record)
+  )
+    assertExactKeys(record.record, RECORD_FIELDS[record.type], record.type);
   if (
     sha256(
       canonicalJson({
@@ -850,6 +1116,18 @@ function validateRecord(record) {
       `project_event.${record.record.eventType}.payload`,
     );
   }
+  if (record.type === "run_event") {
+    const allowed = RUN_EVENT_PAYLOAD_FIELDS[record.record.type];
+    if (!allowed)
+      throw new Error(`unsupported run event type ${record.record.type}`);
+    assertExactKeys(
+      record.record.payload,
+      allowed,
+      `run_event.${record.record.type}.payload`,
+    );
+    if (!Number.isInteger(record.record.sequence) || record.record.sequence < 1)
+      throw new Error("run event sequence must be a positive integer");
+  }
   if (
     record.type === "source_link" &&
     !["project", "quest"].includes(record.record.targetType)
@@ -883,7 +1161,8 @@ function validateRecord(record) {
       throw new Error("artifact provenance unknownMarkers must be strings");
   }
   if (record.type === "attachment") {
-    assertExactKeys(record.record, RECORD_FIELDS.attachment, "attachment");
+    if (!validateMediaAttachmentRecord(record.record))
+      assertExactKeys(record.record, RECORD_FIELDS.attachment, "attachment");
     record.record.sourceRefs.forEach((ref) =>
       assertExactKeys(ref, ATTACHMENT_REF_FIELDS, "attachment.sourceRefs[]"),
     );
@@ -908,6 +1187,9 @@ function validateReferences(rows) {
         unresolvedSourceIds.add(source.id);
   });
   const has = (type, id) => id === null || byType.has(`${type}:${id}`);
+  const runEventSequences = new Set();
+  const mediaSourceKeys = new Set();
+  const mediaPositions = new Set();
   for (const row of rows.filter((entry) => entry.type === "attempt")) {
     const seen = new Set();
     let current = row;
@@ -949,6 +1231,18 @@ function validateReferences(rows) {
     if (row.type === "milestone" && !has("project", record.projectId))
       throw new Error("milestone project reference is broken");
     if (
+      row.type === "quest_prerequisite" &&
+      (!has("project", record.projectId) ||
+        !has("quest", record.questId) ||
+        !has("quest", record.prerequisiteQuestId) ||
+        record.questId === record.prerequisiteQuestId ||
+        byType.get(`quest:${record.questId}`)?.record.projectId !==
+          record.projectId ||
+        byType.get(`quest:${record.prerequisiteQuestId}`)?.record.projectId !==
+          record.projectId)
+    )
+      throw new Error("quest prerequisite reference is broken");
+    if (
       row.type === "quest" &&
       (!has("project", record.projectId) ||
         !has("content_item", record.sourceItemId))
@@ -974,10 +1268,52 @@ function validateReferences(rows) {
       throw new Error("attempt reference is broken");
     if (row.type === "artifact" && !has("attempt", record.runId))
       throw new Error("artifact attempt reference is broken");
-    if (row.type === "attachment")
+    if (row.type === "run_event") {
+      if (!has("attempt", record.runId))
+        throw new Error("run event attempt reference is broken");
+      const attempt = byType.get(`attempt:${record.runId}`);
+      if (
+        record.type === "changes_requested" &&
+        (!attempt ||
+          !byType.has(`attempt:${record.payload.resultRunId}`) ||
+          byType.get(`attempt:${record.payload.resultRunId}`).record
+            .previousRunId !== record.runId)
+      )
+        throw new Error("run event revision reference is broken");
+      if (
+        record.type === "accepted" &&
+        attempt?.record.reviewState !== "accepted"
+      )
+        throw new Error("accepted run event does not match review state");
+      const sequenceKey = `${record.runId}:${record.sequence}`;
+      if (runEventSequences.has(sequenceKey))
+        throw new Error("duplicate run event sequence");
+      runEventSequences.add(sequenceKey);
+    }
+    if (row.type === "attachment") {
       for (const ref of record.sourceRefs)
         if (!has(ref.type, ref.id))
           throw new Error("attachment source reference is broken");
+      if (record.sourceKey !== undefined) {
+        const contentRefs = record.sourceRefs.filter(
+          (ref) => ref.type === "content_item",
+        );
+        if (!contentRefs.length)
+          throw new Error(
+            "media attachment requires a content source reference",
+          );
+        for (const ref of contentRefs) {
+          const key = `${ref.id}\0${record.sourceKey}`;
+          const position = `${ref.id}\0${record.position}`;
+          if (mediaSourceKeys.has(key))
+            throw new Error("duplicate media attachment source key");
+          if (mediaPositions.has(position))
+            throw new Error("duplicate media attachment position");
+          mediaSourceKeys.add(key);
+          mediaPositions.add(position);
+        }
+      }
+    }
     if (row.type === "artifact") {
       for (const source of record.provenance.sources)
         if (
@@ -1037,7 +1373,7 @@ function validateOrder(rows) {
 
 export async function exportSyntheticFixture(
   outputDirectory,
-  { generatedAt } = {},
+  { generatedAt, media = false } = {},
 ) {
   const output = resolve(outputDirectory);
   await assertSafeAncestors(output);
@@ -1052,7 +1388,9 @@ export async function exportSyntheticFixture(
       if (error?.code !== "ENOENT") throw error;
     }
   }
-  const fixture = createSyntheticFixture();
+  const fixture = media
+    ? createSyntheticMediaFixture()
+    : createSyntheticFixture();
   if (generatedAt) fixture.generatedAt = generatedAt;
   const rows = makeRecords(fixture);
   const recordsBytes = Buffer.from(
@@ -1065,6 +1403,7 @@ export async function exportSyntheticFixture(
   const attachmentsDirectory = join(output, "attachments");
   await mkdir(attachmentsDirectory, { recursive: true });
   await assertConfinedDirectory(output, attachmentsDirectory);
+  const writtenAttachmentPaths = new Set();
   for (const attachment of fixture.attachments) {
     if (!safeAttachmentPath(attachment.path))
       throw new Error("synthetic attachment path is unsafe");
@@ -1072,7 +1411,10 @@ export async function exportSyntheticFixture(
     if (!isWithin(output, attachmentPath))
       throw new Error("synthetic attachment escapes output");
     await assertConfinedNewFile(output, attachmentPath);
-    await writeFile(attachmentPath, attachment.bytes, { flag: "wx" });
+    if (!writtenAttachmentPaths.has(attachment.path)) {
+      await writeFile(attachmentPath, attachment.bytes, { flag: "wx" });
+      writtenAttachmentPaths.add(attachment.path);
+    }
   }
   const manifest = manifestFor(fixture, rows, sha256(recordsBytes));
   const manifestPath = join(output, "manifest.json");
@@ -1084,11 +1426,30 @@ export async function exportSyntheticFixture(
   return validateBundle(output);
 }
 
-export async function validateBundle(bundleDirectory) {
+export async function exportSyntheticMediaFixture(
+  outputDirectory,
+  options = {},
+) {
+  return exportSyntheticFixture(outputDirectory, { ...options, media: true });
+}
+
+export async function validateBundle(
+  bundleDirectory,
+  { includeRecords = false } = {},
+) {
   const bundle = resolve(bundleDirectory);
   await assertSafeAncestors(bundle);
   await assertSafeEntry(bundle, { directory: true });
   await assertSafeTree(bundle);
+  const rootEntries = await readdir(bundle);
+  if (
+    rootEntries.some(
+      (name) =>
+        !["manifest.json", "records.jsonl", "attachments"].includes(name),
+    ) ||
+    rootEntries.length !== 3
+  )
+    throw new Error("bundle contains an unlisted root entry");
   const manifestPath = join(bundle, "manifest.json");
   await assertConfinedFile(bundle, manifestPath);
   const manifestBytes = await readFile(manifestPath);
@@ -1170,18 +1531,17 @@ export async function validateBundle(bundleDirectory) {
   const attachmentsDirectory = join(bundle, "attachments");
   await assertConfinedDirectory(bundle, attachmentsDirectory);
   for (const attachment of manifest.attachments) {
-    assertExactKeys(
-      attachment,
-      RECORD_FIELDS.attachment,
-      "manifest attachment",
-    );
+    if (!validateMediaAttachmentRecord(attachment))
+      assertExactKeys(
+        attachment,
+        RECORD_FIELDS.attachment,
+        "manifest attachment",
+      );
     if (
       !safeAttachmentPath(attachment.path) ||
       attachment.path !== `attachments/${attachment.sha256}`
     )
       throw new Error("unsafe attachment path");
-    if (attachmentPaths.has(attachment.path))
-      throw new Error("duplicate attachment path");
     attachmentPaths.add(attachment.path);
     const attachmentPath = join(bundle, attachment.path);
     if (!isWithin(bundle, attachmentPath))
@@ -1190,6 +1550,11 @@ export async function validateBundle(bundleDirectory) {
     const bytes = await readFile(attachmentPath);
     if (bytes.length !== attachment.size || sha256(bytes) !== attachment.sha256)
       throw new Error("attachment bytes checksum mismatch");
+    if (
+      attachment.sourceKey !== undefined &&
+      detectFixtureMediaType(bytes) !== attachment.detectedMediaType
+    )
+      throw new Error("attachment detected media type mismatch");
     const row = byType.get(`attachment:${attachment.id}`);
     if (!row || canonicalJson(row.record) !== canonicalJson(attachment))
       throw new Error("attachment metadata mismatch");
@@ -1208,6 +1573,7 @@ export async function validateBundle(bundleDirectory) {
     schemaVersion: manifest.schemaVersion,
     counts,
     recordsSha256: manifest.recordsSha256,
+    ...(includeRecords ? { manifest, rows, bundle } : {}),
   };
 }
 
@@ -1217,6 +1583,7 @@ if (
 ) {
   const args = process.argv.slice(2);
   const fixture = args.includes("--fixture");
+  const media = args.includes("--media");
   const outIndex = args.indexOf("--out");
   const output = outIndex >= 0 ? args[outIndex + 1] : undefined;
   if (!fixture || !output) {
@@ -1225,7 +1592,7 @@ if (
     );
     process.exitCode = 2;
   } else {
-    exportSyntheticFixture(output)
+    exportSyntheticFixture(output, { media })
       .then((result) => console.log(JSON.stringify(result)))
       .catch((error) => {
         console.error(error instanceof Error ? error.message : error);
