@@ -13,6 +13,7 @@ import type {
 import type { AgentProfile } from "../lib/crew";
 import { runStatusLabel } from "../lib/runs";
 import { workspaceLabel } from "../lib/workspace";
+import { LocalBriefing } from "./local-briefing";
 
 export function HideoutHome({
   view,
@@ -41,6 +42,7 @@ export function HideoutHome({
           <div className="home-main">
             <NextQuest quest={view.next} onCapture={openCapture} />
             <MovementEntry />
+            <LocalBriefing briefing={view.briefing} />
             {view.continuity && (
               <ProjectContinuity continuity={view.continuity} />
             )}

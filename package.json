@@ -25,7 +25,7 @@
     "test:relay": "node --test tests/workstation-relay.mjs tests/workstation-executor.mjs tests/workstation-native-events.mjs tests/workstation-boundary.mjs tests/workstation-proxy.mjs tests/cursor-sandbox-check.mjs",
     "test:assets": "node --experimental-strip-types --test tests/m24-asset-storage.test.mjs",
     "test:previews": "node --test tests/source-preview.mjs",
-    "test:storage": "node --test tests/disposable-database-check.mjs tests/m20-restore.test.mjs tests/storage-lifecycle.mjs",
+    "test:storage": "node --test tests/disposable-database-check.mjs tests/m20-restore.test.mjs tests/m20-recovery-browser.test.mjs tests/storage-lifecycle.mjs tests/m23-note-relations.test.mjs",
     "verify": "node scripts/verify.mjs",
     "verify:integration": "node scripts/verify.mjs --integration",
     "perf:benchmark": "node scripts/perf/benchmark.mjs"

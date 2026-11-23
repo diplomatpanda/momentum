@@ -10,6 +10,7 @@ import {
   exportSyntheticGroupingFixture,
   exportSyntheticGroupingMediaFixture,
   exportSyntheticMediaFixture,
+  exportSyntheticNoteRelationFixture,
 } from "../scripts/m20-export.mjs";
 import {
   buildRestorePlan,
@@ -196,6 +197,68 @@ test("combined grouping media fixture proves both projections before restore", a
           row.record.sourceRefs.some((ref) => ref.type === "content_item"),
       ),
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("v3 note relation fixture is deterministic and preserves raw states", async () => {
+  const root = await tempDirectory();
+  try {
+    const firstBundle = join(root, "relations-first");
+    const secondBundle = join(root, "relations-second");
+    const options = { generatedAt: "2026-01-01T00:00:00.000Z" };
+    await exportSyntheticNoteRelationFixture(firstBundle, options);
+    await exportSyntheticNoteRelationFixture(secondBundle, options);
+    assert.equal(
+      await readFile(join(firstBundle, "records.jsonl"), "utf8"),
+      await readFile(join(secondBundle, "records.jsonl"), "utf8"),
+    );
+    const firstManifest = JSON.parse(
+      await readFile(join(firstBundle, "manifest.json"), "utf8"),
+    );
+    assert.equal(firstManifest.schemaVersion, 3);
+    assert.equal(firstManifest.recordCounts.note_relation, 4);
+    const plan = await buildRestorePlan(firstBundle);
+    assert.equal(plan.grouping, true);
+    assert.equal(plan.noteRelations, true);
+    assert.equal(plan.mediaAttachments.length, 3);
+    const noteSource = plan.orderedRows.find(
+      (row) => row.type === "content_item" && row.id.endsWith("030"),
+    );
+    const noteTarget = plan.orderedRows.find(
+      (row) => row.type === "content_item" && row.id.endsWith("031"),
+    );
+    assert.equal(noteSource.record.status, "archived");
+    assert.equal(noteSource.record.version, 4);
+    assert.equal(noteTarget.record.status, "archived");
+    assert.equal(noteTarget.record.version, 3);
+    const relations = plan.orderedRows.filter(
+      (row) => row.type === "note_relation",
+    );
+    assert.equal(relations.length, 4);
+    assert.equal(relations[0].record.occurrenceLocator, "line:1:0");
+    assert.equal(relations[1].record.relationStatus, "retired");
+    assert.equal(relations[2].record.occurrenceLocator, "line:2:0");
+    assert.deepEqual(relations[3].record.targetCandidateIds, [
+      "00000000-0000-4000-8000-000000000031",
+      "00000000-0000-4000-8000-000000000032",
+    ]);
+    assert.equal(relations[3].record.occurrenceLocator, "line:10:0");
+    assert.equal(relations[3].record.targetStatus, "ambiguous");
+    assert.equal(relations[2].record.targetStatus, "unresolved");
+    assert.equal(relations[2].record.anchorStatus, "missing");
+    assert.equal(relations[1].record.retiredAt, "2026-01-03T05:04:05.123456Z");
+    assert.equal(relations[1].record.sourceVersion, 3);
+    assert.equal(
+      relations[1].record.sourceChecksum,
+      digest("[[Target note#Garden|read this]]\n[[Alias|maybe]]\n"),
+    );
+    assert.notEqual(
+      relations[1].record.sourceChecksum,
+      digest(noteSource.record.body),
+    );
+    assert.equal((await dryRunRestore(firstBundle)).noteRelations, true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -667,6 +730,49 @@ test(
 );
 
 test(
+  "grouping restore remains valid on the 0019-only disposable schema",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "grouping-only");
+      await exportSyntheticGroupingFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_grouping_only",
+        async (database) => {
+          await database.sql`DROP TABLE note_relations`;
+          await database.sql`
+            DELETE FROM schema_migrations WHERE id = '0020_note_relations'
+          `;
+          const first = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+          });
+          assert.equal(first.mode, "restored");
+          const [edges] = await database.sql`
+            SELECT count(*) AS grouped_edges
+            FROM quests
+            WHERE parent_quest_id IS NOT NULL OR milestone_id IS NOT NULL
+          `;
+          assert.equal(Number(edges.grouped_edges), 2);
+          const replay = await restoreToDisposable({
+            sandbox: await database.openRestoreSandbox(),
+            bundleDirectory: bundle,
+            disposable: true,
+          });
+          assert.equal(replay.mode, "replay");
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "legacy replay reads grouped columns, rejects grouped-first conflicts, and permits null legacy replay",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
   async () => {
@@ -751,6 +857,141 @@ test(
         `;
         assert.equal(Number(counts.attachments), 0);
       });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "note relation restore preserves all states, replays equal rows, and rejects drift",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "relations");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticNoteRelationFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_note_relations",
+        async (database) => {
+          const first = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+            assetRoot,
+          });
+          assert.equal(first.mode, "restored");
+          assert.equal(first.restoredRelations, 4);
+          const rows = await database.sql`
+            SELECT id,target_status,anchor_status,target_candidate_ids,relation_status,
+              to_char(retired_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS retired_at
+            FROM note_relations ORDER BY id
+          `;
+          assert.equal(rows.length, 4);
+          assert.equal(rows[1].target_status, "ambiguous");
+          assert.deepEqual(rows[1].target_candidate_ids.map(String), [
+            "00000000-0000-4000-8000-000000000031",
+            "00000000-0000-4000-8000-000000000032",
+          ]);
+          assert.equal(rows[2].target_status, "unresolved");
+          assert.equal(rows[3].relation_status, "retired");
+          assert.equal(rows[3].retired_at, "2026-01-03T05:04:05.123456Z");
+          const uppercaseBundle = join(root, "relations-uppercase");
+          await exportSyntheticNoteRelationFixture(uppercaseBundle);
+          const uppercaseRows = (
+            await readFile(join(uppercaseBundle, "records.jsonl"), "utf8")
+          )
+            .trimEnd()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+          for (const row of uppercaseRows.filter(
+            (entry) => entry.type === "note_relation",
+          )) {
+            row.record.sourceChecksum = row.record.sourceChecksum.toUpperCase();
+            row.recordSha256 = digest(
+              canonicalJson({
+                type: row.type,
+                id: row.id,
+                record: row.record,
+              }),
+            );
+          }
+          await rewriteRecords(uppercaseBundle, uppercaseRows);
+          await database.sql`
+            UPDATE note_relations SET source_checksum = upper(source_checksum)
+          `;
+          const replay = await restoreToDisposable({
+            sandbox: await database.openRestoreSandbox(),
+            bundleDirectory: uppercaseBundle,
+            disposable: true,
+            assetRoot,
+          });
+          assert.equal(replay.mode, "replay");
+
+          const mutatedBundle = join(root, "relations-mutated");
+          await exportSyntheticNoteRelationFixture(mutatedBundle);
+          const mutatedRows = (
+            await readFile(join(mutatedBundle, "records.jsonl"), "utf8")
+          )
+            .trimEnd()
+            .split("\n")
+            .map((line) => JSON.parse(line));
+          const relation = mutatedRows.find(
+            (row) => row.type === "note_relation" && row.record.version === 1,
+          );
+          relation.record.rawLabel = "drifted";
+          relation.recordSha256 = digest(
+            canonicalJson({
+              type: relation.type,
+              id: relation.id,
+              record: relation.record,
+            }),
+          );
+          await rewriteRecords(mutatedBundle, mutatedRows);
+          const mutatedSandbox = await database.openRestoreSandbox();
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: mutatedSandbox,
+                bundleDirectory: mutatedBundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /destination is nonempty or conflicts with the bundle/,
+          );
+          const [count] = await database.sql`
+            SELECT count(*) AS relations FROM note_relations
+          `;
+          assert.equal(Number(count.relations), 4);
+        },
+      );
+
+      await withDisposableDatabase(
+        "momentum_m20_rel_preflight",
+        async (database) => {
+          await database.sql`DROP TABLE note_relations`;
+          await database.sql`
+            DELETE FROM schema_migrations WHERE id = '0020_note_relations'
+          `;
+          await assert.rejects(
+            () =>
+              restoreToDisposable({
+                sandbox: database.restoreSandbox,
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot: join(root, "preflight-assets"),
+              }),
+            /note relation bundle requires the 0020_note_relations migration/,
+          );
+          await assert.rejects(
+            () => readFile(join(root, "preflight-assets")),
+            /ENOENT|directory/i,
+          );
+        },
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -24,6 +24,12 @@ The M20-01 manifest used `schemaVersion: 1`. The M20-02 extension uses
 SHA-256 of the raw `records.jsonl` bytes, and attachment metadata. `generatedAt`
 is the only field excluded when comparing two deterministic fixture manifests.
 
+The M23 recovery extension uses `schemaVersion: 3` and appends
+`note_relation` after the existing record types. v2 bundles remain valid,
+including bundles carrying the `0019` quest grouping fields. Relation-bearing
+v3 bundles require a validator that understands the `0020_note_relations`
+schema gate.
+
 Each JSONL record has the following envelope:
 
 ```json
@@ -66,6 +72,24 @@ the M24 source key, normalized source-relative reference, source/detected media
 types, byte size, gallery position and caption. Distinct source keys and
 positions preserve intentional duplicate references while the manifest lists
 one physical file per checksum.
+
+### M23 note relation records
+
+Schema v3 adds one `note_relation` envelope per canonical authored occurrence.
+Its allowlist preserves stable relation, request and caller identities; source
+item/version/checksum; occurrence locator; exact raw target, fragment and
+label; link/embed type; resolved target or ordered candidate IDs; explicit
+resolved/ambiguous/unresolved target state; anchor state; active/retired
+state; retirement timestamp; timestamps; and version. Restore never
+re-resolves, sorts candidates, rewrites raw text, or silently reactivates a
+retired row. Ambiguous and unresolved rows retain null canonical targets and
+their original candidate evidence.
+
+Within the appended relation record type, canonical order is source item ID,
+occurrence locator, then durable relation ID. This preserves authored reader
+order and uses the ID only as a deterministic tie-breaker. Source checksums
+accept case-insensitive hexadecimal input and compare in lowercase; raw target
+and anchor strings remain byte-for-byte unchanged.
 
 Grouping-enabled synthetic records add `parentQuestId` and `milestoneId` to
 every quest record. The parent is emitted before its child, and both links are
