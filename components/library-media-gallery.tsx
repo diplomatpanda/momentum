@@ -71,7 +71,7 @@ export function LibraryMediaGallery({
         </div>
         <Link
           className="detail-link"
-          href={`/library/${encodeURIComponent(itemId)}`}
+          href={`/library/${encodeURIComponent(itemId)}#source-note`}
         >
           Back to source note
         </Link>
@@ -129,7 +129,7 @@ export function LibraryMediaGallery({
           )}
           <figcaption>
             <span>{active.caption || "No caption"}</span>
-            <Link href={`/library/${encodeURIComponent(itemId)}#media-gallery`}>
+            <Link href={`/library/${encodeURIComponent(itemId)}#source-note`}>
               Source note · {active.originalReference}
             </Link>
           </figcaption>

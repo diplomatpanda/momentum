@@ -21,6 +21,9 @@ const videoBytes = Uint8Array.from([
   109,
   ...Buffer.from("gallery-video"),
 ]);
+const heicBytes = Uint8Array.from([
+  0, 0, 0, 24, 102, 116, 121, 112, 104, 101, 105, 99,
+]);
 
 test("orders media, preserves intentional duplicates, and supports keyboard/touch review", async ({
   page,
@@ -58,9 +61,11 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
     );
     const imageAsset = await publishAssetBytes(pngBytes);
     const video = await publishAssetBytes(videoBytes);
+    const heic = await publishAssetBytes(heicBytes);
     for (const [checksum, bytes] of [
       [imageAsset.checksum, pngBytes],
       [video.checksum, videoBytes],
+      [heic.checksum, heicBytes],
     ] as const) {
       await sql`
         INSERT INTO content_asset_blobs
@@ -132,31 +137,68 @@ test("orders media, preserves intentional duplicates, and supports keyboard/touc
            ${attachment.bytes.byteLength}, ${attachment.position}, ${attachment.caption})
       `;
     }
+    const heicAttachmentId = randomUUID();
+    await sql`
+      INSERT INTO content_item_attachments
+        (id, owner_key, content_item_id, source_key, original_reference,
+         detected_media_type, checksum_sha256, byte_size, position, caption)
+      VALUES
+        (${heicAttachmentId}, 'local', ${item.id}, 'embed:heic',
+         'images/phone.heic', 'image/heic', ${heic.checksum},
+         ${heicBytes.byteLength}, 4, 'HEIC fallback')
+    `;
 
     await page.goto(`/library/${item.id}#media-gallery`);
     const gallery = page.locator("#media-gallery");
     await expect(gallery).toBeVisible();
+    await expect(
+      gallery.getByRole("link", { name: /Source note/ }).first(),
+    ).toHaveAttribute("href", `/library/${item.id}#source-note`);
     await expect(gallery.locator(".media-gallery-position")).toHaveText(
-      "Item 1 of 4",
+      "Item 1 of 5",
     );
     await expect(gallery.locator("figcaption")).toContainText("First image");
     await gallery.press("ArrowRight");
     await expect(gallery.locator(".media-gallery-position")).toHaveText(
-      "Item 2 of 4",
+      "Item 2 of 5",
     );
     await expect(gallery.locator("figcaption")).toContainText("Video fallback");
     await expect(gallery).toContainText("MP4 video");
     await gallery.getByRole("button", { name: "Next gallery item" }).click();
     await expect(gallery.locator(".media-gallery-position")).toHaveText(
-      "Item 3 of 4",
+      "Item 3 of 5",
     );
     await expect(gallery).toContainText('Second & "intentional" <caption>');
     await expect(gallery.locator("script")).toHaveCount(0);
     await gallery.getByRole("button", { name: "Next gallery item" }).click();
     await expect(gallery.locator(".media-gallery-position")).toHaveText(
-      "Item 4 of 4",
+      "Item 4 of 5",
     );
     await expect(gallery).toContainText("Asset unavailable");
+    await gallery.getByRole("button", { name: "Next gallery item" }).click();
+    await expect(gallery.locator(".media-gallery-position")).toHaveText(
+      "Item 5 of 5",
+    );
+    await expect(gallery.locator(".media-gallery-fallback")).toContainText(
+      "HEIC image",
+    );
+    await expect(gallery.locator(".media-gallery-figure img")).toHaveCount(0);
+    const heicDownload = gallery.getByRole("link", {
+      name: "Download HEIC image",
+    });
+    await expect(heicDownload).toHaveAttribute(
+      "href",
+      `/api/library/${item.id}/attachments/${heicAttachmentId}`,
+    );
+    await expect(heicDownload).toHaveAttribute("download", "");
+    const heicResponse = await request.get(
+      `/api/library/${item.id}/attachments/${heicAttachmentId}`,
+    );
+    expect(heicResponse.status()).toBe(200);
+    expect(heicResponse.headers()).toMatchObject({
+      "content-type": "application/octet-stream",
+      "content-disposition": `attachment; filename="${heic.checksum}"`,
+    });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await gallery.getByRole("button", { name: "Show gallery item 1" }).click();
     const image = gallery.locator(".media-gallery-figure img");
