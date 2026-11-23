@@ -8,11 +8,13 @@ import type {
   QuestStatus,
   Workspace,
   ProjectView,
+  ProjectOverview,
   QuestView,
 } from "../workspace";
-import { WorkspaceError } from "../workspace";
+import { nextActionableQuest, WorkspaceError } from "../workspace";
 import { recordProjectEvent } from "./project-events";
 import { mapQuestRow } from "./workspace-projections";
+import { getWorkspaceLibrary } from "./workspace-library";
 
 type Row = Record<string, unknown>;
 
@@ -81,12 +83,19 @@ export async function getWorkspace(): Promise<Workspace> {
   return { projects: projects.map(project), quests: quests.map(mapQuestRow) };
 }
 
-export async function getProjectView(id: string): Promise<ProjectView | null> {
+export async function getProjectOverview(
+  id: string,
+): Promise<ProjectOverview | null> {
   const { sql } = getDb();
   const [projects, milestones, quests, events] = await Promise.all([
     sql`SELECT * FROM projects WHERE id = ${id}`,
     sql`SELECT * FROM project_milestones WHERE project_id = ${id} ORDER BY position, id`,
-    sql`SELECT q.*,r.id AS active_run_id FROM quests q
+    sql`SELECT q.*,r.id AS active_run_id,
+          (SELECT r_latest.status FROM agent_runs r_latest
+           WHERE r_latest.quest_id=q.id
+           ORDER BY r_latest.created_at DESC, r_latest.id DESC
+           LIMIT 1) AS latest_run_status
+      FROM quests q
       LEFT JOIN agent_runs r ON r.quest_id=q.id AND (
         r.status IN ('queued','running','awaiting_approval')
         OR (r.status='completed' AND r.review_state='pending')
@@ -95,11 +104,42 @@ export async function getProjectView(id: string): Promise<ProjectView | null> {
     sql`SELECT * FROM project_events WHERE project_id = ${id} AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
   ]);
   if (!projects[0]) return null;
-  return {
+  const view: ProjectView = {
     project: project(projects[0]),
     milestones: milestones.map(milestone),
     quests: quests.map(mapQuestRow),
     events: events.map(event),
+  };
+  const blockedQuestIds = new Set(
+    quests
+      .filter((row) => row.latest_run_status === "blocked")
+      .map((row) => String(row.id)),
+  );
+  const linkedSources = await getWorkspaceLibrary("project", id).catch(
+    () => null,
+  );
+  const nextQuest =
+    view.project.state === "archived"
+      ? null
+      : nextActionableQuest(
+          view.quests.filter((quest) => !blockedQuestIds.has(quest.id)),
+        );
+
+  return {
+    ...view,
+    milestoneProgress: {
+      completed: view.milestones.filter((item) => item.completedAt !== null)
+        .length,
+      total: view.milestones.length,
+    },
+    nextQuest: nextQuest
+      ? {
+          id: nextQuest.id,
+          title: nextQuest.title,
+          status: nextQuest.status,
+        }
+      : null,
+    linkedSources: linkedSources?.items ?? null,
   };
 }
 

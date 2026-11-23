@@ -1,4 +1,7 @@
-import { getProjectView, updateProject } from "../../../../lib/db/workspace";
+import {
+  getProjectOverview,
+  updateProject,
+} from "../../../../lib/db/workspace";
 import {
   isItemId,
   mutationEntityResponse,
@@ -18,7 +21,7 @@ export async function GET(
   if (!isItemId(id))
     return Response.json({ error: "Project not found." }, { status: 404 });
   try {
-    const view = await getProjectView(id);
+    const view = await getProjectOverview(id);
     return view
       ? Response.json(view, { headers: { "Cache-Control": "no-store" } })
       : Response.json({ error: "Project not found." }, { status: 404 });
