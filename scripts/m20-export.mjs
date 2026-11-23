@@ -1,0 +1,1063 @@
+import { createHash } from "node:crypto";
+import {
+  mkdir,
+  readFile,
+  readdir,
+  lstat,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const FORMAT = "momentum-portable-export";
+export const SCHEMA_VERSION = 1;
+export const RECORD_ORDER = [
+  "project",
+  "content_item",
+  "milestone",
+  "quest",
+  "source_link",
+  "project_event",
+  "companion",
+  "attempt",
+  "artifact",
+  "attachment",
+];
+
+const RECORD_FIELDS = {
+  project: [
+    "id",
+    "requestId",
+    "name",
+    "description",
+    "state",
+    "archivedFromState",
+    "lastDecision",
+    "nextAction",
+    "checkpointAt",
+    "createdAt",
+    "updatedAt",
+    "version",
+  ],
+  content_item: [
+    "id",
+    "requestId",
+    "kind",
+    "title",
+    "body",
+    "originalUrl",
+    "userComment",
+    "originalBody",
+    "originalUserComment",
+    "tags",
+    "status",
+    "capturedAt",
+    "archivedAt",
+    "createdAt",
+    "updatedAt",
+    "version",
+  ],
+  milestone: [
+    "id",
+    "requestId",
+    "projectId",
+    "title",
+    "position",
+    "completedAt",
+    "version",
+  ],
+  quest: [
+    "id",
+    "requestId",
+    "projectId",
+    "title",
+    "notes",
+    "estimateMinutes",
+    "status",
+    "blockedReason",
+    "sourceItemId",
+    "createdAt",
+    "updatedAt",
+    "version",
+  ],
+  source_link: ["id", "targetType", "targetId", "itemId", "createdAt"],
+  project_event: ["id", "projectId", "eventType", "payload", "createdAt"],
+  companion: [
+    "id",
+    "templateId",
+    "name",
+    "role",
+    "purpose",
+    "instructions",
+    "specialties",
+    "version",
+    "createdAt",
+    "updatedAt",
+  ],
+  attempt: [
+    "id",
+    "requestId",
+    "previousRunId",
+    "runKind",
+    "questId",
+    "contentItemId",
+    "agentId",
+    "scenario",
+    "status",
+    "reviewState",
+    "adapterId",
+    "model",
+    "harnessVersion",
+    "scope",
+    "reviewDecisions",
+    "version",
+    "createdAt",
+    "updatedAt",
+    "startedAt",
+    "finishedAt",
+  ],
+  artifact: ["id", "runId", "body", "bodySha256", "createdAt", "provenance"],
+  attachment: ["id", "path", "sha256", "size", "mediaType", "sourceRefs"],
+};
+
+const SCOPE_FIELDS = [
+  "kind",
+  "contentItemId",
+  "goal",
+  "questTitle",
+  "questNotes",
+  "items",
+  "sourcePreviewIds",
+  "sourcePreviewChecksums",
+  "sourcePreview",
+  "unresolvedSources",
+  "revisionNote",
+];
+const SCOPE_ITEM_FIELDS = ["id", "version", "title", "body", "bodySha256"];
+const SOURCE_FIELDS = ["id", "version", "title", "body", "checksum"];
+const CITATION_FIELDS = [
+  "marker",
+  "offset",
+  "sourceIndex",
+  "sourceId",
+  "sourceVersion",
+  "sourceChecksum",
+  "status",
+  "claimVerified",
+];
+const REVIEW_FIELDS = ["type", "at", "note", "resultRunId"];
+const ATTACHMENT_REF_FIELDS = ["type", "id", "field"];
+const EVENT_PAYLOAD_FIELDS = {
+  project_created: ["name"],
+  checkpoint_saved: ["lastDecision", "nextAction"],
+};
+const TIMESTAMP_FIELDS = new Set([
+  "checkpointAt",
+  "createdAt",
+  "updatedAt",
+  "capturedAt",
+  "archivedAt",
+  "completedAt",
+  "startedAt",
+  "finishedAt",
+  "at",
+]);
+
+const ids = {
+  project: "00000000-0000-4000-8000-000000000001",
+  item: "00000000-0000-4000-8000-000000000002",
+  milestone: "00000000-0000-4000-8000-000000000003",
+  quest: "00000000-0000-4000-8000-000000000004",
+  event: "00000000-0000-4000-8000-000000000005",
+  checkpointEvent: "00000000-0000-4000-8000-000000000006",
+  agent: "00000000-0000-4000-8000-000000000007",
+  priorRun: "00000000-0000-4000-8000-000000000008",
+  run: "00000000-0000-4000-8000-000000000009",
+  priorArtifact: "00000000-0000-4000-8000-00000000000a",
+  artifact: "00000000-0000-4000-8000-00000000000b",
+};
+
+const timestamps = {
+  created: "2026-01-02T03:04:05.123456Z",
+  updated: "2026-01-03T03:04:05.123456Z",
+  captured: "2026-01-01T03:04:05.123456Z",
+  checkpoint: "2026-01-03T02:04:05.123456Z",
+  priorRun: "2026-01-02T04:04:05.123456Z",
+  run: "2026-01-03T04:04:05.123456Z",
+  priorDecision: "2026-01-02T05:04:05.123456Z",
+  accepted: "2026-01-03T05:04:05.123456Z",
+};
+
+function sha256(value) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function sortedKeys(value) {
+  return Object.keys(value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+export function canonicalJson(value) {
+  if (value === null) return "null";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error("nonfinite JSON number");
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object") {
+    return `{${sortedKeys(value)
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+      .join(",")}}`;
+  }
+  throw new Error("unsupported JSON value");
+}
+
+function assertExactKeys(value, expected, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error(`${label} must be an object`);
+  const actual = Object.keys(value).sort();
+  const wanted = [...expected].sort();
+  if (canonicalJson(actual) !== canonicalJson(wanted))
+    throw new Error(`${label} has an unsupported or missing field`);
+}
+
+function assertAllowedKeys(value, expected, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error(`${label} must be an object`);
+  const allowed = new Set(expected);
+  if (Object.keys(value).some((key) => !allowed.has(key)))
+    throw new Error(`${label} has an unsupported field`);
+}
+
+function assertIso(value, label) {
+  if (value === null) return;
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(value) ||
+    Number.isNaN(Date.parse(value))
+  )
+    throw new Error(`${label} must be an exact UTC ISO timestamp`);
+}
+
+function validateTimestamps(value, path = "record") {
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) =>
+      validateTimestamps(entry, `${path}[${index}]`),
+    );
+  } else if (value && typeof value === "object") {
+    for (const [key, entry] of Object.entries(value)) {
+      if (TIMESTAMP_FIELDS.has(key)) assertIso(entry, `${path}.${key}`);
+      validateTimestamps(entry, `${path}.${key}`);
+    }
+  }
+}
+
+function parseString(text, index) {
+  const start = index;
+  index += 1;
+  while (index < text.length) {
+    const char = text[index++];
+    if (char === "\\") index += 1;
+    else if (char === '"') return [JSON.parse(text.slice(start, index)), index];
+    else if (char < " ") throw new Error("control character in JSON string");
+  }
+  throw new Error("unterminated JSON string");
+}
+
+function scanJson(text) {
+  let index = 0;
+  const ws = () => {
+    while (/[ \t\n]/.test(text[index] ?? "")) index += 1;
+  };
+  const value = () => {
+    ws();
+    const char = text[index];
+    if (char === '"') return (index = parseString(text, index)[1]);
+    if (char === "{") return object();
+    if (char === "[") {
+      index += 1;
+      ws();
+      if (text[index] === "]") return index + 1;
+      while (true) {
+        index = value();
+        ws();
+        if (text[index] === "]") return index + 1;
+        if (text[index++] !== ",") throw new Error("invalid JSON array");
+      }
+    }
+    if (text.startsWith("true", index)) return index + 4;
+    if (text.startsWith("false", index)) return index + 5;
+    if (text.startsWith("null", index)) return index + 4;
+    const number = text
+      .slice(index)
+      .match(/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/);
+    if (number) return index + number[0].length;
+    throw new Error("invalid JSON value");
+  };
+  const object = () => {
+    index += 1;
+    const keys = new Set();
+    ws();
+    if (text[index] === "}") return index + 1;
+    while (true) {
+      ws();
+      if (text[index] !== '"')
+        throw new Error("JSON object key must be a string");
+      const [key, next] = parseString(text, index);
+      if (keys.has(key)) throw new Error(`duplicate JSON key: ${key}`);
+      keys.add(key);
+      index = next;
+      ws();
+      if (text[index++] !== ":") throw new Error("invalid JSON object");
+      index = value();
+      ws();
+      if (text[index] === "}") return index + 1;
+      if (text[index++] !== ",") throw new Error("invalid JSON object");
+    }
+  };
+  index = value();
+  ws();
+  if (index !== text.length) throw new Error("trailing JSON data");
+}
+
+function parseCanonicalLine(line) {
+  scanJson(line);
+  const parsed = JSON.parse(line);
+  if (canonicalJson(parsed) !== line)
+    throw new Error("noncanonical JSON record");
+  return parsed;
+}
+
+function sourceChecksum(source) {
+  return sha256(source.body);
+}
+
+function provenance(body, scope) {
+  const sources = scope.items.map((item, index) => ({
+    id: item.id,
+    version: item.version,
+    title: item.title,
+    body: item.body,
+    checksum: sourceChecksum(item),
+  }));
+  const citations = [];
+  for (const match of body.matchAll(/\[source ([1-9]\d*)\]/g)) {
+    const sourceIndex = Number(match[1]);
+    const source = sources[sourceIndex - 1];
+    if (source) {
+      citations.push({
+        marker: match[0],
+        offset: match.index,
+        sourceIndex,
+        sourceId: source.id,
+        sourceVersion: source.version,
+        sourceChecksum: source.checksum,
+        status: "authorized_reference",
+        claimVerified: false,
+      });
+    }
+  }
+  return { sources, citations, unknownMarkers: [] };
+}
+
+export function createSyntheticFixture() {
+  const body = "A source preserved for the portable export fixture.";
+  const item = {
+    id: ids.item,
+    requestId: "00000000-0000-4000-8000-000000000102",
+    kind: "Link",
+    title: "Synthetic source",
+    body,
+    originalUrl: "https://example.test/source",
+    userComment: "Keep the original source attached.",
+    originalBody: null,
+    originalUserComment: null,
+    tags: ["synthetic", "portable"],
+    status: "active",
+    capturedAt: timestamps.captured,
+    archivedAt: null,
+    createdAt: timestamps.created,
+    updatedAt: timestamps.updated,
+    version: 2,
+  };
+  const scope = {
+    kind: "quest",
+    goal: "Prepare the portable recovery proof.",
+    questTitle: "Verify portable recovery",
+    questNotes: "Follow the shared source and inspect the accepted draft.",
+    items: [
+      {
+        id: item.id,
+        version: item.version,
+        title: item.title,
+        body: item.body,
+        bodySha256: sha256(item.body),
+      },
+    ],
+    unresolvedSources: [
+      {
+        id: "00000000-0000-4000-8000-000000000099",
+        version: 4,
+        reason: "Unavailable in the source workspace.",
+      },
+    ],
+    revisionNote: "Use the cited historical source version.",
+  };
+  const priorBody = "Initial draft based on [source 1].";
+  const acceptedBody = "Accepted recovery draft based on [source 1].";
+  const attachmentBytes = Buffer.from(
+    "M20 synthetic attachment bytes\n",
+    "utf8",
+  );
+  const attachmentSha256 = sha256(attachmentBytes);
+  return {
+    owner: "local",
+    generatedAt: "2026-01-04T03:04:05.123456Z",
+    projects: [
+      {
+        id: ids.project,
+        requestId: "00000000-0000-4000-8000-000000000101",
+        name: "Portable recovery project",
+        description: "A deterministic synthetic project.",
+        state: "paused",
+        archivedFromState: null,
+        lastDecision: "Keep the source and accepted draft together.",
+        nextAction: "Open the restored quest.",
+        checkpointAt: timestamps.checkpoint,
+        createdAt: timestamps.created,
+        updatedAt: timestamps.updated,
+        version: 3,
+      },
+    ],
+    contentItems: [item],
+    milestones: [
+      {
+        id: ids.milestone,
+        requestId: "00000000-0000-4000-8000-000000000103",
+        projectId: ids.project,
+        title: "Recovery proof",
+        position: 0,
+        completedAt: null,
+        version: 1,
+      },
+    ],
+    quests: [
+      {
+        id: ids.quest,
+        requestId: "00000000-0000-4000-8000-000000000104",
+        projectId: ids.project,
+        title: "Verify portable recovery",
+        notes: "Follow the shared source and inspect the accepted draft.",
+        estimateMinutes: 20,
+        status: "done",
+        blockedReason: null,
+        sourceItemId: ids.item,
+        createdAt: timestamps.created,
+        updatedAt: timestamps.updated,
+        version: 2,
+      },
+    ],
+    sourceLinks: [
+      {
+        id: `project:${ids.project}:item:${ids.item}`,
+        targetType: "project",
+        targetId: ids.project,
+        itemId: ids.item,
+        createdAt: timestamps.created,
+      },
+      {
+        id: `quest:${ids.quest}:item:${ids.item}`,
+        targetType: "quest",
+        targetId: ids.quest,
+        itemId: ids.item,
+        createdAt: timestamps.created,
+      },
+    ],
+    projectEvents: [
+      {
+        id: ids.event,
+        projectId: ids.project,
+        eventType: "project_created",
+        payload: { name: "Portable recovery project" },
+        createdAt: timestamps.created,
+      },
+      {
+        id: ids.checkpointEvent,
+        projectId: ids.project,
+        eventType: "checkpoint_saved",
+        payload: {
+          lastDecision: "Keep the source and accepted draft together.",
+          nextAction: "Open the restored quest.",
+        },
+        createdAt: timestamps.checkpoint,
+      },
+    ],
+    companions: [
+      {
+        id: ids.agent,
+        templateId: "sage",
+        name: "Sage",
+        role: "Planning companion",
+        purpose: "Turns evidence into a clear next step.",
+        instructions:
+          "Use only the supplied context and flag missing information.",
+        specialties: ["Synthesis", "Knowledge organization"],
+        version: 2,
+        createdAt: timestamps.created,
+        updatedAt: timestamps.updated,
+      },
+    ],
+    attempts: [
+      {
+        id: ids.priorRun,
+        requestId: "00000000-0000-4000-8000-000000000105",
+        previousRunId: null,
+        runKind: "quest",
+        questId: ids.quest,
+        contentItemId: null,
+        agentId: ids.agent,
+        scenario: "draft",
+        status: "completed",
+        reviewState: "changes_requested",
+        adapterId: "fixture",
+        model: "fixture/model",
+        harnessVersion: "fixture-1",
+        scope,
+        reviewDecisions: [
+          {
+            type: "changes_requested",
+            at: timestamps.priorDecision,
+            note: "Cite the historical source version.",
+            resultRunId: ids.run,
+          },
+        ],
+        version: 2,
+        createdAt: timestamps.priorRun,
+        updatedAt: timestamps.priorDecision,
+        startedAt: timestamps.priorRun,
+        finishedAt: timestamps.priorDecision,
+      },
+      {
+        id: ids.run,
+        requestId: "00000000-0000-4000-8000-000000000106",
+        previousRunId: ids.priorRun,
+        runKind: "quest",
+        questId: ids.quest,
+        contentItemId: null,
+        agentId: ids.agent,
+        scenario: "draft",
+        status: "completed",
+        reviewState: "accepted",
+        adapterId: "fixture",
+        model: "fixture/model",
+        harnessVersion: "fixture-1",
+        scope,
+        reviewDecisions: [
+          {
+            type: "accepted",
+            at: timestamps.accepted,
+            note: null,
+            resultRunId: null,
+          },
+        ],
+        version: 3,
+        createdAt: timestamps.run,
+        updatedAt: timestamps.accepted,
+        startedAt: timestamps.run,
+        finishedAt: timestamps.accepted,
+      },
+    ],
+    artifacts: [
+      {
+        id: ids.priorArtifact,
+        runId: ids.priorRun,
+        body: priorBody,
+        bodySha256: sha256(priorBody),
+        createdAt: timestamps.priorDecision,
+        provenance: provenance(priorBody, scope),
+      },
+      {
+        id: ids.artifact,
+        runId: ids.run,
+        body: acceptedBody,
+        bodySha256: sha256(acceptedBody),
+        createdAt: timestamps.accepted,
+        provenance: provenance(acceptedBody, scope),
+      },
+    ],
+    attachments: [
+      {
+        id: attachmentSha256,
+        path: `attachments/${attachmentSha256}`,
+        sha256: attachmentSha256,
+        size: attachmentBytes.length,
+        mediaType: "application/octet-stream",
+        sourceRefs: [
+          { type: "content_item", id: ids.item, field: "attachment" },
+          { type: "artifact", id: ids.artifact, field: "supportingFile" },
+        ],
+        bytes: attachmentBytes,
+      },
+    ],
+  };
+}
+
+function makeRecords(fixture) {
+  const rows = [];
+  const add = (type, record) => rows.push({ type, id: record.id, record });
+  fixture.projects.forEach((row) => add("project", row));
+  fixture.contentItems.forEach((row) => add("content_item", row));
+  fixture.milestones.forEach((row) => add("milestone", row));
+  fixture.quests.forEach((row) => add("quest", row));
+  fixture.sourceLinks.forEach((row) => add("source_link", row));
+  fixture.projectEvents.forEach((row) => add("project_event", row));
+  fixture.companions.forEach((row) => add("companion", row));
+  fixture.attempts.forEach((row) => add("attempt", row));
+  fixture.artifacts.forEach((row) => add("artifact", row));
+  fixture.attachments.forEach(({ bytes: _bytes, ...row }) =>
+    add("attachment", row),
+  );
+  const rank = new Map(RECORD_ORDER.map((type, index) => [type, index]));
+  rows.sort((a, b) => {
+    const typeOrder = rank.get(a.type) - rank.get(b.type);
+    if (typeOrder) return typeOrder;
+    if (a.type === "project_event") {
+      const at = `${a.record.projectId}\0${a.record.createdAt}\0${a.id}`;
+      const bt = `${b.record.projectId}\0${b.record.createdAt}\0${b.id}`;
+      return at < bt ? -1 : at > bt ? 1 : 0;
+    }
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  return rows.map(({ type, id, record }) => ({
+    type,
+    id,
+    record,
+    recordSha256: sha256(canonicalJson({ type, id, record })),
+  }));
+}
+
+function manifestFor(fixture, rows, recordsSha256) {
+  return {
+    format: FORMAT,
+    schemaVersion: SCHEMA_VERSION,
+    owner: "local",
+    generatedAt: fixture.generatedAt,
+    recordFile: "records.jsonl",
+    recordOrder: RECORD_ORDER,
+    recordCounts: Object.fromEntries(
+      RECORD_ORDER.map((type) => [
+        type,
+        rows.filter((row) => row.type === type).length,
+      ]),
+    ),
+    recordsSha256,
+    attachments: fixture.attachments.map(({ bytes: _bytes, ...row }) => row),
+  };
+}
+
+function safeAttachmentPath(path) {
+  if (
+    typeof path !== "string" ||
+    !path.startsWith("attachments/") ||
+    path.includes("\\") ||
+    path.includes("\0")
+  )
+    return false;
+  if (path.split("/").some((part) => !part || part === "." || part === ".."))
+    return false;
+  return /^attachments\/[a-f0-9]{64}$/.test(path);
+}
+
+function assertNoForbiddenKeys(value, path = "record") {
+  if (Array.isArray(value))
+    return value.forEach((entry, index) =>
+      assertNoForbiddenKeys(entry, `${path}[${index}]`),
+    );
+  if (!value || typeof value !== "object") return;
+  for (const [key, entry] of Object.entries(value)) {
+    if (
+      /token|secret|password|(?:api|access|provider)[-_]?key|private.?key|native.?session|machine.?path|execution.?key|credential|authorization/i.test(
+        key,
+      )
+    )
+      throw new Error(`${path}.${key} is not portable`);
+    assertNoForbiddenKeys(entry, `${path}.${key}`);
+  }
+}
+
+function validateRecord(record) {
+  if (
+    !RECORD_ORDER.includes(record.type) ||
+    typeof record.id !== "string" ||
+    typeof record.recordSha256 !== "string"
+  )
+    throw new Error("invalid record envelope");
+  assertExactKeys(
+    record,
+    ["type", "id", "record", "recordSha256"],
+    `${record.type} envelope`,
+  );
+  assertExactKeys(record.record, RECORD_FIELDS[record.type], record.type);
+  if (
+    sha256(
+      canonicalJson({
+        type: record.type,
+        id: record.id,
+        record: record.record,
+      }),
+    ) !== record.recordSha256
+  )
+    throw new Error(`${record.type}:${record.id} checksum mismatch`);
+  assertNoForbiddenKeys(record.record, `${record.type}:${record.id}`);
+  validateTimestamps(record.record, `${record.type}:${record.id}`);
+  if (record.type === "attempt") {
+    assertAllowedKeys(record.record.scope, SCOPE_FIELDS, "attempt.scope");
+    if (!Array.isArray(record.record.scope.items))
+      throw new Error("attempt.scope.items must be an array");
+    record.record.scope.items.forEach((item) =>
+      assertExactKeys(item, SCOPE_ITEM_FIELDS, "attempt.scope.items[]"),
+    );
+    if (
+      record.record.scope.unresolvedSources !== undefined &&
+      !Array.isArray(record.record.scope.unresolvedSources)
+    )
+      throw new Error("attempt.scope.unresolvedSources must be an array");
+    (record.record.scope.unresolvedSources ?? []).forEach((source) =>
+      assertExactKeys(
+        source,
+        ["id", "version", "reason"],
+        "attempt.scope.unresolvedSources[]",
+      ),
+    );
+    record.record.reviewDecisions.forEach((decision) =>
+      assertExactKeys(decision, REVIEW_FIELDS, "attempt.reviewDecisions[]"),
+    );
+    if (record.record.scope.sourcePreview !== undefined)
+      assertExactKeys(
+        record.record.scope.sourcePreview,
+        ["finalUrl", "title", "excerpt", "contentSha256"],
+        "attempt.scope.sourcePreview",
+      );
+    for (const key of ["sourcePreviewIds", "sourcePreviewChecksums"]) {
+      if (
+        record.record.scope[key] !== undefined &&
+        !Array.isArray(record.record.scope[key])
+      )
+        throw new Error(`attempt.scope.${key} must be an array`);
+    }
+    if (record.record.scope.sourcePreviewChecksums)
+      for (const checksum of record.record.scope.sourcePreviewChecksums)
+        if (!/^[a-f0-9]{64}$/.test(checksum))
+          throw new Error("invalid source preview checksum");
+  }
+  if (record.type === "project_event") {
+    const allowed = EVENT_PAYLOAD_FIELDS[record.record.eventType];
+    if (!allowed)
+      throw new Error(
+        `unsupported project event type ${record.record.eventType}`,
+      );
+    assertExactKeys(
+      record.record.payload,
+      allowed,
+      `project_event.${record.record.eventType}.payload`,
+    );
+  }
+  if (
+    record.type === "source_link" &&
+    !["project", "quest"].includes(record.record.targetType)
+  )
+    throw new Error("source link target type is unsupported");
+  if (record.type === "artifact") {
+    if (sha256(record.record.body) !== record.record.bodySha256)
+      throw new Error("artifact body checksum mismatch");
+    assertExactKeys(
+      record.record.provenance,
+      ["sources", "citations", "unknownMarkers"],
+      "artifact.provenance",
+    );
+    record.record.provenance.sources.forEach((source) => {
+      assertExactKeys(source, SOURCE_FIELDS, "artifact.provenance.sources[]");
+      if (sha256(source.body) !== source.checksum)
+        throw new Error("cited source checksum mismatch");
+    });
+    record.record.provenance.citations.forEach((citation) =>
+      assertExactKeys(
+        citation,
+        CITATION_FIELDS,
+        "artifact.provenance.citations[]",
+      ),
+    );
+    if (
+      !record.record.provenance.unknownMarkers.every(
+        (marker) => typeof marker === "string",
+      )
+    )
+      throw new Error("artifact provenance unknownMarkers must be strings");
+  }
+  if (record.type === "attachment") {
+    assertExactKeys(record.record, RECORD_FIELDS.attachment, "attachment");
+    record.record.sourceRefs.forEach((ref) =>
+      assertExactKeys(ref, ATTACHMENT_REF_FIELDS, "attachment.sourceRefs[]"),
+    );
+    if (
+      record.record.sourceRefs.some(
+        (ref) => !["content_item", "artifact"].includes(ref.type),
+      )
+    )
+      throw new Error("attachment source type is unsupported");
+  }
+}
+
+function validateReferences(rows) {
+  const byType = new Map();
+  const unresolvedSourceIds = new Set();
+  rows.forEach((row) => {
+    const key = `${row.type}:${row.id}`;
+    if (byType.has(key)) throw new Error(`duplicate canonical record ${key}`);
+    byType.set(key, row);
+    if (row.type === "attempt")
+      for (const source of row.record.scope.unresolvedSources ?? [])
+        unresolvedSourceIds.add(source.id);
+  });
+  const has = (type, id) => id === null || byType.has(`${type}:${id}`);
+  for (const row of rows) {
+    const record = row.record;
+    if (row.type === "milestone" && !has("project", record.projectId))
+      throw new Error("milestone project reference is broken");
+    if (
+      row.type === "quest" &&
+      (!has("project", record.projectId) ||
+        !has("content_item", record.sourceItemId))
+    )
+      throw new Error("quest reference is broken");
+    if (
+      row.type === "source_link" &&
+      (!has(
+        record.targetType === "project" ? "project" : "quest",
+        record.targetId,
+      ) ||
+        !has("content_item", record.itemId))
+    )
+      throw new Error("source link reference is broken");
+    if (row.type === "project_event" && !has("project", record.projectId))
+      throw new Error("event project reference is broken");
+    if (
+      row.type === "attempt" &&
+      (!has("companion", record.agentId) ||
+        !has("quest", record.questId) ||
+        !has("attempt", record.previousRunId))
+    )
+      throw new Error("attempt reference is broken");
+    if (row.type === "artifact" && !has("attempt", record.runId))
+      throw new Error("artifact attempt reference is broken");
+    if (row.type === "attachment")
+      for (const ref of record.sourceRefs)
+        if (!has(ref.type, ref.id))
+          throw new Error("attachment source reference is broken");
+    if (row.type === "artifact")
+      for (const source of record.provenance.sources)
+        if (
+          !has("content_item", source.id) &&
+          !unresolvedSourceIds.has(source.id)
+        )
+          throw new Error("cited source reference is broken");
+  }
+  return byType;
+}
+
+function validateOrder(rows) {
+  const rank = new Map(RECORD_ORDER.map((type, index) => [type, index]));
+  let previous = -1;
+  for (const row of rows) {
+    const current = rank.get(row.type);
+    if (current < previous)
+      throw new Error("records are not in dependency order");
+    previous = current;
+  }
+  for (let index = 1; index < rows.length; index += 1) {
+    const left = rows[index - 1];
+    const right = rows[index];
+    if (left.type === "project_event" && right.type === "project_event") {
+      const leftKey = `${left.record.projectId}\0${left.record.createdAt}\0${left.id}`;
+      const rightKey = `${right.record.projectId}\0${right.record.createdAt}\0${right.id}`;
+      if (leftKey > rightKey)
+        throw new Error("project events are out of order");
+    }
+  }
+}
+
+export async function exportSyntheticFixture(
+  outputDirectory,
+  { generatedAt } = {},
+) {
+  const output = resolve(outputDirectory);
+  await mkdir(output, { recursive: true });
+  for (const name of ["manifest.json", "records.jsonl"]) {
+    try {
+      await stat(join(output, name));
+      throw new Error(`refusing to overwrite ${join(output, name)}`);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+  }
+  const fixture = createSyntheticFixture();
+  if (generatedAt) fixture.generatedAt = generatedAt;
+  const rows = makeRecords(fixture);
+  const recordsBytes = Buffer.from(
+    rows.map((row) => canonicalJson(row)).join("\n") + "\n",
+    "utf8",
+  );
+  await writeFile(join(output, "records.jsonl"), recordsBytes);
+  await mkdir(join(output, "attachments"), { recursive: true });
+  for (const attachment of fixture.attachments)
+    await writeFile(join(output, attachment.path), attachment.bytes, {
+      flag: "wx",
+    });
+  const manifest = manifestFor(fixture, rows, sha256(recordsBytes));
+  await writeFile(
+    join(output, "manifest.json"),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    "utf8",
+  );
+  return validateBundle(output);
+}
+
+export async function validateBundle(bundleDirectory) {
+  const bundle = resolve(bundleDirectory);
+  const manifestBytes = await readFile(join(bundle, "manifest.json"));
+  if (
+    manifestBytes[0] === 0xef &&
+    manifestBytes[1] === 0xbb &&
+    manifestBytes[2] === 0xbf
+  )
+    throw new Error("manifest must not contain a BOM");
+  if (manifestBytes.includes(0x0d))
+    throw new Error("manifest must use LF line endings");
+  const manifestText = new TextDecoder("utf-8", { fatal: true }).decode(
+    manifestBytes,
+  );
+  scanJson(manifestText.trimEnd());
+  const manifest = JSON.parse(manifestText);
+  assertExactKeys(
+    manifest,
+    [
+      "format",
+      "schemaVersion",
+      "owner",
+      "generatedAt",
+      "recordFile",
+      "recordOrder",
+      "recordCounts",
+      "recordsSha256",
+      "attachments",
+    ],
+    "manifest",
+  );
+  if (
+    manifest.format !== FORMAT ||
+    manifest.schemaVersion !== SCHEMA_VERSION ||
+    manifest.owner !== "local"
+  )
+    throw new Error("unsupported manifest contract");
+  assertIso(manifest.generatedAt, "manifest.generatedAt");
+  if (canonicalJson(manifest.recordOrder) !== canonicalJson(RECORD_ORDER))
+    throw new Error("unsupported record order");
+  const recordsBytes = await readFile(join(bundle, manifest.recordFile));
+  if (sha256(recordsBytes) !== manifest.recordsSha256)
+    throw new Error("records file checksum mismatch");
+  if (
+    recordsBytes[0] === 0xef &&
+    recordsBytes[1] === 0xbb &&
+    recordsBytes[2] === 0xbf
+  )
+    throw new Error("records must not contain a BOM");
+  if (recordsBytes.includes(0x0d))
+    throw new Error("records must use exact LF line endings");
+  const recordsText = new TextDecoder("utf-8", { fatal: true }).decode(
+    recordsBytes,
+  );
+  if (!recordsText.endsWith("\n")) throw new Error("records must end with LF");
+  const lines = recordsText.slice(0, -1).split("\n");
+  if (lines.some((line) => line.length === 0))
+    throw new Error("records must not contain blank lines");
+  const rows = lines.map(parseCanonicalLine);
+  rows.forEach(validateRecord);
+  validateOrder(rows);
+  const byType = validateReferences(rows);
+  const counts = Object.fromEntries(
+    RECORD_ORDER.map((type) => [
+      type,
+      rows.filter((row) => row.type === type).length,
+    ]),
+  );
+  if (canonicalJson(counts) !== canonicalJson(manifest.recordCounts))
+    throw new Error("record counts mismatch");
+  const attachmentRows = rows.filter((row) => row.type === "attachment");
+  if (manifest.attachments.length !== attachmentRows.length)
+    throw new Error("attachment manifest mismatch");
+  const attachmentPaths = new Set();
+  for (const attachment of manifest.attachments) {
+    assertExactKeys(
+      attachment,
+      RECORD_FIELDS.attachment,
+      "manifest attachment",
+    );
+    if (
+      !safeAttachmentPath(attachment.path) ||
+      attachment.path !== `attachments/${attachment.sha256}`
+    )
+      throw new Error("unsafe attachment path");
+    if (attachmentPaths.has(attachment.path))
+      throw new Error("duplicate attachment path");
+    attachmentPaths.add(attachment.path);
+    const attachmentFile = await lstat(join(bundle, attachment.path));
+    if (!attachmentFile.isFile() || attachmentFile.isSymbolicLink())
+      throw new Error("attachment must be a regular non-symlink file");
+    const bytes = await readFile(join(bundle, attachment.path));
+    if (bytes.length !== attachment.size || sha256(bytes) !== attachment.sha256)
+      throw new Error("attachment bytes checksum mismatch");
+    const row = byType.get(`attachment:${attachment.id}`);
+    if (!row || canonicalJson(row.record) !== canonicalJson(attachment))
+      throw new Error("attachment metadata mismatch");
+  }
+  for (const row of attachmentRows) {
+    const target = resolve(bundle, row.record.path);
+    const rel = relative(bundle, target);
+    if (rel.startsWith("..") || resolve(bundle, rel) !== target)
+      throw new Error("attachment escapes bundle");
+  }
+  const files = await readdir(join(bundle, "attachments"));
+  if (files.some((name) => !attachmentPaths.has(`attachments/${name}`)))
+    throw new Error("unlisted attachment file");
+  return {
+    format: manifest.format,
+    schemaVersion: manifest.schemaVersion,
+    counts,
+    recordsSha256: manifest.recordsSha256,
+  };
+}
+
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  const args = process.argv.slice(2);
+  const fixture = args.includes("--fixture");
+  const outIndex = args.indexOf("--out");
+  const output = outIndex >= 0 ? args[outIndex + 1] : undefined;
+  if (!fixture || !output) {
+    console.error(
+      "Usage: node scripts/m20-export.mjs --fixture --out <bundle-directory>",
+    );
+    process.exitCode = 2;
+  } else {
+    exportSyntheticFixture(output)
+      .then((result) => console.log(JSON.stringify(result)))
+      .catch((error) => {
+        console.error(error instanceof Error ? error.message : error);
+        process.exitCode = 1;
+      });
+  }
+}
