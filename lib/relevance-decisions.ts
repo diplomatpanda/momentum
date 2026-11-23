@@ -8,8 +8,11 @@ export function shouldHideRelevanceSuggestion(input: {
   currentItemId?: string;
   storedItemVersion?: number;
   currentItemVersion?: number;
+  /** Whether the stored row's own signal and fingerprint still resolve canonically. */
+  canonicalSignalCurrent?: boolean;
   asOf: string;
 }) {
+  if (input.canonicalSignalCurrent === false) return false;
   const sameItemVersion =
     input.storedItemId !== undefined &&
     input.currentItemId !== undefined &&

@@ -330,3 +330,20 @@ test("M19-02 hides alternate reasons for the same source, but not another source
     shouldHideRelevanceSuggestion({ ...base, currentItemVersion: 4 }),
   ).toBe(false);
 });
+
+test("M19-02 stale canonical evidence does not quiet a changed alternate reason", () => {
+  expect(
+    shouldHideRelevanceSuggestion({
+      decision: "dismissed",
+      cooldownUntil: "2099-01-01T00:00:00.000Z",
+      storedFingerprint: "project-v1",
+      currentFingerprint: "project-v2",
+      storedItemId: "source-a",
+      currentItemId: "source-a",
+      storedItemVersion: 3,
+      currentItemVersion: 3,
+      canonicalSignalCurrent: false,
+      asOf: "2026-01-01T00:00:00.000Z",
+    }),
+  ).toBe(false);
+});

@@ -12,3 +12,21 @@ The owner can keep a small personal network record, see relevant notes and proje
 ## Interfaces and exit
 
 Person IDs remain separate from Library and project IDs. Every imported field retains its source note and batch provenance. Deleting a link leaves the person, note and project intact. Exit when a reviewer can reconcile two ambiguous identities, open a person’s related work, record and complete a follow-up, and restore the relationship history without exposing contact details to an unselected run.
+
+## M25-01 release evidence
+
+Private Unraid release `3f57ad8` adds People to the saved Library. Migration
+`0021_people_identity` stores owner-scoped records, aliases, immutable versions,
+and explicit decisions on possible duplicates. Similar names require an owner
+decision. The fixture Library keeps its original tabs.
+
+The [People browser tests](../../tests/m25-people.spec.ts) used synthetic
+records to exercise creation, edits, candidate review, and responsive access.
+The exact release passed 402 browser checks, 31 storage checks, and 31 worker
+checks on disposable Unraid. The live smoke checked People access at 393px and
+1440px over private HTTPS and HTTP. Backup restore drills passed before and
+after release. Rollback rehearsal proved the previous image could serve a
+disposable database with migration 0021 while preserving People records.
+
+Interactions, linked work, follow-up controls, and migration and recovery of
+People data remain in M25-02 through M25-04.
