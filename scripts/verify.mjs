@@ -127,6 +127,7 @@ try {
     node([
       "--test",
       "tests/vault-inventory.test.mjs",
+      "tests/vault-dry-run.test.mjs",
       "tests/performance-benchmark.mjs",
     ]);
     console.log(

@@ -1,0 +1,1010 @@
+import { createHash, randomUUID } from "node:crypto";
+import { constants, promises as fs } from "node:fs";
+import path from "node:path";
+import { TextDecoder } from "node:util";
+
+const TOOL = "momentum-vault-dry-run";
+const SCHEMA_VERSION = 1;
+const SOURCE_NAMESPACE = "vault";
+const BATCH_SCOPE = "m26-01-baseline";
+const MAX_ANALYSIS_BYTES = 8 * 1024 * 1024;
+const EXCLUDED = new Set([
+  ".obsidian",
+  ".git",
+  ".trash",
+  "trash",
+  ".cache",
+  "cache",
+  "node_modules",
+  "__pycache__",
+]);
+
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const clean = (value) =>
+  String(value ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim();
+const keyText = (value) =>
+  clean(value)
+    .normalize("NFC")
+    .replaceAll("\\", "/")
+    .replace(/^\/+/, "")
+    .replace(/\/{2,}/g, "/")
+    .toLocaleLowerCase("en-US");
+const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const textSha = (value) => sha(Buffer.from(value, "utf8"));
+const json = (value) => JSON.stringify(value, null, 2) + "\n";
+
+function fail(code) {
+  const error = new Error(code);
+  error.code = code;
+  throw error;
+}
+
+function inside(parent, candidate) {
+  const relative = path.relative(parent, candidate);
+  return (
+    relative === "" ||
+    (relative !== ".." &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative))
+  );
+}
+
+async function assertNoSymlinkAncestors(target) {
+  const parsed = path.parse(target);
+  let current = parsed.root;
+  for (const segment of target
+    .slice(parsed.root.length)
+    .split(path.sep)
+    .filter(Boolean)) {
+    current = path.join(current, segment);
+    try {
+      if ((await fs.lstat(current)).isSymbolicLink())
+        fail("symlink-path-ancestor");
+    } catch (error) {
+      if (error?.code === "ENOENT") break;
+      if (error?.code === "symlink-path-ancestor") throw error;
+      fail("path-unreadable");
+    }
+  }
+}
+
+async function validateOutput(filename, snapshot, other) {
+  const absolute = path.resolve(filename);
+  await assertNoSymlinkAncestors(absolute);
+  if (path.resolve(other) === absolute) fail("duplicate-output-path");
+  const realSnapshot = await fs.realpath(snapshot);
+  let parent = path.dirname(absolute);
+  while (true) {
+    try {
+      if (!(await fs.stat(parent)).isDirectory())
+        fail("output-parent-not-directory");
+      break;
+    } catch (error) {
+      if (error?.code !== "ENOENT") fail("output-parent-unreadable");
+      const next = path.dirname(parent);
+      if (next === parent) fail("output-parent-missing");
+      parent = next;
+    }
+  }
+  if (inside(realSnapshot, await fs.realpath(parent)))
+    fail("output-inside-snapshot");
+  try {
+    const stat = await fs.lstat(absolute);
+    if (stat.isSymbolicLink()) fail("output-is-symlink");
+    if (stat.isDirectory()) fail("output-is-directory");
+    if (stat.nlink > 1) fail("output-is-hardlink");
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  return absolute;
+}
+
+async function writeOutput(filename, contents, snapshot, other) {
+  const temporary = path.join(
+    path.dirname(filename),
+    `.${path.basename(filename)}.${randomUUID()}.tmp`,
+  );
+  let handle;
+  let created = false;
+  try {
+    handle = await fs.open(temporary, "wx", 0o600);
+    created = true;
+    await handle.writeFile(contents, "utf8");
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await validateOutput(filename, snapshot, other);
+    await fs.rename(temporary, filename);
+  } catch (error) {
+    await handle?.close().catch(() => {});
+    if (created) await fs.unlink(temporary).catch(() => {});
+    throw error;
+  }
+}
+
+function parseArgs(argv) {
+  const values = {};
+  for (let index = 0; index < argv.length; index += 2) {
+    const name = argv[index];
+    if (
+      ![
+        "--snapshot",
+        "--pilot",
+        "--private-output",
+        "--portable-output",
+        "--prior-manifest",
+      ].includes(name)
+    )
+      fail("unknown-argument");
+    const value = argv[index + 1];
+    if (!value || value.startsWith("--") || values[name])
+      fail("missing-or-duplicate-argument");
+    values[name] = value;
+  }
+  for (const name of [
+    "--snapshot",
+    "--pilot",
+    "--private-output",
+    "--portable-output",
+  ])
+    if (!values[name]) fail("missing-required-argument");
+  return values;
+}
+
+async function readJson(filename) {
+  return JSON.parse(await fs.readFile(filename, "utf8"));
+}
+
+function sameFile(first, second) {
+  return (
+    second?.isFile() &&
+    first.dev === second.dev &&
+    first.ino === second.ino &&
+    first.size === second.size &&
+    first.mtimeMs === second.mtimeMs &&
+    first.ctimeMs === second.ctimeMs
+  );
+}
+
+async function hashFile(filename, decodeText) {
+  const before = await fs.lstat(filename);
+  if (!before.isFile()) return null;
+  const hash = createHash("sha256");
+  const decoder = decodeText ? new TextDecoder("utf-8", { fatal: true }) : null;
+  const chunks = [];
+  let bytes = 0;
+  let validUtf8 = true;
+  let handle;
+  try {
+    handle = await fs.open(
+      filename,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+    );
+    if (!sameFile(before, await handle.stat())) return { stable: false };
+    const stream = handle.createReadStream({ autoClose: false });
+    for await (const chunk of stream) {
+      hash.update(chunk);
+      bytes += chunk.length;
+      if (decoder && validUtf8 && bytes <= MAX_ANALYSIS_BYTES) {
+        try {
+          chunks.push(decoder.decode(chunk, { stream: true }));
+        } catch {
+          validUtf8 = false;
+        }
+      }
+    }
+    if (decoder && validUtf8) {
+      try {
+        if (bytes <= MAX_ANALYSIS_BYTES) chunks.push(decoder.decode());
+        else decoder.decode();
+      } catch {
+        validUtf8 = false;
+      }
+    }
+  } catch {
+    return null;
+  } finally {
+    await handle?.close();
+  }
+  const after = await fs.lstat(filename).catch(() => null);
+  return {
+    size: bytes,
+    sha256: hash.digest("hex"),
+    text:
+      decoder && validUtf8 && bytes <= MAX_ANALYSIS_BYTES
+        ? chunks.join("")
+        : null,
+    analysisIssue: !decoder
+      ? null
+      : bytes > MAX_ANALYSIS_BYTES
+        ? "markdown-analysis-size-limit"
+        : validUtf8
+          ? null
+          : "invalid-markdown-utf8",
+    stable: sameFile(before, after) && bytes === before.size,
+  };
+}
+
+async function collectFiles(snapshot) {
+  const files = [];
+  const excluded = [];
+  async function visit(directory) {
+    let entries;
+    try {
+      entries = await fs.readdir(directory, { withFileTypes: true });
+    } catch {
+      excluded.push({ path: rel(directory), reason: "unreadable" });
+      return;
+    }
+    entries.sort((a, b) =>
+      cmp(a.name.normalize("NFC"), b.name.normalize("NFC")),
+    );
+    for (const entry of entries) {
+      const filename = path.join(directory, entry.name);
+      const relative = rel(filename);
+      if (entry.isSymbolicLink()) {
+        excluded.push({ path: relative, reason: "symlink" });
+        continue;
+      }
+      if (entry.isDirectory()) {
+        const reason =
+          EXCLUDED.has(entry.name.toLocaleLowerCase("en-US")) ||
+          entry.name.startsWith(".")
+            ? "excluded-directory"
+            : null;
+        if (reason) {
+          excluded.push({ path: relative, reason });
+          continue;
+        }
+        await visit(filename);
+      } else if (entry.isFile()) {
+        const extension =
+          path.extname(entry.name).slice(1).toLocaleLowerCase("en-US") ||
+          "[none]";
+        const hashed = await hashFile(
+          filename,
+          extension === "md" || extension === "markdown",
+        );
+        if (!hashed) {
+          excluded.push({ path: relative, reason: "unreadable" });
+          continue;
+        }
+        if (!hashed.stable) fail("source-changed-during-scan");
+        files.push({
+          path: relative,
+          lookupPath: keyText(relative),
+          note: hashed.text === null ? null : parseNote(hashed.text),
+          analysisIssue: hashed.analysisIssue,
+          size: hashed.size,
+          sha256: hashed.sha256,
+          extension,
+        });
+      }
+    }
+  }
+  const rel = (filename) =>
+    path.relative(snapshot, filename).split(path.sep).join("/");
+  await visit(snapshot);
+  files.sort((a, b) => cmp(a.lookupPath, b.lookupPath) || cmp(a.path, b.path));
+  excluded.sort(
+    (a, b) => cmp(keyText(a.path), keyText(b.path)) || cmp(a.reason, b.reason),
+  );
+  return { files, excluded };
+}
+
+function frontmatter(text) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  if (lines[0]?.trim() !== "---") return { body: text, values: {} };
+  const end = lines.findIndex(
+    (line, index) => index > 0 && /^\s*(?:---|\.\.\.)\s*$/.test(line),
+  );
+  if (end < 0) return { body: text, values: {} };
+  const values = {};
+  for (let index = 1; index < end; index += 1) {
+    const match = /^\s*([A-Za-z][\w-]*)\s*:\s*(.*?)\s*$/.exec(lines[index]);
+    if (!match) continue;
+    const name = match[1].toLocaleLowerCase("en-US");
+    if (!["id", "source-id", "uuid", "uid", "aliases", "alias"].includes(name))
+      continue;
+    let value = match[2].replace(/^['"]|['"]$/g, "").trim();
+    if (value.startsWith("[") && value.endsWith("]"))
+      value = value
+        .slice(1, -1)
+        .split(",")
+        .map((item) => item.replace(/^['"]|['"]$/g, "").trim())
+        .filter(Boolean);
+    if (!value) {
+      const list = [];
+      for (let next = index + 1; next < end; next += 1) {
+        const item = /^\s*[-*]\s+(.+?)\s*$/.exec(lines[next]);
+        if (!item) break;
+        list.push(item[1].replace(/^['"]|['"]$/g, "").trim());
+        index = next;
+      }
+      value = list;
+    }
+    values[name] = value;
+  }
+  return { body: lines.slice(end + 1).join("\n"), values };
+}
+
+function visibleMarkdown(text) {
+  const masked = text
+    .replace(/<!--[\s\S]*?-->/g, (match) => match.replace(/[^\n]/g, " "))
+    .replace(/%%[\s\S]*?%%/g, (match) => match.replace(/[^\n]/g, " "));
+  const lines = masked.split(/\r?\n/);
+  const visible = [];
+  let fence = null;
+  for (const line of lines) {
+    const open = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (!fence && open) {
+      fence = { ch: open[1][0], n: open[1].length };
+      visible.push("");
+      continue;
+    }
+    if (fence) {
+      if (new RegExp(`^\\s*${fence.ch}{${fence.n},}\\s*$`).test(line))
+        fence = null;
+      visible.push("");
+      continue;
+    }
+    visible.push(line.replace(/(`+)([\s\S]*?)\1/g, ""));
+  }
+  return visible.join("\n");
+}
+
+function taskRows(body) {
+  const rows = [];
+  const pattern =
+    /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX>!?-])\](?:[ \t]+|$)(.*?)$/gm;
+  let match;
+  while ((match = pattern.exec(body))) {
+    const line = match[0];
+    const id = /\s\^([A-Za-z0-9_-]+)\s*$/.exec(line)?.[1] ?? null;
+    const text = clean(match[2]).replace(/\s+\^[A-Za-z0-9_-]+\s*$/, "");
+    rows.push({
+      text,
+      toggle: match[1].toLowerCase(),
+      explicitId: id,
+      line: body.slice(0, match.index).split("\n").length,
+    });
+  }
+  return rows;
+}
+
+function splitLink(raw) {
+  const cleanRaw = clean(raw);
+  const pipe = cleanRaw.indexOf("|");
+  const target = pipe < 0 ? cleanRaw : cleanRaw.slice(0, pipe).trim();
+  const label = pipe < 0 ? null : cleanRaw.slice(pipe + 1).trim();
+  const hash = target.indexOf("#");
+  return {
+    target: hash < 0 ? target : target.slice(0, hash),
+    fragment: hash < 0 ? null : target.slice(hash + 1),
+    label,
+  };
+}
+
+function extractLinks(body) {
+  const wiki = /!?\[\[([^\]\n]+)\]\]/g;
+  const inline =
+    /!?\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^\s)]+))(?:\s+"[^"\n]*")?\)/g;
+  const result = [];
+  for (const match of body.matchAll(wiki)) {
+    if (body[match.index - 1] !== "\\")
+      result.push({ ...splitLink(match[1]), embedded: match[0][0] === "!" });
+  }
+  for (const match of body.matchAll(inline)) {
+    if (body[match.index - 1] !== "\\")
+      result.push({
+        ...splitLink(match[2] ?? match[3]),
+        label: match[1] || null,
+        embedded: match[0][0] === "!",
+      });
+  }
+  return result;
+}
+
+function parseNote(text) {
+  const { body, values } = frontmatter(text);
+  const visible = visibleMarkdown(body);
+  return {
+    explicit:
+      [values.id, values["source-id"], values.uuid, values.uid]
+        .flat()
+        .map(clean)
+        .filter(Boolean)[0] ?? null,
+    aliases: [values.aliases, values.alias].flat().map(clean).filter(Boolean),
+    anchors: anchorSet(visible),
+    tasks: taskRows(visible),
+    links: extractLinks(visible),
+  };
+}
+
+function anchorSet(body) {
+  const headings = new Set();
+  const blocks = new Set();
+  for (const line of body.split(/\r?\n/)) {
+    const heading = /^\s*#+\s+(.+?)\s*#*\s*$/.exec(line);
+    if (heading) headings.add(keyText(heading[1]).replaceAll(" ", "-"));
+    const block = /\^([A-Za-z0-9_-]+)\s*$/.exec(line);
+    if (block) blocks.add(keyText(block[1]));
+  }
+  return { headings, blocks };
+}
+
+function sourceFingerprint(files, excluded) {
+  return textSha(
+    [
+      ...files.map(
+        (file) => `file\t${file.lookupPath}\t${file.sha256}\t${file.size}`,
+      ),
+      ...excluded.map(
+        (entry) => `excluded\t${keyText(entry.path)}\t${entry.reason}`,
+      ),
+    ]
+      .sort()
+      .join("\n"),
+  );
+}
+
+function uniqueCandidates(values) {
+  return [...new Set(values)].sort(cmp);
+}
+
+function indexRecord(index, key, record) {
+  let entries = index.get(key);
+  if (!entries) {
+    entries = [];
+    index.set(key, entries);
+  }
+  entries.push(record);
+}
+
+function identityText(value) {
+  return clean(value).normalize("NFC").toLocaleLowerCase("en-US");
+}
+
+function buildRecords(files) {
+  const markdown = files.filter((file) =>
+    ["md", "markdown"].includes(file.extension),
+  );
+  const notes = [];
+  const pathCollisions = [];
+  const pathIndex = new Map();
+  const idIndex = new Map();
+  for (const file of markdown) {
+    if (!file.note) continue;
+    const note = { file, ...file.note };
+    notes.push(note);
+    indexRecord(pathIndex, file.lookupPath, note);
+    if (note.explicit) indexRecord(idIndex, identityText(note.explicit), note);
+  }
+  for (const [lookup, rows] of pathIndex)
+    if (rows.length > 1)
+      pathCollisions.push({
+        type: "path",
+        lookup,
+        paths: rows.map((row) => row.file.path).sort(cmp),
+        reason: "case-or-unicode-normalization-collision",
+      });
+  const idCollisions = [...idIndex.entries()]
+    .filter(([, rows]) => rows.length > 1)
+    .map(([id, rows]) => ({
+      type: "note-id",
+      id,
+      paths: rows.map((row) => row.file.path).sort(cmp),
+      reason: "duplicate-explicit-id",
+    }));
+  const recordByNote = new Map();
+  const records = [];
+  const taskCollisions = [];
+  for (const note of notes.sort((a, b) =>
+    cmp(a.file.lookupPath, b.file.lookupPath),
+  )) {
+    const explicitId = note.explicit && identityText(note.explicit);
+    if (
+      pathIndex.get(note.file.lookupPath).length !== 1 ||
+      (explicitId && idIndex.get(explicitId).length !== 1)
+    )
+      continue;
+    const identity = explicitId
+      ? { type: "note-id", value: explicitId }
+      : { type: "note-path", value: note.file.lookupPath };
+    const key = explicitId
+      ? `note:id:${explicitId}`
+      : `note:path:${identity.value}`;
+    const record = {
+      kind: "note",
+      key,
+      sourcePath: note.file.path,
+      checksum: note.file.sha256,
+      contentFamily: "note",
+      disposition: "original-preserved",
+      destination: { type: "library-source" },
+      identity,
+      aliases: [...new Set(note.aliases)].sort(cmp),
+      flags: [],
+    };
+    recordByNote.set(note, record);
+    records.push(record);
+  }
+  for (const note of notes) {
+    const parent = recordByNote.get(note);
+    if (!parent) continue;
+    const taskIndex = new Map();
+    for (const task of note.tasks) {
+      const identity = task.explicitId
+        ? { type: "task-id", value: identityText(task.explicitId) }
+        : {
+            type: "task-fallback",
+            value: identityText(task.text),
+          };
+      const key = `task:${textSha(JSON.stringify([parent.key, identity.type, identity.value]))}`;
+      indexRecord(taskIndex, key, { identity, task });
+    }
+    for (const [key, entries] of taskIndex) {
+      if (entries.length > 1) {
+        taskCollisions.push({
+          type: entries[0].identity.type,
+          paths: [parent.sourcePath],
+          lines: entries.map(({ task }) => task.line),
+          reason:
+            entries[0].identity.type === "task-id"
+              ? "duplicate-explicit-task-id"
+              : "duplicate-unkeyed-task-text",
+        });
+        continue;
+      }
+      const [{ identity, task }] = entries;
+      const record = {
+        kind: "task",
+        key,
+        sourcePath: note.file.path,
+        checksum: textSha(`${task.toggle}\n${task.text}`),
+        contentFamily: "task",
+        disposition: "usable-in-momentum",
+        destination: { type: "quest", parentKey: parent.key },
+        identity,
+        task: { text: task.text, toggle: task.toggle, line: task.line },
+        flags: [],
+      };
+      if (!task.explicitId) record.flags.push("unkeyed-task");
+      records.push(record);
+    }
+  }
+  records.sort((a, b) => cmp(a.key, b.key));
+  return {
+    notes,
+    records,
+    recordByNote,
+    collisions: [...pathCollisions, ...idCollisions, ...taskCollisions],
+  };
+}
+
+function resolveRelationships(files, built) {
+  const { notes, recordByNote } = built;
+  const pathIndex = new Map();
+  const basenameIndex = new Map();
+  const aliasIndex = new Map();
+  const idIndex = new Map();
+  for (const note of notes) {
+    const filePath = note.file.lookupPath;
+    const full = filePath.replace(/\.(?:md|markdown)$/i, "");
+    const base = keyText(path.posix.basename(full));
+    for (const value of [full, filePath]) indexRecord(pathIndex, value, note);
+    indexRecord(basenameIndex, base, note);
+    for (const alias of note.aliases)
+      indexRecord(aliasIndex, keyText(alias), note);
+    if (note.explicit) indexRecord(idIndex, identityText(note.explicit), note);
+  }
+  const relationships = [];
+  const unresolved = [];
+  const attachments = [];
+  for (const note of notes) {
+    const source = recordByNote.get(note);
+    if (!source) continue;
+    for (const split of note.links) {
+      const { embedded } = split;
+      const targetKey = keyText(split.target);
+      const target = split.target.replaceAll("\\", "/");
+      const unsafe = /^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(target);
+      const relativeOnly = /^(?:\.\/|\.\.\/)/.test(target);
+      const pathKeys =
+        unsafe || !target
+          ? []
+          : [
+              ...(!relativeOnly ? [path.posix.normalize(target)] : []),
+              path.posix.join(path.posix.dirname(note.file.path), target),
+            ]
+              .filter((value) => value !== ".." && !value.startsWith("../"))
+              .map(keyText);
+      const simpleName = !unsafe && !target.includes("/");
+      const possibleNotes = [
+        ...new Set([
+          ...(!target && split.fragment ? [note] : []),
+          ...pathKeys.flatMap((key) => pathIndex.get(key) ?? []),
+          ...(simpleName ? (basenameIndex.get(targetKey) ?? []) : []),
+          ...(simpleName ? (aliasIndex.get(targetKey) ?? []) : []),
+          ...(simpleName
+            ? (idIndex.get(identityText(split.target)) ?? [])
+            : []),
+        ]),
+      ];
+      const candidates = uniqueCandidates(
+        possibleNotes.flatMap((candidate) => {
+          const record = recordByNote.get(candidate);
+          return record ? [record.key] : [];
+        }),
+      );
+      const media = embedded
+        ? files.filter(
+            (file) =>
+              !["md", "markdown"].includes(file.extension) &&
+              pathKeys.includes(file.lookupPath),
+          )
+        : [];
+      const attachmentCandidate =
+        media.length === 1 && !possibleNotes.length ? media[0] : null;
+      let status =
+        possibleNotes.length + media.length > 1
+          ? "ambiguous"
+          : attachmentCandidate || candidates.length === 1
+            ? "resolved"
+            : "unresolved";
+      let reason =
+        status !== "unresolved"
+          ? null
+          : unsafe
+            ? "unsafe-target"
+            : possibleNotes.length
+              ? "identity-collision"
+              : "missing-target";
+      if (
+        status === "resolved" &&
+        possibleNotes.length === 1 &&
+        split.fragment
+      ) {
+        const targetNote = possibleNotes[0];
+        const fragmentKey = keyText(split.fragment.replace(/^\^/, ""));
+        const anchorFound = split.fragment.startsWith("^")
+          ? targetNote.anchors.blocks.has(fragmentKey)
+          : targetNote.anchors.headings.has(fragmentKey.replaceAll(" ", "-"));
+        if (!anchorFound) {
+          status = "unresolved";
+          reason = split.fragment.startsWith("^")
+            ? "missing-block"
+            : "missing-heading";
+        }
+      }
+      const relation = {
+        sourceKey: source.key,
+        target: split.target,
+        fragment: split.fragment,
+        label: split.label,
+        relationType: embedded ? "embed" : "link",
+        candidates,
+        candidatePaths: uniqueCandidates([
+          ...possibleNotes.map((candidate) => candidate.file.path),
+          ...media.map((file) => file.path),
+        ]),
+        status,
+        ...(reason ? { reason } : {}),
+      };
+      relationships.push(relation);
+      if (status !== "resolved") unresolved.push(relation);
+      if (
+        embedded &&
+        (media.length || (path.extname(target) && !possibleNotes.length))
+      ) {
+        if (attachmentCandidate)
+          attachments.push({
+            sourceKey: source.key,
+            sourcePath: attachmentCandidate.path,
+            size: attachmentCandidate.size,
+            sha256: attachmentCandidate.sha256,
+            status: "hashed",
+          });
+        else
+          attachments.push({
+            sourceKey: source.key,
+            sourcePath: split.target,
+            size: null,
+            sha256: null,
+            status: "unresolved",
+          });
+      }
+    }
+  }
+  relationships.sort((a, b) =>
+    cmp(
+      `${a.sourceKey}\t${a.target}\t${a.fragment ?? ""}`,
+      `${b.sourceKey}\t${b.target}\t${b.fragment ?? ""}`,
+    ),
+  );
+  attachments.sort((a, b) =>
+    cmp(`${a.sourceKey}\t${a.sourcePath}`, `${b.sourceKey}\t${b.sourcePath}`),
+  );
+  return { relationships, unresolved, attachments };
+}
+
+function validatePrior(
+  prior,
+  current,
+  sourceNamespace,
+  batchScope,
+  pilotSha256,
+) {
+  if (!prior) return { renameCandidates: [], changedUnkeyedTasks: [] };
+  if (
+    prior.schemaVersion !== SCHEMA_VERSION ||
+    prior.tool !== TOOL ||
+    prior.batch?.sourceNamespace !== sourceNamespace ||
+    prior.batch?.scope !== batchScope ||
+    prior.batch?.pilotSha256 !== pilotSha256 ||
+    !Array.isArray(prior.records) ||
+    !Array.isArray(prior.source?.files)
+  )
+    fail("invalid-prior-manifest");
+  const oldByKey = new Map();
+  const oldByChecksum = new Map();
+  const oldTasksByPath = new Map();
+  for (const record of prior.records) {
+    if (
+      !record ||
+      !["note", "task"].includes(record.kind) ||
+      typeof record.key !== "string" ||
+      typeof record.sourcePath !== "string" ||
+      !/^[a-f0-9]{64}$/.test(record.checksum) ||
+      oldByKey.has(record.key)
+    )
+      fail("invalid-prior-record");
+    oldByKey.set(record.key, record);
+    if (record.kind === "note")
+      indexRecord(oldByChecksum, record.checksum, record);
+    else if (record.identity?.type === "task-fallback")
+      indexRecord(oldTasksByPath, keyText(record.sourcePath), record);
+  }
+  const oldSourceHashes = countNoteHashes(prior.source.files);
+  const newSourceHashes = countNoteHashes(current.files);
+  const newKeys = new Set(current.records.map(({ key }) => key));
+  const renameCandidates = [];
+  const changedUnkeyedTasks = [];
+  for (const record of current.records) {
+    const old = oldByKey.get(record.key);
+    if (record.kind === "note") {
+      if (
+        old &&
+        old.sourcePath !== record.sourcePath &&
+        old.checksum === record.checksum
+      )
+        renameCandidates.push(
+          renameCandidate(old, record, "same-identity-and-checksum"),
+        );
+      const [candidate] = oldByChecksum.get(record.checksum) ?? [];
+      if (
+        !old &&
+        record.identity.type === "note-path" &&
+        candidate?.identity?.type === "note-path" &&
+        !newKeys.has(candidate.key) &&
+        oldSourceHashes.get(record.checksum) === 1 &&
+        newSourceHashes.get(record.checksum) === 1
+      )
+        renameCandidates.push(
+          renameCandidate(candidate, record, "unique-unchanged-note-bytes"),
+        );
+    } else if (record.identity.type === "task-fallback" && !old) {
+      const oldTasks = oldTasksByPath.get(keyText(record.sourcePath)) ?? [];
+      if (oldTasks.some(({ key }) => !newKeys.has(key)))
+        changedUnkeyedTasks.push({
+          key: record.key,
+          sourcePath: record.sourcePath,
+          reason: "changed-unkeyed-task",
+          status: "unresolved",
+        });
+    }
+  }
+  return { renameCandidates, changedUnkeyedTasks };
+}
+
+function countNoteHashes(files) {
+  const counts = new Map();
+  for (const { extension, sha256 } of files) {
+    if (["md", "markdown"].includes(extension))
+      counts.set(sha256, (counts.get(sha256) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function renameCandidate(old, current, evidence) {
+  return {
+    kind: current.kind,
+    fromKey: old.key,
+    toKey: current.key,
+    from: old.sourcePath,
+    to: current.sourcePath,
+    evidence,
+    status: "proposed",
+  };
+}
+
+function mapPilot(records, pilot) {
+  const projectPaths = new Set((pilot.projectSources ?? []).map(keyText));
+  const candidatesByProject = new Map();
+  for (const record of records) {
+    const projectPath = keyText(record.sourcePath);
+    if (record.kind === "note" && projectPaths.has(projectPath)) {
+      record.contentFamily = "project";
+      record.disposition = "usable-in-momentum";
+      record.destination = { type: "project" };
+    }
+    if (record.kind === "task")
+      indexRecord(candidatesByProject, projectPath, record);
+  }
+  const unresolved = [];
+  for (const { key, projectSource, checkbox } of pilot.quests ?? []) {
+    const candidates = (
+      candidatesByProject.get(keyText(projectSource)) ?? []
+    ).filter(({ task }) => identityText(task.text) === identityText(checkbox));
+    if (candidates.length === 1 && !candidates[0].destination.pilotKey)
+      candidates[0].destination.pilotKey = key;
+    else
+      unresolved.push({
+        pilotKey: key,
+        sourcePath: projectSource,
+        candidates: candidates.map(({ key: candidateKey }) => candidateKey),
+        reason: candidates.length
+          ? "ambiguous-pilot-task"
+          : "missing-pilot-task",
+        status: "unresolved",
+      });
+  }
+  return unresolved;
+}
+
+function portable(report) {
+  return {
+    schemaVersion: report.schemaVersion,
+    tool: report.tool,
+    counts: report.counts,
+    statuses: report.statuses,
+  };
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const snapshot = path.resolve(args["--snapshot"]);
+  await assertNoSymlinkAncestors(snapshot);
+  const stat = await fs.lstat(snapshot).catch(() => null);
+  if (!stat || !stat.isDirectory() || stat.isSymbolicLink())
+    fail("snapshot-not-directory");
+  const privateOutput = await validateOutput(
+    args["--private-output"],
+    snapshot,
+    args["--portable-output"],
+  );
+  const portableOutput = await validateOutput(
+    args["--portable-output"],
+    snapshot,
+    args["--private-output"],
+  );
+  const pilotBytes = await fs.readFile(args["--pilot"]);
+  const pilotSha256 = sha(pilotBytes);
+  const pilot = JSON.parse(pilotBytes.toString("utf8"));
+  if (pilot.formatVersion !== 1) fail("unsupported-pilot");
+  const sourceNamespace =
+    clean(pilot.sourceNamespace || SOURCE_NAMESPACE) || SOURCE_NAMESPACE;
+  const batchScope =
+    clean(pilot.batchScope || pilot.scope || BATCH_SCOPE) || BATCH_SCOPE;
+  const collected = await collectFiles(snapshot);
+  const fingerprint = sourceFingerprint(collected.files, collected.excluded);
+  const batchId = textSha(
+    `${batchScope}\0${sourceNamespace}\0${fingerprint}\0${pilotSha256}`,
+  ).slice(0, 32);
+  const built = buildRecords(collected.files);
+  const links = resolveRelationships(collected.files, built);
+  const prior = args["--prior-manifest"]
+    ? await readJson(args["--prior-manifest"])
+    : null;
+  const history = validatePrior(
+    prior,
+    { records: built.records, files: collected.files },
+    sourceNamespace,
+    batchScope,
+    pilotSha256,
+  );
+  const records = built.records;
+  const unmapped = mapPilot(records, pilot);
+  const preservedFiles = collected.files.flatMap(
+    ({ path: sourcePath, analysisIssue }) =>
+      analysisIssue
+        ? [
+            {
+              sourcePath,
+              reason: analysisIssue,
+              disposition: "original-preserved",
+              status: "unresolved",
+            },
+          ]
+        : [],
+  );
+  const unresolved = [
+    ...links.unresolved,
+    ...history.changedUnkeyedTasks,
+    ...unmapped,
+    ...preservedFiles,
+  ].sort((a, b) => cmp(JSON.stringify(a), JSON.stringify(b)));
+  const report = {
+    schemaVersion: SCHEMA_VERSION,
+    tool: TOOL,
+    batch: {
+      id: batchId,
+      sourceNamespace,
+      scope: batchScope,
+      pilotFormatVersion: pilot.formatVersion,
+      pilotSha256,
+    },
+    source: {
+      fingerprint,
+      files: collected.files.map(
+        ({ path: filePath, lookupPath, size, sha256, extension }) => ({
+          path: filePath,
+          lookupPath,
+          size,
+          sha256,
+          extension,
+        }),
+      ),
+      exclusions: collected.excluded,
+    },
+    records,
+    relationships: links.relationships,
+    attachments: links.attachments,
+    unresolved,
+    collisions: built.collisions.sort((a, b) =>
+      cmp(JSON.stringify(a), JSON.stringify(b)),
+    ),
+    renameCandidates: history.renameCandidates.sort((a, b) =>
+      cmp(JSON.stringify(a), JSON.stringify(b)),
+    ),
+    counts: {
+      files: collected.files.length,
+      records: records.length,
+      notes: records.filter((r) => r.kind === "note").length,
+      tasks: records.filter((r) => r.kind === "task").length,
+      relationships: links.relationships.length,
+      attachments: links.attachments.length,
+      unresolved: unresolved.length,
+      collisions: built.collisions.length,
+      renameCandidates: history.renameCandidates.length,
+      excluded: collected.excluded.length,
+    },
+    statuses: {
+      resolved: links.relationships.filter((r) => r.status === "resolved")
+        .length,
+      ambiguous: links.relationships.filter((r) => r.status === "ambiguous")
+        .length,
+      unresolved: unresolved.length,
+      hashedAttachments: links.attachments.filter((a) => a.status === "hashed")
+        .length,
+    },
+  };
+  await writeOutput(privateOutput, json(report), snapshot, portableOutput);
+  await writeOutput(
+    portableOutput,
+    json(portable(report)),
+    snapshot,
+    privateOutput,
+  );
+}
+
+try {
+  await main();
+} catch (error) {
+  process.stderr.write(
+    `dry-run failed: ${error?.code && /^[a-z0-9-]+$/.test(error.code) ? error.code : "operation-failed"}\n`,
+  );
+  process.exitCode = 1;
+}
