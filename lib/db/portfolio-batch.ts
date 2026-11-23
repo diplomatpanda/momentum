@@ -10,6 +10,7 @@ import {
   type QuestStatus,
 } from "../workspace";
 import type { Priority, TargetWindow } from "../portfolio";
+import { openRunPredicate } from "./run-state";
 
 type Row = Record<string, unknown>;
 type Operation = {
@@ -164,14 +165,12 @@ export async function applyPortfolioBatch(input: PortfolioBatchInput) {
         400,
       );
 
-    const questRows = new Map<string, Row>();
     for (const operation of [...questOps].sort((a, b) =>
       a.id.localeCompare(b.id),
     )) {
       const [row] =
         await tx`SELECT * FROM quests WHERE id=${operation.id} AND owner_key='local'`;
       if (!row) throw new PortfolioBatchError("Quest not found.", 404);
-      questRows.set(operation.id, row as Row);
     }
     for (const operation of [...projectOps].sort((a, b) =>
       a.id.localeCompare(b.id),
@@ -180,11 +179,6 @@ export async function applyPortfolioBatch(input: PortfolioBatchInput) {
         await tx`SELECT id FROM projects WHERE id=${operation.id} AND owner_key='local'`;
       if (!row) throw new PortfolioBatchError("Project not found.", 404);
     }
-    const projectIds = new Set<string>(
-      projectOps.map((operation) => operation.id),
-    );
-    for (const row of questRows.values())
-      if (row.project_id) projectIds.add(String(row.project_id));
     const lockedQuests = new Map<string, Row>();
     for (const operation of [...questOps].sort((a, b) =>
       a.id.localeCompare(b.id),
@@ -192,14 +186,22 @@ export async function applyPortfolioBatch(input: PortfolioBatchInput) {
       const [row] =
         await tx`SELECT q.*, r.id AS active_run_id, r.status AS active_run_status
         FROM quests q LEFT JOIN LATERAL (
-          SELECT id,status FROM agent_runs WHERE owner_key='local' AND quest_id=q.id AND (
-            status IN ('queued','running','awaiting_approval') OR (status='completed' AND review_state='pending')
-          ) ORDER BY created_at DESC,id DESC LIMIT 1
+          SELECT r_latest.id,r_latest.status FROM agent_runs r_latest
+          WHERE r_latest.owner_key='local' AND r_latest.quest_id=q.id
+            AND ${openRunPredicate(tx, "r_latest")}
+          ORDER BY r_latest.created_at DESC,r_latest.id DESC LIMIT 1
         ) r ON true
         WHERE q.id=${operation.id} AND q.owner_key='local' FOR UPDATE OF q`;
       if (!row) throw new PortfolioBatchError("Quest not found.", 404);
       lockedQuests.set(operation.id, row as Row);
     }
+    const projectIds = new Set<string>(
+      projectOps.map((operation) => operation.id),
+    );
+    // Derive dependent project locks from the already-locked quest snapshot;
+    // an unlocked pre-read can be stale during a relink.
+    for (const row of lockedQuests.values())
+      if (row.project_id) projectIds.add(String(row.project_id));
     const lockedProjects = new Map<string, Row>();
     for (const id of [...projectIds].sort()) {
       const [row] =

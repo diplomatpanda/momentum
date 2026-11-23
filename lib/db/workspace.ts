@@ -27,6 +27,7 @@ import {
   lockQuestGraph,
   readQuestPrerequisites,
 } from "./quest-prerequisites";
+import { openRunPredicate } from "./run-state";
 
 type Row = Record<string, unknown>;
 
@@ -172,8 +173,7 @@ export async function getProjectOverview(
           LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
           LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
           LEFT JOIN agent_runs r ON r.quest_id=q.id AND r.owner_key='local' AND (
-            r.status IN ('queued','running','awaiting_approval')
-            OR (r.status='completed' AND r.review_state='pending')
+              ${openRunPredicate(tx, "r")}
           )
           WHERE q.project_id = ${id} AND q.owner_key='local' ORDER BY q.updated_at DESC,q.id`,
           tx`SELECT * FROM project_events WHERE project_id = ${id} AND owner_key='local' AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
@@ -544,10 +544,8 @@ export async function updateProject(id: string, input: UpdateProjectInput) {
     ) {
       const [unresolved] = await tx`
         SELECT 1 FROM agent_runs r JOIN quests q ON q.id=r.quest_id
-        WHERE q.project_id=${id} AND q.owner_key='local' AND r.owner_key='local' AND (
-          r.status IN ('queued','running','awaiting_approval')
-          OR (r.status='completed' AND r.review_state='pending')
-        ) LIMIT 1
+        WHERE q.project_id=${id} AND q.owner_key='local' AND r.owner_key='local'
+          AND ${openRunPredicate(tx, "r")} LIMIT 1
       `;
       if (unresolved)
         throw new WorkspaceError(
@@ -783,10 +781,8 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
     if (nextStatus !== current.status || nextProjectId !== sourceProjectId) {
       const [unresolved] = await tx`
         SELECT 1 FROM agent_runs
-        WHERE owner_key='local' AND quest_id=${id} AND (
-          status IN ('queued','running','awaiting_approval')
-          OR (status='completed' AND review_state='pending')
-        ) LIMIT 1
+        WHERE owner_key='local' AND quest_id=${id}
+          AND ${openRunPredicate(tx)} LIMIT 1
       `;
       if (unresolved)
         throw new WorkspaceError(

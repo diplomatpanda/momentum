@@ -9,6 +9,7 @@ import type {
 } from "../portfolio";
 import { comparePortfolioItems } from "../portfolio";
 import type { Project } from "../workspace";
+import { openRunPredicate } from "./run-state";
 
 type Row = Record<string, unknown>;
 
@@ -65,13 +66,11 @@ export async function getPortfolio(
           r.id AS active_run_id, r.status AS active_run_status
          FROM quests q
          LEFT JOIN LATERAL (
-           SELECT id,status
-           FROM agent_runs
-           WHERE owner_key='local' AND quest_id=q.id AND (
-             status IN ('queued','running','awaiting_approval')
-             OR (status='completed' AND review_state='pending')
-           )
-           ORDER BY created_at DESC,id DESC
+           SELECT r_latest.id,r_latest.status
+           FROM agent_runs r_latest
+           WHERE r_latest.owner_key='local' AND r_latest.quest_id=q.id
+             AND ${openRunPredicate(tx, "r_latest")}
+           ORDER BY r_latest.created_at DESC,r_latest.id DESC
            LIMIT 1
          ) r ON true
          WHERE q.owner_key='local'`,
