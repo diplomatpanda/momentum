@@ -29,6 +29,21 @@ export type HideoutSuggestion = {
   reason: "linked" | "recent";
 };
 
+export type HideoutConnectionEvidence = {
+  kind: "library" | "project" | "quest" | "event";
+  id: string;
+  field?: "checkpoint.lastDecision" | "checkpoint.nextAction";
+  label: string;
+  href: string;
+};
+
+export type HideoutConnectionSuggestion = {
+  id: string;
+  title: string;
+  explanation: string;
+  evidence: [HideoutConnectionEvidence, HideoutConnectionEvidence];
+};
+
 export type HideoutProjectContinuity = {
   projectId: string;
   projectName: string;
@@ -54,5 +69,6 @@ export type HideoutView = {
   attention: HideoutQuest[];
   trail: HideoutTrail | null;
   suggestion: HideoutSuggestion | null;
+  connectionSuggestion: HideoutConnectionSuggestion | null;
   continuity: HideoutProjectContinuity | null;
 };

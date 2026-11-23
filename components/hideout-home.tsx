@@ -13,6 +13,7 @@ import type {
 import type { AgentProfile } from "../lib/crew";
 import { runStatusLabel } from "../lib/runs";
 import { workspaceLabel } from "../lib/workspace";
+import { ConnectionSuggestion } from "./connection-suggestion";
 
 export function HideoutHome({
   view,
@@ -46,6 +47,9 @@ export function HideoutHome({
             <AttentionItems items={view.attention} />
             {view.suggestion && (
               <LibrarySuggestion suggestion={view.suggestion} />
+            )}
+            {view.connectionSuggestion && (
+              <ConnectionSuggestion suggestion={view.connectionSuggestion} />
             )}
           </div>
           <aside className="home-rail">

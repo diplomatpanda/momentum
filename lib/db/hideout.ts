@@ -1,11 +1,7 @@
 import { getDb } from "./client";
 import { selectDiscoverItem } from "./discover";
-import type {
-  HideoutQuest,
-  HideoutSuggestion,
-  HideoutTrail,
-  HideoutView,
-} from "../hideout";
+import { loadRelevanceSuggestion } from "./relevance";
+import type { HideoutQuest, HideoutTrail, HideoutView } from "../hideout";
 
 type Row = Record<string, unknown>;
 type HideoutTransaction = ReturnType<typeof getDb>["sql"];
@@ -265,24 +261,22 @@ async function loadProjectContinuity(
   };
 }
 
-async function loadSuggestion(
-  tx: HideoutTransaction,
-  projectId: string | null,
-): Promise<HideoutSuggestion | null> {
-  const item = await selectDiscoverItem(tx, projectId);
-  return item ? { id: item.id, title: item.title, reason: item.reason } : null;
-}
-
 export async function getHideoutView(): Promise<HideoutView> {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const next = await loadNext(tx);
-    const [attention, trail, suggestion, continuity] = await Promise.all([
-      loadAttention(tx, next?.id ?? null),
-      loadTrail(tx, next),
-      loadSuggestion(tx, next?.projectId ?? null),
-      loadProjectContinuity(tx, next),
-    ]);
+    const currentDiscover = await selectDiscoverItem(
+      tx,
+      next?.projectId ?? null,
+    );
+    const [attention, trail, suggestion, connectionSuggestion, continuity] =
+      await Promise.all([
+        loadAttention(tx, next?.id ?? null),
+        loadTrail(tx, next),
+        Promise.resolve(currentDiscover),
+        loadRelevanceSuggestion(tx, currentDiscover?.id ?? null),
+        loadProjectContinuity(tx, next),
+      ]);
     const attentionQuestIds = new Set(attention.map((item) => item.id));
     const attentionRunIds = new Set(
       attention.flatMap((item) =>
@@ -312,7 +306,14 @@ export async function getHideoutView(): Promise<HideoutView> {
       next,
       attention,
       trail,
-      suggestion,
+      suggestion: suggestion
+        ? {
+            id: suggestion.id,
+            title: suggestion.title,
+            reason: suggestion.reason,
+          }
+        : null,
+      connectionSuggestion,
       continuity: dedupedContinuity,
     };
   });

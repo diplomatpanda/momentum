@@ -45,6 +45,16 @@ to three. The current Discover item, kept items, and skipped items whose
 decision inputs. M19-01 adds no route, mutation, migration, second feed, or
 presentation behavior; M19-02 owns consuming these signals.
 
+### M19-02 implementation notes
+
+Hideout now consumes one bounded signal from a repeatable canonical snapshot
+and shows its two source links and fixed server-derived explanation. Open is a
+link-only action. Keep records a permanent signal decision; Snooze records a
+seven-day cooldown; Dismiss records a thirty-day cooldown. These decisions are
+stored separately from Library, project, quest, and run records, so the
+surface cannot mutate workspace data. A changed evidence pair produces a new
+deterministic signal ID and can be shown again.
+
 ## Dependencies
 
 M19-01 is the first reviewable task. M12 supplies continuity facts, M13 supplies dependency-aware quest history, M15 and M16 set interaction and friction constraints, and M17 can later use the same signals for assistant proposals.
