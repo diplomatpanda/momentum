@@ -19,3 +19,31 @@ Isolation, permissions, genuine events, cancellation and duplicate-safe recovery
 ## Acceptance and first PR
 
 The first PR is M18-01 and the shared fixture contract. It passes without provider credentials and proves that all controls consume the same input and produce comparable redacted records. M18 exits when each candidate has a role matrix, reproducible evidence, and a role-specific decision to qualify, defer for missing evidence, or reject. Live paid-model tests remain opt-in and separate from CI.
+
+## Fixture evaluation closeout
+
+The shared fixture revision `M18-01-fixture-v1` compares three tasks across
+MockAdapter, the OpenCode wire fixture, and the Codex relay fixture. The control
+checks repeat each role twice and verify source provenance, artifact persistence,
+event normalization, and separate native session IDs. Provider usage is unknown.
+Elapsed fixture times do not establish candidate runtime performance.
+
+The credential-free probe at `51eacb6` passed 57 of 57 lifecycle assertions
+for each candidate, and the four candidate-probe tests passed. The report's
+SHA-256 is
+`c58adc11a11a07a13a8f1189fe25d34b585d5530d8e7e38295da4a67401ac8e1`.
+Rebuild and run `node scripts/m18-candidate-probe.mjs` to reproduce the role
+decisions with local artifact availability reported separately.
+
+| Role | Hermes | Octop |
+| --- | --- | --- |
+| Research | Defer runtime qualification | Defer runtime qualification |
+| Drafting | Defer runtime qualification | Defer runtime qualification |
+| Planning | Defer runtime qualification | Defer runtime qualification |
+
+Both candidate runtimes still need the pinned artifact, an isolated sandbox,
+and observed lifecycle and source-isolation evidence before quality scoring
+or an enablement decision. The
+[qualification record](m18-03-candidate-qualification.md) records the artifact
+staging attempts, and [ADR 0022](../adr/0022-m18-candidate-probe-boundary.md)
+defines the review boundary.
