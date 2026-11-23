@@ -1005,6 +1005,7 @@ function SearchDialog({
     error: string | null;
     submitted: boolean;
   } | null>(null);
+  const peopleOptionsController = useRef<AbortController | null>(null);
   const peopleSearchSequence = useRef(0);
   const term = query.trim();
   const tagFilter = tag.trim();
@@ -1078,44 +1079,6 @@ function SearchDialog({
     term,
   ]);
 
-  useEffect(() => {
-    if (gallery || searchScope !== "people") return;
-    const controller = new AbortController();
-    setPeopleOptionsLoading(true);
-    setPeopleOptionsError(null);
-    void fetch("/api/people/options", {
-      cache: "no-store",
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const payload = await response.json();
-        if (!response.ok)
-          throw new Error(
-            typeof payload.error === "string"
-              ? payload.error
-              : "People options are unavailable.",
-          );
-        return payload as { people: PeopleOption[] };
-      })
-      .then((payload) => {
-        if (controller.signal.aborted) return;
-        setPeopleOptions(payload.people);
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        setPeopleOptions([]);
-        setPeopleOptionsError(
-          error instanceof Error
-            ? error.message
-            : "People options are unavailable.",
-        );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setPeopleOptionsLoading(false);
-      });
-    return () => controller.abort();
-  }, [gallery, searchScope]);
-
   const page = resultPage?.key === searchKey ? resultPage : null;
   const isSearching =
     !gallery && searchScope === "workspace" && !page && hasCriteria;
@@ -1154,6 +1117,53 @@ function SearchDialog({
     setPeopleResult(null);
   };
 
+  const loadPeopleOptions = () => {
+    peopleOptionsController.current?.abort();
+    const controller = new AbortController();
+    peopleOptionsController.current = controller;
+    setPeopleOptionsLoading(true);
+    setPeopleOptionsError(null);
+    void fetch("/api/people/options", {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const payload = await response.json();
+        if (!response.ok)
+          throw new Error(
+            typeof payload.error === "string"
+              ? payload.error
+              : "People options are unavailable.",
+          );
+        return payload as { people: PeopleOption[] };
+      })
+      .then((payload) => {
+        if (controller.signal.aborted) return;
+        setPeopleOptions(payload.people);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setPeopleOptions([]);
+        setPeopleOptionsError(
+          error instanceof Error
+            ? error.message
+            : "People options are unavailable.",
+        );
+      })
+      .finally(() => {
+        if (peopleOptionsController.current !== controller) return;
+        peopleOptionsController.current = null;
+        setPeopleOptionsLoading(false);
+      });
+  };
+
+  useEffect(
+    () => () => {
+      peopleOptionsController.current?.abort();
+    },
+    [],
+  );
+
   const enterPeopleSearch = () => {
     setSearchScope("people");
     setResultPage(null);
@@ -1161,9 +1171,13 @@ function SearchDialog({
     setPeopleIds([]);
     setPeopleIncludeContacts(false);
     clearPeopleResult();
+    loadPeopleOptions();
   };
 
   const enterWorkspaceSearch = () => {
+    peopleOptionsController.current?.abort();
+    peopleOptionsController.current = null;
+    setPeopleOptionsLoading(false);
     setSearchScope("workspace");
     clearPeopleResult();
     setPeopleIds([]);
@@ -1314,6 +1328,8 @@ function SearchDialog({
                   <input
                     id="search-input"
                     autoComplete="off"
+                    type="search"
+                    enterKeyHint="search"
                     placeholder="Search selected People…"
                     value={peopleQuery}
                     onChange={(event) => {

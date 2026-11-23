@@ -113,8 +113,48 @@ test("keeps People opt-in, bounded, stale-safe, and keyboard reachable", async (
   await expect(
     dialog.getByRole("link", { name: new RegExp(firstName) }),
   ).toHaveCount(0);
-  await dialog.getByLabel("Include contact details in this search").check();
+  const includeContacts = dialog.getByLabel(
+    "Include contact details in this search",
+  );
+  await includeContacts.check();
+  let releaseDelayedSearch!: () => void;
+  const delayedSearch = new Promise<void>((resolve) => {
+    releaseDelayedSearch = resolve;
+  });
+  await page.route("**/api/search/people", async (route) => {
+    const body = route.request().postDataJSON() as {
+      includeContacts?: boolean;
+    };
+    if (!body.includeContacts) return route.continue();
+    await delayedSearch;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        people: [
+          {
+            id: first.id,
+            displayName: firstName,
+            organization: "M25 fixture organization",
+            contactChannels: [{ kind: "email", value: email }],
+          },
+        ],
+      }),
+    });
+  });
+  const delayedRequest = page.waitForRequest("**/api/search/people");
+  await submit.click();
+  await delayedRequest;
+  await expect(
+    dialog.getByText("Searching People…", { exact: true }),
+  ).toBeVisible();
+  const delayedResponse = page.waitForResponse("**/api/search/people");
+  await includeContacts.uncheck();
+  releaseDelayedSearch();
+  await delayedResponse;
   await expect(dialog.getByText(email, { exact: true })).toHaveCount(0);
+  await page.unroute("**/api/search/people");
+  await includeContacts.check();
   await submit.click();
   await expect(dialog.getByText(email, { exact: true })).toBeVisible();
 

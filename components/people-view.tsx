@@ -1104,8 +1104,13 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
       return;
     focusedInitialPerson.current = initialPersonId;
     setExpandedPersonId(initialPersonId);
-    if (!details[initialPersonId] || details[initialPersonId].error)
-      void loadPersonDetails(initialPersonId);
+    const personId = initialPersonId;
+    if (!details[personId] || details[personId].error) {
+      window.queueMicrotask(() => {
+        if (focusedInitialPerson.current === personId)
+          void loadPersonDetails(personId);
+      });
+    }
     if (!targetsLoaded && !targetsError) void loadTargets();
     window.requestAnimationFrame(() => {
       document.getElementById(`person-${initialPersonId}`)?.focus();
