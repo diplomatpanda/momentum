@@ -1,0 +1,78 @@
+# M20-01 portable export contract
+
+M20-01 defines a read-only, product-level export. It is not a PostgreSQL
+backup and does not restore data. The bounded first slice exports a synthetic
+fixture without opening a database.
+
+## Bundle
+
+```text
+manifest.json
+records.jsonl
+attachments/<sha256>
+```
+
+All text is UTF-8 without a BOM and uses LF (`0x0a`) line endings. `manifest.json`
+is human-readable. `records.jsonl` contains one canonical compact JSON object
+per line and ends with exactly one LF after each record. Canonical JSON sorts
+object keys lexicographically, preserves array order and string contents, and
+rejects undefined and non-finite values.
+
+The manifest has `format: "momentum-portable-export"`, `schemaVersion: 1`, and
+`owner: "local"`. It records the exact record order, per-type counts, the
+SHA-256 of the raw `records.jsonl` bytes, and attachment metadata. `generatedAt`
+is the only field excluded when comparing two deterministic fixture manifests.
+
+Each JSONL record has the following envelope:
+
+```json
+{"type":"project","id":"stable-id","record":{},"recordSha256":"sha256"}
+```
+
+`recordSha256` is SHA-256 over canonical JSON of `{type,id,record}` (without
+the checksum field). Records are ordered by dependency: project, content item,
+milestone, quest, source link, project event, companion, attempt, artifact,
+attachment. Project events retain chronological order by project, timestamp,
+and ID.
+
+The allowlist preserves stable IDs, request IDs, original content and source
+fields, archive state/times, versions, checkpoints, project events, actual
+project/quest source links, companion identity, attempt/revision relationships,
+explicit `changes_requested` and `accepted` decisions, accepted artifact text
+and checksum, and historical cited source versions. Unresolved source
+references remain explicit in attempt scope. Runtime errors, tokens, native
+sessions, machine paths, operator identity, grants, credentials, and private
+provider settings are excluded; unknown nested scope/event properties fail
+closed. Attempt predecessor chains must terminate at `null` without cycles, and
+review revision pointers must target an exported attempt with the same target
+and the correct predecessor.
+
+Citation offsets use JavaScript/UTF-16 string offsets, matching the M21 run
+provenance contract. Each citation's marker, offset, source index, source ID,
+source version, and source checksum must all agree with the exported artifact
+text and provenance source list. Unresolved source references have no invented
+offsets or citation data.
+
+Attachment paths are exactly `attachments/<lowercase-64-hex-sha256>`. The
+validator pins `manifest.recordFile` to `records.jsonl`, resolves real paths
+before every read, and rejects traversal, absolute paths, unsafe output
+ancestors, separators, symlinks/junctions, hardlinks, unlisted files, size
+mismatches, and raw-byte hash mismatches. Multiple source records may reference
+one attachment checksum.
+
+## Synthetic proof
+
+Run:
+
+```text
+node scripts/m20-export.mjs --fixture --out <new-bundle-directory>
+node --test tests/m20-export.test.mjs
+```
+
+The fixture includes a project checkpoint, milestone, two linked quests, one
+shared Library source, ordered project events, a prior attempt with explicit
+`changes_requested`, an accepted revision with citations, and one binary
+attachment referenced twice. The test exports twice, compares canonical bytes,
+validates checksums/references/timestamps/path safety, mutates representative
+bytes, rejects duplicate keys/noncanonical JSON/BOM/CRLF, rejects symlinks and
+hash changes, and proves no `DATABASE_URL` or live database is needed.
