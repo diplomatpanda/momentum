@@ -19,11 +19,14 @@ CREATE TABLE note_relations (
   target_status TEXT NOT NULL CHECK (target_status IN ('resolved', 'ambiguous', 'unresolved')),
   anchor_status TEXT NOT NULL CHECK (anchor_status IN ('none', 'resolved', 'ambiguous', 'missing')),
   target_candidate_ids UUID[] NOT NULL DEFAULT ARRAY[]::uuid[],
+  relation_status TEXT NOT NULL DEFAULT 'active' CHECK (relation_status IN ('active', 'retired')),
+  retired_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   CONSTRAINT note_relations_caller_id_length CHECK (char_length(caller_id) BETWEEN 1 AND 500),
   CONSTRAINT note_relations_import_id_length CHECK (import_id IS NULL OR char_length(import_id) BETWEEN 1 AND 500),
+  CONSTRAINT note_relations_candidate_bound CHECK (cardinality(target_candidate_ids) <= 20),
   CONSTRAINT note_relations_target_state CHECK (
     (target_status = 'resolved' AND target_item_id IS NOT NULL AND cardinality(target_candidate_ids) <= 1)
     OR (target_status IN ('ambiguous', 'unresolved') AND target_item_id IS NULL)

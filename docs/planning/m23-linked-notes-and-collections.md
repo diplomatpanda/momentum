@@ -15,14 +15,19 @@ Use canonical content item IDs and versioned relationship records. A stale reord
 
 ### M23-01 resolver/read-model handoff
 
-The M26 resolver may emit one `note_relations` row per authored occurrence:
+The M26 resolver may emit one local-owner `note_relations` row per authored occurrence:
 `requestId`, stable `callerId`, optional batch `importId`, owner key, source
 canonical item ID/version/checksum, stable occurrence locator, exact
 `rawTarget`/`rawFragment`/`rawLabel`, `relationType`, explicit
 `targetItemId` (only when resolved), `targetStatus`, `anchorStatus`, and
 canonical `targetCandidateIds`. The resolver must not include filesystem paths,
 infer a target from a near match, or mutate the workspace during a dry run.
-Momentum's read model stores those fields and exposes bounded forward/backlink
+The resolver caller must replay the same payload safely; a changed payload uses
+the current relation version for compare-and-swap, and retirement preserves the
+stable relation ID. Momentum validates local ownership and bounded canonical
+candidate IDs before storing those fields and exposes bounded forward/backlink
 lists. The context route re-reads the current canonical target body and returns
-plain sanitized line context; it never returns a target href for unresolved or
-ambiguous rows. Archive and rename preserve canonical IDs and links.
+plain sanitized target context plus a bounded source occurrence window. It
+reports source checksum/version drift as stale, never returns a full source
+body, and never returns a target href for unresolved or ambiguous rows. Archive
+and rename preserve canonical IDs and links.

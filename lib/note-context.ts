@@ -7,6 +7,10 @@ export type NoteContext = {
   context: string[];
 };
 
+export type SourceOccurrence = NoteContext & {
+  status: "resolved" | "missing";
+};
+
 const MAX_CONTEXT_LINES = 5;
 const MAX_CONTEXT_LINE_LENGTH = 1000;
 
@@ -76,6 +80,30 @@ export function findNoteAnchor(
   return {
     status: "resolved",
     lineNumber: index + 1,
+    line: bounded(lines[index]),
+    context: window(lines, index),
+  };
+}
+
+/** Return only a bounded plain-text window around a stable line locator. */
+export function findNoteOccurrence(
+  body: string,
+  locator: string,
+): SourceOccurrence {
+  const match = /^line:(\d+)(?::(\d+))?$/.exec(locator.trim());
+  const lines = body.replace(/\r\n?/g, "\n").split("\n");
+  const lineNumber = match ? Number(match[1]) : NaN;
+  if (
+    !Number.isSafeInteger(lineNumber) ||
+    lineNumber < 1 ||
+    lineNumber > lines.length
+  ) {
+    return { status: "missing", lineNumber: null, line: null, context: [] };
+  }
+  const index = lineNumber - 1;
+  return {
+    status: "resolved",
+    lineNumber,
     line: bounded(lines[index]),
     context: window(lines, index),
   };

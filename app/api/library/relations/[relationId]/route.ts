@@ -20,7 +20,8 @@ export async function GET(
     return Response.json({
       relation: result.relation,
       source: result.source,
-      sourceBody: result.sourceBody,
+      sourceContext: result.sourceContext,
+      sourceStatus: result.sourceStatus,
       target: result.target,
       candidates: result.candidates,
       targetContext: result.targetContext,

@@ -252,6 +252,8 @@ export const noteRelations = pgTable(
       .array()
       .notNull()
       .default([]),
+    relationStatus: text("relation_status").notNull().default("active"),
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
     version: integer("version").notNull().default(1),

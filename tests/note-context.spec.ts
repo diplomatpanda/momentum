@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { findNoteAnchor } from "../lib/note-context";
+import { findNoteAnchor, findNoteOccurrence } from "../lib/note-context";
 
 test.describe("canonical note anchor context", () => {
   test("resolves a unique heading and returns bounded plain text context", () => {
@@ -31,5 +31,12 @@ test.describe("canonical note anchor context", () => {
     );
     expect(result.status).toBe("resolved");
     expect(result.line).toBe("The exact block ^block-7");
+  });
+
+  test("returns a bounded source occurrence and reports a stale locator", () => {
+    const result = findNoteOccurrence("one\ntwo\nthree\nfour\n", "line:3:0");
+    expect(result.status).toBe("resolved");
+    expect(result.context).toEqual(["one", "two", "three", "four", ""]);
+    expect(findNoteOccurrence("one\n", "line:8:0").status).toBe("missing");
   });
 });

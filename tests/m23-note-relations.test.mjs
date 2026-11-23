@@ -59,7 +59,7 @@ test(
       const rows = await sql`
         SELECT r.raw_target, r.raw_fragment, r.raw_label, r.target_item_id, r.target_status,
                r.anchor_status, i.title, i.status
-        FROM note_relations r JOIN content_items i ON i.id = r.target_item_id
+        FROM note_relations r LEFT JOIN content_items i ON i.id = r.target_item_id
         WHERE r.owner_key = 'local' AND r.source_item_id = ${source}
         ORDER BY r.occurrence_locator
       `;
@@ -78,6 +78,36 @@ test(
       assert.equal(rows[1].target_status, "ambiguous");
       assert.equal(rows[1].target_item_id, null);
       assert.equal(JSON.stringify(rows).includes("/"), false);
+
+      const firstCas = await sql`
+        UPDATE note_relations
+        SET raw_label = 'replayed', version = version + 1, updated_at = ${now}
+        WHERE id = ${resolved} AND version = 1 AND relation_status = 'active'
+        RETURNING version
+      `;
+      assert.equal(firstCas[0].version, 2);
+      const staleCas = await sql`
+        UPDATE note_relations
+        SET raw_label = 'stale writer', version = version + 1
+        WHERE id = ${resolved} AND version = 1 AND relation_status = 'active'
+        RETURNING id
+      `;
+      assert.equal(staleCas.length, 0);
+      const retired = await sql`
+        UPDATE note_relations
+        SET relation_status = 'retired', retired_at = ${now}, version = version + 1
+        WHERE id = ${resolved} AND version = 2 AND relation_status = 'active'
+        RETURNING relation_status
+      `;
+      assert.equal(retired[0].relation_status, "retired");
+      const activeAfterRetirement = await sql`
+        SELECT id FROM note_relations
+        WHERE owner_key = 'local' AND source_item_id = ${source} AND relation_status = 'active'
+      `;
+      assert.deepEqual(
+        activeAfterRetirement.map(({ id }) => id),
+        [ambiguous],
+      );
 
       const otherOwner =
         await sql`SELECT * FROM note_relations WHERE owner_key = 'other' AND source_item_id = ${source}`;

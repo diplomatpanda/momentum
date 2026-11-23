@@ -14,8 +14,15 @@ export default async function NoteRelationContextPage({
   if (!isItemId(relationId)) notFound();
   const result = await getNoteRelationContext(relationId).catch(() => null);
   if (!result) notFound();
-  const { relation, source, sourceBody, target, candidates, targetContext } =
-    result;
+  const {
+    relation,
+    source,
+    sourceContext,
+    sourceStatus,
+    target,
+    candidates,
+    targetContext,
+  } = result;
   const resolved = relation.targetStatus === "resolved" && target;
   return (
     <main className="library-detail note-context-page">
@@ -36,8 +43,16 @@ export default async function NoteRelationContextPage({
           {relation.rawLabel ? ` · ${relation.rawLabel}` : ""}
         </p>
         <details className="note-context-source">
-          <summary>Original source note</summary>
-          <pre aria-label="Original source note">{sourceBody}</pre>
+          <summary>Source occurrence</summary>
+          <p className="form-note">
+            Source occurrence: {sourceStatus}
+            {sourceContext.lineNumber
+              ? ` · line ${sourceContext.lineNumber}`
+              : " · occurrence not found"}
+          </p>
+          <pre aria-label="Original source context">
+            {sourceContext.context.join("\n")}
+          </pre>
         </details>
         {!resolved && (
           <>
