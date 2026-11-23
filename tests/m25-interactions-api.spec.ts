@@ -400,3 +400,73 @@ test("rejects foreign-project quests and serializes same-target relationship cre
     await sql.end({ timeout: 5 });
   }
 });
+
+test("rechecks an archived quest parent after an observable project-lock race", async ({
+  request,
+}) => {
+  const sql = postgres(process.env.DATABASE_URL!, { max: 2 });
+  try {
+    const person = await createPerson(request);
+    const projectResponse = await request.post("/api/projects", {
+      data: { requestId: id(), name: `M25 archive race ${id()}` },
+    });
+    expect(projectResponse.status()).toBe(201);
+    const project = (await projectResponse.json()).project as { id: string };
+    const questResponse = await request.post("/api/quests", {
+      data: {
+        requestId: id(),
+        projectId: project.id,
+        title: `M25 race quest ${id()}`,
+      },
+    });
+    expect(questResponse.status()).toBe(201);
+    const quest = (await questResponse.json()).quest as { id: string };
+
+    const existing = await request.post(
+      `/api/people/${person.id}/relationships`,
+      { data: { requestId: id(), targetKind: "quest", targetId: quest.id } },
+    );
+    expect(existing.status()).toBe(201);
+    const existingRelationship = (await existing.json()).relationship as {
+      id: string;
+    };
+
+    let blockedResponse: Promise<Awaited<ReturnType<typeof request.post>>>;
+    await sql.begin(async (tx) => {
+      await tx`SELECT id FROM projects WHERE id=${project.id} FOR UPDATE`;
+      await tx`UPDATE projects SET state='archived' WHERE id=${project.id}`;
+      blockedResponse = request.post(`/api/people/${person.id}/relationships`, {
+        data: { requestId: id(), targetKind: "quest", targetId: quest.id },
+      });
+      let observed = false;
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const [waiting] = await sql`
+          SELECT count(*) AS count
+          FROM pg_stat_activity
+          WHERE wait_event_type='Lock'
+            AND query ILIKE '%FROM projects%'
+            AND query ILIKE '%FOR UPDATE%'
+        `;
+        if (Number(waiting.count) > 0) {
+          observed = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(observed).toBe(true);
+    });
+
+    const raced = await blockedResponse!;
+    expect(raced.status()).toBe(409);
+    const racedBody = (await raced.json()) as { error: string };
+    expect(racedBody.error).toMatch(/restore the relationship target/i);
+    const grouped = await request.get(`/api/people/${person.id}/relationships`);
+    const matches = (await grouped.json()).relationships.quests.filter(
+      (item: { id: string; targetId: string }) =>
+        item.id === existingRelationship.id && item.targetId === quest.id,
+    );
+    expect(matches).toHaveLength(1);
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
+});
