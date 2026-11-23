@@ -192,14 +192,23 @@ test("composed v3 completion trail plan preserves grouping, media, relations, an
         Object.hasOwn(row.record.payload, "completionTrail"),
     );
     assert.equal(
-      trailEvent.record.payload.completionTrail.quests[0].membership.milestoneId,
+      trailEvent.record.payload.completionTrail.quests[0].membership
+        .milestoneId,
       "00000000-0000-4000-8000-000000000003",
     );
     const currentQuest = plan.rows.find(
-      (row) => row.type === "quest" && row.id === "00000000-0000-4000-8000-000000000004",
+      (row) =>
+        row.type === "quest" &&
+        row.id === "00000000-0000-4000-8000-000000000004",
     );
-    assert.equal(currentQuest.record.milestoneId, "00000000-0000-4000-8000-000000000017");
-    assert.equal(plan.rows.filter((row) => row.type === "note_relation").length, 4);
+    assert.equal(
+      currentQuest.record.milestoneId,
+      "00000000-0000-4000-8000-000000000017",
+    );
+    assert.equal(
+      plan.rows.filter((row) => row.type === "note_relation").length,
+      4,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -587,37 +596,41 @@ test(
   "completion trail restore replays the immutable event payload",
   { skip: !process.env.TEST_DATABASE_URL },
   async () => {
-    const { withDisposableDatabase } = await import("./disposable-database.mjs");
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
     const root = await tempDirectory();
     try {
       const bundle = join(root, "completion-trail");
       await exportSyntheticCompletionTrailFixture(bundle);
-      await withDisposableDatabase("momentum_m20_completion_trail", async (database) => {
-        const first = await restoreToDisposable({
-          sandbox: database.restoreSandbox,
-          bundleDirectory: bundle,
-          disposable: true,
-        });
-        assert.equal(first.mode, "restored");
-        const replay = await restoreToDisposable({
-          sandbox: database.restoreSandbox,
-          bundleDirectory: bundle,
-          disposable: true,
-        });
-        assert.equal(replay.mode, "replay");
-        const [row] = await database.sql`
+      await withDisposableDatabase(
+        "momentum_m20_completion_trail",
+        async (database) => {
+          const first = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+          });
+          assert.equal(first.mode, "restored");
+          const replay = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+          });
+          assert.equal(replay.mode, "replay");
+          const [row] = await database.sql`
           SELECT payload
           FROM project_events
           WHERE event_type='milestone_updated'
             AND payload ? 'completionTrail'
         `;
-        assert.equal(row.payload.completionTrail.schemaVersion, 1);
-        assert.equal(
-          row.payload.completionTrail.quests[0].membership.projectId,
-          "00000000-0000-4000-8000-000000000001",
-        );
-        assert.equal(row.payload.completionTrail.quests[0].status, "done");
-      });
+          assert.equal(row.payload.completionTrail.schemaVersion, 1);
+          assert.equal(
+            row.payload.completionTrail.quests[0].membership.projectId,
+            "00000000-0000-4000-8000-000000000001",
+          );
+          assert.equal(row.payload.completionTrail.quests[0].status, "done");
+        },
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -628,7 +641,8 @@ test(
   "composed v3 completion trail restores and replays equal state",
   { skip: !process.env.TEST_DATABASE_URL },
   async () => {
-    const { withDisposableDatabase } = await import("./disposable-database.mjs");
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
     const root = await tempDirectory();
     try {
       const bundle = join(root, "completion-v3");
@@ -639,67 +653,70 @@ test(
         noteRelations: true,
         regroup: true,
       });
-      await withDisposableDatabase("momentum_m20_completion_v3", async (database) => {
-        const first = await restoreToDisposable({
-          sandbox: database.restoreSandbox,
-          bundleDirectory: bundle,
-          assetRoot,
-          disposable: true,
-        });
-        assert.equal(first.mode, "restored");
-        const replay = await restoreToDisposable({
-          sandbox: database.restoreSandbox,
-          bundleDirectory: bundle,
-          assetRoot,
-          disposable: true,
-        });
-        assert.equal(replay.mode, "replay");
-        const events = await database.sql`
+      await withDisposableDatabase(
+        "momentum_m20_completion_v3",
+        async (database) => {
+          const first = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            assetRoot,
+            disposable: true,
+          });
+          assert.equal(first.mode, "restored");
+          const replay = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            assetRoot,
+            disposable: true,
+          });
+          assert.equal(replay.mode, "replay");
+          const events = await database.sql`
           SELECT event_type, payload
           FROM project_events
           ORDER BY created_at,id
         `;
-        assert.deepEqual(
-          events.map((row) => row.event_type),
-          [
-            "project_created",
-            "checkpoint_saved",
-            "milestone_updated",
-            "run_accepted",
-            "milestone_updated",
-          ],
-        );
-        const trailEvent = events.find((row) => row.payload?.completionTrail);
-        assert.equal(trailEvent.payload.completionTrail.schemaVersion, 1);
-        assert.equal(
-          trailEvent.payload.completionTrail.quests[0].membership.milestoneId,
-          "00000000-0000-4000-8000-000000000003",
-        );
-        const [quest] = await database.sql`
+          assert.deepEqual(
+            events.map((row) => row.event_type),
+            [
+              "project_created",
+              "checkpoint_saved",
+              "milestone_updated",
+              "run_accepted",
+              "milestone_updated",
+            ],
+          );
+          const trailEvent = events.find((row) => row.payload?.completionTrail);
+          assert.equal(trailEvent.payload.completionTrail.schemaVersion, 1);
+          assert.equal(
+            trailEvent.payload.completionTrail.quests[0].membership.milestoneId,
+            "00000000-0000-4000-8000-000000000003",
+          );
+          const [quest] = await database.sql`
           SELECT status,milestone_id,title FROM quests
           WHERE id='00000000-0000-4000-8000-000000000004'
         `;
-        assert.deepEqual(
-          quest,
-          {
+          assert.deepEqual(quest, {
             status: "ready",
             milestone_id: "00000000-0000-4000-8000-000000000017",
             title: "Regrouped historical quest",
-          },
-        );
-        const [counts] = await database.sql`
+          });
+          const [counts] = await database.sql`
           SELECT
             (SELECT count(*) FROM note_relations) AS note_relations,
             (SELECT count(*) FROM content_item_attachments) AS attachments,
             (SELECT count(*) FROM content_asset_blobs) AS blobs
         `;
-        assert.deepEqual(
-          Object.fromEntries(
-            Object.entries(counts).map(([key, value]) => [key, Number(value)]),
-          ),
-          { note_relations: 4, attachments: 3, blobs: 2 },
-        );
-      });
+          assert.deepEqual(
+            Object.fromEntries(
+              Object.entries(counts).map(([key, value]) => [
+                key,
+                Number(value),
+              ]),
+            ),
+            { note_relations: 4, attachments: 3, blobs: 2 },
+          );
+        },
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

@@ -151,7 +151,8 @@ test("completion trail fixture preserves legacy events, historical fields, and d
       .split("\n")
       .map((line) => JSON.parse(line));
     const legacy = rows.find(
-      (row) => row.type === "project_event" &&
+      (row) =>
+        row.type === "project_event" &&
         row.record.eventType === "milestone_updated" &&
         !Object.hasOwn(row.record.payload, "completionTrail"),
     );
@@ -165,7 +166,10 @@ test("completion trail fixture preserves legacy events, historical fields, and d
     const trail = completion.record.payload.completionTrail;
     assert.equal(trail.completionEventId, completion.id);
     assert.equal(trail.quests[0].status, "done");
-    assert.equal(Object.hasOwn(trail.quests[0].decisions[0], "sequence"), false);
+    assert.equal(
+      Object.hasOwn(trail.quests[0].decisions[0], "sequence"),
+      false,
+    );
     const acceptedEvent = rows.find(
       (row) => row.type === "run_event" && row.record.type === "accepted",
     );
@@ -178,11 +182,16 @@ test("completion trail fixture preserves legacy events, historical fields, and d
         COMPLETION_TRAIL_MAX_BYTES,
     );
     const regrouped = join(root, "regrouped");
-    const regroupedResult = await exportSyntheticCompletionTrailFixture(regrouped, {
-      regroup: true,
-    });
+    const regroupedResult = await exportSyntheticCompletionTrailFixture(
+      regrouped,
+      {
+        regroup: true,
+      },
+    );
     assert.equal(regroupedResult.counts.project_event, 5);
-    const regroupedRows = (await readFile(join(regrouped, "records.jsonl"), "utf8"))
+    const regroupedRows = (
+      await readFile(join(regrouped, "records.jsonl"), "utf8")
+    )
       .trimEnd()
       .split("\n")
       .map((line) => JSON.parse(line));
@@ -191,7 +200,9 @@ test("completion trail fixture preserves legacy events, historical fields, and d
     );
     assert.equal(regroupedQuest.record.projectId, null);
     const regroupedCompletion = regroupedRows.find(
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
     );
     assert.deepEqual(
       regroupedCompletion.record.payload.completionTrail.quests[0].membership,
@@ -209,7 +220,9 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(malformed);
     await mutateRecord(
       malformed,
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
         record.payload.completionTrail = null;
       },
@@ -223,9 +236,12 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(missingQuest);
     await mutateRecord(
       missingQuest,
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
-        record.payload.completionTrail.quests[0].id = "00000000-0000-4000-8000-000000000099";
+        record.payload.completionTrail.quests[0].id =
+          "00000000-0000-4000-8000-000000000099";
       },
     );
     await assert.rejects(
@@ -237,7 +253,9 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(wrongRun);
     await mutateRecord(
       wrongRun,
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
         record.payload.completionTrail.quests[0].decisions[0].runId =
           "00000000-0000-4000-8000-000000000099";
@@ -252,7 +270,9 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(missingDecisionRequest);
     await mutateRecord(
       missingDecisionRequest,
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
         delete record.payload.completionTrail.quests[0].decisions[0].requestId;
       },
@@ -266,7 +286,9 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(wrongDecisionRequest);
     await mutateRecord(
       wrongDecisionRequest,
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
         record.payload.completionTrail.quests[0].decisions[0].requestId =
           "00000000-0000-4000-8000-000000000099";
@@ -281,7 +303,8 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(validRetry);
     await mutateRecord(
       validRetry,
-      (row) => row.type === "run_event" && row.record.type === "changes_requested",
+      (row) =>
+        row.type === "run_event" && row.record.type === "changes_requested",
       (record) => {
         record.type = "retry_requested";
         record.payload.command = "retry";
@@ -293,7 +316,8 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(brokenRetry);
     await mutateRecord(
       brokenRetry,
-      (row) => row.type === "run_event" && row.record.type === "changes_requested",
+      (row) =>
+        row.type === "run_event" && row.record.type === "changes_requested",
       (record) => {
         record.type = "retry_requested";
         record.payload.command = "retry";
@@ -309,7 +333,9 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(wrongMembership);
     await mutateRecord(
       wrongMembership,
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
         record.payload.completionTrail.quests[0].membership.milestoneId =
           "00000000-0000-4000-8000-000000000099";
@@ -324,7 +350,9 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(wrongArtifact);
     await mutateRecord(
       wrongArtifact,
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
         record.payload.completionTrail.quests[0].acceptedArtifact.checksum =
           "0".repeat(64);
@@ -339,7 +367,9 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(missingProvenance);
     await mutateRecord(
       missingProvenance,
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
         record.payload.completionTrail.quests[0].provenance.sourceIds = [
           "00000000-0000-4000-8000-000000000099",
@@ -355,10 +385,13 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(overQuestCap);
     await mutateRecord(
       overQuestCap,
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
-        record.payload.completionTrail.quests = Array.from({ length: 25 }, () =>
-          record.payload.completionTrail.quests[0],
+        record.payload.completionTrail.quests = Array.from(
+          { length: 25 },
+          () => record.payload.completionTrail.quests[0],
         );
       },
     );
@@ -371,7 +404,9 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(overDecisionCap);
     await mutateRecord(
       overDecisionCap,
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
         record.payload.completionTrail.quests[0].decisions = Array.from(
           { length: 9 },
@@ -388,7 +423,9 @@ test("completion trail validation rejects malformed and dangling nested referenc
     await exportSyntheticCompletionTrailFixture(oversized);
     await mutateRecord(
       oversized,
-      (row) => row.type === "project_event" && Object.hasOwn(row.record.payload, "completionTrail"),
+      (row) =>
+        row.type === "project_event" &&
+        Object.hasOwn(row.record.payload, "completionTrail"),
       (record) => {
         record.payload.completionTrail.checkpoint.lastDecision = "é".repeat(
           COMPLETION_TRAIL_MAX_BYTES,
