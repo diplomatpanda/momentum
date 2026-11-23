@@ -186,3 +186,23 @@ test("validator keeps versioned CAS and append-only event identity intact", () =
     /more than one event/,
   );
 });
+
+test("validator binds event payload hash and event type to the command receipt", () => {
+  const alteredHash = copy(createSyntheticRecurrenceProfileFixture());
+  record(alteredHash, "recurrence_event").payloadHash = sha256(
+    "altered event payload",
+  );
+  rehash(alteredHash);
+  assert.throws(
+    () => validateRecurrenceProfile(alteredHash),
+    /payload hash does not match/,
+  );
+
+  const alteredType = copy(createSyntheticRecurrenceProfileFixture());
+  record(alteredType, "recurrence_event").eventType = "skipped";
+  rehash(alteredType);
+  assert.throws(
+    () => validateRecurrenceProfile(alteredType),
+    /event type does not match/,
+  );
+});

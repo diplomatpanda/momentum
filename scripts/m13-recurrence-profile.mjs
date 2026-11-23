@@ -34,6 +34,13 @@ const EVENT_TYPES = [
   "rescheduled",
   "series_updated",
 ];
+export const RECURRENCE_COMMAND_EVENT_TYPES = Object.freeze({
+  create: "created",
+  materialize: "materialized",
+  skip: "skipped",
+  reschedule: "rescheduled",
+  series_update: "series_updated",
+});
 const RECORD_FIELDS = {
   template_root: ["ownerKey", "id", "version", "kind", "children", "payload"],
   template_child: [
@@ -613,6 +620,10 @@ function validateCrossReferences(records, ids, ownerKey) {
       )
         fail("event target is unresolved");
       if (!receipt) fail("event has no matching command receipt");
+      if (event.eventType !== RECURRENCE_COMMAND_EVENT_TYPES[receipt.command])
+        fail("event type does not match its command");
+      if (event.payloadHash !== receipt.payloadHash)
+        fail("event payload hash does not match its receipt");
       if (
         event.recurrenceVersion !== recurrence.version ||
         event.occurrenceVersion !== occurrence.version
