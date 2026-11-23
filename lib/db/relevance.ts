@@ -197,6 +197,14 @@ export async function loadRelevanceSuggestion(
     recentWindowMs: RECENT_WINDOW_MS,
     limit: 3,
   });
+  // Keep the rendered list bounded, but resolve every stored decision against
+  // the current canonical signal. A changed or disappeared related record must
+  // not be hidden by the same-source/version alternate-reason grace rule.
+  const canonicalSignals = deriveRelevanceSignals(snapshot, {
+    asOf,
+    recentWindowMs: RECENT_WINDOW_MS,
+    limit: Number.MAX_SAFE_INTEGER,
+  });
   const libraryVersions = new Map(
     library.map((row) => [String(row.id), Number(row.version)]),
   );
@@ -226,6 +234,25 @@ export async function loadRelevanceSuggestion(
       (row) => [`event:${String(row.id)}`, date(row.created_at)] as const,
     ),
   ]);
+  const canonicalSignalCurrent = (row: (typeof relevanceDecisions)[number]) =>
+    canonicalSignals.some((candidate) => {
+      if (candidate.id !== String(row.signal_id)) return false;
+      const sourceItemId = candidate.evidence.find(
+        (evidence) => evidence.kind === "library",
+      )?.id;
+      if (!sourceItemId || sourceItemId !== String(row.source_item_id))
+        return false;
+      const sourceItemVersion = libraryVersions.get(sourceItemId);
+      if (
+        sourceItemVersion === undefined ||
+        sourceItemVersion !== Number(row.source_item_version)
+      )
+        return false;
+      return (
+        String(row.evidence_fingerprint ?? "") ===
+        fingerprintForSignal(candidate, sourceVersions)
+      );
+    });
   const hidden = new Set(
     signals
       .filter((signal) => {
@@ -236,8 +263,9 @@ export async function loadRelevanceSuggestion(
           ? libraryVersions.get(currentItemId)
           : undefined;
         if (!currentItemId || currentItemVersion === undefined) return false;
-        return relevanceDecisions.some((row) =>
-          shouldHideRelevanceSuggestion({
+        return relevanceDecisions.some((row) => {
+          const isCanonicalCurrent = canonicalSignalCurrent(row);
+          return shouldHideRelevanceSuggestion({
             decision: String(row.decision),
             cooldownUntil: row.cooldown_until ? date(row.cooldown_until) : null,
             storedFingerprint: String(row.evidence_fingerprint ?? ""),
@@ -246,9 +274,10 @@ export async function loadRelevanceSuggestion(
             currentItemId,
             storedItemVersion: Number(row.source_item_version),
             currentItemVersion,
+            canonicalSignalCurrent: isCanonicalCurrent,
             asOf,
-          }),
-        );
+          });
+        });
       })
       .map((signal) => signal.id),
   );

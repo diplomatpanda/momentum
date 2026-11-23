@@ -557,13 +557,9 @@ export function LibraryScreen({
   const [selectedTab, setTab] = useState<LibraryTab | null>(null);
   const tab =
     savedTab ?? selectedTab ?? (captures.length ? "Browse" : "Discover");
-  const tabs: readonly LibraryTab[] = realOnly
-    ? includeDiscover
-      ? ["Discover", "Browse", "Notes", "Archived", "People"]
-      : ["Browse", "Notes", "Archived", "People"]
-    : includeDiscover
-      ? ["Discover", "Browse", "Notes", "Archived"]
-      : ["Browse", "Notes", "Archived"];
+  const tabs: LibraryTab[] = ["Browse", "Notes", "Archived"];
+  if (!realOnly || includeDiscover) tabs.unshift("Discover");
+  if (realOnly) tabs.push("People");
   const selectTab = (value: LibraryTab) => {
     if (onTabChange) onTabChange(value);
     else setTab(value);
