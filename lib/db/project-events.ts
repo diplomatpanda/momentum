@@ -7,6 +7,7 @@ export async function recordProjectEvent(
   projectId: string,
   type: string,
   payload: Record<string, unknown>,
+  ownerKey = "local",
 ) {
-  await tx`INSERT INTO project_events (id, project_id, event_type, payload, created_at) VALUES (${crypto.randomUUID()}, ${projectId}, ${type}, ${JSON.stringify(payload)}::text::jsonb, ${new Date().toISOString()})`;
+  await tx`INSERT INTO project_events (id, owner_key, project_id, event_type, payload, created_at) VALUES (${crypto.randomUUID()}, ${ownerKey}, ${projectId}, ${type}, ${JSON.stringify(payload)}::text::jsonb, ${new Date().toISOString()})`;
 }

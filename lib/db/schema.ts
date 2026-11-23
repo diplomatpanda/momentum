@@ -330,6 +330,9 @@ export const projects = pgTable("projects", {
   lastDecision: text("last_decision").notNull().default(""),
   nextAction: text("next_action").notNull().default(""),
   checkpointAt: timestamp("checkpoint_at", { withTimezone: true }),
+  sourceTemplateId: uuid("source_template_id"),
+  sourceTemplateKind: text("source_template_kind"),
+  sourceTemplateVersion: integer("source_template_version"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   version: integer("version").notNull().default(1),
@@ -351,7 +354,79 @@ export const quests = pgTable("quests", {
   sourceItemId: uuid("source_item_id"),
   parentQuestId: uuid("parent_quest_id"),
   milestoneId: uuid("milestone_id"),
+  sourceTemplateId: uuid("source_template_id"),
+  sourceTemplateKind: text("source_template_kind"),
+  sourceTemplateVersion: integer("source_template_version"),
 });
+
+export const projectTemplates = pgTable(
+  "project_templates",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ownerRequest: unique().on(table.ownerKey, table.requestId),
+    ownerId: unique().on(table.ownerKey, table.id),
+  }),
+);
+
+export const questTemplates = pgTable(
+  "quest_templates",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull(),
+    projectTemplateId: uuid("project_template_id"),
+    title: text("title").notNull(),
+    notes: text("notes").notNull().default(""),
+    estimateMinutes: integer("estimate_minutes"),
+    blockedReason: text("blocked_reason"),
+    position: integer("position").notNull().default(0),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    ownerRequest: unique().on(table.ownerKey, table.requestId),
+    ownerId: unique().on(table.ownerKey, table.id),
+  }),
+);
+
+export const templateApplyReceipts = pgTable(
+  "template_apply_receipts",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    requestId: uuid("request_id").notNull(),
+    mode: text("mode").notNull(),
+    projectTemplateId: uuid("project_template_id"),
+    questTemplateId: uuid("quest_template_id"),
+    templateVersion: integer("template_version").notNull(),
+    payloadHash: text("payload_hash").notNull(),
+    normalizedPayload: jsonb("normalized_payload")
+      .$type<Record<string, unknown>>()
+      .notNull(),
+    targetProjectId: uuid("target_project_id"),
+    targetProjectVersion: integer("target_project_version"),
+    projectId: uuid("project_id"),
+    questIds: uuid("quest_ids").array().notNull().default([]),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.ownerKey, table.requestId] }),
+    ownerTemplate: index("template_apply_receipts_owner_template_idx").on(
+      table.ownerKey,
+      table.projectTemplateId,
+      table.questTemplateId,
+    ),
+  }),
+);
 
 export const weeklyWeeks = pgTable(
   "weekly_weeks",

@@ -33,6 +33,11 @@ export type Project = {
   createdAt: string;
   updatedAt: string;
   version: number;
+  sourceTemplate: {
+    id: string;
+    kind: "project" | "quest";
+    version: number;
+  } | null;
 };
 
 export type Quest = {
@@ -48,6 +53,11 @@ export type Quest = {
   createdAt: string;
   updatedAt: string;
   version: number;
+  sourceTemplate: {
+    id: string;
+    kind: "project" | "quest";
+    version: number;
+  } | null;
   prerequisites: QuestPrerequisite[];
   prerequisiteBlocked: boolean;
   parentQuestId: string | null;

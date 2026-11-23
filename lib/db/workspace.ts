@@ -64,6 +64,16 @@ function project(row: Row): Project {
     createdAt: date(row.created_at),
     updatedAt: date(row.updated_at),
     version: Number(row.version),
+    sourceTemplate:
+      row.source_template_id &&
+      row.source_template_kind &&
+      row.source_template_version
+        ? {
+            id: String(row.source_template_id),
+            kind: String(row.source_template_kind) as "project" | "quest",
+            version: Number(row.source_template_version),
+          }
+        : null,
   };
 }
 function milestone(row: Row): Milestone {
@@ -281,25 +291,51 @@ export type CreateProjectInput = {
   name: string;
   description?: string;
 };
-export async function createProject(input: CreateProjectInput) {
-  const { sql } = getDb();
+export type TemplateProvenance = {
+  id: string;
+  kind: "project" | "quest";
+  version: number;
+};
+
+type WorkspaceTx = ReturnType<typeof getDb>["sql"];
+
+export async function insertProjectTx(
+  tx: WorkspaceTx,
+  input: CreateProjectInput,
+  ownerKey = "local",
+  provenance: TemplateProvenance | null = null,
+) {
   const now = new Date().toISOString();
   const id = crypto.randomUUID();
-  return sql.begin(async (tx) => {
-    const inserted =
-      await tx`INSERT INTO projects (id, request_id, name, description, created_at, updated_at) VALUES (${id}, ${input.requestId}, ${input.name}, ${input.description ?? ""}, ${now}, ${now}) ON CONFLICT (request_id) DO NOTHING RETURNING *`;
-    if (inserted[0]) {
-      await recordProjectEvent(tx, id, "project_created", { name: input.name });
-      return project(inserted[0]);
-    }
-    const existing =
-      await tx`SELECT * FROM projects WHERE request_id = ${input.requestId}`;
-    if (!existing[0])
-      throw new WorkspaceError("Project request could not be completed.", 409);
-    // Request IDs are idempotency keys. A retry returns the original record,
-    // even when the client has since changed its local draft.
-    return project(existing[0]);
-  });
+  const inserted = await tx`
+    INSERT INTO projects
+      (id, owner_key, request_id, name, description, source_template_id, source_template_kind, source_template_version, created_at, updated_at)
+    VALUES
+      (${id}, ${ownerKey}, ${input.requestId}, ${input.name}, ${input.description ?? ""},
+       ${provenance?.id ?? null}, ${provenance?.kind ?? null}, ${provenance?.version ?? null}, ${now}, ${now})
+    ON CONFLICT (request_id) DO NOTHING
+    RETURNING *
+  `;
+  if (inserted[0]) {
+    await recordProjectEvent(
+      tx,
+      id,
+      "project_created",
+      { name: input.name },
+      ownerKey,
+    );
+    return { entity: project(inserted[0]), created: true };
+  }
+  const existing =
+    await tx`SELECT * FROM projects WHERE owner_key=${ownerKey} AND request_id=${input.requestId}`;
+  if (!existing[0])
+    throw new WorkspaceError("Project request could not be completed.", 409);
+  return { entity: project(existing[0]), created: false };
+}
+
+export async function createProject(input: CreateProjectInput) {
+  const { sql } = getDb();
+  return sql.begin(async (tx) => (await insertProjectTx(tx, input)).entity);
 }
 
 export type CreateQuestInput = {
@@ -312,87 +348,101 @@ export type CreateQuestInput = {
   parentQuestId?: string | null;
   milestoneId?: string | null;
 };
-export async function createQuest(input: CreateQuestInput) {
-  const { sql } = getDb();
-  const now = new Date().toISOString();
-  const id = crypto.randomUUID();
-  return sql.begin(async (tx) => {
-    const existing =
-      await tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
-        FROM quests q
-        LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
-        LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
-        WHERE q.request_id = ${input.requestId}`;
-    if (existing[0]) return mapQuestRow(existing[0]);
-    if ((input.parentQuestId || input.milestoneId) && !input.projectId)
-      throw new WorkspaceError(
-        "Parent quests and milestones require a project.",
-        409,
-      );
-    if (input.projectId) {
-      await lockQuestGraph(tx, [input.projectId]);
-      if (input.parentQuestId) {
-        const [parent] = await tx`
-          SELECT project_id FROM quests
-          WHERE id=${input.parentQuestId} AND owner_key='local' FOR UPDATE
-        `;
-        if (!parent) throw new WorkspaceError("Parent quest not found.", 404);
-        if (String(parent.project_id) !== input.projectId)
-          throw new WorkspaceError(
-            "Parent quests must stay in the same project.",
-            409,
-          );
-      }
-      if (input.milestoneId) {
-        const [target] = await tx`
-          SELECT m.project_id FROM project_milestones m
-          JOIN projects p ON p.id=m.project_id AND p.owner_key='local'
-          WHERE m.id=${input.milestoneId} AND m.owner_key='local' FOR UPDATE OF m
-        `;
-        if (!target) throw new WorkspaceError("Milestone not found.", 404);
-        if (String(target.project_id) !== input.projectId)
-          throw new WorkspaceError(
-            "Milestones must stay in the same project.",
-            409,
-          );
-      }
-      const p =
-        await tx`SELECT state FROM projects WHERE id = ${input.projectId} AND owner_key='local' FOR UPDATE`;
-      if (!p[0]) throw new WorkspaceError("Project not found.", 404);
-      if (p[0].state === "archived")
-        throw new WorkspaceError(
-          "Restore the project before adding quests.",
-          409,
-        );
-    }
-    const inserted =
-      await tx`INSERT INTO quests (id, request_id, project_id, title, notes, estimate_minutes, blocked_reason, parent_quest_id, milestone_id, created_at, updated_at) VALUES (${id}, ${input.requestId}, ${input.projectId ?? null}, ${input.title}, ${input.notes ?? ""}, ${input.estimateMinutes ?? null}, ${input.blockedReason?.trim() || null}, ${input.parentQuestId ?? null}, ${input.milestoneId ?? null}, ${now}, ${now}) ON CONFLICT (request_id) DO NOTHING RETURNING *`;
-    if (inserted[0]) {
-      if (input.projectId)
-        await recordProjectEvent(tx, input.projectId, "quest_created", {
-          questId: id,
-          title: input.title,
-        });
-      const [created] = await tx`
-        SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
-        FROM quests q
-        LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
-        LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
-        WHERE q.id=${id}
-      `;
-      return mapQuestRow(created);
-    }
-    const retry = await tx`
-      SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+export async function insertQuestTx(
+  tx: WorkspaceTx,
+  input: CreateQuestInput,
+  ownerKey = "local",
+  provenance: TemplateProvenance | null = null,
+) {
+  const existing =
+    await tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
       FROM quests q
       LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
       LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
-      WHERE q.request_id = ${input.requestId}
+      WHERE q.owner_key=${ownerKey} AND q.request_id=${input.requestId}`;
+  if (existing[0]) return { entity: mapQuestRow(existing[0]), created: false };
+  if ((input.parentQuestId || input.milestoneId) && !input.projectId)
+    throw new WorkspaceError(
+      "Parent quests and milestones require a project.",
+      409,
+    );
+  if (input.projectId) {
+    await lockQuestGraph(tx, [input.projectId]);
+    if (input.parentQuestId) {
+      const [parent] = await tx`
+        SELECT project_id FROM quests
+        WHERE id=${input.parentQuestId} AND owner_key=${ownerKey} FOR UPDATE
+      `;
+      if (!parent) throw new WorkspaceError("Parent quest not found.", 404);
+      if (String(parent.project_id) !== input.projectId)
+        throw new WorkspaceError(
+          "Parent quests must stay in the same project.",
+          409,
+        );
+    }
+    if (input.milestoneId) {
+      const [target] = await tx`
+        SELECT m.project_id FROM project_milestones m
+        JOIN projects p ON p.id=m.project_id AND p.owner_key=${ownerKey}
+        WHERE m.id=${input.milestoneId} AND m.owner_key=${ownerKey} FOR UPDATE OF m
+      `;
+      if (!target) throw new WorkspaceError("Milestone not found.", 404);
+      if (String(target.project_id) !== input.projectId)
+        throw new WorkspaceError(
+          "Milestones must stay in the same project.",
+          409,
+        );
+    }
+    const p = await tx`
+      SELECT id, state FROM projects
+      WHERE owner_key=${ownerKey} AND id=${input.projectId}
+      FOR UPDATE
     `;
-    if (!retry[0])
-      throw new WorkspaceError("Quest request could not be completed.", 409);
-    return mapQuestRow(retry[0]);
-  });
+    if (!p[0]) throw new WorkspaceError("Project not found.", 404);
+    if (p[0].state === "archived" || p[0].state === "done")
+      throw new WorkspaceError(
+        "Restore the project before adding quests.",
+        409,
+      );
+  }
+  const now = new Date().toISOString();
+  const id = crypto.randomUUID();
+  const inserted = await tx`
+    INSERT INTO quests
+      (id, owner_key, request_id, project_id, title, notes, estimate_minutes, blocked_reason,
+       parent_quest_id, milestone_id, source_template_id, source_template_kind,
+       source_template_version, created_at, updated_at)
+    VALUES
+      (${id}, ${ownerKey}, ${input.requestId}, ${input.projectId ?? null}, ${input.title},
+       ${input.notes ?? ""}, ${input.estimateMinutes ?? null}, ${input.blockedReason?.trim() || null},
+       ${input.parentQuestId ?? null}, ${input.milestoneId ?? null},
+       ${provenance?.id ?? null}, ${provenance?.kind ?? null}, ${provenance?.version ?? null}, ${now}, ${now})
+    ON CONFLICT (request_id) DO NOTHING
+    RETURNING *
+  `;
+  if (inserted[0] && input.projectId)
+    await recordProjectEvent(
+      tx,
+      input.projectId,
+      "quest_created",
+      { questId: id, title: input.title },
+      ownerKey,
+    );
+  const [resolved] = await tx`
+    SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+    FROM quests q
+    LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+    LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+    WHERE q.owner_key=${ownerKey} AND q.request_id=${input.requestId}
+  `;
+  if (!resolved)
+    throw new WorkspaceError("Quest request could not be completed.", 409);
+  return { entity: mapQuestRow(resolved), created: Boolean(inserted[0]) };
+}
+
+export async function createQuest(input: CreateQuestInput) {
+  const { sql } = getDb();
+  return sql.begin(async (tx) => (await insertQuestTx(tx, input)).entity);
 }
 
 export type UpdateProjectInput = {
