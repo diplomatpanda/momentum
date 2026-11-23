@@ -75,10 +75,9 @@ passed. Read-only smoke confirmed the template listings and dialog at
 393px and 1440px, including Escape and focus restoration. Template creation
 and application were exercised on disposable data.
 
-Recurrence remains open. The current portable profile stores
-supported workspace data and rejects existing template state before writing
-a restore. Lossless recovery of template definitions, versions, and receipts
-is the next portability prerequisite for recurrence.
+At this release, recurrence still required recovery of its template
+definitions, versions and receipts. The selected-series profile below
+provided that recovery before recurrence writes were enabled.
 
 ## Portfolio release evidence
 
@@ -101,5 +100,38 @@ per-record conflicts. server_manager PR #56 pins the exact release.
   Portfolio and changed its sort order at 393px and 1440px without
   horizontal overflow. The browser smoke used read-only operations.
 
-M13-02 recurrence and the corresponding M13-04 review remain open.
-M20 tracks deterministic portability of nonempty Portfolio state.
+## Recurrence and milestone completion
+
+M13 is complete. Momentum PR #136 delivered M13-02 recurrence and
+M13-04 review on app commit `653c07fb8b500386f47601e79fe42ddfa0521c22`.
+server_manager PR #63 pins the release and verifies migration
+`0028_recurrence` alongside the existing `0036_gallery_occurrences`.
+
+In Quests, open **Recurrence** to preview a schedule from a reviewed project
+or quest template. Confirm one date to create an instance, skip it, or
+reschedule it. Editing a series changes future previews while recorded
+dates, template pins and history stay linked to their original records.
+Generated work uses the normal assignment flow.
+
+- **Fixture.** Both application verification commands passed on the exact
+  released tree with 511 browser, 126 storage and 31 worker passes.
+  Database tests covered stale previews, retries after lost responses,
+  concurrent date collisions, rollback of an interrupted transaction and
+  rescheduling against run admission. Responsive review covered 320px,
+  393px and desktop, including Axe, focus, blocked dates, and the
+  prerequisite, grouping, template, board/list and Portfolio journeys.
+- **Selected recovery.** Project and project-linked quest series created
+  with the app’s recurrence commands round-tripped to clean disposable
+  PostgreSQL databases.
+  The packaged non-root export and dry run passed. Exact replay verified
+  historical template pins, canonical links, occurrence dates and original
+  receipts. Project and imported-gallery recovery tests also passed.
+- **Rollout.** The previous image served a disposable workspace containing
+  materialized recurrence records and both migrations. Live Unraid passed
+  all seven service health checks, pre- and post-release backup restore
+  drills, package checksum checks, and private read-only browser smoke at
+  393px and 1440px.
+
+The [recurrence recovery contract](m13-02-recurrence-recovery-schema-gate.md)
+defines the selected-series bundle. Wider M20 record families and accepted
+M26 vault pilot recovery remain separate.
