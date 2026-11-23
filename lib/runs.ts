@@ -116,6 +116,11 @@ export type RunDetail = {
     decidedAt: string | null;
   } | null;
   workerAvailable: boolean;
+  recovery: {
+    lastConfirmedEvent: { type: string; createdAt: string } | null;
+    stopReason: string;
+    nextAction: "wait_for_cleanup" | "wait_for_worker" | "retry" | "open_quest";
+  } | null;
 };
 
 export type AssignmentOptions = {
