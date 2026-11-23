@@ -68,8 +68,10 @@ test("refreshes a stale direct run decision without retrying or changing the art
     await expect(accept).toBeVisible();
     await expect(staleAccept).toBeVisible();
 
-    await accept.click();
+    await accept.focus();
+    await accept.press("Enter");
     await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+    await expect(page.locator(".simulation-status")).toBeFocused();
 
     await staleAccept.focus();
     await staleAccept.press("Enter");

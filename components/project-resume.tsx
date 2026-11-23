@@ -109,6 +109,7 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
     project: Project;
   } | null>(null);
   const [conflict, setConflict] = useState<Project | null>(null);
+  const [resumedVersion, setResumedVersion] = useState<number | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const opener = edit?.opener;
   const close = useCallback(() => {
@@ -120,6 +121,8 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
   const router = useRouter();
   const mutation = useWorkspaceWrite();
   const checkpoint = project.checkpoint;
+  const resumedHere =
+    project.state === "active" && resumedVersion === project.version;
   const endpoint = `/api/projects/${project.id}`;
   const latest =
     conflict && (project.version > conflict.version ? project : conflict);
@@ -151,10 +154,15 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
                 disabled={mutation.pending}
                 onClick={() =>
                   void mutation.save(async () => {
-                    await workspaceWrite(endpoint, "PATCH", {
-                      action: "resume",
-                      version: project.version,
-                    });
+                    const result: { project: Project } = await workspaceWrite(
+                      endpoint,
+                      "PATCH",
+                      {
+                        action: "resume",
+                        version: project.version,
+                      },
+                    );
+                    setResumedVersion(result.project.version);
                     heading.current?.focus();
                     router.refresh();
                   })
@@ -166,6 +174,9 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           </div>
         )}
       </div>
+      <p className={resumedHere ? "form-note" : "sr-only"} role="status">
+        {resumedHere ? "Project is now active." : ""}
+      </p>
       {mutation.error && (
         <p className="workspace-notice" role="alert">
           {mutation.error}

@@ -70,6 +70,8 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/capture");
+    const liveStatus = page.getByRole("status");
+    const initialStatus = await liveStatus.elementHandle();
     await page
       .getByLabel("What did you find?")
       .fill("draft with an invalid ack");
@@ -91,6 +93,12 @@ test.describe("M10 capture recovery", () => {
     response = "valid";
     await page.getByRole("button", { name: "Retry save" }).click();
     await expect(page.getByRole("status")).toContainText("Saved to Library");
+    expect(
+      await liveStatus.evaluate(
+        (node, initial) => node === initial,
+        initialStatus,
+      ),
+    ).toBe(true);
     expect(await outboxCount(page)).toBe(0);
     expect(requestIds).toHaveLength(3);
     expect(new Set(requestIds).size).toBe(1);
