@@ -5,6 +5,7 @@ import test from "node:test";
 
 import { encodePeopleProfile } from "../scripts/m25-people-profile.mjs";
 import {
+  publishPeopleProfileBundle,
   preparePeopleProfileRestore,
   readPeopleProfileBundle,
 } from "../scripts/m25-people-profile-restore.mjs";
@@ -40,4 +41,21 @@ test("named People restore validates a bundle before returning the attested plan
 
 test("named People restore rejects relative bundle paths", async () => {
   await assert.rejects(() => readPeopleProfileBundle("bundle.json"), { code: "invalid_bundle_path" });
+});
+
+test("People profile publish uses an atomic owner-export destination", { skip: process.platform !== "linux" }, async () => {
+  const root = await mkdtemp(join(process.env.TEMP ?? process.cwd(), "m25-people-publish-"));
+  try {
+    const exportRoot = join(root, "exports");
+    const assetRoot = join(root, "assets");
+    const output = join(exportRoot, "people-v1");
+    await (await import("node:fs/promises")).mkdir(exportRoot);
+    await (await import("node:fs/promises")).mkdir(assetRoot);
+    const result = await publishPeopleProfileBundle({ profile: bundle(), exportRoot, output, assetRoot, generatedAt: "2026-11-24T12:00:00.000Z", sourceMigrations: ["0021_people_identity", "0024_people_interactions"] });
+    assert.equal(result.mode, "exported");
+    const restored = await readPeopleProfileBundle(output);
+    assert.equal(restored.profile.id, "m25.people-recovery");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
