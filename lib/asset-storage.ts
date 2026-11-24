@@ -610,6 +610,55 @@ function validateStagingName(stagingName: string, checksum: string) {
     );
 }
 
+async function recoverLinkedPublication(
+  stagingPath: string,
+  destination: string,
+  checksum: string,
+  maxBytes: number,
+) {
+  let stagingEntry;
+  let destinationEntry;
+  try {
+    stagingEntry = await lstat(stagingPath);
+    destinationEntry = await lstat(destination);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  if (
+    stagingEntry.isSymbolicLink() ||
+    destinationEntry.isSymbolicLink() ||
+    !stagingEntry.isFile() ||
+    !destinationEntry.isFile() ||
+    stagingEntry.nlink !== 2 ||
+    destinationEntry.nlink !== 2 ||
+    stagingEntry.dev !== destinationEntry.dev ||
+    stagingEntry.ino !== destinationEntry.ino
+  )
+    return false;
+
+  const verified = await openVerifiedAsset(
+    stagingPath,
+    checksum,
+    maxBytes,
+    undefined,
+    undefined,
+    true,
+  );
+  await closeVerifiedAsset(verified);
+  try {
+    await rm(stagingPath, { force: false });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  await syncDirectory(path.dirname(stagingPath));
+  await syncDirectory(path.dirname(destination));
+  await closeVerifiedAsset(
+    await openVerifiedAsset(destination, checksum, maxBytes),
+  );
+  return true;
+}
+
 export async function stageAssetBytes(
   bytes: Uint8Array,
   expectedChecksum?: string,
@@ -736,6 +785,21 @@ export async function publishStagedAsset(
   validateStagingName(publication.stagingName, publication.checksum);
   await assertNoSymlinkAncestors(root);
   const stagingPath = path.join(root, ".staging", publication.stagingName);
+  if (
+    await recoverLinkedPublication(
+      stagingPath,
+      destination,
+      publication.checksum,
+      assetMaxBytes(),
+    )
+  ) {
+    return {
+      ...publication,
+      path: destination,
+      stagingName: null,
+      state: "published",
+    };
+  }
   try {
     await closeVerifiedAsset(
       await openVerifiedAsset(

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { link, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -162,6 +170,29 @@ test("M24 publication replays valid stages and tolerates concurrent publish", as
     Buffer.from(await readPublishedAsset(checksum)),
     Buffer.from(bytes),
   );
+});
+
+test("M24 publication recovers a crash after linking the stage", async (t) => {
+  const root = await mkdtemp(
+    path.join(os.tmpdir(), "momentum-m24-link-recovery-"),
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = root;
+  process.env.MOMENTUM_ASSET_MAX_BYTES = "64";
+  const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 7]);
+  const staged = await stageAssetBytes(bytes);
+  const stagePath = path.join(root, ".staging", staged.stagingName);
+  await link(stagePath, staged.path);
+  const replayed = await publishStagedAsset(staged);
+  assert.equal(replayed.state, "published");
+  assert.equal(replayed.stagingName, null);
+  assert.deepEqual(
+    Buffer.from(await readPublishedAsset(staged.checksum)),
+    Buffer.from(bytes),
+  );
+  await assert.rejects(() => lstat(stagePath), {
+    code: "ENOENT",
+  });
 });
 
 test("M24 classifies an interrupted complete staging file without publishing a direct blob", async (t) => {
