@@ -5,8 +5,23 @@ export const PEOPLE_PROFILE_VERSION = 1;
 export const PEOPLE_PROFILE_RECORD_TYPES = Object.freeze([
   "person",
   "person_alias",
+  "person_field_source",
   "person_version",
   "person_source_tuple",
+  "person_merge_candidate",
+  "person_identity_decision",
+  "content_item",
+  "project",
+  "milestone",
+  "quest",
+  "note_relation",
+  "attachment",
+  "person_interaction",
+  "person_interaction_version",
+  "person_interaction_source",
+  "person_relationship",
+  "person_relationship_removal",
+  "person_follow_up_action",
 ]);
 export const MAX_CONTACT_CHANNELS = 100;
 export const MAX_CONTACT_STRING_LENGTH = 2000;
@@ -63,6 +78,51 @@ const SOURCE_TUPLE_FIELDS = [
   "sourceChecksumSha256",
   "sourceLocator",
 ];
+const PERSON_FIELD_SOURCE_FIELDS = [
+  "id", "ownerKey", "personId", "fieldName", "fieldKey", "sourceItemId",
+  "sourceItemVersion", "sourceChecksumSha256", "sourceChecksumStatus",
+  "sourceLocator", "createdAt",
+];
+const PERSON_MERGE_CANDIDATE_FIELDS = [
+  "id", "ownerKey", "leftPersonId", "rightPersonId", "evidence", "status",
+  "version", "decidedAt", "createdAt", "updatedAt",
+];
+const PERSON_IDENTITY_DECISION_FIELDS = [
+  "id", "ownerKey", "candidateId", "requestId", "fromStatus", "toStatus",
+  "candidateVersion", "decidedAt",
+];
+const INTERACTION_FIELDS = [
+  "id", "ownerKey", "requestId", "requestPayloadHash", "personId",
+  "occurredAt", "summary", "channel", "followUpOn", "followUpStatus",
+  "followUpSnoozedUntil", "followUpCompletedAt", "sourceItemId",
+  "sourceItemVersion", "version", "createdAt", "updatedAt",
+];
+const INTERACTION_VERSION_FIELDS = [
+  "id", "ownerKey", "interactionId", "version", "occurredAt", "summary",
+  "channel", "followUpOn", "followUpStatus", "followUpSnoozedUntil",
+  "followUpCompletedAt", "sourceItemId", "sourceItemVersion", "recordedAt",
+];
+const INTERACTION_SOURCE_FIELDS = [
+  "id", "ownerKey", "interactionId", "fieldName", "fieldKey", "sourceItemId",
+  "sourceItemVersion", "sourceLocator", "importBatchKey", "recordedAt",
+];
+const RELATIONSHIP_FIELDS = [
+  "id", "ownerKey", "requestId", "personId", "libraryItemId", "projectId",
+  "questId", "version", "removedAt", "removedRequestId", "createdAt",
+  "updatedAt",
+];
+const RELATIONSHIP_REMOVAL_FIELDS = [
+  "id", "ownerKey", "relationshipId", "relationshipVersion", "requestId",
+  "removedAt",
+];
+const FOLLOW_UP_ACTION_FIELDS = [
+  "id", "ownerKey", "personId", "interactionId", "requestId", "action",
+  "expectedVersion", "expectedFollowUpOn", "expectedSnoozedUntil",
+  "requestedFollowUpOn", "requestedSnoozedUntil", "resultingVersion",
+  "fromStatus", "toStatus", "fromFollowUpOn", "toFollowUpOn", "snoozedUntil",
+  "payloadHash", "resultChecksum", "resultCreatedAt", "resultUpdatedAt",
+  "calendarOn", "recordedAt",
+];
 
 export class PeopleProfileError extends Error {
   constructor(code, message) {
@@ -70,6 +130,31 @@ export class PeopleProfileError extends Error {
     this.name = "PeopleProfileError";
     this.code = code;
   }
+}
+
+/** Normalize the owner-approved, explicit People selection before any read. */
+export function peopleRecoverySelection({ personIds, includePrivateContacts = false }) {
+  if (typeof includePrivateContacts !== "boolean")
+    fail("invalid_contact_mode", "private contact mode must be boolean");
+  if (!Array.isArray(personIds) || personIds.length === 0)
+    fail("invalid_selection", "People recovery requires explicit person IDs");
+  const ids = personIds.map((value) => id(value, "selection.personId"));
+  if (new Set(ids).size !== ids.length)
+    fail("invalid_selection", "People selection must contain unique IDs");
+  return { kind: "people", personIds: [...ids].sort(), includePrivateContacts };
+}
+
+/** Return the immutable insertion order used by a named restore transaction. */
+export function peopleRecoveryRestorePlan(bundle) {
+  validatePeopleProfile(bundle);
+  const grouped = new Map(PEOPLE_PROFILE_RECORD_TYPES.map((type) => [type, []]));
+  for (const row of bundle.records) grouped.get(row.type).push(row);
+  return {
+    profile: bundle.profile,
+    transactionSetting: "momentum.follow_up_writer=m25_restore",
+    recordOrder: [...PEOPLE_PROFILE_RECORD_TYPES],
+    rows: PEOPLE_PROFILE_RECORD_TYPES.flatMap((type) => grouped.get(type)),
+  };
 }
 
 function fail(code, message) {
@@ -132,6 +217,32 @@ function text(value, label, { empty = true } = {}) {
 function nullableText(value, label) {
   if (value !== null && typeof value !== "string")
     fail("invalid_record", `${label} must be text or null`);
+  return value;
+}
+
+function civilDate(value, label, { nullable = true } = {}) {
+  if (value === null && nullable) return null;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    fail("invalid_record", `${label} must be an ISO civil date or null`);
+  const parsed = Date.parse(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsed)) fail("invalid_record", `${label} is not a date`);
+  return value;
+}
+
+function nullableTimestamp(value, label) {
+  return value === null ? null : timestamp(value, label);
+}
+
+function hash(value, label) {
+  if (typeof value !== "string" || !SHA256.test(value))
+    fail("invalid_record", `${label} must be lowercase SHA-256`);
+  return value.toLowerCase();
+}
+
+function boundedJson(value, label, maxBytes = 64 * 1024) {
+  const encoded = canonicalJson(value);
+  if (Buffer.byteLength(encoded, "utf8") > maxBytes)
+    fail("invalid_record", `${label} exceeds its bound`);
   return value;
 }
 
@@ -355,6 +466,197 @@ function normalizeSourceTuple(
   };
 }
 
+function normalizePersonFieldSource(value) {
+  exactKeys(value, PERSON_FIELD_SOURCE_FIELDS, "person_field_source");
+  owner(value.ownerKey, "person_field_source.ownerKey");
+  const result = {
+    ...value,
+    id: id(value.id, "person_field_source.id"),
+    personId: id(value.personId, "person_field_source.personId"),
+    sourceItemId: id(value.sourceItemId, "person_field_source.sourceItemId"),
+    sourceItemVersion:
+      value.sourceItemVersion === null
+        ? null
+        : positiveInteger(value.sourceItemVersion, "person_field_source.sourceItemVersion"),
+    sourceChecksumSha256:
+      value.sourceChecksumSha256 === null ? null : hash(value.sourceChecksumSha256, "person_field_source.sourceChecksumSha256"),
+    sourceChecksumStatus: value.sourceChecksumStatus,
+    createdAt: timestamp(value.createdAt, "person_field_source.createdAt"),
+  };
+  text(result.fieldName, "person_field_source.fieldName", { empty: false });
+  nullableText(result.fieldKey, "person_field_source.fieldKey");
+  nullableText(result.sourceLocator, "person_field_source.sourceLocator");
+  if (!["known", "unknown"].includes(result.sourceChecksumStatus))
+    fail("invalid_record", "person_field_source checksum status is invalid");
+  if (result.sourceChecksumStatus === "unknown" && result.sourceChecksumSha256 !== null)
+    fail("invalid_record", "unknown historical checksum must remain null");
+  if (result.sourceChecksumStatus === "known" && result.sourceChecksumSha256 === null)
+    fail("invalid_record", "known historical checksum cannot be null");
+  return result;
+}
+
+function normalizeMergeCandidate(value) {
+  exactKeys(value, PERSON_MERGE_CANDIDATE_FIELDS, "person_merge_candidate");
+  owner(value.ownerKey, "person_merge_candidate.ownerKey");
+  const result = {
+    ...value,
+    id: id(value.id, "person_merge_candidate.id"),
+    leftPersonId: id(value.leftPersonId, "person_merge_candidate.leftPersonId"),
+    rightPersonId: id(value.rightPersonId, "person_merge_candidate.rightPersonId"),
+    evidence: boundedJson(value.evidence, "person_merge_candidate.evidence"),
+    version: positiveInteger(value.version, "person_merge_candidate.version"),
+    decidedAt: nullableTimestamp(value.decidedAt, "person_merge_candidate.decidedAt"),
+    createdAt: timestamp(value.createdAt, "person_merge_candidate.createdAt"),
+    updatedAt: timestamp(value.updatedAt, "person_merge_candidate.updatedAt"),
+  };
+  if (result.leftPersonId >= result.rightPersonId)
+    fail("invalid_record", "merge candidate endpoints must be canonical and distinct");
+  if (!["pending", "keep_separate", "approval_for_later_merge"].includes(result.status))
+    fail("invalid_record", "merge candidate status is invalid");
+  return result;
+}
+
+function normalizeIdentityDecision(value) {
+  exactKeys(value, PERSON_IDENTITY_DECISION_FIELDS, "person_identity_decision");
+  owner(value.ownerKey, "person_identity_decision.ownerKey");
+  const result = {
+    ...value,
+    id: id(value.id, "person_identity_decision.id"),
+    candidateId: id(value.candidateId, "person_identity_decision.candidateId"),
+    requestId: id(value.requestId, "person_identity_decision.requestId"),
+    candidateVersion: positiveInteger(value.candidateVersion, "person_identity_decision.candidateVersion"),
+    decidedAt: timestamp(value.decidedAt, "person_identity_decision.decidedAt"),
+  };
+  if (!["pending", "keep_separate", "approval_for_later_merge"].includes(result.fromStatus) ||
+      !["keep_separate", "approval_for_later_merge"].includes(result.toStatus))
+    fail("invalid_record", "identity decision status is invalid");
+  return result;
+}
+
+function normalizeInteraction(value) {
+  exactKeys(value, INTERACTION_FIELDS, "person_interaction");
+  owner(value.ownerKey, "person_interaction.ownerKey");
+  const result = {
+    ...value,
+    id: id(value.id, "person_interaction.id"),
+    requestId: id(value.requestId, "person_interaction.requestId"),
+    personId: id(value.personId, "person_interaction.personId"),
+    requestPayloadHash: hash(value.requestPayloadHash, "person_interaction.requestPayloadHash"),
+    occurredAt: timestamp(value.occurredAt, "person_interaction.occurredAt"),
+    followUpOn: civilDate(value.followUpOn, "person_interaction.followUpOn"),
+    followUpSnoozedUntil: civilDate(value.followUpSnoozedUntil, "person_interaction.followUpSnoozedUntil"),
+    followUpCompletedAt: nullableTimestamp(value.followUpCompletedAt, "person_interaction.followUpCompletedAt"),
+    sourceItemId: value.sourceItemId === null ? null : id(value.sourceItemId, "person_interaction.sourceItemId"),
+    sourceItemVersion: value.sourceItemVersion === null ? null : positiveInteger(value.sourceItemVersion, "person_interaction.sourceItemVersion"),
+    version: positiveInteger(value.version, "person_interaction.version"),
+    createdAt: timestamp(value.createdAt, "person_interaction.createdAt"),
+    updatedAt: timestamp(value.updatedAt, "person_interaction.updatedAt"),
+  };
+  text(result.summary, "person_interaction.summary", { empty: false });
+  text(result.channel, "person_interaction.channel", { empty: false });
+  if (!["none", "pending", "snoozed", "completed"].includes(result.followUpStatus))
+    fail("invalid_record", "interaction follow-up status is invalid");
+  if ((result.sourceItemId === null) !== (result.sourceItemVersion === null))
+    fail("invalid_record", "interaction source pair must be all-or-none");
+  return result;
+}
+
+function normalizeInteractionVersion(value) {
+  exactKeys(value, INTERACTION_VERSION_FIELDS, "person_interaction_version");
+  owner(value.ownerKey, "person_interaction_version.ownerKey");
+  const result = {
+    ...value,
+    id: id(value.id, "person_interaction_version.id"),
+    interactionId: id(value.interactionId, "person_interaction_version.interactionId"),
+    version: positiveInteger(value.version, "person_interaction_version.version"),
+    occurredAt: timestamp(value.occurredAt, "person_interaction_version.occurredAt"),
+    followUpOn: civilDate(value.followUpOn, "person_interaction_version.followUpOn"),
+    followUpSnoozedUntil: civilDate(value.followUpSnoozedUntil, "person_interaction_version.followUpSnoozedUntil"),
+    followUpCompletedAt: nullableTimestamp(value.followUpCompletedAt, "person_interaction_version.followUpCompletedAt"),
+    sourceItemId: value.sourceItemId === null ? null : id(value.sourceItemId, "person_interaction_version.sourceItemId"),
+    sourceItemVersion: value.sourceItemVersion === null ? null : positiveInteger(value.sourceItemVersion, "person_interaction_version.sourceItemVersion"),
+    recordedAt: timestamp(value.recordedAt, "person_interaction_version.recordedAt"),
+  };
+  text(result.summary, "person_interaction_version.summary", { empty: false });
+  text(result.channel, "person_interaction_version.channel", { empty: false });
+  if (!["none", "pending", "snoozed", "completed"].includes(result.followUpStatus))
+    fail("invalid_record", "interaction version follow-up status is invalid");
+  if ((result.sourceItemId === null) !== (result.sourceItemVersion === null))
+    fail("invalid_record", "interaction version source pair must be all-or-none");
+  return result;
+}
+
+function normalizeInteractionSource(value) {
+  exactKeys(value, INTERACTION_SOURCE_FIELDS, "person_interaction_source");
+  owner(value.ownerKey, "person_interaction_source.ownerKey");
+  return {
+    ...value,
+    id: id(value.id, "person_interaction_source.id"),
+    interactionId: id(value.interactionId, "person_interaction_source.interactionId"),
+    fieldName: text(value.fieldName, "person_interaction_source.fieldName", { empty: false }),
+    fieldKey: text(value.fieldKey, "person_interaction_source.fieldKey"),
+    sourceItemId: id(value.sourceItemId, "person_interaction_source.sourceItemId"),
+    sourceItemVersion: positiveInteger(value.sourceItemVersion, "person_interaction_source.sourceItemVersion"),
+    sourceLocator: text(value.sourceLocator, "person_interaction_source.sourceLocator"),
+    importBatchKey: nullableText(value.importBatchKey, "person_interaction_source.importBatchKey"),
+    recordedAt: timestamp(value.recordedAt, "person_interaction_source.recordedAt"),
+  };
+}
+
+function normalizeRelationship(value) {
+  exactKeys(value, RELATIONSHIP_FIELDS, "person_relationship");
+  owner(value.ownerKey, "person_relationship.ownerKey");
+  const targetCount = [value.libraryItemId, value.projectId, value.questId].filter((x) => x !== null).length;
+  if (targetCount !== 1) fail("invalid_record", "relationship must have exactly one target");
+  return {
+    ...value,
+    id: id(value.id, "person_relationship.id"), requestId: id(value.requestId, "person_relationship.requestId"),
+    personId: id(value.personId, "person_relationship.personId"),
+    libraryItemId: value.libraryItemId === null ? null : id(value.libraryItemId, "person_relationship.libraryItemId"),
+    projectId: value.projectId === null ? null : id(value.projectId, "person_relationship.projectId"),
+    questId: value.questId === null ? null : id(value.questId, "person_relationship.questId"),
+    version: positiveInteger(value.version, "person_relationship.version"),
+    removedAt: nullableTimestamp(value.removedAt, "person_relationship.removedAt"),
+    removedRequestId: value.removedRequestId === null ? null : id(value.removedRequestId, "person_relationship.removedRequestId"),
+    createdAt: timestamp(value.createdAt, "person_relationship.createdAt"), updatedAt: timestamp(value.updatedAt, "person_relationship.updatedAt"),
+  };
+}
+
+function normalizeRelationshipRemoval(value) {
+  exactKeys(value, RELATIONSHIP_REMOVAL_FIELDS, "person_relationship_removal");
+  owner(value.ownerKey, "person_relationship_removal.ownerKey");
+  return {
+    ...value,
+    id: id(value.id, "person_relationship_removal.id"), relationshipId: id(value.relationshipId, "person_relationship_removal.relationshipId"),
+    relationshipVersion: positiveInteger(value.relationshipVersion, "person_relationship_removal.relationshipVersion"),
+    requestId: id(value.requestId, "person_relationship_removal.requestId"), removedAt: timestamp(value.removedAt, "person_relationship_removal.removedAt"),
+  };
+}
+
+function normalizeFollowUpAction(value) {
+  exactKeys(value, FOLLOW_UP_ACTION_FIELDS, "person_follow_up_action");
+  owner(value.ownerKey, "person_follow_up_action.ownerKey");
+  const result = {
+    ...value,
+    id: id(value.id, "person_follow_up_action.id"), personId: id(value.personId, "person_follow_up_action.personId"), interactionId: id(value.interactionId, "person_follow_up_action.interactionId"), requestId: id(value.requestId, "person_follow_up_action.requestId"),
+    expectedVersion: positiveInteger(value.expectedVersion, "person_follow_up_action.expectedVersion"), resultingVersion: positiveInteger(value.resultingVersion, "person_follow_up_action.resultingVersion"),
+    expectedFollowUpOn: civilDate(value.expectedFollowUpOn, "person_follow_up_action.expectedFollowUpOn"), expectedSnoozedUntil: civilDate(value.expectedSnoozedUntil, "person_follow_up_action.expectedSnoozedUntil"), requestedFollowUpOn: civilDate(value.requestedFollowUpOn, "person_follow_up_action.requestedFollowUpOn"), requestedSnoozedUntil: civilDate(value.requestedSnoozedUntil, "person_follow_up_action.requestedSnoozedUntil"), fromFollowUpOn: civilDate(value.fromFollowUpOn, "person_follow_up_action.fromFollowUpOn"), toFollowUpOn: civilDate(value.toFollowUpOn, "person_follow_up_action.toFollowUpOn"), snoozedUntil: civilDate(value.snoozedUntil, "person_follow_up_action.snoozedUntil"), calendarOn: civilDate(value.calendarOn, "person_follow_up_action.calendarOn", { nullable: false }),
+    payloadHash: hash(value.payloadHash, "person_follow_up_action.payloadHash"), resultChecksum: hash(value.resultChecksum, "person_follow_up_action.resultChecksum"),
+    resultCreatedAt: timestamp(value.resultCreatedAt, "person_follow_up_action.resultCreatedAt"), resultUpdatedAt: timestamp(value.resultUpdatedAt, "person_follow_up_action.resultUpdatedAt"), recordedAt: timestamp(value.recordedAt, "person_follow_up_action.recordedAt"),
+  };
+  if (!["snooze", "complete", "reschedule"].includes(result.action)) fail("invalid_record", "follow-up action is invalid");
+  if (!["none", "pending", "snoozed", "completed"].includes(result.fromStatus) || !["none", "pending", "snoozed", "completed"].includes(result.toStatus)) fail("invalid_record", "follow-up receipt status is invalid");
+  if (result.resultingVersion !== result.expectedVersion + 1) fail("invalid_record", "follow-up receipt version is not contiguous");
+  return result;
+}
+
+function normalizeLinkedRecord(type, value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail("invalid_record", `${type} must be an object`);
+  const normalized = { ...value, id: id(value.id, `${type}.id`), ownerKey: OWNER_KEY };
+  if (Object.keys(normalized).length > 96 || Buffer.byteLength(canonicalJson(normalized), "utf8") > 256 * 1024) fail("invalid_record", `${type} exceeds its bound`);
+  return normalized;
+}
+
 function record(type, value) {
   const body = { ...value };
   return {
@@ -381,6 +683,9 @@ function sortRecords(records) {
     (left, right) =>
       order.get(left.type) - order.get(right.type) ||
       left.record.personId?.localeCompare(right.record.personId ?? "") ||
+      left.record.interactionId?.localeCompare(right.record.interactionId ?? "") ||
+      left.record.relationshipId?.localeCompare(right.record.relationshipId ?? "") ||
+      left.record.candidateId?.localeCompare(right.record.candidateId ?? "") ||
       (left.type === "person_alias" && right.type === "person_alias"
         ? left.record.normalizedAlias.localeCompare(
             right.record.normalizedAlias,
@@ -389,6 +694,89 @@ function sortRecords(records) {
       (left.record.version ?? 0) - (right.record.version ?? 0) ||
       left.id.localeCompare(right.id),
   );
+}
+
+function normalizeExtraRecords({
+  personFieldSources = [], personMergeCandidates = [], personIdentityDecisions = [],
+  interactions = [], interactionVersions = [], interactionSources = [],
+  relationships = [], relationshipRemovals = [], followUpActions = [], linkedRecords = [],
+  contentItems = [], projects = [], milestones = [], quests = [], noteRelations = [], attachments = [],
+}) {
+  const extras = [
+    ...personFieldSources.map(normalizePersonFieldSource).map((row) => ["person_field_source", row]),
+    ...personMergeCandidates.map(normalizeMergeCandidate).map((row) => ["person_merge_candidate", row]),
+    ...personIdentityDecisions.map(normalizeIdentityDecision).map((row) => ["person_identity_decision", row]),
+    ...contentItems.map((row) => ["content_item", normalizeLinkedRecord("content_item", row)]),
+    ...projects.map((row) => ["project", normalizeLinkedRecord("project", row)]),
+    ...milestones.map((row) => ["milestone", normalizeLinkedRecord("milestone", row)]),
+    ...quests.map((row) => ["quest", normalizeLinkedRecord("quest", row)]),
+    ...noteRelations.map((row) => ["note_relation", normalizeLinkedRecord("note_relation", row)]),
+    ...attachments.map((row) => ["attachment", normalizeLinkedRecord("attachment", row)]),
+    ...interactions.map(normalizeInteraction).map((row) => ["person_interaction", row]),
+    ...interactionVersions.map(normalizeInteractionVersion).map((row) => ["person_interaction_version", row]),
+    ...interactionSources.map(normalizeInteractionSource).map((row) => ["person_interaction_source", row]),
+    ...relationships.map(normalizeRelationship).map((row) => ["person_relationship", row]),
+    ...relationshipRemovals.map(normalizeRelationshipRemoval).map((row) => ["person_relationship_removal", row]),
+    ...followUpActions.map(normalizeFollowUpAction).map((row) => ["person_follow_up_action", row]),
+    ...linkedRecords.map((row) => {
+      if (!row || typeof row.type !== "string" || !PEOPLE_PROFILE_RECORD_TYPES.includes(row.type)) fail("unsupported_record_type", "linked record type is unsupported");
+      if (["person", "person_alias", "person_version", "person_source_tuple"].includes(row.type)) fail("invalid_record", "linked record collides with People identity family");
+      return [row.type, normalizeLinkedRecord(row.type, row.record ?? row)];
+    }),
+  ];
+  return extras;
+}
+
+function normalizeRecordByType(type, value) {
+  if (type === "person") return normalizePerson(value);
+  if (type === "person_alias") return normalizePersonAlias(value);
+  if (type === "person_version") return normalizePersonVersion(value);
+  if (type === "person_source_tuple") return normalizeSourceTuple(value, [], { requireCurrent: false });
+  if (type === "person_field_source") return normalizePersonFieldSource(value);
+  if (type === "person_merge_candidate") return normalizeMergeCandidate(value);
+  if (type === "person_identity_decision") return normalizeIdentityDecision(value);
+  if (type === "person_interaction") return normalizeInteraction(value);
+  if (type === "person_interaction_version") return normalizeInteractionVersion(value);
+  if (type === "person_interaction_source") return normalizeInteractionSource(value);
+  if (type === "person_relationship") return normalizeRelationship(value);
+  if (type === "person_relationship_removal") return normalizeRelationshipRemoval(value);
+  if (type === "person_follow_up_action") return normalizeFollowUpAction(value);
+  if (PEOPLE_PROFILE_RECORD_TYPES.includes(type)) return normalizeLinkedRecord(type, value);
+  fail("unsupported_record_type", `People record type ${type} is unsupported`);
+}
+
+function assertExtraClosure(records, selected, includePrivateContacts) {
+  const byType = new Map();
+  for (const row of records) {
+    const list = byType.get(row.type) ?? [];
+    list.push(row.record);
+    byType.set(row.type, list);
+  }
+  const people = new Set((byType.get("person") ?? []).map((row) => row.id));
+  const candidates = byType.get("person_merge_candidate") ?? [];
+  for (const candidate of candidates) {
+    if (!selected.has(candidate.leftPersonId) || !selected.has(candidate.rightPersonId))
+      fail("selection_incomplete", "dedupe candidate requires both people explicitly selected");
+  }
+  const candidateIds = new Set(candidates.map((row) => row.id));
+  for (const decision of byType.get("person_identity_decision") ?? [])
+    if (!candidateIds.has(decision.candidateId)) fail("selection_incomplete", "identity decision requires its candidate");
+  for (const row of [...(byType.get("person_field_source") ?? []), ...(byType.get("person_source_tuple") ?? [])])
+    if (!people.has(row.personId)) fail("selection_incomplete", "People provenance is outside the selected closure");
+  const interactions = new Set((byType.get("person_interaction") ?? []).map((row) => row.id));
+  for (const row of byType.get("person_interaction_version") ?? []) if (!interactions.has(row.interactionId)) fail("selection_incomplete", "interaction history requires its interaction");
+  for (const row of byType.get("person_interaction_source") ?? []) if (!interactions.has(row.interactionId)) fail("selection_incomplete", "interaction source requires its interaction");
+  const relationships = new Set((byType.get("person_relationship") ?? []).map((row) => row.id));
+  for (const row of byType.get("person_relationship_removal") ?? []) if (!relationships.has(row.relationshipId)) fail("selection_incomplete", "relationship removal requires its relationship");
+  for (const row of byType.get("person_follow_up_action") ?? []) if (!interactions.has(row.interactionId)) fail("selection_incomplete", "follow-up receipt requires its interaction");
+  for (const row of byType.get("person_relationship") ?? []) {
+    if (!people.has(row.personId)) fail("selection_incomplete", "relationship person is outside the selection");
+    const target = row.libraryItemId ?? row.projectId ?? row.questId;
+    const type = row.libraryItemId ? "content_item" : row.projectId ? "project" : "quest";
+    if (!new Set((byType.get(type) ?? []).map((entry) => entry.id)).has(target)) fail("selection_incomplete", "relationship target is outside the bounded canonical closure");
+    if ((row.removedAt === null) !== (row.removedRequestId === null)) fail("invalid_record", "relationship removal fields must be paired");
+  }
+  return records;
 }
 
 function recordsDigest(records) {
@@ -471,6 +859,22 @@ export function encodePeopleProfile({
   sourceTuples,
   currentSources,
   includePrivateContacts = false,
+  personFieldSources = [],
+  personMergeCandidates = [],
+  personIdentityDecisions = [],
+  interactions = [],
+  interactionVersions = [],
+  interactionSources = [],
+  relationships = [],
+  relationshipRemovals = [],
+  followUpActions = [],
+  linkedRecords = [],
+  contentItems = [],
+  projects = [],
+  milestones = [],
+  quests = [],
+  noteRelations = [],
+  attachments = [],
 }) {
   owner(ownerKey, "selection.ownerKey");
   if (
@@ -525,12 +929,20 @@ export function encodePeopleProfile({
       "private_contact_confirmation_required",
       "historical person version has private contacts",
     );
+  const extraRows = normalizeExtraRecords({
+    personFieldSources, personMergeCandidates, personIdentityDecisions,
+    interactions, interactionVersions, interactionSources, relationships,
+    relationshipRemovals, followUpActions, linkedRecords, contentItems,
+    projects, milestones, quests, noteRelations, attachments,
+  }).map(([type, value]) => record(type, value));
   const records = sortRecords([
     ...normalizedPeople.map((value) => record("person", value)),
     ...normalizedAliases.map((value) => record("person_alias", value)),
     ...normalizedVersions.map((value) => record("person_version", value)),
     ...normalizedSources.map((value) => record("person_source_tuple", value)),
+    ...extraRows,
   ]);
+  assertExtraClosure(records, selected, includePrivateContacts);
   const profile = {
     id: PEOPLE_PROFILE_ID,
     version: PEOPLE_PROFILE_VERSION,
@@ -580,6 +992,7 @@ export function validatePeopleProfile(bundle) {
   const people = [];
   const personAliases = [];
   const personVersions = [];
+  const normalizedRows = [];
   for (const row of bundle.records) {
     exactKeys(
       row,
@@ -603,14 +1016,7 @@ export function validatePeopleProfile(bundle) {
       );
     if (checksum(canonicalJson(row.record)) !== row.recordSha256)
       fail("record_checksum_mismatch", "People record checksum does not match");
-    const normalized =
-      row.type === "person"
-        ? normalizePerson(row.record)
-        : row.type === "person_alias"
-          ? normalizePersonAlias(row.record)
-          : row.type === "person_version"
-            ? normalizePersonVersion(row.record)
-            : normalizeSourceTuple(row.record, [], { requireCurrent: false });
+    const normalized = normalizeRecordByType(row.type, row.record);
     if (canonicalJson(normalized) !== canonicalJson(row.record))
       fail(
         "noncanonical_record",
@@ -619,9 +1025,10 @@ export function validatePeopleProfile(bundle) {
     if (row.type === "person") people.push(normalized);
     if (row.type === "person_alias") personAliases.push(normalized);
     if (row.type === "person_version") personVersions.push(normalized);
+    normalizedRows.push({ ...row, record: normalized });
     const selectedPersonId =
       row.type === "person" ? row.record.id : row.record.personId;
-    if (!selected.includes(selectedPersonId))
+    if (selectedPersonId !== undefined && !selected.includes(selectedPersonId))
       fail(
         "selection_incomplete",
         "People record is outside the selected owner closure",
@@ -634,6 +1041,7 @@ export function validatePeopleProfile(bundle) {
   }
   validateHistoryLinkage(people, personVersions);
   validateAliasUniqueness(personAliases);
+  assertExtraClosure(normalizedRows, new Set(selected), bundle.profile.includePrivateContacts);
   const personIds = new Set(people.map((person) => person.id));
   if (
     personIds.size !== selected.length ||

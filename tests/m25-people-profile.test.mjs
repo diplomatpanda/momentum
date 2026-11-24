@@ -5,6 +5,8 @@ import test from "node:test";
 import {
   PEOPLE_PROFILE_ID,
   encodePeopleProfile,
+  peopleRecoveryRestorePlan,
+  peopleRecoverySelection,
   validatePeopleProfile,
 } from "../scripts/m25-people-profile.mjs";
 
@@ -351,4 +353,53 @@ test("preserves unsourced alias identity and rejects unverifiable alias provenan
   assert.throws(() => validatePeopleProfile(sourced), {
     code: "unsupported_alias_provenance",
   });
+});
+
+test("preserves reviewed dedupe, bounded linked work/media, and follow-up receipts", () => {
+  const secondId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const secondVersionId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const candidateId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const decisionId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const interactionId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const interactionVersionId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  const relationshipId = "12121212-1212-4121-8121-121212121212";
+  const relationshipRemovalId = "13131313-1313-4131-8131-131313131313";
+  const actionId = "14141414-1414-4141-8141-141414141414";
+  const projectId = "15151515-1515-4151-8151-151515151515";
+  const questId = "16161616-1616-4161-8161-161616161616";
+  const attachmentId = "17171717-1717-4171-8171-171717171717";
+  const input = fixture();
+  input.personIds = [personId, secondId];
+  input.people.push({ ...input.people[0], id: secondId, requestId: "18181818-1818-4181-8181-181818181818", displayName: "M25 Person A", normalizedDisplayName: "m25 person a", version: 1 });
+  input.personVersions.push({ ...input.personVersions[0], id: secondVersionId, personId: secondId, version: 1, organization: "Synthetic Org", notes: "Bounded codec fixture" });
+  input.personFieldSources = [{ id: "19191919-1919-4191-8191-191919191919", ownerKey: "local", personId, fieldName: "organization", fieldKey: null, sourceItemId, sourceItemVersion: 1, sourceChecksumSha256: null, sourceChecksumStatus: "unknown", sourceLocator: "line:2", createdAt: "2026-11-23T12:00:00Z" }];
+  input.personMergeCandidates = [{ id: candidateId, ownerKey: "local", leftPersonId: personId, rightPersonId: secondId, evidence: [{ reason: "same display name" }], status: "keep_separate", version: 2, decidedAt: "2026-11-23T12:04:00Z", createdAt: "2026-11-23T12:02:00Z", updatedAt: "2026-11-23T12:04:00Z" }];
+  input.personIdentityDecisions = [{ id: decisionId, ownerKey: "local", candidateId, requestId: "20202020-2020-4202-8202-202020202020", fromStatus: "pending", toStatus: "keep_separate", candidateVersion: 2, decidedAt: "2026-11-23T12:04:00Z" }];
+  input.contentItems = [{ id: sourceItemId, ownerKey: "local", kind: "Note", title: "Synthetic source", body: "Bounded note", version: 2 }];
+  input.projects = [{ id: projectId, ownerKey: "local", name: "Synthetic project" }];
+  input.quests = [{ id: questId, ownerKey: "local", title: "Synthetic quest", projectId }];
+  input.attachments = [{ id: attachmentId, ownerKey: "local", checksumSha256: digest("bytes"), byteSize: 5, path: `attachments/${digest("bytes")}` }];
+  input.interactions = [{ id: interactionId, ownerKey: "local", requestId: "21212121-2121-4121-8121-212121212121", requestPayloadHash: digest("request"), personId, occurredAt: "2026-11-23T12:05:00Z", summary: "Synthetic interaction", channel: "note", followUpOn: "2026-11-25", followUpStatus: "pending", followUpSnoozedUntil: null, followUpCompletedAt: null, sourceItemId, sourceItemVersion: 1, version: 1, createdAt: "2026-11-23T12:05:00Z", updatedAt: "2026-11-23T12:05:00Z" }];
+  input.interactionVersions = [{ id: interactionVersionId, ownerKey: "local", interactionId, version: 1, occurredAt: "2026-11-23T12:05:00Z", summary: "Synthetic interaction", channel: "note", followUpOn: "2026-11-25", followUpStatus: "pending", followUpSnoozedUntil: null, followUpCompletedAt: null, sourceItemId, sourceItemVersion: 1, recordedAt: "2026-11-23T12:05:00Z" }];
+  input.relationships = [{ id: relationshipId, ownerKey: "local", requestId: "22222222-2222-4222-8222-222222222222", personId, libraryItemId: sourceItemId, projectId: null, questId: null, version: 1, removedAt: null, removedRequestId: null, createdAt: "2026-11-23T12:05:00Z", updatedAt: "2026-11-23T12:05:00Z" }];
+  input.relationshipRemovals = [{ id: relationshipRemovalId, ownerKey: "local", relationshipId, relationshipVersion: 1, requestId: "23232323-2323-4232-8232-232323232323", removedAt: "2026-11-23T12:06:00Z" }];
+  const emptyHash = digest("empty");
+  input.followUpActions = [{ id: actionId, ownerKey: "local", personId, interactionId, requestId: "24242424-2424-4242-8242-242424242424", action: "snooze", expectedVersion: 1, expectedFollowUpOn: "2026-11-25", expectedSnoozedUntil: null, requestedFollowUpOn: "2026-11-25", requestedSnoozedUntil: "2026-11-27", resultingVersion: 2, fromStatus: "pending", toStatus: "snoozed", fromFollowUpOn: "2026-11-25", toFollowUpOn: "2026-11-25", snoozedUntil: "2026-11-27", payloadHash: emptyHash, resultChecksum: emptyHash, resultCreatedAt: "2026-11-23T12:06:00Z", resultUpdatedAt: "2026-11-23T12:06:00Z", calendarOn: "2026-11-23", recordedAt: "2026-11-23T12:06:00Z" }];
+  const bundle = encodePeopleProfile({ ...input, includePrivateContacts: true });
+  assert.equal(bundle.records.find(({ type }) => type === "person_field_source").record.sourceChecksumStatus, "unknown");
+  assert.equal(bundle.records.find(({ type }) => type === "person_follow_up_action").record.calendarOn, "2026-11-23");
+  assert.equal(validatePeopleProfile(bundle), bundle);
+  const incomplete = { ...input, personIds: [personId], includePrivateContacts: true };
+  assert.throws(() => encodePeopleProfile(incomplete), { code: "selection_incomplete" });
+});
+
+test("requires explicit sorted selection and exposes named restore order", () => {
+  assert.deepEqual(
+    peopleRecoverySelection({ personIds: [requestId, personId], includePrivateContacts: false }),
+    { kind: "people", personIds: [personId, requestId].sort(), includePrivateContacts: false },
+  );
+  assert.throws(() => peopleRecoverySelection({ personIds: [personId, personId] }), { code: "invalid_selection" });
+  const plan = peopleRecoveryRestorePlan(encodePeopleProfile({ ...fixture(), includePrivateContacts: true }));
+  assert.equal(plan.transactionSetting, "momentum.follow_up_writer=m25_restore");
+  assert.deepEqual(plan.rows.map(({ type }) => type), ["person", "person_version", "person_version", "person_source_tuple"]);
 });
