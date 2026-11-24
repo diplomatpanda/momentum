@@ -89,14 +89,16 @@ test("renders and completes an overdue next action at phone and desktop widths",
     .click();
   await expect(interactionCard).toContainText("Follow-up: Pending");
   await expect(
-    personCard.getByRole("status", { name: "Follow-up rescheduled." }),
+    personCard
+      .getByRole("status")
+      .filter({ hasText: "Follow-up rescheduled." }),
   ).toBeFocused();
   await interactionCard
     .getByRole("button", { name: "Complete", exact: true })
     .click();
   await expect(interactionCard).toContainText("Follow-up: Completed");
   await expect(
-    personCard.getByRole("status", { name: "Follow-up completed." }),
+    personCard.getByRole("status").filter({ hasText: "Follow-up completed." }),
   ).toBeFocused();
   await expect(
     interactionCard.getByRole("button", { name: "Complete", exact: true }),
