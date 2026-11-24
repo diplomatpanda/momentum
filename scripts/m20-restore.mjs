@@ -1102,7 +1102,8 @@ export async function assertDisposableDestination(
     hasPortfolioSchema;
   const hasLedgerOrPortfolioSchema = hasLedgerSchema || hasPortfolioSchema;
   const hasInteractionsSchema =
-    canonicalJson(baseMigrationIds) === canonicalJson(interactionsMigrationIds) ||
+    canonicalJson(baseMigrationIds) ===
+      canonicalJson(interactionsMigrationIds) ||
     hasCollectionsSchema ||
     hasLedgerSchema;
   const hasTemplateSchema =
@@ -2097,7 +2098,24 @@ if (
   const args = process.argv.slice(2);
   const bundleIndex = args.indexOf("--bundle");
   const bundle = bundleIndex >= 0 ? args[bundleIndex + 1] : undefined;
-  if (args.includes("--restore-disposable")) {
+  if (args.includes("--people")) {
+    import("./m25-people-profile-restore.mjs")
+      .then(({ runPeopleProfileRestoreCli }) =>
+        runPeopleProfileRestoreCli(args),
+      )
+      .then((result) => console.log(JSON.stringify(result)))
+      .catch((error) => {
+        console.error(
+          JSON.stringify({
+            error:
+              typeof error?.code === "string"
+                ? error.code
+                : "people_restore_failed",
+          }),
+        );
+        process.exitCode = 1;
+      });
+  } else if (args.includes("--restore-disposable")) {
     runSelectedRestoreCli(args)
       .then((result) => console.log(JSON.stringify(result)))
       .catch(() => {

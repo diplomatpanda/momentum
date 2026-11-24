@@ -2827,7 +2827,14 @@ if (
         try {
           console.log(JSON.stringify(await runPeopleProfileExportCli(args)));
         } catch (error) {
-          console.error(JSON.stringify({ error: typeof error?.code === "string" ? error.code : "people_export_failed" }));
+          console.error(
+            JSON.stringify({
+              error:
+                typeof error?.code === "string"
+                  ? error.code
+                  : "people_export_failed",
+            }),
+          );
           process.exitCode = 1;
         }
       })

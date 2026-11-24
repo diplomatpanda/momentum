@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   FollowUpTransitionError,
+  followUpResultChecksum,
   listFollowUps,
   replayFollowUpAction,
   transitionFollowUp,
@@ -36,6 +37,19 @@ function code(error) {
   assert.ok(error instanceof FollowUpTransitionError);
   return error.code;
 }
+
+test("receipt checksums use PostgreSQL's millisecond timestamp representation", () => {
+  assert.equal(
+    followUpResultChecksum({
+      ...current,
+      occurredAt: "2026-11-23T14:00:00.123456Z",
+    }),
+    followUpResultChecksum({
+      ...current,
+      occurredAt: "2026-11-23T14:00:00.123Z",
+    }),
+  );
+});
 
 test("transition preserves mutable snapshot fields and validates timestamps", () => {
   const result = transitionFollowUp({
