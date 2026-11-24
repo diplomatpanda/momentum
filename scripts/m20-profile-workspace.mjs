@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 /**
  * The named, owner-selected M20 workspace graph.
  *
@@ -35,6 +36,9 @@ const profile = (table, key, fields, refs = [], children = [], validate) => ({
   refs,
   children,
   ...(validate ? { validate } : {}),
+  ...(semanticReferences[table]
+    ? { references: semanticReferences[table] }
+    : {}),
 });
 
 const localOwner = (row) => row.owner_key === "local";
@@ -69,8 +73,54 @@ const runScope = (row) => {
   );
 };
 const artifact = (row) =>
-  typeof row.body === "string" && /^[a-f0-9]{64}$/i.test(row.checksum);
+  typeof row.body === "string" &&
+  createHash("sha256").update(row.body).digest("hex") === row.checksum;
 
+function canonicalReference(table, id) {
+  return { table, columns: ["id"], values: [id] };
+}
+function sourceTemplate(row) {
+  if (!row.source_template_id) return [];
+  const table = { project: "project_templates", quest: "quest_templates" }[
+    row.source_template_kind
+  ];
+  if (!table) throw new Error("unknown selected template provenance");
+  return [canonicalReference(table, row.source_template_id)];
+}
+function artifactAttachments(row) {
+  return [
+    ...row.body.matchAll(
+      /\/api\/library\/([0-9a-f-]{36})\/attachments\/([0-9a-f-]{36})\b/g,
+    ),
+  ].map((match) => ({
+    table: "content_item_attachments",
+    columns: ["content_item_id", "id"],
+    values: [match[1], match[2]],
+  }));
+}
+function selectedRunSources(row) {
+  return (row.scope.items ?? []).map((item) =>
+    canonicalReference("content_items", item.id),
+  );
+}
+function portfolioReferences(row) {
+  return [
+    ...(row.result_json.applied ?? []),
+    ...(row.result_json.conflicts ?? []).filter(({ current }) => current),
+  ].map((entry) => {
+    const table = { project: "projects", quest: "quests" }[entry.kind];
+    if (!table) throw new Error("unknown selected Portfolio target");
+    return canonicalReference(table, entry.id);
+  });
+}
+
+const semanticReferences = {
+  projects: sourceTemplate,
+  quests: sourceTemplate,
+  run_artifacts: artifactAttachments,
+  agent_runs: selectedRunSources,
+  portfolio_batch_receipts: portfolioReferences,
+};
 export const workspaceProfiles = [
   profile(
     "content_items",
@@ -96,8 +146,6 @@ export const workspaceProfiles = [
     },
     [],
     [
-      child("project_library_items", ["item_id"], ["id"]),
-      child("quest_library_items", ["item_id"], ["id"]),
       child("content_item_attachments", ["content_item_id"], ["id"]),
       child("note_relations", ["source_item_id"], ["id"]),
       child("library_item_previews", ["item_id"], ["id"]),
@@ -142,7 +190,6 @@ export const workspaceProfiles = [
       version: int,
     },
     [
-      ref(["owner_key", "source_template_id"], "project_templates"),
       ref(
         ["owner_key", "recurrence_id", "recurrence_occurrence_key"],
         "recurrence_occurrences",

@@ -30,10 +30,7 @@ test("M20 family profile declares the complete people and collection history gra
     "owner_key",
     "request_id",
   ]);
-  assert.equal(
-    getFamilyProfile("person_interactions").children.length,
-    2,
-  );
+  assert.equal(getFamilyProfile("person_interactions").children.length, 2);
   assert.equal(getFamilyProfile("people").children.length, 4);
 });
 
@@ -80,6 +77,8 @@ test("memory records remain canonical content items reached through a person rel
     table: "content_items",
     target: ["id"],
   });
-  assert.equal(familyProfiles.some((entry) => entry.table === "memories"), false);
+  assert.equal(
+    familyProfiles.some((entry) => entry.table === "memories"),
+    false,
+  );
 });
-

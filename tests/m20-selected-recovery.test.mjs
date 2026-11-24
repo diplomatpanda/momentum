@@ -124,16 +124,16 @@ test(
       await withDisposableDatabase(
         "m20_selected_source",
         async ({ sql, url }) => {
-          await sql`INSERT INTO projects (id,request_id,name) VALUES (${projectId},${randomUUID()},'Recovery sample')`;
-          await sql`INSERT INTO quests(id,request_id,project_id,title) VALUES (${randomUUID()},${randomUUID()},${projectId},'Recovery quest')`;
+          await sql`INSERT INTO projects (id,request_id,name,created_at,updated_at) VALUES (${projectId},${randomUUID()},'Recovery sample',now(),now())`;
+          await sql`INSERT INTO quests(id,request_id,project_id,title,created_at,updated_at) VALUES (${randomUUID()},${randomUUID()},${projectId},'Recovery quest',now(),now())`;
           await sql`INSERT INTO content_asset_blobs (checksum_sha256,byte_size,state,published_at)
         VALUES (${checksum},${binary.length},'published',now())`;
           for (const [position, id] of notes.entries()) {
-            await sql`INSERT INTO content_items(id,request_id,kind,title,body)
-          VALUES (${id},${randomUUID()},'Note','Recovery note','Synthetic material')`;
+            await sql`INSERT INTO content_items(id,request_id,kind,title,body,captured_at,created_at,updated_at)
+          VALUES (${id},${randomUUID()},'Note','Recovery note','Synthetic material',now(),now(),now())`;
             await sql`INSERT INTO project_library_items(project_id,item_id) VALUES (${projectId},${id})`;
             await sql`INSERT INTO content_item_attachments
-          (id,content_item_id,source_key,original_reference,detected_media_type,checksum_sha256,byte_size,caption)
+          (id,content_item_id,source_key,original_reference,detected_media_type,checksum_sha256,byte_size,position,caption)
           VALUES (${randomUUID()},${id},'fixture','media.png','image/png',${checksum},${binary.length},
             ${"Caption " + position})`;
           }

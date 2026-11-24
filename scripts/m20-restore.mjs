@@ -1922,7 +1922,11 @@ export async function restoreSelectedRecurrenceToDisposable({
 }
 
 function selectedRestoreSummary(result, validation) {
-  const recordCounts = result?.recordCounts ?? result?.counts ?? validation?.recordCounts ?? validation?.counts;
+  const recordCounts =
+    result?.recordCounts ??
+    result?.counts ??
+    validation?.recordCounts ??
+    validation?.counts;
   const recordsSha256 = result?.recordsSha256 ?? validation?.recordsSha256;
   if (!recordCounts || !recordsSha256)
     throw new Error("selected restore did not return a sanitized summary");
@@ -1935,21 +1939,30 @@ function selectedRestoreSummary(result, validation) {
 
 function readSelectedRestoreArgs(argv) {
   const values = new Map();
-  const supported = new Set(["--restore-disposable", "--bundle", "--asset-root"]);
+  const supported = new Set([
+    "--restore-disposable",
+    "--bundle",
+    "--asset-root",
+  ]);
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
     if (key === "--restore-disposable") {
-      if (values.has(key)) throw new Error("--restore-disposable may be supplied once");
+      if (values.has(key))
+        throw new Error("--restore-disposable may be supplied once");
       values.set(key, true);
       continue;
     }
     if (!supported.has(key) || values.has(key))
-      throw new Error("disposable restore arguments must be recognized and unique");
+      throw new Error(
+        "disposable restore arguments must be recognized and unique",
+      );
     const value = argv[++index];
-    if (!value || value.startsWith("--")) throw new Error(`${key} requires a value`);
+    if (!value || value.startsWith("--"))
+      throw new Error(`${key} requires a value`);
     values.set(key, value);
   }
-  if (!values.has("--bundle")) throw new Error("--bundle is required for disposable restore");
+  if (!values.has("--bundle"))
+    throw new Error("--bundle is required for disposable restore");
   return {
     bundleDirectory: values.get("--bundle"),
     assetRoot: values.get("--asset-root"),
@@ -1961,12 +1974,10 @@ export async function runSelectedRestoreCli(argv = process.argv.slice(2)) {
   const options = readSelectedRestoreArgs(argv);
   if (!process.env.TEST_DATABASE_URL)
     throw new Error("TEST_DATABASE_URL is required for --restore-disposable");
-  const { createDisposableDestination } = await import(
-    "./m20-disposable-destination.mjs"
-  );
-  const { validateSelectedBundle, restoreSelectedBundle } = await import(
-    "./m20-selection.mjs"
-  );
+  const { createDisposableDestination } =
+    await import("./m20-disposable-destination.mjs");
+  const { validateSelectedBundle, restoreSelectedBundle } =
+    await import("./m20-selection.mjs");
   const destination = await createDisposableDestination("momentum_m20_cli", {
     assetRoot: options.assetRoot,
   });

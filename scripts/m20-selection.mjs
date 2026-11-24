@@ -15,13 +15,13 @@ import {
   readPublishedAsset,
 } from "./m20-project-export-publish.mjs";
 import { canonicalJson } from "./m20-canonical-json.mjs";
+import { readRelatedRecoveryGraph } from "./m20-profile-related.mjs";
 import {
   digestRecovery,
   exactRecoveryKeys,
   isRecoveryHash,
   makeRecoveryRegistry,
   normalizeRecoverySelection,
-  readRecoveryGraph,
   recoveryCounts,
   validateRecoveryRecords,
 } from "./m20-selection-contract.mjs";
@@ -208,7 +208,7 @@ export async function exportSelectedBundle({
   if (!isAbsolute(selectionFile))
     throw new Error("selection file must be absolute");
   await assertSafeAncestors(selectionFile);
-  const selection = normalizeRecoverySelection(
+  let selection = normalizeRecoverySelection(
     jsonFrom(await readBounded(selectionFile, 65_536)),
   );
   const paths = await assertOwnerExportPrerequisites({
@@ -230,7 +230,11 @@ export async function exportSelectedBundle({
     await sql.begin("isolation level repeatable read read only", async (tx) => {
       await tx`SET LOCAL TIME ZONE 'UTC'`;
       sourceMigrations = await assertRecoveryMigrations(tx);
-      records = await readRecoveryGraph(tx, registry, selection);
+      ({ selection, records } = await readRelatedRecoveryGraph(
+        tx,
+        registry,
+        selection,
+      ));
     });
   } finally {
     await sql.end({ timeout: 5 });

@@ -41,8 +41,7 @@ test("fixture destination requires its dedicated service sentinel", async () => 
       /dedicated fixture service sentinel/,
     );
   } finally {
-    if (previous === undefined)
-      delete process.env.MOMENTUM_M20_FIXTURE_SERVICE;
+    if (previous === undefined) delete process.env.MOMENTUM_M20_FIXTURE_SERVICE;
     else process.env.MOMENTUM_M20_FIXTURE_SERVICE = previous;
   }
 });

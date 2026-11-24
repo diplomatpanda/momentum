@@ -37,7 +37,11 @@ function parse(argv) {
   for (let i = 0; i < rest.length; i += 2) {
     const key = rest[i];
     const value = rest[i + 1];
-    if (!["--output", "--review"].includes(key) || !value || value.startsWith("--"))
+    if (
+      !["--output", "--review"].includes(key) ||
+      !value ||
+      value.startsWith("--")
+    )
       fail("use --output PATH and, for follow-up actions, --review PATH");
     if (values[key]) fail("duplicate argument");
     values[key] = value;
@@ -102,10 +106,15 @@ const plan = buildSyntheticImportPlan({
   entries: fixtureEntries(),
 });
 
-let reviewed = { action: args.action, batch: plan.batch, entries: plan.entries };
+let reviewed = {
+  action: args.action,
+  batch: plan.batch,
+  entries: plan.entries,
+};
 if (args.review) {
   const prior = JSON.parse(await readFile(args.review, "utf8"));
-  if (stableJson(prior.batch) !== stableJson(plan.batch)) fail("review batch does not match the pinned fixture");
+  if (stableJson(prior.batch) !== stableJson(plan.batch))
+    fail("review batch does not match the pinned fixture");
   if (
     prior.permissionSnapshotChecksum !==
     permissionSnapshotChecksum(M26_SYNTHETIC_PERMISSION_SNAPSHOT)
@@ -119,16 +128,23 @@ const result = {
   ownerKey: "local",
   syntheticOnly: true,
   action: args.action,
-  status: args.action === "preview" ? "awaiting-owner-review" : "ready-for-server-boundary",
+  status:
+    args.action === "preview"
+      ? "awaiting-owner-review"
+      : "ready-for-server-boundary",
   permissionSnapshot: M26_SYNTHETIC_PERMISSION_SNAPSHOT,
   permissionSnapshotChecksum: permissionSnapshotChecksum(
     M26_SYNTHETIC_PERMISSION_SNAPSHOT,
   ),
   batch: plan.batch,
   entryCount: plan.entries.length,
-  unresolvedCount: plan.entries.filter((entry) => entry.decision === "unresolved").length,
+  unresolvedCount: plan.entries.filter(
+    (entry) => entry.decision === "unresolved",
+  ).length,
   priorAction: reviewed.previousAction ?? null,
   serverBoundary: "lib/db/m26-import.ts",
 };
 const written = await writeExclusive(args.output, result);
-process.stdout.write(`${JSON.stringify({ action: args.action, status: result.status, output: written, batchId: plan.batch.id })}\n`);
+process.stdout.write(
+  `${JSON.stringify({ action: args.action, status: result.status, output: written, batchId: plan.batch.id })}\n`,
+);

@@ -25,6 +25,9 @@ const selections = Object.freeze({
   recurrenceIds: ["recurrences", ["id"], "uuid"],
   weekStarts: ["weekly_weeks", ["week_start"], "date"],
   acceptedBatchIds: ["import_batches", ["id"], "uuid"],
+  movementRequestIds: ["assistant_requests", ["id"], "uuid"],
+  templateReceiptIds: ["template_apply_receipts", ["request_id"], "uuid"],
+  portfolioReceiptIds: ["portfolio_batch_receipts", ["request_id"], "uuid"],
 });
 const MAX_RECORDS = 20_000;
 

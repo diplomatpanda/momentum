@@ -111,6 +111,27 @@ function ledgerDestination(row) {
 
 export const historyProfiles = [
   {
+    table: "template_apply_receipts",
+    key: ["owner_key", "request_id"],
+    fields: fields(
+      owner +
+        " " +
+        request +
+        " mode:text project_template_id:uuid? quest_template_id:uuid? template_version:int payload_hash:text normalized_payload:json target_project_id:uuid? target_project_version:int? project_id:uuid? quest_ids:uuidArray created_at:timestamp",
+    ),
+    refs: [
+      ref("project_templates", "project_template_id"),
+      ref("quest_templates", "quest_template_id"),
+      ref("projects", "target_project_id"),
+      ref("projects", "project_id"),
+    ],
+    references: (row) =>
+      row.quest_ids.map((questId) => byId("quests", questId)),
+    validate(row) {
+      requireChecksum(row.payload_hash);
+    },
+  },
+  {
     table: "import_batches",
     key: ["id"],
     fields: fields(

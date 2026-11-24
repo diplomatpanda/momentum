@@ -2802,13 +2802,17 @@ function readSelectionCliArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
     if (!supported.has(key) || values.has(key))
-      throw new Error("selection export arguments must be recognized and unique");
+      throw new Error(
+        "selection export arguments must be recognized and unique",
+      );
     const value = argv[++index];
-    if (!value || value.startsWith("--")) throw new Error(`${key} requires a value`);
+    if (!value || value.startsWith("--"))
+      throw new Error(`${key} requires a value`);
     values.set(key, value);
   }
   for (const key of ["--selection", "--export-root", "--out", "--asset-root"])
-    if (!values.has(key)) throw new Error(`${key} is required for selection export`);
+    if (!values.has(key))
+      throw new Error(`${key} is required for selection export`);
   return {
     selectionFile: values.get("--selection"),
     exportRoot: values.get("--export-root"),

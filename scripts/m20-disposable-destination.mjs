@@ -8,12 +8,16 @@ import { tmpdir } from "node:os";
 import postgres from "postgres";
 
 const execute = promisify(execFile);
-const migrationScript = fileURLToPath(new URL("./migrate.mjs", import.meta.url));
+const migrationScript = fileURLToPath(
+  new URL("./migrate.mjs", import.meta.url),
+);
 const restoreCapabilities = new WeakMap();
 
 function assertFixtureAdminUrl() {
   if (!process.env.TEST_DATABASE_URL)
-    throw new Error("TEST_DATABASE_URL is required for the disposable destination fixture");
+    throw new Error(
+      "TEST_DATABASE_URL is required for the disposable destination fixture",
+    );
 }
 
 function quoteIdentifier(identifier) {
@@ -112,22 +116,28 @@ export async function createDisposableDatabase(
       });
     }
     try {
-      const { captureRecoveryBaseline } = await import("./m20-selection-restore.mjs");
+      const { captureRecoveryBaseline } =
+        await import("./m20-selection-restore.mjs");
       baseline = freezeBaseline(
         await sql.begin((tx) => captureRecoveryBaseline(tx)),
       );
     } catch (error) {
       if (error?.code !== "ERR_MODULE_NOT_FOUND") throw error;
     }
-    if (name.startsWith("momentum_m20_")) restoreSandbox = await openRestoreSandbox();
+    if (name.startsWith("momentum_m20_"))
+      restoreSandbox = await openRestoreSandbox();
     if (!generatedAssetRoot)
-      generatedAssetRoot = await mkdtemp(join(tmpdir(), "momentum-m20-assets-"));
+      generatedAssetRoot = await mkdtemp(
+        join(tmpdir(), "momentum-m20-assets-"),
+      );
   } catch (error) {
     const cleanupErrors = [];
     await endClient(sql, cleanupErrors);
     if (created) {
       try {
-        await admin.unsafe(`DROP DATABASE ${quoteIdentifier(name)} WITH (FORCE)`);
+        await admin.unsafe(
+          `DROP DATABASE ${quoteIdentifier(name)} WITH (FORCE)`,
+        );
       } catch (cleanupError) {
         cleanupErrors.push(cleanupError);
       }
@@ -148,7 +158,10 @@ export async function createDisposableDatabase(
     closed: false,
     async openRestoreSandbox() {
       if (handle.closed) throw new Error("Disposable database is closed.");
-      if (!restoreSandbox) throw new Error("This disposable database was not opened for restores.");
+      if (!restoreSandbox)
+        throw new Error(
+          "This disposable database was not opened for restores.",
+        );
       return openRestoreSandbox();
     },
     async close({ resources = [] } = {}) {
@@ -168,12 +181,15 @@ export async function createDisposableDatabase(
       restoreConnections.clear();
       for (const client of clients) await endClient(client, errors);
       try {
-        await admin.unsafe(`DROP DATABASE ${quoteIdentifier(name)} WITH (FORCE)`);
+        await admin.unsafe(
+          `DROP DATABASE ${quoteIdentifier(name)} WITH (FORCE)`,
+        );
       } catch (error) {
         errors.push(error);
       }
       await endClient(admin, errors);
-      if (errors.length) throw new AggregateError(errors, "Disposable database cleanup failed");
+      if (errors.length)
+        throw new AggregateError(errors, "Disposable database cleanup failed");
     },
   };
   return handle;
