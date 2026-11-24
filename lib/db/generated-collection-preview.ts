@@ -1,4 +1,10 @@
 import { createHash } from "node:crypto";
+import {
+  assertGeneratedSourceEvidence,
+  GENERATED_QUERY_MAX_BYTES,
+  type GeneratedSourceEvidence,
+} from "../../scripts/m23-refresh-proof.mjs";
+export type { GeneratedSourceEvidence } from "../../scripts/m23-refresh-proof.mjs";
 
 import {
   canonicalJson,
@@ -12,28 +18,8 @@ import { WorkspaceError } from "../workspace";
 type Sql = ReturnType<typeof getDb>["sql"];
 
 const OWNER = "local";
-const SOURCE_QUERY_MAX_BYTES = 64 * 1024;
-const SOURCE_EVIDENCE_MAX_UNMAPPED = 16;
-const SOURCE_TEXT_MAX = 200;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const SHA256_PATTERN = /^[a-f0-9]{64}$/;
-
-export type GeneratedSourceEvidence = {
-  version: 1;
-  status: "resolved" | "unresolved";
-  queryText: string;
-  queryChecksum: string;
-  sourceItemId: string | null;
-  sourceItemVersion: number | null;
-  sourceItemChecksum: string | null;
-  unmappedProperties: Array<{
-    name: string;
-    operator: string;
-    value: string;
-  }>;
-};
-
 export type GeneratedCandidate = {
   itemId: string;
   itemVersion: number;
@@ -85,30 +71,6 @@ function fail(message: string): never {
   throw new GeneratedPreviewValidationError(message);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function exactKeys(
-  value: Record<string, unknown>,
-  expected: string[],
-  label: string,
-) {
-  const actual = Object.keys(value).sort();
-  const wanted = [...expected].sort();
-  if (
-    actual.length !== wanted.length ||
-    actual.some((key, index) => key !== wanted[index])
-  )
-    fail(`${label} has unsupported or missing fields.`);
-}
-
-function boundedText(value: unknown, label: string, max = SOURCE_TEXT_MAX) {
-  if (typeof value !== "string" || value.length > max || /\p{Cc}/u.test(value))
-    fail(`${label} is outside its bound.`);
-  return value;
-}
-
 function canonicalUuid(value: unknown, label: string) {
   if (typeof value !== "string" || !UUID_PATTERN.test(value))
     fail(`${label} must be a canonical UUID.`);
@@ -126,120 +88,12 @@ function hashDomain(domain: string, value: unknown) {
 export function normalizeGeneratedSourceEvidence(
   input: unknown,
 ): GeneratedSourceEvidence {
-  if (!isRecord(input)) fail("Source evidence must be an object.");
-  exactKeys(
-    input,
-    [
-      "version",
-      "status",
-      "queryText",
-      "queryChecksum",
-      "sourceItemId",
-      "sourceItemVersion",
-      "sourceItemChecksum",
-      "unmappedProperties",
-    ],
-    "Source evidence",
-  );
-  if (input.version !== 1) fail("Only source evidence version 1 is supported.");
-  if (input.status !== "resolved" && input.status !== "unresolved")
-    fail("Source evidence status is unsupported.");
-  if (typeof input.queryText !== "string")
-    fail("Source query text is required.");
-  if (
-    new TextEncoder().encode(input.queryText).byteLength >
-    SOURCE_QUERY_MAX_BYTES
-  )
-    fail("Source query text is too large.");
-  const queryChecksum = boundedText(input.queryChecksum, "queryChecksum", 64);
-  if (
-    !SHA256_PATTERN.test(queryChecksum) ||
-    sha256(input.queryText) !== queryChecksum
-  )
-    fail("Source query checksum does not match its text.");
-
-  let sourceItemId: string | null = null;
-  let sourceItemVersion: number | null = null;
-  let sourceItemChecksum: string | null = null;
-  if (input.sourceItemId !== null) {
-    sourceItemId = canonicalUuid(input.sourceItemId, "sourceItemId");
+  try {
+    assertGeneratedSourceEvidence(input);
+    return input;
+  } catch (error) {
+    fail(error instanceof Error ? error.message : "Invalid source evidence.");
   }
-  const rawSourceItemVersion = input.sourceItemVersion;
-  if (rawSourceItemVersion !== null) {
-    if (
-      typeof rawSourceItemVersion !== "number" ||
-      !Number.isSafeInteger(rawSourceItemVersion) ||
-      rawSourceItemVersion < 1
-    )
-      fail("sourceItemVersion must be a positive safe integer.");
-    sourceItemVersion = rawSourceItemVersion;
-  }
-  if (input.sourceItemChecksum !== null) {
-    sourceItemChecksum = boundedText(
-      input.sourceItemChecksum,
-      "sourceItemChecksum",
-      64,
-    );
-    if (!SHA256_PATTERN.test(sourceItemChecksum))
-      fail("sourceItemChecksum must be lowercase SHA-256.");
-  }
-  const tupleComplete =
-    sourceItemId !== null &&
-    sourceItemVersion !== null &&
-    sourceItemChecksum !== null;
-  const tupleAbsent =
-    sourceItemId === null &&
-    sourceItemVersion === null &&
-    sourceItemChecksum === null;
-  if (
-    input.status === "resolved" &&
-    ((!tupleComplete && !tupleAbsent) ||
-      (tupleAbsent && input.queryText !== "") ||
-      (tupleComplete && queryChecksum !== sourceItemChecksum))
-  )
-    fail(
-      "Source evidence must match a canonical source note or a native rule.",
-    );
-
-  if (!Array.isArray(input.unmappedProperties))
-    fail("unmappedProperties must be an array.");
-  if (input.unmappedProperties.length > SOURCE_EVIDENCE_MAX_UNMAPPED)
-    fail("unmappedProperties is too large.");
-  const unmappedProperties = input.unmappedProperties.map((entry, index) => {
-    if (!isRecord(entry)) fail(`unmappedProperties[${index}] is invalid.`);
-    exactKeys(
-      entry,
-      ["name", "operator", "value"],
-      `unmappedProperties[${index}]`,
-    );
-    return {
-      name: boundedText(entry.name, `unmappedProperties[${index}].name`),
-      operator: boundedText(
-        entry.operator,
-        `unmappedProperties[${index}].operator`,
-      ),
-      value: boundedText(entry.value, `unmappedProperties[${index}].value`),
-    };
-  });
-  if (input.status === "resolved" && unmappedProperties.length)
-    fail("Resolved source evidence cannot contain unmapped properties.");
-  if (
-    input.status === "unresolved" &&
-    (sourceItemId !== null ||
-      sourceItemVersion !== null ||
-      sourceItemChecksum !== null)
-  )
-    fail("Unresolved source evidence cannot contain a canonical source tuple.");
-  return {
-    version: 1,
-    status: input.status,
-    queryText: input.queryText,
-    queryChecksum,
-    sourceItemId,
-    sourceItemVersion,
-    sourceItemChecksum,
-    unmappedProperties,
-  };
 }
 
 export function generatedCandidateFingerprint(candidates: GeneratedCandidates) {
@@ -459,7 +313,7 @@ export async function previewGeneratedCollection(input: {
     const { id, version } = input.sourceNote;
     const [note] = await tx`
       SELECT id, version,
-        CASE WHEN octet_length(body) <= ${SOURCE_QUERY_MAX_BYTES} THEN body END AS body
+        CASE WHEN octet_length(body) <= ${GENERATED_QUERY_MAX_BYTES} THEN body END AS body
       FROM content_items
       WHERE owner_key=${OWNER} AND id=${id} AND kind='Note' AND status='active'
     `;

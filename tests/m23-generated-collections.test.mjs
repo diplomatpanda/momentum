@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
-import { assertGeneratedRefreshProof } from "../scripts/m23-refresh-proof.mjs";
+import {
+  assertGeneratedRefreshProof,
+  assertGeneratedSourceEvidence,
+} from "../scripts/m23-refresh-proof.mjs";
 import { withDisposableDatabase } from "./disposable-database.mjs";
 
 const migration = "0038_generated_collection_persistence";
@@ -60,6 +63,44 @@ test("M23 normalizes Stage and Priority and rejects unsupported rules", async ()
     );
 });
 
+test("M23 shares strict source evidence validation with portable recovery", () => {
+  const queryChecksum = createHash("sha256").update("").digest("hex");
+  const native = {
+    version: 1,
+    status: "resolved",
+    queryText: "",
+    queryChecksum,
+    sourceItemId: null,
+    sourceItemVersion: null,
+    sourceItemChecksum: null,
+    unmappedProperties: [],
+  };
+  assert.doesNotThrow(() => assertGeneratedSourceEvidence(native));
+  assert.doesNotThrow(() =>
+    assertGeneratedSourceEvidence({
+      ...native,
+      sourceItemId: randomUUID(),
+      sourceItemVersion: 1,
+      sourceItemChecksum: queryChecksum,
+    }),
+  );
+  for (const malformed of [
+    { ...native, version: 2 },
+    { ...native, sourceItemVersion: 1 },
+    { ...native, otherField: "unsupported" },
+    {
+      ...native,
+      unmappedProperties: [
+        { name: "Unknown", operator: "equals", value: "ready" },
+      ],
+    },
+  ])
+    assert.throws(
+      () => assertGeneratedSourceEvidence(malformed),
+      /source evidence is invalid/,
+    );
+});
+
 async function applyHeldSchema(sql) {
   const [row] =
     await sql`SELECT id FROM schema_migrations WHERE id=${migration}`;
@@ -112,7 +153,10 @@ test(
           const { previewGeneratedCollection } = await jiti.import(
             "../lib/db/generated-collection-preview.ts",
           );
-          const { refreshGeneratedCollection } = await jiti.import(
+          const {
+            refreshGeneratedCollection,
+            refreshGeneratedCollectionInTransaction,
+          } = await jiti.import(
             "../lib/db/generated-collection-persistence.ts",
           );
           async function note(id, stage, priority, status = "active") {
@@ -248,13 +292,34 @@ test(
           );
           assert.equal(returned.id, initialA.id);
           assert.equal(returned.decision, "accepted");
+          const overlapping = {
+            collectionId,
+            requestId: randomUUID(),
+            collectionVersion: collection.version,
+            useSavedRule: true,
+          };
+          await assert.rejects(
+            sql.begin("isolation level serializable", async (tx) => {
+              await tx`SELECT version FROM content_items WHERE id=${D}`;
+              await sql`UPDATE content_items SET review_priority=5,version=version+1 WHERE id=${D}`;
+              await refreshGeneratedCollectionInTransaction(tx, overlapping);
+            }),
+            (error) => error?.code === "40001",
+          );
+          assert.equal(
+            (await getReviewCollection(collectionId)).version,
+            collection.version,
+          );
+          collection = (await refreshGeneratedCollection(overlapping))
+            .collection;
+          assert.deepEqual(order(collection), [pin, A, C, D]);
           await sql`UPDATE content_items SET body='Changed source',version=2 WHERE id=${source}`;
           await assert.rejects(refresh(), /saved source changed/);
           const records = await sql`SELECT r.*,p.proof,p.proof_sha256
         FROM review_collection_action_receipts r
         JOIN review_collection_refresh_proofs p USING(owner_key,request_id,collection_id)
         WHERE r.collection_id=${collectionId}`;
-          assert.equal(records.length, 5);
+          assert.equal(records.length, 6);
           for (const row of records)
             assertGeneratedRefreshProof(row, row, collection);
           await assert.rejects(

@@ -133,6 +133,7 @@ async function replaceGeneratedMembership(
   tx: Sql,
   collectionId: string,
   items: GeneratedCandidate[],
+  hasSavedRule: boolean,
 ) {
   const rows = await tx<MemberRow[]>`
     SELECT id,item_id,position,item_version,item_status,member_status,origin
@@ -140,6 +141,8 @@ async function replaceGeneratedMembership(
     WHERE owner_key=${OWNER} AND collection_id=${collectionId}
     ORDER BY position,id FOR UPDATE
   `;
+  if (!hasSavedRule && rows.some((row) => row.origin === "generated"))
+    conflict("Generated members require a previously saved rule.");
   const active = rows.filter((row) => row.member_status === "active");
   if (active.some(({ position }) => position >= 2_147_483_647 - active.length))
     conflict("Collection positions cannot be safely refreshed.");
@@ -301,7 +304,12 @@ export async function refreshGeneratedCollectionInTransaction(
   const proofHash = generatedProofHash(proof);
   if (Buffer.byteLength(canonicalJson(proof), "utf8") > 240 * 1024)
     conflict("This refresh is too large to record. Reduce its scope.");
-  await replaceGeneratedMembership(tx, collectionId, preview.candidates.items);
+  await replaceGeneratedMembership(
+    tx,
+    collectionId,
+    preview.candidates.items,
+    current.generated_definition !== null,
+  );
 
   const nextVersion = collectionVersion + 1;
   await tx`
