@@ -57,6 +57,7 @@ CREATE FUNCTION require_reviewed_import_scope()
 RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   review import_scope_reviews%ROWTYPE;
+  expected_revision TEXT;
 BEGIN
   IF TG_OP = 'UPDATE' AND OLD.source_kind IS DISTINCT FROM NEW.source_kind THEN
     RAISE EXCEPTION 'import source kind is immutable';
@@ -72,12 +73,12 @@ BEGIN
     AND r.selection_fingerprint = NEW.mapping_fingerprint
     AND r.permission_snapshot_checksum = NEW.permission_snapshot_checksum
   FOR UPDATE;
+  expected_revision := CASE WHEN review.acquisition_fingerprint IS NULL
+    THEN 'reviewed-vault-fixture-v1' ELSE 'reviewed-vault-pilot-v1' END;
   IF review.id IS NULL OR (
     review.acquisition_fingerprint IS NULL
     AND current_database() !~ '^momentum_m(20|26)_[a-z0-9_]+_[0-9a-f]{32}$'
-  ) OR NEW.fixture_revision IS DISTINCT FROM
-    CASE WHEN review.acquisition_fingerprint IS NULL THEN 'reviewed-vault-fixture-v1'
-      ELSE 'reviewed-vault-pilot-v1' END
+  ) OR NEW.fixture_revision IS DISTINCT FROM expected_revision
   OR NEW.permission_snapshot IS DISTINCT FROM jsonb_build_object(
     'version', 1, 'operation', 'reviewed-vault-pilot', 'ownerKey', review.owner_key,
     'scopeReviewId', review.id::text, 'batchId', review.batch_id::text,
