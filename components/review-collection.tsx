@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type {
   ReviewCollectionActionResult,
@@ -9,6 +9,74 @@ import type {
   ReviewCollectionDecision,
   ReviewCollectionView,
 } from "../lib/collections";
+
+type GeneratedCollection = {
+  collectionId: string;
+  collectionVersion: number;
+  definition: Record<string, unknown>;
+  sourceEvidence: {
+    status: "resolved" | "unresolved";
+    sourceItemId: string | null;
+    sourceItemVersion: number | null;
+  };
+  filterFingerprint: string;
+  sourceEvidenceChecksum: string;
+  previewFingerprint: string;
+  refreshedAt: string;
+};
+
+type CollectionWithGenerated = ReviewCollectionView & {
+  generated?: GeneratedCollection | null;
+};
+
+type GeneratedPreview = {
+  status: "ok" | "missing_canonical_mapping";
+  filterFingerprint: string;
+  sourceEvidence: Record<string, unknown>;
+  preview: {
+    collectionVersion: number;
+    sourceEvidenceChecksum: string;
+    candidateFingerprint: string;
+    previewFingerprint: string;
+    candidates: { items: Array<Record<string, unknown>> };
+    diff: {
+      add: string[];
+      retain: string[];
+      remove: string[];
+      move?: { itemId: string; from: number; to: number }[];
+    };
+    limited?: boolean;
+  };
+};
+
+function savedRuleValue(
+  generated: GeneratedCollection | null | undefined,
+  property: "stage" | "direction",
+) {
+  const definition = generated?.definition;
+  if (!definition) return property === "direction" ? "asc" : "";
+  if (property === "direction") {
+    const sort = Array.isArray(definition.sort) ? definition.sort[0] : null;
+    return sort &&
+      typeof sort === "object" &&
+      (sort as Record<string, unknown>).direction === "desc"
+      ? "desc"
+      : "asc";
+  }
+  const clause = Array.isArray(definition.clauses)
+    ? definition.clauses.find(
+        (entry) =>
+          entry &&
+          typeof entry === "object" &&
+          (entry as Record<string, unknown>).property === "stage",
+      )
+    : null;
+  return clause &&
+    typeof clause === "object" &&
+    typeof (clause as Record<string, unknown>).value === "string"
+    ? ((clause as Record<string, unknown>).value as string)
+    : "";
+}
 
 function activeMembers(view: ReviewCollectionView) {
   return view.members
@@ -26,18 +94,165 @@ export function ReviewCollection({
   initial: ReviewCollectionView;
   candidates: ReviewCollectionCandidate[];
 }) {
-  const [view, setView] = useState(initial);
+  const [view, setView] = useState<CollectionWithGenerated>(initial);
   const [selectedItemId, setSelectedItemId] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sourceNoteId, setSourceNoteId] = useState(
+    () =>
+      (initial as CollectionWithGenerated).generated?.sourceEvidence
+        .sourceItemId ?? "",
+  );
+  const [stage, setStage] = useState(() =>
+    savedRuleValue((initial as CollectionWithGenerated).generated, "stage"),
+  );
+  const [direction, setDirection] = useState<"asc" | "desc">(
+    () =>
+      savedRuleValue(
+        (initial as CollectionWithGenerated).generated,
+        "direction",
+      ) as "asc" | "desc",
+  );
+  const [preview, setPreview] = useState<GeneratedPreview | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewConfirmed, setPreviewConfirmed] = useState(false);
+  const previewSequence = useRef(0);
   const members = activeMembers(view);
   const archived = view.status === "archived";
+  const sourceNotes = candidates.filter((item) => item.kind === "Note");
+
+  function invalidatePreview() {
+    previewSequence.current += 1;
+    setPreview(null);
+    setPreviewConfirmed(false);
+  }
+
+  function definition() {
+    return {
+      version: 1,
+      kind: "property-filter",
+      clauses: [{ property: "stage", operator: "equals", value: stage.trim() }],
+      sort: [{ property: "priority", direction }],
+      limit: 100,
+    };
+  }
+
+  async function previewGenerated() {
+    const sourceNote = sourceNotes.find((item) => item.id === sourceNoteId);
+    if (!stage.trim()) return;
+    const sequence = previewSequence.current;
+    setPreviewBusy(true);
+    setPreview(null);
+    setPreviewConfirmed(false);
+    setError(null);
+    try {
+      const response = await fetch(
+        `/api/collections/${view.id}/generated-preview`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            definition: definition(),
+            ...(sourceNote
+              ? {
+                  sourceNote: {
+                    id: sourceNote.id,
+                    version: sourceNote.version,
+                  },
+                }
+              : {}),
+          }),
+        },
+      );
+      const result = (await response.json()) as
+        GeneratedPreview | { error?: string };
+      if (!response.ok || !("preview" in result))
+        throw new Error("error" in result ? result.error : "Preview failed.");
+      if (sequence === previewSequence.current) setPreview(result);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Preview failed.");
+    } finally {
+      setPreviewBusy(false);
+    }
+  }
+
+  async function applyGenerated() {
+    if (!preview || !previewConfirmed) return;
+    setBusy("generated_refresh");
+    setError(null);
+    try {
+      const response = await fetch(`/api/collections/${view.id}/actions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestId: crypto.randomUUID(),
+          action: "generated_refresh",
+          confirmed: true,
+          collectionVersion: preview.preview.collectionVersion,
+          definition: definition(),
+          sourceEvidence: preview.sourceEvidence,
+          filterFingerprint: preview.filterFingerprint,
+          sourceEvidenceChecksum: preview.preview.sourceEvidenceChecksum,
+          candidateFingerprint: preview.preview.candidateFingerprint,
+          previewFingerprint: preview.preview.previewFingerprint,
+          items: preview.preview.candidates.items,
+        }),
+      });
+      const result = (await response.json()) as
+        ReviewCollectionActionResult | { error?: string };
+      if (!response.ok || !("collection" in result))
+        throw new Error(
+          "error" in result ? result.error : "Generated refresh failed.",
+        );
+      setView(result.collection as CollectionWithGenerated);
+      setPreview(null);
+      setPreviewConfirmed(false);
+    } catch (caught) {
+      setError(
+        caught instanceof Error ? caught.message : "Generated refresh failed.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function refreshSavedRule() {
+    if (!view.generated) return;
+    setBusy("generated_refresh");
+    setError(null);
+    try {
+      const response = await fetch(`/api/collections/${view.id}/actions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestId: crypto.randomUUID(),
+          collectionVersion: view.version,
+          action: "generated_refresh",
+          useSavedRule: true,
+        }),
+      });
+      const result = (await response.json()) as
+        ReviewCollectionActionResult | { error?: string };
+      if (!response.ok || !("collection" in result))
+        throw new Error(
+          "error" in result ? result.error : "Generated refresh failed.",
+        );
+      setView(result.collection as CollectionWithGenerated);
+    } catch (caught) {
+      setError(
+        caught instanceof Error ? caught.message : "Generated refresh failed.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function action(
     actionName:
       "add" | "reorder" | "decision" | "remove" | "archive" | "restore",
     details: Record<string, unknown> = {},
   ) {
+    invalidatePreview();
     const requestId = crypto.randomUUID();
     setBusy(actionName);
     setError(null);
@@ -145,6 +360,136 @@ export function ReviewCollection({
           This collection is read-only until you restore it.
         </p>
       )}
+      <section
+        className="collection-generated"
+        aria-labelledby="generated-heading"
+      >
+        <div>
+          <span className="eyebrow">Generated collection</span>
+          <h2 id="generated-heading">Generated review rule</h2>
+          <p className="screen-description">
+            Filter by review stage, sort by priority, and cap the result at 100
+            items. Nothing changes until you confirm the preview.
+          </p>
+        </div>
+        {view.generated && (
+          <div className="collection-generated-saved" role="status">
+            <strong>Saved rule available</strong>
+            <span>
+              Last refreshed{" "}
+              {new Date(view.generated.refreshedAt).toLocaleString()}
+            </span>
+            <button
+              type="button"
+              className="button button-ghost"
+              disabled={archived || busy !== null || previewBusy}
+              onClick={() => void refreshSavedRule()}
+            >
+              {busy === "generated_refresh"
+                ? "Refreshing…"
+                : "Refresh using saved rule"}
+            </button>
+          </div>
+        )}
+        <div className="collection-generated-fields">
+          <label htmlFor="generated-source-note">Source note (optional)</label>
+          <select
+            id="generated-source-note"
+            value={sourceNoteId}
+            disabled={archived || previewBusy || busy !== null}
+            onChange={(event) => {
+              invalidatePreview();
+              setSourceNoteId(event.target.value);
+            }}
+          >
+            <option value="">No linked source</option>
+            {sourceNotes.map((note) => (
+              <option value={note.id} key={note.id}>
+                {note.title} · v{note.version}
+              </option>
+            ))}
+          </select>
+          <label htmlFor="generated-stage">Review stage</label>
+          <input
+            id="generated-stage"
+            value={stage}
+            maxLength={80}
+            placeholder="e.g. ready"
+            disabled={archived || previewBusy || busy !== null}
+            onChange={(event) => {
+              invalidatePreview();
+              setStage(event.target.value);
+            }}
+          />
+          <label htmlFor="generated-direction">Priority order</label>
+          <select
+            id="generated-direction"
+            value={direction}
+            disabled={archived || previewBusy || busy !== null}
+            onChange={(event) => {
+              invalidatePreview();
+              setDirection(event.target.value as "asc" | "desc");
+            }}
+          >
+            <option value="asc">Lowest first</option>
+            <option value="desc">Highest first</option>
+          </select>
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={archived || previewBusy || busy !== null || !stage.trim()}
+            onClick={() => void previewGenerated()}
+          >
+            {previewBusy ? "Building preview…" : "Preview changes"}
+          </button>
+        </div>
+        {preview && (
+          <div className="collection-generated-preview" aria-live="polite">
+            <strong>
+              {preview.status === "ok"
+                ? "Preview ready"
+                : "Source mapping unavailable"}
+            </strong>
+            <p>
+              {preview.preview.diff.add.length} to add ·{" "}
+              {preview.preview.diff.retain.length} to keep ·{" "}
+              {preview.preview.diff.remove.length} to remove
+              {preview.preview.diff.move?.length
+                ? ` · ${preview.preview.diff.move.length} to move`
+                : ""}
+              .
+            </p>
+            {preview.preview.limited && (
+              <p role="status">Only the first 100 matching items are shown.</p>
+            )}
+            {preview.status === "ok" && (
+              <label className="collection-generated-confirm">
+                <input
+                  type="checkbox"
+                  checked={previewConfirmed}
+                  onChange={(event) =>
+                    setPreviewConfirmed(event.target.checked)
+                  }
+                />
+                I reviewed these exact changes.
+              </label>
+            )}
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={
+                archived ||
+                busy !== null ||
+                preview.status !== "ok" ||
+                !previewConfirmed
+              }
+              onClick={() => void applyGenerated()}
+            >
+              {busy === "generated_refresh" ? "Applying…" : "Confirm refresh"}
+            </button>
+          </div>
+        )}
+      </section>
       <form className="collection-add" onSubmit={addSelected}>
         <label htmlFor="collection-item">Add a Library item</label>
         <div>

@@ -15,11 +15,20 @@ export type LibraryEditorItem = {
   originalUrl: string | null;
   userComment: string | null;
   tags?: string[];
+  reviewStage?: string | null;
+  reviewPriority?: number | null;
   status: "active" | "archived";
   version: number;
 };
 
-type Fields = { title: string; body: string; context: string; tags: string[] };
+type Fields = {
+  title: string;
+  body: string;
+  context: string;
+  tags: string[];
+  reviewStage: string;
+  reviewPriority: string;
+};
 type Draft = { fields: Fields; base: Fields; version: number };
 type Feedback =
   | { state: "idle" | "saving" | "saved"; text?: string }
@@ -32,6 +41,11 @@ function fieldsOf(item: LibraryEditorItem): Fields {
     body: item.body,
     context: item.userComment ?? "",
     tags: normalizeTags(item.tags ?? []),
+    reviewStage: item.reviewStage ?? "",
+    reviewPriority:
+      item.reviewPriority === null || item.reviewPriority === undefined
+        ? ""
+        : String(item.reviewPriority),
   };
 }
 
@@ -41,7 +55,9 @@ function sameFields(a: Fields, b: Fields) {
     a.body === b.body &&
     a.context === b.context &&
     a.tags.length === b.tags.length &&
-    a.tags.every((tag, index) => tag === b.tags[index])
+    a.tags.every((tag, index) => tag === b.tags[index]) &&
+    a.reviewStage === b.reviewStage &&
+    a.reviewPriority === b.reviewPriority
   );
 }
 
@@ -49,7 +65,12 @@ function sameTags(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && a.every((tag, index) => tag === b[index]);
 }
 
-function parseFields(value: unknown, fallbackTags: string[]): Fields | null {
+function parseFields(
+  value: unknown,
+  fallbackTags: string[],
+  fallbackReviewStage = "",
+  fallbackReviewPriority = "",
+): Fields | null {
   if (
     !!value &&
     typeof value === "object" &&
@@ -73,6 +94,14 @@ function parseFields(value: unknown, fallbackTags: string[]): Fields | null {
       body: value.body,
       context: value.context,
       tags,
+      reviewStage:
+        "reviewStage" in value && typeof value.reviewStage === "string"
+          ? value.reviewStage
+          : fallbackReviewStage,
+      reviewPriority:
+        "reviewPriority" in value && typeof value.reviewPriority === "string"
+          ? value.reviewPriority
+          : fallbackReviewPriority,
     };
   }
   return null;
@@ -88,13 +117,28 @@ function storeDraft(id: string, draft: Draft | null) {
   }
 }
 
-function readDraft(id: string, fallbackTags: string[]): Draft | null {
+function readDraft(
+  id: string,
+  fallbackTags: string[],
+  fallbackReviewStage = "",
+  fallbackReviewPriority = "",
+): Draft | null {
   try {
     const raw = window.sessionStorage.getItem("momentum:library-draft:" + id);
     if (!raw) return null;
     const value = JSON.parse(raw) as Partial<Draft>;
-    const fields = parseFields(value.fields, fallbackTags);
-    const base = parseFields(value.base, fallbackTags);
+    const fields = parseFields(
+      value.fields,
+      fallbackTags,
+      fallbackReviewStage,
+      fallbackReviewPriority,
+    );
+    const base = parseFields(
+      value.base,
+      fallbackTags,
+      fallbackReviewStage,
+      fallbackReviewPriority,
+    );
     return fields && base && Number.isSafeInteger(value.version)
       ? { fields, base, version: value.version as number }
       : null;
@@ -146,6 +190,12 @@ export default function LibraryItemEditor({
   const editing = draft !== null && !archived;
   const dirty = draft !== null && !sameFields(draft.fields, draft.base);
   const invalidTitle = editing && !draft.fields.title.trim();
+  const invalidReviewPriority =
+    editing &&
+    draft.fields.reviewPriority.trim() !== "" &&
+    (!/^\d+$/.test(draft.fields.reviewPriority.trim()) ||
+      Number(draft.fields.reviewPriority) < 1 ||
+      Number(draft.fields.reviewPriority) > 999);
   const blocked = feedback.state === "conflict" || feedback.state === "saving";
   const conflict = feedback.state === "conflict" ? feedback.current : null;
 
@@ -169,6 +219,11 @@ export default function LibraryItemEditor({
       const restored = readDraft(
         initialItem.id,
         normalizeTags(initialItem.tags ?? []),
+        initialItem.reviewStage ?? "",
+        initialItem.reviewPriority === null ||
+          initialItem.reviewPriority === undefined
+          ? ""
+          : String(initialItem.reviewPriority),
       );
       if (!restored) return;
       if (
@@ -298,7 +353,7 @@ export default function LibraryItemEditor({
         ...submitted.fields,
         title: submitted.fields.title.trim(),
       };
-      if (!fields.title) return;
+      if (!fields.title || invalidReviewPriority) return;
       writing.current = true;
       setFeedback({ state: "saving" });
       try {
@@ -308,6 +363,10 @@ export default function LibraryItemEditor({
           body: item.kind === "Note" ? fields.body : undefined,
           context: fields.context || null,
           tags: fields.tags,
+          reviewStage: fields.reviewStage.trim() || null,
+          reviewPriority: fields.reviewPriority.trim()
+            ? Number(fields.reviewPriority)
+            : null,
         });
         if (!mounted.current) return;
         const saved = fieldsOf(result.item);
@@ -345,14 +404,36 @@ export default function LibraryItemEditor({
         writing.current = false;
       }
     },
-    [feedback.state, item.id, item.kind, item.status, updateDraft],
+    [
+      feedback.state,
+      invalidReviewPriority,
+      item.id,
+      item.kind,
+      item.status,
+      updateDraft,
+    ],
   );
 
   useEffect(() => {
-    if (!editing || !dirty || invalidTitle || feedback.state !== "idle") return;
+    if (
+      !editing ||
+      !dirty ||
+      invalidTitle ||
+      invalidReviewPriority ||
+      feedback.state !== "idle"
+    )
+      return;
     const timer = window.setTimeout(() => void save(), 700);
     return () => window.clearTimeout(timer);
-  }, [draft, editing, dirty, invalidTitle, feedback.state, save]);
+  }, [
+    draft,
+    editing,
+    dirty,
+    invalidTitle,
+    invalidReviewPriority,
+    feedback.state,
+    save,
+  ]);
 
   function loadLatest(latest: LibraryEditorItem) {
     setItem(latest);
@@ -386,6 +467,14 @@ export default function LibraryItemEditor({
         tags: sameTags(pending.fields.tags, pending.base.tags)
           ? base.tags
           : pending.fields.tags,
+        reviewStage:
+          pending.fields.reviewStage === pending.base.reviewStage
+            ? base.reviewStage
+            : pending.fields.reviewStage,
+        reviewPriority:
+          pending.fields.reviewPriority === pending.base.reviewPriority
+            ? base.reviewPriority
+            : pending.fields.reviewPriority,
       },
     });
     setFeedback({ state: "idle" });
@@ -530,6 +619,41 @@ export default function LibraryItemEditor({
             value={draft.fields.context}
             onChange={(event) => changeField("context", event.target.value)}
           />
+          <label htmlFor="library-item-review-stage">
+            Review stage (optional)
+          </label>
+          <input
+            id="library-item-review-stage"
+            maxLength={80}
+            value={draft.fields.reviewStage}
+            onChange={(event) => changeField("reviewStage", event.target.value)}
+          />
+          <label htmlFor="library-item-review-priority">
+            Review priority (1–999, optional)
+          </label>
+          <input
+            id="library-item-review-priority"
+            type="number"
+            min={1}
+            max={999}
+            step={1}
+            inputMode="numeric"
+            value={draft.fields.reviewPriority}
+            onChange={(event) =>
+              changeField("reviewPriority", event.target.value)
+            }
+            aria-invalid={invalidReviewPriority}
+            aria-describedby={
+              invalidReviewPriority
+                ? "library-item-review-priority-error"
+                : undefined
+            }
+          />
+          {invalidReviewPriority && (
+            <p id="library-item-review-priority-error" className="form-note">
+              Enter a whole number from 1 to 999, or leave priority blank.
+            </p>
+          )}
           <div className="tag-editor">
             <label htmlFor="library-item-tag-input">Tags</label>
             <div className="tag-chips" role="group" aria-label="Selected tags">
@@ -603,7 +727,7 @@ export default function LibraryItemEditor({
               <button
                 type="button"
                 className="button button-primary"
-                disabled={blocked || invalidTitle}
+                disabled={blocked || invalidTitle || invalidReviewPriority}
                 onClick={() => void save(true)}
               >
                 Done
