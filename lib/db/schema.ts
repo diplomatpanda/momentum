@@ -76,6 +76,7 @@ export const people = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
   (table) => ({
+    ownerIdUnique: unique("people_owner_id_uq").on(table.ownerKey, table.id),
     ownerUpdatedIdx: index("people_owner_updated_idx").on(
       table.ownerKey,
       table.updatedAt.desc(),
@@ -450,6 +451,13 @@ export const personInteractions = pgTable(
     summary: text("summary").notNull(),
     channel: text("channel").notNull(),
     followUpOn: pgDate("follow_up_on", { mode: "string" }),
+    followUpStatus: text("follow_up_status").notNull().default("none"),
+    followUpSnoozedUntil: pgDate("follow_up_snoozed_until", {
+      mode: "string",
+    }),
+    followUpCompletedAt: timestamp("follow_up_completed_at", {
+      withTimezone: true,
+    }),
     sourceItemId: uuid("source_item_id").references(() => contentItems.id, {
       onDelete: "restrict",
     }),
@@ -459,6 +467,11 @@ export const personInteractions = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
   (table) => ({
+    ownerPersonIdUnique: unique("person_interactions_owner_person_id_uq").on(
+      table.ownerKey,
+      table.personId,
+      table.id,
+    ),
     ownerPersonOccurredIdx: index(
       "person_interactions_owner_person_occurred_idx",
     ).on(table.ownerKey, table.personId, table.occurredAt.desc(), table.id),
@@ -475,6 +488,23 @@ export const personInteractions = pgTable(
     sourcePairCheck: check(
       "person_interactions_source_pair_ck",
       sql`(${table.sourceItemId} IS NULL) = (${table.sourceItemVersion} IS NULL)`,
+    ),
+    followUpStateCheck: check(
+      "person_interactions_follow_up_state_ck",
+      sql`(
+        (${table.followUpStatus} = 'none' AND ${table.followUpOn} IS NULL
+          AND ${table.followUpSnoozedUntil} IS NULL
+          AND ${table.followUpCompletedAt} IS NULL)
+        OR (${table.followUpStatus} = 'pending' AND ${table.followUpOn} IS NOT NULL
+          AND ${table.followUpSnoozedUntil} IS NULL
+          AND ${table.followUpCompletedAt} IS NULL)
+        OR (${table.followUpStatus} = 'snoozed' AND ${table.followUpOn} IS NOT NULL
+          AND ${table.followUpSnoozedUntil} IS NOT NULL
+          AND ${table.followUpCompletedAt} IS NULL)
+        OR (${table.followUpStatus} = 'completed' AND ${table.followUpOn} IS NOT NULL
+          AND ${table.followUpSnoozedUntil} IS NULL
+          AND ${table.followUpCompletedAt} IS NOT NULL)
+      )`,
     ),
   }),
 );
@@ -494,6 +524,13 @@ export const personInteractionVersions = pgTable(
     summary: text("summary").notNull(),
     channel: text("channel").notNull(),
     followUpOn: pgDate("follow_up_on", { mode: "string" }),
+    followUpStatus: text("follow_up_status").notNull().default("none"),
+    followUpSnoozedUntil: pgDate("follow_up_snoozed_until", {
+      mode: "string",
+    }),
+    followUpCompletedAt: timestamp("follow_up_completed_at", {
+      withTimezone: true,
+    }),
     sourceItemId: uuid("source_item_id").references(() => contentItems.id, {
       onDelete: "restrict",
     }),
@@ -504,15 +541,130 @@ export const personInteractionVersions = pgTable(
     interactionVersionUnique: uniqueIndex(
       "person_interaction_versions_interaction_version_uq",
     ).on(table.interactionId, table.version),
+    ownerInteractionVersionUnique: unique(
+      "person_interaction_versions_owner_interaction_version_uq",
+    ).on(table.ownerKey, table.interactionId, table.version),
     sourcePairCheck: check(
       "person_interaction_versions_source_pair_ck",
       sql`(${table.sourceItemId} IS NULL) = (${table.sourceItemVersion} IS NULL)`,
+    ),
+    followUpStateCheck: check(
+      "person_interaction_versions_follow_up_state_ck",
+      sql`(
+        (${table.followUpStatus} = 'none' AND ${table.followUpOn} IS NULL
+          AND ${table.followUpSnoozedUntil} IS NULL
+          AND ${table.followUpCompletedAt} IS NULL)
+        OR (${table.followUpStatus} = 'pending' AND ${table.followUpOn} IS NOT NULL
+          AND ${table.followUpSnoozedUntil} IS NULL
+          AND ${table.followUpCompletedAt} IS NULL)
+        OR (${table.followUpStatus} = 'snoozed' AND ${table.followUpOn} IS NOT NULL
+          AND ${table.followUpSnoozedUntil} IS NOT NULL
+          AND ${table.followUpCompletedAt} IS NULL)
+        OR (${table.followUpStatus} = 'completed' AND ${table.followUpOn} IS NOT NULL
+          AND ${table.followUpSnoozedUntil} IS NULL
+          AND ${table.followUpCompletedAt} IS NOT NULL)
+      )`,
     ),
   }),
 );
 
 export type PersonInteractionVersion =
   typeof personInteractionVersions.$inferSelect;
+
+export const personFollowUpActions = pgTable(
+  "person_follow_up_actions",
+  {
+    id: uuid("id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    personId: uuid("person_id").notNull(),
+    interactionId: uuid("interaction_id").notNull(),
+    requestId: uuid("request_id").notNull().unique(),
+    action: text("action").notNull(),
+    expectedVersion: integer("expected_version").notNull(),
+    expectedFollowUpOn: pgDate("expected_follow_up_on", { mode: "string" }),
+    expectedSnoozedUntil: pgDate("expected_snoozed_until", {
+      mode: "string",
+    }),
+    requestedFollowUpOn: pgDate("requested_follow_up_on", {
+      mode: "string",
+    }),
+    requestedSnoozedUntil: pgDate("requested_snoozed_until", {
+      mode: "string",
+    }),
+    resultingVersion: integer("resulting_version").notNull(),
+    fromStatus: text("from_status").notNull(),
+    toStatus: text("to_status").notNull(),
+    fromFollowUpOn: pgDate("from_follow_up_on", { mode: "string" }),
+    toFollowUpOn: pgDate("to_follow_up_on", { mode: "string" }),
+    snoozedUntil: pgDate("snoozed_until", { mode: "string" }),
+    payloadHash: text("payload_hash").notNull(),
+    resultChecksum: text("result_checksum").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    interactionIdx: index("person_follow_up_actions_interaction_idx").on(
+      table.ownerKey,
+      table.interactionId,
+      table.resultingVersion,
+    ),
+    interactionResultVersionUnique: unique(
+      "person_follow_up_actions_interaction_version_uq",
+    ).on(table.ownerKey, table.interactionId, table.resultingVersion),
+    personForeignKey: foreignKey({
+      columns: [table.ownerKey, table.personId],
+      foreignColumns: [people.ownerKey, people.id],
+      name: "person_follow_up_actions_person_fk",
+    }),
+    interactionForeignKey: foreignKey({
+      columns: [table.ownerKey, table.personId, table.interactionId],
+      foreignColumns: [
+        personInteractions.ownerKey,
+        personInteractions.personId,
+        personInteractions.id,
+      ],
+      name: "person_follow_up_actions_interaction_fk",
+    }),
+    snapshotForeignKey: foreignKey({
+      columns: [table.ownerKey, table.interactionId, table.resultingVersion],
+      foreignColumns: [
+        personInteractionVersions.ownerKey,
+        personInteractionVersions.interactionId,
+        personInteractionVersions.version,
+      ],
+      name: "person_follow_up_actions_snapshot_fk",
+    }),
+    expectedVersionCheck: check(
+      "person_follow_up_actions_expected_version_ck",
+      sql`${table.expectedVersion} > 0`,
+    ),
+    resultingVersionCheck: check(
+      "person_follow_up_actions_resulting_version_ck",
+      sql`${table.resultingVersion} = ${table.expectedVersion} + 1`,
+    ),
+    ownerCheck: check(
+      "person_follow_up_actions_owner_ck",
+      sql`${table.ownerKey} = 'local'`,
+    ),
+    actionCheck: check(
+      "person_follow_up_actions_action_ck",
+      sql`${table.action} IN ('snooze', 'complete', 'reschedule')`,
+    ),
+    statusCheck: check(
+      "person_follow_up_actions_status_ck",
+      sql`${table.fromStatus} IN ('none', 'pending', 'snoozed', 'completed') AND ${table.toStatus} IN ('none', 'pending', 'snoozed', 'completed')`,
+    ),
+    payloadHashCheck: check(
+      "person_follow_up_actions_payload_hash_ck",
+      sql`${table.payloadHash} ~ '^[a-f0-9]{64}$'`,
+    ),
+    resultChecksumCheck: check(
+      "person_follow_up_actions_result_checksum_ck",
+      sql`${table.resultChecksum} ~ '^[a-f0-9]{64}$'`,
+    ),
+  }),
+);
+
+export type PersonFollowUpAction = typeof personFollowUpActions.$inferSelect;
 
 export const personInteractionSources = pgTable(
   "person_interaction_sources",

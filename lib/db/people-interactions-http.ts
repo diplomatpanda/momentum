@@ -8,6 +8,7 @@ import {
   type UpdateInteractionInput,
 } from "./people-interactions";
 import { isItemId, mutationError } from "./http";
+import { normalizeFollowUpActionRequest } from "../m25-follow-up-transition.mjs";
 
 export const MAX_INTERACTION_JSON_BYTES = 64 * 1024;
 const CREATE_INTERACTION_KEYS = new Set([
@@ -95,6 +96,15 @@ const PROVENANCE_FIELDS = new Set([
   "follow_up_on",
   "source_item_id",
 ]);
+const FOLLOW_UP_KEYS = new Set([
+  "requestId",
+  "action",
+  "version",
+  "expectedFollowUpOn",
+  "expectedSnoozedUntil",
+  "until",
+  "followUpOn",
+]);
 const TARGET_KINDS = new Set<RelationshipTargetKind>([
   "library",
   "project",
@@ -105,6 +115,46 @@ function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+export function parseFollowUpAction(value: unknown) {
+  const payload = record(value);
+  if (
+    !payload ||
+    !onlyKeys(payload, FOLLOW_UP_KEYS) ||
+    !isItemId(payload.requestId) ||
+    !Number.isSafeInteger(payload.version) ||
+    Number(payload.version) < 1 ||
+    typeof payload.action !== "string"
+  )
+    return null;
+  try {
+    const normalized = normalizeFollowUpActionRequest({
+      ownerKey: "local",
+      personId: "route-person",
+      interactionId: "route-interaction",
+      requestId: payload.requestId,
+      action: payload.action,
+      expectedVersion: Number(payload.version),
+      expectedFollowUpOn: payload.expectedFollowUpOn ?? null,
+      expectedSnoozedUntil: payload.expectedSnoozedUntil ?? null,
+      requestedFollowUpOn:
+        payload.action === "reschedule" ? (payload.followUpOn ?? null) : null,
+      requestedSnoozedUntil:
+        payload.action === "snooze" ? (payload.until ?? null) : null,
+    });
+    return {
+      requestId: normalized.requestId,
+      version: normalized.expectedVersion,
+      expectedFollowUpOn: normalized.expectedFollowUpOn,
+      expectedSnoozedUntil: normalized.expectedSnoozedUntil,
+      action: normalized.action,
+      until: normalized.requestedSnoozedUntil,
+      followUpOn: normalized.requestedFollowUpOn,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function onlyKeys(value: Record<string, unknown>, allowed: Set<string>) {

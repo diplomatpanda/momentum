@@ -72,6 +72,9 @@ export type InteractionView = {
   summary: string;
   channel: string;
   followUpOn: string | null;
+  followUpStatus: "none" | "pending" | "snoozed" | "completed";
+  followUpSnoozedUntil: string | null;
+  followUpCompletedAt: string | null;
   sourceItemId: string | null;
   sourceItemVersion: number | null;
   version: number;
@@ -359,6 +362,13 @@ function mapInteraction(
   row: Record<string, unknown>,
   provenance: Record<string, unknown>[],
 ): InteractionView {
+  const followUpOn = row.follow_up_on === null ? null : String(row.follow_up_on);
+  const followUpStatus =
+    row.follow_up_status === undefined || row.follow_up_status === null
+      ? followUpOn === null
+        ? "none"
+        : "pending"
+      : String(row.follow_up_status);
   return {
     id: String(row.id),
     ownerKey: String(row.owner_key),
@@ -367,7 +377,16 @@ function mapInteraction(
     occurredAt: timestamp(row.occurred_at),
     summary: String(row.summary),
     channel: String(row.channel),
-    followUpOn: row.follow_up_on === null ? null : String(row.follow_up_on),
+    followUpOn,
+    followUpStatus: followUpStatus as InteractionView["followUpStatus"],
+    followUpSnoozedUntil:
+      row.follow_up_snoozed_until === null || row.follow_up_snoozed_until === undefined
+        ? null
+        : String(row.follow_up_snoozed_until),
+    followUpCompletedAt:
+      row.follow_up_completed_at === null || row.follow_up_completed_at === undefined
+        ? null
+        : new Date(String(row.follow_up_completed_at)).toISOString(),
     sourceItemId: row.source_item_id ? String(row.source_item_id) : null,
     sourceItemVersion:
       row.source_item_version === null ? null : Number(row.source_item_version),
@@ -412,7 +431,24 @@ async function writeSnapshot(
   tx: SqlClient,
   interaction: InteractionView,
   recordedAt: string,
+  followUpSchemaActive = false,
 ) {
+  if (followUpSchemaActive) {
+    await tx`
+    INSERT INTO person_interaction_versions
+      (id, owner_key, interaction_id, version, occurred_at, summary, channel,
+       follow_up_on, follow_up_status, follow_up_snoozed_until,
+       follow_up_completed_at, source_item_id, source_item_version, recorded_at)
+    VALUES
+      (${crypto.randomUUID()}, ${interaction.ownerKey}, ${interaction.id},
+       ${interaction.version}, ${interaction.occurredAt}, ${interaction.summary},
+       ${interaction.channel}, ${interaction.followUpOn},
+       ${interaction.followUpStatus}, ${interaction.followUpSnoozedUntil},
+       ${interaction.followUpCompletedAt},
+       ${interaction.sourceItemId}, ${interaction.sourceItemVersion}, ${recordedAt})
+  `;
+    return;
+  }
   await tx`
     INSERT INTO person_interaction_versions
       (id, owner_key, interaction_id, version, occurred_at, summary, channel,
@@ -466,6 +502,11 @@ export async function createInteraction(input: CreateInteractionInput) {
   });
   const { sql } = getDb();
   return sql.begin(async (tx) => {
+    const followUpSchemaActive = Boolean(
+      (await tx`SELECT 1 FROM schema_migrations WHERE id='0035_people_followups_privacy'`)[0],
+    );
+    if (followUpSchemaActive && followUpOn !== null)
+      await tx.unsafe("SET LOCAL momentum.follow_up_writer='m25'");
     await requirePerson(tx, input.personId, ownerKey);
     const [existing] =
       await tx`SELECT id, request_payload_hash FROM person_interactions WHERE request_id=${input.requestId} AND owner_key=${ownerKey}`;
@@ -489,7 +530,21 @@ export async function createInteraction(input: CreateInteractionInput) {
     );
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    await tx`
+    if (followUpSchemaActive) {
+      await tx`
+      INSERT INTO person_interactions
+        (id, owner_key, request_id, request_payload_hash, person_id, occurred_at,
+         summary, channel, follow_up_on, follow_up_status,
+         follow_up_snoozed_until, follow_up_completed_at,
+         source_item_id, source_item_version, version, created_at, updated_at)
+      VALUES
+        (${id}, ${ownerKey}, ${input.requestId}, ${requestPayloadHash},
+         ${input.personId}, ${occurredAt}, ${summary}, ${channel}, ${followUpOn},
+         ${followUpOn === null ? "none" : "pending"}, NULL, NULL,
+         ${source.id}, ${source.version}, 1, ${now}, ${now})
+    `;
+    } else {
+      await tx`
       INSERT INTO person_interactions
         (id, owner_key, request_id, request_payload_hash, person_id, occurred_at,
          summary, channel, follow_up_on, source_item_id, source_item_version,
@@ -499,9 +554,10 @@ export async function createInteraction(input: CreateInteractionInput) {
          ${input.personId}, ${occurredAt}, ${summary}, ${channel}, ${followUpOn},
          ${source.id}, ${source.version}, 1, ${now}, ${now})
     `;
+    }
     const current = await readInteraction(tx, id, ownerKey);
     if (!current) throw new Error("Interaction was not created.");
-    await writeSnapshot(tx, current, now);
+    await writeSnapshot(tx, current, now, followUpSchemaActive);
     await appendProvenance(tx, id, ownerKey, provenance);
     const created = await readInteraction(tx, id, ownerKey);
     if (!created) throw new Error("Interaction was not readable after create.");
@@ -545,6 +601,11 @@ export async function updateInteraction(
   const suppliedSource = sourcePair(input, false);
   const { sql } = getDb();
   return sql.begin(async (tx) => {
+    const followUpSchemaActive = Boolean(
+      (await tx`SELECT 1 FROM schema_migrations WHERE id='0035_people_followups_privacy'`)[0],
+    );
+    if (followUpSchemaActive)
+      await tx.unsafe("SET LOCAL momentum.follow_up_writer='m25'");
     const [row] = await tx`
       SELECT * FROM person_interactions
       WHERE id=${interactionId} AND owner_key=${ownerKey}
@@ -577,6 +638,14 @@ export async function updateInteraction(
       input.followUpOn === undefined
         ? current.followUpOn
         : dateOnly(input.followUpOn);
+    if (
+      followUpSchemaActive &&
+      input.followUpOn !== undefined &&
+      followUpOn !== current.followUpOn
+    )
+      throw new InteractionInputError(
+        "Use the follow-up action endpoint to change follow-up dates.",
+      );
     const provenance = await validateProvenance(
       tx,
       ownerKey,
@@ -606,7 +675,7 @@ export async function updateInteraction(
     `;
     const next = await readInteraction(tx, interactionId, ownerKey);
     if (!next) throw new Error("Interaction was not readable after update.");
-    await writeSnapshot(tx, next, now);
+    await writeSnapshot(tx, next, now, followUpSchemaActive);
     await appendProvenance(tx, interactionId, ownerKey, provenance);
     const updated = await readInteraction(tx, interactionId, ownerKey);
     if (!updated) throw new Error("Interaction was not readable after update.");

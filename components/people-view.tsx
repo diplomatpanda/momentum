@@ -10,6 +10,10 @@ import {
 } from "react";
 import Link from "next/link";
 import { createBrowserRequestId } from "../lib/browser-request-id";
+import type {
+  FollowUpListRow,
+  FollowUpListView,
+} from "../lib/db/people-follow-ups";
 import { readLibrary, type Capture } from "./camp";
 
 type ContactChannel = { kind: string; value: string; label?: string };
@@ -925,6 +929,202 @@ function relationshipHref(kind: "library" | "projects" | "quests", id: string) {
   return `/quests/${id}`;
 }
 
+const followUpViews = ["overdue", "today", "upcoming"] as const;
+type FollowUpView = Exclude<FollowUpListView, "all">;
+type FollowUpAction = "complete" | "snooze" | "reschedule";
+
+function FollowUpPanel() {
+  const [view, setView] = useState<FollowUpView>("overdue");
+  const [refresh, setRefresh] = useState(0);
+  const [result, setResult] = useState<{
+    view: FollowUpView;
+    refresh: number;
+    rows: FollowUpListRow[] | null;
+  } | null>(null);
+  const [dates, setDates] = useState<Record<string, string>>({});
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch(`/api/people/follow-ups?view=${view}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("Follow-ups unavailable.");
+        const { followUps } = (await response.json()) as {
+          followUps: FollowUpListRow[];
+        };
+        if (!controller.signal.aborted)
+          setResult({ view, refresh, rows: followUps });
+      } catch {
+        if (!controller.signal.aborted)
+          setResult({ view, refresh, rows: null });
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [view, refresh]);
+
+  const current =
+    result?.view === view && result.refresh === refresh ? result : null;
+  const rows = current?.rows ?? [];
+
+  async function act(row: FollowUpListRow, action: FollowUpAction) {
+    if (pendingId) return;
+    const date = dates[row.id];
+    if (action !== "complete" && !date) {
+      setMessage("Choose a date before changing this follow-up.");
+      return;
+    }
+    setPendingId(row.id);
+    setMessage(null);
+    const opener = document.activeElement;
+    try {
+      const response = await fetch(
+        `/api/people/${row.personId}/interactions/${row.id}/follow-up`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            requestId: createBrowserRequestId(),
+            action,
+            version: row.version,
+            expectedFollowUpOn: row.followUpOn,
+            expectedSnoozedUntil: row.followUpSnoozedUntil,
+            ...(action === "snooze" ? { until: date } : {}),
+            ...(action === "reschedule" ? { followUpOn: date } : {}),
+          }),
+        },
+      );
+      if (response.status === 409) {
+        setMessage(
+          "This follow-up changed elsewhere. Review the updated list.",
+        );
+      } else if (!response.ok) {
+        const body = (await response.json()) as { error?: string };
+        setMessage(body.error ?? "The follow-up could not be updated.");
+      } else if (
+        document.activeElement === opener ||
+        document.activeElement === document.body
+      ) {
+        heading.current?.focus();
+      }
+    } catch {
+      setMessage(
+        "The update could not be confirmed. Check the refreshed list.",
+      );
+    } finally {
+      setPendingId(null);
+      setRefresh((value) => value + 1);
+    }
+  }
+
+  return (
+    <section
+      className="people-review panel"
+      aria-labelledby="next-action-title"
+    >
+      <span className="eyebrow">Next actions</span>
+      <h3 id="next-action-title" ref={heading} tabIndex={-1}>
+        Follow-ups
+      </h3>
+      <div className="people-actions" role="group" aria-label="Follow-up view">
+        {followUpViews.map((option) => (
+          <button
+            key={option}
+            type="button"
+            className="secondary-button"
+            aria-pressed={view === option}
+            onClick={() => setView(option)}
+          >
+            {option[0].toUpperCase() + option.slice(1)}
+          </button>
+        ))}
+      </div>
+      {!current && (
+        <p className="form-note" role="status">
+          Loading follow-ups…
+        </p>
+      )}
+      {current?.rows === null && (
+        <div className="editor-callout editor-conflict" role="alert">
+          <p>Follow-ups are unavailable in this workspace.</p>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setRefresh((value) => value + 1)}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {current?.rows?.length === 0 && (
+        <p className="empty-note">No follow-ups in this view.</p>
+      )}
+      {rows.map((row) => (
+        <article className="interaction-card" key={row.id}>
+          <Link href={`/library?view=people#person-${row.personId}`}>
+            <strong>{row.personDisplayName}</strong>
+          </Link>
+          <p className="form-note">
+            Due <time dateTime={row.followUpOn}>{row.followUpOn}</time>
+          </p>
+          <label className="form-note" htmlFor={`follow-up-date-${row.id}`}>
+            Snooze or reschedule date
+          </label>
+          <input
+            id={`follow-up-date-${row.id}`}
+            type="date"
+            disabled={pendingId === row.id}
+            value={dates[row.id] ?? ""}
+            onChange={(event) =>
+              setDates((currentDates) => ({
+                ...currentDates,
+                [row.id]: event.target.value,
+              }))
+            }
+          />
+          <div className="people-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={pendingId !== null}
+              onClick={() => void act(row, "complete")}
+            >
+              Complete
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={pendingId !== null}
+              onClick={() => void act(row, "snooze")}
+            >
+              Snooze
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={pendingId !== null}
+              onClick={() => void act(row, "reschedule")}
+            >
+              Reschedule
+            </button>
+          </div>
+        </article>
+      ))}
+      {message && (
+        <p className="form-note" role="status" aria-live="polite">
+          {message}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
   const [people, setPeople] = useState<Person[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -1628,6 +1828,7 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
           Add person
         </button>
       </div>
+      <FollowUpPanel />
       {editor && (
         <PersonEditor
           editor={editor}
