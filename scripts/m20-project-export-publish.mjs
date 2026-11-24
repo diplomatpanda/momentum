@@ -100,7 +100,11 @@ export async function readPublishedAsset(assetRoot, attachment) {
   return bytes;
 }
 
-export async function publishNoReplace(stage, destination) {
+export async function publishNoReplace(
+  stage,
+  destination,
+  { file = false } = {},
+) {
   if (process.platform !== "linux")
     fail(
       "atomic_no_replace_unavailable",
@@ -109,7 +113,14 @@ export async function publishNoReplace(stage, destination) {
   try {
     await execute(
       "/usr/bin/python3",
-      ["-I", "-S", renameat2Helper, stage, destination],
+      [
+        "-I",
+        "-S",
+        renameat2Helper,
+        ...(file ? ["--file"] : []),
+        stage,
+        destination,
+      ],
       { env: { PATH: "/usr/bin:/bin" }, maxBuffer: 1024 },
     );
   } catch (error) {

@@ -2804,6 +2804,27 @@ if (
         );
         process.exitCode = 1;
       });
+  } else if (args.includes("--selection")) {
+    import("./m20-selection.mjs")
+      .then(async ({ runSelectedExportCli }) => {
+        try {
+          console.log(JSON.stringify(await runSelectedExportCli(args)));
+        } catch (error) {
+          console.error(
+            JSON.stringify({
+              error:
+                typeof error?.code === "string"
+                  ? error.code
+                  : "selected_export_failed",
+            }),
+          );
+          process.exitCode = 1;
+        }
+      })
+      .catch(() => {
+        console.error(JSON.stringify({ error: "selected_export_failed" }));
+        process.exitCode = 1;
+      });
   } else if (args.includes("--project")) {
     import("./m20-project-export-publish.mjs")
       .then(async ({ runProjectExportCli, projectExportFailureCode }) => {

@@ -19,6 +19,7 @@ import { readRelatedRecoveryGraph } from "./m20-profile-related.mjs";
 import {
   assertCollectionRecoveryRecords,
   assertCollectionSelection,
+  collectionRecoveryRegistry,
 } from "./m23-collection-recovery.mjs";
 import {
   digestRecovery,
@@ -26,6 +27,7 @@ import {
   isRecoveryHash,
   makeRecoveryRegistry,
   normalizeRecoverySelection,
+  readRecoveryGraph,
   recoveryCounts,
   validateRecoveryRecords,
 } from "./m20-selection-contract.mjs";
@@ -248,7 +250,9 @@ export async function validateSelectedBundle(bundleDirectory) {
   const profile = await recoveryProfileContract();
   if (manifest.profileHash !== profile.hash)
     throw new Error("recovery profile registry mismatch");
-  const registry = profile.registry;
+  const registry = manifest.selection.collectionIds
+    ? collectionRecoveryRegistry(profile.registry)
+    : profile.registry;
   validateRecoveryRecords(records, registry, manifest.selection);
   if (manifest.selection.collectionIds)
     assertCollectionRecoveryRecords(records, registry, manifest.selection);
@@ -278,6 +282,7 @@ export async function exportSelectedBundle({
   output,
   assetRoot,
   databaseUrl,
+  collectionOnly = false,
 }) {
   if (!isAbsolute(selectionFile))
     throw new Error("selection file must be absolute");
@@ -285,7 +290,8 @@ export async function exportSelectedBundle({
   let selection = normalizeRecoverySelection(
     jsonFrom(await readBounded(selectionFile, 65_536)),
   );
-  if (selection.collectionIds) selection = assertCollectionSelection(selection);
+  if (collectionOnly || selection.collectionIds)
+    selection = assertCollectionSelection(selection);
   const paths = await assertOwnerExportPrerequisites({
     exportRoot,
     out: output,
@@ -294,7 +300,9 @@ export async function exportSelectedBundle({
   if (typeof databaseUrl !== "string" || !databaseUrl.trim())
     throw new Error("explicit source database configuration is required");
   const profile = await recoveryProfileContract();
-  const registry = profile.registry;
+  const registry = selection.collectionIds
+    ? collectionRecoveryRegistry(profile.registry)
+    : profile.registry;
   const sql = postgres(databaseUrl, {
     prepare: false,
     max: 1,
@@ -306,11 +314,18 @@ export async function exportSelectedBundle({
     await sql.begin("isolation level repeatable read read only", async (tx) => {
       await tx`SET LOCAL TIME ZONE 'UTC'`;
       sourceMigrations = await assertRecoveryMigrations(tx);
-      ({ selection, records } = await readRelatedRecoveryGraph(
-        tx,
-        registry,
-        selection,
-      ));
+      if (selection.collectionIds) {
+        ({ selection, records } = {
+          selection,
+          records: await readRecoveryGraph(tx, registry, selection),
+        });
+      } else {
+        ({ selection, records } = await readRelatedRecoveryGraph(
+          tx,
+          registry,
+          selection,
+        ));
+      }
       if (selection.collectionIds)
         assertCollectionRecoveryRecords(records, registry, selection);
     });
@@ -364,4 +379,33 @@ export async function exportSelectedBundle({
 export async function restoreSelectedBundle(options) {
   const { restoreRecoveryBundle } = await import("./m20-selection-restore.mjs");
   return restoreRecoveryBundle(options);
+}
+
+function selectedExportArgs(argv) {
+  const values = new Map();
+  const allowed = ["--selection", "--export-root", "--out", "--asset-root"];
+  for (let index = 0; index < argv.length; index += 1) {
+    const key = argv[index];
+    if (!allowed.includes(key) || values.has(key))
+      throw new Error("selected export arguments are not recognized or duplicated");
+    const value = argv[++index];
+    if (!value || value.startsWith("--"))
+      throw new Error(`${key} requires a value`);
+    values.set(key, value);
+  }
+  for (const key of allowed)
+    if (!values.has(key)) throw new Error(`${key} is required for selected export`);
+  return Object.fromEntries(values);
+}
+
+export async function runSelectedExportCli(argv = process.argv.slice(2)) {
+  const args = selectedExportArgs(argv);
+  return exportSelectedBundle({
+    selectionFile: args["--selection"],
+    exportRoot: args["--export-root"],
+    output: args["--out"],
+    assetRoot: args["--asset-root"],
+    databaseUrl: process.env.DATABASE_URL,
+    collectionOnly: true,
+  });
 }

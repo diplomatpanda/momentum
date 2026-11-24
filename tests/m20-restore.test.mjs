@@ -124,6 +124,29 @@ async function removeLedgerSchema(sql) {
 
 async function removeCollectionsSchema(sql) {
   await removeLedgerSchema(sql);
+  await sql`DROP TABLE IF EXISTS review_collection_refresh_proofs CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS reject_review_collection_refresh_proof_change()`;
+  await sql`ALTER TABLE review_collection_action_receipts
+    DROP CONSTRAINT IF EXISTS review_collection_receipts_proof_identity_unique,
+    DROP CONSTRAINT IF EXISTS review_collection_action_receipts_action_check`;
+  await sql`ALTER TABLE review_collection_action_receipts
+    ADD CONSTRAINT review_collection_action_receipts_action_check CHECK (
+      action IN ('create', 'add', 'remove', 'reorder', 'decision', 'archive', 'restore')
+    )`;
+  await sql`ALTER TABLE review_collection_members DROP COLUMN IF EXISTS origin`;
+  await sql`ALTER TABLE review_collections
+    DROP CONSTRAINT IF EXISTS review_collections_generated_definition_ck,
+    DROP COLUMN IF EXISTS generated_definition,
+    DROP COLUMN IF EXISTS generated_filter_fingerprint,
+    DROP COLUMN IF EXISTS generated_source_evidence,
+    DROP COLUMN IF EXISTS generated_source_evidence_checksum,
+    DROP COLUMN IF EXISTS generated_preview_fingerprint,
+    DROP COLUMN IF EXISTS generated_refreshed_at`;
+  await sql`DROP INDEX IF EXISTS content_items_review_stage_idx`;
+  await sql`ALTER TABLE content_items
+    DROP COLUMN IF EXISTS review_stage,
+    DROP COLUMN IF EXISTS review_priority`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0038_generated_collection_persistence'`;
   await sql`DROP TABLE IF EXISTS review_collection_action_receipts`;
   await sql`DROP TABLE IF EXISTS review_collection_members`;
   await sql`DROP TABLE IF EXISTS review_collections`;

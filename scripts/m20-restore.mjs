@@ -74,6 +74,7 @@ const COLLECTIONS_MIGRATION = "0025_review_collections";
 const LEDGER_MIGRATION = "0026_synthetic_import_ledger";
 const PORTFOLIO_MIGRATION = "0027_portfolio";
 const RECURRENCE_MIGRATION = "0028_recurrence";
+const GENERATED_COLLECTION_MIGRATION = "0038_generated_collection_persistence";
 const RECURRENCE_PUBLIC_TABLES = [
   "recurrences",
   "recurrence_occurrences",
@@ -142,6 +143,10 @@ const COLLECTIONS_PUBLIC_TABLES = [
   "review_collections",
   "review_collection_members",
   "review_collection_action_receipts",
+];
+const GENERATED_COLLECTION_PUBLIC_TABLES = [
+  ...COLLECTIONS_PUBLIC_TABLES,
+  "review_collection_refresh_proofs",
 ];
 const LEDGER_PUBLIC_TABLES = [
   "import_batches",
@@ -964,12 +969,19 @@ export async function assertDisposableDestination(
     ...coordinatorMigrationIds,
     GALLERY_OCCURRENCE_MIGRATION,
   ];
+  const generatedCollectionMigrationIds = [
+    ...coordinatorGalleryMigrationIds,
+    GENERATED_COLLECTION_MIGRATION,
+  ];
   const hasCoordinatorSchema = [
     coordinatorMigrationIds,
     coordinatorRecurrenceMigrationIds,
     coordinatorGalleryMigrationIds,
     coordinatorNoRecurrenceGalleryMigrationIds,
+    generatedCollectionMigrationIds,
   ].some((ids) => canonicalJson(migrationIds) === canonicalJson(ids));
+  const hasGeneratedCollectionSchema = canonicalJson(migrationIds) ===
+    canonicalJson(generatedCollectionMigrationIds);
   const hasRecurrenceSchema =
     canonicalJson(migrationIds) ===
       canonicalJson([
@@ -1062,6 +1074,9 @@ export async function assertDisposableDestination(
     ...(hasRelevanceSchema ? ["discover_relevance_decisions"] : []),
     ...(hasInteractionsSchema ? INTERACTIONS_PUBLIC_TABLES : []),
     ...(hasCollectionsSchema ? COLLECTIONS_PUBLIC_TABLES : []),
+    ...(hasGeneratedCollectionSchema
+      ? ["review_collection_refresh_proofs"]
+      : []),
     ...(hasLedgerOrPortfolioSchema ? LEDGER_PUBLIC_TABLES : []),
     ...(hasPortfolioSchema ? PORTFOLIO_PUBLIC_TABLES : []),
     ...(hasRecurrenceSchema ? RECURRENCE_PUBLIC_TABLES : []),
@@ -1098,13 +1113,22 @@ export async function assertDisposableDestination(
       );
   }
   if (hasCollectionsSchema) {
-    const [collectionState] = await tx`
-      SELECT EXISTS (
-        SELECT 1 FROM review_collections
-        UNION ALL SELECT 1 FROM review_collection_members
-        UNION ALL SELECT 1 FROM review_collection_action_receipts
-      ) AS present
-    `;
+    const [collectionState] = hasGeneratedCollectionSchema
+      ? await tx`
+          SELECT EXISTS (
+            SELECT 1 FROM review_collections
+            UNION ALL SELECT 1 FROM review_collection_members
+            UNION ALL SELECT 1 FROM review_collection_action_receipts
+            UNION ALL SELECT 1 FROM review_collection_refresh_proofs
+          ) AS present
+        `
+      : await tx`
+          SELECT EXISTS (
+            SELECT 1 FROM review_collections
+            UNION ALL SELECT 1 FROM review_collection_members
+            UNION ALL SELECT 1 FROM review_collection_action_receipts
+          ) AS present
+        `;
     if (collectionState?.present !== false)
       throw new Error(
         "destination contains durable review collection state outside the portable restore contract",
@@ -1928,7 +1952,28 @@ if (
   const args = process.argv.slice(2);
   const bundleIndex = args.indexOf("--bundle");
   const bundle = bundleIndex >= 0 ? args[bundleIndex + 1] : undefined;
-  if (args.includes("--recurrence")) {
+  if (args.includes("--selected")) {
+    if (!bundle || !args.includes("--dry-run")) {
+      console.error(
+        "Usage: node scripts/m20-restore.mjs --selected --dry-run --bundle <selected-bundle>",
+      );
+      process.exitCode = 2;
+    } else {
+      import("./m20-selection.mjs")
+        .then(async ({ validateSelectedBundle }) => {
+          try {
+            console.log(JSON.stringify(await validateSelectedBundle(bundle)));
+          } catch (error) {
+            console.error(error instanceof Error ? error.message : error);
+            process.exitCode = 1;
+          }
+        })
+        .catch(() => {
+          console.error("selected recovery validation failed");
+          process.exitCode = 1;
+        });
+    }
+  } else if (args.includes("--recurrence")) {
     if (!bundle) {
       console.error(
         "Usage: node scripts/m20-restore.mjs --recurrence --bundle <recurrence-bundle>",

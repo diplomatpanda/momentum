@@ -1,8 +1,12 @@
+import { canonicalJson } from "./m20-canonical-json.mjs";
 import {
   exactRecoveryKeys,
   validateRecoveryRecords,
 } from "./m20-selection-contract.mjs";
-import { assertGeneratedRefreshProof } from "./m23-refresh-proof.mjs";
+import {
+  assertGeneratedRefreshProof,
+  generatedProofHash,
+} from "./m23-refresh-proof.mjs";
 
 export const COLLECTION_RECOVERY_FORMAT = "momentum-selected-collection-recovery";
 export const COLLECTION_RECOVERY_SCHEMA_VERSION = 1;
@@ -41,6 +45,33 @@ export function collectionRecoverySelection(collectionId) {
   if (typeof collectionId !== "string" || !UUID.test(collectionId))
     throw new Error("collectionId must be a UUID");
   return { version: 1, collectionIds: [collectionId] };
+}
+
+/**
+ * Collection exports use a deliberately narrower semantic graph than the
+ * general M20 owner graph. A Library item can point to project/quest
+ * membership, notes, media, or people, but those links must not reverse-walk
+ * into unrelated collections, suggestions, interactions, or agent runs.
+ */
+export function collectionRecoveryRegistry(registry) {
+  const narrowed = new Map(registry);
+  const item = registry.get("content_items");
+  if (item) {
+    narrowed.set("content_items", {
+      ...item,
+      children: [
+        ...(item.children ?? []).filter(({ table }) =>
+          ["content_item_attachments", "note_relations"].includes(table),
+        ),
+        { table: "project_library_items", columns: ["item_id"], source: ["id"] },
+        { table: "quest_library_items", columns: ["item_id"], source: ["id"] },
+        { table: "person_relationships", columns: ["library_item_id"], source: ["id"] },
+      ],
+    });
+  }
+  const person = registry.get("people");
+  if (person) narrowed.set("people", { ...person, children: [] });
+  return narrowed;
 }
 
 function rowsOf(records, type) {
@@ -85,11 +116,23 @@ export function assertCollectionRecoveryRecords(
       throw new Error("collection recovery is missing a member content item");
     if (member.origin !== "manual" && member.origin !== "generated")
       throw new Error("collection recovery contains an unsupported member origin");
+    if (member.member_status === "active" &&
+        (!Number.isSafeInteger(member.position) || member.position < 1))
+      throw new Error("collection recovery contains an invalid active position");
   }
+  const activePositions = members
+    .filter((row) => row.member_status === "active")
+    .map((row) => row.position);
+  if (new Set(activePositions).size !== activePositions.length)
+    throw new Error("collection recovery contains duplicate active positions");
 
   const generatedReceipts = receipts.filter(
     (row) => row.action === "generated_refresh",
   );
+  const generatedMembers = members.filter((row) => row.origin === "generated");
+  const generated = collection.generated_definition != null;
+  if (!generated && (generatedMembers.length > 0 || generatedReceipts.length > 0))
+    throw new Error("generated collection records require a saved rule");
   const proofByRequest = new Map(proofs.map((row) => [row.request_id, row]));
   const receiptByRequest = new Map(receipts.map((row) => [row.request_id, row]));
   for (const receipt of generatedReceipts) {
@@ -101,22 +144,21 @@ export function assertCollectionRecoveryRecords(
   if (proofs.some((proof) => receiptByRequest.get(proof.request_id)?.action !== "generated_refresh"))
     throw new Error("refresh proof does not match a generated refresh receipt");
 
-  const generated = collection.generated_definition != null;
   if (generated && generatedReceipts.length === 0)
     throw new Error("generated collection is missing its refresh receipt");
-  if (
-    generated &&
-    collection.generated_preview_fingerprint != null &&
-    generatedReceipts.length > 0
-  ) {
+  if (generated && generatedReceipts.length > 0) {
     const latest = generatedReceipts
       .slice()
-      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+      .sort((a, b) => Number(a.result?.collectionVersion ?? 0) - Number(b.result?.collectionVersion ?? 0))
       .at(-1);
     const proof = proofByRequest.get(latest.request_id);
     if (
-      proof?.proof?.preview?.previewFingerprint !==
-      collection.generated_preview_fingerprint
+      !proof ||
+      canonicalJson(proof.proof.definition) !== canonicalJson(collection.generated_definition) ||
+      canonicalJson(proof.proof.sourceEvidence) !== canonicalJson(collection.generated_source_evidence) ||
+      proof.proof.filterFingerprint !== collection.generated_filter_fingerprint ||
+      generatedProofHash(proof.proof.sourceEvidence) !== collection.generated_source_evidence_checksum ||
+      proof.proof.preview?.previewFingerprint !== collection.generated_preview_fingerprint
     )
       throw new Error("generated collection metadata is not pinned to its final proof");
   }

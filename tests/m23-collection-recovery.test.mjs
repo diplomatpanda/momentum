@@ -6,6 +6,7 @@ import {
   assertCollectionRecoveryRecords,
   collectionRecoverySelection,
 } from "../scripts/m23-collection-recovery.mjs";
+import { assertCollectionSelection } from "../scripts/m23-collection-recovery.mjs";
 import {
   digestRecovery,
   makeRecoveryRegistry,
@@ -102,11 +103,25 @@ const profiles = [
 const registry = makeRecoveryRegistry(profiles);
 
 function makeGeneratedFixture() {
-  const definition = { kind: "memory", status: "active" };
+  const definition = {
+    version: 1,
+    kind: "property-filter",
+    clauses: [{ property: "stage", operator: "equals", value: "triage" }],
+    sort: [
+      { property: "priority", direction: "asc" },
+      { property: "id", direction: "asc" },
+    ],
+    limit: 100,
+  };
   const sourceEvidence = {
+    version: 1,
     queryText: "status:active",
     status: "resolved",
     queryChecksum: hash("status:active"),
+    sourceItemId: itemId,
+    sourceItemVersion: 1,
+    sourceItemChecksum: hash("status:active"),
+    unmappedProperties: [],
   };
   const evidenceChecksum = generatedProofHash(sourceEvidence);
   const definitionChecksum = createHash("sha256")
@@ -182,7 +197,7 @@ function makeGeneratedFixture() {
     }],
     ["review_collection_members", {
       id: id(), owner_key: "local", collection_id: collectionId, item_id: itemId,
-      position: 0, item_version: 1, item_status: "active", member_status: "active",
+      position: 1, item_version: 1, item_status: "active", member_status: "active",
       decision: "pending", decision_at: null, origin: "generated", version: 1,
       created_at: createdAt, updated_at: createdAt,
     }],
@@ -222,6 +237,16 @@ test("collection recovery rejects an incomplete generated graph", () => {
   assert.throws(
     () => assertCollectionRecoveryRecords(records, registry, collectionRecoverySelection(collectionId)),
     /missing its proof|incomplete recovery reference/,
+  );
+});
+
+test("collection selection cannot widen the new CLI to another root family", () => {
+  assert.throws(
+    () => assertCollectionSelection({
+      version: 1,
+      projectIds: ["10000000-0000-4000-8000-000000000001"],
+    }),
+    /one explicit collectionId/,
   );
 });
 
