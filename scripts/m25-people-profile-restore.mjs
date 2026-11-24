@@ -300,8 +300,12 @@ export async function restorePeopleProfileToDisposable({ sandbox, bundleDirector
     const [existing] = await tx`SELECT count(*)::int AS count FROM people WHERE owner_key='local'`;
     if (Number(existing.count) > 0) {
       const selected = plan.rows.filter((row) => row.type === "person").map((row) => row.record.id);
-      const rows = await tx`SELECT id FROM people WHERE owner_key='local' AND id = ANY(${selected}::uuid[])`;
-      if (rows.length === selected.length) return { mode: "replay", profileId: PEOPLE_PROFILE_ID, recordsSha256: bundle.recordsSha256 };
+      const rows = await tx`SELECT to_jsonb(p) AS row FROM people p WHERE owner_key='local' ORDER BY id`;
+      const camel = (row) => Object.fromEntries(Object.entries(row.row).map(([key, value]) => [key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()), value]));
+      const actual = rows.map(camel);
+      const expected = plan.rows.filter((row) => row.type === "person").map((row) => row.record).sort((a, b) => a.id.localeCompare(b.id));
+      if (actual.length === expected.length && actual.every((row, index) => canonicalJson(row) === canonicalJson(expected[index])))
+        return { mode: "replay", profileId: PEOPLE_PROFILE_ID, recordsSha256: bundle.recordsSha256 };
       throw new Error("People restore destination contains conflicting records");
     }
     for (const row of plan.rows) await insertPeopleRow(tx, row);
