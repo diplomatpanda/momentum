@@ -186,8 +186,10 @@ test.describe("M23 generated collection rule UI", () => {
           name: "Edit generated rule",
         });
         await expect(editRule).toBeVisible();
+        await expect(editRule).toHaveAttribute("aria-expanded", "false");
         await editRule.focus();
         await page.keyboard.press("Enter");
+        await expect(editRule).toHaveAttribute("aria-expanded", "true");
         await expect(
           page.getByLabel("Review stage", { exact: true }),
         ).toBeVisible();
