@@ -116,7 +116,14 @@ test(
           action: "snooze",
           until: snoozeDate,
         };
-        const applied = await applyFollowUpAction(request);
+        const delivered = await Promise.all([
+          applyFollowUpAction(request),
+          applyFollowUpAction(request),
+        ]);
+        const applied = delivered.find((entry) => !entry.replayed);
+        const repeated = delivered.find((entry) => entry.replayed);
+        assert.ok(applied && repeated);
+        assert.deepEqual(repeated.interaction, applied.interaction);
         assert.equal(applied.replayed, false);
         assert.equal(applied.interaction.version, 3);
         assert.equal(applied.interaction.followUpStatus, "snoozed");
