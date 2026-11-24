@@ -127,19 +127,16 @@ function personVersionRecord(row) {
 }
 
 function personAliasRecord(row) {
-  if (row.source_item_id !== null || row.source_item_version !== null)
-    fail(
-      "unsupported_alias_provenance",
-      "selected alias provenance has no historical source checksum in 0021",
-    );
   return {
     id: String(row.id),
     ownerKey: String(row.owner_key),
     personId: String(row.person_id),
     alias: String(row.alias),
     normalizedAlias: String(row.normalized_alias),
-    sourceItemId: null,
-    sourceItemVersion: null,
+    sourceItemId: row.source_item_id == null ? null : String(row.source_item_id),
+    sourceItemVersion: row.source_item_version == null ? null : Number(row.source_item_version),
+    sourceChecksumSha256: null,
+    sourceChecksumStatus: "unknown",
     createdAt: iso(row.created_at),
   };
 }

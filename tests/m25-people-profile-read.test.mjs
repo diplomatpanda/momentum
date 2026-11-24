@@ -251,7 +251,7 @@ test(
 );
 
 test(
-  "M25 read projection rejects sourced aliases without a historical checksum",
+  "M25 read projection preserves sourced aliases with an unknown historical checksum",
   { skip: !process.env.TEST_DATABASE_URL },
   async () => {
     const { withDisposableDatabase } =
@@ -283,10 +283,11 @@ test(
         sourceItemVersion: 1,
         createdAt: timestamp,
       });
-      await assert.rejects(
-        () => readSelectedPeopleProfile(database.sql, [selectedId]),
-        (error) => error.code === "unsupported_alias_provenance",
-      );
+        const projected = await readSelectedPeopleProfile(database.sql, [selectedId]);
+        const alias = projected.records.find(({ type }) => type === "person_alias").record;
+        assert.equal(alias.sourceItemId, sourceItemId);
+        assert.equal(alias.sourceChecksumStatus, "unknown");
+        assert.equal(alias.sourceChecksumSha256, null);
     });
   },
 );

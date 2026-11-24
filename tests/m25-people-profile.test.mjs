@@ -351,9 +351,9 @@ test("preserves unsourced alias identity and rejects unverifiable alias provenan
   sourcedRow.record.sourceItemVersion = 1;
   sourcedRow.recordSha256 = digest(canonical(sourcedRow.record));
   sourced.recordsSha256 = recordsDigest(sourced.records);
-  assert.throws(() => validatePeopleProfile(sourced), {
-    code: "unsupported_alias_provenance",
-  });
+  assert.equal(sourcedRow.record.sourceChecksumStatus, "unknown");
+  assert.equal(sourcedRow.record.sourceChecksumSha256, null);
+  assert.equal(validatePeopleProfile(sourced), sourced);
 });
 
 test("preserves reviewed dedupe, bounded linked work/media, and follow-up receipts", () => {

@@ -71,8 +71,11 @@ const PERSON_ALIAS_FIELDS = [
   "normalizedAlias",
   "sourceItemId",
   "sourceItemVersion",
+  "sourceChecksumSha256",
+  "sourceChecksumStatus",
   "createdAt",
 ];
+const LEGACY_PERSON_ALIAS_FIELDS = PERSON_ALIAS_FIELDS.filter((field) => !["sourceChecksumSha256", "sourceChecksumStatus"].includes(field));
 const SOURCE_TUPLE_FIELDS = [
   "id",
   "ownerKey",
@@ -376,7 +379,11 @@ function normalizePersonVersion(value) {
 }
 
 function normalizePersonAlias(value) {
-  exactKeys(value, PERSON_ALIAS_FIELDS, "person_alias");
+  const keys = Object.keys(value).sort();
+  const legacyKeys = [...LEGACY_PERSON_ALIAS_FIELDS].sort();
+  const currentKeys = [...PERSON_ALIAS_FIELDS].sort();
+  if (canonicalJson(keys) !== canonicalJson(legacyKeys) && canonicalJson(keys) !== canonicalJson(currentKeys))
+    fail("invalid_record", "person_alias has unsupported or missing fields");
   owner(value.ownerKey, "person_alias.ownerKey");
   const aliasId = id(value.id, "person_alias.id");
   const personId = id(value.personId, "person_alias.personId");
@@ -398,17 +405,18 @@ function normalizePersonAlias(value) {
       "invalid_record",
       "person_alias source item ID and version must be both null or both present",
     );
-  if (sourceItemId !== null)
-    fail(
-      "unsupported_alias_provenance",
-      "person_alias source provenance requires a historical checksum",
-    );
+  const sourceChecksumSha256 = value.sourceChecksumSha256 ?? null;
+  const sourceChecksumStatus = value.sourceChecksumStatus ?? "unknown";
+  if (sourceChecksumStatus !== "unknown" || sourceChecksumSha256 !== null)
+    fail("unsupported_alias_provenance", "legacy alias provenance has no historical checksum");
   return {
     ...value,
     id: aliasId,
     personId,
     sourceItemId,
     sourceItemVersion,
+    sourceChecksumSha256,
+    sourceChecksumStatus,
     createdAt: timestamp(value.createdAt, "person_alias.createdAt"),
   };
 }
