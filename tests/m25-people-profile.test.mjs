@@ -396,6 +396,9 @@ test("preserves reviewed dedupe, bounded linked work/media, and follow-up receip
   assert.equal(bundle.records.find(({ type }) => type === "person_field_source").record.sourceChecksumStatus, "unknown");
   assert.equal(bundle.records.find(({ type }) => type === "person_follow_up_action").record.calendarOn, "2026-11-23");
   assert.equal(validatePeopleProfile(bundle), bundle);
+  const tamperedReceipt = structuredClone(input);
+  tamperedReceipt.followUpActions[0].payloadHash = "0".repeat(64);
+  assert.throws(() => encodePeopleProfile({ ...tamperedReceipt, includePrivateContacts: true }), { code: "follow_up_receipt_checksum" });
   const incomplete = { ...input, personIds: [personId], includePrivateContacts: true };
   assert.throws(() => encodePeopleProfile(incomplete), { code: "selection_incomplete" });
 });
