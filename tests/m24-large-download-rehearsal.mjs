@@ -131,7 +131,10 @@ async function measuredDownload(base, asset, { slow = false } = {}) {
     signal: AbortSignal.timeout(120_000),
   });
   assert.equal(response.status, 200);
-  assert.equal(Number(response.headers.get("content-length")), asset.size);
+  const contentLength = response.headers.get("content-length");
+  if (contentLength === null)
+    assert.equal(response.headers.get("transfer-encoding"), "chunked");
+  else assert.equal(Number(contentLength), asset.size);
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
   const inline = asset.mediaType === "image/png";
   assert.equal(
