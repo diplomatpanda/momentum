@@ -76,3 +76,17 @@ rollback, and both backup restore drills passed.
 
 Follow-up action handling, agent-context permission, and portable
 People recovery remain open.
+
+
+## Follow-up and recovery closeout
+
+The Library People view owns follow-up review. The workspace uses New York
+calendar dates. Use the person's detail to review interaction state and
+use the follow-up queue to act on due records. An explicitly linked
+quest can open that person's People record.
+
+The [M25 architecture decision](../adr/m25-follow-ups-guide-and-recovery.md)
+documents the pre-M25 image boundary, explicit Guide summary consent,
+and the selected recovery profile. M26 can use the separately revisioned
+synthetic mapping to review aliases and uncertain matches before vault
+migration.
