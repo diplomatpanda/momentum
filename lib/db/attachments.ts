@@ -7,7 +7,7 @@ import {
   detectMediaType,
   normalizeOriginalReference,
   publishStagedAsset,
-  readPublishedAsset,
+  verifyPublishedAsset,
   stageAssetBytes,
   stagingNameForChecksum,
   validateSourceKey,
@@ -221,12 +221,7 @@ export async function markAssetBlobPublished(
     )
     .limit(1);
   if (!ledger) throw new Error("Asset ledger entry was not found.");
-  const bytes = await readPublishedAsset(checksumSha256);
-  if (bytes.byteLength !== ledger.byteSize)
-    throw new AssetStorageError(
-      "asset-checksum-mismatch",
-      "Published asset size does not match its ledger.",
-    );
+  await verifyPublishedAsset(checksumSha256, ledger.byteSize);
   const [row] = await db
     .update(contentAssetBlobs)
     .set({
@@ -275,9 +270,12 @@ export async function createContentItemAttachment(
   const valid = validateInput(input);
   validateOwner();
   await requirePublishedAssetLedger(valid.checksumSha256, valid.byteSize);
-  let bytes: Buffer;
   try {
-    bytes = await readPublishedAsset(valid.checksumSha256);
+    await verifyPublishedAsset(
+      valid.checksumSha256,
+      valid.byteSize,
+      valid.detectedMediaType,
+    );
   } catch (error) {
     if (error instanceof AssetStorageError) throw error;
     throw new AssetStorageError(
@@ -285,16 +283,6 @@ export async function createContentItemAttachment(
       "Publish asset bytes before committing attachment metadata.",
     );
   }
-  if (bytes.byteLength !== valid.byteSize)
-    throw new AssetStorageError(
-      "asset-checksum-mismatch",
-      "Attachment metadata byte size does not match its published bytes.",
-    );
-  if (detectMediaType(bytes) !== valid.detectedMediaType)
-    throw new AssetStorageError(
-      "asset-checksum-mismatch",
-      "Attachment metadata media type does not match its published bytes.",
-    );
   const { db } = getDb();
   return db.transaction(async (tx) => {
     // Reorder locks the parent before children. Keep creation in that same

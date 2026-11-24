@@ -15,8 +15,11 @@ const {
   publishAssetBytes,
   publishAssetFile,
   publishStagedAsset,
+  openPublishedAsset,
   readPublishedAsset,
   stageAssetBytes,
+  stageAssetFile,
+  streamVerifiedAsset,
   stagingNameForChecksum,
 } = await import("../lib/asset-storage.ts");
 
@@ -180,4 +183,100 @@ test("M24 classifies an interrupted complete staging file without publishing a d
   const classification = await classifyAssetBlobs([]);
   assert.deepEqual(classification.staged, [checksum]);
   await assert.rejects(() => readPublishedAsset(checksum), /missing/i);
+});
+
+test("M24 file-backed staging and streaming stay bounded at an exact chunk boundary", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "momentum-m24-stream-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = root;
+  process.env.MOMENTUM_ASSET_MAX_BYTES = String(128 * 1024);
+  const bytes = Buffer.alloc(64 * 1024, 0x61);
+  bytes[0] = 0x25;
+  bytes[1] = 0x50;
+  bytes[2] = 0x44;
+  bytes[3] = 0x46;
+  bytes[4] = 0x2d;
+  const source = path.join(root, "source.bin");
+  await writeFile(source, bytes);
+  const checksum = checksumForBytes(bytes);
+  const staged = await stageAssetFile(source, checksum);
+  assert.equal(staged.byteSize, bytes.byteLength);
+  const published = await publishStagedAsset(staged);
+  const asset = await openPublishedAsset(
+    published.checksum,
+    bytes.byteLength,
+    "application/pdf",
+  );
+  const reader = streamVerifiedAsset(asset).getReader();
+  const chunks = [];
+  while (true) {
+    const part = await reader.read();
+    if (part.done) break;
+    chunks.push(Buffer.from(part.value));
+  }
+  assert.deepEqual(Buffer.concat(chunks), bytes);
+});
+
+test("M24 streaming cancellation closes the descriptor and rejects corrupt publication", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "momentum-m24-abort-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = root;
+  process.env.MOMENTUM_ASSET_MAX_BYTES = "128";
+  const bytes = Buffer.from("%PDF-" + "x".repeat(100));
+  const published = await publishAssetBytes(bytes);
+  const asset = await openPublishedAsset(
+    published.checksum,
+    bytes.byteLength,
+    "application/pdf",
+  );
+  const stream = streamVerifiedAsset(asset);
+  const reader = stream.getReader();
+  const first = await reader.read();
+  assert.equal(first.done, false);
+  await reader.cancel("client disconnected");
+  await writeFile(
+    published.path,
+    Buffer.from("tampered".padEnd(bytes.byteLength, "!")),
+  );
+  await assert.rejects(
+    () =>
+      openPublishedAsset(
+        published.checksum,
+        bytes.byteLength,
+        "application/pdf",
+      ),
+    /checksum|identity/i,
+  );
+  await rm(root, { recursive: true, force: true });
+});
+
+test("M24 abort signals stop pre-header verification and active streaming", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "momentum-m24-signal-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = root;
+  process.env.MOMENTUM_ASSET_MAX_BYTES = String(128 * 1024);
+  const bytes = Buffer.from("%PDF-" + "z".repeat(100 * 1024));
+  const published = await publishAssetBytes(bytes);
+  const before = new AbortController();
+  before.abort();
+  await assert.rejects(
+    () =>
+      openPublishedAsset(
+        published.checksum,
+        bytes.byteLength,
+        "application/pdf",
+        before.signal,
+      ),
+    /abort/i,
+  );
+  const during = new AbortController();
+  const asset = await openPublishedAsset(
+    published.checksum,
+    bytes.byteLength,
+    "application/pdf",
+  );
+  const reader = streamVerifiedAsset(asset, during.signal).getReader();
+  assert.equal((await reader.read()).done, false);
+  during.abort();
+  await assert.rejects(() => reader.read(), /abort/i);
 });

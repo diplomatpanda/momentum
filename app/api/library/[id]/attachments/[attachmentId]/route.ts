@@ -14,16 +14,16 @@ import {
 } from "../../../../../../lib/db/http";
 import {
   AssetStorageError,
-  detectMediaType,
   isSafeInlineMediaType,
-  readPublishedAsset,
+  openPublishedAsset,
+  streamVerifiedAsset,
 } from "../../../../../../lib/asset-storage";
 
 export const dynamic = "force-dynamic";
 
 type Context = { params: Promise<{ id: string; attachmentId: string }> };
 
-export async function GET(_: Request, context: Context) {
+export async function GET(request: Request, context: Context) {
   const { id, attachmentId } = await context.params;
   if (!isItemId(id) || !isItemId(attachmentId))
     return Response.json({ error: "Attachment not found." }, { status: 404 });
@@ -36,25 +36,22 @@ export async function GET(_: Request, context: Context) {
     );
     if (!attachment)
       return Response.json({ error: "Attachment not found." }, { status: 404 });
-    const bytes = await readPublishedAsset(attachment.checksumSha256);
-    if (
-      bytes.byteLength !== attachment.byteSize ||
-      detectMediaType(bytes) !== attachment.detectedMediaType
-    )
-      return Response.json(
-        { error: "Asset bytes are unavailable." },
-        { status: 404 },
-      );
+    const asset = await openPublishedAsset(
+      attachment.checksumSha256,
+      attachment.byteSize,
+      attachment.detectedMediaType,
+      request.signal,
+    );
     const inline = isSafeInlineMediaType(attachment.detectedMediaType);
     const contentType = inline
       ? attachment.detectedMediaType
       : "application/octet-stream";
-    return new Response(bytes, {
+    return new Response(streamVerifiedAsset(asset, request.signal), {
       headers: {
         "Content-Type": contentType,
-        "Content-Length": String(bytes.byteLength),
+        "Content-Length": String(asset.byteSize),
         "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${attachment.checksumSha256}"`,
-        "Cache-Control": "private, no-store",
+        "Cache-Control": "private, no-store, no-transform",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",
       },
