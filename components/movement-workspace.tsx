@@ -56,6 +56,7 @@ type Preflight = {
     interactions: { id: string; version: number; checksum: string; body: string }[];
     followUps: { id: string; version: number; checksum: string; body: string }[];
   } | null;
+  peoplePermission?: { enabled: boolean; reason?: string };
   unresolved: { kind: string; id: string }[];
   limits: { maxSources?: number; maxBytes: number; estimatedBytes: number };
   scope?: unknown;
@@ -767,7 +768,12 @@ export function MovementWorkspace({
             )}
             {mode === "guide" && peopleOptions.length > 0 && (
               <fieldset className="movement-source-picker">
-                <legend>Selected People context (optional)</legend>
+                <legend>People access for Guide (optional)</legend>
+                <p className="form-note">
+                  Off by default. Choose one person, then approve each
+                  interaction or follow-up summary sent to the destination.
+                  Contact channels are never included.
+                </p>
                 <label htmlFor="movement-person">
                   One person to include
                 </label>
@@ -1250,6 +1256,12 @@ function ScopePreview({
         ))}
       {preflight.peopleContext && (
         <div className="movement-source-list" aria-label="Selected People context">
+          <p className="form-note" role={preflight.peoplePermission?.enabled ? "status" : "alert"}>
+            <strong>People access for Guide:</strong>{" "}
+            {preflight.peoplePermission?.enabled
+              ? "Enabled for this reviewed scope."
+              : (preflight.peoplePermission?.reason ?? "Unavailable.")}
+          </p>
           <article className="movement-source">
             <strong>
               Person: {preflight.peopleContext.person.displayName} · v

@@ -49,6 +49,7 @@ export type GuidePreflight = {
   };
   sources: GuideSource[];
   peopleContext: GuidePeopleContext | null;
+  peoplePermission: { enabled: boolean; reason?: string };
   unresolved: Array<GuideSourceInput | { kind: "people"; id: string }>;
   limits: { maxSources: number; maxBytes: number; estimatedBytes: number };
   scope: RunScope;
@@ -200,6 +201,12 @@ async function preflightTx(tx: Tx, input: GuideInput): Promise<GuidePreflight> {
   const mock = availability.harnesses.find((h) => h.id === MOCK_HARNESS.id);
   const { sources, unresolved } = await canonicalSources(tx, input.sources);
   const peopleRead = await readGuidePeopleContext(tx, input.people);
+  const [peopleGrant] = peopleRead.context
+    ? await tx`
+        SELECT 1 FROM agent_grants
+        WHERE agent_id=${movement.id} AND capability_id='read_people' AND enabled
+      `
+    : [null];
   const estimatedBytes =
     Buffer.byteLength(input.question) +
     sources.reduce((sum, source) => sum + Buffer.byteLength(source.body), 0) +
@@ -247,13 +254,15 @@ async function preflightTx(tx: Tx, input: GuideInput): Promise<GuidePreflight> {
     fingerprint,
     requestId: input.requestId,
     question: input.question.trim(),
-    destination: mock?.available
+    destination: mock?.available && (!peopleRead.context || peopleGrant)
       ? { id: "mock", name: MOCK_HARNESS.name, available: true }
       : {
           id: "mock",
           name: MOCK_HARNESS.name,
           available: false,
-          reason: mock?.reason ?? "The worker is unavailable.",
+          reason: peopleRead.context && !peopleGrant
+            ? "Enable People access for Guide before sending."
+            : (mock?.reason ?? "The worker is unavailable."),
         },
     movement: {
       id: String(movement.id),
@@ -267,6 +276,14 @@ async function preflightTx(tx: Tx, input: GuideInput): Promise<GuidePreflight> {
     },
     sources,
     peopleContext: peopleRead.context,
+    peoplePermission: peopleRead.context
+      ? {
+          enabled: Boolean(peopleGrant),
+          ...(!peopleGrant
+            ? { reason: "Enable People access for Guide before sending." }
+            : {}),
+        }
+      : { enabled: false },
     unresolved: [...unresolved, ...peopleRead.unresolved.map((id) => ({
       kind: "people" as const,
       id,
