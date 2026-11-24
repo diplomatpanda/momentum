@@ -134,7 +134,7 @@ test(
             await sql`INSERT INTO project_library_items(project_id,item_id) VALUES (${projectId},${id})`;
             await sql`INSERT INTO content_item_attachments
           (id,content_item_id,source_key,original_reference,detected_media_type,checksum_sha256,byte_size,position,caption)
-          VALUES (${randomUUID()},${id},'fixture','media.png','image/png',${checksum},${binary.length},
+          VALUES (${randomUUID()},${id},'fixture','media.png','image/png',${checksum},${binary.length},0,
             ${"Caption " + position})`;
           }
           const options = {
