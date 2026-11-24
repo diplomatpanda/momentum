@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+  readdir,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  exportSelectedBundle,
+  recoveryRegistry,
+  restoreSelectedBundle,
+  validateSelectedBundle,
+} from "../scripts/m20-selection.mjs";
+import {
+  digestRecovery,
+  normalizeRecoverySelection,
+  readRecoveryGraph,
+} from "../scripts/m20-selection-contract.mjs";
+import { withDisposableDatabase } from "./disposable-database.mjs";
+
+test("selected recovery normalizes only explicit canonical roots", () => {
+  const first = "10000000-0000-4000-8000-000000000001";
+  const last = "10000000-0000-4000-8000-000000000002";
+  assert.deepEqual(
+    normalizeRecoverySelection({ version: 1, projectIds: [last, first] }),
+    { version: 1, projectIds: [first, last] },
+  );
+  assert.throws(
+    () => normalizeRecoverySelection({ version: 1 }),
+    /select between/,
+  );
+  assert.throws(
+    () =>
+      normalizeRecoverySelection({ version: 1, projectIds: [first, first] }),
+    /invalid recovery selection/,
+  );
+  assert.throws(
+    () =>
+      normalizeRecoverySelection({ version: 1, weekStarts: ["2026-02-30"] }),
+    /invalid recovery selection/,
+  );
+  assert.throws(
+    () => normalizeRecoverySelection({ version: 1, table: "agent_grants" }),
+    /unsupported recovery selection/,
+  );
+});
+
+test(
+  "every checked-in recovery field is present in the migrated database",
+  {
+    skip: !process.env.TEST_DATABASE_URL,
+    timeout: 60_000,
+  },
+  async () => {
+    await withDisposableDatabase("m20_profile_schema", async ({ sql }) => {
+      const profiles = await recoveryRegistry();
+      const available = await sql`
+      SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema='public'
+    `;
+      const fields = new Set(
+        available.map((column) => column.table_name + "." + column.column_name),
+      );
+      for (const [name, profile] of profiles) {
+        for (const field of Object.keys(profile.fields))
+          assert(
+            fields.has(name + "." + field),
+            "profile refers to missing column " + name + "." + field,
+          );
+        for (const { table, columns, target } of profile.refs ?? []) {
+          for (const column of columns)
+            assert(
+              Object.hasOwn(profile.fields, column),
+              "unknown foreign key column",
+            );
+          for (const column of target)
+            assert(
+              Object.hasOwn(profiles.get(table)?.fields ?? {}, column),
+              "unknown foreign key target " +
+                name +
+                " to " +
+                table +
+                "." +
+                column,
+            );
+        }
+      }
+    });
+  },
+);
+
+test(
+  "selected export, disposable restore, conflict denial and replay share one asset",
+  {
+    skip: process.platform !== "linux" || !process.env.TEST_DATABASE_URL,
+    timeout: 120_000,
+  },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "m20-selected-test-"));
+    const sourceAssets = join(root, "source-assets");
+    const targetAssets = join(root, "target-assets");
+    const output = join(root, "bundle");
+    const selectionFile = join(root, "selection.json");
+    const projectId = randomUUID();
+    const notes = [randomUUID(), randomUUID()];
+    const binary = Buffer.from("synthetic binary");
+    const checksum = digestRecovery(binary);
+    const shard = checksum.slice(0, 2);
+    try {
+      await mkdir(sourceAssets, { mode: 0o700 });
+      await mkdir(targetAssets, { mode: 0o700 });
+      await mkdir(join(sourceAssets, shard), { mode: 0o700 });
+      await writeFile(join(sourceAssets, shard, checksum), binary);
+      await writeFile(
+        selectionFile,
+        JSON.stringify({ version: 1, projectIds: [projectId] }),
+      );
+      await withDisposableDatabase(
+        "m20_selected_source",
+        async ({ sql, url }) => {
+          await sql`INSERT INTO projects (id,request_id,name) VALUES (${projectId},${randomUUID()},'Recovery sample')`;
+          await sql`INSERT INTO quests(id,request_id,project_id,title) VALUES (${randomUUID()},${randomUUID()},${projectId},'Recovery quest')`;
+          await sql`INSERT INTO content_asset_blobs (checksum_sha256,byte_size,state,published_at)
+        VALUES (${checksum},${binary.length},'published',now())`;
+          for (const [position, id] of notes.entries()) {
+            await sql`INSERT INTO content_items(id,request_id,kind,title,body)
+          VALUES (${id},${randomUUID()},'Note','Recovery note','Synthetic material')`;
+            await sql`INSERT INTO project_library_items(project_id,item_id) VALUES (${projectId},${id})`;
+            await sql`INSERT INTO content_item_attachments
+          (id,content_item_id,source_key,original_reference,detected_media_type,checksum_sha256,byte_size,caption)
+          VALUES (${randomUUID()},${id},'fixture','media.png','image/png',${checksum},${binary.length},
+            ${"Caption " + position})`;
+          }
+          const options = {
+            selectionFile,
+            exportRoot: root,
+            output,
+            assetRoot: sourceAssets,
+            databaseUrl: url,
+          };
+          const exported = await exportSelectedBundle(options);
+          const plan = await validateSelectedBundle(output);
+          assert.equal(exported.recordCounts.content_item_attachments, 2);
+          assert.equal(exported.recordCounts.content_asset_blobs, 1);
+          assert.equal(plan.manifest.attachments.length, 1);
+          await assert.rejects(exportSelectedBundle(options), /already exists/);
+          const registry = await recoveryRegistry();
+          const graph = await sql.begin((tx) =>
+            readRecoveryGraph(tx, registry, {
+              version: 1,
+              projectIds: [projectId],
+            }),
+          );
+          assert.equal(graph.length, plan.records.length);
+          await withDisposableDatabase(
+            "momentum_m20_selection",
+            async ({ restoreSandbox, sql: target }) => {
+              const restore = () =>
+                restoreSelectedBundle({
+                  sandbox: restoreSandbox,
+                  bundleDirectory: output,
+                  assetRoot: targetAssets,
+                });
+              assert.equal((await restore()).mode, "restored");
+              assert.equal((await restore()).mode, "replay");
+              assert.deepEqual(
+                await readFile(join(targetAssets, shard, checksum)),
+                binary,
+              );
+              const [counts] =
+                await target`SELECT count(*)::int AS count FROM content_item_attachments`;
+              assert.equal(counts.count, 2);
+              await target`UPDATE content_items SET title='Changed' WHERE id=${notes[0]}`;
+              await assert.rejects(restore(), /differs/);
+              assert.deepEqual(await readdir(join(targetAssets, shard)), [
+                checksum,
+              ]);
+            },
+          );
+        },
+      );
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  },
+);

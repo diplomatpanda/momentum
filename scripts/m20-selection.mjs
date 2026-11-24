@@ -1,0 +1,282 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import postgres from "postgres";
+import {
+  assertConfinedDirectory,
+  assertConfinedFile,
+  assertSafeAncestors,
+  assertSafeEntry,
+} from "./m20-export.mjs";
+import {
+  assertOwnerExportPrerequisites,
+  publishNoReplace,
+  readPublishedAsset,
+} from "./m20-project-export-publish.mjs";
+import { canonicalJson } from "./m20-canonical-json.mjs";
+import {
+  digestRecovery,
+  exactRecoveryKeys,
+  isRecoveryHash,
+  makeRecoveryRegistry,
+  normalizeRecoverySelection,
+  readRecoveryGraph,
+  recoveryCounts,
+  validateRecoveryRecords,
+} from "./m20-selection-contract.mjs";
+
+export const SELECTED_RECOVERY_FORMAT = "momentum-selected-recovery";
+const MAX_ASSET_BYTES = 512 * 1024 * 1024;
+const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
+const migrationDirectory = fileURLToPath(
+  new URL("../migrations", import.meta.url),
+);
+
+export async function recoveryRegistry() {
+  const [{ workspaceProfiles }, { familyProfiles }, { historyProfiles }] =
+    await Promise.all([
+      import("./m20-profile-workspace.mjs"),
+      import("./m20-profile-families.mjs"),
+      import("./m20-profile-history.mjs"),
+    ]);
+  return makeRecoveryRegistry([
+    ...workspaceProfiles,
+    ...familyProfiles,
+    ...historyProfiles,
+  ]);
+}
+
+async function expectedMigrations() {
+  return (await readdir(migrationDirectory))
+    .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/.test(name))
+    .sort()
+    .map((name) => name.slice(0, -4));
+}
+
+export async function assertRecoveryMigrations(tx) {
+  const rows = await tx`SELECT id FROM schema_migrations ORDER BY id`;
+  const actual = rows.map(({ id }) => id);
+  if (canonicalJson(actual) !== canonicalJson(await expectedMigrations()))
+    throw new Error(
+      "database migration ledger does not match this recovery package",
+    );
+  return actual;
+}
+
+function bytesForRecords(records) {
+  return Buffer.from(records.map(canonicalJson).join("\n") + "\n", "utf8");
+}
+
+function attachmentsFor(records) {
+  return records
+    .filter(({ type }) => type === "content_asset_blobs")
+    .map(({ data }) => {
+      const size = Number(data.byte_size);
+      const sha256 = data.checksum_sha256;
+      if (
+        data.state !== "published" ||
+        !isRecoveryHash(sha256) ||
+        !Number.isSafeInteger(size) ||
+        size < 0 ||
+        size > MAX_ASSET_BYTES
+      )
+        throw new Error("selection contains an unsupported published asset");
+      return { path: "attachments/" + sha256, sha256, size };
+    })
+    .sort((a, b) => a.sha256.localeCompare(b.sha256));
+}
+
+async function readBounded(path, limit) {
+  const stat = await assertSafeEntry(path);
+  if (stat.size > limit)
+    throw new Error("recovery file exceeds its byte limit");
+  const buffer = await readFile(path);
+  if (buffer.length > limit)
+    throw new Error("recovery file exceeds its byte limit");
+  return buffer;
+}
+
+function jsonFrom(buffer) {
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer));
+}
+
+function exactNames(actual, expected, label) {
+  if (canonicalJson([...actual].sort()) !== canonicalJson([...expected].sort()))
+    throw new Error(label + " contains missing or unlisted paths");
+}
+
+export async function readBundledAsset(root, attachment) {
+  const path = join(root, attachment.path);
+  await assertConfinedFile(root, path);
+  const bytes = await readBounded(path, attachment.size);
+  if (
+    bytes.length !== attachment.size ||
+    digestRecovery(bytes) !== attachment.sha256
+  )
+    throw new Error("recovery attachment integrity check failed");
+  return bytes;
+}
+
+function summary(mode, manifest) {
+  return {
+    mode,
+    recordCounts: manifest.recordCounts,
+    recordsSha256: manifest.recordsSha256,
+  };
+}
+
+export async function validateSelectedBundle(bundleDirectory) {
+  const root = resolve(bundleDirectory);
+  await assertSafeAncestors(root);
+  await assertSafeEntry(root, { directory: true });
+  exactNames(
+    await readdir(root),
+    ["manifest.json", "records.jsonl", "attachments"],
+    "recovery bundle",
+  );
+  const manifest = jsonFrom(
+    await readBounded(join(root, "manifest.json"), 1_048_576),
+  );
+  exactRecoveryKeys(
+    manifest,
+    [
+      "format",
+      "schemaVersion",
+      "generatedAt",
+      "sourceMigrations",
+      "selection",
+      "recordCounts",
+      "recordsSha256",
+      "attachments",
+    ],
+    "recovery manifest",
+  );
+  if (
+    manifest.format !== SELECTED_RECOVERY_FORMAT ||
+    manifest.schemaVersion !== 1 ||
+    typeof manifest.generatedAt !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(
+      manifest.generatedAt,
+    ) ||
+    Number.isNaN(Date.parse(manifest.generatedAt)) ||
+    canonicalJson(manifest.sourceMigrations) !==
+      canonicalJson(await expectedMigrations())
+  )
+    throw new Error("unsupported recovery manifest or migration version");
+  const bytes = await readBounded(
+    join(root, "records.jsonl"),
+    MAX_BUNDLE_BYTES,
+  );
+  if (digestRecovery(bytes) !== manifest.recordsSha256)
+    throw new Error("recovery records checksum mismatch");
+  const lines = new TextDecoder("utf-8", { fatal: true })
+    .decode(bytes)
+    .split("\n");
+  if (lines.pop() !== "" || lines.length > 20_000)
+    throw new Error("invalid recovery records framing");
+  const records = lines.map((line) => JSON.parse(line));
+  const registry = await recoveryRegistry();
+  validateRecoveryRecords(records, registry, manifest.selection);
+  if (
+    !bytes.equals(bytesForRecords(records)) ||
+    canonicalJson(recoveryCounts(records)) !==
+      canonicalJson(manifest.recordCounts) ||
+    canonicalJson(attachmentsFor(records)) !==
+      canonicalJson(manifest.attachments)
+  )
+    throw new Error("recovery manifest disagrees with the checked records");
+  const attachments = join(root, "attachments");
+  await assertConfinedDirectory(root, attachments);
+  exactNames(
+    await readdir(attachments),
+    manifest.attachments.map(({ sha256 }) => sha256),
+    "recovery attachments",
+  );
+  for (const attachment of manifest.attachments)
+    await readBundledAsset(root, attachment);
+  return { ...summary("validated", manifest), manifest, records, root };
+}
+
+export async function exportSelectedBundle({
+  selectionFile,
+  exportRoot,
+  output,
+  assetRoot,
+  databaseUrl,
+}) {
+  if (!isAbsolute(selectionFile))
+    throw new Error("selection file must be absolute");
+  await assertSafeAncestors(selectionFile);
+  const selection = normalizeRecoverySelection(
+    jsonFrom(await readBounded(selectionFile, 65_536)),
+  );
+  const paths = await assertOwnerExportPrerequisites({
+    exportRoot,
+    out: output,
+    assetRoot,
+  });
+  if (typeof databaseUrl !== "string" || !databaseUrl.trim())
+    throw new Error("explicit source database configuration is required");
+  const registry = await recoveryRegistry();
+  const sql = postgres(databaseUrl, {
+    prepare: false,
+    max: 1,
+    connect_timeout: 5,
+  });
+  let records;
+  let sourceMigrations;
+  try {
+    await sql.begin("isolation level repeatable read read only", async (tx) => {
+      await tx`SET LOCAL TIME ZONE 'UTC'`;
+      sourceMigrations = await assertRecoveryMigrations(tx);
+      records = await readRecoveryGraph(tx, registry, selection);
+    });
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
+  const bytes = bytesForRecords(records);
+  if (bytes.length > MAX_BUNDLE_BYTES)
+    throw new Error("selection exceeds the recovery byte limit");
+  const manifest = {
+    format: SELECTED_RECOVERY_FORMAT,
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    sourceMigrations,
+    selection,
+    recordCounts: recoveryCounts(records),
+    recordsSha256: digestRecovery(bytes),
+    attachments: attachmentsFor(records),
+  };
+  const stage = join(dirname(paths.out), ".m20-selected-" + randomUUID());
+  await mkdir(stage, { mode: 0o700 });
+  try {
+    await mkdir(join(stage, "attachments"), { mode: 0o700 });
+    await writeFile(join(stage, "records.jsonl"), bytes, {
+      mode: 0o600,
+      flag: "wx",
+    });
+    await writeFile(
+      join(stage, "manifest.json"),
+      JSON.stringify(manifest, null, 2) + "\n",
+      { mode: 0o600, flag: "wx" },
+    );
+    for (const attachment of manifest.attachments) {
+      const asset = await readPublishedAsset(paths.assetRoot, attachment);
+      await writeFile(join(stage, attachment.path), asset, {
+        mode: 0o600,
+        flag: "wx",
+      });
+    }
+    await validateSelectedBundle(stage);
+    await publishNoReplace(stage, paths.out);
+  } finally {
+    await rm(stage, { force: true, recursive: true });
+  }
+  return summary("exported", manifest);
+}
+
+export async function restoreSelectedBundle(options) {
+  const { restoreRecoveryBundle } = await import("./m20-selection-restore.mjs");
+  return restoreRecoveryBundle(options);
+}

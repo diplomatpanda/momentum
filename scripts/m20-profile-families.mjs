@@ -364,7 +364,9 @@ export const familyProfiles = Object.freeze([
   ),
 ]);
 
-const profileByTable = new Map(familyProfiles.map((entry) => [entry.table, entry]));
+const profileByTable = new Map(
+  familyProfiles.map((entry) => [entry.table, entry]),
+);
 
 export function getFamilyProfile(table) {
   return profileByTable.get(table);
@@ -381,25 +383,48 @@ export function validateFamilyProfiles(profiles = familyProfiles) {
   }
   const seen = new Set();
   for (const entry of profiles) {
-    if (!entry || typeof entry.table !== "string" || !/^[a-z][a-z0-9_]*$/.test(entry.table)) {
+    if (
+      !entry ||
+      typeof entry.table !== "string" ||
+      !/^[a-z][a-z0-9_]*$/.test(entry.table)
+    ) {
       throw new TypeError("family profile table is invalid");
     }
-    if (seen.has(entry.table)) throw new TypeError(`duplicate family profile: ${entry.table}`);
+    if (seen.has(entry.table))
+      throw new TypeError(`duplicate family profile: ${entry.table}`);
     seen.add(entry.table);
-    if (!Array.isArray(entry.key) || entry.key.length === 0) throw new TypeError(`${entry.table} key is invalid`);
-    if (!entry.fields || typeof entry.fields !== "object") throw new TypeError(`${entry.table} fields are invalid`);
+    if (!Array.isArray(entry.key) || entry.key.length === 0)
+      throw new TypeError(`${entry.table} key is invalid`);
+    if (!entry.fields || typeof entry.fields !== "object")
+      throw new TypeError(`${entry.table} fields are invalid`);
     for (const [field, type] of Object.entries(entry.fields)) {
-      if (!/^[a-z][a-z0-9_]*$/.test(field) || !/^(uuid|owner|text|date|timestamp|int|bigint|bool|json|uuidArray|textArray)\??$/.test(type)) {
+      if (
+        !/^[a-z][a-z0-9_]*$/.test(field) ||
+        !/^(uuid|owner|text|date|timestamp|int|bigint|bool|json|uuidArray|textArray)\??$/.test(
+          type,
+        )
+      ) {
         throw new TypeError(`${entry.table} has an invalid field declaration`);
       }
     }
     for (const ref of entry.refs ?? []) {
-      if (!Array.isArray(ref.columns) || !Array.isArray(ref.target) || typeof ref.table !== "string") throw new TypeError(`${entry.table} has an invalid reference`);
-      if (ref.columns.length !== ref.target.length || !profileByTable.has(ref.table) && !["content_items", "projects", "quests"].includes(ref.table)) throw new TypeError(`${entry.table} has an unsupported reference target`);
+      if (
+        !Array.isArray(ref.columns) ||
+        !Array.isArray(ref.target) ||
+        typeof ref.table !== "string"
+      )
+        throw new TypeError(`${entry.table} has an invalid reference`);
+      if (
+        ref.columns.length !== ref.target.length ||
+        (!profileByTable.has(ref.table) &&
+          !["content_items", "projects", "quests"].includes(ref.table))
+      )
+        throw new TypeError(
+          `${entry.table} has an unsupported reference target`,
+        );
     }
   }
   return true;
 }
 
 validateFamilyProfiles();
-

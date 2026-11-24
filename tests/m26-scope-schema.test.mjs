@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 const migration = join(
   process.cwd(),
-  "migrations",
+  "held-migrations",
   "0037_vault_pilot_scope_acceptance.sql",
 );
 
