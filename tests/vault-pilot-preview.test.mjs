@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   cp,
   mkdtemp,
@@ -38,7 +39,13 @@ test("M26 pilot preview uses explicit projects and emits a private source closur
   ]);
   assert.match(result.stdout, /"writesPerformed":false/);
   assert.doesNotMatch(result.stdout, /Project Alpha|tiny\.png|snapshot/);
-  const report = JSON.parse(await readFile(privateOutput, "utf8"));
+  const bytes = await readFile(privateOutput);
+  const report = JSON.parse(bytes);
+  assert.equal(
+    JSON.parse(result.stdout).manifestChecksum,
+    createHash("sha256").update(bytes).digest("hex"),
+  );
+  assert.ok(!report.source.files.some(({ path }) => path === ".pilot.json"));
   assert.deepEqual(report.review.explicitProjects, [
     "projects/Project Alpha.md",
   ]);
@@ -116,15 +123,19 @@ test("M26 pilot preview rejects a symlinked parent and oversized selected file",
     "--portable-output",
     path.join(root, "portable.json"),
   ];
-  await assert.rejects(
-    run(process.execPath, [
-      cli,
-      ...outputArgs,
-      "--project",
-      "alias/Project Alpha.md",
-    ]),
-    /selected-project-not-regular/,
-  );
+  await assert.rejects(async () => {
+    try {
+      await run(process.execPath, [
+        cli,
+        ...outputArgs,
+        "--project",
+        "alias/Project Alpha.md",
+      ]);
+    } catch (error) {
+      assert.doesNotMatch(error.stderr, /Project Alpha|alias/);
+      throw error;
+    }
+  }, /selected-project-not-regular/);
   const oversized = path.join(snapshot, "projects", "Oversized.md");
   await writeFile(oversized, Buffer.alloc(50 * 1024 * 1024 + 1, 65));
   await assert.rejects(

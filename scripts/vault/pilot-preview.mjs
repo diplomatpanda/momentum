@@ -24,6 +24,7 @@ const dryRun = path.join(repo, "scripts", "vault", "dry-run.mjs");
 const defaultPilot = path.join(repo, "docs", "vault-audit", "pilot.json");
 const MAX_FILES = 64;
 const MAX_SOURCE_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_SNAPSHOT_BYTES = 128 * 1024 * 1024;
 
 function sanitizedError(error) {
   const code = typeof error?.code === "string" ? error.code : "preview-failed";
@@ -52,6 +53,7 @@ function parse(argv) {
     if (key === "--project") {
       const value = argv[++i];
       if (!value) fail("missing-project");
+      if (values.projects.length >= 8) fail("project-scope-limit");
       values.projects.push(value);
       continue;
     }
@@ -80,7 +82,8 @@ function parse(argv) {
 }
 
 function relativeKey(value) {
-  if (path.isAbsolute(value)) fail("project-must-be-relative");
+  if (path.isAbsolute(value) || /^[a-z]:/i.test(value))
+    fail("project-must-be-relative");
   const normalized = value.replaceAll("\\", "/").replace(/^\.\//, "");
   if (
     !normalized ||
@@ -198,13 +201,15 @@ async function resolveRelative(root, relative) {
 }
 
 async function writeExclusive(filename, value) {
+  const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8");
   const handle = await fs.open(filename, "wx", 0o600);
   try {
-    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, "utf8");
+    await handle.writeFile(bytes);
     await handle.sync();
   } finally {
     await handle.close();
   }
+  return hash(bytes);
 }
 
 async function readStable(filename) {
@@ -258,12 +263,15 @@ const queue = args.projects.map((project) => ({
   kind: "selected-project",
 }));
 const seen = new Map();
+let totalBytes = 0;
 for (let index = 0; index < queue.length; index += 1) {
   const current = queue[index];
   const resolved = await resolveRelative(snapshotReal, current.relative);
-  if (!resolved) fail(`selected-project-not-regular:${current.relative}`);
+  if (!resolved) fail("selected-project-not-regular");
   if (seen.has(resolved.relative)) continue;
   const bytes = await readStable(resolved.path);
+  totalBytes += bytes.byteLength;
+  if (totalBytes > MAX_SNAPSHOT_BYTES) fail("source-byte-limit");
   const record = {
     ...resolved,
     kind: current.kind,
@@ -291,8 +299,10 @@ const staging = await mkdtemp(
   path.join(path.dirname(privateOutput), ".momentum-pilot-preview-"),
 );
 try {
+  const stagedSnapshot = path.join(staging, "snapshot");
+  await fs.mkdir(stagedSnapshot, { mode: 0o700 });
   for (const item of seen.values()) {
-    const destination = path.join(staging, item.relative);
+    const destination = path.join(stagedSnapshot, item.relative);
     await fs.mkdir(path.dirname(destination), { recursive: true });
     const bytes = await readStable(item.path);
     if (bytes.byteLength !== item.size || hash(bytes) !== item.sha256)
@@ -318,14 +328,14 @@ try {
     flag: "wx",
     mode: 0o600,
   });
-  const privateTemp = `${staging}.private.json`;
-  const portableTemp = `${staging}.portable.json`;
+  const privateTemp = path.join(staging, "private.json");
+  const portableTemp = path.join(staging, "portable.json");
   await exec(
     process.execPath,
     [
       dryRun,
       "--snapshot",
-      staging,
+      stagedSnapshot,
       "--pilot",
       pilotFile,
       "--private-output",
@@ -348,6 +358,9 @@ try {
     snapshotFingerprint: hash(
       Buffer.from(
         [...seen.values()]
+          .sort((left, right) =>
+            left.relative.localeCompare(right.relative, "en"),
+          )
           .map(({ relative, sha256 }) => `${relative}\0${sha256}\n`)
           .join(""),
       ),
@@ -362,13 +375,11 @@ try {
     closureCount: seen.size,
     sourceRevalidationRequired: true,
   };
-  await writeExclusive(privateOutput, report);
+  const manifestChecksum = await writeExclusive(privateOutput, report);
   await writeExclusive(portableOutput, portable);
   process.stdout.write(
-    `${JSON.stringify({ scopeKind: "vault-pilot", projects: args.projects.length, closureFiles: seen.size, unresolved: report.counts.unresolved, writesPerformed: false })}\n`,
+    `${JSON.stringify({ scopeKind: "vault-pilot", projects: args.projects.length, closureFiles: seen.size, unresolved: report.counts.unresolved, manifestChecksum, writesPerformed: false })}\n`,
   );
 } finally {
   await rm(staging, { recursive: true, force: true });
-  await rm(`${staging}.private.json`, { force: true });
-  await rm(`${staging}.portable.json`, { force: true });
 }
