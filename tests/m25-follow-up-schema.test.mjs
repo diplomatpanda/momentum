@@ -112,7 +112,14 @@ test(
             version: 3,
             followUpOn: "2026-12-02",
           }),
-        /legacy follow-up date write rejected|legacy follow-up state write rejected/i,
+        /use the follow-up action endpoint/i,
+      );
+      await assert.rejects(
+        () => database.sql`
+          UPDATE person_interactions SET follow_up_on='2026-12-02'
+          WHERE id=${created.interaction.id}
+        `,
+        /legacy follow-up state write rejected/i,
       );
       const unchanged = await database.sql`
         SELECT version, to_char(follow_up_on, 'YYYY-MM-DD') AS follow_up_on,
@@ -127,15 +134,13 @@ test(
       });
 
       await assert.rejects(
-        () =>
-          createInteraction({
-            requestId: randomUUID(),
-            personId,
-            occurredAt: "2026-11-23T12:00:00.000Z",
-            summary: "Legacy dated create is blocked",
-            channel: "note",
-            followUpOn: "2026-12-03",
-          }),
+        () => database.sql`
+          INSERT INTO person_interactions
+            (id, request_id, request_payload_hash, person_id, occurred_at,
+             summary, channel, follow_up_on, created_at, updated_at)
+          VALUES (${randomUUID()}, ${randomUUID()}, ${"a".repeat(64)}, ${personId}, now(),
+                  'Legacy dated create is blocked', 'note', '2026-12-03', now(), now())
+        `,
         /legacy follow-up date write rejected/i,
       );
       assert.equal(
