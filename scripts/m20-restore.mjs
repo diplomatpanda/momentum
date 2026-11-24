@@ -1007,7 +1007,8 @@ export async function assertDisposableDestination(
         GALLERY_OCCURRENCE_MIGRATION,
       ]) ||
     canonicalJson(migrationIds) ===
-      canonicalJson(coordinatorGalleryMigrationIds);
+      canonicalJson(coordinatorGalleryMigrationIds) ||
+    hasGeneratedCollectionSchema;
   const hasImportedGallerySchema =
     hasRecurrenceSchema ||
     canonicalJson(migrationIds) ===
