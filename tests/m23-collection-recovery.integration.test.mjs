@@ -274,24 +274,6 @@ async function seedWorkspace(sql, asset) {
   return { ids, manual, generated };
 }
 
-async function applyHeldPeopleFollowUpSchema(sql) {
-  const [installed] = await sql`
-    SELECT 1 FROM schema_migrations WHERE id = ${followUpMigration}
-  `;
-  if (installed) return;
-  const source = await readFile(
-    new URL(
-      "../held-migrations/0039_people_followups_privacy.sql",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  await sql.unsafe(source);
-  await sql`
-    INSERT INTO schema_migrations (id) VALUES (${followUpMigration})
-  `;
-}
-
 async function cloneRecoveryBundle(source, destination, patchManifest) {
   const manifest = JSON.parse(
     await readFile(join(source, "manifest.json"), "utf8"),
@@ -375,8 +357,6 @@ test(
           const activeMigrations = await expectedMigrations();
           const hasFollowUpMigration =
             activeMigrations.at(-1) === followUpMigration;
-          if (hasFollowUpMigration)
-            await applyHeldPeopleFollowUpSchema(source.sql);
           assert.equal(
             (
               await source.sql`SELECT 1 FROM schema_migrations WHERE id = ${migration}`
@@ -567,7 +547,6 @@ test(
             await withDisposableDatabase(
               "momentum_m20_m23_legacy_0039",
               async (destination) => {
-                await applyHeldPeopleFollowUpSchema(destination.sql);
                 assert.equal(
                   (
                     await destination.sql`SELECT 1 FROM schema_migrations WHERE id = ${followUpMigration}`

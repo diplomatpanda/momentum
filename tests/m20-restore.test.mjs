@@ -237,21 +237,6 @@ async function removePeopleSchema(sql) {
   });
 }
 
-async function applyHeldPeopleFollowUpSchema(sql) {
-  const migration = await readFile(
-    new URL(
-      "../held-migrations/0039_people_followups_privacy.sql",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  await sql.unsafe(migration);
-  await sql`
-    INSERT INTO schema_migrations (id)
-    VALUES ('0039_people_followups_privacy')
-  `;
-}
-
 async function rewriteRecords(bundle, rows, manifestPatch = () => {}) {
   const bytes = Buffer.from(
     rows.map((row) => canonicalJson(row)).join("\n") + "\n",
@@ -1825,7 +1810,6 @@ test(
       await withDisposableDatabase(
         "momentum_m20_m25_additive",
         async (database) => {
-          await applyHeldPeopleFollowUpSchema(database.sql);
           const restored = await restoreToDisposable({
             sandbox: database.restoreSandbox,
             bundleDirectory: bundle,
