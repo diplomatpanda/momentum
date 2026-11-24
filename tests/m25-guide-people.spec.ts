@@ -226,11 +226,22 @@ test("Guide People consent stays explicit through preview, stale rejection, and 
     const run = (await submitted.json()).run as { id: string };
     await expect
       .poll(
-        async () =>
-          (await (await request.get(`/api/runs/${run.id}`)).json()).run.status,
+        async () => {
+          const current = await (
+            await request.get(`/api/runs/${run.id}`)
+          ).json();
+          const failedEvent = current.events?.find(
+            (event: { type: string }) => event.type === "assistant_failed",
+          );
+          return {
+            status: current.run.status,
+            errorMessage:
+              current.run.errorMessage ?? failedEvent?.payload?.reason,
+          };
+        },
         { timeout: 15_000 },
       )
-      .toBe("completed");
+      .toMatchObject({ status: "completed" });
     const detail = await (await request.get(`/api/runs/${run.id}`)).json();
     expect(detail.artifact.body).toContain("Updated explicit People summary");
     expect(detail.artifact.body).toContain("M25 explicit Library fact");
