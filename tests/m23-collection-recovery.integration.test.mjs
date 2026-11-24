@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createJiti } from "jiti";
 import test from "node:test";
@@ -295,13 +295,7 @@ async function cloneRecoveryBundle(source, destination, patchManifest) {
   );
   for (const attachment of manifest.attachments ?? []) {
     const target = join(destination, attachment.path);
-    await mkdir(
-      join(destination, "attachments", attachment.sha256.slice(0, 2)),
-      {
-        recursive: true,
-        mode: 0o700,
-      },
-    );
+    await mkdir(dirname(target), { recursive: true, mode: 0o700 });
     await writeFile(target, await readFile(join(source, attachment.path)), {
       mode: 0o600,
     });

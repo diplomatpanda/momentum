@@ -146,6 +146,7 @@ async function removeLedgerSchema(sql) {
 }
 
 async function removeCollectionsSchema(sql) {
+  await removePeopleFollowUpSchema(sql);
   await removeLedgerSchema(sql);
   await sql`DROP TABLE IF EXISTS review_collection_action_receipts`;
   await sql`DROP TABLE IF EXISTS review_collection_members`;
@@ -214,7 +215,6 @@ async function removePeopleFollowUpSchema(sql) {
 
 async function removeRelevanceSchema(sql) {
   await removeCollectionsSchema(sql);
-  await removePeopleFollowUpSchema(sql);
   await sql`DROP TABLE IF EXISTS person_relationship_removals`;
   await sql`DROP TABLE IF EXISTS person_relationships`;
   await sql`DROP TABLE IF EXISTS person_interaction_sources`;
