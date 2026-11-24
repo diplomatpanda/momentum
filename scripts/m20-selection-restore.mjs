@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, unlink } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { assertSafeAncestors, assertSafeEntry } from "./m20-export.mjs";
 import {
@@ -131,7 +130,9 @@ async function inspectDestination(tx, registry, state, records) {
   return { replay: !exactBaseline && exactReplay, replacements };
 }
 
-async function inspectAssets(root, manifest) {
+const stageName = (digest, checksum) => ".m20-" + digest + "-" + checksum;
+
+async function inspectAssets(root, manifest, digest) {
   if (!isAbsolute(root)) throw new Error("restore asset root must be absolute");
   await assertSafeAncestors(root);
   const info = await assertSafeEntry(root, { directory: true });
@@ -145,55 +146,78 @@ async function inspectAssets(root, manifest) {
     sha256.slice(0, 2),
   );
   const existing = new Set();
+  const interrupted = [];
   for (const shard of await readdir(root)) {
     if (!expected.has(shard))
       throw new Error("restore asset root contains unrelated bytes");
-    await assertSafeEntry(join(root, shard), { directory: true });
+    const shardRoot = join(root, shard);
+    const shardInfo = await assertSafeEntry(shardRoot, { directory: true });
+    if ((shardInfo.mode & 0o077) !== 0 || shardInfo.uid !== process.getuid())
+      throw new Error("restore asset shard must be privately owned");
     const byHash = new Map(
       expected.get(shard).map((asset) => [asset.sha256, asset]),
     );
-    for (const name of await readdir(join(root, shard))) {
+    const stageFor = new Map(
+      expected
+        .get(shard)
+        .map((asset) => [stageName(digest, asset.sha256), asset]),
+    );
+    for (const name of await readdir(shardRoot)) {
       const asset = byHash.get(name);
+      const pending = stageFor.get(name);
+      if (pending) {
+        const path = join(shardRoot, name);
+        const stat = await assertSafeEntry(path);
+        if (
+          !stat.isFile() ||
+          stat.nlink !== 1 ||
+          stat.size > pending.size ||
+          stat.uid !== process.getuid() ||
+          (stat.mode & 0o077) !== 0
+        )
+          throw new Error("restore asset staging path is invalid");
+        interrupted.push(path);
+        continue;
+      }
       if (!asset)
         throw new Error("restore asset root contains unrelated bytes");
       await readPublishedAsset(root, asset);
       existing.add(name);
     }
   }
-  return manifest.attachments.filter(({ sha256 }) => !existing.has(sha256));
+  return {
+    missing: manifest.attachments.filter(({ sha256 }) => !existing.has(sha256)),
+    interrupted,
+  };
 }
 
-async function publishAssets(root, validated, missing) {
-  if (!missing.length) return;
-  const stage = join(root, ".m20-restore-" + randomUUID());
-  await mkdir(stage, { mode: 0o700 });
-  try {
-    for (const attachment of missing)
-      await writeFile(
-        join(stage, attachment.sha256),
-        await readBundledAsset(validated.root, attachment),
-        { mode: 0o600, flag: "wx" },
-      );
-    for (const attachment of missing) {
-      const checksum = attachment.sha256;
-      const shard = join(root, checksum.slice(0, 2));
+async function publishAssets(root, validated, { missing, interrupted }) {
+  for (const path of interrupted) await unlink(path);
+  for (const attachment of missing) {
+    const checksum = attachment.sha256;
+    const shard = join(root, checksum.slice(0, 2));
+    try {
+      await mkdir(shard, { mode: 0o700 });
+      const parent = await open(root, "r");
       try {
-        await mkdir(shard, { mode: 0o700 });
-      } catch (error) {
-        if (error?.code !== "EEXIST") throw error;
+        await parent.sync();
+      } finally {
+        await parent.close();
       }
-      await assertSafeEntry(shard, { directory: true });
-      const target = join(shard, checksum);
-      try {
-        await lstat(target);
-        throw new Error("restore asset appeared after the destination check");
-      } catch (error) {
-        if (error?.code !== "ENOENT") throw error;
-      }
-      await publishNoReplace(join(stage, checksum), target);
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
     }
-  } finally {
-    await rm(stage, { force: true, recursive: true });
+    await assertSafeEntry(shard, { directory: true });
+    const path = join(shard, stageName(validated.recordsSha256, checksum));
+    const bytes = await readBundledAsset(validated.root, attachment);
+    const pending = await open(path, "wx", 0o600);
+    try {
+      await pending.writeFile(bytes);
+      await pending.sync();
+    } finally {
+      await pending.close();
+    }
+    await publishNoReplace(path, join(shard, checksum), { file: true });
   }
 }
 
@@ -255,15 +279,15 @@ export async function restoreRecoveryBundle({
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${"momentum:m20:restore:" + state.name}, 0))`;
     await assertSandbox(tx, state);
     const destination = await inspectDestination(tx, registry, state, ordered);
-    const missing = await inspectAssets(
+    const assets = await inspectAssets(
       assetRoot,
       validated.manifest,
-      destination.replay,
+      validated.recordsSha256,
     );
     if (!destination.replay)
       await insertRecords(tx, registry, ordered, destination.replacements);
     await tx`SET CONSTRAINTS ALL IMMEDIATE`;
-    await publishAssets(assetRoot, validated, missing);
+    await publishAssets(assetRoot, validated, assets);
     return {
       mode: destination.replay ? "replay" : "restored",
       recordCounts: validated.recordCounts,

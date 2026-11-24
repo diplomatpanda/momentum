@@ -20,11 +20,12 @@ def private_owned_directory(entry):
 
 
 def main():
-    if len(sys.argv) != 3 or platform.system() != "Linux":
+    file_mode = len(sys.argv) == 4 and sys.argv[1] == "--file"
+    if (not file_mode and len(sys.argv) != 3) or platform.system() != "Linux":
         return 2
     if platform.libc_ver()[0].lower() != "glibc":
         return 3
-    source, destination = sys.argv[1:]
+    source, destination = sys.argv[2 if file_mode else 1:]
     parent = os.path.dirname(source)
     source_name = os.path.basename(source)
     destination_name = os.path.basename(destination)
@@ -48,7 +49,15 @@ def main():
             if not private_owned_directory(os.fstat(directory)):
                 return 4
             entry = os.stat(source_name, dir_fd=directory, follow_symlinks=False)
-            if not private_owned_directory(entry):
+            if file_mode:
+                if (
+                    not stat.S_ISREG(entry.st_mode)
+                    or entry.st_uid != os.getuid()
+                    or (entry.st_mode & 0o077) != 0
+                    or entry.st_nlink != 1
+                ):
+                    return 4
+            elif not private_owned_directory(entry):
                 return 4
             result = renameat2(
                 directory,
@@ -58,6 +67,8 @@ def main():
                 RENAME_NOREPLACE,
             )
             if result == 0:
+                if file_mode:
+                    os.fsync(directory)
                 return 0
             return 17 if ctypes.get_errno() == errno.EEXIST else 20
         finally:

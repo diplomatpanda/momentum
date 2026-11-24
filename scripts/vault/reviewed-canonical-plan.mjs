@@ -16,17 +16,21 @@ function fail(code) {
 }
 
 function checksum(value) {
-  return createHash("sha256").update(JSON.stringify(value), "utf8").digest("hex");
+  return createHash("sha256")
+    .update(JSON.stringify(value), "utf8")
+    .digest("hex");
 }
 
 function validateSelection(selection) {
   if (!Array.isArray(selection) || !selection.length || selection.length > 32)
     fail("invalid-selection");
   const normalized = selection.map((value) => {
-    if (typeof value !== "string" || !RELATIVE.test(value)) fail("invalid-selection-path");
+    if (typeof value !== "string" || !RELATIVE.test(value))
+      fail("invalid-selection-path");
     return value.replaceAll("\\", "/");
   });
-  if (new Set(normalized).size !== normalized.length) fail("duplicate-selection");
+  if (new Set(normalized).size !== normalized.length)
+    fail("duplicate-selection");
   return normalized;
 }
 
@@ -47,8 +51,11 @@ export async function prepareReviewedCanonicalPlan(input) {
   }
   const selected = new Set(selection);
   const files = preflight.files.filter((file) => selected.has(file.sourcePath));
-  if (files.length !== selection.length) fail("selection-not-in-approved-manifest");
-  const fileByPath = new Map(preflight.files.map((file) => [file.sourcePath, file]));
+  if (files.length !== selection.length)
+    fail("selection-not-in-approved-manifest");
+  const fileByPath = new Map(
+    preflight.files.map((file) => [file.sourcePath, file]),
+  );
   const entries = [];
   for (const file of files) {
     for (const record of file.records) {
@@ -67,18 +74,23 @@ export async function prepareReviewedCanonicalPlan(input) {
         sourceChecksum: file.sha256,
         occurrenceLocator: record.occurrenceLocator ?? null,
         decision: record.status === "unresolved" ? "unresolved" : "create",
-        mapping: { identity: record.identity ?? null, destination: record.destination ?? null },
+        mapping: {
+          identity: record.identity ?? null,
+          destination: record.destination ?? null,
+        },
       });
     }
     for (const attachment of file.attachmentRefs) {
-      if (!attachment.sourceKey || !HASH.test(file.sha256)) fail("invalid-canonical-attachment");
+      if (!attachment.sourceKey || !HASH.test(file.sha256))
+        fail("invalid-canonical-attachment");
       entries.push({
         sourceKey: attachment.sourceKey,
         entryKind: "attachment",
         sourcePath: file.sourcePath,
         sourceChecksum: file.sha256,
         occurrenceLocator: attachment.occurrenceLocator,
-        decision: attachment.delivery?.kind === "managed" ? "create" : "unresolved",
+        decision:
+          attachment.delivery?.kind === "managed" ? "create" : "unresolved",
         mapping: {
           blobPath: attachment.sourcePath,
           blobChecksum: attachment.sha256 ?? null,
@@ -99,7 +111,11 @@ export async function prepareReviewedCanonicalPlan(input) {
     },
     report: preflight.report,
     entries,
-    sourceClosure: files.map(({ sourcePath, size, sha256 }) => ({ sourcePath, size, sha256 })),
+    sourceClosure: files.map(({ sourcePath, size, sha256 }) => ({
+      sourcePath,
+      size,
+      sha256,
+    })),
     revalidateBeforeWrite: true,
     syntheticWriterCompatible: false,
     fileCount: fileByPath.size,

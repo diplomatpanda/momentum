@@ -149,6 +149,17 @@ test(
           assert.equal(exported.recordCounts.content_item_attachments, 2);
           assert.equal(exported.recordCounts.content_asset_blobs, 1);
           assert.equal(plan.manifest.attachments.length, 1);
+          const bundledAsset = join(output, "attachments", checksum);
+          await writeFile(bundledAsset, Buffer.from("altered artifact"));
+          await assert.rejects(
+            validateSelectedBundle(output),
+            /recovery file exceeds|integrity check/,
+          );
+          await writeFile(bundledAsset, binary);
+          assert.equal(
+            (await validateSelectedBundle(output)).recordsSha256,
+            exported.recordsSha256,
+          );
           await assert.rejects(exportSelectedBundle(options), /already exists/);
           const registry = await recoveryRegistry();
           const graph = await sql.begin((tx) =>
@@ -167,7 +178,26 @@ test(
                   bundleDirectory: output,
                   assetRoot: targetAssets,
                 });
-              assert.equal((await restore()).mode, "restored");
+              await target`INSERT INTO projects (id,request_id,name,created_at,updated_at)
+                VALUES (${randomUUID()},${randomUUID()},'Unrelated fixture',now(),now())`;
+              await assert.rejects(restore(), /differs/);
+              assert.deepEqual(await readdir(targetAssets), []);
+              await target`DELETE FROM projects WHERE name='Unrelated fixture'`;
+              await mkdir(join(targetAssets, shard), { mode: 0o700 });
+              await writeFile(
+                join(
+                  targetAssets,
+                  shard,
+                  ".m20-" + exported.recordsSha256 + "-" + checksum,
+                ),
+                binary.subarray(0, 2),
+                { mode: 0o600 },
+              );
+              const replayPair = await Promise.all([restore(), restore()]);
+              assert.deepEqual(replayPair.map((value) => value.mode).sort(), [
+                "replay",
+                "restored",
+              ]);
               assert.equal((await restore()).mode, "replay");
               assert.deepEqual(
                 await readFile(join(targetAssets, shard, checksum)),

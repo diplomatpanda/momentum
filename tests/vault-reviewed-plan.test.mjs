@@ -22,7 +22,17 @@ test("reviewed canonical codec revalidates a snapshot and stays writer-inert", a
   t.after(() => rm(root, { recursive: true, force: true }));
   const manifestFile = path.join(root, "private.json");
   const portableFile = path.join(root, "portable.json");
-  await run(process.execPath, [dryRun, "--snapshot", snapshot, "--pilot", pilot, "--private-output", manifestFile, "--portable-output", portableFile]);
+  await run(process.execPath, [
+    dryRun,
+    "--snapshot",
+    snapshot,
+    "--pilot",
+    pilot,
+    "--private-output",
+    manifestFile,
+    "--portable-output",
+    portableFile,
+  ]);
   const manifestBytes = await readFile(manifestFile);
   const manifest = JSON.parse(manifestBytes);
   const plan = await prepareReviewedCanonicalPlan({
@@ -41,7 +51,11 @@ test("reviewed canonical codec revalidates a snapshot and stays writer-inert", a
   assert.equal(plan.syntheticWriterCompatible, false);
   assert.equal(plan.revalidateBeforeWrite, true);
   assert.ok(plan.entries.some((entry) => entry.entryKind === "project"));
-  assert.ok(plan.entries.every((entry) => entry.sourcePath === "projects/Project Alpha.md"));
+  assert.ok(
+    plan.entries.every(
+      (entry) => entry.sourcePath === "projects/Project Alpha.md",
+    ),
+  );
 });
 
 test("reviewed canonical codec rejects stale approval and implicit or unsafe selection", async (t) => {
@@ -51,16 +65,47 @@ test("reviewed canonical codec rejects stale approval and implicit or unsafe sel
   t.after(() => rm(root, { recursive: true, force: true }));
   const manifestFile = path.join(root, "private.json");
   const portableFile = path.join(root, "portable.json");
-  await run(process.execPath, [dryRun, "--snapshot", snapshot, "--pilot", pilot, "--private-output", manifestFile, "--portable-output", portableFile]);
+  await run(process.execPath, [
+    dryRun,
+    "--snapshot",
+    snapshot,
+    "--pilot",
+    pilot,
+    "--private-output",
+    manifestFile,
+    "--portable-output",
+    portableFile,
+  ]);
   const manifestBytes = await readFile(manifestFile);
   const manifest = JSON.parse(manifestBytes);
   const base = {
     snapshot,
     manifestBytes,
     manifestChecksum: sha(manifestBytes),
-    approvedSnapshot: { fingerprint: manifest.source.fingerprint, files: manifest.source.files, exclusions: manifest.source.exclusions },
+    approvedSnapshot: {
+      fingerprint: manifest.source.fingerprint,
+      files: manifest.source.files,
+      exclusions: manifest.source.exclusions,
+    },
   };
-  await assert.rejects(() => prepareReviewedCanonicalPlan({ ...base, selection: [] }), /invalid-selection/);
-  await assert.rejects(() => prepareReviewedCanonicalPlan({ ...base, selection: ["../projects/Project Alpha.md"] }), /invalid-selection-path/);
-  await assert.rejects(() => prepareReviewedCanonicalPlan({ ...base, selection: ["attachments/README.txt"] }), /selection-has-no-canonical-records/);
+  await assert.rejects(
+    () => prepareReviewedCanonicalPlan({ ...base, selection: [] }),
+    /invalid-selection/,
+  );
+  await assert.rejects(
+    () =>
+      prepareReviewedCanonicalPlan({
+        ...base,
+        selection: ["../projects/Project Alpha.md"],
+      }),
+    /invalid-selection-path/,
+  );
+  await assert.rejects(
+    () =>
+      prepareReviewedCanonicalPlan({
+        ...base,
+        selection: ["attachments/README.txt"],
+      }),
+    /selection-has-no-canonical-records/,
+  );
 });
