@@ -27,24 +27,75 @@ import {
 } from "./m20-selection-contract.mjs";
 
 export const SELECTED_RECOVERY_FORMAT = "momentum-selected-recovery";
+export const SELECTED_RECOVERY_PROFILE_ID = "momentum.selected-recovery";
+export const SELECTED_RECOVERY_PROFILE_VERSION = 1;
 const MAX_ASSET_BYTES = 512 * 1024 * 1024;
 const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
 const migrationDirectory = fileURLToPath(
   new URL("../migrations", import.meta.url),
 );
 
-export async function recoveryRegistry() {
-  const [{ workspaceProfiles }, { familyProfiles }, { historyProfiles }] =
-    await Promise.all([
-      import("./m20-profile-workspace.mjs"),
-      import("./m20-profile-families.mjs"),
-      import("./m20-profile-history.mjs"),
-    ]);
-  return makeRecoveryRegistry([
-    ...workspaceProfiles,
-    ...familyProfiles,
-    ...historyProfiles,
+function profileDescriptor(profile) {
+  return {
+    table: profile.table,
+    key: profile.key,
+    fields: profile.fields,
+    refs: profile.refs ?? [],
+    children: profile.children ?? [],
+    references: profile.references?.toString() ?? null,
+    validate: profile.validate?.toString() ?? null,
+  };
+}
+
+async function recoveryProfileGroups() {
+  const [workspace, family, history] = await Promise.all([
+    import("./m20-profile-workspace.mjs"),
+    import("./m20-profile-families.mjs"),
+    import("./m20-profile-history.mjs"),
   ]);
+  return [
+    {
+      id: workspace.WORKSPACE_PROFILE_ID,
+      version: workspace.WORKSPACE_PROFILE_VERSION,
+      profiles: workspace.workspaceProfiles,
+    },
+    {
+      id: family.FAMILY_PROFILE_ID,
+      version: family.FAMILY_PROFILE_VERSION,
+      profiles: family.familyProfiles,
+    },
+    {
+      id: history.HISTORY_PROFILE_ID,
+      version: history.HISTORY_PROFILE_VERSION,
+      profiles: history.historyProfiles,
+    },
+  ];
+}
+
+export async function recoveryProfileContract() {
+  const groups = await recoveryProfileGroups();
+  const profiles = groups.flatMap(({ profiles }) => profiles);
+  const hash = digestRecovery(
+    canonicalJson({
+      id: SELECTED_RECOVERY_PROFILE_ID,
+      version: SELECTED_RECOVERY_PROFILE_VERSION,
+      groups: groups.map(({ id, version, profiles: entries }) => ({
+        id,
+        version,
+        profiles: entries.map(profileDescriptor),
+      })),
+    }),
+  );
+  return {
+    id: SELECTED_RECOVERY_PROFILE_ID,
+    version: SELECTED_RECOVERY_PROFILE_VERSION,
+    hash,
+    registry: makeRecoveryRegistry(profiles),
+  };
+}
+
+export async function recoveryRegistry() {
+  return (await recoveryProfileContract()).registry;
 }
 
 async function expectedMigrations() {
@@ -143,6 +194,9 @@ export async function validateSelectedBundle(bundleDirectory) {
     [
       "format",
       "schemaVersion",
+      "profileId",
+      "profileVersion",
+      "profileHash",
       "generatedAt",
       "sourceMigrations",
       "selection",
@@ -155,6 +209,9 @@ export async function validateSelectedBundle(bundleDirectory) {
   if (
     manifest.format !== SELECTED_RECOVERY_FORMAT ||
     manifest.schemaVersion !== 1 ||
+    manifest.profileId !== SELECTED_RECOVERY_PROFILE_ID ||
+    manifest.profileVersion !== SELECTED_RECOVERY_PROFILE_VERSION ||
+    !isRecoveryHash(manifest.profileHash) ||
     typeof manifest.generatedAt !== "string" ||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(
       manifest.generatedAt,
@@ -176,7 +233,10 @@ export async function validateSelectedBundle(bundleDirectory) {
   if (lines.pop() !== "" || lines.length > 20_000)
     throw new Error("invalid recovery records framing");
   const records = lines.map((line) => JSON.parse(line));
-  const registry = await recoveryRegistry();
+  const profile = await recoveryProfileContract();
+  if (manifest.profileHash !== profile.hash)
+    throw new Error("recovery profile registry mismatch");
+  const registry = profile.registry;
   validateRecoveryRecords(records, registry, manifest.selection);
   if (
     !bytes.equals(bytesForRecords(records)) ||
@@ -218,7 +278,8 @@ export async function exportSelectedBundle({
   });
   if (typeof databaseUrl !== "string" || !databaseUrl.trim())
     throw new Error("explicit source database configuration is required");
-  const registry = await recoveryRegistry();
+  const profile = await recoveryProfileContract();
+  const registry = profile.registry;
   const sql = postgres(databaseUrl, {
     prepare: false,
     max: 1,
@@ -245,6 +306,9 @@ export async function exportSelectedBundle({
   const manifest = {
     format: SELECTED_RECOVERY_FORMAT,
     schemaVersion: 1,
+    profileId: profile.id,
+    profileVersion: profile.version,
+    profileHash: profile.hash,
     generatedAt: new Date().toISOString(),
     sourceMigrations,
     selection,

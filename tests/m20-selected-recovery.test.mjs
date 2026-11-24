@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   exportSelectedBundle,
+  recoveryProfileContract,
   recoveryRegistry,
   restoreSelectedBundle,
   validateSelectedBundle,
@@ -24,6 +25,15 @@ import {
   readRecoveryGraph,
 } from "../scripts/m20-selection-contract.mjs";
 import { withDisposableDatabase } from "./disposable-database.mjs";
+
+test("selected recovery binds a stable profile registry identity and hash", async () => {
+  const first = await recoveryProfileContract();
+  const second = await recoveryProfileContract();
+  assert.equal(first.id, "momentum.selected-recovery");
+  assert.equal(first.version, 1);
+  assert.match(first.hash, /^[a-f0-9]{64}$/);
+  assert.equal(first.hash, second.hash);
+});
 
 test("selected recovery normalizes only explicit canonical roots", () => {
   const first = "10000000-0000-4000-8000-000000000001";
@@ -181,6 +191,25 @@ test(
           };
           const exported = await exportSelectedBundle(options);
           const plan = await validateSelectedBundle(output);
+          const profile = await recoveryProfileContract();
+          assert.equal(plan.manifest.profileId, profile.id);
+          assert.equal(plan.manifest.profileVersion, profile.version);
+          assert.equal(plan.manifest.profileHash, profile.hash);
+          const manifestPath = join(output, "manifest.json");
+          const originalManifest = await readFile(manifestPath);
+          await writeFile(
+            manifestPath,
+            JSON.stringify(
+              { ...plan.manifest, profileHash: "0".repeat(64) },
+              null,
+              2,
+            ) + "\n",
+          );
+          await assert.rejects(
+            validateSelectedBundle(output),
+            /recovery profile registry mismatch/,
+          );
+          await writeFile(manifestPath, originalManifest);
           assert.equal(exported.recordCounts.content_item_attachments, 2);
           assert.equal(exported.recordCounts.content_asset_blobs, 1);
           assert.equal(plan.manifest.attachments.length, 1);

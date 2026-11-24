@@ -14,6 +14,24 @@ test("selected export CLI rejects incomplete flags before loading a database", a
   );
 });
 
+test("selected export CLI rejects database URLs in argv", async () => {
+  await assert.rejects(
+    runSelectedExportCli([
+      "--selection",
+      "C:\\selection.json",
+      "--export-root",
+      "C:\\exports",
+      "--out",
+      "C:\\exports\\bundle",
+      "--asset-root",
+      "C:\\assets",
+      "--database-url",
+      "postgres://user:password@example.test/db",
+    ]),
+    /recognized and unique/,
+  );
+});
+
 test("disposable restore CLI has no DATABASE_URL fallback", async () => {
   const previous = process.env.TEST_DATABASE_URL;
   delete process.env.TEST_DATABASE_URL;

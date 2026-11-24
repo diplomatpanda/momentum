@@ -12,7 +12,7 @@ import {
 
 test("workspace profile is explicit, unique, and includes the shipped canonical graph", () => {
   assert.equal(WORKSPACE_PROFILE_ID, "momentum.workspace");
-  assert.equal(WORKSPACE_PROFILE_VERSION, 1);
+  assert.equal(WORKSPACE_PROFILE_VERSION, 2);
   assert.equal(validateWorkspaceProfiles(), true);
   for (const table of [
     "content_items",
@@ -36,6 +36,11 @@ test("workspace profile is explicit, unique, and includes the shipped canonical 
   assert.equal(
     new Set(workspaceProfiles.map((entry) => entry.table)).size,
     workspaceProfiles.length,
+  );
+  assert.equal(getWorkspaceProfile("library_item_previews"), null);
+  assert.equal(
+    getWorkspaceProfile("agent_runs").fields.error_message,
+    undefined,
   );
 });
 

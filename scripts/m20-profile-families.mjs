@@ -16,6 +16,9 @@ const timestamp = "timestamp";
 const int = "int";
 const json = "json";
 
+export const FAMILY_PROFILE_ID = "momentum.family";
+export const FAMILY_PROFILE_VERSION = 1;
+
 const contentItemRef = {
   columns: ["source_item_id"],
   table: "content_items",

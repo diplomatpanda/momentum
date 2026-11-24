@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
  */
 
 export const WORKSPACE_PROFILE_ID = "momentum.workspace";
-export const WORKSPACE_PROFILE_VERSION = 1;
+export const WORKSPACE_PROFILE_VERSION = 2;
 
 const uuid = "uuid";
 const owner = "owner";
@@ -148,7 +148,6 @@ export const workspaceProfiles = [
     [
       child("content_item_attachments", ["content_item_id"], ["id"]),
       child("note_relations", ["source_item_id"], ["id"]),
-      child("library_item_previews", ["item_id"], ["id"]),
       child("library_discover_decisions", ["item_id"], ["id"]),
       child("discover_relevance_decisions", ["source_item_id"], ["id"]),
       child("library_suggestions", ["content_item_id"], ["id"]),
@@ -450,7 +449,6 @@ export const workspaceProfiles = [
       review_state: `${text}?`,
       scope: json,
       version: int,
-      error_message: `${text}?`,
       adapter_id: text,
       model: `${text}?`,
       harness_version: `${text}?`,

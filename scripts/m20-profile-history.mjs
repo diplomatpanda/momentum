@@ -26,6 +26,8 @@ const id = "id:uuid";
 const request = "request_id:uuid";
 const version = "version:int";
 const item = "item_id:uuid";
+export const HISTORY_PROFILE_ID = "momentum.history";
+export const HISTORY_PROFILE_VERSION = 2;
 const scopeSourceKinds = {
   library: "content_items",
   project_checkpoint: "projects",
@@ -50,22 +52,6 @@ function scopeReferences(scope) {
   if (target?.kind === "existing_project")
     refs.push(byId("projects", target.projectId));
   return refs;
-}
-
-function assertPreviewUrl(value) {
-  if (value === null) return;
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error("preview recovery URL is invalid");
-  }
-  if (
-    !["http:", "https:"].includes(url.protocol) ||
-    url.username ||
-    url.password
-  )
-    throw new Error("preview recovery URL contains unsupported metadata");
 }
 
 function resultReferences(result) {
@@ -205,25 +191,6 @@ export const historyProfiles = [
     ],
     validate(row) {
       requireChecksum(row.receipt_checksum);
-    },
-  },
-  {
-    table: "library_item_previews",
-    key: ["item_id"],
-    fields: fields(
-      item +
-        " " +
-        request +
-        " source_url:text final_url:text? title:text? excerpt:text? status:text content_sha256:text? fetched_at:timestamp? error_code:text? " +
-        stamps,
-    ),
-    refs: [ref("content_items", "item_id")],
-    validate(row) {
-      if (!["ready", "failed"].includes(row.status))
-        throw new Error("pending preview work is not portable");
-      assertPreviewUrl(row.source_url);
-      assertPreviewUrl(row.final_url);
-      if (row.content_sha256 !== null) requireChecksum(row.content_sha256);
     },
   },
   {

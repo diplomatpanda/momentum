@@ -2797,7 +2797,6 @@ function readSelectionCliArgs(argv) {
     "--export-root",
     "--out",
     "--asset-root",
-    "--database-url",
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
@@ -2818,7 +2817,7 @@ function readSelectionCliArgs(argv) {
     exportRoot: values.get("--export-root"),
     output: values.get("--out"),
     assetRoot: values.get("--asset-root"),
-    databaseUrl: values.get("--database-url") ?? process.env.DATABASE_URL,
+    databaseUrl: process.env.DATABASE_URL,
   };
 }
 
