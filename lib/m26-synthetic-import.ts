@@ -534,10 +534,26 @@ export function buildSyntheticImportPlan(input: {
     throw new SyntheticImportBoundaryError("fixture-source-mismatch");
   if (input.manifestChecksum !== M26_SYNTHETIC_MANIFEST_CHECKSUM)
     throw new SyntheticImportBoundaryError("fixture-manifest-mismatch");
-  assertSyntheticImportPlanEntries(input.entries);
-  if (!input.entries.length || input.entries.length > 64)
+  // The checked-in descriptor is the authority for ambiguous-link candidates.
+  // Callers selecting the complete descriptor need not copy that derived list;
+  // materialize it here before any validation or fingerprinting. Explicit
+  // caller-provided candidates are still checked for an exact match below.
+  const normalizedInputEntries = input.entries.map((entry) =>
+    entry.decision === "unresolved" && entry.candidateDestinations == null
+      ? {
+          ...entry,
+          candidateDestinations: [
+            ...((entry.mapping.candidateSourceKeys as string[] | undefined) ?? []),
+          ],
+          reasonCode: entry.reasonCode ?? "ambiguous-link",
+          retryClass: entry.retryClass ?? "new-review",
+        }
+      : entry,
+  );
+  assertSyntheticImportPlanEntries(normalizedInputEntries);
+  if (!normalizedInputEntries.length || normalizedInputEntries.length > 64)
     throw new SyntheticImportBoundaryError("synthetic-entry-limit");
-  const entries = [...input.entries].sort(compareEntries);
+  const entries = [...normalizedInputEntries].sort(compareEntries);
   const keys = new Set<string>();
   const occurrences = new Set<string>();
   const descriptors = new Map(

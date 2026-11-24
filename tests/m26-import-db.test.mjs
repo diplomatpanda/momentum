@@ -807,8 +807,8 @@ test(
             ledger.finalizeSyntheticApplyInTransaction(tx, {
               plan,
               expectedCounts,
-              leaseOwner: lease.leaseOwner,
-              leaseFence: lease.leaseFence,
+              leaseOwner: "finalizer-test",
+              leaseFence: started.leaseFence,
             }),
           ),
           (error) => error?.code === "batch-conflict",
