@@ -1,4 +1,10 @@
 import { createHash } from "node:crypto";
+import {
+  normalizeFollowUpActionRequest,
+  followUpActionPayloadHash,
+  followUpResultChecksum,
+  transitionFollowUp,
+} from "../lib/m25-follow-up-transition.mjs";
 
 export const PEOPLE_PROFILE_ID = "m25.people-recovery";
 export const PEOPLE_PROFILE_VERSION = 1;
@@ -775,6 +781,53 @@ function assertExtraClosure(records, selected, includePrivateContacts) {
     const type = row.libraryItemId ? "content_item" : row.projectId ? "project" : "quest";
     if (!new Set((byType.get(type) ?? []).map((entry) => entry.id)).has(target)) fail("selection_incomplete", "relationship target is outside the bounded canonical closure");
     if ((row.removedAt === null) !== (row.removedRequestId === null)) fail("invalid_record", "relationship removal fields must be paired");
+  }
+  const interactionRows = byType.get("person_interaction") ?? [];
+  const interactionById = new Map(interactionRows.map((row) => [row.id, row]));
+  const versionsByInteraction = new Map();
+  for (const snapshot of byType.get("person_interaction_version") ?? []) {
+    const history = versionsByInteraction.get(snapshot.interactionId) ?? [];
+    history.push(snapshot);
+    versionsByInteraction.set(snapshot.interactionId, history);
+  }
+  const sameSnapshot = (left, right) => ["personId", "occurredAt", "summary", "channel", "followUpOn", "followUpStatus", "followUpSnoozedUntil", "followUpCompletedAt", "sourceItemId", "sourceItemVersion", "version"].every((key) => left[key] === right[key]);
+  for (const interaction of interactionRows) {
+    const history = versionsByInteraction.get(interaction.id) ?? [];
+    if (!history.length) fail("missing_interaction_history", "interaction has no historical snapshot");
+    const latest = [...history].sort((a, b) => b.version - a.version || a.id.localeCompare(b.id))[0];
+    if (latest.version !== interaction.version || latest.interactionId !== interaction.id || !sameSnapshot(interaction, { ...latest, personId: interaction.personId }))
+      fail("interaction_history_linkage", "latest interaction snapshot does not match current projection");
+    // This also enforces the held follow-up state invariants for every snapshot.
+    try { followUpResultChecksum(interaction); for (const snapshot of history) followUpResultChecksum({ ...snapshot, personId: interaction.personId }); } catch (error) { fail("invalid_follow_up_state", error.message); }
+  }
+  for (const action of byType.get("person_follow_up_action") ?? []) {
+    const interaction = interactionById.get(action.interactionId);
+    const result = (versionsByInteraction.get(action.interactionId) ?? []).find((row) => row.version === action.resultingVersion);
+    if (!interaction || interaction.personId !== action.personId || !result)
+      fail("follow_up_target_conflict", "follow-up receipt does not match a selected interaction snapshot");
+    const request = {
+      ownerKey: action.ownerKey,
+      personId: action.personId,
+      interactionId: action.interactionId,
+      requestId: action.requestId,
+      action: action.action,
+      expectedVersion: action.expectedVersion,
+      expectedFollowUpOn: action.expectedFollowUpOn,
+      expectedSnoozedUntil: action.expectedSnoozedUntil,
+      requestedFollowUpOn: action.requestedFollowUpOn,
+      requestedSnoozedUntil: action.requestedSnoozedUntil,
+    };
+    let normalized;
+    try { normalized = normalizeFollowUpActionRequest(request); } catch (error) { fail("invalid_follow_up_action", error.message); }
+    if (action.payloadHash !== followUpActionPayloadHash(normalized))
+      fail("follow_up_receipt_checksum", "follow-up action payload checksum does not verify");
+    const current = (versionsByInteraction.get(action.interactionId) ?? []).find((row) => row.version === action.expectedVersion);
+    if (!current) fail("follow_up_version_conflict", "follow-up receipt lacks its expected snapshot");
+    try {
+      const transition = transitionFollowUp({ current: { ...current, id: action.interactionId, personId: action.personId }, currentDate: action.calendarOn, completedAt: result.followUpCompletedAt, ...normalized });
+      if (transition.next.version !== result.version || transition.next.followUpStatus !== result.followUpStatus || transition.next.followUpOn !== result.followUpOn || transition.next.followUpSnoozedUntil !== result.followUpSnoozedUntil || transition.next.followUpCompletedAt !== result.followUpCompletedAt)
+        fail("follow_up_result_mismatch", "follow-up receipt result differs from its replayed transition");
+    } catch (error) { fail("invalid_follow_up_action", error.message); }
   }
   return records;
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { followUpResultChecksum, transitionFollowUp } from "../lib/m25-follow-up-transition.mjs";
 
 import {
   PEOPLE_PROFILE_ID,
@@ -380,11 +381,17 @@ test("preserves reviewed dedupe, bounded linked work/media, and follow-up receip
   input.quests = [{ id: questId, ownerKey: "local", title: "Synthetic quest", projectId }];
   input.attachments = [{ id: attachmentId, ownerKey: "local", checksumSha256: digest("bytes"), byteSize: 5, path: `attachments/${digest("bytes")}` }];
   input.interactions = [{ id: interactionId, ownerKey: "local", requestId: "21212121-2121-4121-8121-212121212121", requestPayloadHash: digest("request"), personId, occurredAt: "2026-11-23T12:05:00Z", summary: "Synthetic interaction", channel: "note", followUpOn: "2026-11-25", followUpStatus: "pending", followUpSnoozedUntil: null, followUpCompletedAt: null, sourceItemId, sourceItemVersion: 1, version: 1, createdAt: "2026-11-23T12:05:00Z", updatedAt: "2026-11-23T12:05:00Z" }];
-  input.interactionVersions = [{ id: interactionVersionId, ownerKey: "local", interactionId, version: 1, occurredAt: "2026-11-23T12:05:00Z", summary: "Synthetic interaction", channel: "note", followUpOn: "2026-11-25", followUpStatus: "pending", followUpSnoozedUntil: null, followUpCompletedAt: null, sourceItemId, sourceItemVersion: 1, recordedAt: "2026-11-23T12:05:00Z" }];
+  input.interactionVersions = [{ id: interactionVersionId, ownerKey: "local", interactionId, version: 1, occurredAt: "2026-11-23T12:05:00Z", summary: "Synthetic interaction", channel: "note", followUpOn: "2026-11-25", followUpStatus: "pending", followUpSnoozedUntil: null, followUpCompletedAt: null, sourceItemId, sourceItemVersion: 1, recordedAt: "2026-11-23T12:05:00Z" }, { id: "25252525-2525-4252-8252-252525252525", ownerKey: "local", interactionId, version: 2, occurredAt: "2026-11-23T12:05:00Z", summary: "Synthetic interaction", channel: "note", followUpOn: "2026-11-25", followUpStatus: "snoozed", followUpSnoozedUntil: "2026-11-27", followUpCompletedAt: null, sourceItemId, sourceItemVersion: 1, recordedAt: "2026-11-23T12:06:00Z" }];
+  input.interactions[0].version = 2;
+  input.interactions[0].followUpStatus = "snoozed";
+  input.interactions[0].followUpSnoozedUntil = "2026-11-27";
   input.relationships = [{ id: relationshipId, ownerKey: "local", requestId: "22222222-2222-4222-8222-222222222222", personId, libraryItemId: sourceItemId, projectId: null, questId: null, version: 1, removedAt: null, removedRequestId: null, createdAt: "2026-11-23T12:05:00Z", updatedAt: "2026-11-23T12:05:00Z" }];
   input.relationshipRemovals = [{ id: relationshipRemovalId, ownerKey: "local", relationshipId, relationshipVersion: 1, requestId: "23232323-2323-4232-8232-232323232323", removedAt: "2026-11-23T12:06:00Z" }];
   const emptyHash = digest("empty");
-  input.followUpActions = [{ id: actionId, ownerKey: "local", personId, interactionId, requestId: "24242424-2424-4242-8242-242424242424", action: "snooze", expectedVersion: 1, expectedFollowUpOn: "2026-11-25", expectedSnoozedUntil: null, requestedFollowUpOn: "2026-11-25", requestedSnoozedUntil: "2026-11-27", resultingVersion: 2, fromStatus: "pending", toStatus: "snoozed", fromFollowUpOn: "2026-11-25", toFollowUpOn: "2026-11-25", snoozedUntil: "2026-11-27", payloadHash: emptyHash, resultChecksum: emptyHash, resultCreatedAt: "2026-11-23T12:06:00Z", resultUpdatedAt: "2026-11-23T12:06:00Z", calendarOn: "2026-11-23", recordedAt: "2026-11-23T12:06:00Z" }];
+  input.followUpActions = [{ id: actionId, ownerKey: "local", personId, interactionId, requestId: "24242424-2424-4242-8242-242424242424", action: "snooze", expectedVersion: 1, expectedFollowUpOn: "2026-11-25", expectedSnoozedUntil: null, requestedFollowUpOn: null, requestedSnoozedUntil: "2026-11-27", resultingVersion: 2, fromStatus: "pending", toStatus: "snoozed", fromFollowUpOn: "2026-11-25", toFollowUpOn: "2026-11-25", snoozedUntil: "2026-11-27", payloadHash: emptyHash, resultChecksum: emptyHash, resultCreatedAt: "2026-11-23T12:06:00Z", resultUpdatedAt: "2026-11-23T12:06:00Z", calendarOn: "2026-11-23", recordedAt: "2026-11-23T12:06:00Z" }];
+  const transition = transitionFollowUp({ current: { ...input.interactionVersions[0], id: interactionId, personId, ownerKey: "local" }, currentDate: "2026-11-23", personId, interactionId, requestId: input.followUpActions[0].requestId, action: "snooze", expectedVersion: 1, expectedFollowUpOn: "2026-11-25", expectedSnoozedUntil: null, requestedFollowUpOn: null, requestedSnoozedUntil: "2026-11-27" });
+  input.followUpActions[0].payloadHash = transition.payloadHash;
+  input.followUpActions[0].resultChecksum = followUpResultChecksum({ ...input.interactionVersions[1], ownerKey: "local", id: interactionId, personId });
   const bundle = encodePeopleProfile({ ...input, includePrivateContacts: true });
   assert.equal(bundle.records.find(({ type }) => type === "person_field_source").record.sourceChecksumStatus, "unknown");
   assert.equal(bundle.records.find(({ type }) => type === "person_follow_up_action").record.calendarOn, "2026-11-23");
