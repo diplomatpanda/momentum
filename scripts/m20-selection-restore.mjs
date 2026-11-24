@@ -42,7 +42,7 @@ async function tableNames(tx) {
   });
 }
 
-async function tableValues(tx, name) {
+export async function readRecoveryTableRows(tx, name) {
   if (!/^[a-z][a-z0-9_]*$/.test(name))
     throw new Error("invalid disposable table name");
   const rows = await tx.unsafe(
@@ -59,7 +59,7 @@ export async function captureRecoveryBaseline(tx) {
   const inventory = await tableNames(tx);
   const seeded = new Map();
   for (const name of inventory) {
-    const data = await tableValues(tx, name);
+    const data = await readRecoveryTableRows(tx, name);
     if (!data.length) continue;
     if (!protectedBaselines.has(name))
       throw new Error("disposable recovery baseline contains workspace state");
@@ -68,7 +68,7 @@ export async function captureRecoveryBaseline(tx) {
   return { inventory, seeded };
 }
 
-async function assertSandbox(tx, state) {
+export async function assertRecoverySandbox(tx, state) {
   if (!/^momentum_m20_[a-z0-9_]+$/.test(state.name) || !state.baseline)
     throw new Error(
       "selected recovery requires an attested fresh disposable sandbox",
@@ -120,12 +120,17 @@ async function inspectDestination(tx, registry, state, records, hasFollowUps) {
     const profile = registry.get(table);
     const seeded = state.baseline.seeded.get(table) ?? [];
     if (!profile) {
-      if (!same(sortRows(await tableValues(tx, table)), sortRows(seeded)))
+      if (
+        !same(
+          sortRows(await readRecoveryTableRows(tx, table)),
+          sortRows(seeded),
+        )
+      )
         throw new Error("unexpected state in disposable table: " + table);
       continue;
     }
     const current = sortRows(
-      (await tableValues(tx, table)).map((row) =>
+      (await readRecoveryTableRows(tx, table)).map((row) =>
         projected(profile, row, hasFollowUps),
       ),
     );
@@ -358,7 +363,7 @@ export async function restoreRecoveryBundle({
   return state.begin(async (tx) => {
     await tx`SET LOCAL TIME ZONE 'UTC'`;
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${"momentum:m20:restore:" + state.name}, 0))`;
-    const hasFollowUps = await assertSandbox(tx, state);
+    const hasFollowUps = await assertRecoverySandbox(tx, state);
     const destination = await inspectDestination(
       tx,
       registry,

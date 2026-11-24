@@ -123,7 +123,7 @@ export async function recoveryRegistry(options) {
   return (await recoveryProfileContract(options)).registry;
 }
 
-async function expectedMigrations() {
+export async function expectedMigrations() {
   return (await readdir(migrationDirectory))
     .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/.test(name))
     .sort()
@@ -140,7 +140,7 @@ export async function assertRecoveryMigrations(tx) {
   return actual;
 }
 
-async function supportsBundleMigrations(source) {
+export async function supportsBundleMigrations(source) {
   const expected = await expectedMigrations();
   if (canonicalJson(source) === canonicalJson(expected)) return true;
   return (
@@ -225,7 +225,7 @@ function exactNames(actual, expected, label) {
     throw new Error(label + " contains missing or unlisted paths");
 }
 
-async function verifyBundledAsset(root, attachment) {
+export async function verifyBundledAsset(root, attachment) {
   const path = join(root, attachment.path);
   await assertConfinedFile(root, path);
   await streamFileDigest(path, {

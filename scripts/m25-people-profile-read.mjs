@@ -462,6 +462,14 @@ export async function readSelectedPeopleGraphInTransaction(
   ]);
   const contentItems = await requiredRecords(tx, "content_items", contentIds);
   const { attachments, assets } = await readAttachedAssets(tx, contentIds);
+  const galleryOccurrences = (
+    await rowsFor(
+      tx,
+      "content_item_gallery_occurrences",
+      contentIds,
+      "content_item_id",
+    )
+  ).map(snakeToCamelRow);
 
   const bundle = encodePeopleProfile({
     personIds: ids,
@@ -487,6 +495,7 @@ export async function readSelectedPeopleGraphInTransaction(
     milestones,
     quests,
     attachments,
+    galleryOccurrences,
   });
   return { bundle, assets };
 }
