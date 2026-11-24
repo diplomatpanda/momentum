@@ -117,11 +117,19 @@ export async function copyPublishedAsset(
   const shardStat = await assertSafeEntry(dirname(source), { directory: true });
   assertPrivateOwned(shardStat, "asset shard");
   await assertConfinedFile(assetRoot, source);
-  return copyFileVerified(source, destination, {
-    expectedSha256: checksum,
-    expectedSize: attachment.size,
-    label,
-  });
+  try {
+    return await copyFileVerified(source, destination, {
+      expectedSha256: checksum,
+      expectedSize: attachment.size,
+      label,
+    });
+  } catch {
+    fail(
+      "asset_integrity_mismatch",
+      "published asset bytes do not match the projection",
+      { checksum },
+    );
+  }
 }
 
 export async function publishNoReplace(

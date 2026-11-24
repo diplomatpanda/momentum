@@ -76,6 +76,12 @@ test("file-backed M24 validation streams records and declared attachment bytes",
       `${JSON.stringify(projection.manifest, null, 2)}\n`,
       { flag: "wx" },
     );
+    await writeFile(join(root, "unexpected.txt"), "nope", { flag: "wx" });
+    await assert.rejects(
+      () => validateMediaPortableBundle(root),
+      /unlisted root entry/i,
+    );
+    await rm(join(root, "unexpected.txt"));
     const validated = await validateMediaPortableBundle(root);
     assert.equal(validated.manifest.profile.id, "m24.media-portable.v1");
     const first = projection.manifest.attachments[0];

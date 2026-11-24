@@ -16,6 +16,7 @@ import {
   assertSafeEntry,
   canonicalJson,
   copyFileVerified,
+  detectFixtureMediaType,
   readUtf8Lines,
   sha256,
   safeAttachmentPath,
@@ -174,6 +175,14 @@ export async function readMediaPortableProjectionBundle(bundleDirectory) {
   const root = resolve(bundleDirectory);
   await assertSafeAncestors(root);
   await assertSafeEntry(root, { directory: true });
+  const rootEntries = await readdir(root);
+  if (
+    rootEntries.length !== 3 ||
+    ["attachments", "manifest.json", "records.jsonl"].some(
+      (name) => !rootEntries.includes(name),
+    )
+  )
+    throw new Error("media bundle contains an unlisted root entry");
   const manifestPath = join(root, "manifest.json");
   const manifestStat = await assertSafeEntry(manifestPath);
   if (manifestStat.size > 1_048_576)
@@ -187,7 +196,6 @@ export async function readMediaPortableProjectionBundle(bundleDirectory) {
   await assertConfinedFile(root, recordsPath);
   const digest = await readUtf8Lines(recordsPath, {
     maxBytes: 64 * 1024 * 1024,
-    maxLineBytes: 8 * 1024 * 1024,
     onLine(line) {
       rows.push(JSON.parse(line));
     },
@@ -212,11 +220,17 @@ export async function readMediaPortableProjectionBundle(bundleDirectory) {
     expected.add(attachment.sha256);
     const path = join(root, attachment.path);
     await assertConfinedFile(root, path);
-    await streamFileDigest(path, {
+    const digest = await streamFileDigest(path, {
       expectedSha256: attachment.sha256,
       expectedSize: attachment.size,
+      prefixBytes: 12,
       label: "media attachment",
     });
+    if (
+      attachment.sourceKey !== undefined &&
+      detectFixtureMediaType(digest.prefix) !== attachment.detectedMediaType
+    )
+      throw new Error("attachment detected media type mismatch");
   }
   if (
     names.size !== expected.size ||

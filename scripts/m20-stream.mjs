@@ -13,7 +13,13 @@ function regularFile(stat, label) {
 /** Hash a file without retaining its bytes. */
 export async function streamFileDigest(
   path,
-  { expectedSha256, expectedSize, maxBytes, label = "file" } = {},
+  {
+    expectedSha256,
+    expectedSize,
+    maxBytes,
+    prefixBytes = 0,
+    label = "file",
+  } = {},
 ) {
   const handle = await open(
     path,
@@ -32,6 +38,8 @@ export async function streamFileDigest(
   }
   const hash = createHash("sha256");
   let size = 0;
+  const prefix = Buffer.alloc(Math.max(0, prefixBytes));
+  let prefixSize = 0;
   const buffer = Buffer.allocUnsafe(DEFAULT_HIGH_WATER_MARK);
   try {
     while (true) {
@@ -39,9 +47,17 @@ export async function streamFileDigest(
       if (!bytesRead) break;
       const chunk = buffer.subarray(0, bytesRead);
       size += bytesRead;
-      if (maxBytes !== undefined && size > maxBytes)
+      if (
+        (maxBytes !== undefined && size > maxBytes) ||
+        (expectedSize !== undefined && size > expectedSize)
+      )
         throw new Error(`${label} exceeds its byte limit`);
       hash.update(chunk);
+      if (prefixSize < prefix.length) {
+        const copySize = Math.min(prefix.length - prefixSize, chunk.length);
+        chunk.copy(prefix, prefixSize, 0, copySize);
+        prefixSize += copySize;
+      }
     }
     const after = await handle.stat();
     regularFile(after, label);
@@ -61,7 +77,7 @@ export async function streamFileDigest(
     throw new Error(`${label} size does not match its declaration`);
   if (expectedSha256 !== undefined && sha256 !== expectedSha256)
     throw new Error(`${label} checksum does not match its declaration`);
-  return { size, sha256 };
+  return { size, sha256, prefix: prefix.subarray(0, prefixSize) };
 }
 
 /** Copy one file through a unique staging path while hashing both the input and output. */
@@ -108,7 +124,10 @@ export async function copyFileVerified(
       if (!bytesRead) break;
       const chunk = buffer.subarray(0, bytesRead);
       size += bytesRead;
-      if (maxBytes !== undefined && size > maxBytes)
+      if (
+        (maxBytes !== undefined && size > maxBytes) ||
+        (expectedSize !== undefined && size > expectedSize)
+      )
         throw new Error(`${label} exceeds its byte limit`);
       inputHash.update(chunk);
       let offset = 0;

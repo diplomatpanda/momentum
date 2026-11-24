@@ -10,6 +10,7 @@ import {
 import { dirname, join, parse, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalJson } from "./m20-canonical-json.mjs";
+import { streamFileDigest } from "./m20-stream.mjs";
 export { canonicalJson } from "./m20-canonical-json.mjs";
 export {
   assertFreeBytes,
@@ -1522,7 +1523,7 @@ function withSyntheticGrouping(fixture) {
   return fixture;
 }
 
-function detectFixtureMediaType(bytes) {
+export function detectFixtureMediaType(bytes) {
   if (
     bytes.length >= 3 &&
     bytes[0] === 0xff &&
@@ -2757,12 +2758,20 @@ export async function validateBundle(
     if (!isWithin(bundle, attachmentPath))
       throw new Error("attachment escapes bundle");
     await assertConfinedFile(bundle, attachmentPath);
-    const bytes = await readFile(attachmentPath);
-    if (bytes.length !== attachment.size || sha256(bytes) !== attachment.sha256)
+    let digest;
+    try {
+      digest = await streamFileDigest(attachmentPath, {
+        expectedSha256: attachment.sha256,
+        expectedSize: attachment.size,
+        prefixBytes: 12,
+        label: "attachment",
+      });
+    } catch {
       throw new Error("attachment bytes checksum mismatch");
+    }
     if (
       attachment.sourceKey !== undefined &&
-      detectFixtureMediaType(bytes) !== attachment.detectedMediaType
+      detectFixtureMediaType(digest.prefix) !== attachment.detectedMediaType
     )
       throw new Error("attachment detected media type mismatch");
     const row = byType.get(`attachment:${attachment.id}`);

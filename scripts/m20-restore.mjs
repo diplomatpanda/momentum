@@ -610,11 +610,18 @@ async function provisionMedia(plan, assetRoot) {
         throw new Error(
           "managed asset destination is not an immutable regular file",
         );
-      const current = await streamFileDigest(destination, {
-        expectedSha256: record.checksumSha256,
-        expectedSize: record.byteSize,
-        label: "managed asset",
-      });
+      let current;
+      try {
+        current = await streamFileDigest(destination, {
+          expectedSha256: record.checksumSha256,
+          expectedSize: record.byteSize,
+          label: "managed asset",
+        });
+      } catch {
+        throw new Error(
+          `managed asset checksum mismatch: ${record.checksumSha256}`,
+        );
+      }
       if (current.size !== record.byteSize)
         throw new Error(
           `managed asset checksum mismatch: ${record.checksumSha256}`,
@@ -1802,7 +1809,7 @@ export async function restoreToDisposable({
 }) {
   if (!disposable) throw new Error("restore requires disposable:true");
   const { requireRestoreSandboxCapability } =
-    await import("../tests/disposable-database.mjs");
+    await import("./m20-disposable-destination.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const plan = await buildRestorePlan(bundleDirectory);
   let galleryOccurrences;
