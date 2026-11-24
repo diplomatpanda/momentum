@@ -81,3 +81,22 @@ Preflight uses a 50 MiB per-asset limit by default. The caller can supply the
 effective managed-asset limit with `maxAssetBytes` up to 512 MiB. A reference
 above the limit retains its original source, size, and checksum in the private
 plan. Its reference-only delivery decision prevents a managed attachment write.
+
+## Preview one owner-selected project
+
+Run the preview against a private snapshot containing the intended scope. The
+command follows confined local Markdown references up to its file and byte
+limits. References outside this scope stay unresolved. Use a private mapping
+with `formatVersion: 1`, and use absolute output paths outside the snapshot
+and checkout.
+
+```sh
+node scripts/vault/pilot-preview.mjs --snapshot "$SNAPSHOT" --project "$RELATIVE_PROJECT" --pilot "$MAPPING" --private-output "$PRIVATE_MANIFEST" --portable-output "$SUMMARY"
+```
+
+Review the source closure, unresolved references, and proposed canonical
+records locally. The command emits the SHA-256 of the exact private manifest
+bytes alongside aggregate counts. Keep the source snapshot and private
+manifest together. The reviewed plan codec can revalidate their identity and
+remains read-only. The existing import and rollback command path accepts only
+the pinned synthetic fixture.

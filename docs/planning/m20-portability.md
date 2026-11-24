@@ -80,8 +80,48 @@ M13 adds [owner-selected recurrence recovery](m13-02-recurrence-recovery-schema-
 for a series and its supported canonical records. The clean restore proof
 covers both project and quest series, including history before a series edit.
 
-Imported embed evidence, additional record families and recovery of the
-accepted M26 pilot are open.
+### Selected recovery candidate
+
+The [selected recovery ADR](../adr/0030-selected-recovery-bundle.md) defines
+the versioned bundle for shipped workspace families. A private selection can
+name projects, Library items, people, collections, recurrence series, weekly
+lists, and reviewed history. The same blob can belong to several preserved
+attachment records. The bundle stores its bytes once and keeps each record's
+ID and canonical source.
+
+In the non-root `owner-export` image, pass `DATABASE_URL` in the environment and
+use absolute paths in the container. Keep the selection, export destination,
+and asset store private, with only the export destination writable.
+
+```sh
+node scripts/m20-export.mjs --selection "$SELECTION" --export-root "$EXPORTS" --out "$BUNDLE" --asset-root "$ASSETS"
+node scripts/m20-restore.mjs --dry-run --bundle "$BUNDLE"
+```
+
+Run `m20-restore.mjs --restore-disposable --bundle "$BUNDLE"` through the
+`restore-fixture` image on an isolated network with a disposable PostgreSQL
+service. Set `TEST_DATABASE_URL` to its empty `fixture` administration database.
+The CLI creates and closes a generated test database. Supplying a private
+`--asset-root` makes it possible to check the restored bytes independently.
+
+### Vault pilot release gate
+
+The [scoped preview command](../../scripts/vault/README.md) records the exact
+private manifest checksum for owner review. It can account for excluded or
+unresolved references without applying them. Scope approval is required for
+the manifest and its source hashes. A general vault snapshot or a source
+selection alone carries no write authority.
+
+The live ledger migration `0026` accepts the checked-in synthetic source
+kind. The canonical writer and rollback still validate that fixture's
+identity. The proposed real scope schema `0037` remains under
+`held-migrations/`. The writer must first bind the reviewed snapshot and
+manifest to ledger admission and use the canonical workspace writers,
+immutable receipts, and rollback fences. Verify that path against a
+real-vault-shaped fixture with projects, quest and note links, a managed
+attachment, and later edits that survive rollback. Then rehearse the exact
+approved pilot, restore its accepted bundle, and check the result in the
+browser. M20 remains open through that proof.
 
 ## Interfaces and acceptance
 
