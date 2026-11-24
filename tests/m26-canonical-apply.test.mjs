@@ -280,12 +280,12 @@ test(
         ledger.transitionSyntheticBatchInTransaction(tx, {
           batchId: plan.batch.id,
           fromState: "applying",
-          toState: "applied",
+          toState: "blocked",
           leaseOwner: "m26-canonical-test-b",
           leaseFence: recovered.leaseFence,
         }),
       );
-      assert.equal(applied.state, "applied");
+      assert.equal(applied.state, "blocked");
       await assert.rejects(
         database.sql.begin((tx) =>
           canonical.applySyntheticCanonicalNotesInTransaction(tx, {
