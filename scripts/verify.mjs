@@ -159,6 +159,11 @@ try {
       "tests/m17-live-movement.test.mjs",
       "tests/performance-benchmark.mjs",
     ]);
+    node([
+      "--experimental-strip-types",
+      "--test",
+      "tests/m25-guide-people-policy.test.mjs",
+    ]);
     console.log(
       "Skipped database, production web build, and browser checks. Run npm run verify:integration for those checks.",
     );
