@@ -169,6 +169,9 @@ test.describe("M23 generated collection rule UI", () => {
       "Run only with the disposable generated-collection schema enabled.",
     );
     const runId = crypto.randomUUID();
+    const stage = `ready-${runId}`;
+    if (testInfo.project.name === "desktop")
+      await page.setViewportSize({ width: 1440, height: 900 });
     const titles = [0, 1, 2].map(
       (index) => `M23 generated ${runId} note ${index}`,
     );
@@ -189,7 +192,7 @@ test.describe("M23 generated collection rule UI", () => {
     for (const [index, item] of items.entries()) {
       await page.goto(`/library/${item.id}`);
       await page.getByRole("button", { name: "Edit" }).click();
-      await page.getByLabel("Review stage (optional)").fill("ready");
+      await page.getByLabel("Review stage (optional)").fill(stage);
       await page
         .getByLabel("Review priority (1–999, optional)")
         .fill(String(priorities[index]));
@@ -210,7 +213,7 @@ test.describe("M23 generated collection rule UI", () => {
     expect(created.status()).toBe(200);
     const collection = (await created.json()).collection as { id: string };
     await page.goto(`/collections/${collection.id}`);
-    await page.getByLabel("Review stage", { exact: true }).fill("ready");
+    await page.getByLabel("Review stage", { exact: true }).fill(stage);
     await page
       .getByLabel("Priority order", { exact: true })
       .selectOption("asc");
