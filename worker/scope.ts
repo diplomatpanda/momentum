@@ -111,7 +111,11 @@ function parseGuideSources(value: unknown, runKind: RunScope["kind"]) {
 
 function parsePeopleContext(value: unknown, runKind: RunScope["kind"]): GuidePeopleContext | null | undefined {
   if (value === undefined) return undefined;
-  if (runKind !== "assistant_guide" || !value || typeof value !== "object")
+  if (
+    (runKind !== "assistant_guide" && runKind !== "assistant_guide_live") ||
+    !value ||
+    typeof value !== "object"
+  )
     return null;
   const row = value as Record<string, unknown>;
   const person = row.person;
@@ -224,7 +228,10 @@ export function parseScope(value: unknown): RunScope | null {
   if (guideSources === null || (isMovementLiveRunKind(kind) && !guideSources))
     return null;
   const peopleContext = parsePeopleContext(record.peopleContext, kind);
-  if (peopleContext === null || (kind !== "assistant_guide" && peopleContext))
+  if (
+    peopleContext === null ||
+    (kind !== "assistant_guide" && kind !== "assistant_guide_live" && peopleContext)
+  )
     return null;
   const movement =
     record.movement && typeof record.movement === "object"

@@ -126,6 +126,7 @@ async function readSource(tx: Tx, ref: MovementSourceRef) {
       LEFT JOIN quests q ON q.id=r.quest_id AND q.owner_key=r.owner_key
       LEFT JOIN content_items c ON c.id=r.content_item_id AND c.owner_key=r.owner_key
       WHERE r.id=${ref.id} AND r.owner_key='local'
+        AND NOT (r.scope ? 'peopleContext')
         AND r.run_kind IN ('quest','library_enrichment','assistant_guide',
           'assistant_guide_live','assistant_briefing','assistant_coordinator')`;
     if (row)
@@ -192,6 +193,7 @@ export async function listMovementSources(tx: Tx, mode: MovementMode) {
       LEFT JOIN quests q ON q.id=r.quest_id AND q.owner_key=r.owner_key
       LEFT JOIN content_items c ON c.id=r.content_item_id AND c.owner_key=r.owner_key
       WHERE r.owner_key='local'
+        AND NOT (r.scope ? 'peopleContext')
         AND r.run_kind IN ('quest','library_enrichment','assistant_guide',
           'assistant_guide_live','assistant_briefing','assistant_coordinator')
       ORDER BY r.created_at DESC,r.id LIMIT 25`,

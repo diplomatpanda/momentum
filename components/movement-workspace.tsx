@@ -217,6 +217,14 @@ export function MovementWorkspace({
   const [peopleOptions, setPeopleOptions] = useState<
     { id: string; displayName: string }[]
   >([]);
+  const [peopleAccess, setPeopleAccess] = useState<{
+    enabled: boolean;
+    agent: { id: string; version: number };
+  } | null>(null);
+  const [peopleAccessBusy, setPeopleAccessBusy] = useState(false);
+  const [peopleAccessError, setPeopleAccessError] = useState<string | null>(
+    null,
+  );
   const [selectedPersonId, setSelectedPersonId] = useState("");
   const [peopleInteractions, setPeopleInteractions] = useState<
     { id: string; occurredAt: string; summary: string; followUpOn: string | null }[]
@@ -296,6 +304,29 @@ export function MovementWorkspace({
       })
       .catch(() => undefined);
     if (mode === "guide") {
+      void fetch("/api/movement/guide/people-access", { cache: "no-store" })
+        .then(async (response) => {
+          const body = (await response.json()) as {
+            enabled?: boolean;
+            agent?: { id: string; version: number };
+            error?: string;
+          };
+          if (!response.ok || !body.agent)
+            throw new Error(body.error ?? "Guide access is unavailable.");
+          if (active)
+            setPeopleAccess({
+              enabled: body.enabled === true,
+              agent: body.agent,
+            });
+        })
+        .catch((error) => {
+          if (active)
+            setPeopleAccessError(
+              error instanceof Error
+                ? error.message
+                : "Guide access is unavailable.",
+            );
+        });
       void fetch("/api/people/options", { cache: "no-store" })
         .then(async (response) =>
           response.ok
@@ -455,7 +486,8 @@ export function MovementWorkspace({
   }
 
   function peoplePayload() {
-    if (mode !== "guide" || !selectedPersonId) return undefined;
+    if (mode !== "guide" || !peopleAccess?.enabled || !selectedPersonId)
+      return undefined;
     const payload: Record<string, unknown> = {
       personId: selectedPersonId,
       interactionIds: [...selectedInteractionIds],
@@ -472,6 +504,61 @@ export function MovementWorkspace({
         .map(({ id, version, checksum }) => ({ id, version, checksum }));
     }
     return payload;
+  }
+
+  async function togglePeopleAccess(enabled: boolean) {
+    if (!peopleAccess || peopleAccessBusy) return;
+    setPeopleAccessBusy(true);
+    setPeopleAccessError(null);
+    try {
+      const response = await fetch("/api/movement/guide/people-access", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          enabled,
+          version: peopleAccess.agent.version,
+        }),
+      });
+      const body = (await response.json()) as {
+        enabled?: boolean;
+        agent?: { id: string; version: number };
+        error?: string;
+        version?: number;
+      };
+      if (!response.ok || !body.agent)
+        throw new Error(body.error ?? "Guide access could not be updated.");
+      setPeopleAccess({
+        enabled: body.enabled === true,
+        agent: body.agent,
+      });
+      if (!enabled) {
+        setSelectedPersonId("");
+        setPeopleInteractions([]);
+        setSelectedInteractionIds(new Set());
+        setSelectedFollowUpIds(new Set());
+        setPreflight(null);
+      }
+    } catch (error) {
+      setPeopleAccessError(
+        error instanceof Error
+          ? error.message
+          : "Guide access could not be updated.",
+      );
+      if ((error as Error)?.message?.includes("Refresh Guide access")) {
+        void fetch("/api/movement/guide/people-access", { cache: "no-store" })
+          .then((response) => response.json())
+          .then((body) => {
+            if (body.agent)
+              setPeopleAccess({
+                enabled: body.enabled === true,
+                agent: body.agent,
+              });
+          })
+          .catch(() => undefined);
+      }
+    } finally {
+      setPeopleAccessBusy(false);
+    }
   }
 
   async function preview() {
@@ -516,7 +603,7 @@ export function MovementWorkspace({
           body: JSON.stringify(payload),
         });
       let response = await post(
-        legacyGuide || Boolean(peoplePayload())
+        legacyGuide
           ? (() => {
               const fallback = { ...livePayload } as Record<string, unknown>;
               delete fallback.destination;
@@ -774,12 +861,39 @@ export function MovementWorkspace({
                   interaction or follow-up summary sent to the destination.
                   Contact channels are never included.
                 </p>
+                {peopleAccess ? (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={peopleAccess.enabled}
+                      disabled={peopleAccessBusy}
+                      onChange={(event) =>
+                        void togglePeopleAccess(event.target.checked)
+                      }
+                    />
+                    <span>
+                      {peopleAccessBusy
+                        ? "Updating People access…"
+                        : "Allow People access for Guide"}
+                    </span>
+                  </label>
+                ) : (
+                  <p className="form-note" role="status">
+                    Loading Guide access…
+                  </p>
+                )}
+                {peopleAccessError && (
+                  <p className="empty-note" role="alert">
+                    {peopleAccessError}
+                  </p>
+                )}
                 <label htmlFor="movement-person">
                   One person to include
                 </label>
                 <select
                   id="movement-person"
                   value={selectedPersonId}
+                  disabled={!peopleAccess?.enabled || peopleAccessBusy}
                   onChange={(event) => {
                     setSelectedPersonId(event.target.value);
                     setPeopleInteractions([]);
@@ -1271,12 +1385,16 @@ function ScopePreview({
               {preflight.peopleContext.interactions.length} interaction summaries ·{" "}
               {preflight.peopleContext.followUps.length} follow-up summaries
             </span>
+            <span className="tiny-note">
+              Person checksum: {preflight.peopleContext.person.checksum}
+            </span>
           </article>
           {[...preflight.peopleContext.interactions, ...preflight.peopleContext.followUps].map(
             (summary) => (
               <article className="movement-source" key={`people:${summary.id}`}>
                 <strong>Approved People summary · v{summary.version}</strong>
                 <span>{summary.body}</span>
+                <span className="tiny-note">Evidence checksum: {summary.checksum}</span>
               </article>
             ),
           )}

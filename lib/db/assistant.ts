@@ -8,6 +8,7 @@ import { requireRunQueueSlot } from "./run-admission";
 import { readRunOutput } from "./run-output";
 import {
   readGuidePeopleContext,
+  guidePeopleSelectionMatchesContext,
   type GuidePeopleContext,
   type GuidePeopleSelection,
 } from "./people-agent-context";
@@ -327,6 +328,13 @@ export async function submitGuide(input: GuideInput) {
       ORDER BY r.created_at DESC NULLS LAST LIMIT 1`;
     if (existing) {
       const savedScope = existing.scope as RunScope;
+      if (
+        !guidePeopleSelectionMatchesContext(
+          input.people,
+          savedScope.peopleContext,
+        )
+      )
+        conflict("This request ID belongs to a different People selection.");
       const savedSources = (savedScope.guideSources ?? [])
         .map(({ kind, id }) => `${kind}:${id}`)
         .sort();
@@ -359,7 +367,7 @@ export async function submitGuide(input: GuideInput) {
       }
       if (
         existing.run_id &&
-        (!input.people || input.preflightFingerprint) &&
+        !input.people &&
         (!input.preflightFingerprint ||
           String(existing.fingerprint) === input.preflightFingerprint)
       )

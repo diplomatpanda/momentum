@@ -25,6 +25,11 @@ import { WorkspaceError } from "../workspace";
 import { getDb } from "./client";
 import { getHarnessAvailability } from "./harnesses";
 import { readMovementSources, readMovementTarget } from "./movement-sources";
+import {
+  guidePeopleSelectionMatchesContext,
+  readGuidePeopleContext,
+  type GuidePeopleContext,
+} from "./people-agent-context";
 import { requireRunQueueSlot } from "./run-admission";
 import { readRunOutput } from "./run-output";
 
@@ -51,8 +56,9 @@ type LiveScope = {
   questTitle: string;
   questNotes: null;
   items: [];
-  capabilityIds: typeof capabilities;
+  capabilityIds: ((typeof capabilities)[number] | "read_people")[];
   guideSources: MovementSource[];
+  peopleContext?: GuidePeopleContext;
   movement: {
     agentVersion: number;
     destination: "opencode";
@@ -112,6 +118,10 @@ async function preflightTx(
 ) {
   const previous = await earlierAttempt(tx, mode, input, lock);
   const { sources, unresolved } = await readMovementSources(tx, input.sources);
+  const peopleRead =
+    mode === "guide"
+      ? await readGuidePeopleContext(tx, input.people)
+      : { context: null, unresolved: [] };
   const target = await readMovementTarget(tx, input.target);
   const [agent] = await tx`SELECT id,version,enabled FROM agents
     WHERE owner_key='local' AND template_id='movement'`;
@@ -120,6 +130,10 @@ async function preflightTx(
     WHERE agent_id=${agent.id} AND enabled`
     : [];
   const granted = new Set(grants.map(({ capability_id }) => capability_id));
+  const liveCapabilities: ((typeof capabilities)[number] | "read_people")[] =
+    peopleRead.context
+      ? [capabilities[0], "read_people", capabilities[1]]
+      : [...capabilities];
   const { harnesses } = await getHarnessAvailability(tx);
   const runner =
     harnesses.find(({ id }) => id === OPENCODE_GO_HARNESS.id) ??
@@ -127,16 +141,24 @@ async function preflightTx(
   const external = runner?.id === OPENCODE_GO_HARNESS.id;
   const encodedSources = sources.map(({ title, body }) => ({ title, body }));
   const estimatedBytes = Buffer.byteLength(
-    canonicalJson([input.question, input.revisionNote, target, encodedSources]),
+    canonicalJson([
+      input.question,
+      input.revisionNote,
+      target,
+      encodedSources,
+      ...(peopleRead.context ? [peopleRead.context] : []),
+    ]),
   );
   let reason: string | undefined;
   const enabled = movementLiveEnabled();
   if (!enabled) reason = "Live Movement is disabled for this release.";
   else if (
     !agent?.enabled ||
-    !capabilities.every((capability) => granted.has(capability))
+    !liveCapabilities.every((capability) => granted.has(capability))
   )
-    reason = "Movement does not have its required drafting permissions.";
+    reason = peopleRead.context
+      ? "Enable People access for Guide before sending."
+      : "Movement does not have its required drafting permissions.";
   else if (
     !runner?.available ||
     !runner.model ||
@@ -145,14 +167,16 @@ async function preflightTx(
     (external
       ? runner.model !== OPENCODE_GO_MODEL
       : !/^momentum\/[A-Za-z0-9_.-]{1,80}$/.test(runner.model)) ||
-    !capabilities.every((capability) =>
-      runner.capabilities.includes(capability),
+    !liveCapabilities.every(
+      (capability) =>
+        capability === "read_people" || runner.capabilities.includes(capability),
     )
   )
     reason = runner?.reason ?? "The isolated OpenCode runner is unavailable.";
   else if (input.target && !target)
     reason = "Choose an active workspace project.";
-  else if (unresolved.length) reason = "Review the selected sources again.";
+  else if (unresolved.length || peopleRead.unresolved.length)
+    reason = "Review the selected sources and People context again.";
   else if (estimatedBytes > MOVEMENT_MAX_BYTES)
     reason = "Choose less source material for this request.";
   if (!reason) {
@@ -189,7 +213,8 @@ async function preflightTx(
         model: runner?.model ?? null,
         version: runner?.version ?? null,
       },
-      capabilities,
+      capabilities: liveCapabilities,
+      ...(peopleRead.context ? { peopleContext: peopleRead.context } : {}),
     }),
   );
   const scope: LiveScope = {
@@ -198,8 +223,9 @@ async function preflightTx(
     questTitle: subject[mode],
     questNotes: null,
     items: [],
-    capabilityIds: capabilities,
+    capabilityIds: liveCapabilities,
     guideSources: sources,
+    ...(peopleRead.context ? { peopleContext: peopleRead.context } : {}),
     movement: {
       agentVersion: Number(agent?.version ?? 0),
       destination: "opencode",
@@ -221,7 +247,19 @@ async function preflightTx(
       ...(reason ? { reason } : {}),
     },
     sources,
-    unresolved,
+    peopleContext: peopleRead.context,
+    peoplePermission: peopleRead.context
+      ? {
+          enabled: granted.has("read_people"),
+          ...(!granted.has("read_people")
+            ? { reason: "Enable People access for Guide before sending." }
+            : {}),
+        }
+      : { enabled: false },
+    unresolved: [
+      ...unresolved,
+      ...peopleRead.unresolved.map((id) => ({ kind: "people", id })),
+    ],
     limits: {
       maxSources: MOVEMENT_MAX_SOURCES,
       maxBytes: MOVEMENT_MAX_BYTES,
@@ -261,6 +299,7 @@ function verifyReplay(
     row.question !== input.question ||
     (scope.revisionNote ?? null) !== input.revisionNote ||
     (row.previous_run_id ?? null) !== input.previousRunId ||
+    !guidePeopleSelectionMatchesContext(input.people, scope?.peopleContext) ||
     (target?.kind ?? null) !== (input.target?.kind ?? null) ||
     (input.target?.kind === "existing_project" &&
       (target?.kind !== "existing_project" ||

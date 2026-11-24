@@ -10,6 +10,96 @@ function invalid(message: string): never {
   throw new WorkspaceError(message, 400);
 }
 
+export function readGuidePeopleSelection(value: unknown): GuidePeopleSelection | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value))
+    invalid("Selected People context is invalid.");
+  const selected = value as Record<string, unknown>;
+  if (
+    Object.keys(selected).some(
+      (key) =>
+        ![
+          "personId",
+          "personVersion",
+          "personChecksum",
+          "interactionIds",
+          "followUpInteractionIds",
+          "followUpIds",
+        ].includes(key),
+    )
+  )
+    invalid("Selected People context has unsupported fields.");
+  const personId = selected.personId;
+  const rawInteractionIds = selected.interactionIds ?? [];
+  const rawFollowUpInteractionIds =
+    selected.followUpInteractionIds ?? selected.followUpIds ?? [];
+  const references = (raw: unknown) => {
+    if (!Array.isArray(raw)) return null;
+    const refs: GuidePeopleReference[] = [];
+    const ids: string[] = [];
+    for (const entry of raw) {
+      if (isItemId(entry)) {
+        ids.push(entry.toLowerCase());
+        continue;
+      }
+      if (!entry || typeof entry !== "object" || Array.isArray(entry))
+        return null;
+      const ref = entry as Record<string, unknown>;
+      if (
+        !isItemId(ref.id) ||
+        !Number.isSafeInteger(ref.version) ||
+        Number(ref.version) < 1 ||
+        typeof ref.checksum !== "string" ||
+        !/^[a-f0-9]{64}$/i.test(ref.checksum)
+      )
+        return null;
+      ids.push(ref.id.toLowerCase());
+      refs.push({
+        id: ref.id.toLowerCase(),
+        version: Number(ref.version),
+        checksum: ref.checksum.toLowerCase(),
+      });
+    }
+    return { ids, refs };
+  };
+  const interactionValues = references(rawInteractionIds);
+  const followUpValues = references(rawFollowUpInteractionIds);
+  if (
+    !isItemId(personId) ||
+    !interactionValues ||
+    !followUpValues ||
+    interactionValues.ids.length > 10 ||
+    followUpValues.ids.length > 10 ||
+    (selected.personVersion !== undefined &&
+      (!Number.isSafeInteger(selected.personVersion) ||
+        Number(selected.personVersion) < 1)) ||
+    (selected.personChecksum !== undefined &&
+      (typeof selected.personChecksum !== "string" ||
+        !/^[a-f0-9]{64}$/i.test(selected.personChecksum)))
+  )
+    invalid("Selected People context is invalid.");
+  const all = [...interactionValues.ids, ...followUpValues.ids];
+  if (new Set(all.map((id) => id.toLowerCase())).size !== all.length)
+    invalid("Select each People summary once.");
+  return {
+    personId: personId.toLowerCase(),
+    interactionIds: interactionValues.ids,
+    followUpInteractionIds: followUpValues.ids,
+    ...(selected.personVersion === undefined
+      ? {}
+      : { personVersion: Number(selected.personVersion) }),
+    ...(typeof selected.personChecksum === "string"
+      ? { personChecksum: selected.personChecksum.toLowerCase() }
+      : {}),
+    ...(interactionValues.refs.length
+      ? { interactionRefs: interactionValues.refs }
+      : {}),
+    ...(followUpValues.refs.length
+      ? { followUpRefs: followUpValues.refs }
+      : {}),
+  };
+}
+
 export function readGuideInput(value: unknown): GuideInput {
   if (!value || typeof value !== "object" || Array.isArray(value))
     invalid("Provide a Movement question.");
@@ -58,94 +148,8 @@ export function readGuideInput(value: unknown): GuideInput {
   if (input.people !== undefined && input.peopleContext !== undefined)
     invalid("Provide one People context selection.");
   const rawPeople = input.peopleContext ?? input.people;
-  if (rawPeople !== undefined && rawPeople !== null) {
-    if (!rawPeople || typeof rawPeople !== "object" || Array.isArray(rawPeople))
-      invalid("Selected People context is invalid.");
-    const selected = rawPeople as Record<string, unknown>;
-    if (
-      Object.keys(selected).some(
-        (key) =>
-          ![
-            "personId",
-            "personVersion",
-            "personChecksum",
-            "interactionIds",
-            "followUpInteractionIds",
-            "followUpIds",
-          ].includes(key),
-      )
-    )
-      invalid("Selected People context has unsupported fields.");
-    const personId = selected.personId;
-    const rawInteractionIds = selected.interactionIds ?? [];
-    const rawFollowUpInteractionIds =
-      selected.followUpInteractionIds ?? selected.followUpIds ?? [];
-    const references = (value: unknown) => {
-      if (!Array.isArray(value)) return null;
-      const refs: GuidePeopleReference[] = [];
-      const ids: string[] = [];
-      for (const entry of value) {
-        if (isItemId(entry)) {
-          ids.push(entry.toLowerCase());
-          continue;
-        }
-        if (!entry || typeof entry !== "object" || Array.isArray(entry))
-          return null;
-        const ref = entry as Record<string, unknown>;
-        if (
-          !isItemId(ref.id) ||
-          !Number.isSafeInteger(ref.version) ||
-          Number(ref.version) < 1 ||
-          typeof ref.checksum !== "string" ||
-          !/^[a-f0-9]{64}$/i.test(ref.checksum)
-        )
-          return null;
-        ids.push(ref.id.toLowerCase());
-        refs.push({
-          id: ref.id.toLowerCase(),
-          version: Number(ref.version),
-          checksum: ref.checksum.toLowerCase(),
-        });
-      }
-      return { ids, refs };
-    };
-    const interactionValues = references(rawInteractionIds);
-    const followUpValues = references(rawFollowUpInteractionIds);
-    if (
-      !isItemId(personId) ||
-      !interactionValues ||
-      !followUpValues ||
-      interactionValues.ids.length > 10 ||
-      followUpValues.ids.length > 10 ||
-      (selected.personVersion !== undefined &&
-        (!Number.isSafeInteger(selected.personVersion) ||
-          Number(selected.personVersion) < 1)) ||
-      (selected.personChecksum !== undefined &&
-        (typeof selected.personChecksum !== "string" ||
-          !/^[a-f0-9]{64}$/i.test(selected.personChecksum)))
-    )
-      invalid("Selected People context is invalid.");
-    const all = [...interactionValues.ids, ...followUpValues.ids];
-    if (new Set(all.map((id) => id.toLowerCase())).size !== all.length)
-      invalid("Select each People summary once.");
-    people = {
-      personId: personId.toLowerCase(),
-      interactionIds: interactionValues.ids,
-      followUpInteractionIds: followUpValues.ids,
-      ...(selected.personVersion === undefined
-        ? {}
-        : { personVersion: Number(selected.personVersion) }),
-      ...(typeof selected.personChecksum === "string"
-        ? { personChecksum: selected.personChecksum.toLowerCase() }
-        : {}),
-      ...(interactionValues.refs.length
-        ? { interactionRefs: interactionValues.refs }
-        : {}),
-      ...(followUpValues.refs.length
-        ? { followUpRefs: followUpValues.refs }
-        : {}),
-    };
-  }
+  if (rawPeople !== undefined && rawPeople !== null)
+    people = readGuidePeopleSelection(rawPeople);
   return {
     requestId: input.requestId as string,
     question: input.question,

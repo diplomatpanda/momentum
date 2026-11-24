@@ -1,4 +1,6 @@
 import { isItemId } from "./db/http";
+import { readGuidePeopleSelection } from "./movement-input";
+import type { GuidePeopleSelection } from "./db/people-agent-context";
 import {
   MOVEMENT_MAX_SOURCES,
   movementSourceKind,
@@ -16,6 +18,7 @@ export type LiveMovementInput = {
   previousRunId: string | null;
   revisionNote: string | null;
   preflightFingerprint?: string;
+  people?: GuidePeopleSelection | null;
 };
 
 const hash = /^[a-f0-9]{64}$/;
@@ -62,6 +65,7 @@ export function readLiveMovementInput(
     "previousRunId",
     "revisionNote",
     "preflightFingerprint",
+    "people",
   ]);
   if (input.destination !== "opencode" || !isItemId(input.requestId))
     return invalid("Provide the reviewed OpenCode destination and request ID.");
@@ -108,6 +112,10 @@ export function readLiveMovementInput(
     return invalid("Choose each source once.");
   if (mode === "briefing" && sources.length === 0)
     return invalid("Choose at least one fact for this briefing.");
+  const people =
+    mode === "guide" ? readGuidePeopleSelection(input.people) : null;
+  if (mode !== "guide" && input.people !== undefined && input.people !== null)
+    return invalid("People context is available only to Movement Guide.");
   if (input.previousRunId != null && !isItemId(input.previousRunId))
     return invalid("The earlier Movement run is invalid.");
   if (
@@ -143,5 +151,6 @@ export function readLiveMovementInput(
       typeof input.preflightFingerprint === "string"
         ? input.preflightFingerprint
         : undefined,
+    people,
   };
 }

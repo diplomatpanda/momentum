@@ -136,20 +136,31 @@ export async function readGuidePeopleContext(
   const followUps = followUpIds.map((id) =>
     summary(byId.get(id) as Record<string, unknown>, "follow_up"),
   );
-  const expected = new Map(
-    [...(selection.interactionRefs ?? []), ...(selection.followUpRefs ?? [])].map(
-      (ref) => [ref.id.toLowerCase(), ref],
-    ),
-  );
-  const mismatched = [...expected].filter(([id, ref]) => {
+  const mismatched: string[] = [];
+  const checkRefs = (
+    refs: GuidePeopleReference[] | undefined,
+    kind: "interaction" | "follow_up",
+  ) => {
+    for (const ref of refs ?? []) {
+      const id = ref.id.toLowerCase();
+      const row = byId.get(id) as Record<string, unknown>;
+      if (kind === "follow_up" && row.follow_up_on == null) {
+        mismatched.push(id);
+        continue;
+      }
+      const actual = summary(row, kind);
+      if (actual.version !== ref.version || actual.checksum !== ref.checksum)
+        mismatched.push(id);
+    }
+  };
+  checkRefs(selection.interactionRefs, "interaction");
+  checkRefs(selection.followUpRefs, "follow_up");
+  for (const id of followUpIds) {
     const row = byId.get(id) as Record<string, unknown>;
-    const actual = summary(
-      row,
-      followUpIds.includes(id) ? "follow_up" : "interaction",
-    );
-    return actual.version !== ref.version || actual.checksum !== ref.checksum;
-  });
-  if (mismatched.length) return { context: null, unresolved: mismatched.map(([id]) => id) };
+    if (row.follow_up_on == null) mismatched.push(id);
+  }
+  if (mismatched.length)
+    return { context: null, unresolved: [...new Set(mismatched)] };
   const personValue = {
     id: String(person.id).toLowerCase(),
     version: Number(person.version),
@@ -174,5 +185,72 @@ export function guidePeopleContextMatches(
   expected: GuidePeopleContext,
   actual: GuidePeopleContext,
 ) {
-  return JSON.stringify(expected) === JSON.stringify(actual);
+  const canonical = (value: GuidePeopleContext) =>
+    JSON.stringify({
+      person: {
+        id: value.person.id,
+        version: value.person.version,
+        checksum: value.person.checksum,
+        displayName: value.person.displayName,
+        organization: value.person.organization,
+      },
+      interactions: value.interactions.map((item) => ({
+        id: item.id,
+        version: item.version,
+        checksum: item.checksum,
+        occurredAt: item.occurredAt,
+        body: item.body,
+      })),
+      followUps: value.followUps.map((item) => ({
+        id: item.id,
+        version: item.version,
+        checksum: item.checksum,
+        occurredAt: item.occurredAt,
+        body: item.body,
+      })),
+    });
+  return canonical(expected) === canonical(actual);
+}
+
+export function guidePeopleSelectionMatchesContext(
+  selection: GuidePeopleSelection | null | undefined,
+  context: GuidePeopleContext | null | undefined,
+) {
+  if (!selection || !context) return !selection && !context;
+  const sameIds = (left: string[], right: string[]) =>
+    JSON.stringify([...left].map((id) => id.toLowerCase()).sort()) ===
+    JSON.stringify([...right].map((id) => id.toLowerCase()).sort());
+  if (
+    selection.personId.toLowerCase() !== context.person.id.toLowerCase() ||
+    !sameIds(
+      selection.interactionIds,
+      context.interactions.map(({ id }) => id),
+    ) ||
+    !sameIds(
+      selection.followUpInteractionIds,
+      context.followUps.map(({ id }) => id),
+    )
+  )
+    return false;
+  if (
+    selection.personVersion !== undefined &&
+    selection.personVersion !== context.person.version
+  )
+    return false;
+  if (
+    selection.personChecksum !== undefined &&
+    selection.personChecksum !== context.person.checksum
+  )
+    return false;
+  for (const [refs, summaries] of [
+    [selection.interactionRefs, context.interactions],
+    [selection.followUpRefs, context.followUps],
+  ] as const) {
+    for (const ref of refs ?? []) {
+      const summary = summaries.find((item) => item.id === ref.id.toLowerCase());
+      if (!summary || summary.version !== ref.version || summary.checksum !== ref.checksum)
+        return false;
+    }
+  }
+  return true;
 }

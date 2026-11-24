@@ -242,6 +242,13 @@ export class OpenCodeAdapter implements HarnessAdapter {
             excerpt: scope.sourcePreview.excerpt,
           }
         : undefined,
+      peopleContext: scope.peopleContext
+        ? {
+            person: scope.peopleContext.person,
+            interactions: scope.peopleContext.interactions,
+            followUps: scope.peopleContext.followUps,
+          }
+        : undefined,
       revisionFeedback: scope.revisionNote,
       movement: scope.movement,
     });
