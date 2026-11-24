@@ -236,7 +236,9 @@ test("Guide People consent stays explicit through preview, stale rejection, and 
           return {
             status: current.run.status,
             errorMessage:
-              current.run.errorMessage ?? failedEvent?.payload?.reason,
+              current.run.error ??
+              current.run.errorMessage ??
+              failedEvent?.payload?.reason,
           };
         },
         { timeout: 15_000 },
