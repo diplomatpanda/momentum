@@ -4,15 +4,15 @@
 
 M24 attachment metadata is stored in `content_item_attachments` and points to
 an immutable blob addressed only by its lowercase SHA-256 checksum. The blob
-root is an explicit `MOMENTUM_ASSET_ROOT` private volume that the application
-service exclusively owns for writing; it is never
-`app/static`, `public`, a browser cache, a service worker cache, or an agent
-workspace. If the root is not configured, the app still boots but attachment
-delivery fails closed.
+root is an explicit `MOMENTUM_ASSET_ROOT` private volume. The managed
+publisher owns writes and Unraid mounts it read-only for the web service.
+The asset volume sits outside static files, browser caches, and agent
+workspaces. Missing configuration leaves the workspace available and
+blocks asset delivery.
 
 Publication writes bounded bytes to a generated staging filename, flushes the
-file, atomically renames it into the checksum directory, and verifies the
-published checksum before metadata can be committed. A small owner/checksum
+file, atomically publishes it under the checksum, and verifies the published
+checksum before metadata can be committed. A small owner/checksum
 ledger records `staged` and `published` states so an interrupted retry leaves
 an inspectable staged, published or unreferenced result. Retries reuse an
 already verified immutable blob. Source files must be regular, single-link
@@ -23,6 +23,17 @@ Path-based imports must provide the checksum declared by the immutable source
 snapshot before publication. The opened descriptor is fingerprinted before and
 after its bounded read, so an in-place source edit is rejected rather than
 silently imported.
+
+File-backed publication, verification, and portable copies use bounded
+chunks. Web delivery reads and verifies SHA-256, size, and detected type
+before sending headers. It then streams the verified descriptor and closes
+it on completion or cancellation. Serving from the descriptor keeps the
+response tied to the file whose identity was verified.
+
+An unconfigured instance admits files up to 50 MiB. The managed Unraid
+deployment uses 128 MiB and the absolute ceiling is 512 MiB. Import
+preflight uses the effective deployment limit. Recovery profiles retain
+their existing per-file ceiling and bundle format.
 
 Only PNG and JPEG attachments are eligible for inline delivery. HEIC, video,
 PDF and unknown content use an opaque checksum filename and download fallback,

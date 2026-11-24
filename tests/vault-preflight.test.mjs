@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, link, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  cp,
+  link,
+  mkdtemp,
+  readFile,
+  rm,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
@@ -130,6 +138,38 @@ test("preflight preserves oversized embed metadata and withholds managed deliver
   assert.ok(ref.size > 1);
   assert.match(ref.sha256, /^[a-f0-9]{64}$/);
   assert.deepEqual(ref.delivery, {
+    kind: "reference-only",
+    reason: "asset-size-limit",
+  });
+});
+
+test("preflight uses the 128 MiB deployment limit and retains oversized provenance", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-m24-deployed-cap-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const vault = path.join(root, "vault");
+  await cp(fixture, vault, { recursive: true });
+  const deployedLimit = 128 * 1024 * 1024;
+  await truncate(path.join(vault, "attachments", "tiny.png"), deployedLimit);
+  const selected = await fixtureManifest(vault, root);
+  const plan = (maxAssetBytes) =>
+    prepareVaultImportPlan({
+      snapshot: vault,
+      ...selected,
+      maxAssetBytes,
+    });
+  const embed = (prepared) =>
+    prepared.files.find(
+      ({ sourcePath }) => sourcePath === "notes/Embed Note.md",
+    ).attachmentRefs[0];
+  const accepted = await plan(deployedLimit);
+  assert.equal(accepted.contract.maxAssetBytes, deployedLimit);
+  const managed = embed(accepted);
+  assert.equal(managed.size, deployedLimit);
+  assert.deepEqual(managed.delivery, { kind: "managed" });
+  const held = embed(await plan(deployedLimit - 1));
+  assert.equal(held.size, managed.size);
+  assert.equal(held.sha256, managed.sha256);
+  assert.deepEqual(held.delivery, {
     kind: "reference-only",
     reason: "asset-size-limit",
   });

@@ -75,12 +75,36 @@ schema 0036. [ADR](../adr/m24-imported-gallery-recovery.md)
   `0027_portfolio` to `0036_gallery_occurrences`. The operations PR recognizes
   that named transition and requires the restored gallery occurrence table.
 
-## Remaining format and size review
+## M24-04 format and size evidence
 
-M24-04 remains open. The published M8 inventory identifies format counts and
-total bytes. The review requires verified per-format counts above the deployed
-50 MiB asset limit and the 512 MiB maximum. Keep the underlying paths and
-media private. The vault import and pilot require separate approval in M26.
+Two byte-identical private M8 reports cover 2,028 readable source files
+and 1,509,897,797 bytes from the verified November 22, 2026 snapshot.
+Both match the published inventory totals. The table groups existing
+manifest rows by lowercased extension and compares integer byte sizes.
+A file exactly at the threshold is within that limit.
+
+| Recorded format | Files | Above 50 MiB | Above 128 MiB | Above 512 MiB |
+| --- | ---: | ---: | ---: | ---: |
+| PNG | 277 | 0 | 0 | 0 |
+| JPG / JPEG | 245 | 0 | 0 | 0 |
+| HEIC | 10 | 0 | 0 | 0 |
+| MP4 | 35 | 5 | 0 | 0 |
+| GIF | 1 | 1 | 0 | 0 |
+| PDF | 2 | 0 | 0 | 0 |
+| Other non-Markdown formats | 71 | 0 | 0 | 0 |
+| Markdown | 1,387 | 0 | 0 | 0 |
+| **Total** | **2,028** | **6** | **0** | **0** |
+
+A 128 MiB deployment limit covers all six files above the previous 50 MiB
+limit. It applies to all approved attachment types. PNG and JPEG use inline
+delivery. Other detected types use private downloads. M26 rechecks the
+approved source bytes and checksum for each import. Unresolved references
+and files above the effective limit stay reference-only. The underlying
+source names, paths, checksums, and media remain private.
+
+The release gate covers streamed downloads, packaged recovery, rollback
+with the previous limit, and live health. The format review uses the
+existing M8 manifests, and release checks use synthetic media.
 
 M24 closure covers one canonical note per gallery, including mixed formats
 and intentional repeats. Recovery of a single attachment record linked to
