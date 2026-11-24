@@ -925,7 +925,7 @@ test(
             ledger.transitionSyntheticBatchInTransaction(tx, {
               ...originalLease,
               fromState: "applying",
-              toState: "reconciling",
+              toState: "blocked",
             }),
           ),
           (error) => error?.code === "stale-fence",
