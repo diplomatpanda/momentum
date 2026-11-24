@@ -17,8 +17,7 @@ test("workspace profile is explicit, unique, and includes the shipped canonical 
     "content_items", "projects", "project_milestones", "quests", "project_events",
     "quest_prerequisites", "note_relations", "content_asset_blobs", "content_item_attachments",
     "agents", "agent_runs", "run_events", "run_artifacts", "weekly_weeks",
-    "project_templates", "quest_templates", "recurrences", "recurrence_occurrences",
-    "recurrence_receipts", "recurrence_events",
+    "project_templates", "quest_templates",
   ]) assert.ok(getWorkspaceProfile(table), `missing ${table}`);
   assert.equal(new Set(workspaceProfiles.map((entry) => entry.table)).size, workspaceProfiles.length);
 });
@@ -29,7 +28,7 @@ test("portable projection rejects unknown columns and operational rows", () => {
     id: "run", status: "running", owner_key: "local",
   }), /failed portable validation/);
   assert.equal(validateWorkspaceRow("agent_runs", {
-    id: "run", status: "failed", owner_key: "local", review_state: null,
+    id: "run", status: "failed", owner_key: "local", review_state: null, scope: {},
   }), true);
   assert.throws(() => validateWorkspaceRow("content_asset_blobs", {
     owner_key: "local", checksum_sha256: "abc", state: "published", staging_name: "temp",
@@ -45,4 +44,14 @@ test("profile field types preserve nullable and composite relationships", () => 
   assert.equal(blob.fields.byte_size, "bigint");
   const notes = getWorkspaceProfile("note_relations");
   assert.equal(notes.fields.target_candidate_ids, "uuidArray");
+  assert.equal(project.refs.find((item) => item.table === "recurrence_occurrences").deferInsert, true);
+  assert.equal(getWorkspaceProfile("recurrences"), null);
+});
+
+test("runs retain source scope references and artifacts require a checksum", () => {
+  assert.throws(() => validateWorkspaceRow("agent_runs", {
+    id: "run", owner_key: "local", status: "failed", scope: { sourceRefs: [{ id: "x", version: 1, checksum: "bad" }] },
+  }), /failed portable validation/);
+  assert.throws(() => validateWorkspaceRow("run_artifacts", { id: "a", run_id: "r", body: "draft", checksum: "bad" }), /failed portable validation/);
+  assert.equal(validateWorkspaceRow("run_artifacts", { id: "a", run_id: "r", body: "draft", checksum: "a".repeat(64) }), true);
 });
