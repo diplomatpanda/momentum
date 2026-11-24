@@ -228,7 +228,7 @@ async function hashFile(filename, decodeText) {
   };
 }
 
-async function collectFiles(snapshot) {
+async function collectFiles(snapshot, requestedProperties = []) {
   const files = [];
   const excluded = [];
   async function visit(directory) {
@@ -276,7 +276,10 @@ async function collectFiles(snapshot) {
         files.push({
           path: relative,
           lookupPath: keyText(relative),
-          note: hashed.text === null ? null : parseNote(hashed.text),
+          note:
+            hashed.text === null
+              ? null
+              : parseNote(hashed.text, requestedProperties),
           analysisIssue: hashed.analysisIssue,
           size: hashed.size,
           sha256: hashed.sha256,
@@ -319,7 +322,19 @@ function inlineFrontmatterValues(value) {
   return values.filter(Boolean);
 }
 
-function frontmatter(text) {
+function frontmatter(text, requestedProperties = []) {
+  const requested = new Set(
+    requestedProperties.map((value) => clean(value).toLocaleLowerCase("en-US")),
+  );
+  const allowed = new Set([
+    "id",
+    "source-id",
+    "uuid",
+    "uid",
+    "aliases",
+    "alias",
+    ...requested,
+  ]);
   const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = bom ? text.slice(1) : text;
   const lines = source.split(/\r?\n/);
@@ -334,8 +349,7 @@ function frontmatter(text) {
     const match = /^\s*([A-Za-z][\w-]*)\s*:\s*(.*?)\s*$/.exec(lines[index]);
     if (!match) continue;
     const name = match[1].toLocaleLowerCase("en-US");
-    if (!["id", "source-id", "uuid", "uid", "aliases", "alias"].includes(name))
-      continue;
+    if (!allowed.has(name)) continue;
     let value = match[2].replace(/^['"]|['"]$/g, "").trim();
     if (value.startsWith("[") && value.endsWith("]"))
       value = inlineFrontmatterValues(value);
@@ -505,8 +519,8 @@ function extractLinks(body, original = body, originalOffset = 0) {
   return result;
 }
 
-function parseNote(text) {
-  const { body, bodyStart, values } = frontmatter(text);
+function parseNote(text, requestedProperties = []) {
+  const { body, bodyStart, values } = frontmatter(text, requestedProperties);
   const visible = visibleMarkdown(body);
   return {
     explicit:
@@ -518,6 +532,16 @@ function parseNote(text) {
     anchors: anchorSet(visible),
     tasks: taskRows(visible),
     links: extractLinks(visible, text, bodyStart),
+    ...(requestedProperties.length
+      ? {
+          properties: Object.fromEntries(
+            requestedProperties
+              .map((property) => clean(property).toLocaleLowerCase("en-US"))
+              .filter((property) => Object.hasOwn(values, property))
+              .map((property) => [property, values[property]]),
+          ),
+        }
+      : {}),
   };
 }
 
@@ -635,6 +659,9 @@ function buildRecords(files) {
       identity,
       aliases: [...new Set(note.aliases)].sort(cmp),
       flags: [],
+      ...(Object.keys(note.properties ?? {}).length
+        ? { properties: note.properties }
+        : {}),
     };
     recordByNote.set(note, record);
     records.push(record);
@@ -678,6 +705,9 @@ function buildRecords(files) {
         identity,
         task: { text: task.text, toggle: task.toggle, line: task.line },
         flags: [],
+        ...(Object.keys(note.properties ?? {}).length
+          ? { properties: note.properties }
+          : {}),
       };
       if (!task.explicitId) record.flags.push("unkeyed-task");
       records.push(record);
@@ -1027,13 +1057,198 @@ function mapPilot(records, pilot) {
   return unresolved;
 }
 
-function portable(report) {
+const REVIEW_MAPPING_PROPERTIES = new Set(["stage", "priority"]);
+const REVIEW_MAPPING_MAX = 8;
+const REVIEW_QUERY_MAX = 4096;
+
+function reviewMappingDescriptors(pilot) {
+  if (pilot.reviewMappings === undefined) return [];
+  if (
+    !Array.isArray(pilot.reviewMappings) ||
+    pilot.reviewMappings.length > REVIEW_MAPPING_MAX
+  )
+    fail("invalid-review-mapping");
+  return pilot.reviewMappings.map((descriptor) => {
+    if (!descriptor || typeof descriptor !== "object")
+      fail("invalid-review-mapping");
+    const id = String(descriptor.id ?? "");
+    const owner = String(descriptor.owner ?? "");
+    const sourcePath = String(descriptor.sourcePath ?? "");
+    const queryText = descriptor.queryText;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id) || owner !== "local")
+      fail("invalid-review-mapping");
+    if (
+      !sourcePath ||
+      sourcePath.length > 240 ||
+      path.posix.isAbsolute(sourcePath) ||
+      sourcePath.split("/").includes("..")
+    )
+      fail("invalid-review-mapping");
+    if (
+      typeof queryText !== "string" ||
+      queryText.length > REVIEW_QUERY_MAX ||
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(queryText)
+    )
+      fail("invalid-review-mapping");
+    const filter = descriptor.filter;
+    const order = descriptor.order;
+    if (
+      !filter ||
+      typeof filter !== "object" ||
+      !order ||
+      typeof order !== "object"
+    )
+      fail("invalid-review-mapping");
+    const filterProperty = clean(filter.property).toLocaleLowerCase("en-US");
+    const filterOperator = clean(filter.operator).toLocaleLowerCase("en-US");
+    const filterValue = clean(filter.value);
+    const orderProperty = clean(order.property).toLocaleLowerCase("en-US");
+    const orderDirection = clean(order.direction).toLocaleLowerCase("en-US");
+    const orderValueType = clean(order.valueType).toLocaleLowerCase("en-US");
+    if (
+      !filterProperty ||
+      !filterOperator ||
+      !filterValue ||
+      !orderProperty ||
+      !orderDirection ||
+      !orderValueType
+    )
+      fail("invalid-review-mapping");
+    return {
+      id,
+      owner,
+      sourcePath,
+      queryText,
+      filter: {
+        property: filterProperty,
+        operator: filterOperator,
+        value: filterValue,
+      },
+      order: {
+        property: orderProperty,
+        direction: orderDirection,
+        valueType: orderValueType,
+      },
+    };
+  });
+}
+
+function reviewEvidence(records, pilot) {
+  const descriptors = reviewMappingDescriptors(pilot);
+  if (!descriptors.length) return null;
+  const evidence = descriptors.map((descriptor) => {
+    const filterSupported =
+      descriptor.filter.property === "stage" &&
+      descriptor.filter.operator === "equals";
+    const orderSupported =
+      descriptor.order.property === "priority" &&
+      descriptor.order.direction === "asc" &&
+      descriptor.order.valueType === "integer";
+    const unknownProperties = [
+      ...(!REVIEW_MAPPING_PROPERTIES.has(descriptor.filter.property)
+        ? [descriptor.filter.property]
+        : []),
+      ...(!REVIEW_MAPPING_PROPERTIES.has(descriptor.order.property)
+        ? [descriptor.order.property]
+        : []),
+    ];
+    const source = {
+      path: descriptor.sourcePath,
+      queryText: descriptor.queryText,
+      querySha256: textSha(descriptor.queryText),
+      disposition: "reference-only",
+    };
+    if (!filterSupported || !orderSupported) {
+      return {
+        id: descriptor.id,
+        owner: descriptor.owner,
+        source,
+        filter: { ...descriptor.filter, supported: false },
+        order: { ...descriptor.order, supported: false },
+        candidates: [],
+        counts: { candidates: 0, missingProperties: 0 },
+        unknownProperties: [...new Set(unknownProperties)].sort(cmp),
+        status: "reference-only",
+        reason: "unmapped-property",
+      };
+    }
+    const candidates = records
+      .filter(
+        (record) =>
+          record.kind === "note" &&
+          identityText(record.properties?.stage) ===
+            identityText(descriptor.filter.value),
+      )
+      .map((record) => ({
+        key: record.key,
+        sourcePath: record.sourcePath,
+        stage: record.properties?.stage ?? null,
+        priority: Number.isInteger(Number(record.properties?.priority))
+          ? Number(record.properties.priority)
+          : null,
+      }));
+    const missingProperties = candidates.filter(
+      (candidate) => candidate.priority === null,
+    ).length;
+    candidates.sort(
+      (first, second) =>
+        (first.priority === null ? Number.POSITIVE_INFINITY : first.priority) -
+          (second.priority === null
+            ? Number.POSITIVE_INFINITY
+            : second.priority) || cmp(first.key, second.key),
+    );
+    return {
+      id: descriptor.id,
+      owner: descriptor.owner,
+      source,
+      filter: {
+        ...descriptor.filter,
+        supported: true,
+        matched: candidates.length,
+      },
+      order: { ...descriptor.order, supported: true },
+      candidates,
+      counts: { candidates: candidates.length, missingProperties },
+      unknownProperties: [],
+      status: "proposed",
+      reason: missingProperties ? "missing-priority" : null,
+    };
+  });
   return {
+    evidence,
+    counts: {
+      reviewMappings: evidence.length,
+      reviewMappingCandidates: evidence.reduce(
+        (total, item) => total + item.counts.candidates,
+        0,
+      ),
+      reviewMappingReferenceOnly: evidence.filter(
+        (item) => item.status === "reference-only",
+      ).length,
+      reviewMappingUnknownProperties: evidence.reduce(
+        (total, item) => total + item.unknownProperties.length,
+        0,
+      ),
+    },
+    statuses: {
+      reviewMappingsProposed: evidence.filter(
+        (item) => item.status === "proposed",
+      ).length,
+      reviewMappingsReferenceOnly: evidence.filter(
+        (item) => item.status === "reference-only",
+      ).length,
+    },
+  };
+}
+
+function portable(report) {
+  const result = {
     schemaVersion: report.schemaVersion,
     tool: report.tool,
     counts: report.counts,
     statuses: report.statuses,
   };
+  return result;
 }
 
 async function main() {
@@ -1061,7 +1276,11 @@ async function main() {
     clean(pilot.sourceNamespace || SOURCE_NAMESPACE) || SOURCE_NAMESPACE;
   const batchScope =
     clean(pilot.batchScope || pilot.scope || BATCH_SCOPE) || BATCH_SCOPE;
-  const collected = await collectFiles(snapshot);
+  const mappingDescriptors = reviewMappingDescriptors(pilot);
+  const requestedProperties = mappingDescriptors.length
+    ? ["stage", "priority"]
+    : [];
+  const collected = await collectFiles(snapshot, requestedProperties);
   const fingerprint = sourceFingerprint(collected.files, collected.excluded);
   const batchId = textSha(
     `${batchScope}\0${sourceNamespace}\0${fingerprint}\0${pilotSha256}`,
@@ -1084,6 +1303,7 @@ async function main() {
   );
   const records = built.records;
   const unmapped = mapPilot(records, pilot);
+  const review = reviewEvidence(records, pilot);
   const preservedFiles = collected.files.flatMap(
     ({ path: sourcePath, analysisIssue }) =>
       analysisIssue
@@ -1152,6 +1372,7 @@ async function main() {
         replacementProposals.unchanged.length +
         replacementProposals.replacements.length +
         replacementProposals.review.length,
+      ...(review?.counts ?? {}),
     },
     statuses: {
       resolved: links.relationships.filter((r) => r.status === "resolved")
@@ -1161,8 +1382,10 @@ async function main() {
       unresolved: unresolved.length,
       hashedAttachments: links.attachments.filter((a) => a.status === "hashed")
         .length,
+      ...(review?.statuses ?? {}),
     },
   };
+  if (review) report.reviewMappings = review.evidence;
   await writeOutput(privateOutput, json(report), snapshot, portableOutput);
   await writeOutput(
     portableOutput,

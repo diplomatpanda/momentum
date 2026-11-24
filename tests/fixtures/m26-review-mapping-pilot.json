@@ -1,0 +1,39 @@
+{
+  "formatVersion": 1,
+  "scope": "synthetic M26 stage priority mapping",
+  "fixtureRoot": ".",
+  "reviewMappings": [
+    {
+      "id": "m8-filtered-review",
+      "owner": "local",
+      "sourcePath": "notes/Review dashboard.md",
+      "queryText": "LIST FROM \"review\" WHERE stage = \"ready\" SORT priority ASC",
+      "filter": {
+        "property": "stage",
+        "operator": "equals",
+        "value": "ready"
+      },
+      "order": {
+        "property": "priority",
+        "direction": "asc",
+        "valueType": "integer"
+      }
+    },
+    {
+      "id": "m8-unknown-reference",
+      "owner": "local",
+      "sourcePath": "notes/Review dashboard.md",
+      "queryText": "LIST FROM \"review\" WHERE effort = \"small\"",
+      "filter": {
+        "property": "effort",
+        "operator": "equals",
+        "value": "small"
+      },
+      "order": {
+        "property": "priority",
+        "direction": "asc",
+        "valueType": "integer"
+      }
+    }
+  ]
+}
