@@ -166,7 +166,7 @@ export function nextActionableQuest(quests: readonly Quest[]) {
     actionable.sort(
       (a, b) =>
         laneOrder[a.status] - laneOrder[b.status] ||
-        b.updatedAt.localeCompare(a.updatedAt) ||
+        Date.parse(b.updatedAt) - Date.parse(a.updatedAt) ||
         a.id.localeCompare(b.id),
     )[0] ?? null
   );
