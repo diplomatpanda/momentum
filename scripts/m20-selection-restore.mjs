@@ -229,6 +229,7 @@ async function insertRecords(tx, registry, records, replacements) {
     ({ data }) => data.run_id,
   );
   const pending = [];
+  const finalImportBatches = [];
   for (const row of records) {
     const profile = registry.get(row.type);
     let data = row.data;
@@ -252,6 +253,16 @@ async function insertRecords(tx, registry, records, replacements) {
       pending.push(data);
       data = { ...data, review_state: "pending", version: data.version - 1 };
     }
+    if (row.type === "import_batches") {
+      finalImportBatches.push(data);
+      data = { ...data, state: "applying" };
+    }
+    if (row.type === "import_apply_receipt_proofs") {
+      await tx`UPDATE public.import_batches
+        SET lease_owner='m20-disposable-restore', lease_fence=${data.lease_fence},
+            lease_expires_at=clock_timestamp()+interval '30 seconds'
+        WHERE id=${data.batch_id} AND state='applying'`;
+    }
     await insertRecoveryRow(
       tx,
       profile,
@@ -261,6 +272,10 @@ async function insertRecords(tx, registry, records, replacements) {
   }
   for (const { id, version } of pending)
     await tx`UPDATE public.agent_runs SET review_state='accepted',version=${version} WHERE id=${id}`;
+  for (const { id, lease_fence } of finalImportBatches)
+    await tx`UPDATE public.import_batches
+      SET state='applied', lease_owner=NULL, lease_expires_at=NULL, lease_fence=${lease_fence}
+      WHERE id=${id} AND state='applying'`;
 }
 
 export async function restoreRecoveryBundle({

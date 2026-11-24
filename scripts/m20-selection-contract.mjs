@@ -377,6 +377,48 @@ function referenceIndex(records) {
   };
 }
 
+function validateImportProofs(records) {
+  const groups = Map.groupBy(records, ({ type }) => type);
+  const entries = Map.groupBy(
+    groups.get("import_ledger_entries") ?? [],
+    ({ data }) => data.batch_id,
+  );
+  const proofs = new Map(
+    (groups.get("import_apply_receipt_proofs") ?? []).map(({ data }) => [
+      data.entry_id,
+      data,
+    ]),
+  );
+  const receipts = new Map(
+    (groups.get("import_operation_receipts") ?? []).map(({ data }) => [
+      data.request_id,
+      data,
+    ]),
+  );
+  for (const { data: batch } of groups.get("import_batches") ?? []) {
+    const selected = entries.get(batch.id) ?? [];
+    if (!selected.length) throw new Error("import batch has no recovery proof");
+    for (const { data: entry } of selected) {
+      const proof = proofs.get(entry.id);
+      const receipt = proof && receipts.get(proof.request_id);
+      if (
+        !receipt ||
+        receipt.operation !== "apply" ||
+        proof.batch_id !== batch.id ||
+        proof.sequence !== entry.sequence ||
+        proof.lease_fence < 1 ||
+        proof.lease_fence > batch.lease_fence ||
+        receipt.entry_id !== entry.id ||
+        receipt.batch_id !== batch.id ||
+        receipt.sequence !== entry.sequence ||
+        proof.canonical_apply_hash !== receipt.receipt_checksum ||
+        proof.canonical_apply_hash !== entry.operation_receipt_checksum
+      )
+        throw new Error("import entry is missing its matching apply proof");
+    }
+  }
+}
+
 export function validateRecoveryRecords(records, registry, input) {
   const selection = normalizeRecoverySelection(input);
   if (
@@ -426,6 +468,7 @@ export function validateRecoveryRecords(records, registry, input) {
     throw new Error(
       "bundle contains records outside the selected recovery graph",
     );
+  validateImportProofs(records);
   return records;
 }
 

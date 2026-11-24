@@ -124,11 +124,12 @@ export const historyProfiles = [
       id +
         " " +
         owner +
-        " schema_version:int source_kind:text fixture_revision:text source_fingerprint:text manifest_checksum:text mapping_fingerprint:text permission_snapshot:json permission_snapshot_checksum:text state:text expected_counts:json actual_counts:json apply_receipt_checksum:text? rollback_receipt_checksum:text? created_at:timestamp applied_at:timestamp? reconciled_at:timestamp? rolled_back_at:timestamp? updated_at:timestamp",
+        " schema_version:int source_kind:text fixture_revision:text source_fingerprint:text manifest_checksum:text mapping_fingerprint:text permission_snapshot:json permission_snapshot_checksum:text state:text expected_counts:json actual_counts:json lease_fence:bigint apply_receipt_checksum:text? rollback_receipt_checksum:text? created_at:timestamp applied_at:timestamp? reconciled_at:timestamp? rolled_back_at:timestamp? updated_at:timestamp",
     ),
     children: [
       child("import_ledger_entries", "batch_id"),
       child("import_operation_receipts", "batch_id"),
+      child("import_apply_receipt_proofs", "batch_id"),
     ],
     validate(row) {
       if (
@@ -146,6 +147,24 @@ export const historyProfiles = [
       ])
         requireChecksum(hash);
     },
+  },
+  {
+    table: "import_apply_receipt_proofs",
+    key: ["batch_id", "entry_id"],
+    fields: fields(
+      "batch_id:uuid entry_id:uuid sequence:int request_id:uuid lease_fence:bigint canonical_apply_hash:text evidence:json created_at:timestamp",
+    ),
+    refs: [
+      ref("import_batches", "batch_id"),
+      ref("import_operation_receipts", "request_id", "request_id"),
+      {
+        table: "import_ledger_entries",
+        columns: ["batch_id", "entry_id", "sequence"],
+        target: ["batch_id", "id", "sequence"],
+      },
+    ],
+    validate: (row) =>
+      row.lease_fence > 0 && isRecoveryHash(row.canonical_apply_hash),
   },
   {
     table: "import_ledger_entries",
