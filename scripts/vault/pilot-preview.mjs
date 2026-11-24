@@ -212,7 +212,6 @@ async function writeExclusive(filename, value) {
   } finally {
     await handle.close();
   }
-  return hash(bytes);
 }
 
 async function readStable(filename) {
