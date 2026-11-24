@@ -74,6 +74,9 @@ const COLLECTIONS_MIGRATION = "0025_review_collections";
 const LEDGER_MIGRATION = "0026_synthetic_import_ledger";
 const PORTFOLIO_MIGRATION = "0027_portfolio";
 const RECURRENCE_MIGRATION = "0028_recurrence";
+const APPLY_PROOF_MIGRATION = "0029_synthetic_import_apply_proof";
+const ROLLBACK_AUTH_MIGRATION = "0031_synthetic_rollback_admission";
+const ROLLBACK_PROOF_MIGRATION = "0032_synthetic_rollback_receipt_proof";
 const RECURRENCE_PUBLIC_TABLES = [
   "recurrences",
   "recurrence_occurrences",
@@ -150,6 +153,11 @@ const LEDGER_PUBLIC_TABLES = [
   "import_operation_receipts",
 ];
 const PORTFOLIO_PUBLIC_TABLES = ["portfolio_batch_receipts", "quest_events"];
+const M26_APPLY_PROOF_PUBLIC_TABLES = ["import_apply_receipt_proofs"];
+const M26_ROLLBACK_PROOF_PUBLIC_TABLES = [
+  "import_rollback_authorizations",
+  "import_rollback_receipt_proofs",
+];
 const EMPTY_OPERATIONAL_TABLES = [
   "run_approvals",
   "worker_heartbeat",
@@ -905,20 +913,35 @@ export async function assertDisposableDestination(
     throw new Error("disposable restore attestation is missing or stale");
   const migrations = await tx`SELECT id FROM schema_migrations ORDER BY id`;
   const migrationIds = migrations.map((row) => String(row.id));
+  const compatibilityIds = [
+    APPLY_PROOF_MIGRATION,
+    ROLLBACK_AUTH_MIGRATION,
+    ROLLBACK_PROOF_MIGRATION,
+  ];
+  const hasApplyProofMigration = migrationIds.includes(APPLY_PROOF_MIGRATION);
+  const hasRollbackAuthMigration = migrationIds.includes(ROLLBACK_AUTH_MIGRATION);
+  const hasRollbackProofMigration = migrationIds.includes(
+    ROLLBACK_PROOF_MIGRATION,
+  );
+  if (hasRollbackAuthMigration !== hasRollbackProofMigration)
+    throw new Error("destination has a partial M26 rollback proof migration set");
+  const baseMigrationIds = migrationIds.filter(
+    (id) => !compatibilityIds.includes(id),
+  );
   const coreMigrations =
-    canonicalJson(migrationIds) === canonicalJson(EXPECTED_CORE_MIGRATIONS);
+    canonicalJson(baseMigrationIds) === canonicalJson(EXPECTED_CORE_MIGRATIONS);
   const movementMigrations =
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
     canonicalJson([...EXPECTED_CORE_MIGRATIONS, MOVEMENT_MIGRATION]);
   const groupingMigrations =
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
     canonicalJson([
       ...EXPECTED_CORE_MIGRATIONS,
       MOVEMENT_MIGRATION,
       GROUPING_MIGRATION,
     ]);
   const noteRelationMigrations =
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
     canonicalJson([
       ...EXPECTED_CORE_MIGRATIONS,
       MOVEMENT_MIGRATION,
@@ -931,7 +954,7 @@ export async function assertDisposableDestination(
     NOTE_RELATIONS_MIGRATION,
   ];
   const groupingNoteRelationMigrations =
-    canonicalJson(migrationIds) === canonicalJson(groupedNoteRelationIds);
+    canonicalJson(baseMigrationIds) === canonicalJson(groupedNoteRelationIds);
   const peopleMigrationIds = [...groupedNoteRelationIds, PEOPLE_MIGRATION];
   const relevanceMigrationIds = [...peopleMigrationIds, RELEVANCE_MIGRATION];
   const templateMigrationIds = [...relevanceMigrationIds, TEMPLATES_MIGRATION];
@@ -969,21 +992,21 @@ export async function assertDisposableDestination(
     coordinatorRecurrenceMigrationIds,
     coordinatorGalleryMigrationIds,
     coordinatorNoRecurrenceGalleryMigrationIds,
-  ].some((ids) => canonicalJson(migrationIds) === canonicalJson(ids));
+  ].some((ids) => canonicalJson(baseMigrationIds) === canonicalJson(ids));
   const hasRecurrenceSchema =
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
       canonicalJson([
         ...portfolioMigrationIds,
         RECURRENCE_MIGRATION,
         GALLERY_OCCURRENCE_MIGRATION,
       ]) ||
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
       canonicalJson(coordinatorGalleryMigrationIds);
   const hasImportedGallerySchema =
     hasRecurrenceSchema ||
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
       canonicalJson([...portfolioMigrationIds, GALLERY_OCCURRENCE_MIGRATION]) ||
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
       canonicalJson(coordinatorNoRecurrenceGalleryMigrationIds);
   if (recurrence && !hasRecurrenceSchema)
     throw new Error(
@@ -994,30 +1017,31 @@ export async function assertDisposableDestination(
       "imported gallery bundle requires the gallery occurrence migration",
     );
   const hasPortfolioSchema =
-    canonicalJson(migrationIds) === canonicalJson(portfolioMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(portfolioMigrationIds) ||
     hasImportedGallerySchema ||
     hasCoordinatorSchema;
   const hasCollectionsSchema =
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
       canonicalJson([...interactionsMigrationIds, COLLECTIONS_MIGRATION]) ||
-    canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(ledgerMigrationIds) ||
     hasPortfolioSchema;
   const hasLedgerSchema =
-    canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(ledgerMigrationIds) ||
     hasPortfolioSchema;
   const hasLedgerOrPortfolioSchema = hasLedgerSchema || hasPortfolioSchema;
+  const hasM26ProofSchema = hasRollbackAuthMigration && hasRollbackProofMigration;
   const hasInteractionsSchema =
-    canonicalJson(migrationIds) === canonicalJson(interactionsMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(interactionsMigrationIds) ||
     hasCollectionsSchema ||
     hasLedgerSchema;
   const hasTemplateSchema =
-    canonicalJson(migrationIds) === canonicalJson(templateMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(templateMigrationIds) ||
     hasInteractionsSchema;
   const hasRelevanceSchema =
-    canonicalJson(migrationIds) === canonicalJson(relevanceMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(relevanceMigrationIds) ||
     hasTemplateSchema;
   const hasPeopleSchema =
-    canonicalJson(migrationIds) === canonicalJson(peopleMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(peopleMigrationIds) ||
     hasRelevanceSchema ||
     hasLedgerSchema;
   if (
@@ -1069,6 +1093,8 @@ export async function assertDisposableDestination(
       ? ["coordinator_apply_receipts", "coordinator_apply_results"]
       : []),
     ...(hasImportedGallerySchema ? ["content_item_gallery_occurrences"] : []),
+    ...(hasApplyProofMigration ? M26_APPLY_PROOF_PUBLIC_TABLES : []),
+    ...(hasM26ProofSchema ? M26_ROLLBACK_PROOF_PUBLIC_TABLES : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -1122,6 +1148,25 @@ export async function assertDisposableDestination(
     if (ledgerState?.present !== false)
       throw new Error(
         "destination contains durable M26 synthetic import state outside the portable restore contract",
+      );
+  }
+  if (hasM26ProofSchema) {
+    const [proofState] = await tx`
+      SELECT EXISTS (SELECT 1 FROM import_rollback_authorizations)
+        OR EXISTS (SELECT 1 FROM import_rollback_receipt_proofs) AS present
+    `;
+    if (proofState?.present)
+      throw new Error(
+        "destination contains durable M26 proof state outside the portable restore contract",
+      );
+  }
+  if (hasApplyProofMigration) {
+    const [proofState] = await tx`
+      SELECT EXISTS (SELECT 1 FROM import_apply_receipt_proofs) AS present
+    `;
+    if (proofState?.present)
+      throw new Error(
+        "destination contains durable M26 apply proof state outside the portable restore contract",
       );
   }
   if (hasPortfolioSchema) {
