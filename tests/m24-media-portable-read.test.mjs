@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -92,6 +92,30 @@ test(
             fixture.contentItems[0].id,
             { assetRoot: sourceAssets, generatedAt: GENERATED_AT },
           );
+          if (process.platform === "linux") {
+            const outsideRoot = await mkdtemp(
+              join(tmpdir(), "momentum-m24-escaped-shard-"),
+            );
+            try {
+              const shard = fixture.attachments[0].sha256.slice(0, 2);
+              await symlink(
+                join(sourceAssets, shard),
+                join(outsideRoot, shard),
+                "dir",
+              );
+              await assert.rejects(
+                () =>
+                  readSelectedMediaGallery(
+                    source.sql,
+                    fixture.contentItems[0].id,
+                    { assetRoot: outsideRoot, generatedAt: GENERATED_AT },
+                  ),
+                /symlink or junction is not portable/,
+              );
+            } finally {
+              await rm(outsideRoot, { recursive: true, force: true });
+            }
+          }
           const orderedAttachments = projection.manifest.attachments
             .slice()
             .sort((left, right) => left.position - right.position);

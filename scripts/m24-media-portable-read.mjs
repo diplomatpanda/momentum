@@ -1,6 +1,8 @@
 import {
   assertOwnerExportPrerequisites,
+  copyPublishedAsset,
   publishNoReplace,
+  verifyPublishedAssetFile,
 } from "./m20-project-export-publish.mjs";
 import {
   assertConfinedDirectory,
@@ -9,11 +11,9 @@ import {
   assertSafeEntry,
   assertFreeBytes,
   canonicalJson,
-  copyFileVerified,
   isWithin,
   safeAttachmentPath,
   sha256,
-  streamFileDigest,
 } from "./m20-export.mjs";
 import { makeMediaPortableProjection } from "./m24-media-portable-profile.mjs";
 import {
@@ -201,6 +201,7 @@ export async function readSelectedMediaGallery(
       blobs.map((row) => [String(row.checksum_sha256), row]),
     );
     const fixtureAttachments = [];
+    const verifiedChecksums = new Set();
     const attachmentVersions = new Map();
     for (const row of attachments) {
       const checksum = String(row.checksum_sha256);
@@ -231,22 +232,14 @@ export async function readSelectedMediaGallery(
           },
         );
       const version = validateAttachmentVersion(row);
-      const digest = await streamFileDigest(
-        join(assets, checksum.slice(0, 2), checksum),
-        {
-          expectedSha256: checksum,
-          expectedSize: byteSize,
-          label: "published asset",
-        },
-      );
-      if (digest.size !== byteSize)
-        fail(
-          "asset_size_mismatch",
-          "published asset size does not match attachment",
-          {
-            attachmentId: String(row.id),
-          },
-        );
+      if (!verifiedChecksums.has(checksum)) {
+        await verifyPublishedAssetFile(assets, {
+          path: "attachments/" + checksum,
+          sha256: checksum,
+          size: byteSize,
+        });
+        verifiedChecksums.add(checksum);
+      }
       fixtureAttachments.push(attachmentFixture(row));
       attachmentVersions.set(String(row.id), version);
     }
@@ -377,17 +370,7 @@ export async function publishMediaPortableProjection(
         await lstat(target);
       } catch (error) {
         if (error?.code !== "ENOENT") throw error;
-        const source = join(
-          assets,
-          attachment.sha256.slice(0, 2),
-          attachment.sha256,
-        );
-        await assertConfinedFile(assets, source);
-        await copyFileVerified(source, target, {
-          expectedSha256: attachment.sha256,
-          expectedSize: attachment.size,
-          label: "published asset",
-        });
+        await copyPublishedAsset(assets, attachment, target);
       }
       await assertConfinedFile(stage, target);
     }

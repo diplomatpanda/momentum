@@ -99,7 +99,9 @@ A 128 MiB deployment limit covers all six files above the previous 50 MiB
 limit. It applies to all approved attachment types. PNG and JPEG use inline
 delivery. Other detected types use private downloads. M26 rechecks the
 approved source bytes and checksum for each import. Unresolved references
-and files above the effective limit stay reference-only. The underlying
+and source files above the effective admission limit stay reference-only.
+Portable recovery can verify existing managed assets through its 512 MiB
+format ceiling, including after a deployment limit is lowered. The underlying
 source names, paths, checksums, and media remain private.
 
 The release gate covers streamed downloads, packaged recovery, rollback
