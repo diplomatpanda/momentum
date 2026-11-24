@@ -22,10 +22,10 @@ COPY --chown=node:node migrations ./migrations
 USER node
 ENTRYPOINT ["node", "scripts/m20-export.mjs"]
 
-# The selected recovery release uses the same pinned, non-root exporter image;
-# the CLI rejects every root family except one explicit collectionIds selection.
-FROM owner-export AS selected-collection-export
-ENTRYPOINT ["node", "scripts/m20-export.mjs"]
+# The restore entrypoint provisions its own database on the fixture service.
+FROM owner-export AS restore-fixture
+ENV MOMENTUM_M20_FIXTURE_SERVICE=1
+ENTRYPOINT ["node", "scripts/m20-restore.mjs", "--restore-disposable"]
 
 FROM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS runtime
 WORKDIR /app

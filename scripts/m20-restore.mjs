@@ -797,6 +797,22 @@ export async function buildRestorePlan(bundleDirectory) {
 }
 
 export async function dryRunRestore(bundleDirectory) {
+  const {
+    readRecoveryManifestFormat,
+    SELECTED_RECOVERY_FORMAT,
+    validateSelectedBundle,
+  } = await import("./m20-selection.mjs");
+  if (
+    (await readRecoveryManifestFormat(bundleDirectory)) ===
+    SELECTED_RECOVERY_FORMAT
+  ) {
+    const { manifest, recordCounts, recordsSha256 } =
+      await validateSelectedBundle(bundleDirectory);
+    const { assertCollectionSelection } =
+      await import("./m23-collection-recovery.mjs");
+    assertCollectionSelection(manifest.selection);
+    return { mode: "dry_run", recordCounts, recordsSha256 };
+  }
   const plan = await buildRestorePlan(bundleDirectory);
   return {
     mode: "dry_run",
@@ -980,7 +996,8 @@ export async function assertDisposableDestination(
     coordinatorNoRecurrenceGalleryMigrationIds,
     generatedCollectionMigrationIds,
   ].some((ids) => canonicalJson(migrationIds) === canonicalJson(ids));
-  const hasGeneratedCollectionSchema = canonicalJson(migrationIds) ===
+  const hasGeneratedCollectionSchema =
+    canonicalJson(migrationIds) ===
     canonicalJson(generatedCollectionMigrationIds);
   const hasRecurrenceSchema =
     canonicalJson(migrationIds) ===
@@ -1945,6 +1962,50 @@ export async function restoreSelectedRecurrenceToDisposable({
   return restoreRecurrenceBundle({ sandbox, bundleDirectory });
 }
 
+export async function runSelectedRestoreCli(argv) {
+  const values = new Map();
+  for (let index = 0; index < argv.length; index += 1) {
+    const key = argv[index];
+    if (
+      !["--restore-disposable", "--bundle", "--asset-root"].includes(key) ||
+      values.has(key)
+    )
+      throw new Error(
+        "Provide one disposable bundle and optional private asset root.",
+      );
+    const value = key === "--restore-disposable" ? true : argv[++index];
+    if (!value || (typeof value === "string" && value.startsWith("--")))
+      throw new Error("Missing disposable restore argument.");
+    values.set(key, value);
+  }
+  const bundleDirectory = values.get("--bundle");
+  if (!bundleDirectory || !process.env.TEST_DATABASE_URL)
+    throw new Error(
+      "Disposable restore requires a bundle and TEST_DATABASE_URL.",
+    );
+  const { validateSelectedBundle, restoreSelectedBundle } =
+    await import("./m20-selection.mjs");
+  const { createDisposableDestination } =
+    await import("./m20-disposable-destination.mjs");
+  const { assertCollectionSelection } =
+    await import("./m23-collection-recovery.mjs");
+  const { manifest } = await validateSelectedBundle(bundleDirectory);
+  assertCollectionSelection(manifest.selection);
+  const destination = await createDisposableDestination(
+    "momentum_m20_collection_cli",
+  );
+  try {
+    const { mode, recordCounts, recordsSha256 } = await restoreSelectedBundle({
+      sandbox: destination.restoreSandbox,
+      bundleDirectory,
+      assetRoot: values.get("--asset-root") ?? destination.assetRoot,
+    });
+    return { mode, recordCounts, recordsSha256 };
+  } finally {
+    await destination.close();
+  }
+}
+
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
@@ -1952,27 +2013,13 @@ if (
   const args = process.argv.slice(2);
   const bundleIndex = args.indexOf("--bundle");
   const bundle = bundleIndex >= 0 ? args[bundleIndex + 1] : undefined;
-  if (args.includes("--selected")) {
-    if (!bundle || !args.includes("--dry-run")) {
-      console.error(
-        "Usage: node scripts/m20-restore.mjs --selected --dry-run --bundle <selected-bundle>",
-      );
-      process.exitCode = 2;
-    } else {
-      import("./m20-selection.mjs")
-        .then(async ({ validateSelectedBundle }) => {
-          try {
-            console.log(JSON.stringify(await validateSelectedBundle(bundle)));
-          } catch (error) {
-            console.error(error instanceof Error ? error.message : error);
-            process.exitCode = 1;
-          }
-        })
-        .catch(() => {
-          console.error("selected recovery validation failed");
-          process.exitCode = 1;
-        });
-    }
+  if (args.includes("--restore-disposable")) {
+    runSelectedRestoreCli(args)
+      .then((result) => console.log(JSON.stringify(result)))
+      .catch(() => {
+        console.error(JSON.stringify({ error: "collection_restore_failed" }));
+        process.exitCode = 1;
+      });
   } else if (args.includes("--recurrence")) {
     if (!bundle) {
       console.error(
