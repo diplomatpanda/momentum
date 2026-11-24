@@ -1735,7 +1735,7 @@ export async function restoreToDisposable({
 }) {
   if (!disposable) throw new Error("restore requires disposable:true");
   const { requireRestoreSandboxCapability } =
-    await import("../tests/disposable-database.mjs");
+    await import("./m20-disposable-destination.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const plan = await buildRestorePlan(bundleDirectory);
   let galleryOccurrences;
@@ -1921,6 +1921,68 @@ export async function restoreSelectedRecurrenceToDisposable({
   return restoreRecurrenceBundle({ sandbox, bundleDirectory });
 }
 
+function selectedRestoreSummary(result, validation) {
+  const recordCounts = result?.recordCounts ?? result?.counts ?? validation?.recordCounts ?? validation?.counts;
+  const recordsSha256 = result?.recordsSha256 ?? validation?.recordsSha256;
+  if (!recordCounts || !recordsSha256)
+    throw new Error("selected restore did not return a sanitized summary");
+  return {
+    mode: typeof result?.mode === "string" ? result.mode : "restored",
+    recordCounts,
+    recordsSha256,
+  };
+}
+
+function readSelectedRestoreArgs(argv) {
+  const values = new Map();
+  const supported = new Set(["--restore-disposable", "--bundle", "--asset-root"]);
+  for (let index = 0; index < argv.length; index += 1) {
+    const key = argv[index];
+    if (key === "--restore-disposable") {
+      if (values.has(key)) throw new Error("--restore-disposable may be supplied once");
+      values.set(key, true);
+      continue;
+    }
+    if (!supported.has(key) || values.has(key))
+      throw new Error("disposable restore arguments must be recognized and unique");
+    const value = argv[++index];
+    if (!value || value.startsWith("--")) throw new Error(`${key} requires a value`);
+    values.set(key, value);
+  }
+  if (!values.has("--bundle")) throw new Error("--bundle is required for disposable restore");
+  return {
+    bundleDirectory: values.get("--bundle"),
+    assetRoot: values.get("--asset-root"),
+  };
+}
+
+/** Run selected recovery only against a generated, factory-attested target. */
+export async function runSelectedRestoreCli(argv = process.argv.slice(2)) {
+  const options = readSelectedRestoreArgs(argv);
+  if (!process.env.TEST_DATABASE_URL)
+    throw new Error("TEST_DATABASE_URL is required for --restore-disposable");
+  const { createDisposableDestination } = await import(
+    "./m20-disposable-destination.mjs"
+  );
+  const { validateSelectedBundle, restoreSelectedBundle } = await import(
+    "./m20-selection.mjs"
+  );
+  const destination = await createDisposableDestination("momentum_m20_cli", {
+    assetRoot: options.assetRoot,
+  });
+  try {
+    const validation = await validateSelectedBundle(options.bundleDirectory);
+    const result = await restoreSelectedBundle({
+      sandbox: destination.restoreSandbox,
+      bundleDirectory: options.bundleDirectory,
+      assetRoot: options.assetRoot ?? destination.assetRoot,
+    });
+    return selectedRestoreSummary(result, validation);
+  } finally {
+    await destination.close();
+  }
+}
+
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
@@ -1928,7 +1990,14 @@ if (
   const args = process.argv.slice(2);
   const bundleIndex = args.indexOf("--bundle");
   const bundle = bundleIndex >= 0 ? args[bundleIndex + 1] : undefined;
-  if (args.includes("--recurrence")) {
+  if (args.includes("--restore-disposable")) {
+    runSelectedRestoreCli(args)
+      .then((result) => console.log(JSON.stringify(result)))
+      .catch((error) => {
+        console.error(error instanceof Error ? error.message : error);
+        process.exitCode = 1;
+      });
+  } else if (args.includes("--recurrence")) {
     if (!bundle) {
       console.error(
         "Usage: node scripts/m20-restore.mjs --recurrence --bundle <recurrence-bundle>",

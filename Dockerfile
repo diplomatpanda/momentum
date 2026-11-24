@@ -22,6 +22,14 @@ COPY --chown=node:node migrations ./migrations
 USER node
 ENTRYPOINT ["node", "scripts/m20-export.mjs"]
 
+# Disposable recovery fixture target. It contains the same packaged scripts
+# and PostgreSQL client as owner-export, but its entrypoint can only create a
+# generated, TEST_DATABASE_URL-backed fixture destination and self-attested
+# restore capability.
+FROM owner-export AS restore-fixture
+ENV MOMENTUM_M20_FIXTURE_SERVICE=1
+ENTRYPOINT ["node", "scripts/m20-restore.mjs", "--restore-disposable"]
+
 FROM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS runtime
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000

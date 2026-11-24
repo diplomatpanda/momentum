@@ -2779,12 +2779,65 @@ export async function validateBundle(
   };
 }
 
+function selectedSummary(result) {
+  const recordCounts = result?.recordCounts ?? result?.counts;
+  if (!recordCounts || typeof recordCounts !== "object")
+    throw new Error("selected export did not return record counts");
+  return {
+    mode: typeof result?.mode === "string" ? result.mode : "exported",
+    recordCounts,
+    recordsSha256: result?.recordsSha256,
+  };
+}
+
+function readSelectionCliArgs(argv) {
+  const values = new Map();
+  const supported = new Set([
+    "--selection",
+    "--export-root",
+    "--out",
+    "--asset-root",
+    "--database-url",
+  ]);
+  for (let index = 0; index < argv.length; index += 1) {
+    const key = argv[index];
+    if (!supported.has(key) || values.has(key))
+      throw new Error("selection export arguments must be recognized and unique");
+    const value = argv[++index];
+    if (!value || value.startsWith("--")) throw new Error(`${key} requires a value`);
+    values.set(key, value);
+  }
+  for (const key of ["--selection", "--export-root", "--out", "--asset-root"])
+    if (!values.has(key)) throw new Error(`${key} is required for selection export`);
+  return {
+    selectionFile: values.get("--selection"),
+    exportRoot: values.get("--export-root"),
+    output: values.get("--out"),
+    assetRoot: values.get("--asset-root"),
+    databaseUrl: values.get("--database-url") ?? process.env.DATABASE_URL,
+  };
+}
+
+export async function runSelectedExportCli(argv = process.argv.slice(2)) {
+  const options = readSelectionCliArgs(argv);
+  const { exportSelectedBundle } = await import("./m20-selection.mjs");
+  const result = await exportSelectedBundle(options);
+  return selectedSummary(result);
+}
+
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const args = process.argv.slice(2);
-  if (args.includes("--recurrence")) {
+  if (args.includes("--selection")) {
+    runSelectedExportCli(args)
+      .then((result) => console.log(JSON.stringify(result)))
+      .catch((error) => {
+        console.error(error instanceof Error ? error.message : error);
+        process.exitCode = 1;
+      });
+  } else if (args.includes("--recurrence")) {
     import("./m13-recurrence-portable.mjs")
       .then(async ({ runRecurrenceExportCli }) => {
         console.log(JSON.stringify(await runRecurrenceExportCli(args)));
