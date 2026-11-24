@@ -44,7 +44,10 @@ test("renders and completes an overdue next action at phone and desktop widths",
   await expect(heading).toBeVisible();
   await expect(
     followUps.getByRole("link", { name: person.displayName }),
-  ).toHaveAttribute("href", `/library?view=people#person-${person.id}`);
+  ).toHaveAttribute(
+    "href",
+    `/library?view=people&person=${person.id}#person-${person.id}`,
+  );
   await expect(page.getByRole("button", { name: "Overdue" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -67,9 +70,81 @@ test("renders and completes an overdue next action at phone and desktop widths",
     followUps.getByText("No follow-ups in this view.", { exact: true }),
   ).toBeVisible();
   await expect(heading).toBeFocused();
+  await page.getByRole("button", { name: "Completed" }).click();
+  await expect(followUps.getByText(/Completed/).last()).toBeVisible();
+  await expect(
+    followUps.getByRole("link", { name: person.displayName }),
+  ).toHaveAttribute(
+    "href",
+    `/library?view=people&person=${person.id}#person-${person.id}`,
+  );
+  await page.goto(`/library?view=people&person=${person.id}`);
+  const personCard = page.locator(`#person-${person.id}`);
+  await expect(personCard).toBeFocused();
+  await expect(personCard).toContainText("Follow-up: Completed");
+
+  for (const width of [320, 393, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.reload();
+    await expect(page.locator(".people-view")).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true);
+  }
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(
     await page.evaluate(() => document.documentElement.clientWidth),
   );
+});
+
+test("shows explicitly linked quest People without contact fields", async ({
+  page,
+  request,
+}) => {
+  const personResponse = await request.post("/api/people", {
+    data: {
+      requestId: crypto.randomUUID(),
+      displayName: `M25 quest person ${crypto.randomUUID()}`,
+      organization: "M25 fixture organization",
+      contactChannels: [{ kind: "email", value: "private@example.test" }],
+    },
+  });
+  expect(personResponse.status()).toBe(201);
+  const person = (await personResponse.json()).person as {
+    id: string;
+    displayName: string;
+  };
+  const questResponse = await request.post("/api/quests", {
+    data: {
+      requestId: crypto.randomUUID(),
+      title: `M25 linked quest ${crypto.randomUUID()}`,
+    },
+  });
+  expect(questResponse.status()).toBe(201);
+  const quest = (await questResponse.json()).quest as { id: string };
+  const relationshipResponse = await request.post(
+    `/api/people/${person.id}/relationships`,
+    {
+      data: {
+        requestId: crypto.randomUUID(),
+        targetKind: "quest",
+        targetId: quest.id,
+      },
+    },
+  );
+  expect(relationshipResponse.status()).toBe(201);
+
+  await page.goto(`/quests/${quest.id}`);
+  const people = page.getByRole("region", { name: "People" });
+  await expect(
+    people.getByRole("link", { name: person.displayName }),
+  ).toHaveAttribute(
+    "href",
+    `/library?view=people&person=${person.id}#person-${person.id}`,
+  );
+  await expect(people).toContainText("M25 fixture organization");
+  await expect(people).not.toContainText("private@example.test");
 });

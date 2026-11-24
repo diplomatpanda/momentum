@@ -33,6 +33,9 @@ type Interaction = {
   summary: string;
   channel: string;
   followUpOn: string | null;
+  followUpStatus: "none" | "pending" | "snoozed" | "completed";
+  followUpSnoozedUntil: string | null;
+  followUpCompletedAt: string | null;
   sourceItemId: string | null;
   sourceItemVersion: number | null;
   version: number;
@@ -203,6 +206,13 @@ function formatDateTime(value: string) {
         dateStyle: "medium",
         timeStyle: "short",
       });
+}
+
+function followUpStatusLabel(status: Interaction["followUpStatus"]) {
+  if (status === "pending") return "Pending";
+  if (status === "snoozed") return "Snoozed";
+  if (status === "completed") return "Completed";
+  return "No follow-up";
 }
 
 function blankInteractionDraft(): InteractionDraft {
@@ -517,6 +527,10 @@ function PersonDetailPanel({
 }) {
   const form = detail.form;
   const options = targets[detail.linkKind];
+  const editingInteraction =
+    form?.mode === "edit"
+      ? detail.interactions.find((item) => item.id === form.interactionId)
+      : null;
   const removeConfirmRef = useRef<HTMLButtonElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -594,10 +608,31 @@ function PersonDetailPanel({
                     <span className="item-kind">{interaction.channel}</span>
                   </div>
                   <p>{interaction.summary}</p>
-                  {interaction.followUpOn && (
-                    <span className="form-note">
-                      Follow up on {interaction.followUpOn}
-                    </span>
+                  {interaction.followUpStatus !== "none" && (
+                    <div className="interaction-follow-up-state">
+                      <span className="form-note">
+                        Follow-up:{" "}
+                        {followUpStatusLabel(interaction.followUpStatus)}
+                        {interaction.followUpOn
+                          ? ` · ${interaction.followUpOn}`
+                          : ""}
+                      </span>
+                      {interaction.followUpStatus === "completed" &&
+                        interaction.followUpCompletedAt && (
+                          <span className="form-note">
+                            Completed{" "}
+                            {formatDateTime(interaction.followUpCompletedAt)}
+                          </span>
+                        )}
+                      {interaction.followUpStatus !== "completed" && (
+                        <Link
+                          className="text-button"
+                          href={`/library?view=people&person=${encodeURIComponent(person.id)}#next-action-title`}
+                        >
+                          Manage follow-up
+                        </Link>
+                      )}
+                    </div>
                   )}
                   {interaction.sourceItemId && (
                     <Link
@@ -712,17 +747,39 @@ function PersonDetailPanel({
                   maxLength={10000}
                   required
                 />
-                <label htmlFor={`interaction-follow-up-${person.id}`}>
-                  Follow-up date (optional)
-                </label>
-                <input
-                  id={`interaction-follow-up-${person.id}`}
-                  type="date"
-                  value={form.draft.followUpOn}
-                  onChange={(event) =>
-                    onDraftChange("followUpOn", event.target.value)
-                  }
-                />
+                {form.mode === "create" ? (
+                  <>
+                    <label htmlFor={`interaction-follow-up-${person.id}`}>
+                      Follow-up date (optional)
+                    </label>
+                    <input
+                      id={`interaction-follow-up-${person.id}`}
+                      type="date"
+                      value={form.draft.followUpOn}
+                      onChange={(event) =>
+                        onDraftChange("followUpOn", event.target.value)
+                      }
+                    />
+                  </>
+                ) : (
+                  <div className="interaction-follow-up-state">
+                    <span className="form-note">
+                      Follow-up:{" "}
+                      {editingInteraction
+                        ? followUpStatusLabel(editingInteraction.followUpStatus)
+                        : "Current state unavailable"}
+                      {editingInteraction?.followUpOn
+                        ? ` · ${editingInteraction.followUpOn}`
+                        : ""}
+                    </span>
+                    <Link
+                      className="text-button"
+                      href={`/library?view=people&person=${encodeURIComponent(person.id)}#next-action-title`}
+                    >
+                      Manage follow-up
+                    </Link>
+                  </div>
+                )}
                 <label htmlFor={`interaction-source-${person.id}`}>
                   Source note (optional)
                 </label>
@@ -929,7 +986,7 @@ function relationshipHref(kind: "library" | "projects" | "quests", id: string) {
   return `/quests/${id}`;
 }
 
-const followUpViews = ["overdue", "today", "upcoming"] as const;
+const followUpViews = ["overdue", "today", "upcoming", "completed"] as const;
 type FollowUpView = Exclude<FollowUpListView, "all">;
 type FollowUpAction = "complete" | "snooze" | "reschedule";
 
@@ -1067,53 +1124,71 @@ function FollowUpPanel() {
       )}
       {rows.map((row) => (
         <article className="interaction-card" key={row.id}>
-          <Link href={`/library?view=people#person-${row.personId}`}>
+          <Link
+            href={`/library?view=people&person=${encodeURIComponent(row.personId)}#person-${row.personId}`}
+          >
             <strong>{row.personDisplayName}</strong>
           </Link>
-          <p className="form-note">
-            Due <time dateTime={row.followUpOn}>{row.followUpOn}</time>
-          </p>
-          <label className="form-note" htmlFor={`follow-up-date-${row.id}`}>
-            Snooze or reschedule date
-          </label>
-          <input
-            id={`follow-up-date-${row.id}`}
-            type="date"
-            disabled={pendingId === row.id}
-            value={dates[row.id] ?? ""}
-            onChange={(event) =>
-              setDates((currentDates) => ({
-                ...currentDates,
-                [row.id]: event.target.value,
-              }))
-            }
-          />
-          <div className="people-actions">
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={pendingId !== null}
-              onClick={() => void act(row, "complete")}
-            >
-              Complete
-            </button>
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={pendingId !== null}
-              onClick={() => void act(row, "snooze")}
-            >
-              Snooze
-            </button>
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={pendingId !== null}
-              onClick={() => void act(row, "reschedule")}
-            >
-              Reschedule
-            </button>
-          </div>
+          {row.bucket === "completed" ? (
+            <p className="form-note">
+              Completed{" "}
+              <time dateTime={row.followUpCompletedAt ?? undefined}>
+                {row.followUpCompletedAt
+                  ? formatDateTime(row.followUpCompletedAt)
+                  : ""}
+              </time>
+            </p>
+          ) : (
+            <>
+              <p className="form-note">
+                Due <time dateTime={row.followUpOn}>{row.followUpOn}</time>
+                {row.followUpStatus === "snoozed" &&
+                  row.followUpSnoozedUntil &&
+                  ` · Snoozed until ${row.followUpSnoozedUntil}`}
+              </p>
+              <label className="form-note" htmlFor={`follow-up-date-${row.id}`}>
+                Snooze or reschedule date
+              </label>
+              <input
+                id={`follow-up-date-${row.id}`}
+                type="date"
+                disabled={pendingId === row.id}
+                value={dates[row.id] ?? ""}
+                onChange={(event) =>
+                  setDates((currentDates) => ({
+                    ...currentDates,
+                    [row.id]: event.target.value,
+                  }))
+                }
+              />
+              <div className="people-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={pendingId !== null}
+                  onClick={() => void act(row, "complete")}
+                >
+                  Complete
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={pendingId !== null}
+                  onClick={() => void act(row, "snooze")}
+                >
+                  Snooze
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={pendingId !== null}
+                  onClick={() => void act(row, "reschedule")}
+                >
+                  Reschedule
+                </button>
+              </div>
+            </>
+          )}
         </article>
       ))}
       {message && (
@@ -1434,13 +1509,13 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
       occurredAt: isoDateTime(form.draft.occurredAt),
       summary: form.draft.summary,
       channel: form.draft.channel,
-      followUpOn: form.draft.followUpOn || null,
       sourceItemId,
       sourceItemVersion,
     };
-    if (form.mode === "create")
+    if (form.mode === "create") {
       payload.requestId = form.requestId ?? createBrowserRequestId();
-    else payload.version = form.version;
+      payload.followUpOn = form.draft.followUpOn || null;
+    } else payload.version = form.version;
     let response: Response;
     let body: { error?: string; interaction?: Interaction } = {};
     try {
