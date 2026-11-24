@@ -65,7 +65,12 @@ function buildResponse(
 ): AgentGrantsResponse {
   const requested = new Set(
     rows
-      .filter((row) => row.enabled && isCapabilityId(row.capability_id))
+      .filter(
+        (row) =>
+          row.enabled &&
+          row.capability_id !== "read_people" &&
+          isCapabilityId(row.capability_id),
+      )
       .map((row) => row.capability_id),
   );
   const effective = agent.enabled
@@ -74,10 +79,12 @@ function buildResponse(
   return {
     liveHarness,
     agent: { id: agent.id, version: agent.version },
-    requested: CAPABILITY_IDS.filter((id) => requested.has(id)),
+    requested: CAPABILITY_IDS.filter(
+      (id) => id !== "read_people" && requested.has(id),
+    ),
     scoped: [...SIMULATION_SCOPE],
     effective,
-    grants: CAPABILITIES.map((capability) => {
+    grants: CAPABILITIES.filter((capability) => capability.id !== "read_people").map((capability) => {
       const isRequested = requested.has(capability.id);
       const inScope = SIMULATION_SCOPE.includes(capability.id);
       return {
@@ -140,6 +147,11 @@ export async function setAgentGrant({
 }) {
   if (!isCapabilityId(capabilityId)) {
     throw new AgentGrantInputError("Unknown capability.");
+  }
+  if (capabilityId === "read_people") {
+    throw new AgentGrantInputError(
+      "Read selected People context is available only to Movement Guide.",
+    );
   }
   if (typeof enabled !== "boolean") {
     throw new AgentGrantInputError("enabled must be a boolean.");

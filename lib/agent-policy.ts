@@ -7,6 +7,7 @@
 export const CAPABILITY_IDS = [
   "web_research",
   "read_library",
+  "read_people",
   "write_draft",
   "code_workspace",
   "browser",
@@ -38,6 +39,15 @@ export const CAPABILITIES: readonly CapabilityDefinition[] = [
     gear: "Archive Key",
     label: "Read Library",
     description: "Read the Library and project references selected for a task.",
+    simulationAvailable: true,
+    approvalRequired: false,
+  },
+  {
+    id: "read_people",
+    gear: "People Ledger",
+    label: "Read selected People context",
+    description:
+      "Read one explicitly selected person and individually approved interaction summaries in Movement Guide.",
     simulationAvailable: true,
     approvalRequired: false,
   },
@@ -113,7 +123,9 @@ export function allowsHarnessCapability(
 ): boolean {
   if (!isCapabilityId(capability)) return false;
   return (
-    (capability === "read_library" || capability === "write_draft") &&
+    (capability === "read_library" ||
+      capability === "read_people" ||
+      capability === "write_draft") &&
     granted.includes(capability) &&
     scoped.includes(capability) &&
     supported.includes(capability)

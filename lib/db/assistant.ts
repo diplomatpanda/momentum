@@ -6,6 +6,11 @@ import { getDb } from "./client";
 import { getHarnessAvailability } from "./harnesses";
 import { requireRunQueueSlot } from "./run-admission";
 import { readRunOutput } from "./run-output";
+import {
+  readGuidePeopleContext,
+  type GuidePeopleContext,
+  type GuidePeopleSelection,
+} from "./people-agent-context";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
@@ -21,6 +26,7 @@ export type GuideInput = {
   requestId: string;
   question: string;
   sources: GuideSourceInput[];
+  people?: GuidePeopleSelection | null;
   attemptRequestId?: string;
   preflightFingerprint?: string;
 };
@@ -42,7 +48,8 @@ export type GuidePreflight = {
     capabilities: string[];
   };
   sources: GuideSource[];
-  unresolved: GuideSourceInput[];
+  peopleContext: GuidePeopleContext | null;
+  unresolved: Array<GuideSourceInput | { kind: "people"; id: string }>;
   limits: { maxSources: number; maxBytes: number; estimatedBytes: number };
   scope: RunScope;
 };
@@ -73,6 +80,7 @@ export type AssistantRunDetail = {
     requestId: string;
     question: string;
     sources: GuideSource[];
+    peopleContext: GuidePeopleContext | null;
     createdAt: string;
   };
   events: Awaited<ReturnType<typeof readRunOutput>>["events"];
@@ -94,12 +102,19 @@ function date(value: unknown) {
 }
 
 function canonicalInput(input: GuideInput) {
-  return JSON.stringify({
+  const value: Record<string, unknown> = {
     question: input.question.trim(),
     sources: [...input.sources]
       .sort((a, b) => `${a.kind}:${a.id}`.localeCompare(`${b.kind}:${b.id}`))
       .map(({ kind, id }) => ({ kind, id })),
-  });
+  };
+  if (input.people)
+    value.people = {
+      personId: input.people.personId,
+      interactionIds: [...input.people.interactionIds].sort(),
+      followUpInteractionIds: [...input.people.followUpInteractionIds].sort(),
+    };
+  return JSON.stringify(value);
 }
 
 async function canonicalSources(tx: Tx, selected: GuideSourceInput[]) {
@@ -184,9 +199,16 @@ async function preflightTx(tx: Tx, input: GuideInput): Promise<GuidePreflight> {
   const availability = await getHarnessAvailability(tx);
   const mock = availability.harnesses.find((h) => h.id === MOCK_HARNESS.id);
   const { sources, unresolved } = await canonicalSources(tx, input.sources);
+  const peopleRead = await readGuidePeopleContext(tx, input.people);
   const estimatedBytes =
     Buffer.byteLength(input.question) +
-    sources.reduce((sum, source) => sum + Buffer.byteLength(source.body), 0);
+    sources.reduce((sum, source) => sum + Buffer.byteLength(source.body), 0) +
+    (peopleRead.context
+      ? Buffer.byteLength(
+          JSON.stringify(peopleRead.context),
+          "utf8",
+        )
+      : 0);
   const scope: RunScope = {
     kind: "assistant_guide",
     goal: input.question.trim(),
@@ -200,8 +222,13 @@ async function preflightTx(tx: Tx, input: GuideInput): Promise<GuidePreflight> {
         title: source.title,
         body: source.body,
       })),
-    capabilityIds: ["read_library", "write_draft"],
+    capabilityIds: [
+      "read_library",
+      ...(peopleRead.context ? (["read_people"] as const) : []),
+      "write_draft",
+    ],
     guideSources: sources,
+    ...(peopleRead.context ? { peopleContext: peopleRead.context } : {}),
   };
   const fingerprint = sha(
     JSON.stringify({
@@ -212,6 +239,7 @@ async function preflightTx(tx: Tx, input: GuideInput): Promise<GuidePreflight> {
         version,
         checksum,
       })),
+      ...(peopleRead.context ? { peopleContext: peopleRead.context } : {}),
       destination: "mock",
     }),
   );
@@ -231,10 +259,18 @@ async function preflightTx(tx: Tx, input: GuideInput): Promise<GuidePreflight> {
       id: String(movement.id),
       name: String(movement.name),
       version: Number(movement.version),
-      capabilities: ["read_library", "write_draft"],
+      capabilities: [
+        "read_library",
+        ...(peopleRead.context ? ["read_people"] : []),
+        "write_draft",
+      ],
     },
     sources,
-    unresolved,
+    peopleContext: peopleRead.context,
+    unresolved: [...unresolved, ...peopleRead.unresolved.map((id) => ({
+      kind: "people" as const,
+      id,
+    }))],
     limits: { maxSources: MAX_SOURCES, maxBytes: MAX_BYTES, estimatedBytes },
     scope,
   };
@@ -306,6 +342,7 @@ export async function submitGuide(input: GuideInput) {
       }
       if (
         existing.run_id &&
+        (!input.people || input.preflightFingerprint) &&
         (!input.preflightFingerprint ||
           String(existing.fingerprint) === input.preflightFingerprint)
       )
@@ -340,6 +377,14 @@ export async function submitGuide(input: GuideInput) {
       );
     if (fresh.unresolved.length || fresh.limits.estimatedBytes > MAX_BYTES)
       conflict("Refresh the Movement scope before sending it.");
+    if (fresh.scope.peopleContext) {
+      const [grant] = await tx`
+        SELECT 1 FROM agent_grants
+        WHERE agent_id=${fresh.movement.id} AND capability_id='read_people' AND enabled
+      `;
+      if (!grant)
+        conflict("Movement does not have the selected People permission.");
+    }
     if (input.preflightFingerprint !== fresh.fingerprint)
       conflict("Confirm the current Movement scope before sending it.");
     await requireRunQueueSlot(tx);
@@ -428,6 +473,7 @@ export async function getAssistantRunDetail(
         requestId: String(run.assistant_request_id_logical),
         question: String(run.question),
         sources: (run.request_scope as RunScope).guideSources ?? [],
+        peopleContext: (run.request_scope as RunScope).peopleContext ?? null,
         createdAt: date(run.request_created_at),
       },
       ...output,

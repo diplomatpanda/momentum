@@ -1,6 +1,7 @@
 import type { CapabilityId } from "./agent-policy";
 import type { CompanionInstructions, HarnessOption } from "./harness";
 import type { RunComparison, RunProvenance } from "./run-provenance";
+import type { GuidePeopleContext } from "./db/people-agent-context";
 
 export const RUN_COMMANDS = [
   "approve",
@@ -50,6 +51,8 @@ export type RunScope = {
   revisionNote?: string;
   companion?: CompanionInstructions;
   guideSources?: GuideSource[];
+  /** Explicitly selected, redacted People context for Movement Guide only. */
+  peopleContext?: GuidePeopleContext;
   acceptedPreflight?: AcceptedPreflight;
 };
 

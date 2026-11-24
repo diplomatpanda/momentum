@@ -25,6 +25,20 @@ export function simulatedArtifact(scope: RunScope) {
           "",
         );
     }
+    if (scope.peopleContext) {
+      lines.push(
+        "## Selected People context",
+        "",
+        `Person: ${scope.peopleContext.person.displayName}${scope.peopleContext.person.organization ? ` · ${scope.peopleContext.person.organization}` : ""}`,
+        "",
+      );
+      for (const summary of [
+        ...scope.peopleContext.interactions,
+        ...scope.peopleContext.followUps,
+      ]) {
+        lines.push(summary.body, `[People summary · v${summary.version}]`, "");
+      }
+    }
     const body = `${lines.join("\n").trimEnd()}\n`;
     return { body, checksum: createHash("sha256").update(body).digest("hex") };
   }

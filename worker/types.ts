@@ -1,4 +1,5 @@
 import type { CompanionInstructions } from "../lib/harness";
+import type { GuidePeopleContext } from "../lib/db/people-agent-context";
 
 export type RunScenario = "draft" | "approval";
 export type RunStatus =
@@ -51,6 +52,7 @@ export type RunScope = {
     body: string;
     href?: string;
   }[];
+  peopleContext?: GuidePeopleContext;
   movement?: {
     agentVersion: number;
     destination: "opencode";

@@ -45,6 +45,17 @@ type Preflight = {
     legacyGuideAvailable?: boolean;
   };
   sources: Source[];
+  peopleContext?: {
+    person: {
+      id: string;
+      version: number;
+      checksum: string;
+      displayName: string;
+      organization: string | null;
+    };
+    interactions: { id: string; version: number; checksum: string; body: string }[];
+    followUps: { id: string; version: number; checksum: string; body: string }[];
+  } | null;
   unresolved: { kind: string; id: string }[];
   limits: { maxSources?: number; maxBytes: number; estimatedBytes: number };
   scope?: unknown;
@@ -202,6 +213,19 @@ export function MovementWorkspace({
         : "",
   );
   const [sourceText, setSourceText] = useState("");
+  const [peopleOptions, setPeopleOptions] = useState<
+    { id: string; displayName: string }[]
+  >([]);
+  const [selectedPersonId, setSelectedPersonId] = useState("");
+  const [peopleInteractions, setPeopleInteractions] = useState<
+    { id: string; occurredAt: string; summary: string; followUpOn: string | null }[]
+  >([]);
+  const [selectedInteractionIds, setSelectedInteractionIds] = useState<
+    Set<string>
+  >(new Set());
+  const [selectedFollowUpIds, setSelectedFollowUpIds] = useState<Set<string>>(
+    new Set(),
+  );
   const [sourceOptions, setSourceOptions] = useState<SourceOption[]>([]);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
@@ -270,10 +294,54 @@ export function MovementWorkspace({
         if (active && body.requests) setRequests(body.requests);
       })
       .catch(() => undefined);
+    if (mode === "guide") {
+      void fetch("/api/people/options", { cache: "no-store" })
+        .then(async (response) =>
+          response.ok
+            ? ((await response.json()) as {
+                people?: { id: string; displayName: string }[];
+              })
+            : { people: [] },
+        )
+        .then((body) => {
+          if (active) setPeopleOptions(body.people ?? []);
+        })
+        .catch(() => {
+          if (active) setPeopleOptions([]);
+        });
+    }
     return () => {
       active = false;
     };
   }, [mode]);
+
+  useEffect(() => {
+    if (mode !== "guide" || !selectedPersonId) return;
+    let active = true;
+    void fetch(`/api/people/${selectedPersonId}/interactions`, {
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("People context unavailable.");
+        return (await response.json()) as {
+          interactions?: {
+            id: string;
+            occurredAt: string;
+            summary: string;
+            followUpOn: string | null;
+          }[];
+        };
+      })
+      .then((body) => {
+        if (active) setPeopleInteractions(body.interactions ?? []);
+      })
+      .catch(() => {
+        if (active) setPeopleInteractions([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode, selectedPersonId]);
 
   useEffect(() => {
     if (mode !== "coordinator" || !coordinatorRunId) return;
@@ -370,6 +438,10 @@ export function MovementWorkspace({
     );
     setRevisionNote("");
     setSelectedKeys(new Set());
+    setSelectedPersonId("");
+    setPeopleInteractions([]);
+    setSelectedInteractionIds(new Set());
+    setSelectedFollowUpIds(new Set());
     setLegacyGuide(false);
     router.replace(`/movement?mode=${next}`);
   }
@@ -379,6 +451,26 @@ export function MovementWorkspace({
       ? selectedSources.map(({ kind, id }) => ({ kind, id }))
       : parseManualSources(sourceText);
     return selected;
+  }
+
+  function peoplePayload() {
+    if (mode !== "guide" || !selectedPersonId) return undefined;
+    const payload: Record<string, unknown> = {
+      personId: selectedPersonId,
+      interactionIds: [...selectedInteractionIds],
+      followUpInteractionIds: [...selectedFollowUpIds],
+    };
+    if (preflight?.peopleContext) {
+      payload.personVersion = preflight.peopleContext.person.version;
+      payload.personChecksum = preflight.peopleContext.person.checksum;
+      payload.interactionIds = preflight.peopleContext.interactions
+        .filter(({ id }) => selectedInteractionIds.has(id))
+        .map(({ id, version, checksum }) => ({ id, version, checksum }));
+      payload.followUpInteractionIds = preflight.peopleContext.followUps
+        .filter(({ id }) => selectedFollowUpIds.has(id))
+        .map(({ id, version, checksum }) => ({ id, version, checksum }));
+    }
+    return payload;
   }
 
   async function preview() {
@@ -404,6 +496,7 @@ export function MovementWorkspace({
         requestId: activeRequestId,
         question,
         sources: sourcePayload(),
+        ...(peoplePayload() ? { people: peoplePayload() } : {}),
         ...(mode === "coordinator"
           ? {
               target: {
@@ -422,7 +515,7 @@ export function MovementWorkspace({
           body: JSON.stringify(payload),
         });
       let response = await post(
-        legacyGuide
+        legacyGuide || Boolean(peoplePayload())
           ? (() => {
               const fallback = { ...livePayload } as Record<string, unknown>;
               delete fallback.destination;
@@ -437,6 +530,7 @@ export function MovementWorkspace({
       if (
         mode === "guide" &&
         !legacyGuide &&
+        !peoplePayload() &&
         body.preflight?.destination.legacyGuideAvailable === true
       ) {
         const fallback = { ...livePayload } as Record<string, unknown>;
@@ -472,6 +566,9 @@ export function MovementWorkspace({
         question,
         sources: sourcePayload(),
         preflightFingerprint: preflight.fingerprint,
+        ...(mode === "guide" && peoplePayload()
+          ? { people: peoplePayload() }
+          : {}),
         ...(mode === "coordinator"
           ? {
               target: {
@@ -666,6 +763,81 @@ export function MovementWorkspace({
                     </label>
                   );
                 })}
+              </fieldset>
+            )}
+            {mode === "guide" && peopleOptions.length > 0 && (
+              <fieldset className="movement-source-picker">
+                <legend>Selected People context (optional)</legend>
+                <label htmlFor="movement-person">
+                  One person to include
+                </label>
+                <select
+                  id="movement-person"
+                  value={selectedPersonId}
+                  onChange={(event) => {
+                    setSelectedPersonId(event.target.value);
+                    setPeopleInteractions([]);
+                    setSelectedInteractionIds(new Set());
+                    setSelectedFollowUpIds(new Set());
+                  }}
+                >
+                  <option value="">No People context</option>
+                  {peopleOptions.map((person) => (
+                    <option key={person.id} value={person.id}>
+                      {person.displayName}
+                    </option>
+                  ))}
+                </select>
+                {selectedPersonId && peopleInteractions.length > 0 && (
+                  <div className="movement-people-summary-picker">
+                    <span className="form-note">
+                      Approve each summary sent with this Guide request.
+                    </span>
+                    {peopleInteractions.map((interaction) => (
+                      <label key={interaction.id}>
+                        <input
+                          type="checkbox"
+                          checked={selectedInteractionIds.has(interaction.id)}
+                          onChange={() =>
+                            setSelectedInteractionIds((current) => {
+                              const next = new Set(current);
+                              if (next.has(interaction.id)) next.delete(interaction.id);
+                              else next.add(interaction.id);
+                              return next;
+                            })
+                          }
+                        />
+                        <span>
+                          Interaction {interaction.occurredAt.slice(0, 10)}: {interaction.summary}
+                        </span>
+                      </label>
+                    ))}
+                    {peopleInteractions.some((interaction) => interaction.followUpOn) && (
+                      <span className="form-note">Follow-ups</span>
+                    )}
+                    {peopleInteractions
+                      .filter((interaction) => interaction.followUpOn)
+                      .map((interaction) => (
+                        <label key={`follow-up:${interaction.id}`}>
+                          <input
+                            type="checkbox"
+                            checked={selectedFollowUpIds.has(interaction.id)}
+                            onChange={() =>
+                              setSelectedFollowUpIds((current) => {
+                                const next = new Set(current);
+                                if (next.has(interaction.id)) next.delete(interaction.id);
+                                else next.add(interaction.id);
+                                return next;
+                              })
+                            }
+                          />
+                          <span>
+                            Follow-up {interaction.followUpOn}: {interaction.summary}
+                          </span>
+                        </label>
+                      ))}
+                  </div>
+                )}
               </fieldset>
             )}
             <p className="form-note">
@@ -1076,6 +1248,28 @@ function ScopePreview({
             {source.href && <Link href={source.href}>Open source</Link>}
           </article>
         ))}
+      {preflight.peopleContext && (
+        <div className="movement-source-list" aria-label="Selected People context">
+          <article className="movement-source">
+            <strong>
+              Person: {preflight.peopleContext.person.displayName} · v
+              {preflight.peopleContext.person.version}
+            </strong>
+            <span>
+              {preflight.peopleContext.interactions.length} interaction summaries ·{" "}
+              {preflight.peopleContext.followUps.length} follow-up summaries
+            </span>
+          </article>
+          {[...preflight.peopleContext.interactions, ...preflight.peopleContext.followUps].map(
+            (summary) => (
+              <article className="movement-source" key={`people:${summary.id}`}>
+                <strong>Approved People summary · v{summary.version}</strong>
+                <span>{summary.body}</span>
+              </article>
+            ),
+          )}
+        </div>
+      )}
       </div>
       {mode === "coordinator" && preflight.target && (
         <p>

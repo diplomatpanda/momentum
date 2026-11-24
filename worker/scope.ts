@@ -5,6 +5,11 @@ import type { RunScope } from "./types";
 import { isMovementLiveRunKind } from "../lib/movement-execution";
 import { readMovementSources } from "../lib/db/movement-sources";
 import { readMovementTarget } from "../lib/db/movement-sources";
+import {
+  guidePeopleContextMatches,
+  readGuidePeopleContext,
+  type GuidePeopleContext,
+} from "../lib/db/people-agent-context";
 
 function companion(value: unknown): CompanionInstructions | undefined {
   if (!value || typeof value !== "object") return;
@@ -104,6 +109,84 @@ function parseGuideSources(value: unknown, runKind: RunScope["kind"]) {
       );
 }
 
+function parsePeopleContext(value: unknown, runKind: RunScope["kind"]): GuidePeopleContext | null | undefined {
+  if (value === undefined) return undefined;
+  if (runKind !== "assistant_guide" || !value || typeof value !== "object")
+    return null;
+  const row = value as Record<string, unknown>;
+  const person = row.person;
+  const summaries = (entry: unknown) =>
+    Array.isArray(entry) &&
+    entry.length <= 10 &&
+    entry.every((value) => {
+      if (!value || typeof value !== "object") return false;
+      const item = value as Record<string, unknown>;
+      return (
+        Object.keys(item).every((key) =>
+          ["id", "version", "checksum", "occurredAt", "body"].includes(key),
+        ) &&
+        typeof item.id === "string" &&
+        UUID_V4.test(item.id) &&
+        Number.isSafeInteger(item.version) &&
+        Number(item.version) > 0 &&
+        typeof item.checksum === "string" &&
+        SHA256.test(item.checksum) &&
+        typeof item.occurredAt === "string" &&
+        typeof item.body === "string" &&
+        Buffer.byteLength(item.body, "utf8") <= 8192
+      );
+    });
+  if (
+    !person ||
+    typeof person !== "object" ||
+    !summaries(row.interactions) ||
+    !summaries(row.followUps)
+  )
+    return null;
+  const p = person as Record<string, unknown>;
+  if (
+    !Object.keys(p).every((key) =>
+      ["id", "version", "checksum", "displayName", "organization"].includes(
+        key,
+      ),
+    ) ||
+    typeof p.id !== "string" ||
+    !UUID_V4.test(p.id) ||
+    !Number.isSafeInteger(p.version) ||
+    Number(p.version) < 1 ||
+    typeof p.checksum !== "string" ||
+    !SHA256.test(p.checksum) ||
+    typeof p.displayName !== "string" ||
+    !(p.organization === null || typeof p.organization === "string")
+  )
+    return null;
+  return {
+    person: {
+      id: p.id.toLowerCase(),
+      version: Number(p.version),
+      checksum: p.checksum,
+      displayName: p.displayName,
+      organization: p.organization as string | null,
+    },
+    interactions: (row.interactions as Record<string, unknown>[]).map(
+      (item) => ({
+        id: String(item.id).toLowerCase(),
+        version: Number(item.version),
+        checksum: String(item.checksum),
+        occurredAt: String(item.occurredAt),
+        body: String(item.body),
+      }),
+    ),
+    followUps: (row.followUps as Record<string, unknown>[]).map((item) => ({
+      id: String(item.id).toLowerCase(),
+      version: Number(item.version),
+      checksum: String(item.checksum),
+      occurredAt: String(item.occurredAt),
+      body: String(item.body),
+    })),
+  };
+}
+
 export function parseScope(value: unknown): RunScope | null {
   if (!value || typeof value !== "object") return null;
   const record = value as Record<string, unknown>;
@@ -139,6 +222,9 @@ export function parseScope(value: unknown): RunScope | null {
           : "quest";
   const guideSources = parseGuideSources(record.guideSources, kind);
   if (guideSources === null || (isMovementLiveRunKind(kind) && !guideSources))
+    return null;
+  const peopleContext = parsePeopleContext(record.peopleContext, kind);
+  if (peopleContext === null || (kind !== "assistant_guide" && peopleContext))
     return null;
   const movement =
     record.movement && typeof record.movement === "object"
@@ -200,6 +286,7 @@ export function parseScope(value: unknown): RunScope | null {
     capabilityIds: record.capabilityIds,
     companion: companion(record.companion),
     ...(guideSources ? { guideSources } : {}),
+    ...(peopleContext ? { peopleContext } : {}),
     ...(isMovementLiveRunKind(kind) && movement
       ? {
           movement: {
@@ -257,7 +344,12 @@ export async function scopedPermissions(
   const granted = grants.map(({ capability_id }) => capability_id);
   const selected = scope.capabilityIds;
   const allowed = (id: string) =>
-    allowsHarnessCapability(id, granted, selected, supported);
+    allowsHarnessCapability(
+      id,
+      granted,
+      selected,
+      id === "read_people" ? [...supported, "read_people"] : supported,
+    );
   const enrichment =
     run.run_kind === "library_enrichment" ||
     scope.kind === "library_enrichment";
@@ -274,6 +366,11 @@ export async function scopedPermissions(
       !allowed("write_draft")
     )
       return "A required capability is not granted for the current Movement scope.";
+    if (
+      (scope.peopleContext && !scope.capabilityIds.includes("read_people")) ||
+      (!scope.peopleContext && scope.capabilityIds.includes("read_people"))
+    )
+      return "The selected People permission does not match the Movement scope.";
     if (
       isMovementLiveRunKind(run.run_kind) ||
       isMovementLiveRunKind(scope.kind)
@@ -314,6 +411,21 @@ export async function scopedPermissions(
       })
     )
       return "A selected Movement source is stale or unavailable.";
+    if (scope.peopleContext) {
+      const people = await readGuidePeopleContext(tx, {
+        personId: scope.peopleContext.person.id,
+        interactionIds: scope.peopleContext.interactions.map(({ id }) => id),
+        followUpInteractionIds: scope.peopleContext.followUps.map(
+          ({ id }) => id,
+        ),
+      });
+      if (
+        people.unresolved.length ||
+        !people.context ||
+        !guidePeopleContextMatches(scope.peopleContext, people.context)
+      )
+        return "Selected People context is stale or unavailable.";
+    }
     if (isMovementLiveRunKind(run.run_kind) && scope.movement?.target) {
       const target = scope.movement.target;
       if (target.kind === "existing_project") {

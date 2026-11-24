@@ -86,6 +86,32 @@ async function processAssistantCandidate(
     await appendEvent(sql, run.id, "checkpoint", { nextStep: 1 });
     return { processed: true, runId: run.id, status: "running", nextStep: 1 };
   }
+  // Recheck grants, source versions/checksums, and the explicitly selected
+  // People projection immediately before handing the scope to the harness.
+  // The earlier admission check protects the queue transition; this check
+  // closes the mutation window between that transition and dispatch.
+  const dispatchDenied = scope
+    ? await scopedPermissions(
+        sql,
+        run,
+        scope,
+        null,
+        adapter.descriptor.capabilities,
+      )
+    : "The saved Movement scope is invalid.";
+  if (dispatchDenied) {
+    await sql`UPDATE agent_runs SET status='failed',error_message=${dispatchDenied},finished_at=now(),version=version+1 WHERE id=${run.id} AND version=${run.version}`;
+    await appendEvent(sql, run.id, "assistant_failed", {
+      reason: dispatchDenied,
+      phase: "dispatch_recheck",
+    });
+    return {
+      processed: true,
+      runId: run.id,
+      status: "failed",
+      nextStep: run.next_step,
+    };
+  }
   const signal = AbortSignal.timeout(1000);
   const input = {
     runId: run.id,
