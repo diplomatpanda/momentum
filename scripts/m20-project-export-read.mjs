@@ -626,7 +626,7 @@ async function assertLaterSourceBoundary(
       `,
     ]);
   }
-  if (revision === Number(GALLERY_OCCURRENCE_MIGRATION.slice(0, 4)))
+  if (revision >= Number(GALLERY_OCCURRENCE_MIGRATION.slice(0, 4)))
     unsupported.push([
       "gallery_occurrences",
       await tx`SELECT DISTINCT content_item_id AS id FROM content_item_gallery_occurrences WHERE owner_key=${ownerKey} AND content_item_id = ANY(${itemIds}::uuid[]) ORDER BY id LIMIT 12`,
