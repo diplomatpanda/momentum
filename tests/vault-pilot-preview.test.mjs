@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
@@ -55,4 +55,31 @@ test("M26 pilot preview refuses implicit selection and output overwrite", async 
     /output-exists/,
   );
   assert.equal(await readFile(output, "utf8"), "keep\n");
+});
+
+test("M26 pilot preview rejects a symlinked parent and oversized selected file", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "momentum-pilot-preview-boundary-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const snapshot = path.join(root, "snapshot");
+  await cp(fixture, snapshot, { recursive: true });
+  try {
+    await symlink(path.join(snapshot, "projects"), path.join(snapshot, "alias"), "junction");
+  } catch (error) {
+    if (error.code === "EPERM" || error.code === "EINVAL") return t.skip("symlink creation unavailable");
+    throw error;
+  }
+  const outputArgs = [
+    "--snapshot", path.resolve(snapshot), "--private-output", path.join(root, "private.json"),
+    "--portable-output", path.join(root, "portable.json"),
+  ];
+  await assert.rejects(
+    run(process.execPath, [cli, ...outputArgs, "--project", "alias/Project Alpha.md"]),
+    /selected-project-not-regular/,
+  );
+  const oversized = path.join(snapshot, "projects", "Oversized.md");
+  await writeFile(oversized, Buffer.alloc(50 * 1024 * 1024 + 1, 65));
+  await assert.rejects(
+    run(process.execPath, [cli, ...outputArgs, "--project", "projects/Oversized.md"]),
+    /selected-project-not-regular/,
+  );
 });

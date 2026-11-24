@@ -20,7 +20,21 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const dryRun = path.join(repo, "scripts", "vault", "dry-run.mjs");
 const defaultPilot = path.join(repo, "docs", "vault-audit", "pilot.json");
 const MAX_FILES = 64;
-const SHA = /^[0-9a-f]{64}$/i;
+const MAX_SOURCE_FILE_BYTES = 50 * 1024 * 1024;
+
+function sanitizedError(error) {
+  const code = typeof error?.code === "string" ? error.code : "preview-failed";
+  return code.replace(/[^a-z0-9._-]/gi, "-").slice(0, 120);
+}
+
+process.on("uncaughtException", (error) => {
+  process.stderr.write(`${JSON.stringify({ error: sanitizedError(error) })}\n`);
+  process.exitCode = 1;
+});
+process.on("unhandledRejection", (error) => {
+  process.stderr.write(`${JSON.stringify({ error: sanitizedError(error) })}\n`);
+  process.exitCode = 1;
+});
 
 function fail(message) {
   const error = new Error(`pilot-preview: ${message}`);
@@ -86,6 +100,7 @@ async function noSymlinkAncestors(target) {
 async function assertOutputAbsent(filename, snapshot) {
   const absolute = path.resolve(filename);
   if (inside(snapshot, absolute)) fail("output-inside-snapshot");
+  if (inside(repo, absolute)) fail("output-inside-repository");
   const stat = await fs.lstat(absolute).catch((error) => {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -119,8 +134,22 @@ async function resolveRelative(root, relative) {
   const candidates = [direct, `${direct}.md`];
   for (const candidate of candidates) {
     if (!inside(root, candidate)) continue;
+    const parts = path.relative(root, candidate).split(path.sep).filter(Boolean);
+    let ancestor = root;
+    let ancestorInvalid = false;
+    for (const part of parts.slice(0, -1)) {
+      ancestor = path.join(ancestor, part);
+      const ancestorStat = await fs.lstat(ancestor).catch(() => null);
+      if (!ancestorStat || !ancestorStat.isDirectory() || ancestorStat.isSymbolicLink()) {
+        ancestorInvalid = true;
+        break;
+      }
+    }
+    if (ancestorInvalid) continue;
     const stat = await fs.lstat(candidate).catch(() => null);
-    if (!stat || !stat.isFile() || stat.isSymbolicLink() || stat.nlink > 1) continue;
+    if (!stat || !stat.isFile() || stat.isSymbolicLink() || stat.nlink > 1 || stat.size > MAX_SOURCE_FILE_BYTES) continue;
+    const real = await fs.realpath(candidate).catch(() => null);
+    if (!real || !inside(root, real)) continue;
     return { path: candidate, relative: path.relative(root, candidate).replaceAll("\\", "/") };
   }
   return null;
@@ -131,6 +160,22 @@ async function writeExclusive(filename, value) {
   try {
     await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, "utf8");
     await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+async function readStable(filename) {
+  const before = await fs.lstat(filename);
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink > 1 || before.size > MAX_SOURCE_FILE_BYTES)
+    fail("source-file-boundary");
+  const handle = await fs.open(filename, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const bytes = await handle.readFile();
+    const after = await handle.stat();
+    if (bytes.byteLength !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ino !== before.ino)
+      fail("source-file-changed");
+    return bytes;
   } finally {
     await handle.close();
   }
@@ -153,7 +198,7 @@ for (let index = 0; index < queue.length; index += 1) {
   const resolved = await resolveRelative(snapshotReal, current.relative);
   if (!resolved) fail(`selected-project-not-regular:${current.relative}`);
   if (seen.has(resolved.relative)) continue;
-  const bytes = await fs.readFile(resolved.path);
+  const bytes = await readStable(resolved.path);
   const record = { ...resolved, kind: current.kind, size: bytes.byteLength, sha256: hash(bytes) };
   seen.set(resolved.relative, record);
   if (seen.size > MAX_FILES) fail("source-closure-limit");
@@ -172,7 +217,17 @@ try {
   for (const item of seen.values()) {
     const destination = path.join(staging, item.relative);
     await fs.mkdir(path.dirname(destination), { recursive: true });
-    await fs.copyFile(item.path, destination, constants.COPYFILE_EXCL);
+    const bytes = await readStable(item.path);
+    if (bytes.byteLength !== item.size || hash(bytes) !== item.sha256) fail("source-file-changed");
+    const handle = await fs.open(destination, "wx", 0o600);
+    try {
+      await handle.writeFile(bytes);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    const staged = await fs.readFile(destination);
+    if (staged.byteLength !== item.size || hash(staged) !== item.sha256) fail("staged-file-mismatch");
   }
   const pilot = JSON.parse(await fs.readFile(args["--pilot"], "utf8"));
   pilot.projectSources = args.projects.map(relativeKey);
