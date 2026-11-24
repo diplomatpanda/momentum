@@ -212,10 +212,7 @@ async function preflightTx(tx: Tx, input: GuideInput): Promise<GuidePreflight> {
     Buffer.byteLength(input.question) +
     sources.reduce((sum, source) => sum + Buffer.byteLength(source.body), 0) +
     (peopleRead.context
-      ? Buffer.byteLength(
-          JSON.stringify(peopleRead.context),
-          "utf8",
-        )
+      ? Buffer.byteLength(JSON.stringify(peopleRead.context), "utf8")
       : 0);
   const scope: RunScope = {
     kind: "assistant_guide",
@@ -259,18 +256,18 @@ async function preflightTx(tx: Tx, input: GuideInput): Promise<GuidePreflight> {
       mock?.available &&
       (!peopleRead.context || peopleGrant) &&
       estimatedBytes <= MAX_BYTES
-      ? { id: "mock", name: MOCK_HARNESS.name, available: true }
-      : {
-          id: "mock",
-          name: MOCK_HARNESS.name,
-          available: false,
-          reason:
-            peopleRead.context && estimatedBytes > MAX_BYTES
-              ? "Selected People context exceeds the 32 KiB Guide limit."
-              : peopleRead.context && !peopleGrant
-                ? "Enable People access for Guide before sending."
-                : (mock?.reason ?? "The worker is unavailable."),
-        },
+        ? { id: "mock", name: MOCK_HARNESS.name, available: true }
+        : {
+            id: "mock",
+            name: MOCK_HARNESS.name,
+            available: false,
+            reason:
+              peopleRead.context && estimatedBytes > MAX_BYTES
+                ? "Selected People context exceeds the 32 KiB Guide limit."
+                : peopleRead.context && !peopleGrant
+                  ? "Enable People access for Guide before sending."
+                  : (mock?.reason ?? "The worker is unavailable."),
+          },
     movement: {
       id: String(movement.id),
       name: String(movement.name),
@@ -291,10 +288,13 @@ async function preflightTx(tx: Tx, input: GuideInput): Promise<GuidePreflight> {
             : {}),
         }
       : { enabled: false },
-    unresolved: [...unresolved, ...peopleRead.unresolved.map((id) => ({
-      kind: "people" as const,
-      id,
-    }))],
+    unresolved: [
+      ...unresolved,
+      ...peopleRead.unresolved.map((id) => ({
+        kind: "people" as const,
+        id,
+      })),
+    ],
     limits: { maxSources: MAX_SOURCES, maxBytes: MAX_BYTES, estimatedBytes },
     scope,
   };

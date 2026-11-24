@@ -10,7 +10,9 @@ function invalid(message: string): never {
   throw new WorkspaceError(message, 400);
 }
 
-export function readGuidePeopleSelection(value: unknown): GuidePeopleSelection | null {
+export function readGuidePeopleSelection(
+  value: unknown,
+): GuidePeopleSelection | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "object" || Array.isArray(value))
     invalid("Selected People context is invalid.");

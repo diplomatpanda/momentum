@@ -84,7 +84,9 @@ function buildResponse(
     ),
     scoped: [...SIMULATION_SCOPE],
     effective,
-    grants: CAPABILITIES.filter((capability) => capability.id !== "read_people").map((capability) => {
+    grants: CAPABILITIES.filter(
+      (capability) => capability.id !== "read_people",
+    ).map((capability) => {
       const isRequested = requested.has(capability.id);
       const inScope = SIMULATION_SCOPE.includes(capability.id);
       return {

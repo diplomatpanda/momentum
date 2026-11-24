@@ -247,8 +247,14 @@ export function guidePeopleSelectionMatchesContext(
     [selection.followUpRefs, context.followUps],
   ] as const) {
     for (const ref of refs ?? []) {
-      const summary = summaries.find((item) => item.id === ref.id.toLowerCase());
-      if (!summary || summary.version !== ref.version || summary.checksum !== ref.checksum)
+      const summary = summaries.find(
+        (item) => item.id === ref.id.toLowerCase(),
+      );
+      if (
+        !summary ||
+        summary.version !== ref.version ||
+        summary.checksum !== ref.checksum
+      )
         return false;
     }
   }

@@ -26,7 +26,11 @@ test("live Guide accepts only explicit People summaries and rejects other modes"
     requestId: id(),
     question: "What should I remember?",
     sources: [],
-    people: { personId, interactionIds: [interactionId], followUpInteractionIds: [] },
+    people: {
+      personId,
+      interactionIds: [interactionId],
+      followUpInteractionIds: [],
+    },
     target: null,
     previousRunId: null,
     revisionNote: null,
@@ -155,7 +159,9 @@ test("worker uses the shared Movement byte limit instead of an 8 KiB summary cap
       ...within,
       peopleContext: {
         ...within.peopleContext,
-        interactions: [{ ...within.peopleContext.interactions[0], body: "x".repeat(33_000) }],
+        interactions: [
+          { ...within.peopleContext.interactions[0], body: "x".repeat(33_000) },
+        ],
       },
     }),
     null,

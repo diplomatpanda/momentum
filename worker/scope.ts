@@ -110,7 +110,10 @@ function parseGuideSources(value: unknown, runKind: RunScope["kind"]) {
       );
 }
 
-function parsePeopleContext(value: unknown, runKind: RunScope["kind"]): GuidePeopleContext | null | undefined {
+function parsePeopleContext(
+  value: unknown,
+  runKind: RunScope["kind"],
+): GuidePeopleContext | null | undefined {
   if (value === undefined) return undefined;
   if (
     (runKind !== "assistant_guide" && runKind !== "assistant_guide_live") ||
@@ -234,7 +237,9 @@ export function parseScope(value: unknown): RunScope | null {
   const peopleContext = parsePeopleContext(record.peopleContext, kind);
   if (
     peopleContext === null ||
-    (kind !== "assistant_guide" && kind !== "assistant_guide_live" && peopleContext)
+    (kind !== "assistant_guide" &&
+      kind !== "assistant_guide_live" &&
+      peopleContext)
   )
     return null;
   const movement =

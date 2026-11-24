@@ -10,10 +10,15 @@ test("OpenCode live Guide payload carries only the reviewed People projection", 
       return Response.json({ healthy: true, version: "1.19.3" });
     if (path === "/agent")
       return Response.json([
-        { name: "momentum", permission: [{ permission: "*", pattern: "*", action: "deny" }] },
+        {
+          name: "momentum",
+          permission: [{ permission: "*", pattern: "*", action: "deny" }],
+        },
       ]);
     if (path === "/config/providers")
-      return Response.json({ providers: [{ id: "momentum", models: { draft: {} } }] });
+      return Response.json({
+        providers: [{ id: "momentum", models: { draft: {} } }],
+      });
     if (path === "/session" && options.method === "POST")
       return Response.json({
         id: "ses_people",
@@ -22,16 +27,30 @@ test("OpenCode live Guide payload carries only the reviewed People projection", 
     if (path === "/session/ses_people/message") {
       message = JSON.parse(options.body);
       return Response.json({
-        info: { role: "assistant", sessionID: "ses_people", providerID: "momentum", modelID: "draft", finish: "stop", time: { completed: Date.now() } },
-        parts: [{ type: "text", text: "The selected note supports this [source 1]." }],
+        info: {
+          role: "assistant",
+          sessionID: "ses_people",
+          providerID: "momentum",
+          modelID: "draft",
+          finish: "stop",
+          time: { completed: Date.now() },
+        },
+        parts: [
+          { type: "text", text: "The selected note supports this [source 1]." },
+        ],
       });
     }
     if (path === "/session/status") return Response.json({});
     if (path === "/session/ses_people/abort") return Response.json(true);
-    if (path === "/session/ses_people" && options.method === "DELETE") return Response.json(true);
+    if (path === "/session/ses_people" && options.method === "DELETE")
+      return Response.json(true);
     return new Response("not found", { status: 404 });
   };
-  const adapter = new OpenCodeAdapter("momentum/draft", "http://fixture", fetcher);
+  const adapter = new OpenCodeAdapter(
+    "momentum/draft",
+    "http://fixture",
+    fetcher,
+  );
   const signal = new AbortController().signal;
   const context = {
     person: {
@@ -52,7 +71,19 @@ test("OpenCode live Guide payload carries only the reviewed People projection", 
     ],
     followUps: [],
   };
-  const session = await adapter.start({ id: "run", scope: {}, companion: { name: "Movement", role: "Workspace guide", instructions: "", specialties: [] } }, signal);
+  const session = await adapter.start(
+    {
+      id: "run",
+      scope: {},
+      companion: {
+        name: "Movement",
+        role: "Workspace guide",
+        instructions: "",
+        specialties: [],
+      },
+    },
+    signal,
+  );
   await adapter.execute(
     session,
     {
@@ -77,7 +108,12 @@ test("OpenCode live Guide payload carries only the reviewed People projection", 
         ],
         peopleContext: context,
       },
-      companion: { name: "Movement", role: "Workspace guide", instructions: "", specialties: [] },
+      companion: {
+        name: "Movement",
+        role: "Workspace guide",
+        instructions: "",
+        specialties: [],
+      },
     },
     { signal, authorize: async () => {}, emit: async () => {} },
   );

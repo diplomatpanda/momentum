@@ -53,8 +53,18 @@ type Preflight = {
       displayName: string;
       organization: string | null;
     };
-    interactions: { id: string; version: number; checksum: string; body: string }[];
-    followUps: { id: string; version: number; checksum: string; body: string }[];
+    interactions: {
+      id: string;
+      version: number;
+      checksum: string;
+      body: string;
+    }[];
+    followUps: {
+      id: string;
+      version: number;
+      checksum: string;
+      body: string;
+    }[];
   } | null;
   peoplePermission?: { enabled: boolean; reason?: string };
   unresolved: { kind: string; id: string }[];
@@ -227,7 +237,12 @@ export function MovementWorkspace({
   );
   const [selectedPersonId, setSelectedPersonId] = useState("");
   const [peopleInteractions, setPeopleInteractions] = useState<
-    { id: string; occurredAt: string; summary: string; followUpOn: string | null }[]
+    {
+      id: string;
+      occurredAt: string;
+      summary: string;
+      followUpOn: string | null;
+    }[]
   >([]);
   const [selectedInteractionIds, setSelectedInteractionIds] = useState<
     Set<string>
@@ -887,9 +902,7 @@ export function MovementWorkspace({
                     {peopleAccessError}
                   </p>
                 )}
-                <label htmlFor="movement-person">
-                  One person to include
-                </label>
+                <label htmlFor="movement-person">One person to include</label>
                 <select
                   id="movement-person"
                   value={selectedPersonId}
@@ -921,20 +934,22 @@ export function MovementWorkspace({
                           onChange={() =>
                             setSelectedInteractionIds((current) => {
                               const next = new Set(current);
-                              if (next.has(interaction.id)) next.delete(interaction.id);
+                              if (next.has(interaction.id))
+                                next.delete(interaction.id);
                               else next.add(interaction.id);
                               return next;
                             })
                           }
                         />
                         <span>
-                          Interaction {interaction.occurredAt.slice(0, 10)}: {interaction.summary}
+                          Interaction {interaction.occurredAt.slice(0, 10)}:{" "}
+                          {interaction.summary}
                         </span>
                       </label>
                     ))}
-                    {peopleInteractions.some((interaction) => interaction.followUpOn) && (
-                      <span className="form-note">Follow-ups</span>
-                    )}
+                    {peopleInteractions.some(
+                      (interaction) => interaction.followUpOn,
+                    ) && <span className="form-note">Follow-ups</span>}
                     {peopleInteractions
                       .filter((interaction) => interaction.followUpOn)
                       .map((interaction) => (
@@ -945,14 +960,16 @@ export function MovementWorkspace({
                             onChange={() =>
                               setSelectedFollowUpIds((current) => {
                                 const next = new Set(current);
-                                if (next.has(interaction.id)) next.delete(interaction.id);
+                                if (next.has(interaction.id))
+                                  next.delete(interaction.id);
                                 else next.add(interaction.id);
                                 return next;
                               })
                             }
                           />
                           <span>
-                            Follow-up {interaction.followUpOn}: {interaction.summary}
+                            Follow-up {interaction.followUpOn}:{" "}
+                            {interaction.summary}
                           </span>
                         </label>
                       ))}
@@ -1368,38 +1385,48 @@ function ScopePreview({
             {source.href && <Link href={source.href}>Open source</Link>}
           </article>
         ))}
-      {preflight.peopleContext && (
-        <div className="movement-source-list" aria-label="Selected People context">
-          <p className="form-note" role={preflight.peoplePermission?.enabled ? "status" : "alert"}>
-            <strong>People access for Guide:</strong>{" "}
-            {preflight.peoplePermission?.enabled
-              ? "Enabled for this reviewed scope."
-              : (preflight.peoplePermission?.reason ?? "Unavailable.")}
-          </p>
-          <article className="movement-source">
-            <strong>
-              Person: {preflight.peopleContext.person.displayName} · v
-              {preflight.peopleContext.person.version}
-            </strong>
-            <span>
-              {preflight.peopleContext.interactions.length} interaction summaries ·{" "}
-              {preflight.peopleContext.followUps.length} follow-up summaries
-            </span>
-            <span className="tiny-note">
-              Person checksum: {preflight.peopleContext.person.checksum}
-            </span>
-          </article>
-          {[...preflight.peopleContext.interactions, ...preflight.peopleContext.followUps].map(
-            (summary) => (
+        {preflight.peopleContext && (
+          <div
+            className="movement-source-list"
+            aria-label="Selected People context"
+          >
+            <p
+              className="form-note"
+              role={preflight.peoplePermission?.enabled ? "status" : "alert"}
+            >
+              <strong>People access for Guide:</strong>{" "}
+              {preflight.peoplePermission?.enabled
+                ? "Enabled for this reviewed scope."
+                : (preflight.peoplePermission?.reason ?? "Unavailable.")}
+            </p>
+            <article className="movement-source">
+              <strong>
+                Person: {preflight.peopleContext.person.displayName} · v
+                {preflight.peopleContext.person.version}
+              </strong>
+              <span>
+                {preflight.peopleContext.interactions.length} interaction
+                summaries · {preflight.peopleContext.followUps.length} follow-up
+                summaries
+              </span>
+              <span className="tiny-note">
+                Person checksum: {preflight.peopleContext.person.checksum}
+              </span>
+            </article>
+            {[
+              ...preflight.peopleContext.interactions,
+              ...preflight.peopleContext.followUps,
+            ].map((summary) => (
               <article className="movement-source" key={`people:${summary.id}`}>
                 <strong>Approved People summary · v{summary.version}</strong>
                 <span>{summary.body}</span>
-                <span className="tiny-note">Evidence checksum: {summary.checksum}</span>
+                <span className="tiny-note">
+                  Evidence checksum: {summary.checksum}
+                </span>
               </article>
-            ),
-          )}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
       </div>
       {mode === "coordinator" && preflight.target && (
         <p>

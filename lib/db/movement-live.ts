@@ -169,7 +169,8 @@ async function preflightTx(
       : !/^momentum\/[A-Za-z0-9_.-]{1,80}$/.test(runner.model)) ||
     !liveCapabilities.every(
       (capability) =>
-        capability === "read_people" || runner.capabilities.includes(capability),
+        capability === "read_people" ||
+        runner.capabilities.includes(capability),
     )
   )
     reason = runner?.reason ?? "The isolated OpenCode runner is unavailable.";
