@@ -8,8 +8,60 @@ import {
   generatedProofHash,
 } from "./m23-refresh-proof.mjs";
 
-export const COLLECTION_RECOVERY_FORMAT = "momentum-selected-collection-recovery";
+export const COLLECTION_RECOVERY_FORMAT =
+  "momentum-selected-collection-recovery";
 export const COLLECTION_RECOVERY_SCHEMA_VERSION = 1;
+export const COLLECTION_RECOVERY_PROFILE_ID = "momentum.review-collection";
+
+const galleryOccurrence = {
+  table: "content_item_gallery_occurrences",
+  key: ["owner_key", "occurrence_key"],
+  fields: {
+    owner_key: "owner",
+    occurrence_key: "text",
+    content_item_id: "uuid",
+    source_version: "int",
+    source_checksum_sha256: "text",
+    occurrence_locator: "text",
+    source_position: "int",
+    raw_reference: "text",
+    raw_target: "text?",
+    raw_fragment: "text?",
+    raw_pipe: "text?",
+    caption: "text?",
+    alt_text: "text?",
+    confirmed_width: "int?",
+    status: "text",
+    attachment_id: "uuid?",
+    created_at: "timestamp",
+    updated_at: "timestamp",
+  },
+  refs: [
+    {
+      table: "content_items",
+      columns: ["owner_key", "content_item_id"],
+      target: ["owner_key", "id"],
+    },
+    {
+      table: "content_item_attachments",
+      columns: ["owner_key", "content_item_id", "attachment_id"],
+      target: ["owner_key", "content_item_id", "id"],
+    },
+  ],
+  validate: (row) =>
+    ["resolved", "unresolved", "ambiguous"].includes(row.status) &&
+    (row.status === "resolved") === (row.attachment_id !== null) &&
+    /^[a-f0-9]{64}$/.test(row.source_checksum_sha256) &&
+    row.source_version >= 1 &&
+    row.source_position >= 0 &&
+    (row.confirmed_width === null || row.confirmed_width > 0) &&
+    row.occurrence_key.length >= 1 &&
+    row.occurrence_key.length <= 256 &&
+    row.occurrence_locator.length >= 1 &&
+    row.occurrence_locator.length <= 2048 &&
+    row.raw_reference.length >= 1 &&
+    row.raw_reference.length <= 4096,
+};
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const collectionTypes = new Set([
@@ -32,7 +84,9 @@ export function normalizeCollectionSelection(value) {
     !Array.isArray(value.collectionIds) ||
     value.collectionIds.length !== 1 ||
     !UUID.test(value.collectionIds[0]) ||
-    Object.keys(value).some((key) => key !== "version" && key !== "collectionIds")
+    Object.keys(value).some(
+      (key) => key !== "version" && key !== "collectionIds",
+    )
   )
     throw new Error("collection recovery requires one explicit collectionId");
   return {
@@ -55,6 +109,21 @@ export function collectionRecoverySelection(collectionId) {
  */
 export function collectionRecoveryRegistry(registry) {
   const narrowed = new Map(registry);
+  narrowed.set(galleryOccurrence.table, galleryOccurrence);
+  const proof = registry.get("review_collection_refresh_proofs");
+  narrowed.set(proof.table, {
+    ...proof,
+    references: (row) => {
+      const ids = [row.proof?.sourceEvidence?.sourceItemId];
+      for (const candidate of row.proof?.preview?.candidates?.items ?? [])
+        ids.push(candidate?.itemId);
+      return [...new Set(ids.filter((id) => id != null))].map((id) => ({
+        table: "content_items",
+        columns: ["id"],
+        values: [id],
+      }));
+    },
+  });
   const item = registry.get("content_items");
   if (item) {
     narrowed.set("content_items", {
@@ -63,14 +132,29 @@ export function collectionRecoveryRegistry(registry) {
         ...(item.children ?? []).filter(({ table }) =>
           ["content_item_attachments", "note_relations"].includes(table),
         ),
-        { table: "project_library_items", columns: ["item_id"], source: ["id"] },
+        {
+          table: "content_item_gallery_occurrences",
+          columns: ["content_item_id"],
+          source: ["id"],
+        },
+        {
+          table: "project_library_items",
+          columns: ["item_id"],
+          source: ["id"],
+        },
         { table: "quest_library_items", columns: ["item_id"], source: ["id"] },
-        { table: "person_relationships", columns: ["library_item_id"], source: ["id"] },
+        {
+          table: "person_relationships",
+          columns: ["library_item_id"],
+          source: ["id"],
+        },
       ],
     });
   }
-  const person = registry.get("people");
-  if (person) narrowed.set("people", { ...person, children: [] });
+  for (const table of ["people", "projects", "quests", "project_milestones"]) {
+    const profile = registry.get(table);
+    narrowed.set(table, { ...profile, children: [] });
+  }
   return narrowed;
 }
 
@@ -96,8 +180,13 @@ export function assertCollectionRecoveryRecords(
   validateRecoveryRecords(records, registry, normalized);
 
   const collectionRows = rowsOf(records, "review_collections");
-  if (collectionRows.length !== 1 || collectionRows[0].id !== normalized.collectionIds[0])
-    throw new Error("collection recovery must contain exactly the selected collection");
+  if (
+    collectionRows.length !== 1 ||
+    collectionRows[0].id !== normalized.collectionIds[0]
+  )
+    throw new Error(
+      "collection recovery must contain exactly the selected collection",
+    );
   const collection = collectionRows[0];
 
   const members = rowsOf(records, "review_collection_members");
@@ -115,10 +204,16 @@ export function assertCollectionRecoveryRecords(
     if (!content.has(member.item_id))
       throw new Error("collection recovery is missing a member content item");
     if (member.origin !== "manual" && member.origin !== "generated")
-      throw new Error("collection recovery contains an unsupported member origin");
-    if (member.member_status === "active" &&
-        (!Number.isSafeInteger(member.position) || member.position < 1))
-      throw new Error("collection recovery contains an invalid active position");
+      throw new Error(
+        "collection recovery contains an unsupported member origin",
+      );
+    if (
+      member.member_status === "active" &&
+      (!Number.isSafeInteger(member.position) || member.position < 1)
+    )
+      throw new Error(
+        "collection recovery contains an invalid active position",
+      );
   }
   const activePositions = members
     .filter((row) => row.member_status === "active")
@@ -131,17 +226,27 @@ export function assertCollectionRecoveryRecords(
   );
   const generatedMembers = members.filter((row) => row.origin === "generated");
   const generated = collection.generated_definition != null;
-  if (!generated && (generatedMembers.length > 0 || generatedReceipts.length > 0))
+  if (
+    !generated &&
+    (generatedMembers.length > 0 || generatedReceipts.length > 0)
+  )
     throw new Error("generated collection records require a saved rule");
   const proofByRequest = new Map(proofs.map((row) => [row.request_id, row]));
-  const receiptByRequest = new Map(receipts.map((row) => [row.request_id, row]));
+  const receiptByRequest = new Map(
+    receipts.map((row) => [row.request_id, row]),
+  );
   for (const receipt of generatedReceipts) {
     const proof = proofByRequest.get(receipt.request_id);
-    if (!proof) throw new Error("generated refresh receipt is missing its proof");
-    if (validateProofs)
-      assertGeneratedRefreshProof(proof, receipt, collection);
+    if (!proof)
+      throw new Error("generated refresh receipt is missing its proof");
+    if (validateProofs) assertGeneratedRefreshProof(proof, receipt, collection);
   }
-  if (proofs.some((proof) => receiptByRequest.get(proof.request_id)?.action !== "generated_refresh"))
+  if (
+    proofs.some(
+      (proof) =>
+        receiptByRequest.get(proof.request_id)?.action !== "generated_refresh",
+    )
+  )
     throw new Error("refresh proof does not match a generated refresh receipt");
 
   if (generated && generatedReceipts.length === 0)
@@ -149,18 +254,29 @@ export function assertCollectionRecoveryRecords(
   if (generated && generatedReceipts.length > 0) {
     const latest = generatedReceipts
       .slice()
-      .sort((a, b) => Number(a.result?.collectionVersion ?? 0) - Number(b.result?.collectionVersion ?? 0))
+      .sort(
+        (a, b) =>
+          Number(a.result?.collectionVersion ?? 0) -
+          Number(b.result?.collectionVersion ?? 0),
+      )
       .at(-1);
     const proof = proofByRequest.get(latest.request_id);
     if (
       !proof ||
-      canonicalJson(proof.proof.definition) !== canonicalJson(collection.generated_definition) ||
-      canonicalJson(proof.proof.sourceEvidence) !== canonicalJson(collection.generated_source_evidence) ||
-      proof.proof.filterFingerprint !== collection.generated_filter_fingerprint ||
-      generatedProofHash(proof.proof.sourceEvidence) !== collection.generated_source_evidence_checksum ||
-      proof.proof.preview?.previewFingerprint !== collection.generated_preview_fingerprint
+      canonicalJson(proof.proof.definition) !==
+        canonicalJson(collection.generated_definition) ||
+      canonicalJson(proof.proof.sourceEvidence) !==
+        canonicalJson(collection.generated_source_evidence) ||
+      proof.proof.filterFingerprint !==
+        collection.generated_filter_fingerprint ||
+      generatedProofHash(proof.proof.sourceEvidence) !==
+        collection.generated_source_evidence_checksum ||
+      proof.proof.preview?.previewFingerprint !==
+        collection.generated_preview_fingerprint
     )
-      throw new Error("generated collection metadata is not pinned to its final proof");
+      throw new Error(
+        "generated collection metadata is not pinned to its final proof",
+      );
   }
   return records;
 }
@@ -191,7 +307,10 @@ export function collectionBundleSummary(records) {
  */
 export function assertCollectionSelection(value) {
   const normalized = normalizeCollectionSelection(value);
-  exactRecoveryKeys(value, ["version", "collectionIds"], "collection selection");
+  exactRecoveryKeys(
+    value,
+    ["version", "collectionIds"],
+    "collection selection",
+  );
   return normalized;
 }
-

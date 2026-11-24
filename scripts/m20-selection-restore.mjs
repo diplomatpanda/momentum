@@ -307,7 +307,9 @@ export async function restoreRecoveryBundle({
     await import("./m20-disposable-destination.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const validated = await validateSelectedBundle(bundleDirectory);
-  const registry = await recoveryRegistry();
+  const registry = await recoveryRegistry({
+    collection: Boolean(validated.manifest.selection.collectionIds),
+  });
   const ordered = orderRecoveryRecords(validated.records, registry);
   return state.begin(async (tx) => {
     await tx`SET LOCAL TIME ZONE 'UTC'`;

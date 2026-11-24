@@ -44,6 +44,9 @@ async function seedWorkspace(sql, asset) {
     generated: randomUUID(),
     manual: randomUUID(),
     source: randomUUID(),
+    newSource: randomUUID(),
+    unrelated: randomUUID(),
+    attachment: randomUUID(),
     linked: randomUUID(),
     pin: randomUUID(),
     removed: randomUUID(),
@@ -60,6 +63,22 @@ async function seedWorkspace(sql, asset) {
     1,
   );
   await addNote(sql, ids.source, "Source note", "Source note body", null, null);
+  await addNote(
+    sql,
+    ids.newSource,
+    "Updated source",
+    "Updated source body",
+    null,
+    null,
+  );
+  await addNote(
+    sql,
+    ids.unrelated,
+    "Unrelated project note",
+    "Unrelated body",
+    null,
+    null,
+  );
   await addNote(sql, ids.linked, "Linked note", "Linked body", null, null);
   await addNote(sql, ids.pin, "Pinned note", "Pinned body", null, null);
   await addNote(sql, ids.removed, "Removed note", "Removed body", null, null);
@@ -71,7 +90,7 @@ async function seedWorkspace(sql, asset) {
     (id,request_id,project_id,title,notes,created_at,updated_at)
     VALUES(${ids.quest},${randomUUID()},${ids.project},'Fixture quest','Linked quest',now(),now())`;
   await sql`INSERT INTO project_library_items(project_id,item_id)
-    VALUES(${ids.project},${ids.generated})`;
+    VALUES(${ids.project},${ids.generated}),(${ids.project},${ids.unrelated})`;
   await sql`INSERT INTO quest_library_items(quest_id,item_id)
     VALUES(${ids.quest},${ids.generated})`;
   await sql`INSERT INTO people
@@ -94,8 +113,16 @@ async function seedWorkspace(sql, asset) {
   await sql`INSERT INTO content_item_attachments
     (id,content_item_id,source_key,original_reference,detected_media_type,
      checksum_sha256,byte_size,position,caption,version,created_at,updated_at)
-    VALUES(${randomUUID()},${ids.generated},'fixture:gallery:0','fixture.png',
+    VALUES(${ids.attachment},${ids.generated},'fixture:gallery:0','fixture.png',
       'image/png',${asset.checksum},${asset.bytes.length},0,'Fixture',1,now(),now())`;
+
+  await sql`INSERT INTO content_item_gallery_occurrences
+    (occurrence_key,content_item_id,source_version,source_checksum_sha256,
+     occurrence_locator,source_position,raw_reference,status,attachment_id)
+    VALUES('fixture:resolved',${ids.generated},1,${digestRecovery("Generated body")},
+      'body:0',0,'![[fixture.png]]','resolved',${ids.attachment}),
+      ('fixture:unresolved',${ids.generated},1,${digestRecovery("Generated body")},
+      'body:1',1,'![[missing.png]]','unresolved',NULL)`;
 
   const jiti = makeJiti();
   const collections = await jiti.import("../lib/db/review-collections.ts");
@@ -168,35 +195,27 @@ async function seedWorkspace(sql, asset) {
       name: "Generated fixture collection",
     })
   ).collection;
-  generated = (
-    await collections.mutateReviewCollection({
+  for (const sourceId of [ids.source, ids.newSource]) {
+    const proposed = await previewModule.previewGeneratedCollection({
       collectionId: generated.id,
-      requestId: randomUUID(),
-      collectionVersion: generated.version,
-      action: "add",
-      itemId: ids.source,
-      itemVersion: 1,
-    })
-  ).collection;
-  const proposed = await previewModule.previewGeneratedCollection({
-    collectionId: generated.id,
-    definition: rule(),
-    sourceNote: { id: ids.source, version: 1 },
-  });
-  generated = (
-    await persistence.refreshGeneratedCollection({
-      collectionId: generated.id,
-      requestId: randomUUID(),
-      collectionVersion: generated.version,
       definition: rule(),
-      sourceEvidence: proposed.sourceEvidence,
-      filterFingerprint: proposed.filterFingerprint,
-      sourceEvidenceChecksum: proposed.preview.sourceEvidenceChecksum,
-      candidateFingerprint: proposed.preview.candidateFingerprint,
-      previewFingerprint: proposed.preview.previewFingerprint,
-      items: proposed.preview.candidates.items,
-    })
-  ).collection;
+      sourceNote: { id: sourceId, version: 1 },
+    });
+    generated = (
+      await persistence.refreshGeneratedCollection({
+        collectionId: generated.id,
+        requestId: randomUUID(),
+        collectionVersion: generated.version,
+        definition: rule(),
+        sourceEvidence: proposed.sourceEvidence,
+        filterFingerprint: proposed.filterFingerprint,
+        sourceEvidenceChecksum: proposed.preview.sourceEvidenceChecksum,
+        candidateFingerprint: proposed.preview.candidateFingerprint,
+        previewFingerprint: proposed.preview.previewFingerprint,
+        items: proposed.preview.candidates.items,
+      })
+    ).collection;
+  }
   let unrelated = (
     await collections.createReviewCollection({
       requestId: randomUUID(),
@@ -291,7 +310,7 @@ test(
           assert.equal(
             generatedExport.result.recordCounts
               .review_collection_refresh_proofs,
-            1,
+            2,
           );
           assert.equal(
             generatedExport.result.recordCounts.content_item_attachments,
@@ -306,13 +325,28 @@ test(
             1,
           );
           assert.ok(
-            generatedPlan.records.some((row) => row.type === "note_relation"),
+            generatedPlan.records.some((row) => row.type === "note_relations"),
           );
           assert.ok(generatedPlan.records.some((row) => row.type === "people"));
           assert.ok(
             generatedPlan.records.some((row) => row.type === "projects"),
           );
           assert.ok(generatedPlan.records.some((row) => row.type === "quests"));
+          assert.equal(
+            generatedPlan.manifest.profileId,
+            "momentum.review-collection",
+          );
+          assert.equal(
+            generatedExport.result.recordCounts
+              .content_item_gallery_occurrences,
+            2,
+          );
+          const exportedItems = generatedPlan.records
+            .filter((row) => row.type === "content_items")
+            .map((row) => row.data.id);
+          assert.ok(exportedItems.includes(seeded.ids.source));
+          assert.ok(exportedItems.includes(seeded.ids.newSource));
+          assert.ok(!exportedItems.includes(seeded.ids.unrelated));
 
           await withDisposableDatabase(
             "momentum_m20_m23_generated",

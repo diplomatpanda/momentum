@@ -17,6 +17,8 @@ import {
 import { canonicalJson } from "./m20-canonical-json.mjs";
 import { readRelatedRecoveryGraph } from "./m20-profile-related.mjs";
 import {
+  COLLECTION_RECOVERY_PROFILE_ID,
+  COLLECTION_RECOVERY_SCHEMA_VERSION,
   assertCollectionRecoveryRecords,
   assertCollectionSelection,
   collectionRecoveryRegistry,
@@ -78,9 +80,21 @@ async function recoveryProfileGroups() {
   ];
 }
 
-export async function recoveryProfileContract() {
+export async function recoveryProfileContract({ collection = false } = {}) {
   const groups = await recoveryProfileGroups();
   const profiles = groups.flatMap(({ profiles }) => profiles);
+  const registry = makeRecoveryRegistry(profiles);
+  if (collection) {
+    const narrowed = collectionRecoveryRegistry(registry);
+    return {
+      id: COLLECTION_RECOVERY_PROFILE_ID,
+      version: COLLECTION_RECOVERY_SCHEMA_VERSION,
+      hash: digestRecovery(
+        canonicalJson([...narrowed.values()].map(profileDescriptor)),
+      ),
+      registry: narrowed,
+    };
+  }
   const hash = digestRecovery(
     canonicalJson({
       id: SELECTED_RECOVERY_PROFILE_ID,
@@ -96,12 +110,12 @@ export async function recoveryProfileContract() {
     id: SELECTED_RECOVERY_PROFILE_ID,
     version: SELECTED_RECOVERY_PROFILE_VERSION,
     hash,
-    registry: makeRecoveryRegistry(profiles),
+    registry,
   };
 }
 
-export async function recoveryRegistry() {
-  return (await recoveryProfileContract()).registry;
+export async function recoveryRegistry(options) {
+  return (await recoveryProfileContract(options)).registry;
 }
 
 async function expectedMigrations() {
@@ -223,8 +237,6 @@ export async function validateSelectedBundle(bundleDirectory) {
   if (
     manifest.format !== SELECTED_RECOVERY_FORMAT ||
     manifest.schemaVersion !== 1 ||
-    manifest.profileId !== SELECTED_RECOVERY_PROFILE_ID ||
-    manifest.profileVersion !== SELECTED_RECOVERY_PROFILE_VERSION ||
     !isRecoveryHash(manifest.profileHash) ||
     typeof manifest.generatedAt !== "string" ||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(
@@ -247,15 +259,22 @@ export async function validateSelectedBundle(bundleDirectory) {
   if (lines.pop() !== "" || lines.length > 20_000)
     throw new Error("invalid recovery records framing");
   const records = lines.map((line) => JSON.parse(line));
-  const profile = await recoveryProfileContract();
-  if (manifest.profileHash !== profile.hash)
+  const selection = normalizeRecoverySelection(manifest.selection);
+  const collection = Boolean(selection.collectionIds);
+  const profile = await recoveryProfileContract({ collection });
+  if (
+    manifest.profileId !== profile.id ||
+    manifest.profileVersion !== profile.version ||
+    manifest.profileHash !== profile.hash
+  )
     throw new Error("recovery profile registry mismatch");
-  const registry = manifest.selection.collectionIds
-    ? collectionRecoveryRegistry(profile.registry)
-    : profile.registry;
-  validateRecoveryRecords(records, registry, manifest.selection);
-  if (manifest.selection.collectionIds)
-    assertCollectionRecoveryRecords(records, registry, manifest.selection);
+  if (collection)
+    assertCollectionRecoveryRecords(
+      records,
+      profile.registry,
+      manifest.selection,
+    );
+  else validateRecoveryRecords(records, profile.registry, selection);
   if (
     !bytes.equals(bytesForRecords(records)) ||
     canonicalJson(recoveryCounts(records)) !==
@@ -299,10 +318,10 @@ export async function exportSelectedBundle({
   });
   if (typeof databaseUrl !== "string" || !databaseUrl.trim())
     throw new Error("explicit source database configuration is required");
-  const profile = await recoveryProfileContract();
-  const registry = selection.collectionIds
-    ? collectionRecoveryRegistry(profile.registry)
-    : profile.registry;
+  const profile = await recoveryProfileContract({
+    collection: Boolean(selection.collectionIds),
+  });
+  const { registry } = profile;
   const sql = postgres(databaseUrl, {
     prepare: false,
     max: 1,
@@ -387,14 +406,17 @@ function selectedExportArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
     if (!allowed.includes(key) || values.has(key))
-      throw new Error("selected export arguments are not recognized or duplicated");
+      throw new Error(
+        "selected export arguments are not recognized or duplicated",
+      );
     const value = argv[++index];
     if (!value || value.startsWith("--"))
       throw new Error(`${key} requires a value`);
     values.set(key, value);
   }
   for (const key of allowed)
-    if (!values.has(key)) throw new Error(`${key} is required for selected export`);
+    if (!values.has(key))
+      throw new Error(`${key} is required for selected export`);
   return Object.fromEntries(values);
 }
 
