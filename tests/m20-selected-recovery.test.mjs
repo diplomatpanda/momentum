@@ -91,6 +91,13 @@ test(
             );
         }
       }
+      for (const { table, columns, source } of profile.children ?? []) {
+        assert.equal(columns.length, source.length, name + " to " + table);
+        for (const column of columns)
+          assert(Object.hasOwn(profiles.get(table)?.fields ?? {}, column));
+        for (const column of source)
+          assert(Object.hasOwn(profile.fields, column));
+      }
     });
   },
 );

@@ -66,9 +66,16 @@ export const familyProfiles = Object.freeze([
         source: ["id"],
       },
       { table: "person_versions", columns: ["person_id"], source: ["id"] },
+      { table: "person_interactions", columns: ["person_id"], source: ["id"] },
+      { table: "person_relationships", columns: ["person_id"], source: ["id"] },
       {
         table: "person_merge_candidates",
-        columns: ["left_person_id", "right_person_id"],
+        columns: ["left_person_id"],
+        source: ["id"],
+      },
+      {
+        table: "person_merge_candidates",
+        columns: ["right_person_id"],
         source: ["id"],
       },
     ],
