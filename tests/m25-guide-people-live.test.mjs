@@ -133,7 +133,7 @@ test("Guide People projection is stable when web and worker timestamp parsers di
     interactionIds: [interactionId],
     followUpInteractionIds: [],
   };
-  const txFor = (occurred_at) => {
+  const txFor = (occurred_at, follow_up_on = null) => {
     const tx = async (strings) => {
       const query = strings.join(" ");
       if (query.includes("FROM people")) return [person];
@@ -145,8 +145,8 @@ test("Guide People projection is stable when web and worker timestamp parsers di
             version: 3,
             occurred_at,
             summary: "Reviewed the draft",
-            follow_up_on: null,
-            follow_up_status: null,
+            follow_up_on,
+            follow_up_status: follow_up_on === null ? null : "pending",
           },
         ];
       return [];
@@ -166,6 +166,28 @@ test("Guide People projection is stable when web and worker timestamp parsers di
   assert.equal(
     web.context?.interactions[0].occurredAt,
     "2026-11-24T12:00:00.000Z",
+  );
+
+  const followUpSelection = {
+    personId,
+    interactionIds: [],
+    followUpInteractionIds: [interactionId],
+  };
+  const followUpWeb = await readGuidePeopleContext(
+    txFor(
+      new Date("2026-11-24T12:00:00.000Z"),
+      new Date("2026-11-28T00:00:00.000Z"),
+    ),
+    followUpSelection,
+  );
+  const followUpWorker = await readGuidePeopleContext(
+    txFor("2026-11-24 12:00:00+00", "2026-11-28"),
+    followUpSelection,
+  );
+  assert.deepEqual(followUpWeb, followUpWorker);
+  assert.match(
+    followUpWorker.context?.followUps[0].body ?? "",
+    /Follow-up: 2026-11-28 \(pending\)/,
   );
 });
 
