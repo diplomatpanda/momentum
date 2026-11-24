@@ -4,7 +4,7 @@ These briefs describe the acceptance criteria and dependencies for each Momentum
 
 ## Where to begin
 
-The active work includes reviewed Movement proposals, owner-selected project recovery, generated collections, gallery editing and recovery, People follow-ups, and the vault pilot. Keep independent work moving, then exercise the supported workflows and a clean restore before an owner-approved batch cutover.
+The active work includes owner-selected project recovery, generated collections, gallery editing and recovery, People follow-ups, and the vault pilot. Keep independent work moving, then exercise the supported workflows and a clean restore before an owner-approved batch cutover.
 
 | Brief | State or next reviewable task | Dependency or handoff |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ The active work includes reviewed Movement proposals, owner-selected project rec
 | [M13 · Quest planning](m13-quest-planning.md) | Complete. Dependencies, grouping, reviewed templates, one-date recurrence and Portfolio are live. | M17 can use the checked quest breakdown and M20 can reuse the selected-series recovery proof. |
 | [M15 · UX and accessibility](m15-ux-accessibility.md) | Complete. Core journey and accessibility evidence is available. | Reuse its measured journeys for M16 and later interface work. |
 | [M16 · Everyday friction](m16-friction.md) | Complete. Faster capture, resume, and review are live. | Preserve Undo, canonical context, and explicit review. |
-| [M17 · Movement assistant](m17-movement.md) | The factual briefing and guide history are live. Reviewed coordinator proposals remain open. | Use M13 breakdown and M21 preflight and revision review. |
+| [M17 · Movement assistant](m17-movement.md) | Complete. Guide, written Briefing, and reviewed Coordinator are live on Unraid. | M18 owns additional harness qualification. |
 | [M18 · Harness evaluation](m18-harness-evaluation.md) | Fixture evaluation complete. Hermes and Octop runtime qualification is deferred. | Reuse the role-matched fixture evidence for any separately approved qualification. |
 | [M19 · Contextual RPG experiences](m19-magic.md) | Complete. Factual suggestions, return summaries, trails, and quiet states are live. | Use the checked M12/M13 facts and interaction evidence. |
 | [M20 · Portability and recovery](m20-portability.md) | Advance owner-selected export and a clean representative restore. | Prove recovery of the M26 pilot before a broader batch. |

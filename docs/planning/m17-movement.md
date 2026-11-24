@@ -89,12 +89,30 @@ application were still in development.
 
 ### Live Movement closeout
 
-The candidate adds reviewed OpenCode sends for all three modes. Guide reads
-the selected context and Briefing keeps the local factual panel alongside a
-separately reviewed written draft. Coordinator supports new projects and
-quests, selected text and estimate edits, and prerequisite additions. It uses
-separate draft edits, selection preview, acceptance and apply commands.
+**Complete.** The managed Unraid release on 2026-11-24 UTC runs Momentum
+`63e8601f2b3221e23e7d77cc3315d688b074affe`, pinned by the operations
+merge `63217f448e4125ed57be29908dd65272ac47d211`. Movement live sends are
+enabled for OpenCode Go with DeepSeek V4.1 Flash.
+
+Guide uses the selected context. Briefing keeps the local factual panel
+alongside a separately requested written draft. Coordinator supports new
+projects and quests, selected text and estimate edits, and prerequisite
+additions. Draft edits, selection preview, acceptance, and Apply are separate.
+
+- The exact release tree passed `npm run verify` and
+  `npm run verify:integration`. The integration gate included 126 storage,
+  39 Movement, 37 worker, and 521 browser checks.
+- In the disposable OpenCode Go rehearsal, Guide and Briefing saved verified
+  artifacts. Coordinator passed on the separately approved retry after adding
+  a Coordinator-specific response budget and safe diagnostics. The review
+  applied one synthetic project and replayed the original receipt on retry.
+- All seven managed services were healthy. Readiness and live Guide and
+  Coordinator preflights passed with migrations 0033 and 0034 present.
+  Read-only desktop and phone-sized browser checks passed at 1440px over HTTP
+  and at 393px over HTTPS using the verified private Caddy certificate.
+- Both production PostgreSQL backup and disposable restore drills passed,
+  before and after the release. The previous image remained ready in the
+  upgraded-schema rehearsal and honored the newer run cleanup fence.
 
 The [review decision](../adr/0029-movement-live-review.md) describes the
-execution and recovery boundaries. Record exact fixture, provider rehearsal,
-rollback and release evidence before marking M17 complete.
+execution and recovery boundaries.

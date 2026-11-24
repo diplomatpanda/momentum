@@ -95,7 +95,7 @@ parallel first tasks and release evidence. Each linked brief records its scope a
 | [M13 · Quest planning](docs/planning/m13-quest-planning.md) | **Complete.** Dependencies, grouping, reviewed templates, one-date recurrence and Portfolio planning are live. |
 | [M15 · UX and accessibility](docs/planning/m15-ux-accessibility.md) | Complete five core journeys with touch, keyboard or assistive technology. |
 | [M16 · Everyday friction](docs/planning/m16-friction.md) | **Complete.** Capture to a quest draft in one action, resume from Hideout, and open a pending review from its project. |
-| [M17 · Movement assistant](docs/planning/m17-movement.md) | The factual briefing and guide history are live. Reviewed coordinator proposals remain open. |
+| [M17 · Movement assistant](docs/planning/m17-movement.md) | **Complete.** Guide, written Briefing, and reviewed Coordinator are live on Unraid. |
 | [M18 · Harness evaluation](docs/planning/m18-harness-evaluation.md) | **Fixture evaluation complete.** Hermes and Octop runtime qualification is deferred for research, drafting and planning. |
 | [M19 · Contextual RPG experiences](docs/planning/m19-magic.md) | Complete. Factual suggestions, return summaries, completion trails, and quiet states are live. Disposable concurrency and recovery checks passed. |
 | [M20 · Portability and recovery](docs/planning/m20-portability.md) | Recover a representative project and follow its sources after moving it. |
