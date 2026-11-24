@@ -9,12 +9,15 @@ import test from "node:test";
 import { withDisposableDatabase } from "./disposable-database.mjs";
 import {
   exportSelectedBundle,
+  expectedMigrations,
+  PEOPLE_FOLLOW_UP_MIGRATION,
   restoreSelectedBundle,
   validateSelectedBundle,
 } from "../scripts/m20-selection.mjs";
 import { digestRecovery } from "../scripts/m20-selection-contract.mjs";
 
 const migration = "0038_generated_collection_persistence";
+const followUpMigration = PEOPLE_FOLLOW_UP_MIGRATION;
 const makeJiti = () =>
   createJiti(fileURLToPath(import.meta.url), {
     moduleCache: false,
@@ -51,6 +54,8 @@ async function seedWorkspace(sql, asset) {
     project: randomUUID(),
     quest: randomUUID(),
     person: randomUUID(),
+    interaction: randomUUID(),
+    interactionVersion: randomUUID(),
   };
   await addNote(
     sql,
@@ -97,6 +102,44 @@ async function seedWorkspace(sql, asset) {
   await sql`INSERT INTO person_relationships
     (id,request_id,person_id,library_item_id,version,created_at,updated_at)
     VALUES(${randomUUID()},${randomUUID()},${ids.person},${ids.generated},1,now(),now())`;
+  const [followUpSchema] = await sql`
+    SELECT to_regclass('public.person_follow_up_actions') AS name
+  `;
+  await sql.begin(async (tx) => {
+    if (followUpSchema.name)
+      await tx`SET LOCAL momentum.follow_up_writer = 'm25'`;
+    if (followUpSchema.name) {
+      await tx`INSERT INTO person_interactions
+        (id,owner_key,request_id,request_payload_hash,person_id,occurred_at,
+         summary,channel,follow_up_on,source_item_id,source_item_version,version,
+         created_at,updated_at,follow_up_status,follow_up_snoozed_until,
+         follow_up_completed_at)
+        VALUES(${ids.interaction},'local',${randomUUID()},${digestRecovery("Dated legacy interaction")},
+          ${ids.person},'2026-11-20T12:00:00Z','Dated legacy interaction','note',
+          '2026-11-30',NULL,NULL,1,now(),now(),'pending',NULL,NULL)`;
+      await tx`INSERT INTO person_interaction_versions
+        (id,owner_key,interaction_id,version,occurred_at,summary,channel,
+         follow_up_on,source_item_id,source_item_version,recorded_at,
+         follow_up_status,follow_up_snoozed_until,follow_up_completed_at)
+        VALUES(${ids.interactionVersion},'local',${ids.interaction},1,
+          '2026-11-20T12:00:00Z','Dated legacy interaction','note','2026-11-30',
+          NULL,NULL,now(),'pending',NULL,NULL)`;
+    } else {
+      await tx`INSERT INTO person_interactions
+        (id,owner_key,request_id,request_payload_hash,person_id,occurred_at,
+         summary,channel,follow_up_on,source_item_id,source_item_version,version,
+         created_at,updated_at)
+        VALUES(${ids.interaction},'local',${randomUUID()},${digestRecovery("Dated legacy interaction")},
+          ${ids.person},'2026-11-20T12:00:00Z','Dated legacy interaction','note',
+          '2026-11-30',NULL,NULL,1,now(),now())`;
+      await tx`INSERT INTO person_interaction_versions
+        (id,owner_key,interaction_id,version,occurred_at,summary,channel,
+         follow_up_on,source_item_id,source_item_version,recorded_at)
+        VALUES(${ids.interactionVersion},'local',${ids.interaction},1,
+          '2026-11-20T12:00:00Z','Dated legacy interaction','note','2026-11-30',
+          NULL,NULL,now())`;
+    }
+  });
   await sql`INSERT INTO note_relations
     (id,request_id,caller_id,source_item_id,source_version,source_checksum,
      occurrence_locator,raw_target,relation_type,target_item_id,target_status,
@@ -231,6 +274,58 @@ async function seedWorkspace(sql, asset) {
   return { ids, manual, generated };
 }
 
+async function applyHeldPeopleFollowUpSchema(sql) {
+  const [installed] = await sql`
+    SELECT 1 FROM schema_migrations WHERE id = ${followUpMigration}
+  `;
+  if (installed) return;
+  const source = await readFile(
+    new URL(
+      "../held-migrations/0039_people_followups_privacy.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  await sql.unsafe(source);
+  await sql`
+    INSERT INTO schema_migrations (id) VALUES (${followUpMigration})
+  `;
+}
+
+async function cloneRecoveryBundle(source, destination, patchManifest) {
+  const manifest = JSON.parse(
+    await readFile(join(source, "manifest.json"), "utf8"),
+  );
+  await mkdir(join(destination, "attachments"), {
+    recursive: true,
+    mode: 0o700,
+  });
+  patchManifest(manifest);
+  await writeFile(
+    join(destination, "manifest.json"),
+    JSON.stringify(manifest, null, 2) + "\n",
+    { mode: 0o600 },
+  );
+  await writeFile(
+    join(destination, "records.jsonl"),
+    await readFile(join(source, "records.jsonl")),
+    { mode: 0o600 },
+  );
+  for (const attachment of manifest.attachments ?? []) {
+    const target = join(destination, attachment.path);
+    await mkdir(
+      join(destination, "attachments", attachment.sha256.slice(0, 2)),
+      {
+        recursive: true,
+        mode: 0o700,
+      },
+    );
+    await writeFile(target, await readFile(join(source, attachment.path)), {
+      mode: 0o600,
+    });
+  }
+}
+
 async function exportCollection({ root, source, collection, sourceAssets }) {
   const selectionFile = join(root, collection.id + ".selection.json");
   const output = join(root, collection.id);
@@ -277,6 +372,11 @@ test(
       await withDisposableDatabase(
         "momentum_m20_m23_source",
         async (source) => {
+          const activeMigrations = await expectedMigrations();
+          const hasFollowUpMigration =
+            activeMigrations.at(-1) === followUpMigration;
+          if (hasFollowUpMigration)
+            await applyHeldPeopleFollowUpSchema(source.sql);
           assert.equal(
             (
               await source.sql`SELECT 1 FROM schema_migrations WHERE id = ${migration}`
@@ -390,6 +490,123 @@ test(
               );
             },
           );
+
+          if (hasFollowUpMigration) {
+            const legacySelectionFile = join(
+              root,
+              "legacy-person.selection.json",
+            );
+            const legacyExportRoot = join(root, "legacy-person");
+            const legacyAssets = join(root, "legacy-assets");
+            await mkdir(legacyAssets, { mode: 0o700 });
+            await writeFile(
+              legacySelectionFile,
+              JSON.stringify({ version: 1, personIds: [seeded.ids.person] }) +
+                "\n",
+              { mode: 0o600 },
+            );
+            await exportSelectedBundle({
+              selectionFile: legacySelectionFile,
+              exportRoot: root,
+              output: legacyExportRoot,
+              assetRoot: sourceAssets,
+              databaseUrl: source.url,
+            });
+            const legacyPlan = await validateSelectedBundle(legacyExportRoot);
+            assert.deepEqual(
+              legacyPlan.manifest.sourceMigrations,
+              activeMigrations,
+            );
+            assert.ok(
+              legacyPlan.records.some(
+                (row) =>
+                  row.type === "person_interactions" &&
+                  row.data.id === seeded.ids.interaction,
+              ),
+            );
+            assert.ok(
+              legacyPlan.records.some(
+                (row) =>
+                  row.type === "person_interaction_versions" &&
+                  row.data.interaction_id === seeded.ids.interaction,
+              ),
+            );
+
+            const preM25Migrations = activeMigrations.slice(0, -1);
+            assert.equal(preM25Migrations.at(-1), migration);
+            const legacyBundle = join(root, "legacy-0038");
+            await cloneRecoveryBundle(
+              legacyExportRoot,
+              legacyBundle,
+              (manifest) => {
+                manifest.sourceMigrations = preM25Migrations;
+              },
+            );
+            const legacyPlanFromPublishedBundle =
+              await validateSelectedBundle(legacyBundle);
+            assert.deepEqual(
+              legacyPlanFromPublishedBundle.manifest.sourceMigrations,
+              preM25Migrations,
+            );
+
+            const gapBundle = join(root, "legacy-unrelated-gap");
+            await cloneRecoveryBundle(
+              legacyExportRoot,
+              gapBundle,
+              (manifest) => {
+                manifest.sourceMigrations = preM25Migrations.filter(
+                  (id) => id !== "0026_synthetic_import_ledger",
+                );
+              },
+            );
+            await assert.rejects(
+              () => validateSelectedBundle(gapBundle),
+              /unsupported recovery manifest or migration version/,
+            );
+
+            await withDisposableDatabase(
+              "momentum_m20_m23_legacy_0039",
+              async (destination) => {
+                await applyHeldPeopleFollowUpSchema(destination.sql);
+                assert.equal(
+                  (
+                    await destination.sql`SELECT 1 FROM schema_migrations WHERE id = ${followUpMigration}`
+                  ).length,
+                  1,
+                );
+                assert.equal(
+                  (
+                    await restoreSelectedBundle({
+                      sandbox: destination.restoreSandbox,
+                      bundleDirectory: legacyBundle,
+                      assetRoot: legacyAssets,
+                    })
+                  ).mode,
+                  "restored",
+                );
+                const [interaction] = await destination.sql`
+                SELECT follow_up_status FROM person_interactions
+                WHERE id = ${seeded.ids.interaction}
+              `;
+                assert.equal(interaction.follow_up_status, "pending");
+                const [snapshot] = await destination.sql`
+                SELECT follow_up_status FROM person_interaction_versions
+                WHERE interaction_id = ${seeded.ids.interaction}
+              `;
+                assert.equal(snapshot.follow_up_status, "pending");
+                assert.equal(
+                  (
+                    await restoreSelectedBundle({
+                      sandbox: destination.restoreSandbox,
+                      bundleDirectory: legacyExportRoot,
+                      assetRoot: legacyAssets,
+                    })
+                  ).mode,
+                  "replay",
+                );
+              },
+            );
+          }
 
           const manualExport = await exportCollection({
             root,
