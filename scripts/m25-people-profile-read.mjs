@@ -152,7 +152,9 @@ function snakeToCamelRow(row) {
   return Object.fromEntries(
     Object.entries(value).map(([key, entry]) => [
       key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase()),
-      entry,
+      typeof entry === "string" && key.endsWith("_at")
+        ? entry.replace(/\+00:00$/, "Z")
+        : entry,
     ]),
   );
 }
@@ -315,6 +317,7 @@ export async function readSelectedPeopleGraph(
   if (typeof includePrivateContacts !== "boolean")
     fail("invalid_contact_mode", "private contact mode must be boolean");
   return sql.begin("isolation level repeatable read read only", async (tx) => {
+    await tx`SELECT set_config('TimeZone', 'UTC', true)`;
     await assertUnsupportedHistory(tx, ids);
     const people = await tx`
         SELECT id, owner_key, request_id, display_name, normalized_display_name,
