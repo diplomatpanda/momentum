@@ -5,6 +5,7 @@ import type { RunScope } from "./types";
 import { isMovementLiveRunKind } from "../lib/movement-execution";
 import { readMovementSources } from "../lib/db/movement-sources";
 import { readMovementTarget } from "../lib/db/movement-sources";
+import { MOVEMENT_MAX_BYTES } from "../lib/movement-contract";
 import {
   guidePeopleContextMatches,
   readGuidePeopleContext,
@@ -137,7 +138,7 @@ function parsePeopleContext(value: unknown, runKind: RunScope["kind"]): GuidePeo
         SHA256.test(item.checksum) &&
         typeof item.occurredAt === "string" &&
         typeof item.body === "string" &&
-        Buffer.byteLength(item.body, "utf8") <= 8192
+        Buffer.byteLength(item.body, "utf8") <= MOVEMENT_MAX_BYTES
       );
     });
   if (
@@ -164,7 +165,7 @@ function parsePeopleContext(value: unknown, runKind: RunScope["kind"]): GuidePeo
     !(p.organization === null || typeof p.organization === "string")
   )
     return null;
-  return {
+  const parsed: GuidePeopleContext = {
     person: {
       id: p.id.toLowerCase(),
       version: Number(p.version),
@@ -189,6 +190,9 @@ function parsePeopleContext(value: unknown, runKind: RunScope["kind"]): GuidePeo
       body: String(item.body),
     })),
   };
+  return Buffer.byteLength(JSON.stringify(parsed), "utf8") <= MOVEMENT_MAX_BYTES
+    ? parsed
+    : null;
 }
 
 export function parseScope(value: unknown): RunScope | null {

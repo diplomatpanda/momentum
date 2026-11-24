@@ -27,6 +27,29 @@ type Detail = {
       kind: string;
       href?: string;
     }[];
+    peopleContext?: {
+      person: {
+        id: string;
+        version: number;
+        checksum: string;
+        displayName: string;
+        organization: string | null;
+      };
+      interactions: {
+        id: string;
+        version: number;
+        checksum: string;
+        occurredAt: string;
+        body: string;
+      }[];
+      followUps: {
+        id: string;
+        version: number;
+        checksum: string;
+        occurredAt: string;
+        body: string;
+      }[];
+    } | null;
   };
   artifact: { body: string; checksum: string } | null;
   workerAvailable: boolean;
@@ -144,6 +167,37 @@ export function MovementRun({ runId }: { runId: string }) {
               </strong>
               <p>{source.body}</p>
               {source.href && <Link href={source.href}>Open source</Link>}
+            </article>
+          ))}
+        </section>
+      )}
+      {detail.request.peopleContext && (
+        <section
+          className="panel movement-sources"
+          aria-labelledby="movement-people-title"
+        >
+          <h2 id="movement-people-title">Selected People context</h2>
+          <article>
+            <strong>
+              {detail.request.peopleContext.person.displayName} · v
+              {detail.request.peopleContext.person.version}
+            </strong>
+            <p>
+              {detail.request.peopleContext.person.organization ??
+                "No organization recorded."}
+            </p>
+            <small>
+              Person checksum · {detail.request.peopleContext.person.checksum}
+            </small>
+          </article>
+          {[
+            ...detail.request.peopleContext.interactions,
+            ...detail.request.peopleContext.followUps,
+          ].map((summary) => (
+            <article key={`people:${summary.id}`}>
+              <strong>Approved summary · v{summary.version}</strong>
+              <p>{summary.body}</p>
+              <small>Evidence checksum · {summary.checksum}</small>
             </article>
           ))}
         </section>

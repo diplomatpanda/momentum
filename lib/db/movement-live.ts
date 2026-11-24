@@ -178,7 +178,9 @@ async function preflightTx(
   else if (unresolved.length || peopleRead.unresolved.length)
     reason = "Review the selected sources and People context again.";
   else if (estimatedBytes > MOVEMENT_MAX_BYTES)
-    reason = "Choose less source material for this request.";
+    reason = peopleRead.context
+      ? "Selected People context exceeds the 32 KiB Guide limit."
+      : "Choose less source material for this request.";
   if (!reason) {
     try {
       await assertMovementSchema(tx);
@@ -452,6 +454,7 @@ export async function getLiveMovementDetail(id: string) {
         requestId: String(row.logical_request_id),
         question: String(row.question),
         sources: scope.guideSources,
+        peopleContext: scope.peopleContext ?? null,
         target: scope.movement.target,
         createdAt: date(row.request_created_at),
       },

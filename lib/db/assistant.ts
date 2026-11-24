@@ -255,15 +255,21 @@ async function preflightTx(tx: Tx, input: GuideInput): Promise<GuidePreflight> {
     fingerprint,
     requestId: input.requestId,
     question: input.question.trim(),
-    destination: mock?.available && (!peopleRead.context || peopleGrant)
+    destination:
+      mock?.available &&
+      (!peopleRead.context || peopleGrant) &&
+      estimatedBytes <= MAX_BYTES
       ? { id: "mock", name: MOCK_HARNESS.name, available: true }
       : {
           id: "mock",
           name: MOCK_HARNESS.name,
           available: false,
-          reason: peopleRead.context && !peopleGrant
-            ? "Enable People access for Guide before sending."
-            : (mock?.reason ?? "The worker is unavailable."),
+          reason:
+            peopleRead.context && estimatedBytes > MAX_BYTES
+              ? "Selected People context exceeds the 32 KiB Guide limit."
+              : peopleRead.context && !peopleGrant
+                ? "Enable People access for Guide before sending."
+                : (mock?.reason ?? "The worker is unavailable."),
         },
     movement: {
       id: String(movement.id),

@@ -7,6 +7,7 @@ import {
   guidePeopleContextMatches,
   guidePeopleSelectionMatchesContext,
 } from "../lib/db/people-agent-context.ts";
+import { parseScope } from "../worker-dist/worker/scope.js";
 
 const imports = createJiti(fileURLToPath(import.meta.url), {
   alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
@@ -110,5 +111,53 @@ test("People context survives JSONB key reordering and detects stale evidence", 
       original,
     ),
     false,
+  );
+});
+
+test("worker uses the shared Movement byte limit instead of an 8 KiB summary cap", () => {
+  const personId = id();
+  const interactionId = id();
+  const base = {
+    kind: "assistant_guide_live",
+    goal: "Remember this",
+    questTitle: "Movement guide",
+    questNotes: null,
+    items: [],
+    capabilityIds: ["read_library", "read_people", "write_draft"],
+    guideSources: [],
+    movement: { agentVersion: 1, destination: "opencode", target: null },
+  };
+  const within = {
+    ...base,
+    peopleContext: {
+      person: {
+        id: personId,
+        version: 1,
+        checksum: "a".repeat(64),
+        displayName: "Ada",
+        organization: null,
+      },
+      interactions: [
+        {
+          id: interactionId,
+          version: 1,
+          checksum: "b".repeat(64),
+          occurredAt: "2026-11-24T12:00:00.000Z",
+          body: "x".repeat(9000),
+        },
+      ],
+      followUps: [],
+    },
+  };
+  assert.ok(parseScope(within));
+  assert.equal(
+    parseScope({
+      ...within,
+      peopleContext: {
+        ...within.peopleContext,
+        interactions: [{ ...within.peopleContext.interactions[0], body: "x".repeat(33_000) }],
+      },
+    }),
+    null,
   );
 });
