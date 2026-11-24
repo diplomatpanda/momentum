@@ -23,7 +23,8 @@ import {
   permissionSnapshotChecksum,
   receiptChecksum,
   stableJson,
-} from "../m26-synthetic-import";
+  // @ts-expect-error The packaged Node 22 restore CLI imports this module directly.
+} from "../m26-synthetic-import.ts";
 
 const AUTHORITATIVE_PERMISSION_CHECKSUM = permissionSnapshotChecksum(
   M26_SYNTHETIC_PERMISSION_SNAPSHOT,

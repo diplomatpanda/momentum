@@ -127,6 +127,14 @@ async function inspectDestination(tx, registry, state, records) {
     throw new Error(
       "disposable recovery destination contains active runner state",
     );
+  if (
+    (
+      await tx`SELECT 1 FROM import_batches WHERE lease_owner IS NOT NULL OR lease_expires_at IS NOT NULL LIMIT 1`
+    ).length
+  )
+    throw new Error(
+      "disposable recovery destination contains active import lease",
+    );
   return { replay: !exactBaseline && exactReplay, replacements };
 }
 
@@ -278,6 +286,18 @@ async function insertRecords(tx, registry, records, replacements) {
       WHERE id=${id} AND state='applying'`;
 }
 
+async function assertRestoredImports(tx, records) {
+  const batches = records.filter(({ type }) => type === "import_batches");
+  if (!batches.length) return;
+  const { assertSyntheticAppliedBatchProofInTransaction } =
+    await import("../lib/db/m26-import.ts");
+  for (const { data } of batches)
+    await assertSyntheticAppliedBatchProofInTransaction(tx, {
+      batchId: data.id,
+      expectedApplyReceiptChecksum: data.apply_receipt_checksum,
+    });
+}
+
 export async function restoreRecoveryBundle({
   sandbox,
   bundleDirectory,
@@ -301,6 +321,7 @@ export async function restoreRecoveryBundle({
     );
     if (!destination.replay)
       await insertRecords(tx, registry, ordered, destination.replacements);
+    await assertRestoredImports(tx, ordered);
     await tx`SET CONSTRAINTS ALL IMMEDIATE`;
     await publishAssets(assetRoot, validated, assets);
     return {

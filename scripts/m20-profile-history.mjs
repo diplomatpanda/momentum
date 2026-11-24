@@ -214,6 +214,8 @@ export const historyProfiles = [
     ],
     validate(row) {
       requireChecksum(row.receipt_checksum);
+      if (row.operation !== "apply")
+        throw new Error("selected applied imports require apply receipts only");
     },
   },
   {

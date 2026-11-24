@@ -98,6 +98,15 @@ export async function readRelatedRecoveryGraph(tx, registry, initialSelection) {
     `;
     if (activeRuns.length)
       throw new Error("selected recovery has pending runner cleanup");
+    const importIds = ids(records, "import_batches");
+    const activeImports = await tx`
+      SELECT 1 FROM import_batches WHERE owner_key='local'
+        AND id=ANY(${importIds}::uuid[])
+        AND (lease_owner IS NOT NULL OR lease_expires_at IS NOT NULL)
+      LIMIT 1
+    `;
+    if (activeImports.length)
+      throw new Error("selected recovery has active import lease");
     const discovered = await associatedIds(tx, records);
     const expanded = { ...selection };
     let changed = false;

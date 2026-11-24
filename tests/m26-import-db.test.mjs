@@ -14,6 +14,7 @@ import {
   restoreSelectedBundle,
   validateSelectedBundle,
 } from "../scripts/m20-selection.mjs";
+import { canonicalJson } from "../scripts/m20-canonical-json.mjs";
 import {
   createDisposableDatabase,
   withDisposableDatabase,
@@ -1084,9 +1085,52 @@ test(
           assert.equal(validated.recordsSha256, exported.recordsSha256);
           assert.equal(validated.manifest.attachments.length, 1);
 
+          const damaged = path.join(recoveryRoot, "damaged");
+          await fs.cp(output, damaged, { recursive: true });
+          const records = structuredClone(validated.records);
+          const entry = records.find(
+            ({ type }) => type === "import_ledger_entries",
+          );
+          entry.data.before_snapshot = {
+            ...entry.data.before_snapshot,
+            absenceReason: "synthetic proof changed",
+          };
+          entry.sha256 = createHash("sha256")
+            .update(
+              canonicalJson({
+                type: entry.type,
+                id: entry.id,
+                data: entry.data,
+              }),
+            )
+            .digest("hex");
+          const recordsText = records.map(canonicalJson).join("\n") + "\n";
+          await fs.writeFile(path.join(damaged, "records.jsonl"), recordsText);
+          await fs.writeFile(
+            path.join(damaged, "manifest.json"),
+            JSON.stringify({
+              ...validated.manifest,
+              recordsSha256: createHash("sha256")
+                .update(recordsText)
+                .digest("hex"),
+            }),
+          );
+
           await withDisposableDatabase(
             "momentum_m20_selected_import",
             async ({ restoreSandbox, sql: restored }) => {
+              await assert.rejects(
+                restoreSelectedBundle({
+                  sandbox: restoreSandbox,
+                  bundleDirectory: damaged,
+                  assetRoot: targetAssets,
+                }),
+                (error) => error?.code === "incomplete-apply-proof",
+              );
+              const [empty] =
+                await restored`SELECT count(*)::int AS count FROM import_batches`;
+              assert.equal(empty.count, 0);
+              assert.deepEqual(await fs.readdir(targetAssets), []);
               const firstRestore = await restoreSelectedBundle({
                 sandbox: restoreSandbox,
                 bundleDirectory: output,
