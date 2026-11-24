@@ -14,6 +14,7 @@ import {
 } from "../../../../../../lib/db/http";
 import {
   AssetStorageError,
+  closeVerifiedAsset,
   isSafeInlineMediaType,
   openPublishedAsset,
   streamVerifiedAsset,
@@ -46,15 +47,20 @@ export async function GET(request: Request, context: Context) {
     const contentType = inline
       ? attachment.detectedMediaType
       : "application/octet-stream";
+    const headers = {
+      "Content-Type": contentType,
+      "Content-Length": String(asset.byteSize),
+      "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${attachment.checksumSha256}"`,
+      "Cache-Control": "private, no-store, no-transform",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    };
+    if (request.method === "HEAD") {
+      await closeVerifiedAsset(asset);
+      return new Response(null, { headers });
+    }
     return new Response(streamVerifiedAsset(asset, request.signal), {
-      headers: {
-        "Content-Type": contentType,
-        "Content-Length": String(asset.byteSize),
-        "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${attachment.checksumSha256}"`,
-        "Cache-Control": "private, no-store, no-transform",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-      },
+      headers,
     });
   } catch (error) {
     if (

@@ -85,6 +85,16 @@ test("attachment delivery preserves archived sources and fails closed for bad by
       "x-content-type-options": "nosniff",
     });
     expect(Buffer.from(await delivered.body())).toEqual(Buffer.from(bytes));
+    const head = await request.fetch(
+      `/api/library/${item.id}/attachments/${attachmentId}`,
+      { method: "HEAD" },
+    );
+    expect(head.status()).toBe(200);
+    expect(head.headers()).toMatchObject({
+      "content-type": "image/png",
+      "content-length": String(bytes.byteLength),
+    });
+    expect(await head.body()).toHaveLength(0);
 
     const archived = await request.patch(`/api/library/${item.id}`, {
       data: { version: item.version, status: "archived" },

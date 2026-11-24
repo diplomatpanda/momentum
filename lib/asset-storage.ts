@@ -420,7 +420,7 @@ async function openVerifiedAsset(
   }
 }
 
-async function closeVerifiedAsset(asset: VerifiedAsset) {
+export async function closeVerifiedAsset(asset: VerifiedAsset) {
   await asset.handle.close().catch(() => undefined);
 }
 
