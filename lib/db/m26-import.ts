@@ -1280,8 +1280,23 @@ export async function assertSyntheticAppliedBatchProofInTransaction(
   }[] = [];
   let applyLeaseFence = 0;
   for (const entry of entryRows) {
+    let applyStatus = entry.status;
+    if (entry.status === "rolled_back" || entry.status === "conflict") {
+      const inverseReceipts = await tx.unsafe<{ result: string }[]>(
+        "SELECT result FROM import_operation_receipts WHERE batch_id=$1 AND operation='rollback' AND entry_id=$2 AND sequence=$3",
+        [input.batchId, entry.id, entry.sequence],
+      );
+      if (
+        inverseReceipts.length !== 1 ||
+        !["retired", "archived", "skipped", "conflict"].includes(
+          inverseReceipts[0].result,
+        )
+      )
+        throw new SyntheticImportLeaseError("batch-conflict");
+      applyStatus = "committed";
+    }
     if (
-      !["committed", "unchanged", "unresolved"].includes(entry.status) ||
+      !["committed", "unchanged", "unresolved"].includes(applyStatus) ||
       !entry.operation_receipt_checksum
     )
       throw new SyntheticImportLeaseError("incomplete-apply-proof");
@@ -1352,7 +1367,7 @@ export async function assertSyntheticAppliedBatchProofInTransaction(
       entryId: entry.id,
       requestId: receipt.request_id,
       result: receipt.result,
-      status: entry.status,
+      status: applyStatus,
       beforeFingerprint,
       afterFingerprint,
       beforeSnapshot: entry.before_snapshot!,

@@ -162,8 +162,29 @@ test(
       await assert.rejects(
         database.sql.begin((tx) =>
           tx.unsafe(
-            "UPDATE import_operation_receipts SET result='skipped' WHERE batch_id=$1 AND operation='apply' AND entry_id=$2",
-            [state.plan.batch.id, state.note.id],
+            `WITH copied AS (
+               INSERT INTO import_ledger_entries
+                 (id,batch_id,sequence,source_key,entry_kind,source_path,
+                  source_checksum,planned_fingerprint,decision,status)
+               SELECT $1,batch_id,999,source_key || ':constraint',entry_kind,
+                      source_path,source_checksum,planned_fingerprint,decision,status
+                 FROM import_ledger_entries
+                WHERE batch_id=$2 AND id=$3
+               RETURNING batch_id,id,sequence
+             )
+             INSERT INTO import_operation_receipts
+               (id,batch_id,sequence,entry_id,operation,request_id,
+                result,receipt_checksum)
+             SELECT $4,batch_id,sequence,id,'apply',$5,'skipped',$6
+               FROM copied`,
+            [
+              randomUUID(),
+              state.plan.batch.id,
+              state.note.id,
+              randomUUID(),
+              randomUUID(),
+              "a".repeat(64),
+            ],
           ),
         ),
         /check|violates/i,
