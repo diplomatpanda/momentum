@@ -266,6 +266,14 @@ export async function applyFollowUpAction(
   return sql.begin(async (tx) => {
     await tx.unsafe("SET LOCAL momentum.follow_up_writer='m25'");
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${input.requestId}, 25))`;
+    const receipt = await readReceipt(tx, input.requestId);
+    if (
+      receipt &&
+      (receipt.owner_key !== ownerKey ||
+        receipt.person_id !== input.personId ||
+        receipt.interaction_id !== input.interactionId)
+    )
+      throw new InteractionConflictError("request_conflict");
     const [person] = await tx`
       SELECT id FROM people WHERE id=${input.personId} AND owner_key=${ownerKey}
       FOR UPDATE
@@ -279,7 +287,6 @@ export async function applyFollowUpAction(
     );
     if (!current || current.personId !== input.personId) return null;
 
-    const receipt = await readReceipt(tx, input.requestId);
     if (receipt) {
       const snapshot = await readSnapshot(
         tx,

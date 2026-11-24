@@ -185,6 +185,11 @@ test(
             }),
           /version_conflict/i,
         );
+        await assert.rejects(
+          () =>
+            applyFollowUpAction({ ...request, interactionId: randomUUID() }),
+          /request_conflict/i,
+        );
         const rescheduled = await applyFollowUpAction({
           ownerKey: "local",
           personId,

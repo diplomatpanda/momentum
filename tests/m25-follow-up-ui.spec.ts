@@ -107,7 +107,7 @@ test("renders and completes an overdue next action at phone and desktop widths",
   for (const width of [393, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     const { violations } = await new AxeBuilder({ page })
-      .include("#people-follow-ups")
+      .include('[aria-labelledby="next-action-title"]')
       .analyze();
     expect(violations).toEqual([]);
   }
