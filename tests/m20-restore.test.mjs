@@ -33,7 +33,22 @@ async function tempDirectory() {
 // profiles must remove the promoted M17 compatibility layer as well as its
 // later tables, otherwise exact migration/table inventory checks see a
 // reachable 0033/0034 schema in an intended pre-M17 target.
+async function removeM26ProofSchema(sql) {
+  await sql`DROP TABLE IF EXISTS import_rollback_receipt_proofs CASCADE`;
+  await sql`DROP TABLE IF EXISTS import_rollback_authorizations CASCADE`;
+  await sql`DROP TABLE IF EXISTS import_apply_receipt_proofs CASCADE`;
+  await sql`
+    DELETE FROM schema_migrations
+     WHERE id IN (
+       '0029_synthetic_import_apply_proof',
+       '0031_synthetic_rollback_admission',
+       '0032_synthetic_rollback_receipt_proof'
+     )
+  `;
+}
+
 async function removeMovementCoordinatorSchema(sql) {
+  await removeM26ProofSchema(sql);
   await sql`DROP TRIGGER IF EXISTS m17_coordinator_accepted_run_guard ON agent_runs`;
   await sql`DROP TRIGGER IF EXISTS m17_coordinator_acceptance_event_guard ON run_events`;
   await sql`DROP INDEX IF EXISTS agent_runs_open_live_assistant_idx`;
