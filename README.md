@@ -52,6 +52,23 @@ Open a ready quest or a companion's profile to assign a run. Choose a harness, e
 
 The [OpenCode runner guide](ops/opencode/README.md) covers local inference and the OpenCode Go overlay, model configuration, diagnostics, and loopback acceptance tests. OpenCode 1.19.3 supports scoped drafting and source summaries. The Go option sends the displayed assignment context through a dedicated inference gateway. Codex drafting uses the [on-demand workstation runner](ops/workstation/README.md).
 
+## Review a Movement request
+
+Open **Movement** from Hideout. In Guide, choose the saved records that should
+support an answer. In Briefing, review the facts that should be summarized.
+Hideout's **Local briefing** refresh still reads only the workspace. In
+Coordinator, describe the goal and choose where proposed work would go.
+
+Review the exact selected text and OpenCode destination before sending.
+Accepted briefings remain in Movement history and show when a source has
+changed. In a Coordinator result, edit the draft, select the workspace
+changes, accept the reviewed selection, then apply it. Starting an assignment
+requires its own review in Quests.
+
+Live sends require `MOMENTUM_ENABLE_MOVEMENT_LIVE=1` and a healthy isolated
+OpenCode runner. The [Movement decision record](docs/adr/0029-movement-live-review.md)
+describes execution, rollback, and backup boundaries.
+
 ## Review fixture states
 
 Select **Demo** or open `/fixtures`. Each example has its own link, screen picker, Search, Capture, and **Reset example**. Example changes are isolated from your saved Library. Reset, reload, or open another example to start again.

@@ -16,7 +16,9 @@ const env = Object.fromEntries(
 
 function node(args, overrides) {
   execFileSync(process.execPath, args, {
-    env: { ...env, ...overrides },
+    // Fixtures use different Jiti interop modes for the same TypeScript modules.
+    // Keep one test process's generated modules out of the next test's cache.
+    env: { ...env, ...overrides, JITI_FS_CACHE: "0" },
     stdio: "inherit",
   });
 }
@@ -67,6 +69,7 @@ async function integrationChecks() {
     assert.equal(Math.floor(Number(version.server_version_num) / 10000), 17);
     npm("run", "build");
     npm("run", "test:storage");
+    npm("run", "test:movement");
     npm("run", "test:worker");
 
     assetRoot = await mkdtemp(join(tmpdir(), "momentum-verify-assets-"));
@@ -146,6 +149,7 @@ try {
       "tests/m20-export.test.mjs",
       "tests/m20-owner-export-container.test.mjs",
       "tests/m13-recurrence-profile.test.mjs",
+      "tests/m17-live-movement.test.mjs",
       "tests/performance-benchmark.mjs",
     ]);
     console.log(

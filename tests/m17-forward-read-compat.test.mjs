@@ -32,9 +32,14 @@ test(
               params: Promise.resolve({ id }),
             });
           const { sql } = fixture;
-          await sql`ALTER TABLE assistant_requests DROP CONSTRAINT assistant_requests_kind_check`;
+          await sql`ALTER TABLE assistant_requests
+            DROP CONSTRAINT assistant_requests_kind_check,
+            DROP CONSTRAINT assistant_requests_destination_kind_check,
+            DROP CONSTRAINT assistant_requests_movement_scope_check`;
           await sql`ALTER TABLE agent_runs DROP CONSTRAINT agent_runs_run_kind_check,
-          DROP CONSTRAINT agent_runs_kind_target_check`;
+          DROP CONSTRAINT agent_runs_kind_target_check,
+          DROP CONSTRAINT agent_runs_assistant_kind_fk,
+          DROP CONSTRAINT agent_runs_assistant_adapter_check`;
           const [movement] =
             await sql`SELECT id FROM agents WHERE template_id='movement'`;
           const knownRequest = randomUUID();

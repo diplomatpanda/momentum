@@ -355,6 +355,8 @@ test(
           "0026_synthetic_import_ledger",
           "0027_portfolio",
           "0028_recurrence",
+          "0033_m17_coordinator_schema",
+          "0034_m17_coordinator_apply_receipts",
           "0036_gallery_occurrences",
         ].sort(),
       );

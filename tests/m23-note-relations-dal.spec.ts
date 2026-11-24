@@ -6,7 +6,18 @@ import {
   type APIRequestContext,
   type Page,
 } from "@playwright/test";
+import { createJiti } from "jiti";
 import { isLocalTestTarget } from "./local-test-target";
+
+function loadNoteRelationDal() {
+  // The fixture calls the DAL from a Playwright worker outside Next.js.
+  const jiti = createJiti(__filename, {
+    alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
+  });
+  return jiti.import<typeof import("../lib/db/note-relations")>(
+    "../lib/db/note-relations.ts",
+  );
+}
 
 test.beforeEach(async ({ baseURL }) => {
   test.skip(
@@ -58,7 +69,7 @@ test("relation DAL replays, CAS-updates, reports stale source and hides retired 
     listForwardNoteRelations,
     retireNoteRelation,
     NoteRelationConflictError,
-  } = await import("../lib/db/note-relations");
+  } = await loadNoteRelationDal();
   const source = await createItem(request, "[[Target#Garden|read this]]\n");
   const target = await createItem(request, "# Garden\nbody\n^garden-block\n");
   const input = {
@@ -168,7 +179,7 @@ test("browser note graph navigates forward links and backlinks with truthful sta
   request,
 }) => {
   const { createNoteRelation, retireNoteRelation } =
-    await import("../lib/db/note-relations");
+    await loadNoteRelationDal();
   const source = await createItem(
     request,
     `Source body ${randomUUID()}\n[[M23 target#Garden|read this]]\n`,

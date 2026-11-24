@@ -84,5 +84,17 @@ fixture supplied a populated history. All seven services were
 healthy, the prior Portfolio revision remained available for rollback,
 and both backup restore drills passed. The browser smoke was read-only.
 
-Durable coordinator admission and reviewed proposal application are
-still in development. Their fixtures use MockAdapter.
+At that release, durable Coordinator admission and reviewed proposal
+application were still in development.
+
+### Live Movement closeout
+
+The candidate adds reviewed OpenCode sends for all three modes. Guide reads
+the selected context and Briefing keeps the local factual panel alongside a
+separately reviewed written draft. Coordinator supports new projects and
+quests, selected text and estimate edits, and prerequisite additions. It uses
+separate draft edits, selection preview, acceptance and apply commands.
+
+The [review decision](../adr/0029-movement-live-review.md) describes the
+execution and recovery boundaries. Record exact fixture, provider rehearsal,
+rollback and release evidence before marking M17 complete.

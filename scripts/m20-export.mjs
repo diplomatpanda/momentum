@@ -9,6 +9,8 @@ import {
 } from "node:fs/promises";
 import { dirname, join, parse, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { canonicalJson } from "./m20-canonical-json.mjs";
+export { canonicalJson } from "./m20-canonical-json.mjs";
 
 export const FORMAT = "momentum-portable-export";
 export const SCHEMA_VERSION = 3;
@@ -316,27 +318,6 @@ const timestamps = {
 
 export function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
-}
-
-function sortedKeys(value) {
-  return Object.keys(value).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-}
-
-export function canonicalJson(value) {
-  if (value === null) return "null";
-  if (typeof value === "string") return JSON.stringify(value);
-  if (typeof value === "boolean") return value ? "true" : "false";
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new Error("nonfinite JSON number");
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (typeof value === "object") {
-    return `{${sortedKeys(value)
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
-      .join(",")}}`;
-  }
-  throw new Error("unsupported JSON value");
 }
 
 function assertExactKeys(value, expected, label) {

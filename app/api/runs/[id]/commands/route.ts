@@ -7,6 +7,8 @@ import {
 import { readRunCommand } from "../../../../../lib/run-input";
 import { getRunKind } from "../../../../../lib/db/enrichment-runs";
 import { commandAssistantRun } from "../../../../../lib/db/assistant";
+import { commandLiveMovement } from "../../../../../lib/db/movement-live";
+import { movementModeForRun } from "../../../../../lib/movement-contract";
 
 export async function POST(
   request: Request,
@@ -19,8 +21,13 @@ export async function POST(
     return Response.json({ error: "Simulation not found." }, { status: 404 });
   try {
     const input = readRunCommand(await request.json().catch(() => null));
-    if ((await getRunKind(id)) === "assistant_guide") {
+    const kind = await getRunKind(id);
+    if (kind === "assistant_guide") {
       const run = await commandAssistantRun(id, input);
+      return Response.json({ run });
+    }
+    if (movementModeForRun(kind)) {
+      const run = await commandLiveMovement(id, input);
       return Response.json({ run });
     }
     const run = await commandSimulation(id, input);

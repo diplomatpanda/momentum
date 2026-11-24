@@ -1,8 +1,10 @@
 import type { Sql } from "postgres";
-import { createHash } from "node:crypto";
 import { allowsHarnessCapability } from "../lib/agent-policy";
 import type { CompanionInstructions } from "../lib/harness";
 import type { RunScope } from "./types";
+import { isMovementLiveRunKind } from "../lib/movement-execution";
+import { readMovementSources } from "../lib/db/movement-sources";
+import { readMovementTarget } from "../lib/db/movement-sources";
 
 function companion(value: unknown): CompanionInstructions | undefined {
   if (!value || typeof value !== "object") return;
@@ -20,6 +22,86 @@ function companion(value: unknown): CompanionInstructions | undefined {
       instructions: row.instructions,
       specialties: row.specialties,
     };
+}
+
+const UUID_V4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SHA256 = /^[0-9a-f]{64}$/;
+const MOVEMENT_SOURCE_KINDS = [
+  "library",
+  "project",
+  "project_checkpoint",
+  "quest",
+  "run",
+] as const;
+
+function sourceAllowedForKind(runKind: RunScope["kind"], sourceKind: string) {
+  if (runKind === "assistant_coordinator")
+    return (
+      sourceKind === "library" ||
+      sourceKind === "project_checkpoint" ||
+      sourceKind === "quest"
+    );
+  if (runKind === "assistant_guide_live" || runKind === "assistant_briefing")
+    return MOVEMENT_SOURCE_KINDS.includes(
+      sourceKind as (typeof MOVEMENT_SOURCE_KINDS)[number],
+    );
+  return sourceKind === "library" || sourceKind === "project_checkpoint";
+}
+
+function parseGuideSources(value: unknown, runKind: RunScope["kind"]) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 5) return null;
+  const sources = value.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry))
+      return null;
+    const row = entry as Record<string, unknown>;
+    if (
+      Object.keys(row).some(
+        (key) =>
+          ![
+            "kind",
+            "id",
+            "version",
+            "checksum",
+            "title",
+            "body",
+            "href",
+          ].includes(key),
+      )
+    )
+      return null;
+    if (
+      typeof row.kind !== "string" ||
+      !sourceAllowedForKind(runKind, row.kind) ||
+      !UUID_V4.test(String(row.id)) ||
+      !Number.isSafeInteger(row.version) ||
+      Number(row.version) < 1 ||
+      typeof row.checksum !== "string" ||
+      !SHA256.test(row.checksum) ||
+      typeof row.title !== "string" ||
+      typeof row.body !== "string" ||
+      Buffer.byteLength(row.body, "utf8") > 32_768 ||
+      (runKind !== "assistant_guide" && typeof row.href !== "string") ||
+      (row.href !== undefined && typeof row.href !== "string")
+    )
+      return null;
+    return {
+      kind: row.kind as NonNullable<RunScope["guideSources"]>[number]["kind"],
+      id: String(row.id).toLowerCase(),
+      version: Number(row.version),
+      checksum: row.checksum,
+      title: row.title,
+      body: row.body,
+      ...(typeof row.href === "string" ? { href: row.href } : {}),
+    };
+  });
+  return sources.some((source) => source === null)
+    ? null
+    : sources.filter(
+        (source): source is NonNullable<RunScope["guideSources"]>[number] =>
+          source !== null,
+      );
 }
 
 export function parseScope(value: unknown): RunScope | null {
@@ -47,13 +129,36 @@ export function parseScope(value: unknown): RunScope | null {
     )
   )
     return null;
+  const kind =
+    record.kind === "library_enrichment"
+      ? "library_enrichment"
+      : record.kind === "assistant_guide"
+        ? "assistant_guide"
+        : isMovementLiveRunKind(record.kind)
+          ? record.kind
+          : "quest";
+  const guideSources = parseGuideSources(record.guideSources, kind);
+  if (guideSources === null || (isMovementLiveRunKind(kind) && !guideSources))
+    return null;
+  const movement =
+    record.movement && typeof record.movement === "object"
+      ? (record.movement as Record<string, unknown>)
+      : null;
+  const target =
+    movement?.target === null
+      ? null
+      : movement?.target && typeof movement.target === "object"
+        ? (movement.target as Record<string, unknown>)
+        : undefined;
+  if (
+    isMovementLiveRunKind(kind) &&
+    (typeof movement?.agentVersion !== "number" ||
+      movement.destination !== "opencode" ||
+      target === undefined)
+  )
+    return null;
   return {
-    kind:
-      record.kind === "library_enrichment"
-        ? "library_enrichment"
-        : record.kind === "assistant_guide"
-          ? "assistant_guide"
-          : "quest",
+    kind,
     ...(typeof record.contentItemId === "string"
       ? { contentItemId: record.contentItemId }
       : {}),
@@ -94,22 +199,29 @@ export function parseScope(value: unknown): RunScope | null {
     items: record.items as RunScope["items"],
     capabilityIds: record.capabilityIds,
     companion: companion(record.companion),
-    ...(Array.isArray(record.guideSources)
+    ...(guideSources ? { guideSources } : {}),
+    ...(isMovementLiveRunKind(kind) && movement
       ? {
-          guideSources: record.guideSources.filter(
-            (source): source is NonNullable<RunScope["guideSources"]>[number] =>
-              Boolean(source) &&
-              typeof source === "object" &&
-              ((source as Record<string, unknown>).kind === "library" ||
-                (source as Record<string, unknown>).kind ===
-                  "project_checkpoint") &&
-              typeof (source as Record<string, unknown>).id === "string" &&
-              typeof (source as Record<string, unknown>).version === "number" &&
-              typeof (source as Record<string, unknown>).checksum ===
-                "string" &&
-              typeof (source as Record<string, unknown>).title === "string" &&
-              typeof (source as Record<string, unknown>).body === "string",
-          ),
+          movement: {
+            agentVersion: Number(movement.agentVersion),
+            destination: "opencode" as const,
+            target:
+              target === null
+                ? null
+                : {
+                    kind: String(target?.kind) as
+                      "new_project" | "existing_project" | "standalone",
+                    ...(typeof target?.projectId === "string"
+                      ? { projectId: target.projectId }
+                      : {}),
+                    ...(typeof target?.version === "number"
+                      ? { version: target.version }
+                      : {}),
+                    ...(typeof target?.title === "string"
+                      ? { title: target.title }
+                      : {}),
+                  },
+          },
         }
       : {}),
     revisionNote:
@@ -130,10 +242,15 @@ export async function scopedPermissions(
   projectId: string | null,
   supported: readonly string[],
 ) {
-  const [agent] = await tx<{ enabled: boolean }[]>`
-    SELECT enabled FROM agents WHERE id=${run.agent_id} AND owner_key='local' FOR UPDATE
+  const [agent] = await tx<{ enabled: boolean; version: number }[]>`
+    SELECT enabled,version FROM agents WHERE id=${run.agent_id} AND owner_key='local' FOR UPDATE
   `;
   if (!agent?.enabled) return "The companion is unavailable.";
+  if (
+    isMovementLiveRunKind(run.run_kind) &&
+    (!scope.movement || Number(agent.version) !== scope.movement.agentVersion)
+  )
+    return "Movement changed since this request was reviewed.";
   const grants = await tx<{ capability_id: string }[]>`
     SELECT capability_id FROM agent_grants WHERE agent_id=${run.agent_id} AND enabled
   `;
@@ -144,7 +261,12 @@ export async function scopedPermissions(
   const enrichment =
     run.run_kind === "library_enrichment" ||
     scope.kind === "library_enrichment";
-  if (run.run_kind === "assistant_guide" || scope.kind === "assistant_guide") {
+  if (
+    run.run_kind === "assistant_guide" ||
+    scope.kind === "assistant_guide" ||
+    isMovementLiveRunKind(run.run_kind) ||
+    (scope.kind !== undefined && isMovementLiveRunKind(scope.kind))
+  ) {
     if (!run.assistant_request_id || !scope.guideSources)
       return "The Movement scope is missing its assistant request target.";
     if (
@@ -153,6 +275,12 @@ export async function scopedPermissions(
     )
       return "A required capability is not granted for the current Movement scope.";
     if (
+      isMovementLiveRunKind(run.run_kind) ||
+      isMovementLiveRunKind(scope.kind)
+    ) {
+      if (scope.items.length !== 0 || scope.guideSources.length > 5)
+        return "The Movement scope is invalid.";
+    } else if (
       scope.guideSources.length !==
       scope.items.length +
         scope.guideSources.filter(
@@ -160,33 +288,49 @@ export async function scopedPermissions(
         ).length
     )
       return "The Movement scope is invalid.";
-    for (const source of scope.guideSources) {
-      if (source.kind === "library") {
-        const [row] =
-          await tx`SELECT version,body FROM content_items WHERE id=${source.id} AND owner_key='local' AND status='active'`;
+    const checked = await readMovementSources(
+      tx,
+      scope.guideSources.map(({ kind, id, version, checksum }) => ({
+        kind,
+        id,
+        version,
+        checksum,
+      })),
+    );
+    if (
+      checked.unresolved.length ||
+      checked.sources.length !== scope.guideSources.length ||
+      checked.sources.some((fresh, index) => {
+        const saved = scope.guideSources?.[index];
+        return (
+          !saved ||
+          fresh.kind !== saved.kind ||
+          fresh.id !== saved.id ||
+          fresh.version !== saved.version ||
+          fresh.checksum !== saved.checksum ||
+          fresh.title !== saved.title ||
+          fresh.body !== saved.body
+        );
+      })
+    )
+      return "A selected Movement source is stale or unavailable.";
+    if (isMovementLiveRunKind(run.run_kind) && scope.movement?.target) {
+      const target = scope.movement.target;
+      if (target.kind === "existing_project") {
+        if (typeof target.projectId !== "string")
+          return "The selected Movement project changed before execution.";
+        const current = await readMovementTarget(tx, {
+          kind: "existing_project",
+          projectId: target.projectId,
+        });
         if (
-          !row ||
-          Number(row.version) !== source.version ||
-          createHash("sha256").update(String(row.body)).digest("hex") !==
-            source.checksum
+          !current ||
+          current.kind !== "existing_project" ||
+          current.projectId !== target.projectId ||
+          current.version !== target.version ||
+          current.title !== target.title
         )
-          return "A selected Movement source is stale or unavailable.";
-      } else {
-        const [row] =
-          await tx`SELECT version,last_decision,next_action,checkpoint_at FROM projects WHERE id=${source.id} AND owner_key='local'`;
-        const body = row
-          ? [
-              `Decision: ${String(row.last_decision).trim() || "Not recorded."}`,
-              `Next action: ${String(row.next_action).trim() || "Not recorded."}`,
-            ].join("\n")
-          : "";
-        if (
-          !row ||
-          row.checkpoint_at == null ||
-          Number(row.version) !== source.version ||
-          createHash("sha256").update(body).digest("hex") !== source.checksum
-        )
-          return "A selected Movement checkpoint is stale or unavailable.";
+          return "The selected Movement project changed before execution.";
       }
     }
     return null;

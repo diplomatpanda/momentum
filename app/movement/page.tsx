@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { ScreenHeading } from "../../components/screens";
-import { MovementGuide } from "../../components/movement-guide";
+import {
+  MovementWorkspace,
+  type MovementMode,
+} from "../../components/movement-workspace";
 import { getAssistantRequestHistory } from "../../lib/db/assistant";
 
 export const dynamic = "force-dynamic";
@@ -10,10 +13,16 @@ export default async function MovementPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  const selectedValue = params.request;
-  const selectedRequestId = Array.isArray(selectedValue)
-    ? selectedValue[0]
-    : selectedValue;
+  const modeValue = params.mode;
+  const requestedMode = Array.isArray(modeValue) ? modeValue[0] : modeValue;
+  const mode: MovementMode =
+    requestedMode === "briefing" || requestedMode === "coordinator"
+      ? requestedMode
+      : "guide";
+  const previousRunValue = params.previousRunId ?? params.runId;
+  const previousRunId = Array.isArray(previousRunValue)
+    ? previousRunValue[0]
+    : previousRunValue;
   let requests: Awaited<ReturnType<typeof getAssistantRequestHistory>> = [];
   try {
     requests = await getAssistantRequestHistory();
@@ -31,9 +40,10 @@ export default async function MovementPage({
         title="Movement"
         description="Ask one grounded question using only the Momentum records you select."
       />
-      <MovementGuide
+      <MovementWorkspace
         initialRequests={requests}
-        selectedRequestId={selectedRequestId}
+        initialMode={mode}
+        previousRunId={previousRunId}
       />
     </section>
   );

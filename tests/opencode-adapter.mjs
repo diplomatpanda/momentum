@@ -12,6 +12,7 @@ import {
 
 async function fakeServer({
   assistantError,
+  finish = "stop",
   toolCall,
   laterPermission,
   abortAcknowledged = true,
@@ -76,7 +77,7 @@ async function fakeServer({
             providerID,
             modelID,
             time: { completed: Date.now() },
-            finish: "stop",
+            finish,
             tokens: { input: 4, output: 7 },
             error: assistantError
               ? { message: "Potential private error details" }
@@ -281,8 +282,19 @@ test("OpenCode fails closed when policy permits a tool after the wildcard deny",
   }
 });
 
-test("OpenCode rejects assistant errors and tool calls without reporting completion", async () => {
-  for (const opts of [{ assistantError: true }, { toolCall: true }]) {
+test("OpenCode reports safe reasons for incomplete assistant messages", async () => {
+  const cases = [
+    [{ assistantError: true }, "OpenCode reported an execution error."],
+    [
+      { toolCall: true },
+      "OpenCode returned a tool step or file outside this scope.",
+    ],
+    [
+      { finish: "length" },
+      "OpenCode reached its response limit before finishing.",
+    ],
+  ];
+  for (const [opts, message] of cases) {
     const fake = await fakeServer(opts);
     try {
       const adapter = new OpenCodeAdapter("momentum/draft", fake.url);
@@ -293,6 +305,7 @@ test("OpenCode rejects assistant errors and tool calls without reporting complet
           authorize: async () => {},
           emit: async (event) => events.push(event),
         }),
+        { status: "failed", message },
       );
       assert.ok(!events.some(({ type }) => type === "harness_finished"));
     } finally {

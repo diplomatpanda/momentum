@@ -49,6 +49,9 @@ export function LocalBriefing({ briefing }: { briefing: HideoutBriefing }) {
           <p className="tiny-note">Factual workspace records only</p>
         </div>
         <div className="local-briefing-actions">
+          <Link className="secondary-button" href="/movement?mode=briefing">
+            Draft briefing
+          </Link>
           <button
             className="secondary-button"
             type="button"

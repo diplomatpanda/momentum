@@ -13,7 +13,8 @@ export async function getUnsupportedRunDetail(id: string) {
         a.name AS agent_name
       FROM agent_runs r JOIN agents a ON a.id=r.agent_id
       WHERE r.id=${id} AND r.owner_key='local' AND a.owner_key='local'
-        AND r.run_kind NOT IN ('quest','library_enrichment','assistant_guide')`;
+        AND r.run_kind NOT IN ('quest','library_enrichment','assistant_guide',
+          'assistant_guide_live','assistant_briefing','assistant_coordinator')`;
     if (!run) return null;
     return {
       run: {

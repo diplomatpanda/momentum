@@ -18,6 +18,9 @@ const CURRENT_WORKER_RUN_KINDS = [
   "quest",
   "library_enrichment",
   "assistant_guide",
+  "assistant_guide_live",
+  "assistant_briefing",
+  "assistant_coordinator",
 ] as const;
 
 function isCurrentWorkerRunKind(
@@ -322,7 +325,7 @@ async function runOnce(
         SELECT id,adapter_id,run_kind FROM agent_runs
         WHERE owner_key='local' AND (status='running' OR cleanup_pending)
         ORDER BY CASE
-            WHEN run_kind IN (${CURRENT_WORKER_RUN_KINDS[0]},${CURRENT_WORKER_RUN_KINDS[1]},${CURRENT_WORKER_RUN_KINDS[2]}) THEN 1
+            WHEN run_kind IN (${CURRENT_WORKER_RUN_KINDS[0]},${CURRENT_WORKER_RUN_KINDS[1]},${CURRENT_WORKER_RUN_KINDS[2]},${CURRENT_WORKER_RUN_KINDS[3]},${CURRENT_WORKER_RUN_KINDS[4]},${CURRENT_WORKER_RUN_KINDS[5]}) THEN 1
             ELSE 0
           END,
           CASE WHEN status='running' THEN 0 ELSE 1 END,next_step_at,created_at,id
@@ -335,7 +338,7 @@ async function runOnce(
           : await tx<(Candidate & { adapter_id: string })[]>`
         SELECT id,adapter_id FROM agent_runs
         WHERE status='queued' AND owner_key='local' AND next_step_at<=now()
-          AND run_kind IN (${CURRENT_WORKER_RUN_KINDS[0]},${CURRENT_WORKER_RUN_KINDS[1]},${CURRENT_WORKER_RUN_KINDS[2]})
+          AND run_kind IN (${CURRENT_WORKER_RUN_KINDS[0]},${CURRENT_WORKER_RUN_KINDS[1]},${CURRENT_WORKER_RUN_KINDS[2]},${CURRENT_WORKER_RUN_KINDS[3]},${CURRENT_WORKER_RUN_KINDS[4]},${CURRENT_WORKER_RUN_KINDS[5]})
         ORDER BY next_step_at,created_at,id LIMIT 1
       `;
         if (!candidate || stopping.aborted)

@@ -16,6 +16,7 @@ import {
 
 const OWNER_KEY = "local";
 const RECURRENCE_MIGRATION = "0028_recurrence";
+const COORDINATOR_RECEIPT_MIGRATION = "0034_m17_coordinator_apply_receipts";
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -381,6 +382,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   "0026_synthetic_import_ledger",
   "0027_portfolio",
   RECURRENCE_MIGRATION,
+  COORDINATOR_RECEIPT_MIGRATION,
   GALLERY_OCCURRENCE_MIGRATION,
 ]);
 
@@ -745,6 +747,51 @@ async function readSnapshot(tx, projectId, ownerKey) {
           AND quest_id = ANY(${questIds}::uuid[]) ORDER BY id
       `
     : [];
+  const reachableMovementIds = [
+    ...new Set([...questIds, ...authorizedItemIds]),
+  ];
+  const movementRows = reachableMovementIds.length
+    ? await tx`
+        SELECT r.id
+        FROM agent_runs r
+        LEFT JOIN assistant_requests ar
+          ON ar.owner_key = r.owner_key AND ar.id = r.assistant_request_id
+        WHERE r.owner_key = ${ownerKey}
+          AND r.run_kind IN (
+            'assistant_guide', 'assistant_guide_live',
+            'assistant_briefing', 'assistant_coordinator'
+          )
+          AND (
+            EXISTS (
+              SELECT 1 FROM jsonb_array_elements(
+                CASE WHEN jsonb_typeof(r.scope->'items') = 'array'
+                  THEN r.scope->'items' ELSE '[]'::jsonb END
+              ) AS item
+              WHERE item->>'id' = ANY(${reachableMovementIds}::text[])
+            )
+            OR EXISTS (
+              SELECT 1 FROM jsonb_array_elements(
+                CASE WHEN jsonb_typeof(r.scope->'guideSources') = 'array'
+                  THEN r.scope->'guideSources' ELSE '[]'::jsonb END
+              ) AS source
+              WHERE source->>'id' = ANY(${reachableMovementIds}::text[])
+            )
+            OR EXISTS (
+              SELECT 1 FROM jsonb_array_elements(
+                CASE WHEN jsonb_typeof(ar.scope->'items') = 'array'
+                  THEN ar.scope->'items' ELSE '[]'::jsonb END
+              ) AS item
+              WHERE item->>'id' = ANY(${reachableMovementIds}::text[])
+            )
+          )
+        ORDER BY r.id
+      `
+    : [];
+  if (movementRows.length)
+    throw new UnsupportedReachableStateError(
+      "movement_run",
+      idList(movementRows),
+    );
   const badRunRows = authorizedItemIds.length
     ? await tx`
         SELECT id FROM agent_runs
