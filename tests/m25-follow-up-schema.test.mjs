@@ -19,8 +19,8 @@ test(
       const migrationDirectory = fileURLToPath(
         new URL("../migrations/", import.meta.url),
       );
-      const heldMigration = new URL(
-        "../held-migrations/0039_people_followups_privacy.sql",
+      const followUpMigration = new URL(
+        "../migrations/0039_people_followups_privacy.sql",
         import.meta.url,
       );
       await database.sql`
@@ -78,7 +78,7 @@ test(
       });
       assert.equal(edited.interaction.version, 2);
 
-      await database.sql.unsafe(await readFile(heldMigration, "utf8"));
+      await database.sql.unsafe(await readFile(followUpMigration, "utf8"));
       await database.sql`INSERT INTO schema_migrations (id) VALUES ('0039_people_followups_privacy')`;
 
       const history = await database.sql`

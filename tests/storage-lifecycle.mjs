@@ -359,6 +359,7 @@ test(
           "0034_m17_coordinator_apply_receipts",
           "0036_gallery_occurrences",
           "0038_generated_collection_persistence",
+          "0039_people_followups_privacy",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

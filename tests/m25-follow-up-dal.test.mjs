@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const runDisposable = Boolean(process.env.TEST_DATABASE_URL);
@@ -17,18 +16,10 @@ test(
       async ({ sql, url }) => {
         const [migration] =
           await sql`SELECT 1 FROM schema_migrations WHERE id='0039_people_followups_privacy'`;
-        if (!migration) {
-          await sql.unsafe(
-            await readFile(
-              new URL(
-                "../held-migrations/0039_people_followups_privacy.sql",
-                import.meta.url,
-              ),
-              "utf8",
-            ),
-          );
-          await sql`INSERT INTO schema_migrations (id) VALUES ('0039_people_followups_privacy')`;
-        }
+        assert.ok(
+          migration,
+          "the disposable database applies the People follow-up migration",
+        );
         const [dates] = await sql`SELECT CURRENT_DATE::text AS today,
         (CURRENT_DATE + 1)::text AS tomorrow,
         (CURRENT_DATE + 6)::text AS snooze_date,

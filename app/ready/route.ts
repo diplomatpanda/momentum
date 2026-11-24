@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts', '0036_gallery_occurrences', '0038_generated_collection_persistence')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts', '0036_gallery_occurrences', '0038_generated_collection_persistence', '0039_people_followups_privacy')`,
     );
-    if (migration.length !== 32)
+    if (migration.length !== 33)
       throw new Error("Required migrations are not applied");
     await db.execute(sql`
       SELECT id, owner_key, mode, template_id, template_version, target_project_id,
@@ -206,30 +206,25 @@ export async function GET() {
         expected_items, result, result_checksum, created_at
         FROM coordinator_apply_results LIMIT 0`,
     );
-    const peopleMigration = await db.execute(sql`
-      SELECT 1 FROM schema_migrations WHERE id = '0039_people_followups_privacy'
+    await db.execute(sql`
+      SELECT owner_key, person_id, interaction_id, request_id, expected_version,
+        resulting_version, calendar_on, payload_hash, result_checksum
+      FROM person_follow_up_actions LIMIT 0
     `);
-    if (peopleMigration.length) {
-      await db.execute(sql`
-        SELECT owner_key, person_id, interaction_id, request_id, expected_version,
-          resulting_version, calendar_on, payload_hash, result_checksum
-        FROM person_follow_up_actions LIMIT 0
-      `);
-      const peopleGuards = await db.execute(sql`
-        SELECT 1 FROM pg_trigger
-        WHERE NOT tgisinternal AND tgenabled IN ('O', 'A') AND (
-          (tgrelid = 'public.person_follow_up_actions'::regclass AND
-            tgname IN ('person_follow_up_actions_validate',
-              'person_follow_up_actions_no_update', 'person_follow_up_actions_no_delete'))
-          OR (tgrelid = 'public.person_interactions'::regclass AND
-            tgname = 'm25_legacy_follow_up_guard')
-          OR (tgrelid = 'public.person_interaction_versions'::regclass AND
-            tgname = 'm25_legacy_snapshot_follow_up_guard')
-        )
-      `);
-      if (peopleGuards.length !== 5)
-        throw new Error("People follow-up schema guards are unavailable");
-    }
+    const peopleGuards = await db.execute(sql`
+      SELECT 1 FROM pg_trigger
+      WHERE NOT tgisinternal AND tgenabled IN ('O', 'A') AND (
+        (tgrelid = 'public.person_follow_up_actions'::regclass AND
+          tgname IN ('person_follow_up_actions_validate',
+            'person_follow_up_actions_no_update', 'person_follow_up_actions_no_delete'))
+        OR (tgrelid = 'public.person_interactions'::regclass AND
+          tgname = 'm25_legacy_follow_up_guard')
+        OR (tgrelid = 'public.person_interaction_versions'::regclass AND
+          tgname = 'm25_legacy_snapshot_follow_up_guard')
+      )
+    `);
+    if (peopleGuards.length !== 5)
+      throw new Error("People follow-up schema guards are unavailable");
     const movementGuards = await db.execute(sql`
       SELECT 1 FROM pg_trigger
       WHERE NOT tgisinternal AND tgenabled IN ('O', 'A') AND (
