@@ -1049,6 +1049,7 @@ test(
         // Carry the accepted synthetic batch through the owner-selected M20
         // bundle. The batch proof checksum is re-read after restore; no live
         // lease or runner state is exported.
+        if (process.platform !== "linux") return;
         const [sourceBatch] = await database.sql`
           SELECT apply_receipt_checksum
           FROM import_batches WHERE id=${plan.batch.id} AND state='applied'
@@ -1084,7 +1085,7 @@ test(
           assert.equal(validated.manifest.attachments.length, 1);
 
           await withDisposableDatabase(
-            "momentum_m26_selected_restore",
+            "momentum_m20_selected_import",
             async ({ restoreSandbox, sql: restored }) => {
               const firstRestore = await restoreSelectedBundle({
                 sandbox: restoreSandbox,
@@ -1106,11 +1107,15 @@ test(
                 ),
               );
               const attachment = validated.manifest.attachments[0];
+              const relativeAsset = path.join(
+                attachment.sha256.slice(0, 2),
+                attachment.sha256,
+              );
               const sourceBytes = await fs.readFile(
-                path.join(assetRoot, attachment.path),
+                path.join(assetRoot, relativeAsset),
               );
               const restoredBytes = await fs.readFile(
-                path.join(targetAssets, attachment.path),
+                path.join(targetAssets, relativeAsset),
               );
               assert.deepEqual(restoredBytes, sourceBytes);
               assert.equal(

@@ -13,8 +13,8 @@ A new `momentum-selected-recovery` manifest lists a versioned set of owner
 selections, exact migration ledger, record counts, record-file checksum, and
 checksum-addressed assets. The selected root descriptor is UTF-8 JSON with
 `version: 1` and at least one populated selector. Supported selectors include
-`projectIds`, `itemIds`, `personIds`, `collectionIds`, `recurrenceIds`,
-`weekStarts`, and `acceptedBatchIds`. Direct reviewed history can also be
+`projectIds`, `questIds`, `runIds`, `itemIds`, `personIds`, `collectionIds`,
+`recurrenceIds`, `weekStarts`, and `acceptedBatchIds`. Direct reviewed history can also be
 selected by Movement request, template receipt, and Portfolio receipt ID.
 
 The exporter runs a repeatable-read, read-only snapshot. Explicit projections
