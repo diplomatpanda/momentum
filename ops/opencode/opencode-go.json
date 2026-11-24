@@ -34,7 +34,7 @@
         "deepseek-v4.1-flash": {
           "name": "DeepSeek V4.1 Flash",
           "tool_call": false,
-          "limit": { "context": 8192, "output": 1024 }
+          "limit": { "context": 8192, "output": 3072 }
         }
       }
     }

@@ -55,6 +55,35 @@ test("Go gateway forwards a bounded inference request to the documented endpoint
   assert.equal(await response.text(), "data: [DONE]\n\n");
 });
 
+test("Only the Coordinator system instruction selects the higher response limit", async (t) => {
+  const limits = [];
+  const base = await fixture(t, async (_url, request) => {
+    limits.push(JSON.parse(request.body).max_tokens);
+    return new Response("data: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+  const marker = "Momentum response budget: coordinator.";
+  const source = {
+    role: "user",
+    content: "Synthetic notes\n" + marker,
+  };
+  for (const messages of [
+    [source],
+    [{ role: "system", content: "Guide direction" }, source],
+    [{ role: "system", content: "Coordinator direction\n" + marker }, source],
+  ]) {
+    const response = await submit(base, {
+      ...draft,
+      messages,
+      max_tokens: 99999,
+    });
+    assert.equal(response.status, 200);
+    await response.text();
+  }
+  assert.deepEqual(limits, [1024, 1024, 3072]);
+});
+
 test("Go gateway rejects tools, other models, invalid sessions and proxy routes", async (t) => {
   let calls = 0;
   const base = await fixture(t, async () => {

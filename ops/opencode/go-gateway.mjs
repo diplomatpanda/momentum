@@ -20,6 +20,22 @@ function textMessage(message) {
   );
 }
 
+function outputLimit(messages) {
+  // The adapter puts the budget marker in its system prompt. Reviewed source
+  // text travels in a user message and can never select this limit.
+  const marker = "Momentum response budget: coordinator.";
+  return messages.some(({ role, content }) => {
+    if (role !== "system") return false;
+    const text =
+      typeof content === "string"
+        ? content
+        : content.map((part) => part.text).join("\n");
+    return text.split(/\r?\n/).includes(marker);
+  })
+    ? 3072
+    : 1024;
+}
+
 async function readRequest(request) {
   const chunks = [];
   let size = 0;
@@ -138,7 +154,7 @@ export function createGoGateway(key, fetcher = fetch) {
                 ? content
                 : content.map(({ text }) => ({ type: "text", text })),
           })),
-          max_tokens: 1024,
+          max_tokens: outputLimit(body.messages),
           temperature: 0.1,
           stream: true,
           stream_options: { include_usage: true },

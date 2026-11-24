@@ -21,7 +21,9 @@ Docker host containing the OpenCode Go key. Give the runner's `node` user
 backups containing application data. Only the gateway mounts the key.
 The gateway accepts text-only inference for a single model and forwards the
 native session header to the documented Go endpoint. It has no generic
-proxy route. The local runner remains on the internal network with all tools
+proxy route. The gateway caps ordinary drafts at 1,024 output tokens and
+reviewed Coordinator proposals at 3,072. Only the adapter's system instruction
+selects the Coordinator cap. The local runner remains on the internal network with all tools
 denied.
 
 The connection check verifies the model catalog and transport. A subscription
