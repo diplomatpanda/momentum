@@ -51,7 +51,21 @@ function checksum(value: unknown) {
 }
 
 function timestamp(value: unknown) {
-  return value instanceof Date ? value.toISOString() : String(value);
+  // postgres returns timestamptz as a Date in the web process, but a raw
+  // timestamp string can be returned by a separately bundled worker. Keep the
+  // reviewed JSONB projection stable across those representations so the
+  // worker's dispatch re-read does not reject an unchanged selection.
+  const date = value instanceof Date ? value : new Date(String(value));
+  return Number.isNaN(date.getTime()) ? String(value) : date.toISOString();
+}
+
+function calendarDate(value: unknown) {
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  const text = String(value);
+  const leadingDate = /^(\d{4}-\d{2}-\d{2})/.exec(text)?.[1];
+  if (leadingDate) return leadingDate;
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? text : date.toISOString().slice(0, 10);
 }
 
 function unique(values: string[]) {
@@ -66,7 +80,8 @@ function summary(
   const version = Number(row.version);
   const occurredAt = timestamp(row.occurred_at);
   const text = String(row.summary).trim();
-  const followUpOn = row.follow_up_on == null ? null : String(row.follow_up_on);
+  const followUpOn =
+    row.follow_up_on == null ? null : calendarDate(row.follow_up_on);
   const followUpStatus =
     row.follow_up_status == null ? null : String(row.follow_up_status);
   const body =

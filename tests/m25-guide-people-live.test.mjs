@@ -6,6 +6,7 @@ import { createJiti } from "jiti";
 import {
   guidePeopleContextMatches,
   guidePeopleSelectionMatchesContext,
+  readGuidePeopleContext,
 } from "../lib/db/people-agent-context.ts";
 import { parseScope } from "../worker-dist/worker/scope.js";
 
@@ -115,6 +116,56 @@ test("People context survives JSONB key reordering and detects stale evidence", 
       original,
     ),
     false,
+  );
+});
+
+test("Guide People projection is stable when web and worker timestamp parsers differ", async () => {
+  const personId = id();
+  const interactionId = id();
+  const person = {
+    id: personId,
+    version: 2,
+    display_name: "Ada Example",
+    organization: "Example Org",
+  };
+  const selection = {
+    personId,
+    interactionIds: [interactionId],
+    followUpInteractionIds: [],
+  };
+  const txFor = (occurred_at) => {
+    const tx = async (strings) => {
+      const query = strings.join(" ");
+      if (query.includes("FROM people")) return [person];
+      if (query.includes("FROM person_interactions"))
+        return [
+          {
+            id: interactionId,
+            person_id: personId,
+            version: 3,
+            occurred_at,
+            summary: "Reviewed the draft",
+            follow_up_on: null,
+            follow_up_status: null,
+          },
+        ];
+      return [];
+    };
+    tx.array = (values) => values;
+    return tx;
+  };
+  const web = await readGuidePeopleContext(
+    txFor(new Date("2026-11-24T12:00:00.000Z")),
+    selection,
+  );
+  const worker = await readGuidePeopleContext(
+    txFor("2026-11-24 12:00:00+00"),
+    selection,
+  );
+  assert.deepEqual(web, worker);
+  assert.equal(
+    web.context?.interactions[0].occurredAt,
+    "2026-11-24T12:00:00.000Z",
   );
 });
 
