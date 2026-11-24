@@ -42,8 +42,8 @@ function profileDescriptor(profile) {
     fields: profile.fields,
     refs: profile.refs ?? [],
     children: profile.children ?? [],
-    references: profile.references?.toString() ?? null,
-    validate: profile.validate?.toString() ?? null,
+    references: profile.references?.toString().replaceAll("\r\n", "\n") ?? null,
+    validate: profile.validate?.toString().replaceAll("\r\n", "\n") ?? null,
   };
 }
 

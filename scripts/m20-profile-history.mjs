@@ -30,6 +30,7 @@ export const HISTORY_PROFILE_ID = "momentum.history";
 export const HISTORY_PROFILE_VERSION = 2;
 const scopeSourceKinds = {
   library: "content_items",
+  project: "projects",
   project_checkpoint: "projects",
   quest: "quests",
   run: "agent_runs",
@@ -41,7 +42,10 @@ function byId(table, id) {
 
 function scopeReferences(scope) {
   const refs = [];
-  for (const item of scope.guideSources ?? []) {
+  for (const item of [
+    ...(scope.guideSources ?? []),
+    ...(scope.sourceRefs ?? []),
+  ]) {
     const table = scopeSourceKinds[item.kind];
     if (!table) throw new Error("unsupported Movement recovery source");
     refs.push(byId(table, item.id));

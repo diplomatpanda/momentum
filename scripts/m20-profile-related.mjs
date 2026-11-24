@@ -25,8 +25,10 @@ async function associatedIds(tx, records) {
       ar.scope #>> '{movement,target,projectId}'=ANY(${projectIds}::text[])
       OR EXISTS (
         SELECT 1 FROM jsonb_array_elements(
-          CASE WHEN jsonb_typeof(ar.scope->'guideSources')='array'
+          (CASE WHEN jsonb_typeof(ar.scope->'guideSources')='array'
             THEN ar.scope->'guideSources' ELSE '[]'::jsonb END
+          || CASE WHEN jsonb_typeof(ar.scope->'sourceRefs')='array'
+            THEN ar.scope->'sourceRefs' ELSE '[]'::jsonb END)
         ) AS source WHERE source->>'id'=ANY(${allIds}::text[])
       )
       OR EXISTS (
