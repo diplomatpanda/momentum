@@ -83,7 +83,40 @@ test.describe("M23 generated collection rule UI", () => {
               status: 200,
               contentType: "application/json",
               body: JSON.stringify({
-                collection: { ...initial, version: initial.version + 1 },
+                collection: {
+                  ...initial,
+                  version: initial.version + 1,
+                  generated: {
+                    collectionId: initial.id,
+                    collectionVersion: initial.version + 1,
+                    definition: {
+                      version: 1,
+                      kind: "property-filter",
+                      clauses: [
+                        {
+                          property: "stage",
+                          operator: "equals",
+                          value: "ready",
+                        },
+                      ],
+                      sort: [{ property: "priority", direction: "desc" }],
+                      limit: 100,
+                    },
+                    filterFingerprint: "a".repeat(64),
+                    sourceEvidence: {
+                      status: "resolved",
+                      queryChecksum: "b".repeat(64),
+                      queryText: { redacted: true, byteLength: 0 },
+                      sourceItemId: null,
+                      sourceItemVersion: null,
+                      sourceItemChecksum: null,
+                      unmappedProperties: [],
+                    },
+                    sourceEvidenceChecksum: "b".repeat(64),
+                    previewFingerprint: "d".repeat(64),
+                    refreshedAt: new Date().toISOString(),
+                  },
+                },
               }),
             });
             return;
@@ -146,6 +179,15 @@ test.describe("M23 generated collection rule UI", () => {
           },
           sourceEvidence: { sourceItemId: null },
         });
+        const editRule = page.getByRole("button", {
+          name: "Edit generated rule",
+        });
+        await expect(editRule).toBeVisible();
+        await editRule.focus();
+        await page.keyboard.press("Enter");
+        await expect(
+          page.getByLabel("Review stage", { exact: true }),
+        ).toBeVisible();
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(width);
@@ -226,6 +268,20 @@ test.describe("M23 generated collection rule UI", () => {
     ).toBeVisible();
     const members = page.getByRole("list", { name: "Collection items" });
     await expect(members.getByRole("link")).toHaveText(titles);
+    const generatedFirstRow = members.getByRole("listitem").filter({
+      has: page.getByRole("link", { name: titles[0], exact: true }),
+    });
+    await expect(
+      generatedFirstRow.getByRole("button", {
+        name: `Move ${titles[0]} up`,
+      }),
+    ).toBeDisabled();
+    await expect(
+      generatedFirstRow.getByRole("button", { name: "Remove" }),
+    ).toBeDisabled();
+    await expect(
+      generatedFirstRow.getByText("Rule-controlled order"),
+    ).toBeVisible();
 
     const firstRow = members.getByRole("listitem").filter({
       has: page.getByRole("link", { name: titles[0], exact: true }),
