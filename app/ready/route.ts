@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts', '0036_gallery_occurrences')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0029_synthetic_import_apply_proof', '0031_synthetic_rollback_admission', '0032_synthetic_rollback_receipt_proof', '0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts', '0036_gallery_occurrences')`,
     );
-    if (migration.length !== 31)
+    if (migration.length !== 34)
       throw new Error("Required migrations are not applied");
     await db.execute(sql`
       SELECT id, owner_key, mode, template_id, template_version, target_project_id,
@@ -147,6 +147,15 @@ export async function GET() {
     );
     await db.execute(
       sql`SELECT batch_id, entry_id, sequence, operation, request_id, receipt_checksum FROM import_operation_receipts LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT batch_id, sequence, entry_id, request_id, lease_fence, canonical_apply_hash, evidence FROM import_apply_receipt_proofs LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT batch_id, owner_key, rollback_request_id, apply_receipt_checksum, permission_version, permission_snapshot_checksum, apply_lease_fence, ledger_authority_checksum, confirmation_checksum, confirmed_at FROM import_rollback_authorizations LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT batch_id, sequence, entry_id, request_id, lease_fence, canonical_rollback_hash, evidence FROM import_rollback_receipt_proofs LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, owner_key, template_id, name, role, purpose, instructions, specialties, enabled, version, created_at, updated_at FROM agents LIMIT 0`,

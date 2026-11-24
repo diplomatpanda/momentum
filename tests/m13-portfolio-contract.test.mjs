@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { comparePortfolioItems, isTargetWindow } from "../lib/portfolio.ts";
+
+const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const item = (id, priority, targetStartDate, updatedAt) => ({
   id,
@@ -36,5 +41,36 @@ test("portfolio priority order is deterministic", () => {
       .sort((a, b) => comparePortfolioItems(a, b, "priority"))
       .map((row) => row.id),
     ["urgent", "high", "medium"],
+  );
+});
+
+test("portfolio readiness keeps the exact 0027 marker and active M26 order", async () => {
+  const readiness = await readFile(
+    join(repositoryRoot, "app", "ready", "route.ts"),
+    "utf8",
+  );
+  assert.match(readiness, /'0027_portfolio'/);
+  assert.match(readiness, /'0029_synthetic_import_apply_proof'/);
+  assert.match(readiness, /'0031_synthetic_rollback_admission'/);
+  assert.match(readiness, /'0032_synthetic_rollback_receipt_proof'/);
+  assert.match(readiness, /migration\.length !== 34/);
+
+  const migrations = (await readdir(join(repositoryRoot, "migrations")))
+    .filter((name) => /^00(?:2[789]|3[123])_.*\.sql$/.test(name))
+    .sort()
+    .map((name) => name.slice(0, -4));
+  assert.deepEqual(migrations, [
+    "0027_portfolio",
+    "0028_recurrence",
+    "0029_synthetic_import_apply_proof",
+    "0031_synthetic_rollback_admission",
+    "0032_synthetic_rollback_receipt_proof",
+    "0033_m17_coordinator_schema",
+  ]);
+  assert.equal(
+    (await readdir(join(repositoryRoot, "migrations"))).some((name) =>
+      /^(0030|0035)_/.test(name),
+    ),
+    false,
   );
 });
