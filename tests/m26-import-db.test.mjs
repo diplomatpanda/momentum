@@ -10,6 +10,11 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import { createJiti } from "jiti";
 import {
+  exportSelectedBundle,
+  restoreSelectedBundle,
+  validateSelectedBundle,
+} from "../scripts/m20-selection.mjs";
+import {
   createDisposableDatabase,
   withDisposableDatabase,
 } from "./disposable-database.mjs";
@@ -1040,6 +1045,74 @@ test(
           { ...coverage },
           { proofs: 10, retained: 9, unresolved: 2 },
         );
+
+        // Carry the accepted synthetic batch through the owner-selected M20
+        // bundle. The batch proof checksum is re-read after restore; no live
+        // lease or runner state is exported.
+        const [sourceBatch] = await database.sql`
+          SELECT apply_receipt_checksum
+          FROM import_batches WHERE id=${plan.batch.id} AND state='applied'
+        `;
+        assert.match(sourceBatch.apply_receipt_checksum, /^[0-9a-f]{64}$/);
+        const recoveryRoot = await fs.mkdtemp(
+          path.join(os.tmpdir(), "momentum-m26-selected-recovery-"),
+        );
+        const selectionFile = path.join(recoveryRoot, "selection.json");
+        const output = path.join(recoveryRoot, "bundle");
+        const targetAssets = path.join(recoveryRoot, "target-assets");
+        await fs.mkdir(targetAssets, { recursive: true, mode: 0o700 });
+        await fs.writeFile(
+          selectionFile,
+          JSON.stringify({ version: 1, acceptedBatchIds: [plan.batch.id] }) +
+            "\n",
+          { mode: 0o600, flag: "wx" },
+        );
+        try {
+          const exported = await exportSelectedBundle({
+            selectionFile,
+            exportRoot: recoveryRoot,
+            output,
+            assetRoot,
+            databaseUrl: database.url,
+          });
+          const validated = await validateSelectedBundle(output);
+          assert.equal(validated.manifest.selection.acceptedBatchIds[0], plan.batch.id);
+          assert.equal(validated.recordsSha256, exported.recordsSha256);
+          assert.equal(validated.manifest.attachments.length, 1);
+
+          await withDisposableDatabase(
+            "momentum_m26_selected_restore",
+            async ({ restoreSandbox, sql: restored }) => {
+              const firstRestore = await restoreSelectedBundle({
+                sandbox: restoreSandbox,
+                bundleDirectory: output,
+                assetRoot: targetAssets,
+              });
+              assert.equal(firstRestore.mode, "restored");
+              const restoredImport = await jiti.import("../lib/db/m26-import.ts");
+              await restored.begin((tx) =>
+                restoredImport.assertSyntheticAppliedBatchProofInTransaction(tx, {
+                  batchId: plan.batch.id,
+                  expectedApplyReceiptChecksum: sourceBatch.apply_receipt_checksum,
+                }),
+              );
+              const attachment = validated.manifest.attachments[0];
+              const sourceBytes = await fs.readFile(path.join(assetRoot, attachment.path));
+              const restoredBytes = await fs.readFile(path.join(targetAssets, attachment.path));
+              assert.deepEqual(restoredBytes, sourceBytes);
+              assert.equal(
+                (await restoreSelectedBundle({
+                  sandbox: restoreSandbox,
+                  bundleDirectory: output,
+                  assetRoot: targetAssets,
+                })).mode,
+                "replay",
+              );
+            },
+          );
+        } finally {
+          await fs.rm(recoveryRoot, { recursive: true, force: true });
+        }
       },
     );
     if (previousDatabaseUrl === undefined) delete process.env.DATABASE_URL;
