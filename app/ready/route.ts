@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts', '0036_gallery_occurrences')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts', '0036_gallery_occurrences', '0038_generated_collection_persistence')`,
     );
-    if (migration.length !== 31)
+    if (migration.length !== 32)
       throw new Error("Required migrations are not applied");
     await db.execute(sql`
       SELECT id, owner_key, mode, template_id, template_version, target_project_id,
@@ -37,7 +37,7 @@ export async function GET() {
           status, attachment_id, created_at, updated_at FROM content_item_gallery_occurrences LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version FROM content_items LIMIT 0`,
+      sql`SELECT id, owner_key, body, original_url, user_comment, original_body, original_user_comment, tags, status, version, review_stage, review_priority FROM content_items LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, owner_key, request_id, display_name, normalized_display_name, organization, contact_channels, notes, version, created_at, updated_at FROM people LIMIT 0`,
@@ -128,14 +128,28 @@ export async function GET() {
       sql`SELECT owner_key, request_id, mode, project_template_id, quest_template_id, template_version, payload_hash, normalized_payload, target_project_id, target_project_version, project_id, quest_ids, created_at FROM template_apply_receipts LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT id, owner_key, request_id, name, status, version, created_at, updated_at FROM review_collections LIMIT 0`,
+      sql`SELECT id, owner_key, request_id, name, status, version,
+        generated_definition, generated_filter_fingerprint, generated_source_evidence,
+        generated_source_evidence_checksum, generated_preview_fingerprint,
+        generated_refreshed_at, created_at, updated_at FROM review_collections LIMIT 0`,
     );
     await db.execute(
-      sql`SELECT id, owner_key, collection_id, item_id, position, item_version, item_status, member_status, decision, decision_at, version FROM review_collection_members LIMIT 0`,
+      sql`SELECT id, owner_key, collection_id, item_id, position, item_version, item_status, member_status, origin, decision, decision_at, version FROM review_collection_members LIMIT 0`,
     );
     await db.execute(
       sql`SELECT owner_key, request_id, collection_id, action, payload_hash, result, created_at FROM review_collection_action_receipts LIMIT 0`,
     );
+    await db.execute(
+      sql`SELECT owner_key, request_id, collection_id, proof, proof_sha256, created_at
+        FROM review_collection_refresh_proofs LIMIT 0`,
+    );
+    const refreshProofGuard = await db.execute(sql`
+      SELECT 1 FROM pg_trigger
+      WHERE tgrelid='public.review_collection_refresh_proofs'::regclass
+        AND tgname='review_collection_refresh_proofs_immutable'
+        AND tgenabled IN ('O','A')`);
+    if (refreshProofGuard.length !== 1)
+      throw new Error("Generated collection refresh proofs are unprotected");
     await db.execute(
       sql`SELECT id, owner_key, source_kind, state, lease_fence, manifest_checksum FROM import_batches LIMIT 0`,
     );

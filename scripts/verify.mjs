@@ -78,6 +78,7 @@ async function integrationChecks() {
       TEST_DATABASE_URL: url,
       MOMENTUM_ASSET_ROOT: assetRoot,
       M13_RECURRENCE_LIVE: "1",
+      MOMENTUM_M23_GENERATED_SCHEMA_TEST: "1",
       MOMENTUM_OPENCODE_MODEL: "",
       MOMENTUM_WORKSTATION_RUNNER_ID: "",
     };
