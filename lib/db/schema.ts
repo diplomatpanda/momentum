@@ -1204,6 +1204,34 @@ export type ReviewCollection = typeof reviewCollections.$inferSelect;
 export type ReviewCollectionMember =
   typeof reviewCollectionMembers.$inferSelect;
 
+export const importRollbackAuthorizations = pgTable(
+  "import_rollback_authorizations",
+  {
+    batchId: uuid("batch_id").primaryKey(),
+    ownerKey: text("owner_key").notNull().default("local"),
+    rollbackRequestId: uuid("rollback_request_id").notNull().unique(),
+    applyReceiptChecksum: text("apply_receipt_checksum").notNull(),
+    permissionVersion: text("permission_version").notNull(),
+    permissionSnapshotChecksum: text("permission_snapshot_checksum").notNull(),
+    applyLeaseFence: bigint("apply_lease_fence", { mode: "number" }).notNull(),
+    ledgerAuthorityChecksum: text("ledger_authority_checksum").notNull(),
+    confirmationChecksum: text("confirmation_checksum").notNull(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    ownerBatchIdx: unique("import_rollback_authorization_owner_batch_idx").on(
+      table.ownerKey,
+      table.batchId,
+    ),
+  }),
+);
+
+export type ImportRollbackAuthorization =
+  typeof importRollbackAuthorizations.$inferSelect;
+
 export const agents = pgTable("agents", {
   id: uuid("id").primaryKey(),
   ownerKey: text("owner_key").notNull().default("local"),

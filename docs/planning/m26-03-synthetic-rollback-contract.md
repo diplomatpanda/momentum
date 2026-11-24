@@ -1,8 +1,10 @@
 # M26-03 — Owner-confirmed synthetic rollback contract
 
-Status: migration `0029`, proof readback, and fenced apply finalization are
-staged for disposable database verification. The rollback inverse, real vault
-access, and asset deletion remain separate release gates.
+Status: additive apply-proof, owner-admission, and first note-relation inverse
+foundations implemented. Migrations `0029`, `0031`, and `0032` provide proof
+readback, owner authority, and append-only rollback receipt evidence;
+project/quest/note/attachment inverse phases, vault access, provider access,
+and asset deletion remain future work.
 
 This contract defines how an owner may explicitly roll back an already applied
 synthetic batch. It is limited to the M26 fixture ledger and the canonical rows
@@ -275,6 +277,35 @@ Archiving is reversible and must preserve `archived_from_state` semantics.
 Detaching is narrower than archiving: it affects only a proven batch-created
 reference. A later owner edit or a shared reference always survives rollback.
 
+### Note inverse boundary in this slice
+
+The first note inverse is entry-level and leaves the batch in `reconciling`.
+It locks the batch and ledger entry through the rollback lease, then locks the
+owner-scoped `content_items` row by destination ID before inspecting reverse
+references. Every declared reverse-reference row is locked in a stable order,
+including retired relations and rows whose parent owner is not local; the
+inverse must preserve any such foreign/shared reference. Active relation
+status is counted only after the complete relation lock set is held. The note
+is archived only when its active version and snapshot fingerprint still match
+the immutable apply proof.
+
+The inverse fails closed when it cannot prove that every reference is either
+batch-owned or absent. Current reference families include quest
+`source_item_id`, project/quest library links, enrichment runs, suggestions,
+previews, discover decisions, active note relations, and attachments. Note
+relations already have an entry-level inverse. Attachments, suggestions,
+previews, discover decisions, and other reference families do not yet carry a
+complete M26 creation proof, so any present row in those families yields a
+`skipped` receipt and leaves the note active. No attachment metadata, blob,
+relation outside the proven entry, or other canonical row is changed by this
+slice.
+
+This list is a release boundary: if a migration adds another foreign key to
+`content_items`, the note inverse must remain disabled until its owner-scoped
+reference query and creation-proof policy are added here. A content-item row
+lock prevents concurrent inserts through the currently declared foreign keys;
+it cannot prove safety for an undeclared future reference family.
+
 ## Conflict, skipped, and receipt outcomes
 
 Each entry that reaches a valid fenced decision receives exactly one rollback
@@ -295,7 +326,9 @@ attempt-level outcome and produces no per-entry result:
   prevented a decision. Do not emit a per-entry receipt or status; keep the
   batch in `reconciling` for fenced recovery.
 
-`skipped` is an operation-receipt result, not a new ledger-entry status. When
+`archived` is the operation-receipt result for a successful note archive; the
+ledger entry status is still `rolled_back`. `skipped` is an operation-receipt
+result, not a new ledger-entry status. When
 an inverse is intentionally not applicable, keep the entry's apply lifecycle
 status as `committed`, `unchanged`, or `unresolved` (as appropriate) and write
 one immutable rollback receipt with `result='skipped'`. Only a completed
