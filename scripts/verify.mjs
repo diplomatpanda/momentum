@@ -79,6 +79,7 @@ async function integrationChecks() {
       MOMENTUM_ASSET_ROOT: assetRoot,
       M13_RECURRENCE_LIVE: "1",
       MOMENTUM_M23_GENERATED_SCHEMA_TEST: "1",
+      MOMENTUM_FOLLOW_UP_TIME_ZONE: "America/New_York",
       MOMENTUM_OPENCODE_MODEL: "",
       MOMENTUM_WORKSTATION_RUNNER_ID: "",
     };
@@ -148,6 +149,7 @@ try {
       "tests/vault-inventory.test.mjs",
       "tests/vault-dry-run.test.mjs",
       "tests/m26-review-mapping.test.mjs",
+      "tests/m25-follow-up-transition.test.mjs",
       "tests/m23-generated-collections.test.mjs",
       "tests/m23-collection-recovery.test.mjs",
       "tests/m20-export.test.mjs",

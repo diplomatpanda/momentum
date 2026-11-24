@@ -206,6 +206,30 @@ export async function GET() {
         expected_items, result, result_checksum, created_at
         FROM coordinator_apply_results LIMIT 0`,
     );
+    const peopleMigration = await db.execute(sql`
+      SELECT 1 FROM schema_migrations WHERE id = '0039_people_followups_privacy'
+    `);
+    if (peopleMigration.length) {
+      await db.execute(sql`
+        SELECT owner_key, person_id, interaction_id, request_id, expected_version,
+          resulting_version, calendar_on, payload_hash, result_checksum
+        FROM person_follow_up_actions LIMIT 0
+      `);
+      const peopleGuards = await db.execute(sql`
+        SELECT 1 FROM pg_trigger
+        WHERE NOT tgisinternal AND tgenabled IN ('O', 'A') AND (
+          (tgrelid = 'public.person_follow_up_actions'::regclass AND
+            tgname IN ('person_follow_up_actions_validate',
+              'person_follow_up_actions_no_update', 'person_follow_up_actions_no_delete'))
+          OR (tgrelid = 'public.person_interactions'::regclass AND
+            tgname = 'm25_legacy_follow_up_guard')
+          OR (tgrelid = 'public.person_interaction_versions'::regclass AND
+            tgname = 'm25_legacy_snapshot_follow_up_guard')
+        )
+      `);
+      if (peopleGuards.length !== 5)
+        throw new Error("People follow-up schema guards are unavailable");
+    }
     const movementGuards = await db.execute(sql`
       SELECT 1 FROM pg_trigger
       WHERE NOT tgisinternal AND tgenabled IN ('O', 'A') AND (
