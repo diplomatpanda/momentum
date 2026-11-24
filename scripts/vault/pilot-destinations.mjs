@@ -24,12 +24,12 @@ function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function uuidFrom(namespace, value) {
+function uuidFrom(namespace, value, version = 0x50) {
   const bytes = Buffer.from(
     sha256(`${namespace}\0${value}`).slice(0, 32),
     "hex",
   );
-  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[6] = (bytes[6] & 0x0f) | version;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = bytes.toString("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
@@ -50,7 +50,9 @@ function stableEntryKey(kind, sourceKey) {
 }
 
 function destinationId(kind, sourceKey) {
-  return uuidFrom(`momentum:vault:destination:${kind}`, sourceKey);
+  // Existing workspace routes require the v4 layout. Preserve the stable
+  // identity when returning to the previous deployed image.
+  return uuidFrom(`momentum:vault:destination:${kind}`, sourceKey, 0x40);
 }
 
 function requestId(batchId, kind, sourceKey) {

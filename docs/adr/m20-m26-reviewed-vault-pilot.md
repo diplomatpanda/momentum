@@ -18,12 +18,18 @@ notes, retire its note relations and remove its own links. An edited or
 subsequently referenced batch stays available for individual review. Original
 Markdown and managed media remain recoverable.
 
+Generated workspace IDs use a v4-shaped deterministic layout, as in the
+existing recurrence materializer. This keeps imported records readable
+through the previous deployed image's Library and workspace routes.
+
 An accepted vault batch has its own M20 profile. Its bundle includes the
 selected forward graph, review, ledger entries, apply proofs and acceptance.
 Restore requires a fresh attested disposable destination or exact replay.
 Existing project, collection and People formats retain their checked contracts.
 
-Preview runs locally. Approval and acceptance are explicit operator commands.
+Preview runs locally. Admission requires the verified acquisition alongside
+the snapshot, except in disposable fixture tests. Approval and acceptance
+are explicit operator commands.
 A revocation prevents apply and acceptance. Reversing an unapplied decision
 requires no workspace change. An applied batch can still be reversed with a
 fresh confirmation of its exact apply receipt.

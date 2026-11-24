@@ -4,6 +4,7 @@ import {
   lockVaultBatch,
   readVaultApproval,
   reviewedImportDigest,
+  vaultPermissionSnapshot,
 } from "./reviewed-authority.mjs";
 import { materializePilotEntry, linkPilotSources } from "./pilot-records.mjs";
 
@@ -78,16 +79,19 @@ async function reserve(tx, scope, entries) {
     await tx`SELECT * FROM import_batches WHERE id = ${scope.batch_id} FOR UPDATE`;
   if (batch) return batch;
   const count = countEntries(entries);
+  const revision = review.acquisition_fingerprint
+    ? "reviewed-vault-pilot-v1"
+    : "reviewed-vault-fixture-v1";
   const [pending] = await tx`
     INSERT INTO import_batches (
       id, schema_version, source_kind, fixture_revision, source_fingerprint,
       manifest_checksum, mapping_fingerprint, permission_snapshot,
       permission_snapshot_checksum, expected_counts
     ) VALUES (
-      ${scope.batch_id}, 1, 'vault-snapshot', 'reviewed-vault-pilot-v1',
+      ${scope.batch_id}, 1, 'vault-snapshot', ${revision},
       ${scope.snapshot_fingerprint}, ${scope.manifest_checksum}, ${scope.selection_fingerprint},
-      ${tx.json({ operation: "reviewed-vault-pilot", scopeReviewId: review.id })},
-      ${review.approval_checksum}, ${tx.json(count)}
+      ${tx.json(vaultPermissionSnapshot(review))},
+      ${review.permission_snapshot_checksum}, ${tx.json(count)}
     ) RETURNING *
   `;
   for (const entry of entries) {

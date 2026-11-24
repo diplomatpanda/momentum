@@ -29,7 +29,8 @@ function parseArgs([verb, ...args]) {
     const key = args[index];
     const value = args[index + 1];
     if (
-      !commands[verb].includes(key) ||
+      (!commands[verb].includes(key) &&
+        !(key === "--acquisition" && commands[verb].includes("--snapshot"))) ||
       result.has(key) ||
       !value ||
       value.startsWith("--")
@@ -56,10 +57,27 @@ async function revoke(sql, batchId, confirmation) {
   });
 }
 
-export async function runVaultImport(argv, { databaseUrl } = {}) {
+export async function runVaultImport(
+  argv,
+  { databaseUrl, fixture = false } = {},
+) {
   const { verb, args } = parseArgs(argv);
+  const acquisitionFile = args.get("--acquisition");
+  if (
+    commands[verb].includes("--snapshot") &&
+    Boolean(acquisitionFile) === fixture
+  )
+    throw new Error("reviewed-import-verified-acquisition-required");
   if (verb !== "preview" && !databaseUrl)
     throw new Error("reviewed-import-explicit-database-required");
+  if (
+    fixture &&
+    databaseUrl &&
+    !/^\/momentum_m26_[a-z0-9_]+_[0-9a-f]{32}$/.test(
+      new URL(databaseUrl).pathname,
+    )
+  )
+    throw new Error("reviewed-import-disposable-database-required");
   const sql =
     verb === "preview"
       ? null
@@ -77,6 +95,7 @@ export async function runVaultImport(argv, { databaseUrl } = {}) {
           snapshot: args.get("--snapshot"),
           manifestFile: args.get("--manifest"),
           manifestChecksum: args.get("--manifest-checksum"),
+          acquisitionFile,
           // Preview, approval and application must use the same asset bound.
           maxAssetBytes: importAssets().assetMaxBytes(),
         },

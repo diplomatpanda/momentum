@@ -66,8 +66,12 @@ test(
 
     await withDisposableDatabase("momentum_m26_pilot", async ({ sql, url }) => {
       const command = (verb, ...args) =>
-        runVaultImport([verb, ...args], { databaseUrl: url });
+        runVaultImport([verb, ...args], { databaseUrl: url, fixture: true });
       const preview = await command("preview", ...source);
+      await assert.rejects(
+        runVaultImport(["apply", ...source], { databaseUrl: url }),
+        /verified-acquisition-required/,
+      );
       assert.deepEqual(await command("preview", ...source), preview);
       assert.equal(preview.counts.projects, 1);
       assert.equal(preview.counts.quests, 1);

@@ -5,6 +5,7 @@ import {
   readVaultApproval,
   recordVaultAcceptance,
   recordVaultApproval,
+  vaultPermissionSnapshot,
 } from "../scripts/vault/reviewed-authority.mjs";
 import { withDisposableDatabase } from "./disposable-database.mjs";
 
@@ -14,7 +15,7 @@ test(
   "reviewed vault batches require a current immutable approval and a distinct reconciliation",
   { skip: !process.env.TEST_DATABASE_URL },
   async () => {
-    await withDisposableDatabase("momentum_vault_approval", async ({ sql }) => {
+    await withDisposableDatabase("momentum_m26_auth", async ({ sql }) => {
       const scope = {
         batch_id: randomUUID(),
         snapshot_fingerprint: hash("1"),
@@ -22,18 +23,15 @@ test(
         selection_fingerprint: hash("3"),
         plan_checksum: hash("4"),
       };
-      function insertBatch(approvalChecksum, reviewId) {
+      function insertBatch(permissionChecksum, snapshot = {}) {
         return sql`INSERT INTO import_batches (
           id, schema_version, source_kind, fixture_revision, source_fingerprint,
           manifest_checksum, mapping_fingerprint, permission_snapshot,
           permission_snapshot_checksum
         ) VALUES (
-          ${scope.batch_id}, 1, 'vault-snapshot', 'reviewed-vault-v1',
+          ${scope.batch_id}, 1, 'vault-snapshot', 'reviewed-vault-fixture-v1',
           ${scope.snapshot_fingerprint}, ${scope.manifest_checksum},
-          ${scope.selection_fingerprint}, ${sql.json({
-            operation: "reviewed-vault-pilot",
-            scopeReviewId: reviewId ?? randomUUID(),
-          })}, ${approvalChecksum}
+          ${scope.selection_fingerprint}, ${sql.json(snapshot)}, ${permissionChecksum}
         )`;
       }
 
@@ -62,10 +60,13 @@ test(
       );
       await assert.rejects(insertBatch(hash("5")), /matching approval/);
       await assert.rejects(
-        insertBatch(approval.approval_checksum),
+        insertBatch(approval.permission_snapshot_checksum),
         /matching approval/,
       );
-      await insertBatch(approval.approval_checksum, approval.id);
+      await insertBatch(
+        approval.permission_snapshot_checksum,
+        vaultPermissionSnapshot(approval),
+      );
 
       const result = hash("7");
       await assert.rejects(

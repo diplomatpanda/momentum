@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import {
+  reviewedImportDigest,
   vaultAcceptanceChecksum,
   vaultApprovalChecksum,
+  vaultPermissionSnapshot,
   vaultReconciliationChecksum,
 } from "../scripts/vault/reviewed-authority.mjs";
 
@@ -20,6 +22,9 @@ function fixture() {
     plan_checksum: hash("4"),
   };
   review.approval_checksum = vaultApprovalChecksum(review);
+  review.permission_snapshot_checksum = reviewedImportDigest(
+    vaultPermissionSnapshot(review),
+  );
   const batch = {
     id: review.batch_id,
     owner_key: "local",
@@ -27,7 +32,8 @@ function fixture() {
     source_fingerprint: review.snapshot_fingerprint,
     manifest_checksum: review.manifest_checksum,
     mapping_fingerprint: review.selection_fingerprint,
-    permission_snapshot_checksum: review.approval_checksum,
+    permission_snapshot: vaultPermissionSnapshot(review),
+    permission_snapshot_checksum: review.permission_snapshot_checksum,
     apply_receipt_checksum: hash("5"),
     state: "applied",
     rollback_receipt_checksum: null,

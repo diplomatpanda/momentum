@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, open, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, open, realpath, rm } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
@@ -95,7 +95,7 @@ function validateClosure(review) {
  * gets access to those verified bytes only for the duration of its operation.
  */
 export async function withReviewedPilot(
-  { snapshot, manifestFile, manifestChecksum, maxAssetBytes },
+  { snapshot, manifestFile, manifestChecksum, maxAssetBytes, acquisitionFile },
   operation,
 ) {
   if (
@@ -161,6 +161,9 @@ export async function withReviewedPilot(
     new TextDecoder("utf-8", { fatal: true }).decode(manifestBytes),
   );
   const { closure, selection } = validateClosure(report.review);
+  const acquisitionFingerprint = acquisitionFile
+    ? await verifyAcquisition(acquisitionFile, root, closure)
+    : null;
   const evidence = dirname(manifest);
   const stage = await mkdtemp(join(evidence, ".momentum-pilot-source-"));
   if (dirname(resolve(stage)) !== evidence)
@@ -193,9 +196,101 @@ export async function withReviewedPilot(
       manifest_checksum: manifestChecksum,
       selection_fingerprint: plan.contract.selectionFingerprint,
       plan_checksum: plan.planChecksum,
+      acquisition_fingerprint: acquisitionFingerprint,
     };
     return await operation({ scope, plan, report, snapshot: stage });
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
+}
+
+async function verifyAcquisition(filename, snapshot, closure) {
+  if (!isAbsolute(filename))
+    throw new Error("acquisition evidence must be absolute");
+  const acquisition = resolve(filename);
+  await assertSafeAncestors(acquisition);
+  const stat = await assertSafeEntry(acquisition);
+  if (
+    stat.size > MAX_MANIFEST_BYTES ||
+    (await realpath(join(dirname(acquisition), "snapshot"))) !==
+      (await realpath(snapshot))
+  )
+    throw new Error(
+      "acquisition evidence requires its verified sibling snapshot",
+    );
+  const handle = await open(
+    acquisition,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+  );
+  let evidence;
+  try {
+    const current = await handle.stat();
+    if (
+      !current.isFile() ||
+      current.nlink !== 1 ||
+      current.dev !== stat.dev ||
+      current.ino !== stat.ino ||
+      current.size !== stat.size
+    )
+      throw new Error("acquisition file changed");
+    const bytes = Buffer.allocUnsafe(stat.size);
+    let read = 0;
+    while (read < bytes.length) {
+      const { bytesRead } = await handle.read(
+        bytes,
+        read,
+        bytes.length - read,
+        read,
+      );
+      if (!bytesRead) throw new Error("acquisition file changed");
+      read += bytesRead;
+    }
+    const after = await handle.stat();
+    if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs)
+      throw new Error("acquisition file changed");
+    evidence = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    );
+  } finally {
+    await handle.close();
+  }
+  if (
+    evidence.version !== 1 ||
+    !Array.isArray(evidence.files) ||
+    !HASH.test(evidence.fingerprint)
+  )
+    throw new Error("invalid verified acquisition record");
+  const files = new Map();
+  for (const file of evidence.files) {
+    if (
+      typeof file?.path !== "string" ||
+      !HASH.test(file.sha256) ||
+      !Number.isSafeInteger(file.size) ||
+      file.size < 0 ||
+      files.has(file.path)
+    )
+      throw new Error("invalid verified acquisition file record");
+    files.set(file.path, file);
+  }
+  const fingerprint = createHash("sha256")
+    .update(
+      JSON.stringify(
+        [...files.values()].map(({ path, size, sha256 }) => ({
+          path,
+          size,
+          sha256,
+        })),
+      ),
+    )
+    .digest("hex");
+  if (
+    fingerprint !== evidence.fingerprint ||
+    closure.some(
+      ({ relative, size, sha256 }) =>
+        files.get(relative)?.size !== size ||
+        files.get(relative)?.sha256 !== sha256,
+    )
+  )
+    throw new Error("pilot closure disagrees with the verified acquisition");
+  return fingerprint;
 }

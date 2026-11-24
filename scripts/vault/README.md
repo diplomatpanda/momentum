@@ -92,13 +92,19 @@ project, the owner reviews an updated selection before applying a batch.
 ```sh
 npm run worker:build
 node scripts/vault/pilot-preview.mjs --snapshot "$SNAPSHOT" --project "$RELATIVE_PROJECT" --pilot "$MAPPING" --private-output "$MANIFEST" --portable-output "$AGGREGATE"
-node scripts/vault/import.mjs preview --snapshot "$SNAPSHOT" --manifest "$MANIFEST" --manifest-checksum "$MANIFEST_SHA256"
+node scripts/vault/import.mjs preview --snapshot "$SNAPSHOT" --acquisition "$ACQUISITION" --manifest "$MANIFEST" --manifest-checksum "$MANIFEST_SHA256"
 ```
 
 Repeat preview with the same inputs and compare the reported checksums. Keep
 the privately reviewed mapping and file hashes with the snapshot. The import
 commands require an explicit `DATABASE_URL`. Set the managed asset root and
 byte limit for the target and rehearsal.
+
+The acquisition record is a private JSON file alongside the `snapshot` folder.
+Use `version: 1`, the ordered `files` array of `{path, size, sha256}` records
+from the verified copy, and `fingerprint` as the SHA-256 of compact UTF-8 JSON
+for that ordered array. The operator CLI checks the reviewed closure against
+this record. Fixture runs use a distinct receipt and a disposable database.
 
 With the exact reviewed source arguments above, run `approve` with
 `--confirm "APPROVE $PLAN_SHA256"`, then `apply`. Use `reconcile --batch

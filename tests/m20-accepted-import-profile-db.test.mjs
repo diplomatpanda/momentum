@@ -17,6 +17,7 @@ import { restoreSelectedBundle } from "../scripts/m20-selection.mjs";
 import {
   recordVaultAcceptance,
   recordVaultApproval,
+  vaultPermissionSnapshot,
   vaultReconciliationChecksum,
 } from "../scripts/vault/reviewed-authority.mjs";
 import { withDisposableDatabase } from "./disposable-database.mjs";
@@ -110,12 +111,10 @@ async function seedReviewedBatch(sql) {
        lease_owner, lease_fence, lease_expires_at, apply_receipt_checksum,
        created_at, applied_at, reconciled_at, updated_at)
     VALUES
-      (${batchId}, ${owner}, 1, 'vault-snapshot', 'reviewed-fixture-v1',
+      (${batchId}, ${owner}, 1, 'vault-snapshot', 'reviewed-vault-fixture-v1',
        ${review.snapshot_fingerprint}, ${review.manifest_checksum},
-       ${review.selection_fingerprint}, ${sql.json({
-         operation: "reviewed-vault-pilot",
-         scopeReviewId: review.id,
-       })}, ${review.approval_checksum},
+       ${review.selection_fingerprint}, ${sql.json(vaultPermissionSnapshot(review))},
+       ${review.permission_snapshot_checksum},
        'applying', ${sql.json({ note: 1 })}, ${sql.json({ note: 1 })}, 'm20-test', 1,
        now() + interval '1 hour', NULL, ${now}, NULL, NULL, ${now})
   `;

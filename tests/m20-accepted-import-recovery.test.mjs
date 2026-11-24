@@ -6,8 +6,10 @@ import {
   validateAcceptedImportRecords,
 } from "../scripts/m20-accepted-import-profile.mjs";
 import {
+  reviewedImportDigest,
   vaultAcceptanceChecksum,
   vaultApprovalChecksum,
+  vaultPermissionSnapshot,
   vaultReconciliationChecksum,
 } from "../scripts/vault/reviewed-authority.mjs";
 
@@ -28,14 +30,15 @@ function acceptedRecords() {
     created_at: "2026-11-24T00:00:00.000Z",
   };
   review.approval_checksum = vaultApprovalChecksum(review);
+  review.permission_snapshot_checksum = reviewedImportDigest(
+    vaultPermissionSnapshot(review),
+  );
   const batch = {
     id: batchId,
     owner_key: "local",
     source_kind: "vault-snapshot",
-    permission_snapshot: {
-      operation: "reviewed-vault-pilot",
-      scopeReviewId: review.id,
-    },
+    fixture_revision: "reviewed-vault-fixture-v1",
+    permission_snapshot: vaultPermissionSnapshot(review),
     state: "applied",
     expected_counts: { note: 1 },
     actual_counts: { note: 1 },
@@ -44,7 +47,7 @@ function acceptedRecords() {
     source_fingerprint: review.snapshot_fingerprint,
     manifest_checksum: review.manifest_checksum,
     mapping_fingerprint: review.selection_fingerprint,
-    permission_snapshot_checksum: review.approval_checksum,
+    permission_snapshot_checksum: review.permission_snapshot_checksum,
     apply_receipt_checksum: hash("e"),
     reconciled_at: "2026-11-24T00:01:00.000Z",
   };

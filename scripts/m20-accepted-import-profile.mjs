@@ -2,6 +2,7 @@ import {
   vaultAcceptanceChecksum,
   vaultApprovalChecksum,
   vaultReconciliationChecksum,
+  vaultPermissionSnapshot,
 } from "./vault/reviewed-authority.mjs";
 import { canonicalJson } from "./m20-canonical-json.mjs";
 import { isRecoveryHash } from "./m20-selection-contract.mjs";
@@ -30,6 +31,8 @@ const scopeReviewProfile = {
     manifest_checksum: HASH,
     selection_fingerprint: HASH,
     plan_checksum: HASH,
+    acquisition_fingerprint: "text?",
+    permission_snapshot_checksum: HASH,
     approval_checksum: HASH,
     created_at: TIMESTAMP,
   },
@@ -239,6 +242,10 @@ export function validateAcceptedImportRecords(records, selection) {
     if (
       batch.owner_key !== "local" ||
       batch.source_kind !== "vault-snapshot" ||
+      batch.fixture_revision !==
+        (review.acquisition_fingerprint
+          ? "reviewed-vault-pilot-v1"
+          : "reviewed-vault-fixture-v1") ||
       batch.state !== "applied" ||
       !batch.reconciled_at ||
       batch.lease_owner != null ||
@@ -246,12 +253,10 @@ export function validateAcceptedImportRecords(records, selection) {
       batch.source_fingerprint !== review.snapshot_fingerprint ||
       batch.manifest_checksum !== review.manifest_checksum ||
       batch.mapping_fingerprint !== review.selection_fingerprint ||
-      batch.permission_snapshot_checksum !== review.approval_checksum ||
+      batch.permission_snapshot_checksum !==
+        review.permission_snapshot_checksum ||
       canonicalJson(batch.permission_snapshot) !==
-        canonicalJson({
-          operation: "reviewed-vault-pilot",
-          scopeReviewId: review.id,
-        }) ||
+        canonicalJson(vaultPermissionSnapshot(review)) ||
       !isRecoveryHash(batch.apply_receipt_checksum) ||
       vaultApprovalChecksum(review) !== review.approval_checksum
     )

@@ -15,6 +15,7 @@ function approvalScope({
   manifest_checksum,
   selection_fingerprint,
   plan_checksum,
+  acquisition_fingerprint = null,
 }) {
   if (
     !UUID.test(batch_id) ||
@@ -23,7 +24,8 @@ function approvalScope({
       manifest_checksum,
       selection_fingerprint,
       plan_checksum,
-    ].every((value) => typeof value === "string" && HASH.test(value))
+    ].every((value) => typeof value === "string" && HASH.test(value)) ||
+    (acquisition_fingerprint !== null && !HASH.test(acquisition_fingerprint))
   )
     throw new Error("invalid reviewed import scope");
   return {
@@ -32,6 +34,31 @@ function approvalScope({
     manifest_checksum,
     selection_fingerprint,
     plan_checksum,
+    acquisition_fingerprint,
+  };
+}
+
+export function vaultPermissionSnapshot(review) {
+  return {
+    version: 1,
+    operation: "reviewed-vault-pilot",
+    ownerKey: "local",
+    scopeReviewId: review.id,
+    batchId: review.batch_id,
+    snapshotFingerprint: review.snapshot_fingerprint,
+    manifestChecksum: review.manifest_checksum,
+    selectionFingerprint: review.selection_fingerprint,
+    planChecksum: review.plan_checksum,
+    acquisitionFingerprint: review.acquisition_fingerprint ?? null,
+    maxEntries: 64,
+    maxAttachments: 1,
+    destinationKinds: [
+      "project",
+      "quest",
+      "note",
+      "note-relation",
+      "content-item-attachment",
+    ],
   };
 }
 
@@ -42,6 +69,7 @@ export function vaultApprovalChecksum(review) {
     format: "momentum.vault-approval.v1",
     id: review.id,
     owner_key: review.owner_key,
+    permission_checksum: reviewedImportDigest(vaultPermissionSnapshot(review)),
     ...approvalScope(review),
   });
 }
@@ -77,7 +105,12 @@ export function vaultReconciliationChecksum(review, batch, entries) {
     batch.source_fingerprint !== review.snapshot_fingerprint ||
     batch.manifest_checksum !== review.manifest_checksum ||
     batch.mapping_fingerprint !== review.selection_fingerprint ||
-    batch.permission_snapshot_checksum !== review.approval_checksum ||
+    batch.permission_snapshot_checksum !==
+      review.permission_snapshot_checksum ||
+    batch.permission_snapshot_checksum !==
+      reviewedImportDigest(vaultPermissionSnapshot(review)) ||
+    canonicalJson(batch.permission_snapshot) !==
+      canonicalJson(vaultPermissionSnapshot(review)) ||
     vaultApprovalChecksum(review) !== review.approval_checksum ||
     !HASH.test(batch.apply_receipt_checksum) ||
     entries.length < 1 ||
@@ -134,7 +167,9 @@ export async function readVaultApproval(tx, scope) {
   if (
     !review ||
     canonicalJson(approvalScope(review)) !== canonicalJson(expected) ||
-    review.approval_checksum !== vaultApprovalChecksum(review)
+    review.approval_checksum !== vaultApprovalChecksum(review) ||
+    review.permission_snapshot_checksum !==
+      reviewedImportDigest(vaultPermissionSnapshot(review))
   )
     throw new Error("reviewed import approval is missing or stale");
   const [revoked] = await tx`
@@ -152,6 +187,9 @@ export async function recordVaultApproval(tx, scope, confirmation) {
   const review = { id: randomUUID(), owner_key: "local", ...expected };
   const approval = {
     ...review,
+    permission_snapshot_checksum: reviewedImportDigest(
+      vaultPermissionSnapshot(review),
+    ),
     approval_checksum: vaultApprovalChecksum(review),
   };
   await tx`

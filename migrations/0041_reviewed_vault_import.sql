@@ -9,6 +9,8 @@ CREATE TABLE import_scope_reviews (
   manifest_checksum TEXT NOT NULL CHECK (manifest_checksum ~ '^[0-9a-f]{64}$'),
   selection_fingerprint TEXT NOT NULL CHECK (selection_fingerprint ~ '^[0-9a-f]{64}$'),
   plan_checksum TEXT NOT NULL CHECK (plan_checksum ~ '^[0-9a-f]{64}$'),
+  acquisition_fingerprint TEXT CHECK (acquisition_fingerprint ~ '^[0-9a-f]{64}$'),
+  permission_snapshot_checksum TEXT NOT NULL CHECK (permission_snapshot_checksum ~ '^[0-9a-f]{64}$'),
   approval_checksum TEXT NOT NULL CHECK (approval_checksum ~ '^[0-9a-f]{64}$'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (id, batch_id)
@@ -54,7 +56,7 @@ ALTER TABLE import_batches ADD CONSTRAINT import_batches_source_kind_check
 CREATE FUNCTION require_reviewed_import_scope()
 RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-  review_id UUID;
+  review import_scope_reviews%ROWTYPE;
 BEGIN
   IF TG_OP = 'UPDATE' AND OLD.source_kind IS DISTINCT FROM NEW.source_kind THEN
     RAISE EXCEPTION 'import source kind is immutable';
@@ -62,19 +64,30 @@ BEGIN
   IF NEW.source_kind <> 'vault-snapshot' THEN
     RETURN NEW;
   END IF;
-  SELECT r.id INTO review_id
+  SELECT r.* INTO review
   FROM import_scope_reviews r
   WHERE r.batch_id = NEW.id AND r.owner_key = NEW.owner_key
     AND r.snapshot_fingerprint = NEW.source_fingerprint
     AND r.manifest_checksum = NEW.manifest_checksum
     AND r.selection_fingerprint = NEW.mapping_fingerprint
-    AND r.approval_checksum = NEW.permission_snapshot_checksum
+    AND r.permission_snapshot_checksum = NEW.permission_snapshot_checksum
   FOR UPDATE;
-  IF review_id IS NULL OR NEW.permission_snapshot IS DISTINCT FROM jsonb_build_object(
-    'operation', 'reviewed-vault-pilot', 'scopeReviewId', review_id::text
+  IF review.id IS NULL OR (
+    review.acquisition_fingerprint IS NULL
+    AND current_database() !~ '^momentum_m(20|26)_[a-z0-9_]+_[0-9a-f]{32}$'
+  ) OR NEW.fixture_revision IS DISTINCT FROM
+    CASE WHEN review.acquisition_fingerprint IS NULL THEN 'reviewed-vault-fixture-v1'
+      ELSE 'reviewed-vault-pilot-v1' END
+  OR NEW.permission_snapshot IS DISTINCT FROM jsonb_build_object(
+    'version', 1, 'operation', 'reviewed-vault-pilot', 'ownerKey', review.owner_key,
+    'scopeReviewId', review.id::text, 'batchId', review.batch_id::text,
+    'snapshotFingerprint', review.snapshot_fingerprint, 'manifestChecksum', review.manifest_checksum,
+    'selectionFingerprint', review.selection_fingerprint, 'planChecksum', review.plan_checksum,
+    'acquisitionFingerprint', review.acquisition_fingerprint, 'maxEntries', 64, 'maxAttachments', 1,
+    'destinationKinds', jsonb_build_array('project', 'quest', 'note', 'note-relation', 'content-item-attachment')
   ) OR (
     NEW.state IN ('pending', 'applying', 'applied') AND EXISTS (
-      SELECT 1 FROM import_scope_revocations WHERE scope_review_id = review_id
+      SELECT 1 FROM import_scope_revocations WHERE scope_review_id = review.id
     )
   ) THEN
     RAISE EXCEPTION 'reviewed import requires a current matching approval';

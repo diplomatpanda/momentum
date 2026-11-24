@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
@@ -13,13 +14,13 @@ const repo = path.resolve(import.meta.dirname, "..");
 const fixture = path.join(repo, "tests", "fixtures", "vault-inventory");
 const cli = path.join(repo, "scripts", "vault", "pilot-preview.mjs");
 
-async function preview(root) {
+async function preview(root, snapshot = fixture) {
   const privateOutput = path.join(root, "private.json");
   const portableOutput = path.join(root, "portable.json");
   const result = await run(process.execPath, [
     cli,
     "--snapshot",
-    fixture,
+    snapshot,
     "--project",
     "projects/Project Alpha.md",
     "--private-output",
@@ -68,6 +69,9 @@ test("pilot destinations materialize bounded canonical records, links, and one a
         ) &&
         /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
           entry.requestId,
+        ) &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          entry.destinationId,
         ),
     ),
   );
@@ -103,6 +107,53 @@ test("pilot destinations materialize bounded canonical records, links, and one a
     result.entries
       .filter((entry) => entry.entryKind === "quest")
       .every((entry) => entry.sourcePath === "projects/Project Alpha.md"),
+  );
+});
+
+test("pilot source binds the reviewed bytes to the private acquisition", async (t) => {
+  const root = await mkdtemp(
+    path.join(tmpdir(), "momentum-pilot-acquisition-"),
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const snapshot = path.join(root, "snapshot");
+  await cp(fixture, snapshot, { recursive: true });
+  const { privateOutput, manifestChecksum } = await preview(root, snapshot);
+  const manifest = JSON.parse(await readFile(privateOutput));
+  const files = manifest.review.closure.map(({ relative, size, sha256 }) => ({
+    path: relative,
+    size,
+    sha256,
+  }));
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify(files))
+    .digest("hex");
+  const acquisitionFile = path.join(root, "acquisition.json");
+  const inspect = () =>
+    withReviewedPilot(
+      {
+        snapshot,
+        manifestFile: privateOutput,
+        manifestChecksum,
+        acquisitionFile,
+      },
+      ({ scope }) => scope.acquisition_fingerprint,
+    );
+  await writeFile(
+    acquisitionFile,
+    JSON.stringify({ version: 1, fingerprint, files }),
+  );
+  assert.equal(await inspect(), fingerprint);
+  files[0].sha256 = "0".repeat(64);
+  const changed = createHash("sha256")
+    .update(JSON.stringify(files))
+    .digest("hex");
+  await writeFile(
+    acquisitionFile,
+    JSON.stringify({ version: 1, fingerprint: changed, files }),
+  );
+  await assert.rejects(
+    inspect(),
+    /closure disagrees with the verified acquisition/,
   );
 });
 
