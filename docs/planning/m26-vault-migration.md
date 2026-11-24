@@ -45,3 +45,13 @@ restore drills passed before and after the release.
 Canonical apply, workspace-aware rollback and recovery of an accepted pilot
 remain separate release gates. Owner acceptance is required for each real
 migration batch.
+
+
+## People mapping evidence
+
+The separately versioned [synthetic People selection](../../tests/fixtures/m26-people-mapping-selection-v1.json)
+covers identity, aliases, organization values, dated interactions and
+explicit project and quest links. The mapper retains uncertain mentions as
+unresolved and checks reviewed source evidence against the pinned dry-run
+manifest. Run \`node --test tests/m26-people-mapping.test.mjs\` for the proof.
+A real People batch still requires its own preview and decision.

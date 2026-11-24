@@ -149,6 +149,7 @@ try {
       "tests/vault-inventory.test.mjs",
       "tests/vault-dry-run.test.mjs",
       "tests/m26-review-mapping.test.mjs",
+      "tests/m26-people-mapping.test.mjs",
       "tests/m25-follow-up-transition.test.mjs",
       "tests/m23-generated-collections.test.mjs",
       "tests/m23-collection-recovery.test.mjs",
