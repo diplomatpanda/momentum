@@ -175,8 +175,46 @@ async function removeTemplateSchema(sql) {
   await sql`DELETE FROM schema_migrations WHERE id = '0023_workspace_templates'`;
 }
 
+async function removePeopleFollowUpSchema(sql) {
+  await sql`DROP TABLE IF EXISTS person_follow_up_actions CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS m25_validate_follow_up_action() CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS m25_follow_up_actions_append_only() CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS m25_preserve_legacy_snapshot_follow_up() CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS m25_guard_legacy_follow_up_write() CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS m25_follow_up_snapshot_checksum(
+    TEXT, UUID, UUID, INTEGER, TIMESTAMPTZ, TEXT, TEXT, DATE, TEXT, DATE,
+    TIMESTAMPTZ, UUID, INTEGER
+  ) CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS m25_follow_up_checksum_text(TEXT) CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS m25_follow_up_date(TIMESTAMPTZ, TEXT) CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS m25_is_follow_up_writer() CASCADE`;
+  await sql`ALTER TABLE person_interactions
+    DROP CONSTRAINT IF EXISTS person_interactions_follow_up_state_ck,
+    DROP CONSTRAINT IF EXISTS person_interactions_owner_person_id_uq,
+    DROP COLUMN IF EXISTS follow_up_status,
+    DROP COLUMN IF EXISTS follow_up_snoozed_until,
+    DROP COLUMN IF EXISTS follow_up_completed_at`;
+  await sql`ALTER TABLE person_interaction_versions
+    DROP CONSTRAINT IF EXISTS person_interaction_versions_follow_up_state_ck,
+    DROP CONSTRAINT IF EXISTS person_interaction_versions_owner_interaction_version_uq,
+    DROP COLUMN IF EXISTS follow_up_status,
+    DROP COLUMN IF EXISTS follow_up_snoozed_until,
+    DROP COLUMN IF EXISTS follow_up_completed_at`;
+  await sql`ALTER TABLE people DROP CONSTRAINT IF EXISTS people_owner_id_uq`;
+  await sql`ALTER TABLE agent_grants
+    DROP CONSTRAINT IF EXISTS agent_grants_capability_id_check`;
+  await sql`ALTER TABLE agent_grants ADD CONSTRAINT agent_grants_capability_id_check CHECK (
+    capability_id IN (
+      'web_research', 'read_library', 'write_draft', 'code_workspace',
+      'browser', 'external_action'
+    )
+  )`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0039_people_followups_privacy'`;
+}
+
 async function removeRelevanceSchema(sql) {
   await removeCollectionsSchema(sql);
+  await removePeopleFollowUpSchema(sql);
   await sql`DROP TABLE IF EXISTS person_relationship_removals`;
   await sql`DROP TABLE IF EXISTS person_relationships`;
   await sql`DROP TABLE IF EXISTS person_interaction_sources`;
