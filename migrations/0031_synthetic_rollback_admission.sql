@@ -7,6 +7,8 @@ CREATE TABLE import_rollback_authorizations (
   apply_receipt_checksum TEXT NOT NULL CHECK (apply_receipt_checksum ~ '^[0-9a-f]{64}$'),
   permission_version TEXT NOT NULL CHECK (char_length(permission_version) BETWEEN 1 AND 200),
   permission_snapshot_checksum TEXT NOT NULL CHECK (permission_snapshot_checksum ~ '^[0-9a-f]{64}$'),
+  apply_lease_fence BIGINT NOT NULL CHECK (apply_lease_fence > 0),
+  ledger_authority_checksum TEXT NOT NULL CHECK (ledger_authority_checksum ~ '^[0-9a-f]{64}$'),
   confirmation_checksum TEXT NOT NULL CHECK (confirmation_checksum ~ '^[0-9a-f]{64}$'),
   confirmed_at TIMESTAMPTZ NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
