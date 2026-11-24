@@ -1,0 +1,115 @@
+{
+  "formatVersion": 1,
+  "mappingVersion": 1,
+  "scope": "synthetic M26 People mapping",
+  "people": [
+    {
+      "personId": "ada-lovelace",
+      "displayName": "Ada Lovelace",
+      "aliases": [
+        {
+          "value": "A. Lovelace",
+          "source": {
+            "path": "notes/Shared Source.md",
+            "locator": "line:4:0"
+          }
+        },
+        {
+          "value": "Ada L.",
+          "source": {
+            "path": "notes/Shared Source.md",
+            "locator": "heading:Shared Source"
+          }
+        }
+      ],
+      "organization": {
+        "value": "Analytical Engines",
+        "source": {
+          "path": "notes/Shared Source.md",
+          "locator": "line:5:0"
+        }
+      },
+      "source": {
+        "path": "notes/Shared Source.md",
+        "locator": "line:3:0"
+      },
+      "interactions": [
+        {
+          "occurredAt": "2026-01-10",
+          "summary": "Reviewed the synthetic project brief.",
+          "channel": "meeting",
+          "followUpOn": "2026-01-17",
+          "source": {
+            "path": "notes/Shared Source.md",
+            "locator": "line:8:0"
+          }
+        }
+      ],
+      "linkedWork": [
+        {
+          "targetSourceKey": "note:path:projects/project alpha.md",
+          "targetKind": "project",
+          "source": {
+            "path": "projects/Project Alpha.md",
+            "locator": "line:12:0"
+          }
+        },
+        {
+          "targetSourceKey": "task:bbb60cf32302da6b25738afd7187e016ff56ed97f0c0a10c54a2dcadf3a5eb7b",
+          "targetKind": "quest",
+          "source": {
+            "path": "projects/Project Alpha.md",
+            "locator": "line:10:0"
+          }
+        }
+      ]
+    },
+    {
+      "personId": "alex-chen",
+      "displayName": "Alex Chen",
+      "aliases": [],
+      "organization": {
+        "value": "North Star Studio",
+        "source": {
+          "path": "notes/Embed Note.md",
+          "locator": "line:1:0"
+        }
+      },
+      "source": {
+        "path": "notes/Embed Note.md",
+        "locator": "line:1:0"
+      },
+      "interactions": [],
+      "linkedWork": []
+    },
+    {
+      "personId": "alex-rivera",
+      "displayName": "Alex Rivera",
+      "aliases": [],
+      "source": {
+        "path": "notes/Alias One.md",
+        "locator": "heading:Alias One"
+      },
+      "interactions": [],
+      "linkedWork": []
+    }
+  ],
+  "mentions": [
+    {
+      "mention": "Alex",
+      "source": {
+        "path": "projects/Project Beta.md",
+        "locator": "line:8:0"
+      },
+      "candidatePersonIds": ["alex-chen", "alex-rivera"]
+    },
+    {
+      "mention": "Sam",
+      "source": {
+        "path": "notes/Dashboard.md",
+        "locator": "line:9:0"
+      },
+      "candidatePersonIds": []
+    }
+  ]
+}
