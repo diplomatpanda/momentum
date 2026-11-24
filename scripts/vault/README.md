@@ -81,3 +81,35 @@ Preflight uses a 50 MiB per-asset limit by default. The caller can supply the
 effective managed-asset limit with `maxAssetBytes` up to 512 MiB. A reference
 above the limit retains its original source, size, and checksum in the private
 plan. Its reference-only delivery decision prevents a managed attachment write.
+
+## Review a bounded pilot
+
+Use a fresh verified private copy and keep the manifest and output outside the
+repository. Select one project with one or two explicitly mapped tasks, a
+linked source note and one supported attachment. If the source has no qualifying
+project, the owner reviews an updated selection before applying a batch.
+
+```sh
+npm run worker:build
+node scripts/vault/pilot-preview.mjs --snapshot "$SNAPSHOT" --project "$RELATIVE_PROJECT" --pilot "$MAPPING" --private-output "$MANIFEST" --portable-output "$AGGREGATE"
+node scripts/vault/import.mjs preview --snapshot "$SNAPSHOT" --manifest "$MANIFEST" --manifest-checksum "$MANIFEST_SHA256"
+```
+
+Repeat preview with the same inputs and compare the reported checksums. Keep
+the privately reviewed mapping and file hashes with the snapshot. The import
+commands require an explicit `DATABASE_URL`. Set the managed asset root and
+byte limit for the target and rehearsal.
+
+With the exact reviewed source arguments above, run `approve` with
+`--confirm "APPROVE $PLAN_SHA256"`, then `apply`. Use `reconcile --batch
+"$BATCH_ID"` and check the resulting workspace and source links. After reviewing
+the result, use `accept --batch "$BATCH_ID" --confirm "ACCEPT
+$RECONCILIATION_SHA256"`. Revoke a review with `revoke --batch "$BATCH_ID"
+--confirm "REVOKE $APPROVAL_SHA256"`. Use `rollback` with the batch and
+`--confirm "ROLLBACK $APPLY_RECEIPT_SHA256"` to reverse an unchanged pilot.
+
+Export with the packaged owner CLI using `--accepted-vault --selection
+"$SELECTION"` and the normal private output and asset roots. The selection
+contains only `version: 1` and the explicit `acceptedBatchIds` array.
+Validate and restore with the packaged disposable CLI. Switch a family
+workflow after the owner checks its restored sources and output.

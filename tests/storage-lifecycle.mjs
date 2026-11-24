@@ -323,6 +323,13 @@ test(
         await control`ALTER TABLE unavailable_recurrence_events RENAME TO recurrence_events`;
       }
       assert.equal((await fetch(base + "/ready")).status, 200);
+      await control`ALTER TABLE import_scope_reviews DISABLE TRIGGER import_scope_reviews_immutable`;
+      try {
+        assert.equal((await fetch(base + "/ready")).status, 503);
+      } finally {
+        await control`ALTER TABLE import_scope_reviews ENABLE TRIGGER import_scope_reviews_immutable`;
+      }
+      assert.equal((await fetch(base + "/ready")).status, 200);
       const ledgers = await control`DELETE FROM schema_migrations RETURNING id`;
       assert.deepEqual(
         ledgers.map(({ id }) => id).sort(),
@@ -360,6 +367,8 @@ test(
           "0036_gallery_occurrences",
           "0038_generated_collection_persistence",
           "0039_people_followups_privacy",
+          "0040_import_operation_proofs",
+          "0041_reviewed_vault_import",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

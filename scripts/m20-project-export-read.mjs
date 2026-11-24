@@ -13,6 +13,7 @@ import {
   GALLERY_OCCURRENCE_MIGRATION,
   hasGalleryOccurrenceSchema,
 } from "./m24-gallery-occurrence-storage.mjs";
+import { splitReviewedImportMigrations } from "./vault/reviewed-migrations.mjs";
 
 const OWNER_KEY = "local";
 const RECURRENCE_MIGRATION = "0028_recurrence";
@@ -393,8 +394,10 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
 ]);
 
 async function sourceRevision(tx) {
-  const applied = (await tx`SELECT id FROM schema_migrations ORDER BY id`).map(
-    ({ id }) => id,
+  const { base: applied } = splitReviewedImportMigrations(
+    (await tx`SELECT id FROM schema_migrations ORDER BY id`).map(
+      ({ id }) => id,
+    ),
   );
   const followUpApplied = applied.filter((id) => id === FOLLOW_UP_MIGRATION);
   if (followUpApplied.length > 1)

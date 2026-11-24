@@ -36,6 +36,15 @@ import {
   recoveryCounts,
   validateRecoveryRecords,
 } from "./m20-selection-contract.mjs";
+import {
+  ACCEPTED_IMPORT_PROFILE_ID,
+  ACCEPTED_IMPORT_PROFILE_VERSION,
+  acceptedImportProfileHashDescriptor,
+  acceptedImportRegistry,
+  acceptedImportSelection,
+  validateAcceptedImportRecords,
+} from "./m20-accepted-import-profile.mjs";
+import { importProofs } from "./vault/import-runtime.mjs";
 
 export const SELECTED_RECOVERY_FORMAT = "momentum-selected-recovery";
 export const SELECTED_RECOVERY_PROFILE_ID = "momentum.selected-recovery";
@@ -43,6 +52,10 @@ export const SELECTED_RECOVERY_PROFILE_VERSION = 1;
 const MAX_ASSET_BYTES = 512 * 1024 * 1024;
 export const PEOPLE_FOLLOW_UP_MIGRATION = "0039_people_followups_privacy";
 const PRE_PEOPLE_RECOVERY_MIGRATION = "0038_generated_collection_persistence";
+const REVIEWED_IMPORT_MIGRATIONS = [
+  "0040_import_operation_proofs",
+  "0041_reviewed_vault_import",
+];
 const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
 const migrationDirectory = fileURLToPath(
   new URL("../migrations", import.meta.url),
@@ -85,10 +98,29 @@ async function recoveryProfileGroups() {
   ];
 }
 
-export async function recoveryProfileContract({ collection = false } = {}) {
+export async function recoveryProfileContract({
+  collection = false,
+  acceptedImport = false,
+} = {}) {
+  if (collection && acceptedImport)
+    throw new Error(
+      "collection and accepted import profiles cannot be combined",
+    );
   const groups = await recoveryProfileGroups();
   const profiles = groups.flatMap(({ profiles }) => profiles);
-  const registry = makeRecoveryRegistry(profiles);
+  const legacyRegistry = makeRecoveryRegistry(profiles);
+  if (acceptedImport) {
+    const registry = acceptedImportRegistry(legacyRegistry);
+    return {
+      id: ACCEPTED_IMPORT_PROFILE_ID,
+      version: ACCEPTED_IMPORT_PROFILE_VERSION,
+      hash: digestRecovery(
+        canonicalJson(acceptedImportProfileHashDescriptor(registry)),
+      ),
+      registry,
+    };
+  }
+  const registry = legacyRegistry;
   if (collection) {
     const narrowed = collectionRecoveryRegistry(registry);
     return {
@@ -123,6 +155,21 @@ export async function recoveryRegistry(options) {
   return (await recoveryProfileContract(options)).registry;
 }
 
+function assertVaultProfile(records, selection, acceptedImport) {
+  if (acceptedImport) {
+    validateAcceptedImportRecords(records, selection);
+  } else if (
+    records.some(
+      ({ type, data }) =>
+        type === "import_batches" && data.source_kind === "vault-snapshot",
+    )
+  ) {
+    throw new Error(
+      "reviewed vault batches require the accepted vault recovery profile",
+    );
+  }
+}
+
 export async function expectedMigrations() {
   return (await readdir(migrationDirectory))
     .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/.test(name))
@@ -143,10 +190,21 @@ export async function assertRecoveryMigrations(tx) {
 export async function supportsBundleMigrations(source) {
   const expected = await expectedMigrations();
   if (canonicalJson(source) === canonicalJson(expected)) return true;
+  // Explicitly recognize the pre-import ledgers. Both releases used the same
+  // legacy contracts. The selected restore still verifies its target ledger.
+  const importStart = expected.indexOf(REVIEWED_IMPORT_MIGRATIONS[0]);
+  const prior =
+    importStart !== -1 &&
+    expected
+      .slice(importStart)
+      .every((id, index) => id === REVIEWED_IMPORT_MIGRATIONS[index])
+      ? expected.slice(0, importStart)
+      : expected;
   return (
-    expected.at(-1) === PEOPLE_FOLLOW_UP_MIGRATION &&
-    expected.at(-2) === PRE_PEOPLE_RECOVERY_MIGRATION &&
-    canonicalJson(source) === canonicalJson(expected.slice(0, -1))
+    prior.at(-1) === PEOPLE_FOLLOW_UP_MIGRATION &&
+    prior.at(-2) === PRE_PEOPLE_RECOVERY_MIGRATION &&
+    (canonicalJson(source) === canonicalJson(prior) ||
+      canonicalJson(source) === canonicalJson(prior.slice(0, -1)))
   );
 }
 
@@ -309,7 +367,18 @@ export async function validateSelectedBundle(bundleDirectory) {
   const records = lines.map((line) => JSON.parse(line));
   const selection = normalizeRecoverySelection(manifest.selection);
   const collection = Boolean(selection.collectionIds);
-  const profile = await recoveryProfileContract({ collection });
+  const acceptedImport = manifest.profileId === ACCEPTED_IMPORT_PROFILE_ID;
+  if (acceptedImport) {
+    acceptedImportSelection(selection);
+    if (
+      canonicalJson(manifest.sourceMigrations) !==
+      canonicalJson(await expectedMigrations())
+    )
+      throw new Error(
+        "accepted vault recovery requires the reviewed import schema",
+      );
+  }
+  const profile = await recoveryProfileContract({ collection, acceptedImport });
   if (
     manifest.profileId !== profile.id ||
     manifest.profileVersion !== profile.version ||
@@ -323,6 +392,7 @@ export async function validateSelectedBundle(bundleDirectory) {
       manifest.selection,
     );
   else validateRecoveryRecords(records, profile.registry, selection);
+  assertVaultProfile(records, selection, acceptedImport);
   if (
     !bytes.equals(bytesForRecords(records)) ||
     canonicalJson(recoveryCounts(records)) !==
@@ -350,6 +420,7 @@ export async function exportSelectedBundle({
   assetRoot,
   databaseUrl,
   collectionOnly = false,
+  acceptedImport = false,
 }) {
   if (!isAbsolute(selectionFile))
     throw new Error("selection file must be absolute");
@@ -357,6 +428,7 @@ export async function exportSelectedBundle({
   let selection = normalizeRecoverySelection(
     jsonFrom(await readBounded(selectionFile, 65_536)),
   );
+  if (acceptedImport) acceptedImportSelection(selection);
   if (collectionOnly || selection.collectionIds)
     selection = assertCollectionSelection(selection);
   const paths = await assertOwnerExportPrerequisites({
@@ -368,6 +440,7 @@ export async function exportSelectedBundle({
     throw new Error("explicit source database configuration is required");
   const profile = await recoveryProfileContract({
     collection: Boolean(selection.collectionIds),
+    acceptedImport,
   });
   const { registry } = profile;
   const sql = postgres(databaseUrl, {
@@ -386,6 +459,14 @@ export async function exportSelectedBundle({
           selection,
           records: await readRecoveryGraph(tx, registry, selection),
         });
+      } else if (acceptedImport) {
+        // An accepted vault export is a proof-bound batch snapshot. Do not
+        // widen it through the related-workspace discovery pass, which can
+        // discover unrelated or not-yet-accepted batches.
+        ({ selection, records } = {
+          selection,
+          records: await readRecoveryGraph(tx, registry, selection),
+        });
       } else {
         ({ selection, records } = await readRelatedRecoveryGraph(
           tx,
@@ -396,6 +477,19 @@ export async function exportSelectedBundle({
       await assertLegacyPeopleRecoveryScope(tx, records, sourceMigrations);
       if (selection.collectionIds)
         assertCollectionRecoveryRecords(records, registry, selection);
+      assertVaultProfile(records, selection, acceptedImport);
+      if (acceptedImport) {
+        const proofs = importProofs();
+        for (const { data } of records.filter(
+          ({ type }) => type === "import_batches",
+        )) {
+          await proofs.assertSyntheticAppliedBatchProofInTransaction(tx, {
+            batchId: data.id,
+            expectedApplyReceiptChecksum: data.apply_receipt_checksum,
+            readOnly: true,
+          });
+        }
+      }
     });
   } finally {
     await sql.end({ timeout: 5 });
@@ -465,19 +559,29 @@ export async function restoreSelectedBundle(options) {
 
 function selectedExportArgs(argv) {
   const values = new Map();
-  const allowed = ["--selection", "--export-root", "--out", "--asset-root"];
+  const allowed = [
+    "--selection",
+    "--export-root",
+    "--out",
+    "--asset-root",
+    "--accepted-vault",
+  ];
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
     if (!allowed.includes(key) || values.has(key))
       throw new Error(
         "selected export arguments are not recognized or duplicated",
       );
+    if (key === "--accepted-vault") {
+      values.set(key, true);
+      continue;
+    }
     const value = argv[++index];
     if (!value || value.startsWith("--"))
       throw new Error(`${key} requires a value`);
     values.set(key, value);
   }
-  for (const key of allowed)
+  for (const key of allowed.slice(0, 4))
     if (!values.has(key))
       throw new Error(`${key} is required for selected export`);
   return Object.fromEntries(values);
@@ -491,6 +595,7 @@ export async function runSelectedExportCli(argv = process.argv.slice(2)) {
     output: args["--out"],
     assetRoot: args["--asset-root"],
     databaseUrl: process.env.DATABASE_URL,
-    collectionOnly: true,
+    collectionOnly: false,
+    acceptedImport: Boolean(args["--accepted-vault"]),
   });
 }

@@ -1,0 +1,29 @@
+# Reviewed vault pilot and accepted batch recovery
+
+The import starts from a private snapshot and a bounded preview of one project,
+its reviewed tasks, source notes and a supported attachment. Ambiguous targets
+remain visible for review. Plugin and query text stays inert in the original
+Markdown. Existing Momentum records keep their identity and versions.
+
+The owner CLI verifies every file in the reviewed closure. Approval binds the
+source and destination plans and remains revocable. Apply creates records within
+a fenced transaction using the existing ledger, canonical workspace tables and
+checksum-addressed asset store. A lost response can replay the committed
+receipt. A conflicting destination requires review.
+
+Reconciliation checks record versions, source links and media bytes against the
+apply receipts. Acceptance records the exact reconciliation checksum after the
+owner reviews the result. Undo can archive the unchanged pilot project and
+notes, retire its note relations and remove its own links. An edited or
+subsequently referenced batch stays available for individual review. Original
+Markdown and managed media remain recoverable.
+
+An accepted vault batch has its own M20 profile. Its bundle includes the
+selected forward graph, review, ledger entries, apply proofs and acceptance.
+Restore requires a fresh attested disposable destination or exact replay.
+Existing project, collection and People formats retain their checked contracts.
+
+Preview runs locally. Approval and acceptance are explicit operator commands.
+A revocation prevents apply and acceptance. Reversing an unapplied decision
+requires no workspace change. An applied batch can still be reversed with a
+fresh confirmation of its exact apply receipt.

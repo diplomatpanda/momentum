@@ -1,0 +1,227 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import {
+  exportSelectedBundle,
+  restoreSelectedBundle,
+} from "../scripts/m20-selection.mjs";
+import { runVaultImport } from "../scripts/vault/import.mjs";
+import {
+  createDisposableDatabase,
+  withDisposableDatabase,
+} from "./disposable-database.mjs";
+
+const run = promisify(execFile);
+const snapshot = resolve(import.meta.dirname, "fixtures/vault-inventory");
+const vaultPreview = resolve(
+  import.meta.dirname,
+  "../scripts/vault/pilot-preview.mjs",
+);
+
+test(
+  "reviewed pilot lifecycle applies and recovers real canonical rows on disposable storage",
+  {
+    skip: !process.env.TEST_DATABASE_URL || process.platform !== "linux",
+    timeout: 120_000,
+  },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "momentum-reviewed-pilot-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const assetRoot = join(root, "assets");
+    const exportRoot = join(root, "exports");
+    await mkdir(assetRoot, { mode: 0o700 });
+    await mkdir(exportRoot, { mode: 0o700 });
+    const formerAssetRoot = process.env.MOMENTUM_ASSET_ROOT;
+    process.env.MOMENTUM_ASSET_ROOT = assetRoot;
+    t.after(() => {
+      if (formerAssetRoot == null) delete process.env.MOMENTUM_ASSET_ROOT;
+      else process.env.MOMENTUM_ASSET_ROOT = formerAssetRoot;
+    });
+    const manifest = join(root, "private.json");
+    const { stdout } = await run(process.execPath, [
+      vaultPreview,
+      "--snapshot",
+      snapshot,
+      "--project",
+      "projects/Project Alpha.md",
+      "--private-output",
+      manifest,
+      "--portable-output",
+      join(root, "aggregate.json"),
+    ]);
+    const { manifestChecksum } = JSON.parse(stdout);
+    const source = [
+      "--snapshot",
+      snapshot,
+      "--manifest",
+      manifest,
+      "--manifest-checksum",
+      manifestChecksum,
+    ];
+
+    await withDisposableDatabase("momentum_m26_pilot", async ({ sql, url }) => {
+      const command = (verb, ...args) =>
+        runVaultImport([verb, ...args], { databaseUrl: url });
+      const preview = await command("preview", ...source);
+      assert.deepEqual(await command("preview", ...source), preview);
+      assert.equal(preview.counts.projects, 1);
+      assert.equal(preview.counts.quests, 1);
+      assert.equal(preview.counts.attachments, 1);
+      await assert.rejects(
+        command("apply", ...source),
+        /approval is missing or stale/,
+      );
+      await assert.rejects(
+        command("approve", ...source, "--confirm", "APPROVE wrong"),
+        /exact approval confirmation/,
+      );
+      await command(
+        "approve",
+        ...source,
+        "--confirm",
+        `APPROVE ${preview.planChecksum}`,
+      );
+      const [first, second] = await Promise.all([
+        command("apply", ...source),
+        command("apply", ...source),
+      ]).catch((error) => {
+        if (Array.isArray(error.args))
+          t.diagnostic(
+            `Failed SQL argument positions: ${error.args
+              .map((value, index) => (value === undefined ? index : null))
+              .filter((value) => value !== null)
+              .join(", ")} of ${error.args.length}`,
+          );
+        throw error;
+      });
+      assert.deepEqual([first.mode, second.mode].sort(), ["applied", "replay"]);
+      assert.equal(first.applyReceiptChecksum, second.applyReceiptChecksum);
+      t.diagnostic("Exact duplicate applied once and replayed its receipt.");
+
+      const [quest] = await sql`SELECT id, version FROM quests`;
+      const [note] =
+        await sql`SELECT id, original_body FROM content_items WHERE title='Project Alpha'`;
+      assert.equal(quest.version, 1);
+      assert.deepEqual(
+        Buffer.from(note.original_body),
+        await readFile(join(snapshot, "projects/Project Alpha.md")),
+      );
+      assert.equal(
+        (
+          await sql`SELECT 1 FROM quest_library_items WHERE quest_id = ${quest.id} AND item_id = ${note.id}`
+        ).length,
+        1,
+      );
+      const [attachment] = await sql`
+        SELECT a.id, a.checksum_sha256 FROM content_item_attachments a
+        JOIN content_item_gallery_occurrences g ON g.attachment_id = a.id
+      `;
+      assert.equal(
+        attachment.checksum_sha256,
+        createHash("sha256")
+          .update(await readFile(join(snapshot, "attachments/tiny.png")))
+          .digest("hex"),
+      );
+
+      const batch = ["--batch", preview.batchId];
+      const reconciled = await command("reconcile", ...batch);
+      assert.equal(reconciled.mode, "reconciled");
+      t.diagnostic("Reconciled the actual destinations and managed bytes.");
+      await assert.rejects(
+        command("accept", ...batch, "--confirm", `ACCEPT ${"0".repeat(64)}`),
+        /exact acceptance confirmation/,
+      );
+      const accepted = await command(
+        "accept",
+        ...batch,
+        "--confirm",
+        `ACCEPT ${reconciled.reconciliationChecksum}`,
+      );
+      assert.equal(accepted.mode, "accepted");
+      t.diagnostic("Recorded the exact reviewed acceptance.");
+      const selectionFile = join(root, "selection.json");
+      await writeFile(
+        selectionFile,
+        JSON.stringify({ version: 1, acceptedBatchIds: [preview.batchId] }),
+        { mode: 0o600 },
+      );
+      const output = join(exportRoot, "accepted");
+      await exportSelectedBundle({
+        selectionFile,
+        databaseUrl: url,
+        exportRoot,
+        output,
+        assetRoot,
+        acceptedImport: true,
+      });
+      t.diagnostic("Published the accepted portable bundle.");
+      const destination = await createDisposableDatabase(
+        "momentum_m20_reviewed_pilot",
+      );
+      try {
+        const restore = () =>
+          restoreSelectedBundle({
+            sandbox: destination.restoreSandbox,
+            bundleDirectory: output,
+            assetRoot: destination.assetRoot,
+          });
+        assert.equal((await restore()).mode, "restored");
+        assert.equal((await restore()).mode, "replay");
+        const [restoredAttachment] =
+          await destination.sql`SELECT id, checksum_sha256 FROM content_item_attachments`;
+        assert.deepEqual(restoredAttachment, attachment);
+      } finally {
+        await destination.close();
+      }
+
+      // Once the owner edits a source, rollback leaves the work for review.
+      await sql`UPDATE content_items SET title = 'Later owner edit', version = version + 1 WHERE id = ${note.id}`;
+      const rollback = await command(
+        "rollback",
+        ...batch,
+        "--confirm",
+        `ROLLBACK ${first.applyReceiptChecksum}`,
+      );
+      assert.equal(rollback.mode, "needs-review");
+      const [retained] =
+        await sql`SELECT title, status FROM content_items WHERE id = ${note.id}`;
+      assert.deepEqual(retained, {
+        title: "Later owner edit",
+        status: "active",
+      });
+
+      // Recreate the unchanged fixture state to exercise the other rollback path.
+      await sql`UPDATE content_items SET title = 'Project Alpha', version = 1 WHERE id = ${note.id}`;
+      const unrelated = randomUUID();
+      await sql`INSERT INTO content_items
+        (id, request_id, kind, title, body, captured_at, created_at, updated_at)
+        VALUES (${unrelated}, ${unrelated}, 'Note', 'Unrelated fixture', 'Keep this', now(), now(), now())`;
+      const undo = () =>
+        command(
+          "rollback",
+          ...batch,
+          "--confirm",
+          `ROLLBACK ${first.applyReceiptChecksum}`,
+        );
+      const undone = await undo();
+      assert.equal(undone.mode, "rolled-back");
+      const replayed = await undo();
+      assert.equal(replayed.mode, "replay");
+      assert.equal(
+        replayed.rollbackReceiptChecksum,
+        undone.rollbackReceiptChecksum,
+      );
+      const [kept] =
+        await sql`SELECT status FROM content_items WHERE id = ${unrelated}`;
+      assert.equal(kept.status, "active");
+      const [archived] =
+        await sql`SELECT status FROM content_items WHERE id = ${note.id}`;
+      assert.equal(archived.status, "archived");
+    });
+  },
+);

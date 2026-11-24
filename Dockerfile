@@ -19,6 +19,8 @@ COPY --from=dependencies --chown=node:node /app/package.json ./package.json
 COPY --chown=node:node scripts ./scripts
 COPY --chown=node:node lib/recurrence-generated-request.mjs ./lib/recurrence-generated-request.mjs
 COPY --chown=node:node lib/m25-follow-up-transition.mjs ./lib/m25-follow-up-transition.mjs
+COPY --from=build --chown=node:node /app/worker-dist/lib/db/m26-import.js ./worker-dist/lib/db/m26-import.js
+COPY --from=build --chown=node:node /app/worker-dist/lib/m26-synthetic-import.js ./worker-dist/lib/m26-synthetic-import.js
 COPY --chown=node:node migrations ./migrations
 USER node
 ENTRYPOINT ["node", "scripts/m20-export.mjs"]

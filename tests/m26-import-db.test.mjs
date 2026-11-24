@@ -291,6 +291,16 @@ test(
         (error) => error?.code === "stale-fence",
       );
       const firstReceiptRequestId = randomUUID();
+      const firstReceiptChecksum = synthetic.receiptChecksum({
+        batchId: plan.batch.id,
+        operation: "apply",
+        sequence: 1,
+        entryId: plan.entries[0].id,
+        result: "created",
+        beforeFingerprint: null,
+        afterFingerprint: null,
+        reasonCode: null,
+      });
       await database.sql.begin((tx) =>
         ledger.recordSyntheticOperationReceiptInTransaction(tx, {
           id: randomUUID(),
@@ -302,7 +312,17 @@ test(
           leaseOwner: "m26-db-test",
           leaseFence: result.batch.leaseFence,
           result: "created",
-          receiptChecksum: "1".repeat(64),
+          receiptChecksum: firstReceiptChecksum,
+          evidence: ledger.buildSyntheticApplyReceiptEvidence({
+            batchId: plan.batch.id,
+            sequence: 1,
+            entryId: plan.entries[0].id,
+            requestId: firstReceiptRequestId,
+            result: "created",
+            beforeFingerprint: null,
+            afterFingerprint: null,
+            reasonCode: null,
+          }),
         }),
       );
       await assert.rejects(
@@ -346,27 +366,25 @@ test(
         }),
       );
       const activeFence = recovered.leaseFence;
-      const applied = await database.sql.begin((tx) =>
-        ledger.transitionSyntheticBatchInTransaction(tx, {
-          batchId: plan.batch.id,
-          fromState: "applying",
-          toState: "applied",
-          leaseOwner: "m26-db-test",
-          leaseFence: activeFence,
-        }),
-      );
-      assert.equal(applied.state, "applied");
-      assert.equal(applied.leaseOwner, null);
-      assert.equal(applied.leaseExpiresAt, null);
       await assert.rejects(
         database.sql.begin((tx) =>
-          ledger.claimSyntheticBatchLeaseInTransaction(tx, {
+          ledger.transitionSyntheticBatchInTransaction(tx, {
             batchId: plan.batch.id,
+            fromState: "applying",
+            toState: "applied",
             leaseOwner: "m26-db-test",
-            leaseMs: 60_000,
+            leaseFence: activeFence,
           }),
         ),
         (error) => error?.code === "batch-conflict",
+      );
+      assert.deepEqual(
+        Array.from(
+          await database.sql`
+            SELECT state, lease_owner FROM import_batches WHERE id=${plan.batch.id}
+          `,
+        ),
+        [{ state: "applying", lease_owner: "m26-db-test" }],
       );
       await assert.rejects(
         database.sql.begin((tx) =>
@@ -381,7 +399,7 @@ test(
             leaseMs: 60_000,
           }),
         ),
-        (error) => error?.code === "batch-conflict",
+        (error) => error?.code === "stale-fence",
       );
       await assert.rejects(
         database.sql.begin((tx) =>
@@ -398,7 +416,7 @@ test(
             receiptChecksum: "1".repeat(64),
           }),
         ),
-        (error) => error?.code === "batch-conflict",
+        (error) => error?.code === "stale-fence",
       );
       await assert.rejects(
         database.sql.begin((tx) =>
