@@ -67,14 +67,36 @@ test("renders and completes an overdue next action at phone and desktop widths",
   const selected = followUps
     .getByRole("article")
     .filter({ hasText: person.displayName });
-  const complete = selected.getByRole("button", {
-    name: "Complete",
-    exact: true,
-  });
-  await complete.focus();
-  await page.keyboard.press("Enter");
+  await selected.getByLabel("Snooze or reschedule date").fill("2026-11-25");
+  await selected.getByRole("button", { name: "Snooze", exact: true }).click();
   await expect(selected).toHaveCount(0);
   await expect(heading).toBeFocused();
+  await page.goto(`/library?view=people&person=${person.id}`);
+  const personCard = page.locator(`#person-${person.id}`);
+  const interactionCard = personCard
+    .locator("article.interaction-card")
+    .filter({ hasText: "Browser overdue follow-up" });
+  await expect(interactionCard).toContainText("Follow-up: Snoozed");
+  await expect(interactionCard).toContainText("Snoozed until 2026-11-25");
+  const personDate = interactionCard.getByLabel("New action date");
+  await personDate.fill("2026-11-26");
+  await interactionCard
+    .getByRole("button", { name: "Reschedule", exact: true })
+    .click();
+  await expect(interactionCard).toContainText("Follow-up: Pending");
+  await expect(
+    personCard.getByRole("status", { name: "Follow-up rescheduled." }),
+  ).toBeFocused();
+  await interactionCard
+    .getByRole("button", { name: "Complete", exact: true })
+    .click();
+  await expect(interactionCard).toContainText("Follow-up: Completed");
+  await expect(
+    personCard.getByRole("status", { name: "Follow-up completed." }),
+  ).toBeFocused();
+  await expect(
+    interactionCard.getByRole("button", { name: "Complete", exact: true }),
+  ).toHaveCount(0);
   await page.getByRole("button", { name: "Completed" }).click();
   await expect(followUps.getByText(/Completed/).last()).toBeVisible();
   await expect(
@@ -84,9 +106,9 @@ test("renders and completes an overdue next action at phone and desktop widths",
     `/library?view=people&person=${person.id}#person-${person.id}`,
   );
   await page.goto(`/library?view=people&person=${person.id}`);
-  const personCard = page.locator(`#person-${person.id}`);
-  await expect(personCard).toBeFocused();
-  await expect(personCard).toContainText("Follow-up: Completed");
+  const completedPersonCard = page.locator(`#person-${person.id}`);
+  await expect(completedPersonCard).toBeFocused();
+  await expect(completedPersonCard).toContainText("Follow-up: Completed");
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const width of [320, 393, 768, 1024, 1440]) {

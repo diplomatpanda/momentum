@@ -88,6 +88,7 @@ type InteractionForm = {
   conflict: Interaction | null;
   saving: boolean;
 };
+type PersonFollowUpAction = "complete" | "snooze" | "reschedule";
 type PersonDetail = {
   interactions: Interaction[];
   relationships: RelationshipGroups;
@@ -103,6 +104,7 @@ type PersonDetail = {
   linking: boolean;
   removingId: string | null;
   removingBusy: boolean;
+  followUpPendingId: string | null;
 };
 type Candidate = {
   id: string;
@@ -257,6 +259,7 @@ function emptyPersonDetail(): PersonDetail {
     linking: false,
     removingId: null,
     removingBusy: false,
+    followUpPendingId: null,
   };
 }
 
@@ -492,6 +495,7 @@ function PersonDetailPanel({
   onStartEdit,
   onDraftChange,
   onSave,
+  onFollowUpAction,
   onLoadLatest,
   onRetryDraft,
   onLinkKindChange,
@@ -515,6 +519,11 @@ function PersonDetailPanel({
     value: InteractionDraft[K],
   ) => void;
   onSave: () => void;
+  onFollowUpAction: (
+    interaction: Interaction,
+    action: PersonFollowUpAction,
+    date?: string,
+  ) => void;
   onLoadLatest: () => void;
   onRetryDraft: () => void;
   onLinkKindChange: (kind: "library" | "project" | "quest") => void;
@@ -527,6 +536,9 @@ function PersonDetailPanel({
 }) {
   const form = detail.form;
   const options = targets[detail.linkKind];
+  const [followUpDates, setFollowUpDates] = useState<Record<string, string>>(
+    {},
+  );
   const editingInteraction =
     form?.mode === "edit"
       ? detail.interactions.find((item) => item.id === form.interactionId)
@@ -625,12 +637,78 @@ function PersonDetailPanel({
                           </span>
                         )}
                       {interaction.followUpStatus !== "completed" && (
-                        <Link
-                          className="text-button"
-                          href={`/library?view=people&person=${encodeURIComponent(person.id)}#next-action-title`}
-                        >
-                          Manage follow-up
-                        </Link>
+                        <>
+                          <label
+                            className="form-note"
+                            htmlFor={`person-follow-up-date-${interaction.id}`}
+                          >
+                            New action date
+                          </label>
+                          <input
+                            id={`person-follow-up-date-${interaction.id}`}
+                            type="date"
+                            value={
+                              followUpDates[interaction.id] ??
+                              interaction.followUpSnoozedUntil ??
+                              ""
+                            }
+                            disabled={
+                              detail.followUpPendingId === interaction.id
+                            }
+                            onChange={(event) =>
+                              setFollowUpDates((current) => ({
+                                ...current,
+                                [interaction.id]: event.target.value,
+                              }))
+                            }
+                          />
+                          <div className="people-actions">
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={detail.followUpPendingId !== null}
+                              onClick={() =>
+                                onFollowUpAction(interaction, "complete")
+                              }
+                            >
+                              Complete
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={
+                                detail.followUpPendingId !== null ||
+                                !followUpDates[interaction.id]
+                              }
+                              onClick={() =>
+                                onFollowUpAction(
+                                  interaction,
+                                  "snooze",
+                                  followUpDates[interaction.id],
+                                )
+                              }
+                            >
+                              Snooze
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary-button"
+                              disabled={
+                                detail.followUpPendingId !== null ||
+                                !followUpDates[interaction.id]
+                              }
+                              onClick={() =>
+                                onFollowUpAction(
+                                  interaction,
+                                  "reschedule",
+                                  followUpDates[interaction.id],
+                                )
+                              }
+                            >
+                              Reschedule
+                            </button>
+                          </div>
+                        </>
                       )}
                     </div>
                   )}
@@ -772,12 +850,9 @@ function PersonDetailPanel({
                         ? ` · ${editingInteraction.followUpOn}`
                         : ""}
                     </span>
-                    <Link
-                      className="text-button"
-                      href={`/library?view=people&person=${encodeURIComponent(person.id)}#next-action-title`}
-                    >
-                      Manage follow-up
-                    </Link>
+                    <span className="form-note">
+                      Use the follow-up controls on this interaction card.
+                    </span>
                   </div>
                 )}
                 <label htmlFor={`interaction-source-${person.id}`}>
@@ -1603,6 +1678,77 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
     await loadPersonDetails(personId);
   };
 
+  const applyFollowUpAction = async (
+    personId: string,
+    interaction: Interaction,
+    action: PersonFollowUpAction,
+    date?: string,
+  ) => {
+    if (action !== "complete" && !date) {
+      updateDetail(personId, (current) => ({
+        ...current,
+        status: "Choose a date before changing this follow-up.",
+      }));
+      return;
+    }
+    updateDetail(personId, (current) => ({
+      ...current,
+      followUpPendingId: interaction.id,
+      status: null,
+    }));
+    try {
+      const response = await fetch(
+        `/api/people/${personId}/interactions/${interaction.id}/follow-up`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            requestId: createBrowserRequestId(),
+            action,
+            version: interaction.version,
+            expectedFollowUpOn: interaction.followUpOn,
+            expectedSnoozedUntil: interaction.followUpSnoozedUntil,
+            ...(action === "snooze" ? { until: date } : {}),
+            ...(action === "reschedule" ? { followUpOn: date } : {}),
+          }),
+        },
+      );
+      const body = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+      if (!response.ok) {
+        updateDetail(personId, (current) => ({
+          ...current,
+          followUpPendingId: null,
+          status:
+            response.status === 409
+              ? "This follow-up changed elsewhere. Reloaded the latest state."
+              : (body.error ?? "The follow-up could not be updated."),
+        }));
+        await loadPersonDetails(personId);
+        return;
+      }
+      const label =
+        action === "complete"
+          ? "Follow-up completed."
+          : action === "snooze"
+            ? "Follow-up snoozed."
+            : "Follow-up rescheduled.";
+      updateDetail(personId, (current) => ({
+        ...current,
+        followUpPendingId: null,
+        status: label,
+      }));
+      await loadPersonDetails(personId);
+    } catch {
+      updateDetail(personId, (current) => ({
+        ...current,
+        followUpPendingId: null,
+        status: "The follow-up could not be confirmed. Try again.",
+      }));
+    }
+  };
+
   const loadLatestInteraction = (personId: string) =>
     updateDetail(personId, (current) => {
       const conflict = current.form?.conflict;
@@ -2063,6 +2209,14 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
                     changeInteractionDraft(person.id, field, value)
                   }
                   onSave={() => void saveInteraction(person.id)}
+                  onFollowUpAction={(interaction, action, date) =>
+                    void applyFollowUpAction(
+                      person.id,
+                      interaction,
+                      action,
+                      date,
+                    )
+                  }
                   onLoadLatest={() => loadLatestInteraction(person.id)}
                   onRetryDraft={() => retryInteractionDraft(person.id)}
                   onLinkKindChange={(kind) =>
