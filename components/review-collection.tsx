@@ -395,7 +395,9 @@ export function ReviewCollection({
           <summary
             className="collection-generated-summary"
             aria-label={
-              isGeneratedCollection ? "Edit generated rule" : undefined
+              isGeneratedCollection
+                ? "Generated collection, Generated review rule, Edit generated rule"
+                : undefined
             }
           >
             <span className="eyebrow">Generated collection</span>
@@ -414,7 +416,6 @@ export function ReviewCollection({
             )}
           </summary>
           <div className="collection-generated-body">
-            <h2 className="sr-only">Generated review rule editor</h2>
             <p className="screen-description">
               Filter by review stage, sort by priority, and cap the result at
               100 items. Nothing changes until you confirm the preview.

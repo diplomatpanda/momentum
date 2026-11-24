@@ -131,7 +131,10 @@ test.describe("M23 generated collection rule UI", () => {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`/collections/${collectionId}`);
         await expect(
-          page.getByRole("heading", { name: "Generated review rule" }),
+          page.getByRole("heading", {
+            name: "Generated review rule",
+            exact: true,
+          }),
         ).toBeVisible();
         if (
           process.env.M23_SCREENSHOTS === "1" &&
