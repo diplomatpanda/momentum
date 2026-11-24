@@ -101,7 +101,7 @@ parallel first tasks and release evidence. Each linked brief records its scope a
 | [M20 · Portability and recovery](docs/planning/m20-portability.md) | Recover a representative project and follow its sources after moving it. |
 | [M21 · Shared agent system](docs/planning/m21-agent-system.md) | Complete. Inspect an assignment, recover interrupted work and compare revisions across harnesses. |
 | [M22 · Weekly shortlist](docs/planning/m22-weekly-shortlist.md) | **Complete.** Choose and reorder the week’s important quests and carry unfinished work forward explicitly. |
-| [M23 · Linked notes, memory, and review collections](docs/planning/m23-linked-notes-and-collections.md) | Note links, person-linked Memories, and manual review collections are live. Generated collections and portable recovery remain open. |
+| [M23 · Linked notes, memory, and review collections](docs/planning/m23-linked-notes-and-collections.md) | Complete. Generated collections and selected portable recovery are live on `6d5cdba` alongside note links, Memories, and manual collections. |
 | [M24 · Media library and galleries](docs/planning/m24-media-galleries.md) | Gallery edits, imported embed reconciliation, and selected-note recovery are live. The private format-size review remains open. |
 | [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | People records, dated interactions, related work, and opt-in People search are live. Follow-up actions, agent-context controls, migration, and portable recovery remain open. |
 | [M26 · Vault migration](docs/planning/m26-vault-migration.md) | Synthetic dry run and durable ledger are live. Canonical batch apply, rollback and accepted pilot recovery remain open. |

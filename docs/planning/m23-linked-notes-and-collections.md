@@ -62,8 +62,8 @@ opened Memories from the Library and submitted its filter at 393px and
 1440px. The migration ledger remained on 0023, and backup restore drills
 passed before and after the release.
 
-Person-linked retrieval depends on M25. Review collections and their
-lossless recovery are separate open M23 work.
+This release preceded the person-linked filter, review collections, and
+portable recovery.
 
 ### M23-03 manual collection slice
 
@@ -115,12 +115,10 @@ smoke checks opened the Collections index and the Memories person filter at
 393px and 1440px. Populated collection and linked-person journeys used
 disposable records.
 
-Generated filters and lossless portable recovery for collection state are
-the remaining M23 work. The existing M20 restore gate accepts an empty
-Collections schema and rejects collection records before restoring media or
-database rows.
+This release shipped the manual collection workflow. Its M20 restore gate
+accepted an empty Collections schema and rejected populated collection state.
 
-### M23 closeout candidate
+### M23-03 and M23-04 release evidence
 
 The generated collection follows the M8 Stage and Priority scenario. Edit
 these review properties on the canonical Library item. Preview and confirm
@@ -138,5 +136,25 @@ Generated recovery restores the recorded snapshot and verifies the proof.
 M26 dry-run mappings preserve authored query text as evidence and require an
 explicit reviewed mapping for Stage and Priority.
 
-The release gate covers packaged recovery, browser accessibility, prior-image
-schema compatibility, and operational backup restores. [Generated collection ADR](../adr/0031-generated-review-collections.md)
+Momentum PR #140 released `6d5cdba7da2d692027868d57cbb40f6e0c041c3c` on private Unraid through
+server_manager PR #65. The additive migration
+`0038_generated_collection_persistence` is active. All seven services passed
+health checks. Read-only browser checks opened Library, Collections, and
+Memories at 393px and 1440px. The private HTTPS readiness check used the server CA.
+
+Both repository verification commands passed on the deployed revision.
+Integration covered 135 storage checks, 39 Movement checks, 37 worker checks,
+one queue browser check, and 501 primary and 23 worker-backed browser
+checks. The primary and worker-backed browser suites skipped 89 and
+7 gated checks, respectively. The focused collection journey also
+checked keyboard focus, Axe, and horizontal overflow at 320, 393, 768,
+1024, and 1440px.
+
+Packaged recovery passed for the manual and generated fixture collections,
+including offline validation, disposable restore, and attachment bytes.
+PostgreSQL round-trips covered exact replay and current and historical source
+links. The previous image read and edited manual collections against an
+upgraded fixture with populated generated data. The pre-release and
+post-release operations backup restore drills passed.
+
+See the [generated collection ADR](../adr/0031-generated-review-collections.md).
