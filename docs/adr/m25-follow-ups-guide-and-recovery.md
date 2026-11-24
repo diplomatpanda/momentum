@@ -18,7 +18,7 @@ the calendar date used at admission. The setting applies to People follow-ups.
 The Movement Guide can receive selected summaries from one person after the
 owner enables \`read_people\` and reviews the exact text for the destination.
 The server binds the selection to current evidence and the worker rechecks it
-at dispatch. It does not add a retrieval tool to an active run. A new Guide
+at dispatch. The reviewed text is that run’s sole People input. A new Guide
 request needs its own selection, including requests made after an earlier
 result. Contact channels in People remain separate from the selection. The
 review step matters because a summary may contain sensitive free text.
@@ -41,7 +41,7 @@ is fenced because the old image cannot write the updated state and snapshot
 invariants. Roll back the image while retaining the additive schema and the
 action history. The forward writer resumes follow-up actions after recovery.
 
-Existing portable profiles keep their own row shapes and schema fingerprints.
-Recovery supports validated earlier shapes through the established
+Recovery recognizes the published row shapes and schema fingerprints of
+earlier portable profiles through the established
 disposable-destination checks. Review synthetic M26 mapping separately from
 recovery. Identity ambiguity remains unresolved until the owner decides.

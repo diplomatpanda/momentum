@@ -59,3 +59,15 @@ Seed Scout, Patch, Muse as agent templates with no live provider enabled; Sage a
 ## Search contract
 
 M1-03 groups saved notes and links with labeled sample projects and quests. Library results include type, source, updated time, and a detail URL. Search matches exact URLs and case-insensitive title, context, tag, and body text. Type, tag, and archive controls narrow the result set.
+
+
+## People follow-up history
+
+Migration \`0039_people_followups_privacy\` adds follow-up status, snooze and
+completion fields to the current interaction and each historical version.
+A \`person_follow_up_actions\` receipt binds a local owner, person and
+interaction to a request ID, consecutive versions, the expected and
+requested dates, the recorded workspace day, and the result checksum.
+The first accepted request writes the next version and receipt before
+advancing the projection in the same transaction. Exact retries read the
+immutable result. See the [M25 architecture decision](docs/adr/m25-follow-ups-guide-and-recovery.md).

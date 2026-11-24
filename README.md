@@ -78,6 +78,19 @@ Live sends require `MOMENTUM_ENABLE_MOVEMENT_LIVE=1` and a healthy isolated
 OpenCode runner. The [Movement decision record](docs/adr/0029-movement-live-review.md)
 describes execution, rollback, and backup boundaries.
 
+## Manage People follow-ups
+
+Open **Library → People → Follow-ups** to review overdue, today, upcoming,
+and completed items. Record a date when adding an interaction, and use its
+follow-up actions to snooze, complete, or reschedule it. The Unraid workspace
+uses America/New_York calendar dates.
+
+In **Movement → Guide**, enable People access to select one person and
+individual summaries. Before submitting, review the text and the named
+destination. The Guide checks this selection again before it dispatches
+the run. Use [People recovery](docs/planning/m25-people-and-relationships.md)
+for the ownership and recovery contract.
+
 ## Review fixture states
 
 Select **Demo** or open `/fixtures`. Each example has its own link, screen picker, Search, Capture, and **Reset example**. Example changes are isolated from your saved Library. Reset, reload, or open another example to start again.
