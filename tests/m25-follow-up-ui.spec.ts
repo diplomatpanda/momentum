@@ -15,6 +15,10 @@ test("renders and completes an overdue next action at phone and desktop widths",
   page,
   request,
 }) => {
+  const daysAhead = (days: number) =>
+    new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  const snoozedUntil = daysAhead(2);
+  const rescheduledOn = daysAhead(3);
   const personResponse = await request.post("/api/people", {
     data: {
       requestId: crypto.randomUUID(),
@@ -67,7 +71,7 @@ test("renders and completes an overdue next action at phone and desktop widths",
   const selected = followUps
     .getByRole("article")
     .filter({ hasText: person.displayName });
-  await selected.getByLabel("Snooze or reschedule date").fill("2026-11-25");
+  await selected.getByLabel("Snooze or reschedule date").fill(snoozedUntil);
   await selected.getByRole("button", { name: "Snooze", exact: true }).click();
   await expect(selected).toHaveCount(0);
   await expect(heading).toBeFocused();
@@ -77,9 +81,9 @@ test("renders and completes an overdue next action at phone and desktop widths",
     .locator("article.interaction-card")
     .filter({ hasText: "Browser overdue follow-up" });
   await expect(interactionCard).toContainText("Follow-up: Snoozed");
-  await expect(interactionCard).toContainText("Snoozed until 2026-11-25");
+  await expect(interactionCard).toContainText("Snoozed until " + snoozedUntil);
   const personDate = interactionCard.getByLabel("New action date");
-  await personDate.fill("2026-11-26");
+  await personDate.fill(rescheduledOn);
   await interactionCard
     .getByRole("button", { name: "Reschedule", exact: true })
     .click();

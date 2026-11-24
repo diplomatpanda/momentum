@@ -629,6 +629,15 @@ function PersonDetailPanel({
                           ? ` · ${interaction.followUpOn}`
                           : ""}
                       </span>
+                      {interaction.followUpStatus === "snoozed" &&
+                        interaction.followUpSnoozedUntil && (
+                          <span className="form-note">
+                            Snoozed until{" "}
+                            <time dateTime={interaction.followUpSnoozedUntil}>
+                              {interaction.followUpSnoozedUntil}
+                            </time>
+                          </span>
+                        )}
                       {interaction.followUpStatus === "completed" &&
                         interaction.followUpCompletedAt && (
                           <span className="form-note">
