@@ -127,6 +127,7 @@ async function withServer(serverPath, root, databaseUrl, cap, check) {
 async function measuredDownload(base, asset, { slow = false } = {}) {
   const started = performance.now();
   const response = await fetch(base + asset.route, {
+    headers: { "Accept-Encoding": "identity" },
     signal: AbortSignal.timeout(120_000),
   });
   assert.equal(response.status, 200);
