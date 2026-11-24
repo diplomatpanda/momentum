@@ -252,9 +252,15 @@ function replayRecord(row: Record<string, unknown>) {
 }
 
 export async function applyFollowUpAction(
-  input: FollowUpActionInput,
+  rawInput: FollowUpActionInput,
 ): Promise<FollowUpActionResult | null> {
-  const ownerKey = assertOwner(input.ownerKey);
+  const ownerKey = assertOwner(rawInput.ownerKey);
+  const input = {
+    ...rawInput,
+    personId: rawInput.personId.toLowerCase(),
+    interactionId: rawInput.interactionId.toLowerCase(),
+    requestId: rawInput.requestId.toLowerCase(),
+  };
   const request = actionRequest(input);
   const sql = getDb().sql;
   return sql.begin(async (tx) => {

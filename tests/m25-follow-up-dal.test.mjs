@@ -123,7 +123,12 @@ test(
         assert.equal(applied.interaction.followUpSnoozedUntil, snoozeDate);
         assert.equal(applied.resultingVersion, 3);
 
-        const replay = await applyFollowUpAction(request);
+        const replay = await applyFollowUpAction({
+          ...request,
+          personId: personId.toUpperCase(),
+          interactionId: request.interactionId.toUpperCase(),
+          requestId: request.requestId.toUpperCase(),
+        });
         assert.equal(replay.replayed, true);
         assert.deepEqual(replay.interaction, applied.interaction);
         assert.equal(replay.interaction.version, 3);

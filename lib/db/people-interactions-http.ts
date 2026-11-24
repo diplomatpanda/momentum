@@ -125,7 +125,11 @@ export function parseFollowUpAction(value: unknown) {
     !isItemId(payload.requestId) ||
     !Number.isSafeInteger(payload.version) ||
     Number(payload.version) < 1 ||
-    typeof payload.action !== "string"
+    typeof payload.action !== "string" ||
+    !Object.hasOwn(payload, "expectedFollowUpOn") ||
+    !Object.hasOwn(payload, "expectedSnoozedUntil") ||
+    (payload.action !== "reschedule" && payload.followUpOn != null) ||
+    (payload.action !== "snooze" && payload.until != null)
   )
     return null;
   try {
