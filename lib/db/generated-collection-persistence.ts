@@ -20,7 +20,6 @@ import {
   normalizeGeneratedFilter,
 } from "../generated-filter";
 import { WorkspaceError } from "../workspace";
-// @ts-expect-error Shared proof helpers also run in the packaged recovery CLI.
 import {
   assertGeneratedRefreshProof,
   generatedProofHash,
