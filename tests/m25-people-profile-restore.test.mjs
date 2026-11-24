@@ -8,6 +8,7 @@ import {
   publishPeopleProfileBundle,
   preparePeopleProfileRestore,
   readPeopleProfileBundle,
+  runPeopleProfileRestoreCli,
 } from "../scripts/m25-people-profile-restore.mjs";
 
 const id = "11111111-1111-4111-8111-111111111111";
@@ -34,6 +35,8 @@ test("named People restore validates a bundle before returning the attested plan
     const plan = await preparePeopleProfileRestore(path);
     assert.equal(plan.transactionSetting, "momentum.follow_up_writer=m25_restore");
     assert.deepEqual(plan.rows.map(({ type }) => type), ["person", "person_version"]);
+    const dryRun = await runPeopleProfileRestoreCli(["--people", "--dry-run", "--bundle", path]);
+    assert.equal(dryRun.mode, "dry-run");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
