@@ -202,6 +202,23 @@ export async function createDisposableDestination(prefix, options = {}) {
     );
   if (!/^momentum_m20_[a-z0-9_]+$/i.test(prefix))
     throw new Error("disposable destination prefix must use momentum_m20_");
+  assertFixtureAdminUrl();
+  const url = new URL(process.env.TEST_DATABASE_URL);
+  if (url.pathname !== "/fixture" || url.username !== "fixture")
+    throw new Error("restore requires a dedicated fixture database and role");
+  const admin = postgres(url.href, { max: 1, connect_timeout: 5 });
+  try {
+    const [check] = await admin`
+      SELECT current_database() = 'fixture' AND current_user = 'fixture'
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_tables WHERE schemaname='public'
+        ) AS dedicated
+    `;
+    if (!check?.dedicated)
+      throw new Error("restore fixture administration database is not empty");
+  } finally {
+    await admin.end({ timeout: 5 });
+  }
   return createDisposableDatabase(prefix, options);
 }
 

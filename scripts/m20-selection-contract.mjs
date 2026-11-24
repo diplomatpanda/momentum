@@ -433,7 +433,7 @@ export async function insertRecoveryRow(tx, profile, data, replace = false) {
         table +
         ", $1::jsonb)" +
         conflict,
-      [canonicalJson(data)],
+      [tx.json(data)],
     );
   } catch (error) {
     throw new Error("destination rejected recovery record: " + profile.table, {
