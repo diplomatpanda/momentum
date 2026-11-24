@@ -107,6 +107,7 @@ async function integrationChecks() {
           ...playwright,
           "tests/preflight-api.spec.ts",
           "tests/m17-movement.spec.ts",
+          "tests/m25-guide-people.spec.ts",
           "tests/run-recovery.spec.ts",
           "tests/simulation-workflow.spec.ts",
           "tests/cursor-availability.spec.ts",
@@ -151,6 +152,7 @@ try {
       "tests/m26-review-mapping.test.mjs",
       "tests/m26-people-mapping.test.mjs",
       "tests/m25-follow-up-transition.test.mjs",
+      "tests/m25-people-profile.test.mjs",
       "tests/m23-generated-collections.test.mjs",
       "tests/m23-collection-recovery.test.mjs",
       "tests/m20-export.test.mjs",
@@ -163,6 +165,7 @@ try {
       "--experimental-strip-types",
       "--test",
       "tests/m25-guide-people-policy.test.mjs",
+      "tests/m25-guide-people-live.test.mjs",
     ]);
     console.log(
       "Skipped database, production web build, and browser checks. Run npm run verify:integration for those checks.",
