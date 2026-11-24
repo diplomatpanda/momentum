@@ -14,6 +14,10 @@ import {
   updateContentItem,
 } from "../../../../lib/db/library";
 import { normalizeTags, TagValidationError } from "../../../../lib/tags";
+import {
+  normalizeReviewPriority,
+  normalizeReviewStage,
+} from "../../../../lib/review-properties";
 
 export const dynamic = "force-dynamic";
 
@@ -108,12 +112,26 @@ export async function PATCH(request: Request, context: Context) {
       if (current.kind === "Link" && payload.body !== current.body)
         return invalid("A captured link URL cannot be replaced.");
     }
+    let reviewStage: string | null | undefined;
+    let reviewPriority: number | null | undefined;
+    try {
+      if (Object.hasOwn(payload, "reviewStage"))
+        reviewStage = normalizeReviewStage(payload.reviewStage);
+      if (Object.hasOwn(payload, "reviewPriority"))
+        reviewPriority = normalizeReviewPriority(payload.reviewPriority);
+    } catch (error) {
+      return invalid(
+        error instanceof Error ? error.message : "Invalid review properties.",
+      );
+    }
     const result = await updateContentItem(id, {
       version: payload.version,
       title: payload.title.trim(),
       body: payload.body,
       context: payload.context,
       tags,
+      reviewStage,
+      reviewPriority,
     });
     if (!result) return mutationNotFound("Library item not found");
     return mutationEntityResponse({

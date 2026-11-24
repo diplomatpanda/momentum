@@ -4,6 +4,7 @@ import { WorkspaceError } from "../workspace";
 import type {
   ReviewCollectionActionResult,
   ReviewCollectionDecision,
+  GeneratedCollectionMetadataView,
   ReviewCollectionMemberView,
   ReviewCollectionCandidate,
   ReviewCollectionStatus,
@@ -57,6 +58,7 @@ function member(row: Row): ReviewCollectionMemberView {
     itemVersion: Number(row.item_version),
     itemStatus: text(row.item_status) as "active" | "archived",
     memberStatus: text(row.member_status) as "active" | "removed",
+    origin: row.origin === "generated" ? "generated" : "manual",
     decision: text(row.decision) as ReviewCollectionDecision,
     decisionAt: row.decision_at ? date(row.decision_at) : null,
     version: Number(row.member_version),
@@ -70,20 +72,38 @@ function member(row: Row): ReviewCollectionMemberView {
   };
 }
 
-async function readCollection(
+export async function hasGeneratedCollectionSchema(tx: Sql) {
+  const rows = await tx`
+    SELECT EXISTS (
+      SELECT 1
+      FROM schema_migrations
+      WHERE id='0038_generated_collection_persistence'
+    ) AND to_regclass('public.review_collection_refresh_proofs') IS NOT NULL AS present
+  `;
+  return rows[0]?.present === true;
+}
+
+export async function readCollection(
   tx: Sql,
   id: string,
   lock = false,
 ): Promise<ReviewCollectionView | null> {
   const lockSql = lock ? tx` FOR UPDATE` : tx``;
+  const generatedSchema = await hasGeneratedCollectionSchema(tx);
+  const metadataSql = generatedSchema
+    ? tx`,generated_definition,generated_filter_fingerprint,generated_source_evidence,
+          generated_source_evidence_checksum,generated_preview_fingerprint,generated_refreshed_at`
+    : tx``;
   const rows = await tx`
-    SELECT id,name,status,version,updated_at
+    SELECT id,name,status,version,updated_at${metadataSql}
     FROM review_collections
     WHERE owner_key=${OWNER} AND id=${id}${lockSql}
   `;
   if (!rows[0]) return null;
+  const originSql = generatedSchema ? tx`m.origin,` : tx``;
   const rowsMembers = await tx`
     SELECT m.id,m.item_id,m.position,m.item_version,m.item_status,
+           ${originSql}
            m.member_status,m.decision,m.decision_at,m.version AS member_version,
            c.title AS item_title,c.kind AS item_kind,c.status AS current_item_status,
            c.version AS current_item_version
@@ -96,6 +116,7 @@ async function readCollection(
   `;
   return {
     ...collection(rows[0]),
+    generated: generatedMetadata(rows[0]),
     members: rowsMembers.map(member),
   };
 }
@@ -109,6 +130,73 @@ export async function listReviewCollections() {
     ORDER BY CASE WHEN status='active' THEN 0 ELSE 1 END, updated_at DESC,id
   `;
   return rows.map(collection);
+}
+
+/** Return bounded owner metadata without exposing authored source-query text. */
+function generatedMetadata(row: Row): GeneratedCollectionMetadataView | null {
+  if (!row.generated_definition) return null;
+  const definition = row.generated_definition;
+  const evidence = row.generated_source_evidence;
+  if (
+    typeof definition !== "object" ||
+    definition === null ||
+    Array.isArray(definition) ||
+    typeof evidence !== "object" ||
+    evidence === null ||
+    Array.isArray(evidence)
+  )
+    throw new Error("Generated collection metadata is invalid.");
+  const source = evidence as Record<string, unknown>;
+  const queryText =
+    typeof source.queryText === "string" ? source.queryText : "";
+  const rawUnmapped = Array.isArray(source.unmappedProperties)
+    ? source.unmappedProperties
+    : [];
+  const unmappedProperties = rawUnmapped.slice(0, 16).flatMap((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+    const value = entry as Record<string, unknown>;
+    if (
+      typeof value.name !== "string" ||
+      typeof value.operator !== "string" ||
+      typeof value.value !== "string"
+    )
+      return [];
+    return [
+      {
+        name: value.name.slice(0, 200),
+        operator: value.operator.slice(0, 200),
+        value: value.value.slice(0, 200),
+      },
+    ];
+  });
+  return {
+    collectionId: text(row.id),
+    collectionVersion: Number(row.version),
+    definition: definition as Record<string, unknown>,
+    filterFingerprint: text(row.generated_filter_fingerprint),
+    sourceEvidence: {
+      status: source.status === "resolved" ? "resolved" : "unresolved",
+      queryChecksum: text(source.queryChecksum),
+      queryText: {
+        redacted: true,
+        byteLength: new TextEncoder().encode(queryText).byteLength,
+      },
+      sourceItemId:
+        typeof source.sourceItemId === "string" ? source.sourceItemId : null,
+      sourceItemVersion:
+        typeof source.sourceItemVersion === "number"
+          ? source.sourceItemVersion
+          : null,
+      sourceItemChecksum:
+        typeof source.sourceItemChecksum === "string"
+          ? source.sourceItemChecksum
+          : null,
+      unmappedProperties,
+    },
+    sourceEvidenceChecksum: text(row.generated_source_evidence_checksum),
+    previewFingerprint: text(row.generated_preview_fingerprint),
+    refreshedAt: date(row.generated_refreshed_at),
+  };
 }
 
 export async function listReviewCollectionCandidates(): Promise<
@@ -300,7 +388,9 @@ export async function createReviewCollection(input: {
 
 export async function getReviewCollection(id: string) {
   const { sql } = getDb();
-  return readCollection(sql, id);
+  return sql.begin("isolation level repeatable read read only", (tx) =>
+    readCollection(tx, id),
+  );
 }
 
 export async function mutateReviewCollection(input: {
@@ -344,6 +434,16 @@ export async function mutateReviewCollection(input: {
     `;
     if (!rows[0]) missing("Collection not found.");
     const current = rows[0] as Row;
+    const generatedSchema = await hasGeneratedCollectionSchema(tx);
+    const generatedOrder =
+      generatedSchema && ["add", "remove", "reorder"].includes(input.action)
+        ? await tx`
+          SELECT item_id,position FROM review_collection_members
+          WHERE owner_key=${OWNER} AND collection_id=${input.collectionId}
+            AND member_status='active' AND origin='generated'
+          ORDER BY position,id
+        `
+        : [];
     if (input.action === "restore") {
       if (
         !Number.isSafeInteger(input.collectionVersion) ||
@@ -375,11 +475,12 @@ export async function mutateReviewCollection(input: {
         if (Number(items[0].version) !== itemVersion)
           conflict("The Library item changed. Reload before adding it.");
         const bounds = await activeBounds(tx, input.collectionId);
-        const requested = input.position ?? bounds.max + 1;
+        const pinEnd = generatedOrder[0]?.position ?? bounds.max + 1;
+        const requested = input.position ?? pinEnd;
         if (
           !Number.isSafeInteger(requested) ||
           requested < 1 ||
-          requested > bounds.max + 1
+          requested > pinEnd
         )
           throw new WorkspaceError("Collection position is out of range.", 400);
         const existing =
@@ -396,9 +497,15 @@ export async function mutateReviewCollection(input: {
           existing[0]?.id ? text(existing[0].id) : undefined,
         );
         if (existing[0]) {
-          await tx`UPDATE review_collection_members
-            SET position=${requested},item_version=${itemVersion},item_status='active',member_status='active',version=version+1,updated_at=now()
-            WHERE owner_key=${OWNER} AND id=${existing[0].id}`;
+          if (generatedSchema) {
+            await tx`UPDATE review_collection_members
+              SET position=${requested},item_version=${itemVersion},item_status='active',member_status='active',origin='manual',version=version+1,updated_at=now()
+              WHERE owner_key=${OWNER} AND id=${existing[0].id}`;
+          } else {
+            await tx`UPDATE review_collection_members
+              SET position=${requested},item_version=${itemVersion},item_status='active',member_status='active',version=version+1,updated_at=now()
+              WHERE owner_key=${OWNER} AND id=${existing[0].id}`;
+          }
         } else {
           await tx`INSERT INTO review_collection_members
             (id,owner_key,collection_id,item_id,position,item_version,item_status)
@@ -410,6 +517,10 @@ export async function mutateReviewCollection(input: {
           throw new WorkspaceError(
             "Provide the item and current member version.",
             400,
+          );
+        if (generatedOrder.some((row) => row.item_id === input.itemId))
+          conflict(
+            "Change the item's Stage or collection rule before refreshing its membership.",
           );
         const members =
           await tx`SELECT id,version,member_status FROM review_collection_members
@@ -426,6 +537,15 @@ export async function mutateReviewCollection(input: {
       } else if (input.action === "reorder") {
         if (!input.orderedItemIds)
           throw new WorkspaceError("Provide the full collection order.", 400);
+        if (
+          generatedOrder.length &&
+          generatedOrder.some(
+            ({ item_id }, index) =>
+              input.orderedItemIds!.at(index - generatedOrder.length) !==
+              item_id,
+          )
+        )
+          conflict("Priority sets the order of generated members.");
         await reorderMembers(tx, input.collectionId, input.orderedItemIds);
         await tx`UPDATE review_collections SET version=version+1,updated_at=now() WHERE owner_key=${OWNER} AND id=${input.collectionId}`;
       } else {

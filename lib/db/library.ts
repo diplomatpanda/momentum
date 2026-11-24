@@ -178,6 +178,8 @@ export type UpdateContentItemInput = {
   body?: string;
   context: string | null;
   tags?: string[];
+  reviewStage?: string | null;
+  reviewPriority?: number | null;
 };
 
 export type MutationResult = {
@@ -216,6 +218,8 @@ export async function updateContentItem(
       body: nextBody,
       userComment: input.context,
       ...(input.tags === undefined ? {} : { tags: input.tags }),
+      reviewStage: input.reviewStage,
+      reviewPriority: input.reviewPriority,
       originalBody: sql`CASE WHEN ${contentItems.originalBody} IS NULL THEN ${contentItems.body} ELSE ${contentItems.originalBody} END`,
       originalUserComment: sql`CASE WHEN ${contentItems.originalBody} IS NULL THEN ${contentItems.userComment} ELSE ${contentItems.originalUserComment} END`,
       updatedAt: now,
