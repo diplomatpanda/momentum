@@ -73,7 +73,7 @@ function bundleAttachments(records) {
     attachments.set(sha256, {
       sha256,
       size,
-      path: "attachments/" + sha256.slice(0, 2) + "/" + sha256,
+      path: "attachments/" + sha256,
     });
   }
   return [...attachments.values()].sort((a, b) =>
@@ -272,17 +272,12 @@ async function validatePeopleBundleDirectory(bundlePath) {
     );
   const assetDirectory = join(root, "attachments");
   await assertConfinedDirectory(root, assetDirectory);
-  const shards = Map.groupBy(attachments, ({ sha256 }) => sha256.slice(0, 2));
-  exactNames(await readdir(assetDirectory), shards.keys());
-  for (const [shard, media] of shards) {
-    const path = join(assetDirectory, shard);
-    await assertConfinedDirectory(root, path);
-    exactNames(
-      await readdir(path),
-      media.map(({ sha256 }) => sha256),
-    );
-    for (const attachment of media) await verifyBundledAsset(root, attachment);
-  }
+  exactNames(
+    await readdir(assetDirectory),
+    attachments.map(({ sha256 }) => sha256),
+  );
+  for (const attachment of attachments)
+    await verifyBundledAsset(root, attachment);
   return { root, manifest, bundle, recordsSha256: manifest.recordsSha256 };
 }
 

@@ -162,6 +162,8 @@ test(
               normalizedAlias: "alpha alias",
               sourceItemId: null,
               sourceItemVersion: null,
+              sourceChecksumSha256: null,
+              sourceChecksumStatus: "unknown",
               createdAt: "2026-11-23T12:02:00.000000Z",
             },
             {
@@ -172,6 +174,8 @@ test(
               normalizedAlias: "beta alias",
               sourceItemId: null,
               sourceItemVersion: null,
+              sourceChecksumSha256: null,
+              sourceChecksumStatus: "unknown",
               createdAt: "2026-11-23T12:03:00.000000Z",
             },
           ],
