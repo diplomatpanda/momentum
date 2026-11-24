@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   link,
   lstat,
   mkdir,
   mkdtemp,
+  open,
   rm,
   symlink,
   writeFile,
@@ -29,6 +30,7 @@ const {
   stageAssetFile,
   streamVerifiedAsset,
   stagingNameForChecksum,
+  verifyPublishedAsset,
 } = await import("../lib/asset-storage.ts");
 
 const fixtures = [
@@ -310,4 +312,40 @@ test("M24 abort signals stop pre-header verification and active streaming", asyn
   assert.equal((await reader.read()).done, false);
   during.abort();
   await assert.rejects(() => reader.read(), /abort/i);
+});
+
+test("M24 verifies an asset at each exact MiB limit and rejects the next byte", async (t) => {
+  const root = await mkdtemp(
+    path.join(os.tmpdir(), "momentum-m24-thresholds-"),
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  process.env.MOMENTUM_ASSET_ROOT = root;
+  const block = Buffer.alloc(64 * 1024);
+  for (const capMiB of [50, 128, 512]) {
+    const size = capMiB * 1024 * 1024;
+    process.env.MOMENTUM_ASSET_MAX_BYTES = String(size);
+    const hash = createHash("sha256");
+    for (let offset = 0; offset < size; offset += block.length)
+      hash.update(block);
+    const checksum = hash.digest("hex");
+    const directory = path.join(root, checksum.slice(0, 2));
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const filename = path.join(directory, checksum);
+    const fixture = await open(filename, "wx", 0o600);
+    try {
+      await fixture.truncate(size);
+      const metadata = await verifyPublishedAsset(checksum, size);
+      assert.equal(metadata.byteSize, size);
+      await fixture.truncate(size + 1);
+      await assert.rejects(
+        () => verifyPublishedAsset(checksum, size + 1),
+        (error) =>
+          error instanceof AssetStorageError &&
+          error.code === "asset-too-large",
+      );
+    } finally {
+      await fixture.close();
+      await rm(filename);
+    }
+  }
 });
