@@ -74,8 +74,7 @@ first rollout, which restored the previous healthy revision. All seven
 services were healthy, the previous revision remained available for
 rollback, and both backup restore drills passed.
 
-Follow-up action handling, agent-context permission, and portable
-People recovery remain open.
+That release shipped People search ahead of the follow-up and recovery work below.
 
 
 ## Follow-up and recovery closeout
@@ -90,3 +89,36 @@ documents the pre-M25 image boundary, explicit Guide summary consent,
 and the selected recovery profile. M26 can use the separately revisioned
 synthetic mapping to review aliases and uncertain matches before vault
 migration.
+
+
+## Selected People recovery
+
+Use an explicit selection file with \`kind\` set to \`people\`, a list of
+canonical \`personIds\`, and an \`includePrivateContacts\` boolean. If a
+duplicate decision names two people, select both to preserve that decision.
+Set the contact choice to false for the projection with structured contact
+channels and contact-field source links redacted. Treat selected notes and
+interaction summaries as private content.
+
+Run the published owner-export image with explicit private selection, export,
+and asset paths. The restore fixture image provisions an attested disposable
+database from \`TEST_DATABASE_URL\`.
+
+```sh
+node scripts/m20-export.mjs --people --selection /private/selection.json \
+  --export-root /private/exports --out /private/exports/people \
+  --asset-root /private/workspace-assets
+
+node scripts/m20-restore.mjs --people --dry-run \
+  --bundle /private/exports/people
+
+node scripts/m20-restore.mjs --people --restore-disposable \
+  --bundle /private/exports/people --asset-root /private/restore-assets
+```
+
+The profile stores identity versions, follow-up receipts, removed links, the
+source notes identified by recorded evidence, and required linked work and its
+media. For legacy provenance with no historical checksum, it records the existing
+source identity, version and locator and represents the checksum as unknown.
+The application can restore a reviewed earlier collection bundle on the
+additive schema using that bundle's published profile contract.
