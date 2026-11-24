@@ -599,6 +599,13 @@ export const personFollowUpActions = pgTable(
     snoozedUntil: pgDate("snoozed_until", { mode: "string" }),
     payloadHash: text("payload_hash").notNull(),
     resultChecksum: text("result_checksum").notNull(),
+    resultCreatedAt: timestamp("result_created_at", {
+      withTimezone: true,
+    }).notNull(),
+    resultUpdatedAt: timestamp("result_updated_at", {
+      withTimezone: true,
+    }).notNull(),
+    calendarOn: pgDate("calendar_on", { mode: "string" }).notNull(),
     recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull(),
   },
   (table) => ({

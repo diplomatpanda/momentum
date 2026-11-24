@@ -110,6 +110,7 @@ CREATE TABLE person_follow_up_actions (
   result_checksum TEXT NOT NULL CHECK (result_checksum ~ '^[a-f0-9]{64}$'),
   result_created_at TIMESTAMPTZ NOT NULL,
   result_updated_at TIMESTAMPTZ NOT NULL,
+  calendar_on DATE NOT NULL,
   recorded_at TIMESTAMPTZ NOT NULL,
   CONSTRAINT person_follow_up_actions_person_fk
     FOREIGN KEY (owner_key, person_id)
@@ -137,11 +138,19 @@ RETURNS BOOLEAN
 LANGUAGE SQL
 STABLE
 AS $$
-  SELECT current_setting('momentum.follow_up_writer', true) = 'm25'
+  SELECT current_setting('momentum.follow_up_writer', true) IN ('m25', 'm25_restore')
 $$;
 
 -- The pre-M25 writer may continue ordinary metadata edits. It cannot create or
 -- change follow-up semantics without the explicit M25 writer marker.
+CREATE FUNCTION m25_follow_up_date(p_instant TIMESTAMPTZ, p_zone TEXT)
+RETURNS DATE
+LANGUAGE SQL
+STABLE
+AS $$
+  SELECT (p_instant AT TIME ZONE p_zone)::date
+$$;
+
 CREATE OR REPLACE FUNCTION m25_guard_legacy_follow_up_write()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -278,7 +287,17 @@ DECLARE
   current_row RECORD;
   previous_row RECORD;
   result_row RECORD;
+  restoring BOOLEAN := COALESCE(
+    current_setting('momentum.follow_up_writer', true) = 'm25_restore', FALSE
+  );
 BEGIN
+  IF NOT restoring AND NEW.calendar_on IS DISTINCT FROM m25_follow_up_date(
+    transaction_timestamp(),
+    COALESCE(NULLIF(current_setting('momentum.follow_up_timezone', true), ''), 'UTC')
+  ) THEN
+    RAISE EXCEPTION 'follow-up receipt calendar date does not match the workspace date'
+      USING ERRCODE = '23514';
+  END IF;
   -- Direct writers must publish the receipt while the projection still has
   -- the expected version. The DAL performs the final CAS update afterwards.
   SELECT version
@@ -292,7 +311,9 @@ BEGIN
     RAISE EXCEPTION 'follow-up action interaction is missing'
       USING ERRCODE = '23503';
   END IF;
-  IF current_row.version IS DISTINCT FROM NEW.expected_version THEN
+  IF (restoring AND current_row.version < NEW.resulting_version)
+     OR (NOT restoring AND current_row.version IS DISTINCT FROM NEW.expected_version)
+  THEN
     RAISE EXCEPTION 'follow-up action current projection version does not match expected version'
       USING ERRCODE = '40001';
   END IF;
@@ -330,6 +351,11 @@ BEGIN
      OR NEW.to_status IS DISTINCT FROM result_row.follow_up_status
      OR NEW.to_follow_up_on IS DISTINCT FROM result_row.follow_up_on
      OR NEW.snoozed_until IS DISTINCT FROM result_row.follow_up_snoozed_until
+     OR result_row.occurred_at IS DISTINCT FROM previous_row.occurred_at
+     OR result_row.summary IS DISTINCT FROM previous_row.summary
+     OR result_row.channel IS DISTINCT FROM previous_row.channel
+     OR result_row.source_item_id IS DISTINCT FROM previous_row.source_item_id
+     OR result_row.source_item_version IS DISTINCT FROM previous_row.source_item_version
   THEN
     RAISE EXCEPTION 'follow-up action transition does not match snapshots'
       USING ERRCODE = '23514';
@@ -341,7 +367,7 @@ BEGIN
        OR NEW.requested_snoozed_until IS NULL
        OR NEW.requested_snoozed_until IS DISTINCT FROM NEW.snoozed_until
        OR NEW.requested_follow_up_on IS NOT NULL
-       OR NEW.requested_snoozed_until <= CURRENT_DATE
+       OR NEW.requested_snoozed_until <= NEW.calendar_on
        OR result_row.follow_up_on IS DISTINCT FROM previous_row.follow_up_on
     THEN
       RAISE EXCEPTION 'invalid snooze action transition' USING ERRCODE = '23514';
@@ -351,7 +377,7 @@ BEGIN
        OR NEW.to_status <> 'completed'
        OR NEW.requested_follow_up_on IS NOT NULL
        OR NEW.requested_snoozed_until IS NOT NULL
-       OR result_row.follow_up_completed_at IS NULL
+       OR result_row.follow_up_completed_at IS DISTINCT FROM NEW.recorded_at
        OR result_row.follow_up_on IS DISTINCT FROM previous_row.follow_up_on
     THEN
       RAISE EXCEPTION 'invalid complete action transition' USING ERRCODE = '23514';
@@ -361,7 +387,7 @@ BEGIN
        OR NEW.requested_follow_up_on IS NULL
        OR NEW.requested_follow_up_on IS DISTINCT FROM NEW.to_follow_up_on
        OR NEW.requested_snoozed_until IS NOT NULL
-       OR NEW.requested_follow_up_on < CURRENT_DATE
+       OR NEW.requested_follow_up_on < NEW.calendar_on
     THEN
       RAISE EXCEPTION 'invalid reschedule action transition' USING ERRCODE = '23514';
     END IF;
@@ -410,3 +436,13 @@ FOR EACH ROW EXECUTE FUNCTION m25_follow_up_actions_append_only();
 CREATE TRIGGER person_follow_up_actions_no_delete
 BEFORE DELETE ON person_follow_up_actions
 FOR EACH ROW EXECUTE FUNCTION m25_follow_up_actions_append_only();
+
+
+-- People grants must be explicitly enabled on the Guide through its own path.
+ALTER TABLE agent_grants DROP CONSTRAINT agent_grants_capability_id_check;
+ALTER TABLE agent_grants ADD CONSTRAINT agent_grants_capability_id_check CHECK (
+  capability_id IN (
+    'web_research', 'read_library', 'write_draft', 'code_workspace', 'browser',
+    'external_action', 'read_people'
+  )
+);

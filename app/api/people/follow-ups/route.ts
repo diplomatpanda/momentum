@@ -19,7 +19,8 @@ export async function GET(request: Request) {
     view !== "all" &&
     view !== "overdue" &&
     view !== "today" &&
-    view !== "upcoming"
+    view !== "upcoming" &&
+    view !== "completed"
   )
     return noStore(
       Response.json({ error: "Invalid follow-up view." }, { status: 400 }),
@@ -37,7 +38,7 @@ export async function GET(request: Request) {
     );
   try {
     const ready = await getDb()
-      .sql`SELECT 1 FROM schema_migrations WHERE id='0035_people_followups_privacy'`;
+      .sql`SELECT 1 FROM schema_migrations WHERE id='0039_people_followups_privacy'`;
     if (!ready[0])
       return noStore(
         Response.json(

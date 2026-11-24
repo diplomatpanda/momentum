@@ -9,7 +9,7 @@ import {
 // second transition implementation.
 import {
   followUpResultChecksum,
-  listFollowUps as listPureFollowUps,
+  FollowUpTransitionError,
   replayFollowUpAction,
   transitionFollowUp,
 } from "../m25-follow-up-transition.mjs";
@@ -59,18 +59,26 @@ export type FollowUpActionResult = {
   replayed: boolean;
 };
 
-export type FollowUpListView = "all" | "overdue" | "today" | "upcoming";
+const followUpBuckets = ["overdue", "today", "upcoming", "completed"] as const;
+type FollowUpBucket = (typeof followUpBuckets)[number];
+export type FollowUpListView = "all" | FollowUpBucket;
+
+function workspaceTimeZone() {
+  const zone = process.env.MOMENTUM_FOLLOW_UP_TIME_ZONE ?? "UTC";
+  new Intl.DateTimeFormat("en-US", { timeZone: zone });
+  return zone;
+}
 
 export type FollowUpListRow = {
   id: string;
   personId: string;
   personDisplayName: string;
   version: number;
-  followUpStatus: Exclude<FollowUpStatus, "none" | "completed">;
+  followUpStatus: Exclude<FollowUpStatus, "none">;
   followUpOn: string;
   followUpSnoozedUntil: string | null;
-  followUpCompletedAt: null;
-  bucket: "overdue" | "today" | "upcoming";
+  followUpCompletedAt: string | null;
+  bucket: FollowUpBucket;
 };
 
 function timestamp(value: unknown) {
@@ -103,7 +111,8 @@ function mapInteraction(row: Record<string, unknown>): FollowUpInteraction {
       row.follow_up_completed_at === null
         ? null
         : timestamp(row.follow_up_completed_at),
-    sourceItemId: row.source_item_id === null ? null : String(row.source_item_id),
+    sourceItemId:
+      row.source_item_id === null ? null : String(row.source_item_id),
     sourceItemVersion:
       row.source_item_version === null ? null : Number(row.source_item_version),
     createdAt: timestamp(row.created_at),
@@ -223,10 +232,7 @@ function assertOwner(ownerKey: string | undefined) {
   return "local";
 }
 
-async function readReceipt(
-  tx: SqlClient,
-  requestId: string,
-) {
+async function readReceipt(tx: SqlClient, requestId: string) {
   const [row] = await tx`
     SELECT * FROM person_follow_up_actions WHERE request_id=${requestId}
   `;
@@ -253,6 +259,7 @@ export async function applyFollowUpAction(
   const sql = getDb().sql;
   return sql.begin(async (tx) => {
     await tx.unsafe("SET LOCAL momentum.follow_up_writer='m25'");
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${input.requestId}, 25))`;
     const [person] = await tx`
       SELECT id FROM people WHERE id=${input.personId} AND owner_key=${ownerKey}
       FOR UPDATE
@@ -278,8 +285,7 @@ export async function applyFollowUpAction(
           updatedAt: timestamp(receipt.result_updated_at),
         },
       );
-      if (!snapshot)
-        throw new Error("Follow-up replay snapshot is missing.");
+      if (!snapshot) throw new Error("Follow-up replay snapshot is missing.");
       try {
         const replay = replayFollowUpAction({
           record: replayRecord(receipt),
@@ -308,17 +314,38 @@ export async function applyFollowUpAction(
 
     if (current.version !== input.version)
       throw new InteractionConflictError("version_conflict");
+    const zone = workspaceTimeZone();
+    await tx`SELECT set_config('momentum.follow_up_timezone', ${zone}, true)`;
     const [clock] = await tx`
-      SELECT CURRENT_DATE::text AS current_date,
-             CURRENT_TIMESTAMP AS completed_at
+      SELECT m25_follow_up_date(transaction_timestamp(), ${zone})::text AS current_date,
+             transaction_timestamp() AS completed_at
     `;
     const now = timestamp(clock.completed_at);
-    const transition = transitionFollowUp({
-      current: { ...current, updatedAt: now },
-      currentDate: String(clock.current_date),
-      completedAt: now,
-      ...request,
-    });
+    const today = String(clock.current_date);
+    let transition;
+    try {
+      transition = transitionFollowUp({
+        current: { ...current, updatedAt: now },
+        currentDate: today,
+        completedAt: now,
+        ...request,
+      });
+    } catch (error) {
+      if (error instanceof FollowUpTransitionError) {
+        if (
+          [
+            "version-conflict",
+            "target-conflict",
+            "date-conflict",
+            "not-eligible",
+          ].includes(error.code)
+        )
+          throw new InteractionConflictError("version_conflict");
+        if (["invalid-date", "invalid-input"].includes(error.code))
+          throw new InteractionInputError(error.message);
+      }
+      throw error;
+    }
     const next = transition.next as FollowUpInteraction;
     await tx`
       INSERT INTO person_interaction_versions
@@ -342,7 +369,7 @@ export async function applyFollowUpAction(
          requested_follow_up_on, requested_snoozed_until, resulting_version,
          from_status, to_status, from_follow_up_on, to_follow_up_on,
          snoozed_until, payload_hash, result_checksum, result_created_at,
-         result_updated_at, recorded_at)
+         result_updated_at, calendar_on, recorded_at)
       VALUES
         (gen_random_uuid(), ${ownerKey}, ${input.personId}, ${next.id},
          ${input.requestId}, ${input.action}, ${input.version},
@@ -351,7 +378,7 @@ export async function applyFollowUpAction(
          ${next.version}, ${current.followUpStatus}, ${next.followUpStatus},
          ${current.followUpOn}, ${next.followUpOn}, ${next.followUpSnoozedUntil},
          ${transition.payloadHash}, ${transition.resultChecksum},
-         ${next.createdAt}, ${next.updatedAt}, ${now})
+         ${next.createdAt}, ${next.updatedAt}, ${today}, ${now})
     `;
     await tx`
       UPDATE person_interactions
@@ -390,80 +417,45 @@ export async function listFollowUps({
   limit?: number;
 } = {}): Promise<FollowUpListRow[]> {
   const key = assertOwner(ownerKey);
-  if (!["all", "overdue", "today", "upcoming"].includes(view))
+  if (view !== "all" && !followUpBuckets.includes(view))
     throw new InteractionInputError("Unsupported follow-up view.");
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)
     throw new InteractionInputError("Follow-up limit is outside its bound.");
-  return getDb().sql.begin(async (tx) => {
-    const [clock] = await tx`SELECT CURRENT_DATE::text AS current_date`;
-    const today = String(clock.current_date);
-    const rows =
-      view === "overdue"
-        ? await tx`
-            SELECT i.*, p.display_name
-            FROM person_interactions i JOIN people p
-              ON p.id=i.person_id AND p.owner_key=i.owner_key
-            WHERE i.owner_key=${key}
-              AND i.follow_up_status IN ('pending','snoozed')
-              AND (i.follow_up_status='pending' OR i.follow_up_snoozed_until <= ${today})
-              AND i.follow_up_on < ${today}
-            ORDER BY i.follow_up_on, i.person_id, i.id LIMIT ${limit}
-          `
-        : view === "today"
-          ? await tx`
-              SELECT i.*, p.display_name
-              FROM person_interactions i JOIN people p
-                ON p.id=i.person_id AND p.owner_key=i.owner_key
-              WHERE i.owner_key=${key}
-                AND i.follow_up_status IN ('pending','snoozed')
-                AND (i.follow_up_status='pending' OR i.follow_up_snoozed_until <= ${today})
-                AND i.follow_up_on = ${today}
-              ORDER BY i.follow_up_on, i.person_id, i.id LIMIT ${limit}
-            `
-          : view === "upcoming"
-            ? await tx`
-                SELECT i.*, p.display_name
-                FROM person_interactions i JOIN people p
-                  ON p.id=i.person_id AND p.owner_key=i.owner_key
-                WHERE i.owner_key=${key}
-                  AND i.follow_up_status IN ('pending','snoozed')
-                  AND (i.follow_up_status='pending' OR i.follow_up_snoozed_until <= ${today})
-                  AND i.follow_up_on > ${today}
-                ORDER BY i.follow_up_on, i.person_id, i.id LIMIT ${limit}
-              `
-            : await tx`
-                SELECT i.*, p.display_name
-                FROM person_interactions i JOIN people p
-                  ON p.id=i.person_id AND p.owner_key=i.owner_key
-                WHERE i.owner_key=${key}
-                  AND i.follow_up_status IN ('pending','snoozed')
-                  AND (i.follow_up_status='pending' OR i.follow_up_snoozed_until <= ${today})
-                ORDER BY CASE
-                  WHEN i.follow_up_on < ${today} THEN 0
-                  WHEN i.follow_up_on = ${today} THEN 1
-                  ELSE 2 END,
-                  i.follow_up_on, i.person_id, i.id LIMIT ${limit}`;
-    const typedRows = rows as Array<Record<string, unknown>>;
-    const safe = listPureFollowUps(
-      typedRows.map((row) => ({
-        ...row,
-        id: String(row.id),
-        ownerKey: String(row.owner_key),
-        personId: String(row.person_id),
-        version: Number(row.version),
-        followUpOn: String(row.follow_up_on),
-        followUpStatus: String(row.follow_up_status),
-        followUpSnoozedUntil: dateValue(row.follow_up_snoozed_until),
-        followUpCompletedAt: null,
-      })),
-      { currentDate: today, view, limit },
-    );
-    const names = new Map(
-      typedRows.map((row) => [String(row.id), String(row.display_name)]),
-    );
-    return safe.map((row) => ({
-      ...row,
-      personDisplayName: names.get(row.id) ?? "",
-    })) as FollowUpListRow[];
-  });
+
+  const rows = await getDb().sql`
+    WITH clock AS (
+      SELECT m25_follow_up_date(transaction_timestamp(), ${workspaceTimeZone()}) AS today
+    ), follow_ups AS (
+      SELECT i.id, i.person_id, p.display_name, i.version, i.follow_up_on,
+             i.follow_up_status, i.follow_up_snoozed_until,
+             i.follow_up_completed_at,
+             CASE WHEN i.follow_up_status = 'completed' THEN 'completed'
+                  WHEN i.follow_up_on < clock.today THEN 'overdue'
+                  WHEN i.follow_up_on = clock.today THEN 'today'
+                  ELSE 'upcoming' END AS bucket
+      FROM person_interactions i
+      JOIN people p ON p.id = i.person_id AND p.owner_key = i.owner_key
+      CROSS JOIN clock
+      WHERE i.owner_key = ${key}
+        AND (i.follow_up_status IN ('pending', 'completed')
+             OR (i.follow_up_status = 'snoozed' AND i.follow_up_snoozed_until <= clock.today))
+    )
+    SELECT * FROM follow_ups
+    WHERE bucket = ${view} OR (${view} = 'all' AND bucket <> 'completed')
+    ORDER BY follow_up_completed_at DESC NULLS LAST, follow_up_on, person_id, id
+    LIMIT ${limit}
+  `;
+  return rows.map((row) => ({
+    id: String(row.id),
+    personId: String(row.person_id),
+    personDisplayName: String(row.display_name),
+    version: Number(row.version),
+    followUpStatus: row.follow_up_status as FollowUpListRow["followUpStatus"],
+    followUpOn: String(row.follow_up_on),
+    followUpSnoozedUntil: dateValue(row.follow_up_snoozed_until),
+    followUpCompletedAt: row.follow_up_completed_at
+      ? timestamp(row.follow_up_completed_at)
+      : null,
+    bucket: row.bucket as FollowUpBucket,
+  }));
 }

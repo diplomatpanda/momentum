@@ -1,6 +1,6 @@
 # M25-03 follow-up schema rehearsal
 
-This held slice owns migration `0035_people_followups_privacy`. It adds the
+This held slice owns migration `0039_people_followups_privacy`. It adds the
 follow-up projection fields, per-version historical fields, and append-only
 action receipt table. The receipt is held with the schema until its owner-scoped
 DAL is released. This slice does not add an HTTP route, UI, agent capability,

@@ -1,5 +1,14 @@
-export const M25_FOLLOW_UP_ACTIONS: readonly ["snooze", "complete", "reschedule"];
-export const M25_FOLLOW_UP_STATUSES: readonly ["none", "pending", "snoozed", "completed"];
+export const M25_FOLLOW_UP_ACTIONS: readonly [
+  "snooze",
+  "complete",
+  "reschedule",
+];
+export const M25_FOLLOW_UP_STATUSES: readonly [
+  "none",
+  "pending",
+  "snoozed",
+  "completed",
+];
 export const M25_FOLLOW_UP_LIST_LIMIT: number;
 export const M25_FOLLOW_UP_LIST_MAX: number;
 
@@ -41,7 +50,9 @@ export class FollowUpTransitionError extends Error {
   code: string;
 }
 
-export function normalizeFollowUpActionRequest(input: unknown): FollowUpActionRequest;
+export function normalizeFollowUpActionRequest(
+  input: unknown,
+): FollowUpActionRequest;
 export function followUpActionPayloadHash(input: unknown): string;
 export function followUpResultChecksum(input: FollowUpInteraction): string;
 export function transitionFollowUp(input: Record<string, unknown>): {
@@ -55,8 +66,16 @@ export function replayFollowUpAction(input: {
   record: Record<string, unknown>;
   request: FollowUpActionRequest | Record<string, unknown>;
   resultSnapshot: FollowUpInteraction;
-}): { replayed: true; result: FollowUpInteraction; record: Record<string, unknown> };
+}): {
+  replayed: true;
+  result: FollowUpInteraction;
+  record: Record<string, unknown>;
+};
 export function listFollowUps(
   rows: Array<Record<string, unknown>>,
-  options?: { view?: "all" | "overdue" | "today" | "upcoming"; currentDate: string; limit?: number },
+  options?: {
+    view?: "all" | "overdue" | "today" | "upcoming";
+    currentDate: string;
+    limit?: number;
+  },
 ): Array<FollowUpInteraction & { bucket: "overdue" | "today" | "upcoming" }>;

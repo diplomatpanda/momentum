@@ -107,10 +107,9 @@ test("follow-up list exposes only action-safe fields", () => {
   assert.equal("provenance" in result[0], false);
   assert.throws(
     () =>
-      listFollowUps(
-        [{ ...current, ownerKey: "foreign" }],
-        { currentDate: "2026-11-23" },
-      ),
+      listFollowUps([{ ...current, ownerKey: "foreign" }], {
+        currentDate: "2026-11-23",
+      }),
     (error) => code(error) === "owner-conflict",
   );
 });

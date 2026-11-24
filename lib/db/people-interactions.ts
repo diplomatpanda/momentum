@@ -362,7 +362,8 @@ function mapInteraction(
   row: Record<string, unknown>,
   provenance: Record<string, unknown>[],
 ): InteractionView {
-  const followUpOn = row.follow_up_on === null ? null : String(row.follow_up_on);
+  const followUpOn =
+    row.follow_up_on === null ? null : String(row.follow_up_on);
   const followUpStatus =
     row.follow_up_status === undefined || row.follow_up_status === null
       ? followUpOn === null
@@ -380,11 +381,13 @@ function mapInteraction(
     followUpOn,
     followUpStatus: followUpStatus as InteractionView["followUpStatus"],
     followUpSnoozedUntil:
-      row.follow_up_snoozed_until === null || row.follow_up_snoozed_until === undefined
+      row.follow_up_snoozed_until === null ||
+      row.follow_up_snoozed_until === undefined
         ? null
         : String(row.follow_up_snoozed_until),
     followUpCompletedAt:
-      row.follow_up_completed_at === null || row.follow_up_completed_at === undefined
+      row.follow_up_completed_at === null ||
+      row.follow_up_completed_at === undefined
         ? null
         : new Date(String(row.follow_up_completed_at)).toISOString(),
     sourceItemId: row.source_item_id ? String(row.source_item_id) : null,
@@ -503,7 +506,9 @@ export async function createInteraction(input: CreateInteractionInput) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     const followUpSchemaActive = Boolean(
-      (await tx`SELECT 1 FROM schema_migrations WHERE id='0035_people_followups_privacy'`)[0],
+      (
+        await tx`SELECT 1 FROM schema_migrations WHERE id='0039_people_followups_privacy'`
+      )[0],
     );
     if (followUpSchemaActive && followUpOn !== null)
       await tx.unsafe("SET LOCAL momentum.follow_up_writer='m25'");
@@ -602,7 +607,9 @@ export async function updateInteraction(
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     const followUpSchemaActive = Boolean(
-      (await tx`SELECT 1 FROM schema_migrations WHERE id='0035_people_followups_privacy'`)[0],
+      (
+        await tx`SELECT 1 FROM schema_migrations WHERE id='0039_people_followups_privacy'`
+      )[0],
     );
     if (followUpSchemaActive)
       await tx.unsafe("SET LOCAL momentum.follow_up_writer='m25'");

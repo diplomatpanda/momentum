@@ -7,13 +7,12 @@ import test from "node:test";
 const runDisposable = Boolean(process.env.TEST_DATABASE_URL);
 
 test(
-  "0035 preserves each historical follow-up date and fences the legacy writer",
+  "0039 preserves each historical follow-up date and fences the legacy writer",
   { skip: !runDisposable },
   async () => {
-    const { createDisposableDatabase } = await import(
-      "./disposable-database.mjs"
-    );
-    const database = await createDisposableDatabase("momentum_m25_0035", {
+    const { createDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const database = await createDisposableDatabase("momentum_m25_0039", {
       migrate: false,
     });
     try {
@@ -21,7 +20,7 @@ test(
         new URL("../migrations/", import.meta.url),
       );
       const heldMigration = new URL(
-        "../held-migrations/0035_people_followups_privacy.sql",
+        "../held-migrations/0039_people_followups_privacy.sql",
         import.meta.url,
       );
       await database.sql`
@@ -33,9 +32,9 @@ test(
       const names = (await import("node:fs/promises")).readdir(
         migrationDirectory,
       );
-      for (const name of (await names).filter((value) =>
-        /^00(?:0[1-9]|1[0-9]|2[0-4])_.*\.sql$/.test(value),
-      ).sort()) {
+      for (const name of (await names)
+        .filter((value) => /^00(?:0[1-9]|1[0-9]|2[0-4])_.*\.sql$/.test(value))
+        .sort()) {
         await database.sql.unsafe(
           await readFile(`${migrationDirectory}${name}`, "utf8"),
         );
@@ -79,10 +78,8 @@ test(
       });
       assert.equal(edited.interaction.version, 2);
 
-      await database.sql.unsafe(
-        await readFile(heldMigration, "utf8"),
-      );
-      await database.sql`INSERT INTO schema_migrations (id) VALUES ('0035_people_followups_privacy')`;
+      await database.sql.unsafe(await readFile(heldMigration, "utf8"));
+      await database.sql`INSERT INTO schema_migrations (id) VALUES ('0039_people_followups_privacy')`;
 
       const history = await database.sql`
         SELECT version, to_char(follow_up_on, 'YYYY-MM-DD') AS follow_up_on,
@@ -92,7 +89,11 @@ test(
         ORDER BY version
       `;
       assert.deepEqual(
-        history.map((row) => [Number(row.version), row.follow_up_on, row.follow_up_status]),
+        history.map((row) => [
+          Number(row.version),
+          row.follow_up_on,
+          row.follow_up_status,
+        ]),
         [
           [1, "2026-11-30", "pending"],
           [2, "2026-12-01", "pending"],
@@ -181,7 +182,7 @@ test(
              expected_version, expected_follow_up_on, resulting_version,
              from_status, to_status, from_follow_up_on, to_follow_up_on,
              payload_hash, result_checksum, result_created_at,
-             result_updated_at, recorded_at)
+             result_updated_at, calendar_on, recorded_at)
           VALUES
             (${actionId}, 'local', ${personId}, ${created.interaction.id},
              ${randomUUID()}, 'complete', 3, '2026-12-01', 4, 'pending',
@@ -197,7 +198,7 @@ test(
                '2026-12-01', 'completed', NULL,
                '2026-11-23T12:00:00.000Z', NULL, NULL
              ), '2026-11-23T12:00:00.000Z',
-             '2026-11-23T12:00:00.000Z', now())
+             '2026-11-23T12:00:00.000Z', CURRENT_DATE, '2026-11-23T12:00:00.000Z')
         `;
         await tx`
           UPDATE person_interactions
@@ -238,12 +239,12 @@ test(
               (id, owner_key, person_id, interaction_id, request_id, action,
                expected_version, resulting_version, from_status, to_status,
                payload_hash, result_checksum, result_created_at,
-               result_updated_at, recorded_at)
+               result_updated_at, calendar_on, recorded_at)
             VALUES
               (${randomUUID()}, 'local', ${otherPersonId},
                ${created.interaction.id}, ${randomUUID()}, 'complete', 3, 4,
                'pending', 'completed', ${"c".repeat(64)}, ${"d".repeat(64)},
-               now(), now(), now())
+               now(), now(), CURRENT_DATE, now())
           `,
         (error) => {
           assert.equal(error.code, "23503");

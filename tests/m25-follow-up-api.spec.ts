@@ -78,6 +78,17 @@ test("lists overdue follow-ups and completes with replay and stale conflict", as
   expect((await completed.json()).followUp.interaction.followUpStatus).toBe(
     "completed",
   );
+  const history = await request.get("/api/people/follow-ups?view=completed");
+  expect(history.status()).toBe(200);
+  expect((await history.json()).followUps).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: item.id,
+        followUpStatus: "completed",
+        followUpCompletedAt: expect.any(String),
+      }),
+    ]),
+  );
   const replay = await request.patch(
     `/api/people/${owner.id}/interactions/${item.id}/follow-up`,
     { data: payload },

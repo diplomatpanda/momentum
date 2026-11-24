@@ -58,7 +58,7 @@ export async function PATCH(
     );
   try {
     const ready = await getDb()
-      .sql`SELECT 1 FROM schema_migrations WHERE id='0035_people_followups_privacy'`;
+      .sql`SELECT 1 FROM schema_migrations WHERE id='0039_people_followups_privacy'`;
     if (!ready[0])
       return noStore(
         Response.json(
