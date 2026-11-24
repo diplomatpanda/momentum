@@ -70,6 +70,7 @@ async function integrationChecks() {
     npm("run", "build");
     npm("run", "test:storage");
     npm("run", "test:movement");
+    npm("run", "test:m26");
     npm("run", "test:worker");
 
     assetRoot = await mkdtemp(join(tmpdir(), "momentum-verify-assets-"));
