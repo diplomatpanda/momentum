@@ -1076,7 +1076,10 @@ test(
             databaseUrl: database.url,
           });
           const validated = await validateSelectedBundle(output);
-          assert.equal(validated.manifest.selection.acceptedBatchIds[0], plan.batch.id);
+          assert.equal(
+            validated.manifest.selection.acceptedBatchIds[0],
+            plan.batch.id,
+          );
           assert.equal(validated.recordsSha256, exported.recordsSha256);
           assert.equal(validated.manifest.attachments.length, 1);
 
@@ -1089,23 +1092,35 @@ test(
                 assetRoot: targetAssets,
               });
               assert.equal(firstRestore.mode, "restored");
-              const restoredImport = await jiti.import("../lib/db/m26-import.ts");
+              const restoredImport = await jiti.import(
+                "../lib/db/m26-import.ts",
+              );
               await restored.begin((tx) =>
-                restoredImport.assertSyntheticAppliedBatchProofInTransaction(tx, {
-                  batchId: plan.batch.id,
-                  expectedApplyReceiptChecksum: sourceBatch.apply_receipt_checksum,
-                }),
+                restoredImport.assertSyntheticAppliedBatchProofInTransaction(
+                  tx,
+                  {
+                    batchId: plan.batch.id,
+                    expectedApplyReceiptChecksum:
+                      sourceBatch.apply_receipt_checksum,
+                  },
+                ),
               );
               const attachment = validated.manifest.attachments[0];
-              const sourceBytes = await fs.readFile(path.join(assetRoot, attachment.path));
-              const restoredBytes = await fs.readFile(path.join(targetAssets, attachment.path));
+              const sourceBytes = await fs.readFile(
+                path.join(assetRoot, attachment.path),
+              );
+              const restoredBytes = await fs.readFile(
+                path.join(targetAssets, attachment.path),
+              );
               assert.deepEqual(restoredBytes, sourceBytes);
               assert.equal(
-                (await restoreSelectedBundle({
-                  sandbox: restoreSandbox,
-                  bundleDirectory: output,
-                  assetRoot: targetAssets,
-                })).mode,
+                (
+                  await restoreSelectedBundle({
+                    sandbox: restoreSandbox,
+                    bundleDirectory: output,
+                    assetRoot: targetAssets,
+                  })
+                ).mode,
                 "replay",
               );
             },

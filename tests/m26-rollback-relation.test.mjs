@@ -578,4 +578,3 @@ for (const [name, mutateInput, expectedCode] of [
     },
   );
 }
-

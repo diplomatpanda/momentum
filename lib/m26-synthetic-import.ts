@@ -543,7 +543,8 @@ export function buildSyntheticImportPlan(input: {
       ? {
           ...entry,
           candidateDestinations: [
-            ...((entry.mapping.candidateSourceKeys as string[] | undefined) ?? []),
+            ...((entry.mapping.candidateSourceKeys as string[] | undefined) ??
+              []),
           ],
           reasonCode: entry.reasonCode ?? "ambiguous-link",
           retryClass: entry.retryClass ?? "new-review",

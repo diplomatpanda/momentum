@@ -800,6 +800,18 @@ export async function buildRestorePlan(bundleDirectory) {
 }
 
 export async function dryRunRestore(bundleDirectory) {
+  const {
+    readRecoveryManifestFormat,
+    SELECTED_RECOVERY_FORMAT,
+    validateSelectedBundle,
+  } = await import("./m20-selection.mjs");
+  if (
+    (await readRecoveryManifestFormat(bundleDirectory)) ===
+    SELECTED_RECOVERY_FORMAT
+  ) {
+    const validated = await validateSelectedBundle(bundleDirectory);
+    return { ...selectedRestoreSummary(validated), mode: "dry_run" };
+  }
   const plan = await buildRestorePlan(bundleDirectory);
   return {
     mode: "dry_run",
@@ -919,12 +931,16 @@ export async function assertDisposableDestination(
     ROLLBACK_PROOF_MIGRATION,
   ];
   const hasApplyProofMigration = migrationIds.includes(APPLY_PROOF_MIGRATION);
-  const hasRollbackAuthMigration = migrationIds.includes(ROLLBACK_AUTH_MIGRATION);
+  const hasRollbackAuthMigration = migrationIds.includes(
+    ROLLBACK_AUTH_MIGRATION,
+  );
   const hasRollbackProofMigration = migrationIds.includes(
     ROLLBACK_PROOF_MIGRATION,
   );
   if (hasRollbackAuthMigration !== hasRollbackProofMigration)
-    throw new Error("destination has a partial M26 rollback proof migration set");
+    throw new Error(
+      "destination has a partial M26 rollback proof migration set",
+    );
   const baseMigrationIds = migrationIds.filter(
     (id) => !compatibilityIds.includes(id),
   );
@@ -1029,9 +1045,11 @@ export async function assertDisposableDestination(
     canonicalJson(baseMigrationIds) === canonicalJson(ledgerMigrationIds) ||
     hasPortfolioSchema;
   const hasLedgerOrPortfolioSchema = hasLedgerSchema || hasPortfolioSchema;
-  const hasM26ProofSchema = hasRollbackAuthMigration && hasRollbackProofMigration;
+  const hasM26ProofSchema =
+    hasRollbackAuthMigration && hasRollbackProofMigration;
   const hasInteractionsSchema =
-    canonicalJson(baseMigrationIds) === canonicalJson(interactionsMigrationIds) ||
+    canonicalJson(baseMigrationIds) ===
+      canonicalJson(interactionsMigrationIds) ||
     hasCollectionsSchema ||
     hasLedgerSchema;
   const hasTemplateSchema =
@@ -2023,11 +2041,11 @@ export async function runSelectedRestoreCli(argv = process.argv.slice(2)) {
     await import("./m20-disposable-destination.mjs");
   const { validateSelectedBundle, restoreSelectedBundle } =
     await import("./m20-selection.mjs");
+  const validation = await validateSelectedBundle(options.bundleDirectory);
   const destination = await createDisposableDestination("momentum_m20_cli", {
     assetRoot: options.assetRoot,
   });
   try {
-    const validation = await validateSelectedBundle(options.bundleDirectory);
     const result = await restoreSelectedBundle({
       sandbox: destination.restoreSandbox,
       bundleDirectory: options.bundleDirectory,

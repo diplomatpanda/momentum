@@ -25,6 +25,7 @@ import {
   readRecoveryGraph,
 } from "../scripts/m20-selection-contract.mjs";
 import { withDisposableDatabase } from "./disposable-database.mjs";
+import { dryRunRestore } from "../scripts/m20-restore.mjs";
 
 test("selected recovery binds a stable profile registry identity and hash", async () => {
   const first = await recoveryProfileContract();
@@ -191,6 +192,10 @@ test(
           };
           const exported = await exportSelectedBundle(options);
           const plan = await validateSelectedBundle(output);
+          assert.deepEqual(await dryRunRestore(output), {
+            ...exported,
+            mode: "dry_run",
+          });
           const profile = await recoveryProfileContract();
           assert.equal(plan.manifest.profileId, profile.id);
           assert.equal(plan.manifest.profileVersion, profile.version);

@@ -609,4 +609,3 @@ export async function rollbackSyntheticNoteInTransaction(
     replayed: false as const,
   };
 }
-

@@ -152,6 +152,14 @@ function jsonFrom(buffer) {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer));
 }
 
+export async function readRecoveryManifestFormat(bundleDirectory) {
+  const root = resolve(bundleDirectory);
+  await assertSafeAncestors(root);
+  await assertSafeEntry(root, { directory: true });
+  return jsonFrom(await readBounded(join(root, "manifest.json"), 1_048_576))
+    ?.format;
+}
+
 function exactNames(actual, expected, label) {
   if (canonicalJson([...actual].sort()) !== canonicalJson([...expected].sort()))
     throw new Error(label + " contains missing or unlisted paths");
