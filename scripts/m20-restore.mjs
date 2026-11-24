@@ -74,6 +74,7 @@ const LEDGER_MIGRATION = "0026_synthetic_import_ledger";
 const PORTFOLIO_MIGRATION = "0027_portfolio";
 const RECURRENCE_MIGRATION = "0028_recurrence";
 const GENERATED_COLLECTION_MIGRATION = "0038_generated_collection_persistence";
+const FOLLOW_UP_MIGRATION = "0039_people_followups_privacy";
 const RECURRENCE_PUBLIC_TABLES = [
   "recurrences",
   "recurrence_occurrences",
@@ -137,6 +138,26 @@ const INTERACTIONS_PUBLIC_TABLES = [
   "person_interaction_sources",
   "person_relationships",
   "person_relationship_removals",
+];
+const FOLLOW_UP_PUBLIC_TABLES = ["person_follow_up_actions"];
+const FOLLOW_UP_GUARD_TRIGGERS = [
+  "m25_legacy_follow_up_guard",
+  "m25_legacy_snapshot_follow_up_guard",
+  "person_follow_up_actions_validate",
+  "person_follow_up_actions_no_update",
+  "person_follow_up_actions_no_delete",
+];
+const FOLLOW_UP_GUARD_CONSTRAINTS = [
+  "person_interactions_follow_up_state_ck",
+  "person_interaction_versions_follow_up_state_ck",
+  "person_interaction_versions_owner_interaction_version_uq",
+  "people_owner_id_uq",
+  "person_interactions_owner_person_id_uq",
+  "person_follow_up_actions_person_fk",
+  "person_follow_up_actions_interaction_fk",
+  "person_follow_up_actions_version_pair_ck",
+  "person_follow_up_actions_snapshot_fk",
+  "person_follow_up_actions_interaction_version_uq",
 ];
 const COLLECTIONS_PUBLIC_TABLES = [
   "review_collections",
@@ -958,20 +979,30 @@ export async function assertDisposableDestination(
     throw new Error("disposable restore attestation is missing or stale");
   const migrations = await tx`SELECT id FROM schema_migrations ORDER BY id`;
   const migrationIds = migrations.map((row) => String(row.id));
+  const followUpMarkers = migrationIds.filter(
+    (id) => id === FOLLOW_UP_MIGRATION,
+  );
+  if (followUpMarkers.length > 1)
+    throw new Error(
+      "destination has duplicate People follow-up migration markers",
+    );
+  const baseMigrationIds = migrationIds.filter(
+    (id) => id !== FOLLOW_UP_MIGRATION,
+  );
   const coreMigrations =
-    canonicalJson(migrationIds) === canonicalJson(EXPECTED_CORE_MIGRATIONS);
+    canonicalJson(baseMigrationIds) === canonicalJson(EXPECTED_CORE_MIGRATIONS);
   const movementMigrations =
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
     canonicalJson([...EXPECTED_CORE_MIGRATIONS, MOVEMENT_MIGRATION]);
   const groupingMigrations =
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
     canonicalJson([
       ...EXPECTED_CORE_MIGRATIONS,
       MOVEMENT_MIGRATION,
       GROUPING_MIGRATION,
     ]);
   const noteRelationMigrations =
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
     canonicalJson([
       ...EXPECTED_CORE_MIGRATIONS,
       MOVEMENT_MIGRATION,
@@ -984,7 +1015,7 @@ export async function assertDisposableDestination(
     NOTE_RELATIONS_MIGRATION,
   ];
   const groupingNoteRelationMigrations =
-    canonicalJson(migrationIds) === canonicalJson(groupedNoteRelationIds);
+    canonicalJson(baseMigrationIds) === canonicalJson(groupedNoteRelationIds);
   const peopleMigrationIds = [...groupedNoteRelationIds, PEOPLE_MIGRATION];
   const relevanceMigrationIds = [...peopleMigrationIds, RELEVANCE_MIGRATION];
   const templateMigrationIds = [...relevanceMigrationIds, TEMPLATES_MIGRATION];
@@ -1027,25 +1058,27 @@ export async function assertDisposableDestination(
     coordinatorGalleryMigrationIds,
     coordinatorNoRecurrenceGalleryMigrationIds,
     generatedCollectionMigrationIds,
-  ].some((ids) => canonicalJson(migrationIds) === canonicalJson(ids));
+  ].some((ids) => canonicalJson(baseMigrationIds) === canonicalJson(ids));
   const hasGeneratedCollectionSchema =
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
     canonicalJson(generatedCollectionMigrationIds);
+  const hasFollowUpSchema =
+    followUpMarkers.length === 1 && hasGeneratedCollectionSchema;
   const hasRecurrenceSchema =
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
       canonicalJson([
         ...portfolioMigrationIds,
         RECURRENCE_MIGRATION,
         GALLERY_OCCURRENCE_MIGRATION,
       ]) ||
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
       canonicalJson(coordinatorGalleryMigrationIds) ||
     hasGeneratedCollectionSchema;
   const hasImportedGallerySchema =
     hasRecurrenceSchema ||
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
       canonicalJson([...portfolioMigrationIds, GALLERY_OCCURRENCE_MIGRATION]) ||
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
       canonicalJson(coordinatorNoRecurrenceGalleryMigrationIds);
   if (recurrence && !hasRecurrenceSchema)
     throw new Error(
@@ -1056,30 +1089,30 @@ export async function assertDisposableDestination(
       "imported gallery bundle requires the gallery occurrence migration",
     );
   const hasPortfolioSchema =
-    canonicalJson(migrationIds) === canonicalJson(portfolioMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(portfolioMigrationIds) ||
     hasImportedGallerySchema ||
     hasCoordinatorSchema;
   const hasCollectionsSchema =
-    canonicalJson(migrationIds) ===
+    canonicalJson(baseMigrationIds) ===
       canonicalJson([...interactionsMigrationIds, COLLECTIONS_MIGRATION]) ||
-    canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(ledgerMigrationIds) ||
     hasPortfolioSchema;
   const hasLedgerSchema =
-    canonicalJson(migrationIds) === canonicalJson(ledgerMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(ledgerMigrationIds) ||
     hasPortfolioSchema;
   const hasLedgerOrPortfolioSchema = hasLedgerSchema || hasPortfolioSchema;
   const hasInteractionsSchema =
-    canonicalJson(migrationIds) === canonicalJson(interactionsMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(interactionsMigrationIds) ||
     hasCollectionsSchema ||
     hasLedgerSchema;
   const hasTemplateSchema =
-    canonicalJson(migrationIds) === canonicalJson(templateMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(templateMigrationIds) ||
     hasInteractionsSchema;
   const hasRelevanceSchema =
-    canonicalJson(migrationIds) === canonicalJson(relevanceMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(relevanceMigrationIds) ||
     hasTemplateSchema;
   const hasPeopleSchema =
-    canonicalJson(migrationIds) === canonicalJson(peopleMigrationIds) ||
+    canonicalJson(baseMigrationIds) === canonicalJson(peopleMigrationIds) ||
     hasRelevanceSchema ||
     hasLedgerSchema;
   if (
@@ -1090,7 +1123,8 @@ export async function assertDisposableDestination(
     !groupingNoteRelationMigrations &&
     !hasPeopleSchema &&
     !hasLedgerOrPortfolioSchema &&
-    !hasCoordinatorSchema
+    !hasCoordinatorSchema &&
+    !hasFollowUpSchema
   )
     throw new Error(
       "destination migration set is not the exact disposable set",
@@ -1134,11 +1168,27 @@ export async function assertDisposableDestination(
       ? ["coordinator_apply_receipts", "coordinator_apply_results"]
       : []),
     ...(hasImportedGallerySchema ? ["content_item_gallery_occurrences"] : []),
+    ...(hasFollowUpSchema ? FOLLOW_UP_PUBLIC_TABLES : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
       "destination schema inventory is not the exact disposable schema",
     );
+  if (hasFollowUpSchema) {
+    const [guards] = await tx`
+      SELECT
+        (SELECT count(*) FROM pg_trigger
+         WHERE NOT tgisinternal
+           AND tgname = ANY(${FOLLOW_UP_GUARD_TRIGGERS}::text[])) AS trigger_count,
+        (SELECT count(*) FROM pg_constraint
+         WHERE conname = ANY(${FOLLOW_UP_GUARD_CONSTRAINTS}::text[])) AS constraint_count
+    `;
+    if (
+      Number(guards.trigger_count) !== FOLLOW_UP_GUARD_TRIGGERS.length ||
+      Number(guards.constraint_count) !== FOLLOW_UP_GUARD_CONSTRAINTS.length
+    )
+      throw new Error("destination People follow-up guards are not canonical");
+  }
   if (recurrence) return;
   if (hasRecurrenceSchema) {
     const [recurrenceState] = await tx`
@@ -1403,6 +1453,7 @@ export async function assertDisposableDestination(
     hasGroupingSchema,
     hasNoteRelationsSchema,
     hasPortfolioSchema,
+    hasFollowUpSchema,
   };
 }
 

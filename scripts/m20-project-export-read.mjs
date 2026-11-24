@@ -18,6 +18,10 @@ const OWNER_KEY = "local";
 const RECURRENCE_MIGRATION = "0028_recurrence";
 const COORDINATOR_RECEIPT_MIGRATION = "0034_m17_coordinator_apply_receipts";
 const GENERATED_COLLECTION_MIGRATION = "0038_generated_collection_persistence";
+// M25 is held outside the authoritative migration directory while its
+// portability boundary is reviewed. A source may still have this additive
+// schema, but its People rows remain unsupported by this project profile.
+const FOLLOW_UP_MIGRATION = "0039_people_followups_privacy";
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -392,19 +396,27 @@ async function sourceRevision(tx) {
   const applied = (await tx`SELECT id FROM schema_migrations ORDER BY id`).map(
     ({ id }) => id,
   );
-  const latest = applied.at(-1);
+  const followUpApplied = applied.filter((id) => id === FOLLOW_UP_MIGRATION);
+  if (followUpApplied.length > 1)
+    fail(
+      "unsupported_source_profile",
+      "source schema has a duplicate People follow-up migration marker",
+    );
+  const baseApplied = applied.filter((id) => id !== FOLLOW_UP_MIGRATION);
+  const latest = baseApplied.at(-1);
   const expected = (await readdir(new URL("../migrations/", import.meta.url)))
     .filter((file) => file.endsWith(".sql"))
     .map((file) => file.slice(0, -4))
     .filter(
       (id) =>
         id <= latest &&
-        (id !== RECURRENCE_MIGRATION || applied.includes(RECURRENCE_MIGRATION)),
+        (id !== RECURRENCE_MIGRATION ||
+          baseApplied.includes(RECURRENCE_MIGRATION)),
     )
     .sort();
   if (
     !SUPPORTED_SOURCE_MIGRATIONS.has(latest) ||
-    canonicalJson(expected) !== canonicalJson(applied)
+    canonicalJson(expected) !== canonicalJson(baseApplied)
   )
     fail(
       "unsupported_source_profile",
@@ -546,6 +558,9 @@ async function assertLaterSourceBoundary(
   { ownerKey, projectId, questIds, itemIds, attachments, noteRelations },
 ) {
   const unsupported = [];
+  const [followUpSchema] = await tx`
+    SELECT to_regclass('public.person_follow_up_actions') IS NOT NULL AS present
+  `;
   const [recurrence] = await tx`
     SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE id=${RECURRENCE_MIGRATION}) AS present
   `;
@@ -561,6 +576,22 @@ async function assertLaterSourceBoundary(
     ]);
   if (revision >= 24)
     unsupported.push(
+      ...(followUpSchema?.present
+        ? [
+            [
+              "people_follow_up_action",
+              await tx`
+                SELECT a.id
+                FROM person_follow_up_actions a
+                JOIN person_interactions i
+                  ON i.owner_key = a.owner_key AND i.id = a.interaction_id
+                WHERE a.owner_key = ${ownerKey}
+                  AND i.source_item_id = ANY(${itemIds}::uuid[])
+                ORDER BY a.id LIMIT 12
+              `,
+            ],
+          ]
+        : []),
       [
         "people_relationship",
         await tx`SELECT id FROM person_relationships WHERE owner_key=${ownerKey} AND (project_id=${projectId} OR quest_id = ANY(${questIds}::uuid[]) OR library_item_id = ANY(${itemIds}::uuid[])) ORDER BY id LIMIT 12`,

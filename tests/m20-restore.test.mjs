@@ -199,6 +199,21 @@ async function removePeopleSchema(sql) {
   });
 }
 
+async function applyHeldPeopleFollowUpSchema(sql) {
+  const migration = await readFile(
+    new URL(
+      "../held-migrations/0039_people_followups_privacy.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  await sql.unsafe(migration);
+  await sql`
+    INSERT INTO schema_migrations (id)
+    VALUES ('0039_people_followups_privacy')
+  `;
+}
+
 async function rewriteRecords(bundle, rows, manifestPatch = () => {}) {
   const bytes = Buffer.from(
     rows.map((row) => canonicalJson(row)).join("\n") + "\n",
@@ -1750,6 +1765,55 @@ test(
             assetRoot,
           });
           assert.equal(result.mode, "restored");
+        },
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "0039 restore accepts the current additive schema and requires follow-up guards",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 120_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "m25-additive-target");
+      const assetRoot = join(root, "managed-assets");
+      await exportSyntheticFixture(bundle);
+      await withDisposableDatabase(
+        "momentum_m20_m25_additive",
+        async (database) => {
+          await applyHeldPeopleFollowUpSchema(database.sql);
+          const restored = await restoreToDisposable({
+            sandbox: database.restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+            assetRoot,
+          });
+          assert.equal(restored.mode, "restored");
+          const [receiptTable] = await database.sql`
+            SELECT to_regclass('public.person_follow_up_actions') AS name
+          `;
+          assert.equal(receiptTable.name, "person_follow_up_actions");
+
+          await database.sql`
+            DROP TRIGGER person_follow_up_actions_validate
+            ON person_follow_up_actions
+          `;
+          await assert.rejects(
+            async () =>
+              restoreToDisposable({
+                sandbox: await database.openRestoreSandbox(),
+                bundleDirectory: bundle,
+                disposable: true,
+                assetRoot,
+              }),
+            /People follow-up guards are not canonical/,
+          );
         },
       );
     } finally {
