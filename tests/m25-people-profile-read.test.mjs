@@ -182,12 +182,18 @@ test(
           false,
         );
 
-        await assert.rejects(
-          () =>
-            readSelectedPeopleProfile(database.sql, [privateId], {
-              includePrivateContacts: false,
-            }),
-          (error) => error.code === "private_contact_confirmation_required",
+        const redacted = await readSelectedPeopleProfile(
+          database.sql,
+          [privateId],
+          { includePrivateContacts: false },
+        );
+        assert.doesNotMatch(JSON.stringify(redacted), /private@example.test/);
+        assert.ok(
+          redacted.records
+            .filter(
+              ({ type }) => type === "person" || type === "person_version",
+            )
+            .every(({ record }) => record.contactChannels.length === 0),
         );
         const approved = await readSelectedPeopleProfile(
           database.sql,
@@ -241,8 +247,18 @@ test(
           ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'local', ${selectedId},
            'organization', NULL, ${sourceItemId}, 1, 'line:1', now())
       `;
-        const projected = await readSelectedPeopleProfile(database.sql, [selectedId]);
-        const source = projected.records.find(({ type }) => type === "person_field_source");
+        const projected = await readSelectedPeopleProfile(database.sql, [
+          selectedId,
+        ]);
+        assert.ok(
+          projected.records.some(
+            ({ type, id }) => type === "content_item" && id === sourceItemId,
+          ),
+        );
+
+        const source = projected.records.find(
+          ({ type }) => type === "person_field_source",
+        );
         assert.equal(source.record.sourceChecksumStatus, "unknown");
         assert.equal(source.record.sourceChecksumSha256, null);
       },
@@ -283,11 +299,15 @@ test(
         sourceItemVersion: 1,
         createdAt: timestamp,
       });
-        const projected = await readSelectedPeopleProfile(database.sql, [selectedId]);
-        const alias = projected.records.find(({ type }) => type === "person_alias").record;
-        assert.equal(alias.sourceItemId, sourceItemId);
-        assert.equal(alias.sourceChecksumStatus, "unknown");
-        assert.equal(alias.sourceChecksumSha256, null);
+      const projected = await readSelectedPeopleProfile(database.sql, [
+        selectedId,
+      ]);
+      const alias = projected.records.find(
+        ({ type }) => type === "person_alias",
+      ).record;
+      assert.equal(alias.sourceItemId, sourceItemId);
+      assert.equal(alias.sourceChecksumStatus, "unknown");
+      assert.equal(alias.sourceChecksumSha256, null);
     });
   },
 );

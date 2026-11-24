@@ -2,6 +2,7 @@ import { encodePeopleProfile } from "./m25-people-profile.mjs";
 
 const OWNER_KEY = "local";
 const MAX_SELECTED_PEOPLE = 100;
+const MAX_FAMILY_ROWS = 4000;
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -49,6 +50,9 @@ async function tableExists(tx, name) {
 
 async function assertUnsupportedHistory(tx, ids) {
   const foreign = await tx`
+    SELECT owner_key FROM person_versions
+    WHERE person_id = ANY(${ids}::uuid[]) AND owner_key <> ${OWNER_KEY}
+    UNION ALL
     SELECT owner_key FROM person_aliases
     WHERE person_id = ANY(${ids}::uuid[]) AND owner_key <> ${OWNER_KEY}
     UNION ALL
@@ -94,7 +98,7 @@ async function assertUnsupportedHistory(tx, ids) {
     fail("owner_scope", "selected People history crosses owner scope");
 }
 
-function personRecord(row) {
+function personRecord(row, includePrivateContacts) {
   return {
     id: String(row.id),
     ownerKey: String(row.owner_key),
@@ -102,7 +106,7 @@ function personRecord(row) {
     displayName: String(row.display_name),
     normalizedDisplayName: String(row.normalized_display_name),
     organization: row.organization == null ? null : String(row.organization),
-    contactChannels: row.contact_channels ?? [],
+    contactChannels: includePrivateContacts ? (row.contact_channels ?? []) : [],
     notes: String(row.notes),
     version: Number(row.version),
     createdAt: iso(row.created_at),
@@ -110,7 +114,7 @@ function personRecord(row) {
   };
 }
 
-function personVersionRecord(row) {
+function personVersionRecord(row, includePrivateContacts) {
   return {
     id: String(row.id),
     ownerKey: String(row.owner_key),
@@ -119,7 +123,7 @@ function personVersionRecord(row) {
     displayName: String(row.display_name),
     normalizedDisplayName: String(row.normalized_display_name),
     organization: row.organization == null ? null : String(row.organization),
-    contactChannels: row.contact_channels ?? [],
+    contactChannels: includePrivateContacts ? (row.contact_channels ?? []) : [],
     notes: String(row.notes),
     aliases: row.aliases ?? [],
     recordedAt: iso(row.recorded_at),
@@ -133,8 +137,10 @@ function personAliasRecord(row) {
     personId: String(row.person_id),
     alias: String(row.alias),
     normalizedAlias: String(row.normalized_alias),
-    sourceItemId: row.source_item_id == null ? null : String(row.source_item_id),
-    sourceItemVersion: row.source_item_version == null ? null : Number(row.source_item_version),
+    sourceItemId:
+      row.source_item_id == null ? null : String(row.source_item_id),
+    sourceItemVersion:
+      row.source_item_version == null ? null : Number(row.source_item_version),
     sourceChecksumSha256: null,
     sourceChecksumStatus: "unknown",
     createdAt: iso(row.created_at),
@@ -161,34 +167,146 @@ function interactionRecord(row, version = false) {
     summary: String(value.summary),
     channel: String(value.channel),
     followUpOn: value.followUpOn ?? null,
-    followUpStatus: value.followUpStatus ?? (value.followUpOn ? "pending" : "none"),
+    followUpStatus:
+      value.followUpStatus ?? (value.followUpOn ? "pending" : "none"),
     followUpSnoozedUntil: value.followUpSnoozedUntil ?? null,
     followUpCompletedAt: value.followUpCompletedAt ?? null,
-    sourceItemId: value.sourceItemId == null ? null : String(value.sourceItemId),
-    sourceItemVersion: value.sourceItemVersion == null ? null : Number(value.sourceItemVersion),
+    sourceItemId:
+      value.sourceItemId == null ? null : String(value.sourceItemId),
+    sourceItemVersion:
+      value.sourceItemVersion == null ? null : Number(value.sourceItemVersion),
   };
-  if (version) return { ...common, interactionId: String(value.interactionId), version: Number(value.version), recordedAt: String(value.recordedAt) };
-  return { ...common, requestId: String(value.requestId), requestPayloadHash: String(value.requestPayloadHash), personId: String(value.personId), version: Number(value.version), createdAt: String(value.createdAt), updatedAt: String(value.updatedAt) };
+  if (version)
+    return {
+      ...common,
+      interactionId: String(value.interactionId),
+      version: Number(value.version),
+      recordedAt: String(value.recordedAt),
+    };
+  return {
+    ...common,
+    requestId: String(value.requestId),
+    requestPayloadHash: String(value.requestPayloadHash),
+    personId: String(value.personId),
+    version: Number(value.version),
+    createdAt: String(value.createdAt),
+    updatedAt: String(value.updatedAt),
+  };
 }
 
 function fieldSourceRecord(row) {
   const value = snakeToCamelRow(row);
   return {
-    id: String(value.id), ownerKey: String(value.ownerKey), personId: String(value.personId),
-    fieldName: String(value.fieldName), fieldKey: value.fieldKey ?? null,
-    sourceItemId: String(value.sourceItemId), sourceItemVersion: value.sourceItemVersion == null ? null : Number(value.sourceItemVersion),
-    sourceChecksumSha256: null, sourceChecksumStatus: "unknown", sourceLocator: value.sourceLocator ?? null,
+    id: String(value.id),
+    ownerKey: String(value.ownerKey),
+    personId: String(value.personId),
+    fieldName: String(value.fieldName),
+    fieldKey: value.fieldKey ?? null,
+    sourceItemId: String(value.sourceItemId),
+    sourceItemVersion:
+      value.sourceItemVersion == null ? null : Number(value.sourceItemVersion),
+    sourceChecksumSha256: null,
+    sourceChecksumStatus: "unknown",
+    sourceLocator: value.sourceLocator ?? null,
     createdAt: String(value.createdAt),
   };
 }
 
 async function rowsFor(tx, table, ids, column = "person_id") {
-  if (!(await tableExists(tx, table))) return [];
-  return tx.unsafe(`SELECT to_jsonb(t) AS row FROM ${table} t WHERE t.owner_key = 'local' AND t.${column} = ANY($1::uuid[])`, [ids]);
+  if (!ids.length || !(await tableExists(tx, table))) return [];
+  const rows = await tx.unsafe(
+    `SELECT to_jsonb(t) AS row FROM ${table} t
+     WHERE t.owner_key = 'local' AND t.${column} = ANY($1::uuid[])
+     LIMIT ${MAX_FAMILY_ROWS + 1}`,
+    [ids],
+  );
+  if (rows.length > MAX_FAMILY_ROWS)
+    fail(
+      "selection_too_large",
+      "selected People history exceeds the supported bound",
+    );
+  return rows;
 }
 
-/** Read the bounded owner-local People identity snapshot without writes. */
-export async function readSelectedPeopleProfile(
+function distinctIds(values) {
+  return [...new Set(values.filter(Boolean))];
+}
+
+async function requiredRecords(tx, table, ids) {
+  const rows = (await rowsFor(tx, table, ids, "id")).map(snakeToCamelRow);
+  if (rows.length !== ids.length)
+    fail(
+      "missing_linked_record",
+      "selected People history requires a local linked record",
+    );
+  return rows;
+}
+
+async function readQuestParents(tx, initialIds) {
+  const pending = distinctIds(initialIds);
+  const quests = new Map();
+  while (pending.length) {
+    const parents = await requiredRecords(tx, "quests", pending.splice(0));
+    for (const quest of parents) quests.set(quest.id, quest);
+    if (quests.size > MAX_FAMILY_ROWS)
+      fail(
+        "selection_too_large",
+        "selected People quest parents exceed the supported bound",
+      );
+    pending.push(
+      ...distinctIds(parents.map((quest) => quest.parentQuestId)).filter(
+        (id) => !quests.has(id),
+      ),
+    );
+  }
+  return [...quests.values()];
+}
+
+async function readAttachedAssets(tx, contentIds) {
+  const attachments = (
+    await rowsFor(tx, "content_item_attachments", contentIds, "content_item_id")
+  ).map(snakeToCamelRow);
+  if (!attachments.length) return { attachments, assets: [] };
+  const checksums = distinctIds(attachments.map((row) => row.checksumSha256));
+  const blobs = await tx`
+    SELECT checksum_sha256, byte_size, state
+    FROM content_asset_blobs
+    WHERE owner_key = ${OWNER_KEY} AND checksum_sha256 = ANY(${checksums}::text[])
+  `;
+  const ledger = new Map(blobs.map((row) => [row.checksum_sha256, row]));
+  const assets = new Map();
+  for (const row of attachments) {
+    const blob = ledger.get(row.checksumSha256);
+    const size = Number(row.byteSize);
+    const prior = assets.get(row.checksumSha256);
+    if (
+      !blob ||
+      blob.state !== "published" ||
+      Number(blob.byte_size) !== size ||
+      !Number.isSafeInteger(size) ||
+      size < 1 ||
+      (prior && prior.detectedMediaType !== row.detectedMediaType)
+    )
+      fail(
+        "invalid_linked_asset",
+        "a selected attachment lacks matching published media evidence",
+      );
+    assets.set(row.checksumSha256, {
+      checksumSha256: row.checksumSha256,
+      byteSize: size,
+      detectedMediaType: row.detectedMediaType,
+    });
+  }
+  return {
+    attachments,
+    assets: [...assets.values()].sort((left, right) =>
+      left.checksumSha256.localeCompare(right.checksumSha256),
+    ),
+  };
+}
+
+/** Read only explicitly selected People and their forward record dependencies. */
+export async function readSelectedPeopleGraph(
   sql,
   personIds,
   { includePrivateContacts = false } = {},
@@ -219,7 +337,7 @@ export async function readSelectedPeopleProfile(
                to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS recorded_at
         FROM person_versions
         WHERE owner_key = ${OWNER_KEY} AND person_id = ANY(${ids}::uuid[])
-        ORDER BY person_id, version, id
+        ORDER BY person_id, version, id LIMIT ${MAX_FAMILY_ROWS + 1}
       `;
     const aliases = await tx`
         SELECT id, owner_key, person_id, alias, normalized_alias,
@@ -227,50 +345,128 @@ export async function readSelectedPeopleProfile(
                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
         FROM person_aliases
         WHERE owner_key = ${OWNER_KEY} AND person_id = ANY(${ids}::uuid[])
-        ORDER BY person_id, normalized_alias, id
+        ORDER BY person_id, normalized_alias, id LIMIT ${MAX_FAMILY_ROWS + 1}
       `;
-    const fieldSources = (await rowsFor(tx, "person_field_sources", ids)).map(fieldSourceRecord);
-    const candidates = (await rowsFor(tx, "person_merge_candidates", ids, "left_person_id"));
-    const rightCandidates = await rowsFor(tx, "person_merge_candidates", ids, "right_person_id");
+    if (versions.length > MAX_FAMILY_ROWS || aliases.length > MAX_FAMILY_ROWS)
+      fail(
+        "selection_too_large",
+        "selected People identity history exceeds the supported bound",
+      );
+    const aliasRecords = aliases.map(personAliasRecord);
+    const fieldSources = (await rowsFor(tx, "person_field_sources", ids))
+      .map(fieldSourceRecord)
+      .filter(
+        (row) => includePrivateContacts || row.fieldName !== "contact_channels",
+      );
+    const candidates = await rowsFor(
+      tx,
+      "person_merge_candidates",
+      ids,
+      "left_person_id",
+    );
+    const rightCandidates = await rowsFor(
+      tx,
+      "person_merge_candidates",
+      ids,
+      "right_person_id",
+    );
     const candidateRows = [...candidates, ...rightCandidates]
       .map(snakeToCamelRow)
-      .filter((row, index, all) => all.findIndex((entry) => entry.id === row.id) === index)
-      .map((row) => ({ ...row, leftPersonId: String(row.leftPersonId), rightPersonId: String(row.rightPersonId), evidence: row.evidence ?? [], decidedAt: row.decidedAt ?? null }));
+      .filter(
+        (row, index, all) =>
+          all.findIndex((entry) => entry.id === row.id) === index,
+      )
+      .map((row) => ({
+        ...row,
+        leftPersonId: String(row.leftPersonId),
+        rightPersonId: String(row.rightPersonId),
+        evidence: row.evidence ?? [],
+        decidedAt: row.decidedAt ?? null,
+      }));
     const candidateIds = candidateRows.map((row) => row.id);
-    const decisions = candidateIds.length && (await tableExists(tx, "person_identity_decisions"))
-      ? (await tx`SELECT to_jsonb(d) AS row FROM person_identity_decisions d WHERE d.owner_key = ${OWNER_KEY} AND d.candidate_id = ANY(${candidateIds}::uuid[]) ORDER BY d.decided_at, d.id`).map(snakeToCamelRow)
-      : [];
-    const interactionRows = (await rowsFor(tx, "person_interactions", ids)).map((row) => interactionRecord(row));
+    const decisions = (
+      await rowsFor(
+        tx,
+        "person_identity_decisions",
+        candidateIds,
+        "candidate_id",
+      )
+    ).map(snakeToCamelRow);
+    const interactionRows = (await rowsFor(tx, "person_interactions", ids)).map(
+      (row) => interactionRecord(row),
+    );
     const interactionIds = interactionRows.map((row) => row.id);
-    const interactionVersions = interactionIds.length && (await tableExists(tx, "person_interaction_versions"))
-      ? (await tx`SELECT to_jsonb(v) AS row FROM person_interaction_versions v WHERE v.owner_key = ${OWNER_KEY} AND v.interaction_id = ANY(${interactionIds}::uuid[]) ORDER BY v.interaction_id, v.version, v.id`).map((row) => interactionRecord(row, true))
-      : [];
-    const interactionSources = interactionIds.length && (await tableExists(tx, "person_interaction_sources"))
-      ? (await tx`SELECT to_jsonb(s) AS row FROM person_interaction_sources s WHERE s.owner_key = ${OWNER_KEY} AND s.interaction_id = ANY(${interactionIds}::uuid[]) ORDER BY s.interaction_id, s.recorded_at, s.id`).map(snakeToCamelRow)
-      : [];
-    const relationships = (await rowsFor(tx, "person_relationships", ids)).map(snakeToCamelRow);
+    const interactionVersions = (
+      await rowsFor(
+        tx,
+        "person_interaction_versions",
+        interactionIds,
+        "interaction_id",
+      )
+    ).map((row) => interactionRecord(row, true));
+    const interactionSources = (
+      await rowsFor(
+        tx,
+        "person_interaction_sources",
+        interactionIds,
+        "interaction_id",
+      )
+    ).map(snakeToCamelRow);
+    const relationships = (await rowsFor(tx, "person_relationships", ids)).map(
+      snakeToCamelRow,
+    );
     const relationshipIds = relationships.map((row) => row.id);
-    const relationshipRemovals = relationshipIds.length && (await tableExists(tx, "person_relationship_removals"))
-      ? (await tx`SELECT to_jsonb(h) AS row FROM person_relationship_removals h WHERE h.owner_key = ${OWNER_KEY} AND h.relationship_id = ANY(${relationshipIds}::uuid[]) ORDER BY h.relationship_id, h.relationship_version, h.id`).map(snakeToCamelRow)
-      : [];
-    const followUpActions = (await rowsFor(tx, "person_follow_up_actions", ids)).map(snakeToCamelRow);
-    const targetIds = relationships.flatMap((row) => [row.libraryItemId, row.projectId, row.questId].filter(Boolean));
-    const contentItems = targetIds.length && (await tableExists(tx, "content_items"))
-      ? (await tx`SELECT to_jsonb(c) AS row FROM content_items c WHERE c.owner_key = ${OWNER_KEY} AND c.id = ANY(${targetIds}::uuid[]) ORDER BY c.id`).map(snakeToCamelRow)
-      : [];
-    const projectIds = relationships.map((row) => row.projectId).filter(Boolean);
-    const projects = projectIds.length && (await tableExists(tx, "projects"))
-      ? (await tx`SELECT to_jsonb(p) AS row FROM projects p WHERE p.owner_key = ${OWNER_KEY} AND p.id = ANY(${projectIds}::uuid[]) ORDER BY p.id`).map(snakeToCamelRow)
-      : [];
-    const questIds = relationships.map((row) => row.questId).filter(Boolean);
-    const quests = questIds.length && (await tableExists(tx, "quests"))
-      ? (await tx`SELECT to_jsonb(q) AS row FROM quests q WHERE q.owner_key = ${OWNER_KEY} AND q.id = ANY(${questIds}::uuid[]) ORDER BY q.id`).map(snakeToCamelRow)
-      : [];
-    return encodePeopleProfile({
+    const relationshipRemovals = (
+      await rowsFor(
+        tx,
+        "person_relationship_removals",
+        relationshipIds,
+        "relationship_id",
+      )
+    ).map(snakeToCamelRow);
+    const followUpActions = (
+      await rowsFor(tx, "person_follow_up_actions", ids)
+    ).map(snakeToCamelRow);
+
+    const quests = await readQuestParents(
+      tx,
+      relationships.map((row) => row.questId),
+    );
+    const milestones = await requiredRecords(
+      tx,
+      "project_milestones",
+      distinctIds(quests.map((row) => row.milestoneId)),
+    );
+    const projects = await requiredRecords(
+      tx,
+      "projects",
+      distinctIds([
+        ...relationships.map((row) => row.projectId),
+        ...quests.map((row) => row.projectId),
+        ...milestones.map((row) => row.projectId),
+      ]),
+    );
+    const contentIds = distinctIds([
+      ...relationships.map((row) => row.libraryItemId),
+      ...[
+        ...aliasRecords,
+        ...fieldSources,
+        ...interactionRows,
+        ...interactionVersions,
+        ...interactionSources,
+        ...quests,
+      ].map((row) => row.sourceItemId),
+    ]);
+    const contentItems = await requiredRecords(tx, "content_items", contentIds);
+    const { attachments, assets } = await readAttachedAssets(tx, contentIds);
+
+    const bundle = encodePeopleProfile({
       personIds: ids,
-      people: people.map(personRecord),
-      personAliases: aliases.map(personAliasRecord),
-      personVersions: versions.map(personVersionRecord),
+      people: people.map((row) => personRecord(row, includePrivateContacts)),
+      personAliases: aliasRecords,
+      personVersions: versions.map((row) =>
+        personVersionRecord(row, includePrivateContacts),
+      ),
       sourceTuples: [],
       currentSources: [],
       includePrivateContacts,
@@ -285,7 +481,14 @@ export async function readSelectedPeopleProfile(
       followUpActions,
       contentItems,
       projects,
+      milestones,
       quests,
+      attachments,
     });
+    return { bundle, assets };
   });
+}
+
+export async function readSelectedPeopleProfile(sql, personIds, options) {
+  return (await readSelectedPeopleGraph(sql, personIds, options)).bundle;
 }
