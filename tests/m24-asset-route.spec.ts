@@ -92,7 +92,7 @@ test("attachment delivery preserves archived sources and fails closed for bad by
     expect(head.status()).toBe(200);
     expect(head.headers()).toMatchObject({
       "content-type": "image/png",
-      "content-length": String(bytes.byteLength),
+      "content-disposition": `inline; filename="${published.checksum}"`,
     });
     expect(await head.body()).toHaveLength(0);
 
