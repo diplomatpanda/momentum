@@ -11,6 +11,9 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 | `content_links` | item_id, target_type, target_id, relation | One item can appear in many projects; no duplicate source content |
 | `note_relations` | id, owner_key, caller_id, import_id, source_item_id/version/checksum, occurrence_locator, raw_target/fragment/label, relation_type, target_item_id nullable, target_status, anchor_status, target_candidate_ids | Additive owner-scoped note graph. Exact authored references and canonical IDs survive archive/rename; unresolved rows never guess a target or expose filesystem paths. |
 | Library tags | normalized labels in `content_items.tags` | Tags are user-authored. Save them with the item version. See ADR 0002 for shared tag records. |
+| Review properties | nullable `content_items.review_stage` and `review_priority` | Save with the canonical item version. Native generated collections match Stage and sort by Priority. |
+| Review collections | `review_collections`, `review_collection_members`, and `review_collection_action_receipts` | Members retain canonical item IDs, order, origin, and review decisions across refresh and removal. |
+| Generated refresh proofs | owner, request and collection identity, proof, checksum, and timestamp | Immutable evidence links an action receipt to the saved rule, source, and exact candidate snapshot for recovery. |
 | `library_item_previews` | item_id, source_url, final_url, title, excerpt, content_sha256, fetched_at, status | One bounded preview per canonical item. A failed fetch leaves the last successful excerpt available. |
 | `library_discover_decisions` | item_id, decision, skipped_until | Keep clears one item from Discover. Skip has a server-side expiration. Both leave the saved item intact. |
 | `agents` | id, name, role, template_id, purpose, instructions, specialties, enabled | Companion identity and instructions are independent of its run's harness |

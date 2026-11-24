@@ -119,3 +119,22 @@ Generated filters and lossless portable recovery for collection state are
 the remaining M23 work. The existing M20 restore gate accepts an empty
 Collections schema and rejects collection records before restoring media or
 database rows.
+
+### M23 closeout candidate
+
+The generated collection follows the M8 Stage and Priority scenario. Edit
+these review properties on the canonical Library item. Preview and confirm
+a new or changed rule, then use Refresh for the saved rule. Manual pins keep
+their order. Generated members retain their decision if they leave and later
+return. A linked source note that has changed requires a new review.
+
+The selected recovery profile carries a manual or generated collection with
+its source note, ordered membership, decisions, action receipts, and immutable
+refresh proofs. Use the existing owner export and disposable fixture
+containers with a version 1 selection containing one `collectionIds` entry.
+Generated recovery restores the recorded snapshot and verifies the proof.
+M26 dry-run mappings preserve authored query text as evidence and require an
+explicit reviewed mapping for Stage and Priority.
+
+The release gate covers packaged recovery, browser accessibility, prior-image
+schema compatibility, and operational backup restores. [Generated collection ADR](../adr/0031-generated-review-collections.md)

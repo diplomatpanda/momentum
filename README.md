@@ -22,6 +22,15 @@ Use **Fetch preview** on approved Library links to save a bounded text excerpt a
 
 Use **Suggest tags and projects** to review the information sent to DeepSeek through OpenCode Go. Choose which suggestions to apply once the draft is ready.
 
+## Review a saved collection
+
+In a Library item, open **Edit** to set its Stage and optional Priority.
+Open **Library → Collections**, select a collection, and preview a rule to
+match a Stage and sort by Priority. Save the reviewed rule, then use
+**Refresh** to update its list. Manually pinned items stay first. Review
+decisions stay with their canonical items, including when an item leaves
+the filter and returns later.
+
 ## Capture from Android
 
 Use the private HTTPS address from the Unraid runbook and trust the verified public CA certificate on your phone. Install Momentum in Android Chrome and choose it when sharing text or a link. Review the draft before saving. **Queued on this device** means the browser has saved the capture in its outbox. Reopen Momentum after reconnecting to sync it with the Library. A queued share can reopen from the same share page. If the Library reports a conflict, the capture stays on this device and you can choose **Retry sync**. **Saved to Library** confirms the Library returned its stored item.
