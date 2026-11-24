@@ -13,10 +13,43 @@ const secretKeys = new Set([
   "leasetoken",
   "executionkey",
   "nativesessionid",
+  "nativeexecutionid",
   "password",
+  "credentials",
   "credential",
   "bearer",
+  "secret",
+  "clientsecret",
+  "providersecret",
+  "runnersecret",
+  "headers",
+  "cookies",
+  "cookie",
+  "environment",
+  "env",
+  "cwd",
+  "homedir",
+  "machinepath",
+  "absolutepath",
+  "mounts",
+  "socketpath",
+  "providerruntime",
+  "providerprompt",
+  "rawproviderresponse",
+  "stdout",
+  "stderr",
 ]);
+const emptyFacilityKeys = new Set(["mounts", "sockets", "secrets"]);
+const runScopeFields = new Set(
+  "kind contentItemId projectCandidates sourcePreviewIds sourcePreviewChecksums sourcePreview goal questTitle questNotes items capabilityIds revisionNote companion guideSources movement sourceRefs proposalVersion immutableArtifactChecksum selectionFingerprint fixtureRevision destination unresolvedSources".split(
+    " ",
+  ),
+);
+const runEventFields = new Set(
+  "action acceptedRunVersion approvalFingerprint approvalId approvalRequestId assistantRequestId baseArtifactChecksum baseProposalVersion command destination expectedRunVersion finish firstEventMs harness harnessId immutableArtifactChecksum inputTokens kind nextRunId nextStep note outputTokens phase previousRunId proposalVersion queueWaitMs questId reason replace requestId resultRunId runId scenario selectedItemIds selectionFingerprint simulated target title version".split(
+    " ",
+  ),
+);
 const selections = Object.freeze({
   projectIds: ["projects", ["id"], "uuid"],
   itemIds: ["content_items", ["id"], "uuid"],
@@ -53,15 +86,19 @@ function portableJson(value, depth = 0) {
   if (Array.isArray(value))
     return value.every((child) => portableJson(child, depth + 1));
   if (object(value))
-    return Object.entries(value).every(
-      ([key, child]) =>
-        !secretKeys.has(key.replaceAll("_", "").toLowerCase()) &&
-        portableJson(child, depth + 1),
-    );
+    return Object.entries(value).every(([key, child]) => {
+      const normalized = key.replace(/[^a-z0-9]/gi, "").toLowerCase();
+      if (emptyFacilityKeys.has(normalized))
+        return Array.isArray(child) && child.length === 0;
+      return !secretKeys.has(normalized) && portableJson(child, depth + 1);
+    });
   return (
     value === null ||
     typeof value === "boolean" ||
-    typeof value === "string" ||
+    (typeof value === "string" &&
+      !/\b(?:Authorization\s*:\s*Bearer\s+\S+|postgres(?:ql)?:\/\/[^\s/@]+:[^\s/@]+@|oc_sk_[\w-]{12,})/i.test(
+        value,
+      )) ||
     (typeof value === "number" && Number.isFinite(value))
   );
 }
@@ -178,6 +215,18 @@ function validateRow(profile, data) {
     if (!typeMatches(data[name], type))
       throw new Error("invalid recovery field: " + profile.table + "." + name);
   }
+  const runShape =
+    profile.table === "agent_runs"
+      ? [data.scope, runScopeFields]
+      : profile.table === "run_events"
+        ? [data.payload, runEventFields]
+        : null;
+  if (
+    runShape &&
+    (!object(runShape[0]) ||
+      Object.keys(runShape[0]).some((key) => !runShape[1].has(key)))
+  )
+    throw new Error("unsupported portable run metadata");
   if (profile.validate?.(data) === false)
     throw new Error("unsupported recovery record state: " + profile.table);
 }

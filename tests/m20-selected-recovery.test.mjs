@@ -19,6 +19,7 @@ import {
 } from "../scripts/m20-selection.mjs";
 import {
   digestRecovery,
+  makeRecoveryRegistry,
   normalizeRecoverySelection,
   readRecoveryGraph,
 } from "../scripts/m20-selection-contract.mjs";
@@ -49,6 +50,33 @@ test("selected recovery normalizes only explicit canonical roots", () => {
     () => normalizeRecoverySelection({ version: 1, table: "agent_grants" }),
     /unsupported recovery selection/,
   );
+});
+
+test("selected recovery rejects credentials and runtime details inside structured fields", async () => {
+  const id = randomUUID();
+  const registry = makeRecoveryRegistry([
+    {
+      table: "content_items",
+      key: ["id"],
+      fields: { id: "uuid", data: "json" },
+    },
+  ]);
+  const selection = { version: 1, itemIds: [id] };
+  for (const data of [
+    { metadata: [{ "api-key": "fixture" }] },
+    { metadata: { machinePath: "fixture" } },
+    { metadata: { mounts: ["fixture"] } },
+    { metadata: [`Authorization: Bearer ${randomUUID()}`] },
+  ]) {
+    const tx = { unsafe: async () => [{ data: { id, data } }] };
+    await assert.rejects(
+      readRecoveryGraph(tx, registry, selection),
+      /invalid recovery field/,
+    );
+  }
+  const data = { facilities: { mounts: [], sockets: [], secrets: [] } };
+  const tx = { unsafe: async () => [{ data: { id, data } }] };
+  assert.equal((await readRecoveryGraph(tx, registry, selection)).length, 1);
 });
 
 test(
