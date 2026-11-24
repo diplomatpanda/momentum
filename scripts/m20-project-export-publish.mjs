@@ -21,6 +21,8 @@ import {
   isWithin,
   safeAttachmentPath,
   sha256,
+  assertFreeBytes,
+  copyFileVerified,
   validateBundle,
 } from "./m20-export.mjs";
 import { readSelectedProjectGraph } from "./m20-project-export-read.mjs";
@@ -98,6 +100,28 @@ export async function readPublishedAsset(assetRoot, attachment) {
       { checksum },
     );
   return bytes;
+}
+
+export async function copyPublishedAsset(
+  assetRoot,
+  attachment,
+  destination,
+  { label = "published asset" } = {},
+) {
+  if (!safeAttachmentPath(attachment.path))
+    fail("unsafe_attachment_path", "attachment path is not canonical");
+  const checksum = attachment.sha256;
+  const source = join(assetRoot, checksum.slice(0, 2), checksum);
+  if (!isWithin(assetRoot, source))
+    fail("asset_outside_root", "asset escapes asset root");
+  const shardStat = await assertSafeEntry(dirname(source), { directory: true });
+  assertPrivateOwned(shardStat, "asset shard");
+  await assertConfinedFile(assetRoot, source);
+  return copyFileVerified(source, destination, {
+    expectedSha256: checksum,
+    expectedSize: attachment.size,
+    label,
+  });
 }
 
 export async function publishNoReplace(
@@ -202,12 +226,19 @@ export async function publishCanonicalProjection(
     });
     assertPrivateOwned(attachmentsStat, "staging attachments directory");
     await assertConfinedDirectory(stage, attachmentsDirectory);
+    const unique = new Map();
+    for (const attachment of projection.manifest.attachments)
+      unique.set(attachment.sha256, attachment.size);
+    await assertFreeBytes(
+      parent,
+      [...unique.values()].reduce((sum, size) => sum + size, 0),
+      "export staging",
+    );
     const written = new Set();
     for (const attachment of projection.manifest.attachments) {
-      const bytes = await readPublishedAsset(assets, attachment);
       if (!written.has(attachment.path)) {
         const target = join(stage, attachment.path);
-        await writeFile(target, bytes, { flag: "wx" });
+        await copyPublishedAsset(assets, attachment, target);
         written.add(attachment.path);
       }
     }

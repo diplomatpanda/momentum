@@ -11,6 +11,14 @@ import { dirname, join, parse, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { canonicalJson } from "./m20-canonical-json.mjs";
 export { canonicalJson } from "./m20-canonical-json.mjs";
+export {
+  assertFreeBytes,
+  copyFileVerified,
+  freeBytes,
+  readUtf8Lines,
+  streamFileDigest,
+  writeUtf8Lines,
+} from "./m20-stream.mjs";
 
 export const FORMAT = "momentum-portable-export";
 export const SCHEMA_VERSION = 3;

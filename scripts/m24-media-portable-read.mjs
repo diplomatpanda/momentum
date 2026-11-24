@@ -1,17 +1,19 @@
 import {
   assertOwnerExportPrerequisites,
   publishNoReplace,
-  readPublishedAsset,
 } from "./m20-project-export-publish.mjs";
 import {
   assertConfinedDirectory,
   assertConfinedFile,
   assertSafeAncestors,
   assertSafeEntry,
+  assertFreeBytes,
   canonicalJson,
+  copyFileVerified,
   isWithin,
   safeAttachmentPath,
   sha256,
+  streamFileDigest,
 } from "./m20-export.mjs";
 import { makeMediaPortableProjection } from "./m24-media-portable-profile.mjs";
 import {
@@ -86,7 +88,7 @@ function contentRecord(row) {
   };
 }
 
-function attachmentFixture(row, bytes) {
+function attachmentFixture(row) {
   const checksum = String(row.checksum_sha256);
   const byteSize = Number(row.byte_size);
   return {
@@ -102,7 +104,6 @@ function attachmentFixture(row, bytes) {
         field: "attachment",
       },
     ],
-    bytes,
     sourceKey: String(row.source_key),
     originalReference: String(row.original_reference),
     sourceMediaType:
@@ -199,7 +200,6 @@ export async function readSelectedMediaGallery(
     const blobByChecksum = new Map(
       blobs.map((row) => [String(row.checksum_sha256), row]),
     );
-    const bytesByChecksum = new Map();
     const fixtureAttachments = [];
     const attachmentVersions = new Map();
     for (const row of attachments) {
@@ -231,16 +231,15 @@ export async function readSelectedMediaGallery(
           },
         );
       const version = validateAttachmentVersion(row);
-      let bytes = bytesByChecksum.get(checksum);
-      if (!bytes) {
-        bytes = await readPublishedAsset(assets, {
-          path: `attachments/${checksum}`,
-          sha256: checksum,
-          size: byteSize,
-        });
-        bytesByChecksum.set(checksum, bytes);
-      }
-      if (bytes.byteLength !== byteSize)
+      const digest = await streamFileDigest(
+        join(assets, checksum.slice(0, 2), checksum),
+        {
+          expectedSha256: checksum,
+          expectedSize: byteSize,
+          label: "published asset",
+        },
+      );
+      if (digest.size !== byteSize)
         fail(
           "asset_size_mismatch",
           "published asset size does not match attachment",
@@ -248,7 +247,7 @@ export async function readSelectedMediaGallery(
             attachmentId: String(row.id),
           },
         );
-      fixtureAttachments.push(attachmentFixture(row, bytes));
+      fixtureAttachments.push(attachmentFixture(row));
       attachmentVersions.set(String(row.id), version);
     }
 
@@ -356,7 +355,14 @@ export async function publishMediaPortableProjection(
     });
     assertPrivateOwned(attachmentsStat, "staging attachments directory");
     await assertConfinedDirectory(stage, attachmentsDirectory);
-    const bytesByChecksum = new Map();
+    const unique = new Map();
+    for (const attachment of validated.manifest.attachments)
+      unique.set(attachment.sha256, attachment.size);
+    await assertFreeBytes(
+      parent,
+      [...unique.values()].reduce((sum, size) => sum + size, 0),
+      "export staging",
+    );
     for (const attachment of validated.manifest.attachments) {
       if (
         !safeAttachmentPath(attachment.path) ||
@@ -366,17 +372,22 @@ export async function publishMediaPortableProjection(
           "unsafe_attachment_path",
           "named media attachment path is not canonical",
         );
-      let bytes = bytesByChecksum.get(attachment.sha256);
-      if (!bytes) {
-        bytes = await readPublishedAsset(assets, attachment);
-        bytesByChecksum.set(attachment.sha256, bytes);
-      }
       const target = join(stage, attachment.path);
       try {
         await lstat(target);
       } catch (error) {
         if (error?.code !== "ENOENT") throw error;
-        await writeFile(target, bytes, { flag: "wx" });
+        const source = join(
+          assets,
+          attachment.sha256.slice(0, 2),
+          attachment.sha256,
+        );
+        await assertConfinedFile(assets, source);
+        await copyFileVerified(source, target, {
+          expectedSha256: attachment.sha256,
+          expectedSize: attachment.size,
+          label: "published asset",
+        });
       }
       await assertConfinedFile(stage, target);
     }

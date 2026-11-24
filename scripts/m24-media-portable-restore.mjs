@@ -1,11 +1,27 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   NOTE_RELATION_RECORD_ORDER,
+  assertFreeBytes,
+  assertConfinedFile,
+  assertSafeAncestors,
+  assertSafeEntry,
   canonicalJson,
+  copyFileVerified,
+  readUtf8Lines,
   sha256,
+  safeAttachmentPath,
+  streamFileDigest,
   validateBundle,
+  writeUtf8Lines,
 } from "./m20-export.mjs";
 import { restoreToDisposable } from "./m20-restore.mjs";
 import {
@@ -60,7 +76,14 @@ export async function restoreMediaPortableToDisposable({
   projection,
   attachments,
   assetRoot,
+  bundleDirectory,
 }) {
+  if (bundleDirectory)
+    return restoreMediaPortableBundleToDisposable({
+      sandbox,
+      bundleDirectory,
+      assetRoot,
+    });
   const validated = validateMediaPortableProjection(projection);
   if (!Array.isArray(attachments))
     throw new Error("media portable attachment bytes are required");
@@ -97,13 +120,19 @@ export async function restoreMediaPortableToDisposable({
   );
   const manifest = genericManifest(validated, rows);
   manifest.recordsSha256 = sha256(recordsBytes);
-  const bundleDirectory = await mkdtemp(join(tmpdir(), "momentum-m24-media-"));
+  const genericBundleDirectory = await mkdtemp(
+    join(tmpdir(), "momentum-m24-media-"),
+  );
   try {
-    const attachmentDirectory = join(bundleDirectory, "attachments");
+    const attachmentDirectory = join(genericBundleDirectory, "attachments");
     await mkdir(attachmentDirectory, { recursive: true });
-    await writeFile(join(bundleDirectory, "records.jsonl"), recordsBytes, {
-      flag: "wx",
-    });
+    await writeFile(
+      join(genericBundleDirectory, "records.jsonl"),
+      recordsBytes,
+      {
+        flag: "wx",
+      },
+    );
     const writtenAttachmentBytes = new Map();
     for (const row of profileAttachments) {
       const bytes = bytesById.get(row.id);
@@ -116,26 +145,211 @@ export async function restoreMediaPortableToDisposable({
         continue;
       }
       writtenAttachmentBytes.set(row.record.path, bytes);
-      await writeFile(join(bundleDirectory, row.record.path), bytes, {
+      await writeFile(join(genericBundleDirectory, row.record.path), bytes, {
         flag: "wx",
       });
     }
     await writeFile(
-      join(bundleDirectory, "manifest.json"),
+      join(genericBundleDirectory, "manifest.json"),
       `${JSON.stringify(manifest, null, 2)}\n`,
       { encoding: "utf8", flag: "wx" },
     );
-    await validateBundle(bundleDirectory);
+    await validateBundle(genericBundleDirectory);
     return await restoreToDisposable({
       sandbox,
-      bundleDirectory,
+      bundleDirectory: genericBundleDirectory,
       disposable: true,
       assetRoot,
       mediaProfile: validated,
     });
   } finally {
-    await rm(bundleDirectory, { recursive: true, force: true });
+    await rm(genericBundleDirectory, { recursive: true, force: true });
   }
+}
+
+/** Read a named M24 v1/v2 bundle without loading attachment bytes. */
+export async function readMediaPortableProjectionBundle(bundleDirectory) {
+  if (typeof bundleDirectory !== "string" || !isAbsolute(bundleDirectory))
+    throw new Error("media bundle must be an absolute path");
+  const root = resolve(bundleDirectory);
+  await assertSafeAncestors(root);
+  await assertSafeEntry(root, { directory: true });
+  const manifestPath = join(root, "manifest.json");
+  const manifestStat = await assertSafeEntry(manifestPath);
+  if (manifestStat.size > 1_048_576)
+    throw new Error("media manifest exceeds its byte limit");
+  await assertConfinedFile(root, manifestPath);
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (manifest.recordFile !== "records.jsonl")
+    throw new Error("media record file must be records.jsonl");
+  const rows = [];
+  const recordsPath = join(root, manifest.recordFile);
+  await assertConfinedFile(root, recordsPath);
+  const digest = await readUtf8Lines(recordsPath, {
+    maxBytes: 64 * 1024 * 1024,
+    maxLineBytes: 8 * 1024 * 1024,
+    onLine(line) {
+      rows.push(JSON.parse(line));
+    },
+  });
+  const projection = {
+    manifest,
+    rows,
+    recordsSha256: digest.sha256,
+    sourceItemId: rows.find((row) => row.type === "content_item")?.id,
+  };
+  const validated = validateMediaPortableProjection(projection);
+  const attachmentRoot = join(root, "attachments");
+  await assertSafeEntry(attachmentRoot, { directory: true });
+  const names = new Set(await readdir(attachmentRoot));
+  const expected = new Set();
+  for (const attachment of validated.manifest.attachments) {
+    if (
+      !safeAttachmentPath(attachment.path) ||
+      attachment.path !== `attachments/${attachment.sha256}`
+    )
+      throw new Error("media attachment path is not canonical");
+    expected.add(attachment.sha256);
+    const path = join(root, attachment.path);
+    await assertConfinedFile(root, path);
+    await streamFileDigest(path, {
+      expectedSha256: attachment.sha256,
+      expectedSize: attachment.size,
+      label: "media attachment",
+    });
+  }
+  if (
+    names.size !== expected.size ||
+    [...names].some((name) => !expected.has(name))
+  )
+    throw new Error("media attachment directory contains unlisted bytes");
+  return validated;
+}
+
+export const validateMediaPortableBundle = readMediaPortableProjectionBundle;
+
+/** Restore a named on-disk M24 profile; attachment bytes are streamed one at a time. */
+export async function restoreMediaPortableBundleToDisposable({
+  sandbox,
+  bundleDirectory,
+  assetRoot,
+}) {
+  const validated = await readMediaPortableProjectionBundle(bundleDirectory);
+  const rows = validated.rows.map(genericRecord);
+  const bundle = await mkdtemp(join(tmpdir(), "momentum-m24-media-file-"));
+  try {
+    const attachments = rows
+      .filter((row) => row.type === "attachment")
+      .map((row) => row.record);
+    const unique = new Map(
+      attachments.map((attachment) => [
+        attachment.checksumSha256,
+        attachment.byteSize,
+      ]),
+    );
+    await assertFreeBytes(
+      bundle,
+      [...unique.values()].reduce((sum, size) => sum + size, 0),
+      "media restore staging",
+    );
+    await mkdir(join(bundle, "attachments"), { mode: 0o700 });
+    const recordsPath = join(bundle, "records.jsonl");
+    const recordsResult = await writeUtf8Lines(
+      recordsPath,
+      rows.map((row) => canonicalJson(row)),
+      { mode: 0o600 },
+    );
+    const copied = new Set();
+    for (const attachment of attachments) {
+      if (
+        !safeAttachmentPath(attachment.path) ||
+        copied.has(attachment.checksumSha256)
+      )
+        continue;
+      copied.add(attachment.checksumSha256);
+      const source = join(bundleDirectory, attachment.path);
+      const target = join(bundle, attachment.path);
+      await assertConfinedFile(bundleDirectory, source);
+      await copyFileVerified(source, target, {
+        expectedSha256: attachment.checksumSha256,
+        expectedSize: attachment.byteSize,
+        label: "media attachment",
+      });
+    }
+    const manifest = genericManifest(validated, rows);
+    manifest.recordsSha256 = recordsResult.sha256;
+    await writeFile(
+      join(bundle, "manifest.json"),
+      `${JSON.stringify(manifest, null, 2)}\n`,
+      { flag: "wx", mode: 0o600 },
+    );
+    await validateBundle(bundle);
+    return await restoreToDisposable({
+      sandbox,
+      bundleDirectory: bundle,
+      disposable: true,
+      assetRoot,
+      mediaProfile: validated,
+    });
+  } finally {
+    await rm(bundle, { recursive: true, force: true });
+  }
+}
+
+export async function runMediaPortableRestoreCli(argv = process.argv.slice(2)) {
+  const values = new Map();
+  for (let index = 0; index < argv.length; index += 1) {
+    const key = argv[index];
+    if (
+      !["--restore-disposable", "--bundle", "--asset-root"].includes(key) ||
+      values.has(key)
+    )
+      throw new Error(
+        "media restore arguments are not recognized or duplicated",
+      );
+    const value = key === "--restore-disposable" ? true : argv[++index];
+    if (!value || (typeof value === "string" && value.startsWith("--")))
+      throw new Error(`${key} requires a value`);
+    values.set(key, value);
+  }
+  const bundleDirectory = values.get("--bundle");
+  if (
+    !values.has("--restore-disposable") ||
+    !bundleDirectory ||
+    !process.env.TEST_DATABASE_URL
+  )
+    throw new Error(
+      "media restore requires --restore-disposable, --bundle and TEST_DATABASE_URL",
+    );
+  const { createDisposableDestination } =
+    await import("./m20-disposable-destination.mjs");
+  const destination = await createDisposableDestination(
+    "momentum_m20_m24_media_cli",
+    {
+      assetRoot: values.get("--asset-root"),
+    },
+  );
+  try {
+    return await restoreMediaPortableBundleToDisposable({
+      sandbox: destination.restoreSandbox,
+      bundleDirectory,
+      assetRoot: values.get("--asset-root") ?? destination.assetRoot,
+    });
+  } finally {
+    await destination.close();
+  }
+}
+
+if (
+  process.argv[1] &&
+  process.argv[1].endsWith("m24-media-portable-restore.mjs")
+) {
+  runMediaPortableRestoreCli()
+    .then((result) => console.log(JSON.stringify(result)))
+    .catch(() => {
+      console.error(JSON.stringify({ error: "media_portable_restore_failed" }));
+      process.exitCode = 1;
+    });
 }
 
 export { MEDIA_PORTABLE_SCHEMA_VERSION };

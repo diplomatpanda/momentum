@@ -1,4 +1,11 @@
-import { canonicalJson, provenance, validateBundle } from "./m20-export.mjs";
+import {
+  assertFreeBytes,
+  canonicalJson,
+  copyFileVerified,
+  provenance,
+  streamFileDigest,
+  validateBundle,
+} from "./m20-export.mjs";
 import {
   restoreRecurrenceBundle,
   validateRecurrenceBundle,
@@ -8,16 +15,8 @@ import {
   insertGalleryOccurrenceRow,
   readGalleryOccurrenceRows,
 } from "./m24-gallery-occurrence-storage.mjs";
-import { createHash, randomUUID } from "node:crypto";
-import {
-  mkdir,
-  lstat,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, lstat, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -518,10 +517,6 @@ function sortQuests(rows) {
 const SHA256 = /^[a-f0-9]{64}$/;
 const MAX_MEDIA_BYTES = 512 * 1024 * 1024;
 
-function checksum(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
 async function assertPrivateRoot(root) {
   if (typeof root !== "string" || !root || resolve(root) !== root)
     throw new Error("media restore requires an absolute private asset root");
@@ -569,6 +564,17 @@ async function assertNoSymlinkAncestors(target) {
 async function provisionMedia(plan, assetRoot) {
   if (!plan.mediaAttachments.length) return [];
   const root = await assertPrivateRoot(assetRoot);
+  const uniqueSizes = new Map(
+    plan.mediaAttachments.map((row) => [
+      row.record.checksumSha256,
+      row.record.byteSize,
+    ]),
+  );
+  await assertFreeBytes(
+    root,
+    [...uniqueSizes.values()].reduce((sum, size) => sum + size, 0),
+    "media restore staging",
+  );
   const provisioned = new Map();
   for (const row of plan.mediaAttachments) {
     const record = row.record;
@@ -579,12 +585,15 @@ async function provisionMedia(plan, assetRoot) {
       throw new Error(`invalid media attachment bytes: ${row.id}`);
     if (provisioned.has(record.checksumSha256)) continue;
     const source = join(plan.bundle, record.path);
-    const bytes = await readFile(source);
-    if (
-      bytes.length !== record.byteSize ||
-      checksum(bytes) !== record.checksumSha256
-    )
+    try {
+      await streamFileDigest(source, {
+        expectedSha256: record.checksumSha256,
+        expectedSize: record.byteSize,
+        label: "media attachment bytes",
+      });
+    } catch {
       throw new Error(`media attachment bytes checksum mismatch: ${row.id}`);
+    }
     const destination = join(
       root,
       record.checksumSha256.slice(0, 2),
@@ -601,11 +610,12 @@ async function provisionMedia(plan, assetRoot) {
         throw new Error(
           "managed asset destination is not an immutable regular file",
         );
-      const current = await readFile(destination);
-      if (
-        current.length !== bytes.length ||
-        checksum(current) !== record.checksumSha256
-      )
+      const current = await streamFileDigest(destination, {
+        expectedSha256: record.checksumSha256,
+        expectedSize: record.byteSize,
+        label: "managed asset",
+      });
+      if (current.size !== record.byteSize)
         throw new Error(
           `managed asset checksum mismatch: ${record.checksumSha256}`,
         );
@@ -633,14 +643,17 @@ async function provisionMedia(plan, assetRoot) {
           throw new Error(
             "managed asset staging entry is not an immutable regular file",
           );
-        const stagedBytes = await readFile(candidate);
-        if (
-          stagedBytes.length !== bytes.length ||
-          checksum(stagedBytes) !== record.checksumSha256
-        )
+        try {
+          await streamFileDigest(candidate, {
+            expectedSha256: record.checksumSha256,
+            expectedSize: record.byteSize,
+            label: "managed asset staging",
+          });
+        } catch {
           throw new Error(
             `managed asset staging checksum mismatch: ${record.checksumSha256}`,
           );
+        }
         stagedPath = candidate;
         break;
       }
@@ -649,7 +662,17 @@ async function provisionMedia(plan, assetRoot) {
           stagingDirectory,
           `.asset-${record.checksumSha256}-${randomUUID()}.tmp`,
         );
-        await writeFile(stagedPath, bytes, { flag: "wx", mode: 0o600 });
+        try {
+          await copyFileVerified(source, stagedPath, {
+            expectedSha256: record.checksumSha256,
+            expectedSize: record.byteSize,
+            label: "media attachment bytes",
+          });
+        } catch {
+          throw new Error(
+            `media attachment bytes checksum mismatch: ${row.id}`,
+          );
+        }
       }
       try {
         await rename(stagedPath, destination);
@@ -658,24 +681,30 @@ async function provisionMedia(plan, assetRoot) {
           await rm(stagedPath, { force: true });
           throw error;
         }
-        const raced = await readFile(destination);
-        if (
-          raced.length !== bytes.length ||
-          checksum(raced) !== record.checksumSha256
-        )
+        try {
+          await streamFileDigest(destination, {
+            expectedSha256: record.checksumSha256,
+            expectedSize: record.byteSize,
+            label: "managed asset",
+          });
+        } catch {
           throw new Error(
             `managed asset checksum mismatch: ${record.checksumSha256}`,
           );
+        }
         await rm(stagedPath, { force: true });
       }
-      const published = await readFile(destination);
-      if (
-        published.length !== bytes.length ||
-        checksum(published) !== record.checksumSha256
-      )
+      try {
+        await streamFileDigest(destination, {
+          expectedSha256: record.checksumSha256,
+          expectedSize: record.byteSize,
+          label: "managed asset",
+        });
+      } catch {
         throw new Error(
           `managed asset checksum mismatch: ${record.checksumSha256}`,
         );
+      }
     }
     provisioned.set(record.checksumSha256, {
       checksumSha256: record.checksumSha256,

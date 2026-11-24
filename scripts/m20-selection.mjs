@@ -8,11 +8,15 @@ import {
   assertConfinedFile,
   assertSafeAncestors,
   assertSafeEntry,
+  assertFreeBytes,
+  copyFileVerified,
+  readUtf8Lines,
+  writeUtf8Lines,
 } from "./m20-export.mjs";
 import {
   assertOwnerExportPrerequisites,
+  copyPublishedAsset,
   publishNoReplace,
-  readPublishedAsset,
 } from "./m20-project-export-publish.mjs";
 import { canonicalJson } from "./m20-canonical-json.mjs";
 import { readRelatedRecoveryGraph } from "./m20-profile-related.mjs";
@@ -135,10 +139,6 @@ export async function assertRecoveryMigrations(tx) {
   return actual;
 }
 
-function bytesForRecords(records) {
-  return Buffer.from(records.map(canonicalJson).join("\n") + "\n", "utf8");
-}
-
 function attachmentsFor(records) {
   return records
     .filter(({ type }) => type === "content_asset_blobs")
@@ -197,6 +197,16 @@ export async function readBundledAsset(root, attachment) {
   return bytes;
 }
 
+export async function copyBundledAsset(root, attachment, destination) {
+  const path = join(root, attachment.path);
+  await assertConfinedFile(root, path);
+  return copyFileVerified(path, destination, {
+    expectedSha256: attachment.sha256,
+    expectedSize: attachment.size,
+    label: "recovery attachment",
+  });
+}
+
 function summary(mode, manifest) {
   return {
     mode,
@@ -247,18 +257,22 @@ export async function validateSelectedBundle(bundleDirectory) {
       canonicalJson(await expectedMigrations())
   )
     throw new Error("unsupported recovery manifest or migration version");
-  const bytes = await readBounded(
-    join(root, "records.jsonl"),
-    MAX_BUNDLE_BYTES,
-  );
-  if (digestRecovery(bytes) !== manifest.recordsSha256)
+  const records = [];
+  const recordDigest = await readUtf8Lines(join(root, "records.jsonl"), {
+    maxBytes: MAX_BUNDLE_BYTES,
+    maxLineBytes: MAX_BUNDLE_BYTES,
+    label: "recovery records",
+    onLine(line) {
+      if (records.length >= 20_000)
+        throw new Error("invalid recovery records framing");
+      const record = JSON.parse(line);
+      if (canonicalJson(record) !== line)
+        throw new Error("recovery records are not canonical JSON");
+      records.push(record);
+    },
+  });
+  if (recordDigest.sha256 !== manifest.recordsSha256)
     throw new Error("recovery records checksum mismatch");
-  const lines = new TextDecoder("utf-8", { fatal: true })
-    .decode(bytes)
-    .split("\n");
-  if (lines.pop() !== "" || lines.length > 20_000)
-    throw new Error("invalid recovery records framing");
-  const records = lines.map((line) => JSON.parse(line));
   const selection = normalizeRecoverySelection(manifest.selection);
   const collection = Boolean(selection.collectionIds);
   const profile = await recoveryProfileContract({ collection });
@@ -276,7 +290,6 @@ export async function validateSelectedBundle(bundleDirectory) {
     );
   else validateRecoveryRecords(records, profile.registry, selection);
   if (
-    !bytes.equals(bytesForRecords(records)) ||
     canonicalJson(recoveryCounts(records)) !==
       canonicalJson(manifest.recordCounts) ||
     canonicalJson(attachmentsFor(records)) !==
@@ -351,9 +364,14 @@ export async function exportSelectedBundle({
   } finally {
     await sql.end({ timeout: 5 });
   }
-  const bytes = bytesForRecords(records);
-  if (bytes.length > MAX_BUNDLE_BYTES)
+  const recordLines = records.map((record) => canonicalJson(record));
+  const recordSize = recordLines.reduce(
+    (sum, line) => sum + Buffer.byteLength(line, "utf8") + 1,
+    0,
+  );
+  if (recordSize > MAX_BUNDLE_BYTES)
     throw new Error("selection exceeds the recovery byte limit");
+  const attachments = attachmentsFor(records);
   const manifest = {
     format: SELECTED_RECOVERY_FORMAT,
     schemaVersion: 1,
@@ -364,29 +382,45 @@ export async function exportSelectedBundle({
     sourceMigrations,
     selection,
     recordCounts: recoveryCounts(records),
-    recordsSha256: digestRecovery(bytes),
-    attachments: attachmentsFor(records),
+    recordsSha256: null,
+    attachments,
   };
   const stage = join(dirname(paths.out), ".m20-selected-" + randomUUID());
   await mkdir(stage, { mode: 0o700 });
   try {
     await mkdir(join(stage, "attachments"), { mode: 0o700 });
-    await writeFile(join(stage, "records.jsonl"), bytes, {
-      mode: 0o600,
-      flag: "wx",
-    });
+    const recordsResult = await writeUtf8Lines(
+      join(stage, "records.jsonl"),
+      recordLines,
+      { mode: 0o600 },
+    );
+    manifest.recordsSha256 = recordsResult.sha256;
     await writeFile(
       join(stage, "manifest.json"),
       JSON.stringify(manifest, null, 2) + "\n",
       { mode: 0o600, flag: "wx" },
     );
-    for (const attachment of manifest.attachments) {
-      const asset = await readPublishedAsset(paths.assetRoot, attachment);
-      await writeFile(join(stage, attachment.path), asset, {
-        mode: 0o600,
-        flag: "wx",
-      });
-    }
+    const uniqueBytes = new Map(
+      manifest.attachments.map((attachment) => [
+        attachment.sha256,
+        attachment.size,
+      ]),
+    );
+    await assertFreeBytes(
+      dirname(paths.out),
+      [...uniqueBytes.values()].reduce((sum, size) => sum + size, 0),
+      "recovery staging",
+    );
+    const copied = new Set();
+    for (const attachment of manifest.attachments)
+      if (!copied.has(attachment.sha256)) {
+        copied.add(attachment.sha256);
+        await copyPublishedAsset(
+          paths.assetRoot,
+          attachment,
+          join(stage, attachment.path),
+        );
+      }
     await validateSelectedBundle(stage);
     await publishNoReplace(stage, paths.out);
   } finally {

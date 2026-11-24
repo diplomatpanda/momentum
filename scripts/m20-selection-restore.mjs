@@ -1,6 +1,10 @@
 import { mkdir, open, readdir, unlink } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { assertSafeAncestors, assertSafeEntry } from "./m20-export.mjs";
+import {
+  assertFreeBytes,
+  assertSafeAncestors,
+  assertSafeEntry,
+} from "./m20-export.mjs";
 import {
   publishNoReplace,
   readPublishedAsset,
@@ -8,7 +12,7 @@ import {
 import { canonicalJson } from "./m20-canonical-json.mjs";
 import {
   assertRecoveryMigrations,
-  readBundledAsset,
+  copyBundledAsset,
   recoveryRegistry,
   validateSelectedBundle,
 } from "./m20-selection.mjs";
@@ -201,6 +205,14 @@ async function inspectAssets(root, manifest, digest) {
 
 async function publishAssets(root, validated, { missing, interrupted }) {
   for (const path of interrupted) await unlink(path);
+  const unique = new Map(
+    missing.map((attachment) => [attachment.sha256, attachment.size]),
+  );
+  await assertFreeBytes(
+    root,
+    [...unique.values()].reduce((sum, size) => sum + size, 0),
+    "restore staging",
+  );
   for (const attachment of missing) {
     const checksum = attachment.sha256;
     const shard = join(root, checksum.slice(0, 2));
@@ -217,14 +229,7 @@ async function publishAssets(root, validated, { missing, interrupted }) {
     }
     await assertSafeEntry(shard, { directory: true });
     const path = join(shard, stageName(validated.recordsSha256, checksum));
-    const bytes = await readBundledAsset(validated.root, attachment);
-    const pending = await open(path, "wx", 0o600);
-    try {
-      await pending.writeFile(bytes);
-      await pending.sync();
-    } finally {
-      await pending.close();
-    }
+    await copyBundledAsset(validated.root, attachment, path);
     await publishNoReplace(path, join(shard, checksum), { file: true });
   }
 }
