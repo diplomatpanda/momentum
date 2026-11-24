@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { encodePeopleProfile } from "../scripts/m25-people-profile.mjs";
-import { readSelectedPeopleProfile } from "../scripts/m25-people-profile-read.mjs";
+import {
+  readSelectedPeopleGraph,
+  readSelectedPeopleProfile,
+} from "../scripts/m25-people-profile-read.mjs";
 
 const selectedId = "11111111-1111-4111-8111-111111111111";
 const selectedVersionOneId = "22222222-2222-4222-8222-222222222222";
@@ -309,5 +313,86 @@ test(
       assert.equal(alias.sourceChecksumStatus, "unknown");
       assert.equal(alias.sourceChecksumSha256, null);
     });
+  },
+);
+
+test(
+  "M25 read keeps required quest parents and attachment evidence within selection",
+  {
+    skip: !process.env.TEST_DATABASE_URL,
+  },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase(
+      "momentum_m25_linked_read",
+      async ({ sql }) => {
+        const selected = person({
+          id: selectedId,
+          requestId: selectedRequestId,
+          displayName: "Linked fixture person",
+          organization: null,
+          contactChannels: [],
+        });
+        await seedPerson(sql, selected, [
+          history(selected, selectedVersionOneId, 1),
+        ]);
+        const [
+          project,
+          milestone,
+          parent,
+          child,
+          sibling,
+          source,
+          unrelated,
+          attachment,
+        ] = Array.from({ length: 8 }, () => randomUUID());
+        const checksum = "1".repeat(64);
+        await sql`INSERT INTO projects (id, request_id, name, created_at, updated_at)
+      VALUES (${project}, ${randomUUID()}, 'Linked project', now(), now())`;
+        await sql`INSERT INTO project_milestones (id, request_id, project_id, title, position)
+      VALUES (${milestone}, ${randomUUID()}, ${project}, 'Selected milestone', 0)`;
+        await sql`INSERT INTO content_items
+      (id, request_id, kind, title, body, captured_at, created_at, updated_at)
+      VALUES (${source}, ${randomUUID()}, 'Note', 'Quest source', 'Scoped source', now(), now(), now()),
+             (${unrelated}, ${randomUUID()}, 'Note', 'Unrelated source', 'Out of scope', now(), now(), now())`;
+        await sql`INSERT INTO quests
+      (id, request_id, project_id, title, created_at, updated_at)
+      VALUES (${parent}, ${randomUUID()}, ${project}, 'Required parent', now(), now()),
+             (${sibling}, ${randomUUID()}, ${project}, 'Unrelated sibling', now(), now())`;
+        await sql`INSERT INTO quests
+      (id, request_id, project_id, milestone_id, parent_quest_id, source_item_id, title, created_at, updated_at)
+      VALUES (${child}, ${randomUUID()}, ${project}, ${milestone}, ${parent}, ${source}, 'Linked quest', now(), now())`;
+        await sql`INSERT INTO person_relationships (id, request_id, person_id, quest_id, created_at, updated_at)
+      VALUES (${randomUUID()}, ${randomUUID()}, ${selected.id}, ${child}, now(), now())`;
+        await sql`INSERT INTO content_asset_blobs (checksum_sha256, byte_size, state)
+      VALUES (${checksum}, 16, 'published')`;
+        await sql`INSERT INTO content_item_attachments
+      (id, content_item_id, source_key, original_reference, detected_media_type, checksum_sha256, byte_size, position)
+      VALUES (${attachment}, ${source}, 'source-media', 'source.png', 'image/png', ${checksum}, 16, 0)`;
+        const { bundle, assets } = await readSelectedPeopleGraph(sql, [
+          selected.id,
+        ]);
+        const selectedRows = new Set(bundle.records.map(({ id }) => id));
+        for (const required of [
+          project,
+          milestone,
+          parent,
+          child,
+          source,
+          attachment,
+        ])
+          assert.ok(selectedRows.has(required));
+        for (const excluded of [sibling, unrelated])
+          assert.equal(selectedRows.has(excluded), false);
+        assert.deepEqual(assets, [
+          {
+            checksumSha256: checksum,
+            byteSize: 16,
+            detectedMediaType: "image/png",
+          },
+        ]);
+      },
+    );
   },
 );
