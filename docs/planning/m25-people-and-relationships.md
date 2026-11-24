@@ -122,3 +122,31 @@ media. For legacy provenance with no historical checksum, it records the existin
 source identity, version and locator and represents the checksum as unknown.
 The application can restore a reviewed earlier collection bundle on the
 additive schema using that bundle's published profile contract.
+
+
+## M25-03 and M25-04 release evidence
+
+On 2026-11-24, Momentum PR #144 merged exact app commit
+`00df2114949487d77384afef3033c0cbfe048ea8` into Gitea `main`.
+The pin in server_manager PR #67 released that revision to `momentum-stack`.
+Migration `0039_people_followups_privacy` is active, all seven services are
+healthy, and the web and worker use America/New_York for the workspace calendar.
+The previous app source remains available for rollback with the additive schema.
+
+Both `npm run verify` and `npm run verify:integration` passed on that exact
+commit. Integration included 148 storage checks, 39 Movement checks,
+38 worker checks, one queue admission journey, 509 browser checks, and
+24 worker-backed browser checks. The operations contract passed 19 checks.
+
+Packaged recovery round-tripped a selected person, a completed receipt,
+linked media and a gallery occurrence on disposable PostgreSQL 17 with both
+contact choices. The previous image served the upgraded disposable schema
+and retained completed state and history through an ordinary metadata edit.
+The pre- and post-release PostgreSQL backup restore drills passed.
+
+Read-only Playwright checks passed over private HTTP and HTTPS at 393px
+and 1440px, including switching to completed follow-ups and verifying that
+Guide People access was off by default. The live workspace had no People options
+during the smoke check. Synthetic runs exercised the full picker,
+selected content, stale previews, permission revocation before dispatch,
+and exclusion of scoped run output from later context selection.

@@ -24,7 +24,7 @@ The active work includes owner-selected project recovery, generated collections,
 | [M22 · Weekly shortlist](m22-weekly-shortlist.md) | Complete. Weekly selection, ordering, and carry-forward are live. | Weekly migration remains subject to the M26 batch acceptance process. |
 | [M23 · Linked notes, memory, and review collections](m23-linked-notes-and-collections.md) | Complete. Note links, Memories, and manual and generated collections are live. | Selected collection recovery is verified. Approved vault batches remain M26 work. |
 | [M24 · Media library and galleries](m24-media-galleries.md) | Complete. Ordered galleries, portable recovery, and verified downloads up to 128 MiB are live. | M26 uses the format review and effective limit for each approved batch. |
-| [M25 · People and relationships](m25-people-and-relationships.md) | People, dated interactions, related work, and opt-in search are live. | Prove follow-up actions, agent-context permission, and portable People history. |
+| [M25 · People and relationships](m25-people-and-relationships.md) | Complete on Unraid. Follow-up actions, explicit Guide permission, and selected People history restore passed. | Use the verified People mapping in an M26 read-only vault preview. |
 | [M26 · Vault migration](m26-vault-migration.md) | The synthetic dry run and durable ledger are live. | Prove canonical apply, rollback, and clean pilot recovery before a wider batch. |
 | [M27 · Code quality and agent maintainability](m27-maintainability.md) | Complete. The maintainer guide and verification commands are available. | Use the shared API and database seams for future changes. |
 
