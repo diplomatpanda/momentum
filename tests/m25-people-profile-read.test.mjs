@@ -208,7 +208,7 @@ test(
 );
 
 test(
-  "M25 read projection fails closed when shipped provenance cannot preserve its recorded checksum",
+  "M25 read projection preserves unavailable legacy provenance as unknown",
   { skip: !process.env.TEST_DATABASE_URL },
   async () => {
     const { withDisposableDatabase } =
@@ -241,10 +241,10 @@ test(
           ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'local', ${selectedId},
            'organization', NULL, ${sourceItemId}, 1, 'line:1', now())
       `;
-        await assert.rejects(
-          () => readSelectedPeopleProfile(database.sql, [selectedId]),
-          (error) => error.code === "unsupported_source_provenance",
-        );
+        const projected = await readSelectedPeopleProfile(database.sql, [selectedId]);
+        const source = projected.records.find(({ type }) => type === "person_field_source");
+        assert.equal(source.record.sourceChecksumStatus, "unknown");
+        assert.equal(source.record.sourceChecksumSha256, null);
       },
     );
   },

@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { isLocalTestTarget } from "./local-test-target";
 
@@ -63,12 +64,16 @@ test("renders and completes an overdue next action at phone and desktop widths",
     "true",
   );
   await page.getByRole("button", { name: "Overdue" }).click();
-  await followUps
-    .getByRole("button", { name: "Complete", exact: true })
-    .click();
-  await expect(
-    followUps.getByText("No follow-ups in this view.", { exact: true }),
-  ).toBeVisible();
+  const selected = followUps
+    .getByRole("article")
+    .filter({ hasText: person.displayName });
+  const complete = selected.getByRole("button", {
+    name: "Complete",
+    exact: true,
+  });
+  await complete.focus();
+  await page.keyboard.press("Enter");
+  await expect(selected).toHaveCount(0);
   await expect(heading).toBeFocused();
   await page.getByRole("button", { name: "Completed" }).click();
   await expect(followUps.getByText(/Completed/).last()).toBeVisible();
@@ -83,15 +88,28 @@ test("renders and completes an overdue next action at phone and desktop widths",
   await expect(personCard).toBeFocused();
   await expect(personCard).toContainText("Follow-up: Completed");
 
+  await page.emulateMedia({ reducedMotion: "reduce" });
   for (const width of [320, 393, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.reload();
     await expect(page.locator(".people-view")).toBeVisible();
     expect(
       await page.evaluate(
+        () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+      ),
+    ).toBe(true);
+    expect(
+      await page.evaluate(
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
     ).toBe(true);
+  }
+  for (const width of [393, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const { violations } = await new AxeBuilder({ page })
+      .include("#people-follow-ups")
+      .analyze();
+    expect(violations).toEqual([]);
   }
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
