@@ -189,7 +189,9 @@ test.describe("M23 generated collection rule UI", () => {
         await expect(editRule).toHaveAttribute("aria-expanded", "false");
         await editRule.focus();
         await page.keyboard.press("Enter");
-        await expect(editRule).toHaveAttribute("aria-expanded", "true");
+        const hideRule = page.getByRole("button", { name: "Hide rule editor" });
+        await expect(hideRule).toHaveAttribute("aria-expanded", "true");
+        await expect(hideRule).toBeFocused();
         await expect(
           page.getByLabel("Review stage", { exact: true }),
         ).toBeVisible();
