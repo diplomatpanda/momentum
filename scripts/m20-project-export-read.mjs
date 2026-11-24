@@ -17,6 +17,7 @@ import {
 const OWNER_KEY = "local";
 const RECURRENCE_MIGRATION = "0028_recurrence";
 const COORDINATOR_RECEIPT_MIGRATION = "0034_m17_coordinator_apply_receipts";
+const GENERATED_COLLECTION_MIGRATION = "0038_generated_collection_persistence";
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -384,6 +385,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   RECURRENCE_MIGRATION,
   COORDINATOR_RECEIPT_MIGRATION,
   GALLERY_OCCURRENCE_MIGRATION,
+  GENERATED_COLLECTION_MIGRATION,
 ]);
 
 async function sourceRevision(tx) {
@@ -582,6 +584,16 @@ async function assertLaterSourceBoundary(
     unsupported.push([
       "review_collection_membership",
       await tx`SELECT DISTINCT collection_id AS id FROM review_collection_members WHERE owner_key=${ownerKey} AND item_id = ANY(${itemIds}::uuid[]) ORDER BY id LIMIT 12`,
+    ]);
+  if (revision >= Number(GENERATED_COLLECTION_MIGRATION.slice(0, 4)))
+    unsupported.push([
+      "generated_collection_properties",
+      await tx`
+        SELECT id FROM content_items
+        WHERE owner_key = ${ownerKey} AND id = ANY(${itemIds}::uuid[])
+          AND (review_stage IS NOT NULL OR review_priority IS NOT NULL)
+        ORDER BY id LIMIT 12
+      `,
     ]);
   if (revision >= 26) {
     const selectedIds = [

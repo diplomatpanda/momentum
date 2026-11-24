@@ -674,3 +674,50 @@ test(
     });
   },
 );
+
+test(
+  "0038 project export fails closed for linked review Stage and Priority values",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    await withDisposableDatabase(
+      "m20_generated_properties",
+      async ({ sql }) => {
+        const projectId = randomUUID();
+        const itemId = randomUUID();
+        await sql`
+        INSERT INTO projects (id, request_id, name, created_at, updated_at)
+        VALUES (${projectId}, ${randomUUID()}, 'Generated boundary project', now(), now())
+      `;
+        await sql`
+        INSERT INTO content_items
+          (id, request_id, kind, title, body, captured_at, created_at, updated_at)
+        VALUES
+          (${itemId}, ${randomUUID()}, 'Note', 'Boundary note', 'Body', now(), now(), now())
+      `;
+        await sql`
+        INSERT INTO project_library_items (project_id, item_id)
+        VALUES (${projectId}, ${itemId})
+      `;
+        const read = () =>
+          readSelectedProjectGraph(sql, projectId, {
+            generatedAt: "2026-01-06T00:00:00.000Z",
+          });
+        await read();
+        await sql`
+        UPDATE content_items
+        SET review_stage = 'ready', review_priority = 1
+        WHERE id = ${itemId}
+      `;
+        await assert.rejects(
+          read,
+          (error) =>
+            error instanceof UnsupportedReachableStateError &&
+            error.details.family === "generated_collection_properties" &&
+            error.details.ids.includes(itemId),
+        );
+      },
+    );
+  },
+);
