@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -12,9 +12,7 @@ import {
   restoreSelectedBundle,
   validateSelectedBundle,
 } from "../scripts/m20-selection.mjs";
-import { canonicalJson } from "../scripts/m20-canonical-json.mjs";
 import { digestRecovery } from "../scripts/m20-selection-contract.mjs";
-import { generatedProofHash } from "../scripts/m23-refresh-proof.mjs";
 
 const migration = "0038_generated_collection_persistence";
 const makeJiti = () =>

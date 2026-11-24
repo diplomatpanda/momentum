@@ -203,10 +203,10 @@ function makeGeneratedFixture() {
     definitionChecksum,
     sourceEvidenceChecksum: evidenceChecksum,
     candidates,
-    candidateFingerprint: domain("candidates", candidates),
   };
-  const { candidateFingerprint, ...previewDescriptor } = preview;
-  preview.previewFingerprint = domain("preview", previewDescriptor);
+  const previewFingerprint = domain("preview", preview);
+  preview.candidateFingerprint = domain("candidates", candidates);
+  preview.previewFingerprint = previewFingerprint;
   const request = {
     version: 1,
     action: "generated_refresh",

@@ -128,9 +128,11 @@ a new or changed rule, then use Refresh for the saved rule. Manual pins keep
 their order. Generated members retain their decision if they leave and later
 return. A linked source note that has changed requires a new review.
 
-The selected recovery profile carries a manual or generated collection with
-its source note, ordered membership, decisions, action receipts, and immutable
-refresh proofs. Use the existing owner export and disposable fixture
+The version 1 "momentum.review-collection" profile carries one manual or
+generated collection with ordered membership, decisions, action receipts,
+immutable refresh proofs, and their current and historical source notes. It
+includes canonical links to notes, people, projects, and quests and preserves
+gallery occurrences and attachment bytes for included Library items. Use the existing owner export and disposable fixture
 containers with a version 1 selection containing one `collectionIds` entry.
 Generated recovery restores the recorded snapshot and verifies the proof.
 M26 dry-run mappings preserve authored query text as evidence and require an

@@ -144,10 +144,6 @@ const COLLECTIONS_PUBLIC_TABLES = [
   "review_collection_members",
   "review_collection_action_receipts",
 ];
-const GENERATED_COLLECTION_PUBLIC_TABLES = [
-  ...COLLECTIONS_PUBLIC_TABLES,
-  "review_collection_refresh_proofs",
-];
 const LEDGER_PUBLIC_TABLES = [
   "import_batches",
   "import_ledger_entries",
