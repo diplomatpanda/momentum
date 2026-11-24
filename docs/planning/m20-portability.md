@@ -104,6 +104,11 @@ service. Set `TEST_DATABASE_URL` to its empty `fixture` administration database.
 The CLI creates and closes a generated test database. Supplying a private
 `--asset-root` makes it possible to check the restored bytes independently.
 
+The packaged disposable rehearsal passed export, offline validation, and
+restore with matching record digests and attachment bytes. The PostgreSQL
+rehearsal also recovered the accepted synthetic import batch and rechecked
+its original apply receipt against the restored ledger and attachment.
+
 ### Vault pilot release gate
 
 The [scoped preview command](../../scripts/vault/README.md) records the exact

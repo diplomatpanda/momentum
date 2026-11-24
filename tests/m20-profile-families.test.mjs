@@ -31,7 +31,21 @@ test("M20 family profile declares the complete people and collection history gra
     "request_id",
   ]);
   assert.equal(getFamilyProfile("person_interactions").children.length, 2);
-  assert.equal(getFamilyProfile("people").children.length, 4);
+  assert.deepEqual(
+    getFamilyProfile("people").children.map(({ table, columns }) => [
+      table,
+      columns[0],
+    ]),
+    [
+      ["person_aliases", "person_id"],
+      ["person_field_sources", "person_id"],
+      ["person_versions", "person_id"],
+      ["person_interactions", "person_id"],
+      ["person_relationships", "person_id"],
+      ["person_merge_candidates", "left_person_id"],
+      ["person_merge_candidates", "right_person_id"],
+    ],
+  );
 });
 
 test("family profile references are explicit and reject unsafe or incomplete shapes", () => {

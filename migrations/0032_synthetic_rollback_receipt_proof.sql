@@ -112,4 +112,3 @@ CREATE TRIGGER import_rollback_receipt_proofs_append_only
   BEFORE UPDATE OR DELETE ON import_rollback_receipt_proofs
   FOR EACH ROW
   EXECUTE FUNCTION momentum_reject_import_rollback_receipt_proof_mutation();
-
