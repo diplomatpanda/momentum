@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import postgres from "postgres";
 import { canonicalJson } from "./m20-canonical-json.mjs";
+import { copyFileVerified } from "./m20-export.mjs";
 import { assertOwnerExportPrerequisites, copyPublishedAsset, publishNoReplace } from "./m20-project-export-publish.mjs";
 import { requireRestoreSandboxCapability } from "./m20-disposable-destination.mjs";
 import { readSelectedPeopleProfile } from "./m25-people-profile-read.mjs";
@@ -32,7 +33,7 @@ function bundleAttachments(records) {
     const size = Number(record.byteSize ?? record.size);
     if (!/^[a-f0-9]{64}$/.test(sha256) || !Number.isSafeInteger(size) || size < 0)
       fail("invalid_attachment", "People attachment metadata is invalid");
-    return { sha256, size, path: `attachments/${sha256}` };
+    return { sha256, size, path: `attachments/${sha256.slice(0, 2)}/${sha256}` };
   }).sort((a, b) => a.sha256.localeCompare(b.sha256));
 }
 
@@ -86,7 +87,9 @@ export async function publishPeopleProfileBundle({
     for (const attachment of attachments) {
       if (copied.has(attachment.sha256)) continue;
       copied.add(attachment.sha256);
-      await copyPublishedAsset(paths.assetRoot, attachment, join(stage, attachment.path));
+      const target = join(stage, attachment.path);
+      await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+      await copyPublishedAsset(paths.assetRoot, { ...attachment, path: attachment.path }, target);
     }
     await readPeopleProfileBundle(stage);
     await publishNoReplace(stage, paths.out);
@@ -121,11 +124,14 @@ export async function readPeopleProfileBundle(bundlePath) {
     if (metadata.isDirectory() && manifest) {
       const expected = new Set((manifest.attachments ?? []).map(({ sha256 }) => sha256));
       const attachmentRoot = join(root, "attachments");
-      const names = new Set(await readdir(attachmentRoot));
+      const names = new Set();
+      for (const shard of await readdir(attachmentRoot)) {
+        for (const name of await readdir(join(attachmentRoot, shard))) names.add(name);
+      }
       if (names.size !== expected.size || [...names].some((name) => !expected.has(name)))
         fail("invalid_attachment", "People bundle attachments do not match its manifest");
       for (const attachment of manifest.attachments ?? []) {
-        const bytes = await readFile(join(attachmentRoot, attachment.sha256));
+        const bytes = await readFile(join(attachmentRoot, attachment.sha256.slice(0, 2), attachment.sha256));
         if (bytes.length !== attachment.size || digest(bytes) !== attachment.sha256)
           fail("invalid_attachment", "People attachment bytes failed checksum validation");
       }
@@ -144,7 +150,7 @@ export async function readPeopleProfileBundle(bundlePath) {
  */
 export async function preparePeopleProfileRestore(bundlePath) {
   const bundle = await readPeopleProfileBundle(bundlePath);
-  return peopleRecoveryRestorePlan(bundle);
+  return { ...peopleRecoveryRestorePlan(bundle), recordsSha256: bundle.recordsSha256 };
 }
 
 export async function exportPeopleProfileFromDatabase({
@@ -236,14 +242,14 @@ async function insertPeopleRow(tx, row) {
       return tx`INSERT INTO content_items(id,owner_key,request_id,kind,title,body,original_url,user_comment,original_body,original_user_comment,tags,status,captured_at,archived_at,created_at,updated_at,version)
         VALUES(${r.id},'local',${r.requestId},${r.kind},${r.title},${r.body},${r.originalUrl},${r.userComment},${r.originalBody},${r.originalUserComment},${r.tags},${r.status},${r.capturedAt}::text::timestamptz,${r.archivedAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
     case "project":
-      return tx`INSERT INTO projects(id,owner_key,request_id,name,description,state,archived_from_state,last_decision,next_action,checkpoint_at,created_at,updated_at,version)
-        VALUES(${r.id},'local',${r.requestId},${r.name},${r.description},${r.state},${r.archivedFromState},${r.lastDecision},${r.nextAction},${r.checkpointAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
+      return tx`INSERT INTO projects(id,owner_key,request_id,name,description,state,archived_from_state,last_decision,next_action,checkpoint_at,source_template_id,source_template_kind,source_template_version,priority,target_start_date,target_end_date,created_at,updated_at,version)
+        VALUES(${r.id},'local',${r.requestId},${r.name},${r.description},${r.state},${r.archivedFromState},${r.lastDecision},${r.nextAction},${r.checkpointAt}::text::timestamptz,${r.sourceTemplateId},${r.sourceTemplateKind},${r.sourceTemplateVersion},${r.priority ?? 0},${r.targetStartDate},${r.targetEndDate},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
     case "milestone":
       return tx`INSERT INTO project_milestones(id,owner_key,request_id,project_id,title,position,completed_at,version)
         VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.position},${r.completedAt}::text::timestamptz,${r.version})`;
     case "quest":
-      return tx`INSERT INTO quests(id,owner_key,request_id,project_id,title,notes,estimate_minutes,status,blocked_reason,created_at,updated_at,version,source_item_id)
-        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.notes},${r.estimateMinutes},${r.status},${r.blockedReason},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version},${r.sourceItemId})`;
+      return tx`INSERT INTO quests(id,owner_key,request_id,project_id,title,notes,estimate_minutes,status,blocked_reason,created_at,updated_at,version,source_item_id,parent_quest_id,milestone_id,source_template_id,source_template_kind,source_template_version,priority,target_start_date,target_end_date)
+        VALUES(${r.id},'local',${r.requestId},${r.projectId},${r.title},${r.notes},${r.estimateMinutes},${r.status},${r.blockedReason},${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version},${r.sourceItemId},${r.parentQuestId},${r.milestoneId},${r.sourceTemplateId},${r.sourceTemplateKind},${r.sourceTemplateVersion},${r.priority ?? 0},${r.targetStartDate},${r.targetEndDate})`;
     case "note_relation":
       return tx`INSERT INTO note_relations(id,owner_key,request_id,caller_id,import_id,source_item_id,source_version,source_checksum,occurrence_locator,raw_target,raw_fragment,raw_label,relation_type,target_item_id,target_status,anchor_status,target_candidate_ids,relation_status,retired_at,created_at,updated_at,version)
         VALUES(${r.id},'local',${r.requestId},${r.callerId},${r.importId},${r.sourceItemId},${r.sourceVersion},${r.sourceChecksum},${r.occurrenceLocator},${r.rawTarget},${r.rawFragment},${r.rawLabel},${r.relationType},${r.targetItemId},${r.targetStatus},${r.anchorStatus},${r.targetCandidateIds},${r.relationStatus},${r.retiredAt}::text::timestamptz,${r.createdAt}::text::timestamptz,${r.updatedAt}::text::timestamptz,${r.version})`;
@@ -263,7 +269,9 @@ async function provisionPeopleAssets(bundleDirectory, assetRoot, attachments) {
   await mkdir(assetRoot, { recursive: true, mode: 0o700 });
   const created = [];
   for (const attachment of attachments) {
-    const destination = join(assetRoot, attachment.sha256);
+    const shard = join(assetRoot, attachment.sha256.slice(0, 2));
+    await mkdir(shard, { recursive: true, mode: 0o700 });
+    const destination = join(shard, attachment.sha256);
     const existing = await stat(destination).catch(() => null);
     if (existing) {
       const bytes = await readFile(destination);
@@ -271,10 +279,9 @@ async function provisionPeopleAssets(bundleDirectory, assetRoot, attachments) {
         fail("asset_conflict", "existing private asset bytes conflict with the People bundle");
       continue;
     }
-    const staging = join(assetRoot, `.m25-${attachment.sha256}-${randomUUID()}`);
-    await copyPublishedAsset(bundleDirectory, attachment, staging);
-    await writeFile(destination, await readFile(staging), { flag: "wx", mode: 0o600 });
-    await rm(staging, { force: true });
+    const staging = join(shard, `.m25-${attachment.sha256}-${randomUUID()}`);
+    await copyFileVerified(join(bundleDirectory, attachment.path), staging, { expectedSha256: attachment.sha256, expectedSize: attachment.size, label: "People asset" });
+    await rename(staging, destination);
     created.push(destination);
   }
   return created;
@@ -307,15 +314,21 @@ export async function restorePeopleProfileToDisposable({ sandbox, bundleDirector
 }
 
 export async function runPeopleProfileRestoreCli(argv = process.argv.slice(2)) {
-  const allowed = new Set(["--people", "--restore-disposable", "--bundle", "--asset-root"]);
+  const allowed = new Set(["--people", "--restore-disposable", "--dry-run", "--bundle", "--asset-root"]);
   let bundle;
   let restore = false;
+  let dryRun = false;
   let assetRoot;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (!allowed.has(arg)) fail("invalid_arguments", "unrecognized People restore argument");
     if (arg === "--people") {
       // Marker only; the parent restore CLI routes by this flag.
+      continue;
+    }
+    if (arg === "--dry-run") {
+      if (dryRun) fail("invalid_arguments", "duplicate --dry-run");
+      dryRun = true;
       continue;
     }
     if (arg === "--restore-disposable") {
@@ -333,10 +346,14 @@ export async function runPeopleProfileRestoreCli(argv = process.argv.slice(2)) {
       if (!bundle || bundle.startsWith("--")) fail("invalid_arguments", "--bundle requires a value");
     }
   }
-  if (!restore || !bundle) fail("invalid_arguments", "use --restore-disposable --bundle <absolute-path>");
+  if ((!restore && !dryRun) || !bundle || (restore && dryRun)) fail("invalid_arguments", "use exactly one of --dry-run or --restore-disposable with --bundle <absolute-path>");
+  if (dryRun) {
+    const plan = await preparePeopleProfileRestore(bundle);
+    return { mode: "dry-run", profile: plan.profile, recordOrder: plan.recordOrder, recordsSha256: plan.recordsSha256 };
+  }
   if (!process.env.TEST_DATABASE_URL) fail("missing_database", "People disposable restore requires TEST_DATABASE_URL");
   const { createDisposableDestination } = await import("./m20-disposable-destination.mjs");
-  const destination = await createDisposableDestination("momentum_m25_people_cli", { assetRoot });
+  const destination = await createDisposableDestination("momentum_m20_people_cli", { assetRoot });
   try {
     return await restorePeopleProfileToDisposable({ sandbox: destination.restoreSandbox, bundleDirectory: bundle, assetRoot: values.get("--asset-root") ?? destination.assetRoot });
   } finally {
