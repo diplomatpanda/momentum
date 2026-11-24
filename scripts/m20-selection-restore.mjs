@@ -7,7 +7,7 @@ import {
 } from "./m20-export.mjs";
 import {
   publishNoReplace,
-  readPublishedAsset,
+  verifyPublishedAssetFile,
 } from "./m20-project-export-publish.mjs";
 import { canonicalJson } from "./m20-canonical-json.mjs";
 import {
@@ -193,7 +193,7 @@ async function inspectAssets(root, manifest, digest) {
       }
       if (!asset)
         throw new Error("restore asset root contains unrelated bytes");
-      await readPublishedAsset(root, asset);
+      await verifyPublishedAssetFile(root, asset);
       existing.add(name);
     }
   }

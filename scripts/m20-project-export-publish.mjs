@@ -4,7 +4,6 @@ import {
   access,
   constants,
   mkdir,
-  readFile,
   lstat,
   rm,
   writeFile,
@@ -20,7 +19,7 @@ import {
   canonicalJson,
   isWithin,
   safeAttachmentPath,
-  sha256,
+  streamFileDigest,
   assertFreeBytes,
   copyFileVerified,
   validateBundle,
@@ -82,7 +81,7 @@ async function assertOutputTarget(exportRoot, output) {
   return destination;
 }
 
-export async function readPublishedAsset(assetRoot, attachment) {
+async function publishedAssetPath(assetRoot, attachment) {
   if (!safeAttachmentPath(attachment.path))
     fail("unsafe_attachment_path", "attachment path is not canonical");
   const checksum = attachment.sha256;
@@ -92,14 +91,37 @@ export async function readPublishedAsset(assetRoot, attachment) {
   const shardStat = await assertSafeEntry(dirname(source), { directory: true });
   assertPrivateOwned(shardStat, "asset shard");
   await assertConfinedFile(assetRoot, source);
-  const bytes = await readFile(source);
-  if (bytes.length !== attachment.size || sha256(bytes) !== checksum)
-    fail(
-      "asset_integrity_mismatch",
-      "published asset bytes do not match the projection",
-      { checksum },
+  return source;
+}
+
+function assetVerification(attachment, label) {
+  return {
+    expectedSha256: attachment.sha256,
+    expectedSize: attachment.size,
+    maxBytes: attachment.size,
+    label,
+  };
+}
+
+function publishedAssetMismatch(error, attachment) {
+  if (error?.code) throw error;
+  fail(
+    "asset_integrity_mismatch",
+    "published asset bytes do not match the projection",
+    { checksum: attachment.sha256 },
+  );
+}
+
+export async function verifyPublishedAssetFile(assetRoot, attachment) {
+  const source = await publishedAssetPath(assetRoot, attachment);
+  try {
+    await streamFileDigest(
+      source,
+      assetVerification(attachment, "published asset"),
     );
-  return bytes;
+  } catch (error) {
+    publishedAssetMismatch(error, attachment);
+  }
 }
 
 export async function copyPublishedAsset(
@@ -108,27 +130,15 @@ export async function copyPublishedAsset(
   destination,
   { label = "published asset" } = {},
 ) {
-  if (!safeAttachmentPath(attachment.path))
-    fail("unsafe_attachment_path", "attachment path is not canonical");
-  const checksum = attachment.sha256;
-  const source = join(assetRoot, checksum.slice(0, 2), checksum);
-  if (!isWithin(assetRoot, source))
-    fail("asset_outside_root", "asset escapes asset root");
-  const shardStat = await assertSafeEntry(dirname(source), { directory: true });
-  assertPrivateOwned(shardStat, "asset shard");
-  await assertConfinedFile(assetRoot, source);
+  const source = await publishedAssetPath(assetRoot, attachment);
   try {
-    return await copyFileVerified(source, destination, {
-      expectedSha256: checksum,
-      expectedSize: attachment.size,
-      label,
-    });
-  } catch {
-    fail(
-      "asset_integrity_mismatch",
-      "published asset bytes do not match the projection",
-      { checksum },
+    return await copyFileVerified(
+      source,
+      destination,
+      assetVerification(attachment, label),
     );
+  } catch (error) {
+    publishedAssetMismatch(error, attachment);
   }
 }
 
