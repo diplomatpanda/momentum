@@ -301,7 +301,7 @@ test("rejects tampering and unsupported People families", () => {
   });
 });
 
-test("preserves unsourced alias identity and rejects unverifiable alias provenance", () => {
+test("preserves unsourced alias identity and finalized unknown provenance", () => {
   const alias = {
     id: aliasId,
     ownerKey: "local",
@@ -310,6 +310,8 @@ test("preserves unsourced alias identity and rejects unverifiable alias provenan
     normalizedAlias: "a. person",
     sourceItemId: null,
     sourceItemVersion: null,
+    sourceChecksumSha256: null,
+    sourceChecksumStatus: "unknown",
     createdAt: "2026-11-23T12:02:00.123Z",
   };
   const bundle = encodePeopleProfile({
@@ -343,17 +345,68 @@ test("preserves unsourced alias identity and rejects unverifiable alias provenan
     { code: "duplicate_alias" },
   );
 
-  const sourced = structuredClone(bundle);
-  const sourcedRow = sourced.records.find(
-    ({ type }) => type === "person_alias",
-  );
-  sourcedRow.record.sourceItemId = sourceItemId;
-  sourcedRow.record.sourceItemVersion = 1;
-  sourcedRow.recordSha256 = digest(canonical(sourcedRow.record));
-  sourced.recordsSha256 = recordsDigest(sourced.records);
+  const sourced = encodePeopleProfile({
+    ...fixture(),
+    personAliases: [{ ...alias, sourceItemId, sourceItemVersion: 1 }],
+    contentItems: [{ id: sourceItemId, ownerKey: "local", kind: "Note", title: "Source", body: "body", version: 1 }],
+    includePrivateContacts: true,
+  });
+  const sourcedRow = sourced.records.find(({ type }) => type === "person_alias");
   assert.equal(sourcedRow.record.sourceChecksumStatus, "unknown");
   assert.equal(sourcedRow.record.sourceChecksumSha256, null);
   assert.equal(validatePeopleProfile(sourced), sourced);
+  const legacyAlias = { ...alias };
+  delete legacyAlias.sourceChecksumSha256;
+  delete legacyAlias.sourceChecksumStatus;
+  assert.throws(
+    () => encodePeopleProfile({ ...fixture(), personAliases: [legacyAlias], includePrivateContacts: true }),
+    { code: "invalid_record" },
+  );
+});
+
+test("keeps linked provenance local and excludes generic note relations", () => {
+  const alias = {
+    id: aliasId,
+    ownerKey: "local",
+    personId,
+    alias: "A. Person",
+    normalizedAlias: "a. person",
+    sourceItemId,
+    sourceItemVersion: 1,
+    sourceChecksumSha256: null,
+    sourceChecksumStatus: "unknown",
+    createdAt: "2026-11-23T12:02:00.123Z",
+  };
+  assert.throws(
+    () => encodePeopleProfile({
+      ...fixture(),
+      personAliases: [alias],
+      contentItems: [{ id: sourceItemId, ownerKey: "remote", kind: "Note" }],
+      includePrivateContacts: true,
+    }),
+    { code: "owner_scope" },
+  );
+  assert.throws(
+    () => encodePeopleProfile({
+      ...fixture(),
+      noteRelations: [{ id: sourceItemId, ownerKey: "local" }],
+      includePrivateContacts: true,
+    }),
+    { code: "unsupported_record_type" },
+  );
+});
+
+test("round-trips gallery occurrence provenance only with exact content and attachment parents", () => {
+  const attachmentId = "28282828-2828-4282-8282-282828282828";
+  const relationshipId = "29292929-2929-4292-8292-292929292929";
+  const input = fixture();
+  input.contentItems = [{ id: sourceItemId, ownerKey: "local", kind: "Note", title: "Gallery source", body: "![[image.png]]", version: 1 }];
+  input.relationships = [{ id: relationshipId, ownerKey: "local", requestId, personId, libraryItemId: sourceItemId, projectId: null, questId: null, version: 1, removedAt: null, removedRequestId: null, createdAt: "2026-11-23T12:00:00Z", updatedAt: "2026-11-23T12:00:00Z" }];
+  input.attachments = [{ id: attachmentId, ownerKey: "local", contentItemId: sourceItemId, checksumSha256: digest("gallery"), byteSize: 7, path: `attachments/${digest("gallery")}` }];
+  input.galleryOccurrences = [{ ownerKey: "local", occurrenceKey: "gallery:1", contentItemId: sourceItemId, sourceVersion: 1, sourceChecksumSha256: digest("source"), occurrenceLocator: "line:1:1", sourcePosition: 0, rawReference: "![[image.png]]", rawTarget: "image.png", rawFragment: null, rawPipe: null, caption: null, altText: null, confirmedWidth: null, status: "resolved", attachmentId, createdAt: "2026-11-23T12:00:00Z", updatedAt: "2026-11-23T12:00:00Z" }];
+  const bundle = encodePeopleProfile({ ...input, includePrivateContacts: true });
+  assert.equal(bundle.records.find(({ type }) => type === "gallery_occurrence").id, "gallery:1");
+  assert.equal(validatePeopleProfile(bundle), bundle);
 });
 
 test("preserves reviewed dedupe, bounded linked work/media, and follow-up receipts", () => {
@@ -379,23 +432,30 @@ test("preserves reviewed dedupe, bounded linked work/media, and follow-up receip
   input.contentItems = [{ id: sourceItemId, ownerKey: "local", kind: "Note", title: "Synthetic source", body: "Bounded note", version: 2 }];
   input.projects = [{ id: projectId, ownerKey: "local", name: "Synthetic project" }];
   input.quests = [{ id: questId, ownerKey: "local", title: "Synthetic quest", projectId }];
-  input.attachments = [{ id: attachmentId, ownerKey: "local", checksumSha256: digest("bytes"), byteSize: 5, path: `attachments/${digest("bytes")}` }];
+  input.attachments = [{ id: attachmentId, ownerKey: "local", contentItemId: sourceItemId, checksumSha256: digest("bytes"), byteSize: 5, path: `attachments/${digest("bytes")}` }];
   input.interactions = [{ id: interactionId, ownerKey: "local", requestId: "21212121-2121-4121-8121-212121212121", requestPayloadHash: digest("request"), personId, occurredAt: "2026-11-23T12:05:00Z", summary: "Synthetic interaction", channel: "note", followUpOn: "2026-11-25", followUpStatus: "pending", followUpSnoozedUntil: null, followUpCompletedAt: null, sourceItemId, sourceItemVersion: 1, version: 1, createdAt: "2026-11-23T12:05:00Z", updatedAt: "2026-11-23T12:05:00Z" }];
   input.interactionVersions = [{ id: interactionVersionId, ownerKey: "local", interactionId, version: 1, occurredAt: "2026-11-23T12:05:00Z", summary: "Synthetic interaction", channel: "note", followUpOn: "2026-11-25", followUpStatus: "pending", followUpSnoozedUntil: null, followUpCompletedAt: null, sourceItemId, sourceItemVersion: 1, recordedAt: "2026-11-23T12:05:00Z" }, { id: "25252525-2525-4252-8252-252525252525", ownerKey: "local", interactionId, version: 2, occurredAt: "2026-11-23T12:05:00Z", summary: "Synthetic interaction", channel: "note", followUpOn: "2026-11-25", followUpStatus: "snoozed", followUpSnoozedUntil: "2026-11-27", followUpCompletedAt: null, sourceItemId, sourceItemVersion: 1, recordedAt: "2026-11-23T12:06:00Z" }];
   input.interactions[0].version = 2;
   input.interactions[0].followUpStatus = "snoozed";
   input.interactions[0].followUpSnoozedUntil = "2026-11-27";
-  input.relationships = [{ id: relationshipId, ownerKey: "local", requestId: "22222222-2222-4222-8222-222222222222", personId, libraryItemId: sourceItemId, projectId: null, questId: null, version: 1, removedAt: null, removedRequestId: null, createdAt: "2026-11-23T12:05:00Z", updatedAt: "2026-11-23T12:05:00Z" }];
+  input.relationships = [
+    { id: relationshipId, ownerKey: "local", requestId: "22222222-2222-4222-8222-222222222222", personId, libraryItemId: sourceItemId, projectId: null, questId: null, version: 1, removedAt: null, removedRequestId: null, createdAt: "2026-11-23T12:05:00Z", updatedAt: "2026-11-23T12:05:00Z" },
+    { id: "26262626-2626-4262-8262-262626262626", ownerKey: "local", requestId: "27272727-2727-4272-8272-272727272727", personId, libraryItemId: null, projectId: null, questId, version: 1, removedAt: null, removedRequestId: null, createdAt: "2026-11-23T12:05:00Z", updatedAt: "2026-11-23T12:05:00Z" },
+  ];
   input.relationshipRemovals = [{ id: relationshipRemovalId, ownerKey: "local", relationshipId, relationshipVersion: 1, requestId: "23232323-2323-4232-8232-232323232323", removedAt: "2026-11-23T12:06:00Z" }];
   const emptyHash = digest("empty");
   input.followUpActions = [{ id: actionId, ownerKey: "local", personId, interactionId, requestId: "24242424-2424-4242-8242-242424242424", action: "snooze", expectedVersion: 1, expectedFollowUpOn: "2026-11-25", expectedSnoozedUntil: null, requestedFollowUpOn: null, requestedSnoozedUntil: "2026-11-27", resultingVersion: 2, fromStatus: "pending", toStatus: "snoozed", fromFollowUpOn: "2026-11-25", toFollowUpOn: "2026-11-25", snoozedUntil: "2026-11-27", payloadHash: emptyHash, resultChecksum: emptyHash, resultCreatedAt: "2026-11-23T12:06:00Z", resultUpdatedAt: "2026-11-23T12:06:00Z", calendarOn: "2026-11-23", recordedAt: "2026-11-23T12:06:00Z" }];
   const transition = transitionFollowUp({ current: { ...input.interactionVersions[0], id: interactionId, personId, ownerKey: "local" }, currentDate: "2026-11-23", personId, interactionId, requestId: input.followUpActions[0].requestId, action: "snooze", expectedVersion: 1, expectedFollowUpOn: "2026-11-25", expectedSnoozedUntil: null, requestedFollowUpOn: null, requestedSnoozedUntil: "2026-11-27" });
   input.followUpActions[0].payloadHash = transition.payloadHash;
-  input.followUpActions[0].resultChecksum = followUpResultChecksum({ ...input.interactionVersions[1], ownerKey: "local", id: interactionId, personId });
+  input.followUpActions[0].resultChecksum = followUpResultChecksum({ ...input.interactionVersions[1], occurredAt: "2026-11-23T12:05:00.000000Z", ownerKey: "local", id: interactionId, personId });
   const bundle = encodePeopleProfile({ ...input, includePrivateContacts: true });
   assert.equal(bundle.records.find(({ type }) => type === "person_field_source").record.sourceChecksumStatus, "unknown");
   assert.equal(bundle.records.find(({ type }) => type === "person_follow_up_action").record.calendarOn, "2026-11-23");
   assert.equal(validatePeopleProfile(bundle), bundle);
+  const tamperedResult = structuredClone(input);
+  tamperedResult.interactionVersions[1].summary = "Tampered immutable payload";
+  tamperedResult.interactions[0].summary = "Tampered immutable payload";
+  assert.throws(() => encodePeopleProfile({ ...tamperedResult, includePrivateContacts: true }), { code: "follow_up_result_mismatch" });
   const tamperedReceipt = structuredClone(input);
   tamperedReceipt.followUpActions[0].payloadHash = "0".repeat(64);
   assert.throws(() => encodePeopleProfile({ ...tamperedReceipt, includePrivateContacts: true }), { code: "follow_up_receipt_checksum" });

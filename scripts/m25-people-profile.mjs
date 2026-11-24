@@ -17,10 +17,10 @@ export const PEOPLE_PROFILE_RECORD_TYPES = Object.freeze([
   "person_merge_candidate",
   "person_identity_decision",
   "content_item",
+  "gallery_occurrence",
   "project",
   "milestone",
   "quest",
-  "note_relation",
   "attachment",
   "person_interaction",
   "person_interaction_version",
@@ -31,6 +31,8 @@ export const PEOPLE_PROFILE_RECORD_TYPES = Object.freeze([
 ]);
 export const MAX_CONTACT_CHANNELS = 100;
 export const MAX_CONTACT_STRING_LENGTH = 2000;
+export const MAX_SELECTED_PEOPLE = 100;
+export const MAX_PROFILE_RECORDS = 20000;
 
 const OWNER_KEY = "local";
 const UUID =
@@ -75,7 +77,6 @@ const PERSON_ALIAS_FIELDS = [
   "sourceChecksumStatus",
   "createdAt",
 ];
-const LEGACY_PERSON_ALIAS_FIELDS = PERSON_ALIAS_FIELDS.filter((field) => !["sourceChecksumSha256", "sourceChecksumStatus"].includes(field));
 const SOURCE_TUPLE_FIELDS = [
   "id",
   "ownerKey",
@@ -132,6 +133,13 @@ const FOLLOW_UP_ACTION_FIELDS = [
   "payloadHash", "resultChecksum", "resultCreatedAt", "resultUpdatedAt",
   "calendarOn", "recordedAt",
 ];
+const GALLERY_OCCURRENCE_FIELDS = [
+  "ownerKey", "occurrenceKey", "contentItemId", "sourceVersion",
+  "sourceChecksumSha256", "occurrenceLocator", "sourcePosition",
+  "rawReference", "rawTarget", "rawFragment", "rawPipe", "caption",
+  "altText", "confirmedWidth", "status", "attachmentId", "createdAt",
+  "updatedAt",
+];
 
 export class PeopleProfileError extends Error {
   constructor(code, message) {
@@ -148,6 +156,8 @@ export function peopleRecoverySelection({ personIds, includePrivateContacts = fa
   if (!Array.isArray(personIds) || personIds.length === 0)
     fail("invalid_selection", "People recovery requires explicit person IDs");
   const ids = personIds.map((value) => id(value, "selection.personId"));
+  if (ids.length > MAX_SELECTED_PEOPLE)
+    fail("selection_too_large", "People recovery selection exceeds the supported bound");
   if (new Set(ids).size !== ids.length)
     fail("invalid_selection", "People selection must contain unique IDs");
   return { kind: "people", personIds: [...ids].sort(), includePrivateContacts };
@@ -379,11 +389,7 @@ function normalizePersonVersion(value) {
 }
 
 function normalizePersonAlias(value) {
-  const keys = Object.keys(value).sort();
-  const legacyKeys = [...LEGACY_PERSON_ALIAS_FIELDS].sort();
-  const currentKeys = [...PERSON_ALIAS_FIELDS].sort();
-  if (canonicalJson(keys) !== canonicalJson(legacyKeys) && canonicalJson(keys) !== canonicalJson(currentKeys))
-    fail("invalid_record", "person_alias has unsupported or missing fields");
+  exactKeys(value, PERSON_ALIAS_FIELDS, "person_alias");
   owner(value.ownerKey, "person_alias.ownerKey");
   const aliasId = id(value.id, "person_alias.id");
   const personId = id(value.personId, "person_alias.personId");
@@ -405,8 +411,8 @@ function normalizePersonAlias(value) {
       "invalid_record",
       "person_alias source item ID and version must be both null or both present",
     );
-  const sourceChecksumSha256 = value.sourceChecksumSha256 ?? null;
-  const sourceChecksumStatus = value.sourceChecksumStatus ?? "unknown";
+  const sourceChecksumSha256 = value.sourceChecksumSha256;
+  const sourceChecksumStatus = value.sourceChecksumStatus;
   if (sourceChecksumStatus !== "unknown" || sourceChecksumSha256 !== null)
     fail("unsupported_alias_provenance", "legacy alias provenance has no historical checksum");
   return {
@@ -666,9 +672,50 @@ function normalizeFollowUpAction(value) {
 
 function normalizeLinkedRecord(type, value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) fail("invalid_record", `${type} must be an object`);
+  owner(value.ownerKey, `${type}.ownerKey`);
   const normalized = { ...value, id: id(value.id, `${type}.id`), ownerKey: OWNER_KEY };
   if (Object.keys(normalized).length > 96 || Buffer.byteLength(canonicalJson(normalized), "utf8") > 256 * 1024) fail("invalid_record", `${type} exceeds its bound`);
   return normalized;
+}
+
+function normalizeGalleryOccurrence(value) {
+  const { id: suppliedId, ...source } = value;
+  exactKeys(source, GALLERY_OCCURRENCE_FIELDS, "gallery_occurrence");
+  owner(value.ownerKey, "gallery_occurrence.ownerKey");
+  text(value.occurrenceKey, "gallery_occurrence.occurrenceKey", { empty: false });
+  if (suppliedId !== undefined && suppliedId !== value.occurrenceKey)
+    fail("stable_identity_mismatch", "gallery occurrence ID must equal occurrenceKey");
+  if (value.occurrenceKey.length > 256) fail("invalid_record", "gallery_occurrence.occurrenceKey exceeds its bound");
+  const result = {
+    ...source,
+    id: value.occurrenceKey,
+    contentItemId: id(value.contentItemId, "gallery_occurrence.contentItemId"),
+    sourceVersion: positiveInteger(value.sourceVersion, "gallery_occurrence.sourceVersion"),
+    sourceChecksumSha256: hash(value.sourceChecksumSha256, "gallery_occurrence.sourceChecksumSha256"),
+    sourcePosition: Number.isInteger(value.sourcePosition) && value.sourcePosition >= 0
+      ? value.sourcePosition
+      : fail("invalid_record", "gallery_occurrence.sourcePosition must be a non-negative integer"),
+    rawReference: text(value.rawReference, "gallery_occurrence.rawReference", { empty: false }),
+    rawTarget: nullableText(value.rawTarget, "gallery_occurrence.rawTarget"),
+    rawFragment: nullableText(value.rawFragment, "gallery_occurrence.rawFragment"),
+    rawPipe: nullableText(value.rawPipe, "gallery_occurrence.rawPipe"),
+    caption: nullableText(value.caption, "gallery_occurrence.caption"),
+    altText: nullableText(value.altText, "gallery_occurrence.altText"),
+    confirmedWidth: value.confirmedWidth === null ? null : positiveInteger(value.confirmedWidth, "gallery_occurrence.confirmedWidth"),
+    attachmentId: value.attachmentId === null ? null : id(value.attachmentId, "gallery_occurrence.attachmentId"),
+    createdAt: timestamp(value.createdAt, "gallery_occurrence.createdAt"),
+    updatedAt: timestamp(value.updatedAt, "gallery_occurrence.updatedAt"),
+  };
+  text(result.occurrenceLocator, "gallery_occurrence.occurrenceLocator", { empty: false });
+  if (result.occurrenceLocator.length < 1 || result.occurrenceLocator.length > 2048)
+    fail("invalid_record", "gallery_occurrence.occurrenceLocator exceeds its bound");
+  if (result.rawReference.length > 4096)
+    fail("invalid_record", "gallery_occurrence.rawReference exceeds its bound");
+  if (!['resolved', 'unresolved', 'ambiguous'].includes(result.status))
+    fail("invalid_record", "gallery_occurrence.status is invalid");
+  if ((result.status === "resolved") !== (result.attachmentId !== null))
+    fail("invalid_record", "gallery_occurrence attachment does not match its status");
+  return result;
 }
 
 function record(type, value) {
@@ -714,8 +761,10 @@ function normalizeExtraRecords({
   personFieldSources = [], personMergeCandidates = [], personIdentityDecisions = [],
   interactions = [], interactionVersions = [], interactionSources = [],
   relationships = [], relationshipRemovals = [], followUpActions = [], linkedRecords = [],
-  contentItems = [], projects = [], milestones = [], quests = [], noteRelations = [], attachments = [],
+  contentItems = [], projects = [], milestones = [], quests = [], galleryOccurrences = [], noteRelations = [], attachments = [],
 }) {
+  if (noteRelations.length)
+    fail("unsupported_record_type", "generic note relations are outside the People recovery closure");
   const extras = [
     ...personFieldSources.map(normalizePersonFieldSource).map((row) => ["person_field_source", row]),
     ...personMergeCandidates.map(normalizeMergeCandidate).map((row) => ["person_merge_candidate", row]),
@@ -724,8 +773,8 @@ function normalizeExtraRecords({
     ...projects.map((row) => ["project", normalizeLinkedRecord("project", row)]),
     ...milestones.map((row) => ["milestone", normalizeLinkedRecord("milestone", row)]),
     ...quests.map((row) => ["quest", normalizeLinkedRecord("quest", row)]),
-    ...noteRelations.map((row) => ["note_relation", normalizeLinkedRecord("note_relation", row)]),
     ...attachments.map((row) => ["attachment", normalizeLinkedRecord("attachment", row)]),
+    ...galleryOccurrences.map((row) => ["gallery_occurrence", normalizeGalleryOccurrence(row)]),
     ...interactions.map(normalizeInteraction).map((row) => ["person_interaction", row]),
     ...interactionVersions.map(normalizeInteractionVersion).map((row) => ["person_interaction_version", row]),
     ...interactionSources.map(normalizeInteractionSource).map((row) => ["person_interaction_source", row]),
@@ -735,7 +784,7 @@ function normalizeExtraRecords({
     ...linkedRecords.map((row) => {
       if (!row || typeof row.type !== "string" || !PEOPLE_PROFILE_RECORD_TYPES.includes(row.type)) fail("unsupported_record_type", "linked record type is unsupported");
       if (["person", "person_alias", "person_version", "person_source_tuple"].includes(row.type)) fail("invalid_record", "linked record collides with People identity family");
-      return [row.type, normalizeLinkedRecord(row.type, row.record ?? row)];
+      return [row.type, row.type === "gallery_occurrence" ? normalizeGalleryOccurrence(row.record ?? row) : normalizeLinkedRecord(row.type, row.record ?? row)];
     }),
   ];
   return extras;
@@ -755,6 +804,7 @@ function normalizeRecordByType(type, value) {
   if (type === "person_relationship") return normalizeRelationship(value);
   if (type === "person_relationship_removal") return normalizeRelationshipRemoval(value);
   if (type === "person_follow_up_action") return normalizeFollowUpAction(value);
+  if (type === "gallery_occurrence") return normalizeGalleryOccurrence(value);
   if (PEOPLE_PROFILE_RECORD_TYPES.includes(type)) return normalizeLinkedRecord(type, value);
   fail("unsupported_record_type", `People record type ${type} is unsupported`);
 }
@@ -766,6 +816,16 @@ function assertExtraClosure(records, selected, includePrivateContacts) {
     list.push(row.record);
     byType.set(row.type, list);
   }
+  const rowsOf = (type) => byType.get(type) ?? [];
+  const idsOf = (type) => new Set(rowsOf(type).map((row) => row.id));
+  const requireId = (type, value, message) => {
+    if (value !== null && value !== undefined && !idsOf(type).has(value))
+      fail("selection_incomplete", message);
+  };
+  const requireReferenced = (type, referenced, message) => {
+    for (const row of rowsOf(type))
+      if (!referenced.has(row.id)) fail("selection_incomplete", message);
+  };
   const people = new Set((byType.get("person") ?? []).map((row) => row.id));
   const candidates = byType.get("person_merge_candidate") ?? [];
   for (const candidate of candidates) {
@@ -777,19 +837,78 @@ function assertExtraClosure(records, selected, includePrivateContacts) {
     if (!candidateIds.has(decision.candidateId)) fail("selection_incomplete", "identity decision requires its candidate");
   for (const row of [...(byType.get("person_field_source") ?? []), ...(byType.get("person_source_tuple") ?? [])])
     if (!people.has(row.personId)) fail("selection_incomplete", "People provenance is outside the selected closure");
-  const interactions = new Set((byType.get("person_interaction") ?? []).map((row) => row.id));
-  for (const row of byType.get("person_interaction_version") ?? []) if (!interactions.has(row.interactionId)) fail("selection_incomplete", "interaction history requires its interaction");
-  for (const row of byType.get("person_interaction_source") ?? []) if (!interactions.has(row.interactionId)) fail("selection_incomplete", "interaction source requires its interaction");
+  const aliases = rowsOf("person_alias");
+  for (const alias of aliases) {
+    if (!people.has(alias.personId)) fail("selection_incomplete", "People alias is outside the selected closure");
+    requireId("content_item", alias.sourceItemId, "alias source item is outside the bounded canonical closure");
+  }
+  for (const source of rowsOf("person_field_source")) {
+    if (!includePrivateContacts && source.fieldName === "contact_channels")
+      fail("private_contact_confirmation_required", "private contact provenance requires approval");
+    requireId("content_item", source.sourceItemId, "People field source item is outside the bounded canonical closure");
+  }
+  const interactions = idsOf("person_interaction");
+  for (const interaction of rowsOf("person_interaction")) {
+    if (!people.has(interaction.personId)) fail("selection_incomplete", "interaction person is outside the selection");
+    requireId("content_item", interaction.sourceItemId, "interaction source item is outside the bounded canonical closure");
+  }
+  for (const row of rowsOf("person_interaction_version")) {
+    if (!interactions.has(row.interactionId)) fail("selection_incomplete", "interaction history requires its interaction");
+    requireId("content_item", row.sourceItemId, "interaction history source item is outside the bounded canonical closure");
+  }
+  for (const row of rowsOf("person_interaction_source")) {
+    if (!interactions.has(row.interactionId)) fail("selection_incomplete", "interaction source requires its interaction");
+    requireId("content_item", row.sourceItemId, "interaction source item is outside the bounded canonical closure");
+  }
   const relationships = new Set((byType.get("person_relationship") ?? []).map((row) => row.id));
   for (const row of byType.get("person_relationship_removal") ?? []) if (!relationships.has(row.relationshipId)) fail("selection_incomplete", "relationship removal requires its relationship");
   for (const row of byType.get("person_follow_up_action") ?? []) if (!interactions.has(row.interactionId)) fail("selection_incomplete", "follow-up receipt requires its interaction");
-  for (const row of byType.get("person_relationship") ?? []) {
+  const referencedContent = new Set();
+  const referencedProjects = new Set();
+  const referencedMilestones = new Set();
+  const referencedQuests = new Set();
+  for (const row of rowsOf("person_relationship")) {
     if (!people.has(row.personId)) fail("selection_incomplete", "relationship person is outside the selection");
     const target = row.libraryItemId ?? row.projectId ?? row.questId;
     const type = row.libraryItemId ? "content_item" : row.projectId ? "project" : "quest";
-    if (!new Set((byType.get(type) ?? []).map((entry) => entry.id)).has(target)) fail("selection_incomplete", "relationship target is outside the bounded canonical closure");
+    if (type === "content_item") referencedContent.add(target);
+    if (type === "project") referencedProjects.add(target);
+    if (type === "quest") referencedQuests.add(target);
+    requireId(type, target, "relationship target is outside the bounded canonical closure");
     if ((row.removedAt === null) !== (row.removedRequestId === null)) fail("invalid_record", "relationship removal fields must be paired");
   }
+  for (const row of rowsOf("quest")) {
+    if (row.parentQuestId !== null && row.parentQuestId !== undefined) referencedQuests.add(row.parentQuestId);
+    if (row.projectId !== null && row.projectId !== undefined) referencedProjects.add(row.projectId);
+    if (row.milestoneId !== null && row.milestoneId !== undefined) referencedMilestones.add(row.milestoneId);
+    if (row.sourceItemId !== null && row.sourceItemId !== undefined) referencedContent.add(row.sourceItemId);
+  }
+  for (const row of rowsOf("milestone"))
+    if (row.projectId !== null && row.projectId !== undefined) referencedProjects.add(row.projectId);
+  for (const row of rowsOf("project")) {
+    const parent = row.parentProjectId ?? row.parentId;
+    if (parent !== null && parent !== undefined) referencedProjects.add(parent);
+  }
+  for (const row of rowsOf("attachment")) {
+    if (row.contentItemId === null || row.contentItemId === undefined)
+      fail("selection_incomplete", "attachment has no exact content item parent");
+    requireId("content_item", row.contentItemId, "attachment content item is outside the bounded canonical closure");
+    referencedContent.add(row.contentItemId);
+  }
+  const attachmentById = new Map(rowsOf("attachment").map((row) => [row.id, row]));
+  for (const row of rowsOf("gallery_occurrence")) {
+    requireId("content_item", row.contentItemId, "gallery occurrence content item is outside the bounded canonical closure");
+    referencedContent.add(row.contentItemId);
+    if (row.attachmentId !== null) {
+      const attachment = attachmentById.get(row.attachmentId);
+      if (!attachment || attachment.contentItemId !== row.contentItemId)
+        fail("selection_incomplete", "gallery occurrence attachment is not for its exact content item");
+    }
+  }
+  requireReferenced("content_item", new Set([...referencedContent, ...[...rowsOf("person_alias"), ...rowsOf("person_field_source"), ...rowsOf("person_interaction"), ...rowsOf("person_interaction_version"), ...rowsOf("person_interaction_source"), ...rowsOf("quest")].map((row) => row.sourceItemId).filter(Boolean)]), "content item is not linked from the selected People graph");
+  requireReferenced("project", referencedProjects, "project is not linked from the selected People graph");
+  requireReferenced("milestone", referencedMilestones, "milestone is not linked from the selected People graph");
+  requireReferenced("quest", referencedQuests, "quest is not linked from the selected People graph");
   const interactionRows = byType.get("person_interaction") ?? [];
   const interactionById = new Map(interactionRows.map((row) => [row.id, row]));
   const versionsByInteraction = new Map();
@@ -802,11 +921,14 @@ function assertExtraClosure(records, selected, includePrivateContacts) {
   for (const interaction of interactionRows) {
     const history = versionsByInteraction.get(interaction.id) ?? [];
     if (!history.length) fail("missing_interaction_history", "interaction has no historical snapshot");
+    const versions = [...history].sort((a, b) => a.version - b.version || a.id.localeCompare(b.id));
+    if (versions.some((snapshot, index) => snapshot.version !== index + 1))
+      fail("interaction_history_linkage", "interaction history has a version gap");
     const latest = [...history].sort((a, b) => b.version - a.version || a.id.localeCompare(b.id))[0];
     if (latest.version !== interaction.version || latest.interactionId !== interaction.id || !sameSnapshot(interaction, { ...latest, personId: interaction.personId }))
       fail("interaction_history_linkage", "latest interaction snapshot does not match current projection");
     // This also enforces the held follow-up state invariants for every snapshot.
-    try { followUpResultChecksum(interaction); for (const snapshot of history) followUpResultChecksum({ ...snapshot, personId: interaction.personId }); } catch (error) { fail("invalid_follow_up_state", error.message); }
+    try { followUpResultChecksum(interaction); for (const snapshot of history) followUpResultChecksum({ ...snapshot, id: interaction.id, personId: interaction.personId }); } catch (error) { fail("invalid_follow_up_state", error.message); }
   }
   for (const action of byType.get("person_follow_up_action") ?? []) {
     const interaction = interactionById.get(action.interactionId);
@@ -831,11 +953,21 @@ function assertExtraClosure(records, selected, includePrivateContacts) {
       fail("follow_up_receipt_checksum", "follow-up action payload checksum does not verify");
     const current = (versionsByInteraction.get(action.interactionId) ?? []).find((row) => row.version === action.expectedVersion);
     if (!current) fail("follow_up_version_conflict", "follow-up receipt lacks its expected snapshot");
+    for (const [field, expected] of [["fromStatus", current.followUpStatus], ["fromFollowUpOn", current.followUpOn], ["expectedFollowUpOn", current.followUpOn], ["expectedSnoozedUntil", current.followUpSnoozedUntil], ["toStatus", result.followUpStatus], ["toFollowUpOn", result.followUpOn], ["snoozedUntil", result.followUpSnoozedUntil]])
+      if (action[field] !== expected) fail("follow_up_result_mismatch", `follow-up receipt ${field} does not match its predecessor/result`);
     try {
       const transition = transitionFollowUp({ current: { ...current, id: action.interactionId, personId: action.personId }, currentDate: action.calendarOn, completedAt: result.followUpCompletedAt, ...normalized });
-      if (transition.next.version !== result.version || transition.next.followUpStatus !== result.followUpStatus || transition.next.followUpOn !== result.followUpOn || transition.next.followUpSnoozedUntil !== result.followUpSnoozedUntil || transition.next.followUpCompletedAt !== result.followUpCompletedAt)
+      for (const field of ["occurredAt", "summary", "channel", "sourceItemId", "sourceItemVersion"])
+        if (result[field] !== current[field]) fail("follow_up_result_mismatch", `follow-up result changed immutable field ${field}`);
+      const resultChecksum = followUpResultChecksum({ ...result, id: action.interactionId, personId: action.personId });
+      if (action.resultChecksum !== resultChecksum) fail("follow_up_result_checksum", "follow-up receipt result snapshot checksum does not verify");
+      if (action.resultChecksum !== transition.resultChecksum) fail("follow_up_result_checksum", "follow-up receipt result checksum does not verify");
+      if (transition.next.version !== result.version || transition.next.followUpStatus !== result.followUpStatus || transition.next.followUpOn !== result.followUpOn || transition.next.followUpSnoozedUntil !== result.followUpSnoozedUntil || transition.next.followUpCompletedAt !== result.followUpCompletedAt || transition.next.occurredAt !== result.occurredAt || transition.next.summary !== result.summary || transition.next.channel !== result.channel || transition.next.sourceItemId !== result.sourceItemId || transition.next.sourceItemVersion !== result.sourceItemVersion)
         fail("follow_up_result_mismatch", "follow-up receipt result differs from its replayed transition");
-    } catch (error) { fail("invalid_follow_up_action", error.message); }
+    } catch (error) {
+      if (error instanceof PeopleProfileError) throw error;
+      fail("invalid_follow_up_action", error.message);
+    }
   }
   return records;
 }
@@ -874,6 +1006,11 @@ function validateHistoryLinkage(people, versions) {
         "future_history_version",
         "person history is newer than the canonical person",
       );
+    const ordered = [...history].sort(
+      (left, right) => left.version - right.version,
+    );
+    if (ordered.some((version, index) => version.version !== index + 1))
+      fail("history_linkage", "person history has a version gap");
     if (latest.version !== person.version)
       fail(
         "history_linkage",
@@ -934,6 +1071,7 @@ export function encodePeopleProfile({
   projects = [],
   milestones = [],
   quests = [],
+  galleryOccurrences = [],
   noteRelations = [],
   attachments = [],
 }) {
@@ -944,6 +1082,8 @@ export function encodePeopleProfile({
     new Set(personIds).size !== personIds.length
   )
     fail("invalid_selection", "selection must contain unique person IDs");
+  if (personIds.length > MAX_SELECTED_PEOPLE)
+    fail("selection_too_large", "People recovery selection exceeds the supported bound");
   const selected = new Set(
     personIds.map((value) => id(value, "selection.personId")),
   );
@@ -994,7 +1134,7 @@ export function encodePeopleProfile({
     personFieldSources, personMergeCandidates, personIdentityDecisions,
     interactions, interactionVersions, interactionSources, relationships,
     relationshipRemovals, followUpActions, linkedRecords, contentItems,
-    projects, milestones, quests, noteRelations, attachments,
+    projects, milestones, quests, galleryOccurrences, noteRelations, attachments,
   }).map(([type, value]) => record(type, value));
   const records = sortRecords([
     ...normalizedPeople.map((value) => record("person", value)),
@@ -1044,11 +1184,15 @@ export function validatePeopleProfile(bundle) {
   const selected = bundle.profile.selection.personIds;
   if (!Array.isArray(selected) || new Set(selected).size !== selected.length)
     fail("invalid_selection", "People selection must contain unique IDs");
+  if (selected.length > MAX_SELECTED_PEOPLE)
+    fail("selection_too_large", "People recovery selection exceeds the supported bound");
   selected.forEach((value) => id(value, "people profile selection personId"));
   if (canonicalJson(selected) !== canonicalJson([...selected].sort()))
     fail("invalid_selection", "People selection must be sorted by stable ID");
   if (!Array.isArray(bundle.records))
     fail("invalid_bundle", "records must be an array");
+  if (bundle.records.length > MAX_PROFILE_RECORDS)
+    fail("selection_too_large", "People recovery profile exceeds the supported record bound");
   const seen = new Set();
   const people = [];
   const personAliases = [];
@@ -1069,7 +1213,8 @@ export function validatePeopleProfile(bundle) {
       fail("duplicate_record", "duplicate People record ID");
     seen.add(`${row.type}:${row.id}`);
     owner(row.ownerKey, "people profile record.ownerKey");
-    id(row.id, "people profile record.id");
+    if (row.type === "gallery_occurrence") text(row.id, "People profile gallery occurrence ID", { empty: false });
+    else id(row.id, "people profile record.id");
     if (row.record.id !== row.id || row.record.ownerKey !== OWNER_KEY)
       fail(
         "stable_identity_mismatch",
