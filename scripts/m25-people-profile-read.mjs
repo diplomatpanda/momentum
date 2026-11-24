@@ -308,18 +308,23 @@ async function readAttachedAssets(tx, contentIds) {
 }
 
 /** Read only explicitly selected People and their forward record dependencies. */
-export async function readSelectedPeopleGraph(
-  sql,
+export async function readSelectedPeopleGraph(sql, personIds, options) {
+  return sql.begin("isolation level repeatable read read only", (tx) =>
+    readSelectedPeopleGraphInTransaction(tx, personIds, options),
+  );
+}
+
+export async function readSelectedPeopleGraphInTransaction(
+  tx,
   personIds,
   { includePrivateContacts = false } = {},
 ) {
   const ids = selectedIds(personIds);
   if (typeof includePrivateContacts !== "boolean")
     fail("invalid_contact_mode", "private contact mode must be boolean");
-  return sql.begin("isolation level repeatable read read only", async (tx) => {
-    await tx`SELECT set_config('TimeZone', 'UTC', true)`;
-    await assertUnsupportedHistory(tx, ids);
-    const people = await tx`
+  await tx`SELECT set_config('TimeZone', 'UTC', true)`;
+  await assertUnsupportedHistory(tx, ids);
+  const people = await tx`
         SELECT id, owner_key, request_id, display_name, normalized_display_name,
                organization, contact_channels, notes, version,
                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
@@ -328,12 +333,12 @@ export async function readSelectedPeopleGraph(
         WHERE owner_key = ${OWNER_KEY} AND id = ANY(${ids}::uuid[])
         ORDER BY id
       `;
-    if (people.length !== ids.length)
-      fail(
-        "selection_incomplete",
-        "selection does not resolve to local People records",
-      );
-    const versions = await tx`
+  if (people.length !== ids.length)
+    fail(
+      "selection_incomplete",
+      "selection does not resolve to local People records",
+    );
+  const versions = await tx`
         SELECT id, owner_key, person_id, version, display_name,
                normalized_display_name, organization, contact_channels, notes,
                aliases,
@@ -342,7 +347,7 @@ export async function readSelectedPeopleGraph(
         WHERE owner_key = ${OWNER_KEY} AND person_id = ANY(${ids}::uuid[])
         ORDER BY person_id, version, id LIMIT ${MAX_FAMILY_ROWS + 1}
       `;
-    const aliases = await tx`
+  const aliases = await tx`
         SELECT id, owner_key, person_id, alias, normalized_alias,
                source_item_id, source_item_version,
                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
@@ -350,146 +355,140 @@ export async function readSelectedPeopleGraph(
         WHERE owner_key = ${OWNER_KEY} AND person_id = ANY(${ids}::uuid[])
         ORDER BY person_id, normalized_alias, id LIMIT ${MAX_FAMILY_ROWS + 1}
       `;
-    if (versions.length > MAX_FAMILY_ROWS || aliases.length > MAX_FAMILY_ROWS)
-      fail(
-        "selection_too_large",
-        "selected People identity history exceeds the supported bound",
-      );
-    const aliasRecords = aliases.map(personAliasRecord);
-    const fieldSources = (await rowsFor(tx, "person_field_sources", ids))
-      .map(fieldSourceRecord)
-      .filter(
-        (row) => includePrivateContacts || row.fieldName !== "contact_channels",
-      );
-    const candidates = await rowsFor(
+  if (versions.length > MAX_FAMILY_ROWS || aliases.length > MAX_FAMILY_ROWS)
+    fail(
+      "selection_too_large",
+      "selected People identity history exceeds the supported bound",
+    );
+  const aliasRecords = aliases.map(personAliasRecord);
+  const fieldSources = (await rowsFor(tx, "person_field_sources", ids))
+    .map(fieldSourceRecord)
+    .filter(
+      (row) => includePrivateContacts || row.fieldName !== "contact_channels",
+    );
+  const candidates = await rowsFor(
+    tx,
+    "person_merge_candidates",
+    ids,
+    "left_person_id",
+  );
+  const rightCandidates = await rowsFor(
+    tx,
+    "person_merge_candidates",
+    ids,
+    "right_person_id",
+  );
+  const candidateRows = [...candidates, ...rightCandidates]
+    .map(snakeToCamelRow)
+    .filter(
+      (row, index, all) =>
+        all.findIndex((entry) => entry.id === row.id) === index,
+    )
+    .map((row) => ({
+      ...row,
+      leftPersonId: String(row.leftPersonId),
+      rightPersonId: String(row.rightPersonId),
+      evidence: row.evidence ?? [],
+      decidedAt: row.decidedAt ?? null,
+    }));
+  const candidateIds = candidateRows.map((row) => row.id);
+  const decisions = (
+    await rowsFor(tx, "person_identity_decisions", candidateIds, "candidate_id")
+  ).map(snakeToCamelRow);
+  const interactionRows = (await rowsFor(tx, "person_interactions", ids)).map(
+    (row) => interactionRecord(row),
+  );
+  const interactionIds = interactionRows.map((row) => row.id);
+  const interactionVersions = (
+    await rowsFor(
       tx,
-      "person_merge_candidates",
-      ids,
-      "left_person_id",
-    );
-    const rightCandidates = await rowsFor(
+      "person_interaction_versions",
+      interactionIds,
+      "interaction_id",
+    )
+  ).map((row) => interactionRecord(row, true));
+  const interactionSources = (
+    await rowsFor(
       tx,
-      "person_merge_candidates",
-      ids,
-      "right_person_id",
-    );
-    const candidateRows = [...candidates, ...rightCandidates]
-      .map(snakeToCamelRow)
-      .filter(
-        (row, index, all) =>
-          all.findIndex((entry) => entry.id === row.id) === index,
-      )
-      .map((row) => ({
-        ...row,
-        leftPersonId: String(row.leftPersonId),
-        rightPersonId: String(row.rightPersonId),
-        evidence: row.evidence ?? [],
-        decidedAt: row.decidedAt ?? null,
-      }));
-    const candidateIds = candidateRows.map((row) => row.id);
-    const decisions = (
-      await rowsFor(
-        tx,
-        "person_identity_decisions",
-        candidateIds,
-        "candidate_id",
-      )
-    ).map(snakeToCamelRow);
-    const interactionRows = (await rowsFor(tx, "person_interactions", ids)).map(
-      (row) => interactionRecord(row),
-    );
-    const interactionIds = interactionRows.map((row) => row.id);
-    const interactionVersions = (
-      await rowsFor(
-        tx,
-        "person_interaction_versions",
-        interactionIds,
-        "interaction_id",
-      )
-    ).map((row) => interactionRecord(row, true));
-    const interactionSources = (
-      await rowsFor(
-        tx,
-        "person_interaction_sources",
-        interactionIds,
-        "interaction_id",
-      )
-    ).map(snakeToCamelRow);
-    const relationships = (await rowsFor(tx, "person_relationships", ids)).map(
-      snakeToCamelRow,
-    );
-    const relationshipIds = relationships.map((row) => row.id);
-    const relationshipRemovals = (
-      await rowsFor(
-        tx,
-        "person_relationship_removals",
-        relationshipIds,
-        "relationship_id",
-      )
-    ).map(snakeToCamelRow);
-    const followUpActions = (
-      await rowsFor(tx, "person_follow_up_actions", ids)
-    ).map(snakeToCamelRow);
+      "person_interaction_sources",
+      interactionIds,
+      "interaction_id",
+    )
+  ).map(snakeToCamelRow);
+  const relationships = (await rowsFor(tx, "person_relationships", ids)).map(
+    snakeToCamelRow,
+  );
+  const relationshipIds = relationships.map((row) => row.id);
+  const relationshipRemovals = (
+    await rowsFor(
+      tx,
+      "person_relationship_removals",
+      relationshipIds,
+      "relationship_id",
+    )
+  ).map(snakeToCamelRow);
+  const followUpActions = (
+    await rowsFor(tx, "person_follow_up_actions", ids)
+  ).map(snakeToCamelRow);
 
-    const quests = await readQuestParents(
-      tx,
-      relationships.map((row) => row.questId),
-    );
-    const milestones = await requiredRecords(
-      tx,
-      "project_milestones",
-      distinctIds(quests.map((row) => row.milestoneId)),
-    );
-    const projects = await requiredRecords(
-      tx,
-      "projects",
-      distinctIds([
-        ...relationships.map((row) => row.projectId),
-        ...quests.map((row) => row.projectId),
-        ...milestones.map((row) => row.projectId),
-      ]),
-    );
-    const contentIds = distinctIds([
-      ...relationships.map((row) => row.libraryItemId),
-      ...[
-        ...aliasRecords,
-        ...fieldSources,
-        ...interactionRows,
-        ...interactionVersions,
-        ...interactionSources,
-        ...quests,
-      ].map((row) => row.sourceItemId),
-    ]);
-    const contentItems = await requiredRecords(tx, "content_items", contentIds);
-    const { attachments, assets } = await readAttachedAssets(tx, contentIds);
+  const quests = await readQuestParents(
+    tx,
+    relationships.map((row) => row.questId),
+  );
+  const milestones = await requiredRecords(
+    tx,
+    "project_milestones",
+    distinctIds(quests.map((row) => row.milestoneId)),
+  );
+  const projects = await requiredRecords(
+    tx,
+    "projects",
+    distinctIds([
+      ...relationships.map((row) => row.projectId),
+      ...quests.map((row) => row.projectId),
+      ...milestones.map((row) => row.projectId),
+    ]),
+  );
+  const contentIds = distinctIds([
+    ...relationships.map((row) => row.libraryItemId),
+    ...[
+      ...aliasRecords,
+      ...fieldSources,
+      ...interactionRows,
+      ...interactionVersions,
+      ...interactionSources,
+      ...quests,
+    ].map((row) => row.sourceItemId),
+  ]);
+  const contentItems = await requiredRecords(tx, "content_items", contentIds);
+  const { attachments, assets } = await readAttachedAssets(tx, contentIds);
 
-    const bundle = encodePeopleProfile({
-      personIds: ids,
-      people: people.map((row) => personRecord(row, includePrivateContacts)),
-      personAliases: aliasRecords,
-      personVersions: versions.map((row) =>
-        personVersionRecord(row, includePrivateContacts),
-      ),
-      sourceTuples: [],
-      currentSources: [],
-      includePrivateContacts,
-      personFieldSources: fieldSources,
-      personMergeCandidates: candidateRows,
-      personIdentityDecisions: decisions,
-      interactions: interactionRows,
-      interactionVersions,
-      interactionSources,
-      relationships,
-      relationshipRemovals,
-      followUpActions,
-      contentItems,
-      projects,
-      milestones,
-      quests,
-      attachments,
-    });
-    return { bundle, assets };
+  const bundle = encodePeopleProfile({
+    personIds: ids,
+    people: people.map((row) => personRecord(row, includePrivateContacts)),
+    personAliases: aliasRecords,
+    personVersions: versions.map((row) =>
+      personVersionRecord(row, includePrivateContacts),
+    ),
+    sourceTuples: [],
+    currentSources: [],
+    includePrivateContacts,
+    personFieldSources: fieldSources,
+    personMergeCandidates: candidateRows,
+    personIdentityDecisions: decisions,
+    interactions: interactionRows,
+    interactionVersions,
+    interactionSources,
+    relationships,
+    relationshipRemovals,
+    followUpActions,
+    contentItems,
+    projects,
+    milestones,
+    quests,
+    attachments,
   });
+  return { bundle, assets };
 }
 
 export async function readSelectedPeopleProfile(sql, personIds, options) {

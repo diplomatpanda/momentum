@@ -41,6 +41,8 @@ export const SELECTED_RECOVERY_FORMAT = "momentum-selected-recovery";
 export const SELECTED_RECOVERY_PROFILE_ID = "momentum.selected-recovery";
 export const SELECTED_RECOVERY_PROFILE_VERSION = 1;
 const MAX_ASSET_BYTES = 512 * 1024 * 1024;
+export const PEOPLE_FOLLOW_UP_MIGRATION = "0039_people_followups_privacy";
+const PRE_PEOPLE_RECOVERY_MIGRATION = "0038_generated_collection_persistence";
 const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
 const migrationDirectory = fileURLToPath(
   new URL("../migrations", import.meta.url),
@@ -136,6 +138,41 @@ export async function assertRecoveryMigrations(tx) {
       "database migration ledger does not match this recovery package",
     );
   return actual;
+}
+
+async function supportsBundleMigrations(source) {
+  const expected = await expectedMigrations();
+  if (canonicalJson(source) === canonicalJson(expected)) return true;
+  return (
+    expected.at(-1) === PEOPLE_FOLLOW_UP_MIGRATION &&
+    expected.at(-2) === PRE_PEOPLE_RECOVERY_MIGRATION &&
+    canonicalJson(source) === canonicalJson(expected.slice(0, -1))
+  );
+}
+
+async function assertLegacyPeopleRecoveryScope(tx, records, migrations) {
+  if (!migrations.includes(PEOPLE_FOLLOW_UP_MIGRATION)) return;
+  const interactionIds = records
+    .filter(({ type }) => type === "person_interactions")
+    .map(({ data }) => data.id);
+  if (!interactionIds.length) return;
+  const [unsupported] = await tx`
+    SELECT 1 FROM person_follow_up_actions
+    WHERE interaction_id = ANY(${interactionIds}::uuid[])
+    UNION ALL
+    SELECT 1 FROM person_interactions
+    WHERE id = ANY(${interactionIds}::uuid[])
+      AND follow_up_status <> CASE WHEN follow_up_on IS NULL THEN 'none' ELSE 'pending' END
+    UNION ALL
+    SELECT 1 FROM person_interaction_versions
+    WHERE interaction_id = ANY(${interactionIds}::uuid[])
+      AND follow_up_status <> CASE WHEN follow_up_on IS NULL THEN 'none' ELSE 'pending' END
+    LIMIT 1
+  `;
+  if (unsupported)
+    throw new Error(
+      "selected interaction has follow-up history; export using the People recovery profile",
+    );
 }
 
 function bytesForRecords(records) {
@@ -255,8 +292,7 @@ export async function validateSelectedBundle(bundleDirectory) {
       manifest.generatedAt,
     ) ||
     Number.isNaN(Date.parse(manifest.generatedAt)) ||
-    canonicalJson(manifest.sourceMigrations) !==
-      canonicalJson(await expectedMigrations())
+    !(await supportsBundleMigrations(manifest.sourceMigrations))
   )
     throw new Error("unsupported recovery manifest or migration version");
   const bytes = await readBounded(
@@ -357,6 +393,7 @@ export async function exportSelectedBundle({
           selection,
         ));
       }
+      await assertLegacyPeopleRecoveryScope(tx, records, sourceMigrations);
       if (selection.collectionIds)
         assertCollectionRecoveryRecords(records, registry, selection);
     });

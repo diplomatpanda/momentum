@@ -13,6 +13,7 @@ import { canonicalJson } from "./m20-canonical-json.mjs";
 import {
   assertRecoveryMigrations,
   copyBundledAsset,
+  PEOPLE_FOLLOW_UP_MIGRATION,
   recoveryRegistry,
   validateSelectedBundle,
 } from "./m20-selection.mjs";
@@ -78,18 +79,39 @@ async function assertSandbox(tx, state) {
   const [attested] =
     await tx`SELECT nonce FROM pg_temp.momentum_restore_attestation WHERE nonce=${state.nonce}`;
   if (!attested) throw new Error("disposable recovery attestation expired");
-  await assertRecoveryMigrations(tx);
+  const migrations = await assertRecoveryMigrations(tx);
   if (!same(await tableNames(tx), state.baseline.inventory))
     throw new Error("disposable recovery table inventory changed");
+  return migrations.includes(PEOPLE_FOLLOW_UP_MIGRATION);
 }
 
-function projected(profile, value) {
+function legacyInteraction(table) {
+  return (
+    table === "person_interactions" || table === "person_interaction_versions"
+  );
+}
+
+function legacyFollowUpStatus(value) {
+  return value.follow_up_on === null ? "none" : "pending";
+}
+
+function projected(profile, value, hasFollowUps) {
+  if (
+    hasFollowUps &&
+    legacyInteraction(profile.table) &&
+    (value.follow_up_status !== legacyFollowUpStatus(value) ||
+      value.follow_up_snoozed_until !== null ||
+      value.follow_up_completed_at !== null)
+  )
+    throw new Error(
+      "disposable interaction contains follow-up state outside its legacy bundle",
+    );
   return Object.fromEntries(
     Object.keys(profile.fields).map((key) => [key, value[key]]),
   );
 }
 
-async function inspectDestination(tx, registry, state, records) {
+async function inspectDestination(tx, registry, state, records, hasFollowUps) {
   const groups = Map.groupBy(records, ({ type }) => type);
   let exactBaseline = true;
   let exactReplay = true;
@@ -103,9 +125,11 @@ async function inspectDestination(tx, registry, state, records) {
       continue;
     }
     const current = sortRows(
-      (await tableValues(tx, table)).map((row) => projected(profile, row)),
+      (await tableValues(tx, table)).map((row) =>
+        projected(profile, row, hasFollowUps),
+      ),
     );
-    const initial = seeded.map((row) => projected(profile, row));
+    const initial = seeded.map((row) => projected(profile, row, hasFollowUps));
     const overlay = new Map(
       initial.map((row) => [identity(profile, row), row]),
     );
@@ -144,7 +168,7 @@ async function inspectDestination(tx, registry, state, records) {
 
 const stageName = (digest, checksum) => ".m20-" + digest + "-" + checksum;
 
-async function inspectAssets(root, manifest, digest) {
+export async function inspectAssets(root, manifest, digest) {
   if (!isAbsolute(root)) throw new Error("restore asset root must be absolute");
   await assertSafeAncestors(root);
   const info = await assertSafeEntry(root, { directory: true });
@@ -203,7 +227,7 @@ async function inspectAssets(root, manifest, digest) {
   };
 }
 
-async function publishAssets(root, validated, { missing, interrupted }) {
+export async function publishAssets(root, validated, { missing, interrupted }) {
   for (const path of interrupted) await unlink(path);
   const unique = new Map(
     missing.map((attachment) => [attachment.sha256, attachment.size]),
@@ -234,7 +258,15 @@ async function publishAssets(root, validated, { missing, interrupted }) {
   }
 }
 
-async function insertRecords(tx, registry, records, replacements) {
+async function insertRecords(
+  tx,
+  registry,
+  records,
+  replacements,
+  hasFollowUps,
+) {
+  if (hasFollowUps && records.some(({ type }) => legacyInteraction(type)))
+    await tx`SET LOCAL momentum.follow_up_writer = 'm25_restore'`;
   const accepted = Map.groupBy(
     records.filter(
       ({ type, data }) => type === "run_events" && data.type === "accepted",
@@ -244,8 +276,15 @@ async function insertRecords(tx, registry, records, replacements) {
   const pending = [];
   const finalImportBatches = [];
   for (const row of records) {
-    const profile = registry.get(row.type);
+    let profile = registry.get(row.type);
     let data = row.data;
+    if (hasFollowUps && legacyInteraction(row.type)) {
+      profile = {
+        ...profile,
+        fields: { ...profile.fields, follow_up_status: "text" },
+      };
+      data = { ...data, follow_up_status: legacyFollowUpStatus(data) };
+    }
     if (
       row.type === "agent_runs" &&
       data.run_kind === "assistant_coordinator" &&
@@ -319,15 +358,27 @@ export async function restoreRecoveryBundle({
   return state.begin(async (tx) => {
     await tx`SET LOCAL TIME ZONE 'UTC'`;
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${"momentum:m20:restore:" + state.name}, 0))`;
-    await assertSandbox(tx, state);
-    const destination = await inspectDestination(tx, registry, state, ordered);
+    const hasFollowUps = await assertSandbox(tx, state);
+    const destination = await inspectDestination(
+      tx,
+      registry,
+      state,
+      ordered,
+      hasFollowUps,
+    );
     const assets = await inspectAssets(
       assetRoot,
       validated.manifest,
       validated.recordsSha256,
     );
     if (!destination.replay)
-      await insertRecords(tx, registry, ordered, destination.replacements);
+      await insertRecords(
+        tx,
+        registry,
+        ordered,
+        destination.replacements,
+        hasFollowUps,
+      );
     await assertRestoredImports(tx, ordered);
     await tx`SET CONSTRAINTS ALL IMMEDIATE`;
     await publishAssets(assetRoot, validated, assets);
