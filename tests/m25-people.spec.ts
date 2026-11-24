@@ -430,7 +430,7 @@ test("native People editor keeps same-name identities separate on desktop and ph
   await expect(
     page.locator(".people-card").filter({ hasText: displayName }),
   ).toHaveCount(2);
-  const review = page.locator(".people-review");
+  const review = page.getByRole("region", { name: "Possible matches" });
   await expect(review).toContainText(displayName);
   await expect(review).toContainText("Status: pending");
 
