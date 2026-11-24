@@ -104,9 +104,34 @@ Portable recovery can verify existing managed assets through its 512 MiB
 format ceiling, including after a deployment limit is lowered. The underlying
 source names, paths, checksums, and media remain private.
 
-The release gate covers streamed downloads, packaged recovery, rollback
-with the previous limit, and live health. The format review uses the
-existing M8 manifests, and release checks use synthetic media.
+### M24-04 release evidence
+
+Momentum PR #142 released `df8c9e4813f9a07a3f8ea23edb6d857b70c1a6d4` on Unraid through
+server_manager PR #66. The web service verified its 128 MiB limit and
+read-only asset mount. All seven services were healthy, and readiness
+passed over HTTPS with the private CA. Read-only LAN smoke passed at
+393px and 1440px. Both operational backup restore drills passed.
+
+In the disposable Linux rehearsal, two 128 MiB downloads matched their
+checksums and increased peak web-process RSS by 21.4 MiB against a 64 MiB
+budget. Readiness passed 38 checks during transfer. First bytes arrived
+in about 4.00 seconds and the paced transfers took 16.91 and 16.92
+seconds. Browser downloads succeeded at 393px and 1440px. The previous
+image resumed service with the 50 MiB cap and verified the retained asset
+bytes in the rollback rehearsal.
+
+The packaged v1 and v2 gallery profiles each validated offline and
+restored into disposable PostgreSQL with exact replay. The mixed fixture
+included two unique 128 MiB assets, a repeated checksum, and an unresolved
+embed in v2. Both full verification commands passed, including 137
+storage checks, 503 primary and 23 worker-backed browser checks.
+The two browser suites skipped 89 and 7 gated checks,
+respectively. File checks included the exact 50, 128, and 512 MiB boundaries
+and one byte above each. The browser review also found and fixed an existing
+project-resume ranking bug for timestamps with fractional seconds.
+
+Use the [private asset storage ADR](../adr/0014-private-asset-storage.md)
+for the download and recovery contract.
 
 M24 closure covers one canonical note per gallery, including mixed formats
 and intentional repeats. Recovery of a single attachment record linked to
