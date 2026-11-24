@@ -14,6 +14,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { mkdtemp, rm } from "node:fs/promises";
+import { prepareReviewedCanonicalPlan } from "./reviewed-canonical-plan.mjs";
 
 const exec = promisify(execFile);
 const repo = path.resolve(
@@ -201,7 +202,9 @@ async function resolveRelative(root, relative) {
 }
 
 async function writeExclusive(filename, value) {
-  const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8");
+  const bytes = Buffer.isBuffer(value)
+    ? value
+    : Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8");
   const handle = await fs.open(filename, "wx", 0o600);
   try {
     await handle.writeFile(bytes);
@@ -375,10 +378,22 @@ try {
     closureCount: seen.size,
     sourceRevalidationRequired: true,
   };
-  const manifestChecksum = await writeExclusive(privateOutput, report);
+  const manifestBytes = Buffer.from(
+    `${JSON.stringify(report, null, 2)}\n`,
+    "utf8",
+  );
+  const manifestChecksum = hash(manifestBytes);
+  const reviewed = await prepareReviewedCanonicalPlan({
+    snapshot: stagedSnapshot,
+    manifestBytes,
+    manifestChecksum,
+    approvedSnapshot: report.source,
+    selection: report.review.explicitProjects,
+  });
+  await writeExclusive(privateOutput, manifestBytes);
   await writeExclusive(portableOutput, portable);
   process.stdout.write(
-    `${JSON.stringify({ scopeKind: "vault-pilot", projects: args.projects.length, closureFiles: seen.size, unresolved: report.counts.unresolved, manifestChecksum, writesPerformed: false })}\n`,
+    `${JSON.stringify({ scopeKind: "vault-pilot", projects: args.projects.length, closureFiles: seen.size, unresolved: report.counts.unresolved, rootRecordCount: reviewed.entries.length, manifestChecksum, writesPerformed: false })}\n`,
   );
 } finally {
   await rm(staging, { recursive: true, force: true });

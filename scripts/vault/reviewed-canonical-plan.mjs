@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { prepareVaultImportPlan, VaultPreflightError } from "./preflight.mjs";
+import { prepareVaultImportPlan } from "./preflight.mjs";
 
-const RELATIVE = /^(?!\/)(?![A-Za-z]:)(?!.*(?:^|\/)\.\.\/?)[^\\\0]+$/;
+const RELATIVE = /^(?!\/)(?![A-Za-z]:)[^\\\0]+$/;
 const HASH = /^[0-9a-f]{64}$/i;
 
 export class ReviewedCanonicalPlanError extends Error {
@@ -25,13 +25,19 @@ function validateSelection(selection) {
   if (!Array.isArray(selection) || !selection.length || selection.length > 32)
     fail("invalid-selection");
   const normalized = selection.map((value) => {
-    if (typeof value !== "string" || !RELATIVE.test(value))
+    if (
+      typeof value !== "string" ||
+      !RELATIVE.test(value) ||
+      value
+        .split("/")
+        .some((part) => part === "" || part === "." || part === "..")
+    )
       fail("invalid-selection-path");
-    return value.replaceAll("\\", "/");
+    return value;
   });
   if (new Set(normalized).size !== normalized.length)
     fail("duplicate-selection");
-  return normalized;
+  return normalized.sort();
 }
 
 /**
@@ -42,20 +48,11 @@ function validateSelection(selection) {
  */
 export async function prepareReviewedCanonicalPlan(input) {
   const selection = validateSelection(input?.selection);
-  let preflight;
-  try {
-    preflight = await prepareVaultImportPlan(input);
-  } catch (error) {
-    if (error instanceof VaultPreflightError) throw error;
-    throw error;
-  }
+  const preflight = await prepareVaultImportPlan(input);
   const selected = new Set(selection);
   const files = preflight.files.filter((file) => selected.has(file.sourcePath));
   if (files.length !== selection.length)
     fail("selection-not-in-approved-manifest");
-  const fileByPath = new Map(
-    preflight.files.map((file) => [file.sourcePath, file]),
-  );
   const entries = [];
   for (const file of files) {
     for (const record of file.records) {
@@ -84,7 +81,7 @@ export async function prepareReviewedCanonicalPlan(input) {
       if (!attachment.sourceKey || !HASH.test(file.sha256))
         fail("invalid-canonical-attachment");
       entries.push({
-        sourceKey: attachment.sourceKey,
+        sourceKey: `${attachment.sourceKey}:attachment:${attachment.occurrenceLocator}`,
         entryKind: "attachment",
         sourcePath: file.sourcePath,
         sourceChecksum: file.sha256,
@@ -92,6 +89,7 @@ export async function prepareReviewedCanonicalPlan(input) {
         decision:
           attachment.delivery?.kind === "managed" ? "create" : "unresolved",
         mapping: {
+          ownerSourceKey: attachment.sourceKey,
           blobPath: attachment.sourcePath,
           blobChecksum: attachment.sha256 ?? null,
           byteSize: attachment.size ?? null,
@@ -118,6 +116,6 @@ export async function prepareReviewedCanonicalPlan(input) {
     })),
     revalidateBeforeWrite: true,
     syntheticWriterCompatible: false,
-    fileCount: fileByPath.size,
+    fileCount: preflight.files.length,
   };
 }
