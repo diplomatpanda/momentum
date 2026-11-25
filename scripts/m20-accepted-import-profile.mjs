@@ -298,6 +298,35 @@ function assertAcceptedMedia(records) {
   }
 }
 
+function assertAcceptedReusedNotes(records) {
+  const entries = rowSet(records, "import_ledger_entries").filter(
+    (entry) => entry.provenance?.borrowed === true,
+  );
+  for (const entry of entries) {
+    const note = oneFor(
+      records,
+      "content_items",
+      "id",
+      entry.destination_id,
+      "reviewed existing note",
+    );
+    const snapshot = entry.after_snapshot;
+    if (
+      entry.destination_kind !== "note" ||
+      entry.status !== "unchanged" ||
+      snapshot?.present !== true ||
+      snapshot.identity !== note.id ||
+      snapshot.version !== note.version ||
+      snapshot.creationProof !== note.request_id ||
+      snapshot.mutableFingerprint !== reviewedImportDigest(note) ||
+      canonicalJson(entry.before_snapshot) !== canonicalJson(snapshot)
+    )
+      throw new Error(
+        "accepted import existing note differs from its reviewed version",
+      );
+  }
+}
+
 /**
  * Validate the complete reviewed-vault proof independently of SQL triggers.
  * This is called both before export publication and before restore writes.
@@ -388,6 +417,7 @@ export function validateAcceptedImportRecords(records, selection) {
   )
     throw new Error("accepted import contains evidence outside its selection");
   assertAcceptedMedia(records);
+  assertAcceptedReusedNotes(records);
   return records;
 }
 

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { importAssets, importProjectEvents } from "./import-runtime.mjs";
 import { reviewedImportDigest } from "./reviewed-authority.mjs";
+import { destinationId } from "./pilot-destinations.mjs";
 
 const tableFor = {
   project: "projects",
@@ -28,10 +29,15 @@ export async function readPilotDestination(tx, kind, id) {
 
 async function insertProject(tx, entry, scope) {
   const { recordProjectEvent } = importProjectEvents();
+  const mapping = entry.mapping;
   await tx`
-    INSERT INTO projects (id, request_id, name, description, created_at, updated_at)
-    VALUES (${entry.destinationId}, ${entry.requestId}, ${entry.mapping.name},
-      ${entry.mapping.description ?? ""}, now(), now())
+    INSERT INTO projects
+      (id, request_id, name, description, state, last_decision, next_action,
+       checkpoint_at, created_at, updated_at)
+    VALUES (${entry.destinationId}, ${entry.requestId}, ${mapping.name},
+      ${mapping.description ?? ""}, ${mapping.state ?? "idea"},
+      ${mapping.lastDecision ?? ""}, ${mapping.nextAction ?? ""},
+      ${mapping.checkpointAt ?? null}, now(), now())
   `;
   await recordProjectEvent(tx, entry.destinationId, "project_created", {
     name: entry.mapping.name,
@@ -58,14 +64,140 @@ async function insertNote(tx, entry, snapshot) {
   `;
 }
 
+async function reuseNote(tx, entry, snapshot, proofs) {
+  const reuse = entry.mapping?.reuse;
+  if (!reuse || typeof reuse !== "object") return null;
+  if (
+    entry.decision !== "create" ||
+    entry.destinationKind !== "note" ||
+    !entry.destinationId ||
+    !entry.mapping.originalSourceKey ||
+    !Number.isSafeInteger(reuse.version) ||
+    reuse.version < 1 ||
+    typeof reuse.fingerprint !== "string" ||
+    !/^[0-9a-f]{64}$/.test(reuse.fingerprint)
+  )
+    throw new Error("reviewed note reuse is not well formed");
+  const stableId = destinationId("note", entry.mapping.originalSourceKey);
+  if (stableId !== entry.destinationId)
+    throw new Error("reviewed note reuse has an unstable identity");
+  const row = await readPilotDestination(tx, "note", entry.destinationId);
+  if (
+    !row ||
+    row.owner_key !== "local" ||
+    row.kind !== "Note" ||
+    row.status !== "active" ||
+    Number(row.version) !== reuse.version ||
+    reviewedImportDigest(row) !== reuse.fingerprint
+  )
+    throw new Error("reviewed note reuse destination changed");
+
+  // The reviewed source checksum must still describe the immutable original
+  // body, rather than an edited current body.
+  const bytes = await readFile(join(snapshot, entry.sourcePath));
+  const assets = importAssets();
+  if (assets.checksumForBytes(bytes) !== entry.sourceChecksum)
+    throw new Error("reviewed note bytes changed before reuse");
+  const originalBody = String(row.original_body ?? "");
+  if (
+    assets.checksumForBytes(Buffer.from(originalBody, "utf8")) !==
+    entry.sourceChecksum
+  )
+    throw new Error("reviewed note original body does not match the source");
+
+  // Reuse is limited to an identity established by an earlier accepted
+  // reviewed import, not merely a coincidentally matching UUID.
+  const [acceptedIdentity] = await tx`
+    SELECT r.id AS review_id
+    FROM import_ledger_entries e
+    JOIN import_batches b ON b.id = e.batch_id AND b.state = 'applied'
+    JOIN import_scope_acceptances a ON a.batch_id = e.batch_id
+    JOIN import_scope_reviews r ON r.id = a.scope_review_id AND r.batch_id = b.id
+    WHERE e.destination_kind = 'note'
+      AND e.destination_id = ${entry.destinationId}
+      AND e.entry_kind = 'note'
+      AND e.status = 'committed'
+      AND e.source_key = ${entry.sourceKey}
+      AND e.source_checksum = ${entry.sourceChecksum}
+      AND COALESCE(e.provenance->>'borrowed', 'false') <> 'true'
+    LIMIT 1
+    FOR SHARE OF b, r
+  `;
+  if (!acceptedIdentity)
+    throw new Error("reviewed note reuse lacks accepted identity");
+  const [revocation] = await tx`SELECT 1 FROM import_scope_revocations
+    WHERE scope_review_id = ${acceptedIdentity.review_id}`;
+  if (revocation) throw new Error("reviewed note reuse approval is revoked");
+
+  // A borrowed note may be linked into this batch, but it must not bring an
+  // existing outgoing recovery graph into the portable bundle. Incoming
+  // project/quest links remain safe because this batch owns those links.
+  const [dependencies] = await tx`
+    SELECT EXISTS (
+      SELECT 1 FROM note_relations
+        WHERE source_item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM content_item_attachments
+        WHERE content_item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM content_item_gallery_occurrences
+        WHERE content_item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM review_collection_members
+        WHERE item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM library_suggestions
+        WHERE content_item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM library_item_previews
+        WHERE item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM library_discover_decisions
+        WHERE item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM discover_relevance_decisions
+        WHERE source_item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM person_relationships
+        WHERE library_item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM person_field_sources
+        WHERE source_item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM person_aliases
+        WHERE source_item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM person_interactions
+        WHERE source_item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM person_interaction_versions
+        WHERE source_item_id = ${entry.destinationId}
+      UNION ALL SELECT 1 FROM person_interaction_sources
+        WHERE source_item_id = ${entry.destinationId}
+    ) AS present
+  `;
+  if (dependencies.present)
+    throw new Error("reviewed note reuse has forward dependencies");
+
+  const realSnapshot = proofs.buildSyntheticPresentApplySnapshot(
+    {},
+    {
+      identity: row.id,
+      owner: row.owner_key,
+      destination: "note",
+      creationProof: row.request_id,
+      version: Number(row.version),
+      mutableFingerprint: reviewedImportDigest(row),
+    },
+  );
+  return {
+    snapshot: realSnapshot,
+    beforeSnapshot: realSnapshot,
+    result: "reused",
+    version: Number(row.version),
+    borrowed: true,
+  };
+}
+
 async function insertQuest(tx, entry, scope) {
   const { recordProjectEvent } = importProjectEvents();
   const { projectId, title, status, notes, blockedReason } = entry.mapping;
   await tx`
-    INSERT INTO quests (id, request_id, project_id, title, notes, status, blocked_reason,
-      created_at, updated_at)
+    INSERT INTO quests
+      (id, request_id, project_id, title, notes, status, blocked_reason,
+       target_start_date, target_end_date, created_at, updated_at)
     VALUES (${entry.destinationId}, ${entry.requestId}, ${projectId}, ${title},
-      ${notes ?? ""}, ${status ?? "ready"}, ${blockedReason ?? null}, now(), now())
+      ${notes ?? ""}, ${status ?? "ready"}, ${blockedReason ?? null},
+      ${entry.mapping.targetStartDate ?? null}, ${entry.mapping.targetEndDate ?? null},
+      now(), now())
   `;
   await recordProjectEvent(tx, projectId, "quest_created", {
     questId: entry.destinationId,
@@ -182,6 +314,10 @@ export async function materializePilotEntry(tx, entry, context) {
       await insertQuest(tx, entry, scope);
       break;
     case "note":
+      {
+        const reused = await reuseNote(tx, entry, snapshot, proofs);
+        if (reused) return reused;
+      }
       await insertNote(tx, entry, snapshot);
       break;
     case "note-relation":

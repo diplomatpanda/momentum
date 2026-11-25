@@ -12,6 +12,12 @@ plan. The task link must be authored on the selected task row. The media
 type must match the inspected file bytes. Split reviews use the same durable
 writer, receipts, and accepted-batch recovery profile.
 
+Core family manifests select several notes, projects, task rows, and authored
+links within the existing ledger bounds. They use the same destination types
+and recovery profile as the pilots. A plain original note from an earlier
+accepted batch can be a reviewed dependency. Its apply receipt records reuse
+of the same identity and version, and rollback preserves it.
+
 The owner CLI verifies every file in the reviewed closure. Approval binds the
 source and destination plans and remains revocable. Apply creates records within
 a fenced transaction using the existing ledger, canonical workspace tables and

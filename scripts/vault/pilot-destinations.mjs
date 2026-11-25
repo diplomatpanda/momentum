@@ -50,7 +50,7 @@ function stableEntryKey(kind, sourceKey) {
   return `${kind}:${sourceKey}`;
 }
 
-function destinationId(kind, sourceKey) {
+export function destinationId(kind, sourceKey) {
   // Existing workspace routes require the v4 layout. Preserve the stable
   // identity when returning to the previous deployed image.
   return uuidFrom(`momentum:vault:destination:${kind}`, sourceKey, 0x40);
@@ -68,7 +68,7 @@ function sourceNoteKey(sourceKey) {
   return `${sourceKey}:original-note`;
 }
 
-function titleFor(sourcePath, text) {
+export function titleFor(sourcePath, text) {
   const frontmatter = /^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/.exec(text);
   const titleLine = frontmatter?.[1]
     ?.split(/\r?\n/)
@@ -166,7 +166,7 @@ async function readVerified(
   }
 }
 
-function makeEntry({
+export function makeEntry({
   batchId,
   entryKind,
   sourceKey,
@@ -201,7 +201,7 @@ function makeEntry({
   return { ...entry, id, sequence: 0, requestId: request, plannedFingerprint };
 }
 
-function phase(entry) {
+export function phase(entry) {
   if (entry.entryKind === "project") return 10;
   if (entry.entryKind === "note") return 20;
   if (entry.entryKind === "quest") return 30;

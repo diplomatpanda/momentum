@@ -7,7 +7,12 @@ import {
 import { readPilotDestination, setPilotLibraryLink } from "./pilot-records.mjs";
 import { reviewedImportDigest } from "./reviewed-authority.mjs";
 
+function isBorrowed(entry) {
+  return entry.provenance?.borrowed === true;
+}
+
 async function hasLaterReferences(tx, entries) {
+  if (!entries.length) return false;
   const ids = (kind) =>
     entries
       .filter((entry) => entry.destination_kind === kind)
@@ -75,6 +80,7 @@ async function hasLaterReferences(tx, entries) {
 async function invert(tx, entry) {
   const { recordProjectEvent } = importProjectEvents();
   const id = entry.destination_id;
+  if (isBorrowed(entry)) return "skipped";
   for (const item of entry.provenance.libraryItemIds ?? [])
     await setPilotLibraryLink(tx, entry.destination_kind, id, item, false);
   switch (entry.destination_kind) {
@@ -122,8 +128,12 @@ export async function rollbackReviewedPilot(sql, batchId, confirmation) {
         batchId,
         rollbackReceiptChecksum: batch.rollback_receipt_checksum,
       };
-    const changed = await inspectPilotDestinations(tx, entries);
-    const laterReferences = await hasLaterReferences(tx, entries);
+    // Borrowed rows are dependencies owned by an earlier accepted batch. They
+    // are included in receipts, but never treated as this batch's destinations
+    // for conflict checks or rollback mutations.
+    const ownedEntries = entries.filter((entry) => !isBorrowed(entry));
+    const changed = await inspectPilotDestinations(tx, ownedEntries);
+    const laterReferences = await hasLaterReferences(tx, ownedEntries);
     if (changed.length || laterReferences)
       return {
         mode: "needs-review",

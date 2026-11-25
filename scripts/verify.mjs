@@ -83,6 +83,7 @@ async function integrationChecks() {
       "tests/m20-accepted-import-recovery.test.mjs",
       "tests/m20-accepted-import-profile-db.test.mjs",
       "tests/m26-reviewed-pilot-db.test.mjs",
+      "tests/m26-core-family-db.test.mjs",
     ]);
 
     assetRoot = await mkdtemp(join(tmpdir(), "momentum-verify-assets-"));
@@ -165,6 +166,8 @@ try {
       "tests/vault-pilot-preview.test.mjs",
       "tests/vault-pilot-destinations.test.mjs",
       "tests/vault-split-pilot.test.mjs",
+      "tests/vault-core-family-plan.test.mjs",
+      "tests/vault-family-inventory.test.mjs",
       "tests/vault-reviewed-plan.test.mjs",
       "tests/vault-reviewed-authority.test.mjs",
       "tests/m26-review-mapping.test.mjs",
