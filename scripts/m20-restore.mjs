@@ -15,6 +15,10 @@ import {
   insertGalleryOccurrenceRow,
   readGalleryOccurrenceRows,
 } from "./m24-gallery-occurrence-storage.mjs";
+import {
+  REVIEWED_IMPORT_TABLES,
+  splitReviewedImportMigrations,
+} from "./vault/reviewed-migrations.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir, lstat, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -861,9 +865,7 @@ export async function dryRunRestore(bundleDirectory) {
   ) {
     const { manifest, recordCounts, recordsSha256 } =
       await validateSelectedBundle(bundleDirectory);
-    const { assertCollectionSelection } =
-      await import("./m23-collection-recovery.mjs");
-    assertCollectionSelection(manifest.selection);
+    await assertCliSelectedProfile(manifest);
     return { mode: "dry_run", recordCounts, recordsSha256 };
   }
   const plan = await buildRestorePlan(bundleDirectory);
@@ -978,7 +980,8 @@ export async function assertDisposableDestination(
   if (!attestation)
     throw new Error("disposable restore attestation is missing or stale");
   const migrations = await tx`SELECT id FROM schema_migrations ORDER BY id`;
-  const migrationIds = migrations.map((row) => String(row.id));
+  const { base: migrationIds, reviewed: hasReviewedImportSchema } =
+    splitReviewedImportMigrations(migrations.map((row) => String(row.id)));
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
   );
@@ -1064,6 +1067,8 @@ export async function assertDisposableDestination(
     canonicalJson(generatedCollectionMigrationIds);
   const hasFollowUpSchema =
     followUpMarkers.length === 1 && hasGeneratedCollectionSchema;
+  if (hasReviewedImportSchema && !hasFollowUpSchema)
+    throw new Error("reviewed import requires the exact previous schema");
   const hasRecurrenceSchema =
     canonicalJson(baseMigrationIds) ===
       canonicalJson([
@@ -1170,6 +1175,7 @@ export async function assertDisposableDestination(
       : []),
     ...(hasImportedGallerySchema ? ["content_item_gallery_occurrences"] : []),
     ...(hasFollowUpSchema ? FOLLOW_UP_PUBLIC_TABLES : []),
+    ...(hasReviewedImportSchema ? REVIEWED_IMPORT_TABLES : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -1247,6 +1253,22 @@ export async function assertDisposableDestination(
     if (ledgerState?.present !== false)
       throw new Error(
         "destination contains durable M26 synthetic import state outside the portable restore contract",
+      );
+  }
+  if (hasReviewedImportSchema) {
+    const [importState] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM import_apply_receipt_proofs
+        UNION ALL SELECT 1 FROM import_rollback_authorizations
+        UNION ALL SELECT 1 FROM import_rollback_receipt_proofs
+        UNION ALL SELECT 1 FROM import_scope_reviews
+        UNION ALL SELECT 1 FROM import_scope_revocations
+        UNION ALL SELECT 1 FROM import_scope_acceptances
+      ) AS present
+    `;
+    if (importState?.present !== false)
+      throw new Error(
+        "destination contains reviewed vault state outside the portable restore contract",
       );
   }
   if (hasPortfolioSchema) {
@@ -2047,6 +2069,17 @@ export async function restoreSelectedRecurrenceToDisposable({
   return restoreRecurrenceBundle({ sandbox, bundleDirectory });
 }
 
+async function assertCliSelectedProfile(manifest) {
+  const { ACCEPTED_IMPORT_PROFILE_ID } =
+    await import("./m20-accepted-import-profile.mjs");
+  if (manifest.profileId === ACCEPTED_IMPORT_PROFILE_ID)
+    return "momentum_m20_vault_cli";
+  const { assertCollectionSelection } =
+    await import("./m23-collection-recovery.mjs");
+  assertCollectionSelection(manifest.selection);
+  return "momentum_m20_collection_cli";
+}
+
 export async function runSelectedRestoreCli(argv) {
   const values = new Map();
   for (let index = 0; index < argv.length; index += 1) {
@@ -2072,12 +2105,9 @@ export async function runSelectedRestoreCli(argv) {
     await import("./m20-selection.mjs");
   const { createDisposableDestination } =
     await import("./m20-disposable-destination.mjs");
-  const { assertCollectionSelection } =
-    await import("./m23-collection-recovery.mjs");
   const { manifest } = await validateSelectedBundle(bundleDirectory);
-  assertCollectionSelection(manifest.selection);
   const destination = await createDisposableDestination(
-    "momentum_m20_collection_cli",
+    await assertCliSelectedProfile(manifest),
   );
   try {
     const { mode, recordCounts, recordsSha256 } = await restoreSelectedBundle({

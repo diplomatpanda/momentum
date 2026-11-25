@@ -81,6 +81,19 @@ async function removeMovementCoordinatorSchema(sql) {
 }
 
 async function removeLedgerSchema(sql) {
+  await sql`DROP TRIGGER IF EXISTS import_batches_reviewed_scope ON import_batches`;
+  await sql`DROP TABLE IF EXISTS import_scope_acceptances, import_scope_revocations, import_scope_reviews`;
+  await sql`DROP FUNCTION IF EXISTS require_reviewed_import_scope()`;
+  await sql`DROP FUNCTION IF EXISTS require_reconcilable_import_scope()`;
+  await sql`DROP FUNCTION IF EXISTS lock_import_scope_for_revocation()`;
+  await sql`DROP FUNCTION IF EXISTS prevent_import_scope_mutation()`;
+  await sql`DROP TABLE IF EXISTS import_rollback_receipt_proofs, import_rollback_authorizations, import_apply_receipt_proofs`;
+  await sql`DROP FUNCTION IF EXISTS momentum_validate_import_apply_receipt_proof()`;
+  await sql`DROP FUNCTION IF EXISTS momentum_validate_import_rollback_receipt_proof()`;
+  await sql`DROP FUNCTION IF EXISTS momentum_reject_import_apply_proof_mutation()`;
+  await sql`DROP FUNCTION IF EXISTS momentum_reject_import_rollback_authorization_mutation()`;
+  await sql`DROP FUNCTION IF EXISTS momentum_reject_import_rollback_receipt_proof_mutation()`;
+  await sql`DELETE FROM schema_migrations WHERE id IN ('0040_import_operation_proofs','0041_reviewed_vault_import')`;
   await removeMovementCoordinatorSchema(sql);
   await sql`DROP TABLE IF EXISTS review_collection_refresh_proofs CASCADE`;
   await sql`DROP FUNCTION IF EXISTS reject_review_collection_refresh_proof_change()`;

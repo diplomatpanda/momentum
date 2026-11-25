@@ -71,6 +71,19 @@ async function integrationChecks() {
     npm("run", "test:storage");
     npm("run", "test:movement");
     npm("run", "test:worker");
+    node([
+      "--test",
+      "tests/vault-reviewed-authority-db.test.mjs",
+      "tests/m26-canonical-apply.test.mjs",
+      "tests/m26-attachment-apply.test.mjs",
+      "tests/m26-workspace-apply.test.mjs",
+      "tests/m26-rollback-admission.test.mjs",
+      "tests/m26-rollback-relation.test.mjs",
+      "tests/m26-rollback-workspace.test.mjs",
+      "tests/m20-accepted-import-recovery.test.mjs",
+      "tests/m20-accepted-import-profile-db.test.mjs",
+      "tests/m26-reviewed-pilot-db.test.mjs",
+    ]);
 
     assetRoot = await mkdtemp(join(tmpdir(), "momentum-verify-assets-"));
     const browserEnv = {
@@ -149,6 +162,11 @@ try {
       "tests/m24-embed-manifest.test.mjs",
       "tests/vault-inventory.test.mjs",
       "tests/vault-dry-run.test.mjs",
+      "tests/vault-pilot-preview.test.mjs",
+      "tests/vault-pilot-destinations.test.mjs",
+      "tests/vault-split-pilot.test.mjs",
+      "tests/vault-reviewed-plan.test.mjs",
+      "tests/vault-reviewed-authority.test.mjs",
       "tests/m26-review-mapping.test.mjs",
       "tests/m26-people-mapping.test.mjs",
       "tests/m25-follow-up-transition.test.mjs",

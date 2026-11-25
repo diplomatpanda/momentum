@@ -81,3 +81,60 @@ Preflight uses a 50 MiB per-asset limit by default. The caller can supply the
 effective managed-asset limit with `maxAssetBytes` up to 512 MiB. A reference
 above the limit retains its original source, size, and checksum in the private
 plan. Its reference-only delivery decision prevents a managed attachment write.
+
+## Review a bounded pilot
+
+Use a fresh verified private copy and keep the manifest and output outside the
+repository. Select one project with one or two explicitly mapped tasks, a
+linked source note and one supported attachment. If the source has no qualifying
+project, the owner reviews an updated selection before applying a batch.
+
+```sh
+npm run worker:build
+node scripts/vault/pilot-preview.mjs --snapshot "$SNAPSHOT" --project "$RELATIVE_PROJECT" --pilot "$MAPPING" --private-output "$MANIFEST" --portable-output "$AGGREGATE"
+node scripts/vault/import.mjs preview --snapshot "$SNAPSHOT" --acquisition "$ACQUISITION" --manifest "$MANIFEST" --manifest-checksum "$MANIFEST_SHA256"
+```
+
+Repeat preview with the same inputs and compare the reported checksums. Keep
+the privately reviewed mapping and file hashes with the snapshot. The import
+commands require an explicit `DATABASE_URL`. Set the managed asset root and
+byte limit for the target and rehearsal.
+
+For a project with a larger task list, use the private dry-run report to find
+one or two stable `task:` keys. Supply each with `--task-key`, select one or
+two linked Markdown sources with `--source-note`, and select the exact
+managed asset with `--attachment`. The preview stages only these paths and
+the project. A selected task may come from the project or an admitted linked
+note. Each quest points to its own source note. Other rows and links remain
+in the original Markdown.
+
+The import CLI also accepts the reviewed `momentum-vault-split-preview-v1`
+format. The project scope creates a project, two original notes, and one
+open quest with an authored link to the project. The media scope creates an
+original note and one authored attachment occurrence. The selected paths,
+checksums, task and attachment metadata, and reproduced dry-run digest must
+match the reviewed document. Pass the original reviewed document and its
+exact SHA-256 to `import.mjs preview`. Review, apply, reconcile, and accept
+the resulting batches independently. All excluded task rows and references
+remain in the original notes. A short link that the approved file set cannot
+disambiguate across the vault remains unresolved.
+
+The acquisition record is a private JSON file alongside the `snapshot` folder.
+Use `version: 1`, the ordered `files` array of `{path, size, sha256}` records
+from the verified copy, and `fingerprint` as the SHA-256 of compact UTF-8 JSON
+for that ordered array. The operator CLI checks the reviewed closure against
+this record. Fixture runs use a distinct receipt and a disposable database.
+
+With the exact reviewed source arguments above, run `approve` with
+`--confirm "APPROVE $PLAN_SHA256"`, then `apply`. Use `reconcile --batch
+"$BATCH_ID"` and check the resulting workspace and source links. After reviewing
+the result, use `accept --batch "$BATCH_ID" --confirm "ACCEPT
+$RECONCILIATION_SHA256"`. Revoke a review with `revoke --batch "$BATCH_ID"
+--confirm "REVOKE $APPROVAL_SHA256"`. Use `rollback` with the batch and
+`--confirm "ROLLBACK $APPLY_RECEIPT_SHA256"` to reverse an unchanged pilot.
+
+Export with the packaged owner CLI using `--accepted-vault --selection
+"$SELECTION"` and the normal private output and asset roots. The selection
+contains only `version: 1` and the explicit `acceptedBatchIds` array.
+Validate and restore with the packaged disposable CLI. Switch a family
+workflow after the owner checks its restored sources and output.

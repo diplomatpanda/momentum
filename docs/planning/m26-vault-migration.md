@@ -55,3 +55,18 @@ explicit project and quest links. The mapper retains uncertain mentions as
 unresolved and checks reviewed source evidence against the pinned dry-run
 manifest. Run \`node --test tests/m26-people-mapping.test.mjs\` for the proof.
 A real People batch still requires its own preview and decision.
+
+## Reviewed pilot candidate
+
+The [vault operator guide](../../scripts/vault/README.md) describes exact
+preview, approval, apply, reconciliation, acceptance and rollback commands.
+The [recovery decision](../adr/m20-m26-reviewed-vault-pilot.md) defines the
+separately versioned accepted-batch profile and its prior-format compatibility.
+
+A disposable PostgreSQL 17 rehearsal applied the reviewed synthetic pilot,
+replayed a duplicate apply and restored its accepted bundle twice. It verified
+the original Markdown, canonical quest source links, media checksum, retained
+owner edit and exact rollback receipt. The held release still needs a real
+pilot and family decisions. A verified fresh copy found no source matching the
+agreed pilot criteria. Each approved family still needs its own reconciliation
+and workflow review.

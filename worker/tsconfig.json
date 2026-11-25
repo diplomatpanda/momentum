@@ -11,6 +11,12 @@
     "sourceMap": false,
     "incremental": false
   },
-  "include": ["./**/*.ts", "../scripts/m20-canonical-json.mjs"],
+  "include": [
+    "./**/*.ts",
+    "../scripts/m20-canonical-json.mjs",
+    "../lib/db/m26-import.ts",
+    "../lib/db/project-events.ts",
+    "../lib/asset-storage.ts"
+  ],
   "exclude": ["../node_modules", "../.next", "../tests"]
 }

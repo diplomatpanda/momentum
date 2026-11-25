@@ -18,6 +18,10 @@ import {
   validateSelectedBundle,
 } from "./m20-selection.mjs";
 import {
+  ACCEPTED_IMPORT_PROFILE_ID,
+  validateAcceptedImportRecords,
+} from "./m20-accepted-import-profile.mjs";
+import {
   insertRecoveryRow,
   orderRecoveryRecords,
 } from "./m20-selection-contract.mjs";
@@ -280,6 +284,7 @@ async function insertRecords(
   );
   const pending = [];
   const finalImportBatches = [];
+  const acceptedScopeRows = [];
   for (const row of records) {
     let profile = registry.get(row.type);
     let data = row.data;
@@ -311,8 +316,16 @@ async function insertRecords(
       data = { ...data, review_state: "pending", version: data.version - 1 };
     }
     if (row.type === "import_batches") {
+      // Proof triggers require a short applying lease. Reviewed-vault rows
+      // already have their approval evidence in the bundle; the acceptance
+      // row is queued until this finalizer restores the applied state.
       finalImportBatches.push(data);
       data = { ...data, state: "applying" };
+    }
+    if (row.type === "import_scope_acceptances") {
+      // The acceptance trigger intentionally runs after proof finalization.
+      acceptedScopeRows.push({ profile, data });
+      continue;
     }
     if (row.type === "import_apply_receipt_proofs") {
       await tx`UPDATE public.import_batches
@@ -333,13 +346,15 @@ async function insertRecords(
     await tx`UPDATE public.import_batches
       SET state='applied', lease_owner=NULL, lease_expires_at=NULL, lease_fence=${lease_fence}
       WHERE id=${id} AND state='applying'`;
+  return acceptedScopeRows;
 }
 
 async function assertRestoredImports(tx, records) {
   const batches = records.filter(({ type }) => type === "import_batches");
   if (!batches.length) return;
-  const { assertSyntheticAppliedBatchProofInTransaction } =
-    await import("../lib/db/m26-import.ts");
+  const { assertSyntheticAppliedBatchProofInTransaction } = (
+    await import("./vault/import-runtime.mjs")
+  ).importProofs();
   for (const { data } of batches)
     await assertSyntheticAppliedBatchProofInTransaction(tx, {
       batchId: data.id,
@@ -358,6 +373,7 @@ export async function restoreRecoveryBundle({
   const validated = await validateSelectedBundle(bundleDirectory);
   const registry = await recoveryRegistry({
     collection: Boolean(validated.manifest.selection.collectionIds),
+    acceptedImport: validated.manifest.profileId === ACCEPTED_IMPORT_PROFILE_ID,
   });
   const ordered = orderRecoveryRecords(validated.records, registry);
   return state.begin(async (tx) => {
@@ -376,8 +392,9 @@ export async function restoreRecoveryBundle({
       validated.manifest,
       validated.recordsSha256,
     );
+    let acceptedScopeRows = [];
     if (!destination.replay)
-      await insertRecords(
+      acceptedScopeRows = await insertRecords(
         tx,
         registry,
         ordered,
@@ -385,7 +402,25 @@ export async function restoreRecoveryBundle({
         hasFollowUps,
       );
     await assertRestoredImports(tx, ordered);
+    if (!destination.replay && acceptedScopeRows.length) {
+      validateAcceptedImportRecords(ordered, validated.manifest.selection);
+      for (const { profile, data } of acceptedScopeRows)
+        await insertRecoveryRow(tx, profile, data);
+    }
     await tx`SET CONSTRAINTS ALL IMMEDIATE`;
+    if (validated.manifest.profileId === ACCEPTED_IMPORT_PROFILE_ID) {
+      const readback = await inspectDestination(
+        tx,
+        registry,
+        state,
+        ordered,
+        hasFollowUps,
+      );
+      if (!readback.replay)
+        throw new Error(
+          "disposable vault restore disagrees with its accepted bundle",
+        );
+    }
     await publishAssets(assetRoot, validated, assets);
     return {
       mode: destination.replay ? "replay" : "restored",
