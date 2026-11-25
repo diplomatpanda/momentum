@@ -66,8 +66,9 @@ have at least a 44 × 44 CSS pixel hit area.
 Keep or defer an item, or review what will be created as a note, task or
 project. Delete offers Undo and a deadline for restoring the item. An approved
 text excerpt appears inline when available.
-Review the data and provider before sending a summary request or a follow-up
-to Movement.
+Generate summary sends this item and its saved text preview, when available,
+to the configured Movement assistant. Its response appears below the button.
+This summary assistant cannot browse the web or search beyond the saved preview.
 
 ## Responsive states
 

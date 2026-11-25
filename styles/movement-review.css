@@ -183,27 +183,10 @@
   padding: 1rem;
 }
 
-.movement-review-assistant label {
-  color: var(--muted);
-  font-weight: 700;
-}
-
-.movement-review-reader-excerpt {
-  display: flex;
-  gap: 0.65rem;
-  align-items: center;
+.movement-review-generate-summary {
+  min-width: 12rem;
   min-height: 44px;
-}
-
-.movement-review-assistant textarea {
-  width: 100%;
-  min-height: 4.5rem;
-  resize: vertical;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 0.7rem;
-  background: var(--bg);
-  color: var(--ink);
+  justify-self: start;
 }
 
 .movement-review-assistant-message {
@@ -211,44 +194,17 @@
   color: var(--muted);
 }
 
-.movement-review-history {
-  border-top: 1px solid var(--line);
-  padding-top: 0.75rem;
-}
-
-.movement-review-history summary {
-  cursor: pointer;
-  color: var(--plum);
-  font-weight: 700;
-}
-
-.movement-review-history ol {
-  display: grid;
-  gap: 0.65rem;
-  margin: 0.75rem 0 0;
-  padding-left: 1.2rem;
-}
-
-.movement-review-history li {
-  display: grid;
-  gap: 0.15rem;
-  min-width: 0;
-}
-
-.movement-review-history li span {
-  color: var(--muted);
+.movement-review-summary-box {
+  min-height: 3.5rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
   overflow-wrap: anywhere;
 }
 
-.movement-review-history pre {
-  max-width: 100%;
-  overflow: auto;
-  margin: 0.7rem 0 0;
-  padding: 0.7rem;
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--muted);
-  font-size: 0.78rem;
+.movement-review-summary-box p {
+  margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
