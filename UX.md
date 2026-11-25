@@ -56,9 +56,8 @@ Desktop: sidebar with Hideout, Quests, Crew, Library; top search, quick capture.
 ## Movement Review
 
 Capture a Review item or send an existing Library item to the Review inbox.
-Copy an Obsidian list after inspecting a preview of the ordered entries and
-its checked and unresolved items. Review opens directly on the status filters
-for pending, kept, deferred and archived items. The queue shows one item at a time.
+Review opens directly on a single row of status filters for pending, kept,
+deferred and archived items. The queue shows one item at a time.
 Previous and Next stop at the ends of the queue. Moving to another item
 brings its heading into view and announces its position. Both controls
 have at least a 44 × 44 CSS pixel hit area.

@@ -10,7 +10,6 @@ import {
   useState,
 } from "react";
 import { createBrowserRequestId } from "../lib/browser-request-id";
-import { MovementReviewImport } from "./movement-review-import";
 
 export type MovementReviewKind =
   "note" | "task" | "project" | "link" | "memory";
@@ -704,7 +703,6 @@ export function MovementReviewWorkspace({
           </button>
         ))}
       </nav>
-      <MovementReviewImport onImported={loadItems} />
       {loading && (
         <p className="empty-note" role="status">
           Loading review list…

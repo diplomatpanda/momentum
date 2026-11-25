@@ -14,7 +14,7 @@
 
 .hideout-quick-actions-list {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 0.6rem;
   padding: 0 1rem 1rem;
 }
@@ -27,13 +27,15 @@
 
 .movement-review-lanes {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 0.45rem;
   padding: 0.25rem;
   border-bottom: 1px solid var(--line);
 }
 
 .movement-review-lanes button {
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 42px;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -287,6 +289,15 @@
 @media (max-width: 620px) {
   .movement-review-card-heading {
     display: grid;
+  }
+
+  .movement-review-lanes {
+    gap: 0.2rem;
+  }
+
+  .movement-review-lanes button {
+    padding-inline: 0.35rem;
+    font-size: 0.82rem;
   }
 
   .movement-review-progress {
