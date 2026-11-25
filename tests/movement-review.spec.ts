@@ -74,6 +74,8 @@ test.describe("Movement review", () => {
       name: "Review list status",
     });
     await expect(filters).toBeVisible();
+    await expect(filters.getByRole("button")).toHaveCount(4);
+    await expect(review.getByText("Copy an Obsidian list")).toHaveCount(0);
     await expect(
       review.getByTestId("movement-review").locator(":scope > :first-child"),
     ).toHaveAccessibleName("Review list status");
