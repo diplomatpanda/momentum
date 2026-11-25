@@ -18,6 +18,7 @@ const run = promisify(execFile);
 const repo = path.resolve(import.meta.dirname, "..");
 const fixture = path.join(repo, "tests", "fixtures", "vault-inventory");
 const cli = path.join(repo, "scripts", "vault", "pilot-preview.mjs");
+const dryRun = path.join(repo, "scripts", "vault", "dry-run.mjs");
 
 test("M26 pilot preview uses explicit projects and emits a private source closure", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "momentum-pilot-preview-"));
@@ -198,5 +199,141 @@ test("M26 pilot preview rejects a symlinked parent and oversized selected file",
       "projects/Oversized.md",
     ]),
     /selected-project-not-regular/,
+  );
+});
+
+test("M26 pilot preview admits only explicitly selected tasks, notes, and attachment", async (t) => {
+  const root = await mkdtemp(
+    path.join(tmpdir(), "momentum-pilot-preview-explicit-"),
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const snapshot = path.join(root, "snapshot");
+  await cp(fixture, snapshot, { recursive: true });
+  const project = path.join(snapshot, "projects", "Project Alpha.md");
+  await writeFile(
+    project,
+    "# Project Alpha\n\n- [ ] A first authored task\n- [ ] A second authored task\n- [ ] A third authored task\n",
+  );
+  const shared = path.join(snapshot, "notes", "Shared Source.md");
+  await writeFile(
+    shared,
+    `${await readFile(shared, "utf8")}\nThis links back to [[../projects/Project Alpha]] and points to [[Outside Note]].\n`,
+  );
+  await writeFile(
+    path.join(snapshot, "notes", "Outside Note.md"),
+    "# Outside\n- [ ] This file must not be followed.\n",
+  );
+
+  const dryPrivate = path.join(root, "dry-private.json");
+  const dryPortable = path.join(root, "dry-portable.json");
+  await run(process.execPath, [
+    dryRun,
+    "--snapshot",
+    path.resolve(snapshot),
+    "--pilot",
+    path.join(repo, "docs", "vault-audit", "pilot.json"),
+    "--private-output",
+    dryPrivate,
+    "--portable-output",
+    dryPortable,
+  ]);
+  const dryReport = JSON.parse(await readFile(dryPrivate, "utf8"));
+  const authoredTasks = dryReport.records.filter(
+    (record) =>
+      record.kind === "task" &&
+      record.sourcePath === "projects/Project Alpha.md",
+  );
+  assert.equal(authoredTasks.length, 3);
+  const selectedTaskKeys = [authoredTasks[0].key, authoredTasks[2].key].sort();
+
+  const privateOutput = path.join(root, "private.json");
+  const portableOutput = path.join(root, "portable.json");
+  await assert.rejects(
+    run(process.execPath, [
+      cli,
+      "--snapshot",
+      snapshot,
+      "--project",
+      "projects/Project Alpha.md",
+      "--task-key",
+      selectedTaskKeys[0],
+      "--source-note",
+      "projects/PROJECT ALPHA.md",
+      "--attachment",
+      "attachments/tiny.png",
+      "--private-output",
+      privateOutput,
+      "--portable-output",
+      portableOutput,
+    ]),
+    /duplicate-explicit-pilot-path/,
+  );
+  await assert.rejects(
+    run(process.execPath, [
+      cli,
+      "--snapshot",
+      snapshot,
+      "--project",
+      "projects/Project Alpha.md",
+      "--task-key",
+      selectedTaskKeys[0],
+      "--source-note",
+      "notes/Embed Note.md",
+      "--attachment",
+      "attachments/tiny.png",
+      "--private-output",
+      privateOutput,
+      "--portable-output",
+      portableOutput,
+    ]),
+    /selected-note-not-linked/,
+  );
+  const result = await run(process.execPath, [
+    cli,
+    "--snapshot",
+    path.resolve(snapshot),
+    "--project",
+    "projects/Project Alpha.md",
+    "--task-key",
+    selectedTaskKeys[0],
+    "--task-key",
+    selectedTaskKeys[1],
+    "--source-note",
+    "notes/Shared Source.md",
+    "--source-note",
+    "notes/Embed Note.md",
+    "--attachment",
+    "attachments/tiny.png",
+    "--private-output",
+    privateOutput,
+    "--portable-output",
+    portableOutput,
+  ]);
+  const report = JSON.parse(await readFile(privateOutput, "utf8"));
+  assert.equal(JSON.parse(result.stdout).writesPerformed, false);
+  assert.deepEqual(report.review.taskKeys, selectedTaskKeys);
+  assert.equal(report.review.attachmentPath, "attachments/tiny.png");
+  assert.deepEqual(report.review.scope, {
+    projects: 1,
+    tasks: 2,
+    linkedNotes: 2,
+    supportedAttachments: 1,
+  });
+  assert.equal(
+    report.records.filter((record) => record.kind === "task").length,
+    3,
+  );
+  assert.deepEqual(report.review.closure.map((item) => item.relative).sort(), [
+    "attachments/tiny.png",
+    "notes/Embed Note.md",
+    "notes/Shared Source.md",
+    "projects/Project Alpha.md",
+  ]);
+  assert.ok(
+    report.review.closure.every(
+      (item) =>
+        item.relative !== "notes/Outside Note.md" &&
+        item.relative !== "notes/nested/Shared Source.md",
+    ),
   );
 });

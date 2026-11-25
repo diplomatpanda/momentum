@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -17,7 +25,7 @@ import {
 } from "./disposable-database.mjs";
 
 const run = promisify(execFile);
-const snapshot = resolve(import.meta.dirname, "fixtures/vault-inventory");
+const fixture = resolve(import.meta.dirname, "fixtures/vault-inventory");
 const vaultPreview = resolve(
   import.meta.dirname,
   "../scripts/vault/pilot-preview.mjs",
@@ -32,6 +40,34 @@ test(
   async (t) => {
     const root = await mkdtemp(join(tmpdir(), "momentum-reviewed-pilot-"));
     t.after(() => rm(root, { recursive: true, force: true }));
+    const snapshot = join(root, "snapshot");
+    const taskSource = "notes/Shared Source.md";
+    const taskTitle = "Fixture reviewed task";
+    await cp(fixture, snapshot, { recursive: true });
+    await appendFile(
+      join(snapshot, taskSource),
+      `\n- [ ] ${taskTitle}\n- [ ] Fixture unselected task\n- [x] Fixture finished task\n`,
+    );
+    const sourceReport = join(root, "source-report.json");
+    await run(process.execPath, [
+      resolve(import.meta.dirname, "../scripts/vault/dry-run.mjs"),
+      "--snapshot",
+      snapshot,
+      "--pilot",
+      resolve(import.meta.dirname, "../docs/vault-audit/pilot.json"),
+      "--private-output",
+      sourceReport,
+      "--portable-output",
+      join(root, "source-aggregate.json"),
+    ]);
+    const { records } = JSON.parse(await readFile(sourceReport));
+    const selected = records.find(
+      (record) =>
+        record.kind === "task" &&
+        record.sourcePath === taskSource &&
+        record.task.text === taskTitle,
+    );
+    assert.ok(selected);
     const assetRoot = join(root, "assets");
     const exportRoot = join(root, "exports");
     await mkdir(assetRoot, { mode: 0o700 });
@@ -49,6 +85,14 @@ test(
       snapshot,
       "--project",
       "projects/Project Alpha.md",
+      "--task-key",
+      selected.key,
+      "--source-note",
+      taskSource,
+      "--source-note",
+      "notes/Embed Note.md",
+      "--attachment",
+      "attachments/tiny.png",
       "--private-output",
       manifest,
       "--portable-output",
@@ -107,17 +151,26 @@ test(
       assert.equal(first.applyReceiptChecksum, second.applyReceiptChecksum);
       t.diagnostic("Exact duplicate applied once and replayed its receipt.");
 
-      const [quest] = await sql`SELECT id, version FROM quests`;
+      const quests = await sql`SELECT id, version, title FROM quests`;
+      assert.equal(quests.length, 1);
+      const [quest] = quests;
+      assert.equal(quest.title, taskTitle);
       const [note] =
         await sql`SELECT id, original_body FROM content_items WHERE title='Project Alpha'`;
+      const [taskNote] =
+        await sql`SELECT id, original_body FROM content_items WHERE title='Shared Source'`;
       assert.equal(quest.version, 1);
       assert.deepEqual(
         Buffer.from(note.original_body),
         await readFile(join(snapshot, "projects/Project Alpha.md")),
       );
+      assert.deepEqual(
+        Buffer.from(taskNote.original_body),
+        await readFile(join(snapshot, taskSource)),
+      );
       assert.equal(
         (
-          await sql`SELECT 1 FROM quest_library_items WHERE quest_id = ${quest.id} AND item_id = ${note.id}`
+          await sql`SELECT 1 FROM quest_library_items WHERE quest_id = ${quest.id} AND item_id = ${taskNote.id}`
         ).length,
         1,
       );

@@ -4,6 +4,7 @@ import { canonicalJson } from "../m20-canonical-json.mjs";
 
 const RELATIVE = /^(?!\/)(?![A-Za-z]:)[^\\\0]+$/;
 const HASH = /^[0-9a-f]{64}$/i;
+const TASK_KEY = /^task:[0-9a-f]{64}$/u;
 const MAX_REVIEWED_FILES = 64;
 const MAX_REVIEWED_BYTES = 128 * 1024 * 1024;
 
@@ -43,6 +44,55 @@ function validateSelection(selection) {
   return normalized.sort();
 }
 
+function explicitPilotSelection(review) {
+  if (review?.taskKeys === undefined && review?.attachmentPath === undefined)
+    return null;
+  const { taskKeys, attachmentPath } = review;
+  if (
+    review.scopeKind !== "vault-pilot" ||
+    !Array.isArray(taskKeys) ||
+    taskKeys.length < 1 ||
+    taskKeys.length > 2 ||
+    taskKeys.some((key) => typeof key !== "string" || !TASK_KEY.test(key)) ||
+    new Set(taskKeys).size !== taskKeys.length
+  )
+    fail("invalid-reviewed-task-selection");
+  return {
+    taskKeys: [...taskKeys].sort(),
+    attachmentPath: validateSelection([attachmentPath])[0],
+  };
+}
+
+export function pilotNotesAreLinked(projectKey, noteKeys, relationships) {
+  const linked = new Set([projectKey]);
+  const edges = relationships.filter(
+    (edge) =>
+      edge.status === "resolved" &&
+      edge.relationType === "link" &&
+      noteKeys.has(edge.sourceKey) &&
+      edge.candidates?.length === 1 &&
+      noteKeys.has(edge.candidates[0]),
+  );
+  for (
+    let pass = 0;
+    pass < noteKeys.size && linked.size < noteKeys.size;
+    pass++
+  ) {
+    const before = linked.size;
+    for (const {
+      sourceKey,
+      candidates: [targetKey],
+    } of edges) {
+      if (linked.has(sourceKey) || linked.has(targetKey)) {
+        linked.add(sourceKey);
+        linked.add(targetKey);
+      }
+    }
+    if (linked.size === before) break;
+  }
+  return linked.size === noteKeys.size;
+}
+
 /**
  * Revalidates an approved private dry-run against the same snapshot and emits
  * a provider-neutral canonical plan. It intentionally does not return a
@@ -58,6 +108,7 @@ export async function prepareReviewedCanonicalPlan(input) {
   )
     fail("invalid-reviewed-manifest");
   const manifest = JSON.parse(manifestBytes.toString());
+  const explicit = explicitPilotSelection(manifest.review);
   const declared = manifest?.source?.files;
   if (
     !Array.isArray(declared) ||
@@ -100,11 +151,26 @@ export async function prepareReviewedCanonicalPlan(input) {
   if (!files.length) fail("selection-not-in-approved-manifest");
   if (!files.some((file) => selected.has(file.sourcePath)))
     fail("selection-not-in-approved-manifest");
+  if (
+    explicit &&
+    (!closure ||
+      closurePaths.size !== files.length ||
+      files.length < 3 ||
+      files.length > 4 ||
+      !closurePaths.has(explicit.attachmentPath))
+  )
+    fail("invalid-explicit-pilot-closure");
   const entries = [];
   const seenSourceKeys = new Set();
   for (const file of files) {
     for (const record of file.records) {
       if (!record?.key || !record.sourcePath) fail("invalid-canonical-record");
+      if (
+        explicit &&
+        record.kind === "task" &&
+        !explicit.taskKeys.includes(record.key)
+      )
+        continue;
       const kind =
         record.kind === "task"
           ? "quest"
@@ -128,6 +194,8 @@ export async function prepareReviewedCanonicalPlan(input) {
       });
     }
     for (const attachment of file.attachmentRefs) {
+      if (explicit && attachment.sourcePath !== explicit.attachmentPath)
+        continue;
       if (!attachment.sourceKey || !HASH.test(file.sha256))
         fail("invalid-canonical-attachment");
       const attachmentKey = `${attachment.sourceKey}:attachment:${attachment.occurrenceLocator}`;
@@ -152,11 +220,27 @@ export async function prepareReviewedCanonicalPlan(input) {
   }
   if (!entries.length) fail("selection-has-no-canonical-records");
   if (entries.length > 64) fail("reviewed-entry-limit");
+  if (explicit) {
+    const tasks = entries.filter(({ entryKind }) => entryKind === "quest");
+    const attachments = entries.filter(
+      ({ entryKind }) => entryKind === "attachment",
+    );
+    if (
+      tasks.length !== explicit.taskKeys.length ||
+      tasks.some(({ decision }) => decision !== "create")
+    )
+      fail("selected-task-not-in-approved-closure");
+    if (attachments.length !== 1 || attachments[0].decision !== "create")
+      fail("selected-attachment-not-in-approved-closure");
+  }
   entries.sort((left, right) => left.sourceKey.localeCompare(right.sourceKey));
   const contract = {
     ...preflight.contract,
     selection,
-    selectionFingerprint: checksum(selection),
+    ...(explicit ?? {}),
+    selectionFingerprint: checksum(
+      explicit ? { selection, ...explicit } : selection,
+    ),
   };
   const sourceClosure = files.map(({ sourcePath, size, sha256 }) => ({
     sourcePath,

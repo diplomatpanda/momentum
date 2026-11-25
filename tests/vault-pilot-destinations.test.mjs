@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  cp,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
@@ -14,7 +21,7 @@ const repo = path.resolve(import.meta.dirname, "..");
 const fixture = path.join(repo, "tests", "fixtures", "vault-inventory");
 const cli = path.join(repo, "scripts", "vault", "pilot-preview.mjs");
 
-async function preview(root, snapshot = fixture) {
+async function preview(root, snapshot = fixture, selection = []) {
   const privateOutput = path.join(root, "private.json");
   const portableOutput = path.join(root, "portable.json");
   const result = await run(process.execPath, [
@@ -27,12 +34,106 @@ async function preview(root, snapshot = fixture) {
     privateOutput,
     "--portable-output",
     portableOutput,
+    ...selection,
   ]);
   return {
     privateOutput,
     manifestChecksum: JSON.parse(result.stdout).manifestChecksum,
   };
 }
+
+test("reviewed task selection preserves both source notes and projects only the named tasks", async (t) => {
+  const root = await mkdtemp(
+    path.join(tmpdir(), "momentum-explicit-task-plan-"),
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const snapshot = path.join(root, "snapshot");
+  const source = "notes/Shared Source.md";
+  const projectSource = "projects/Project Alpha.md";
+  await cp(fixture, snapshot, { recursive: true });
+  await appendFile(
+    path.join(snapshot, projectSource),
+    "\n- [ ] Alternate project task\n- [ ] Keep this project task in source\n",
+  );
+  await appendFile(
+    path.join(snapshot, source),
+    "\n- [ ] Review only this task ^reviewed\n- [ ] Keep this task in source\n- [x] Keep this finished task in source\n",
+  );
+  const manifest = path.join(root, "full-fixture.json");
+  await run(process.execPath, [
+    path.join(repo, "scripts", "vault", "dry-run.mjs"),
+    "--snapshot",
+    snapshot,
+    "--pilot",
+    path.join(repo, "docs", "vault-audit", "pilot.json"),
+    "--private-output",
+    manifest,
+    "--portable-output",
+    path.join(root, "full-fixture-aggregate.json"),
+  ]);
+  const records = JSON.parse(await readFile(manifest)).records;
+  const chosen = records.find(
+    (record) =>
+      record.kind === "task" && record.task.text === "Review only this task",
+  );
+  assert.ok(chosen);
+  const projectTask = records.find(
+    (record) =>
+      record.kind === "task" && record.task.text === "Alternate project task",
+  );
+  assert.ok(projectTask);
+  const { privateOutput, manifestChecksum } = await preview(root, snapshot, [
+    "--task-key",
+    chosen.key,
+    "--task-key",
+    projectTask.key,
+    "--source-note",
+    source,
+    "--source-note",
+    "notes/Embed Note.md",
+    "--attachment",
+    "attachments/tiny.png",
+  ]);
+  const projection = await withReviewedPilot(
+    {
+      snapshot,
+      manifestFile: privateOutput,
+      manifestChecksum,
+    },
+    materializePilotDestinations,
+  );
+  const quests = projection.entries.filter(
+    ({ entryKind }) => entryKind === "quest",
+  );
+  assert.deepEqual(
+    quests.map(({ sourceKey }) => sourceKey).sort(),
+    [chosen.key, projectTask.key].sort(),
+  );
+  const project = projection.entries.find(
+    ({ entryKind }) => entryKind === "project",
+  );
+  for (const quest of quests) {
+    const origin = projection.entries.find(
+      ({ entryKind, sourcePath }) =>
+        entryKind === "note" && sourcePath === quest.sourcePath,
+    );
+    assert.equal(quest.mapping.projectId, project.destinationId);
+    assert.equal(quest.mapping.libraryLinks.length, 1);
+    assert.equal(
+      quest.mapping.libraryLinks[0].sourceItemId,
+      origin.destinationId,
+    );
+    assert.equal(
+      projection.sourceBodies[origin.sourceKey],
+      await readFile(path.join(snapshot, quest.sourcePath), "utf8"),
+    );
+  }
+  assert.equal(
+    projection.entries.filter(({ entryKind }) => entryKind === "attachment")
+      .length,
+    1,
+  );
+});
 
 test("pilot destinations materialize bounded canonical records, links, and one attachment", async (t) => {
   const root = await mkdtemp(

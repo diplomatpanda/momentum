@@ -3,6 +3,7 @@ import { constants, promises as fs } from "node:fs";
 import path from "node:path";
 import { canonicalJson } from "../m20-canonical-json.mjs";
 import { detectFixtureMediaType } from "../m20-export.mjs";
+import { pilotNotesAreLinked } from "./reviewed-canonical-plan.mjs";
 
 const HASH = /^[0-9a-f]{64}$/i;
 const UUID =
@@ -246,6 +247,15 @@ function assertReviewedOccurrence(reference, note, body) {
 export async function materializePilotDestinations(input) {
   validateInput(input ?? {});
   const { scope, plan, report, snapshot } = input;
+  const taskKeys = plan.contract.taskKeys;
+  const attachmentPath = plan.contract.attachmentPath;
+  if (
+    taskKeys &&
+    (canonicalJson(taskKeys) !==
+      canonicalJson(report.review?.taskKeys ?? null) ||
+      attachmentPath !== report.review?.attachmentPath)
+  )
+    fail("explicit-pilot-selection-changed");
   const selection = plan.contract.selection.map((value) =>
     checkedRelative(value),
   );
@@ -275,16 +285,31 @@ export async function materializePilotDestinations(input) {
       record.sourcePath === selectedProjectPath,
   );
   if (!projectRecord) fail("selected-project-record-missing");
-  const taskRecords = records.filter(
-    (record) =>
-      record.kind === "task" &&
+  const noteRecords = records.filter((record) => record.kind === "note");
+  const noteByPath = new Map(
+    noteRecords.map((record) => [record.sourcePath, record]),
+  );
+  const taskRecords = records.filter((record) => {
+    if (record.kind !== "task") return false;
+    if (taskKeys)
+      return (
+        taskKeys.includes(record.key) &&
+        record.destination?.parentKey ===
+          noteByPath.get(record.sourcePath)?.key &&
+        noteByPath.has(record.sourcePath)
+      );
+    return (
       record.sourcePath === selectedProjectPath &&
       typeof record.destination?.pilotKey === "string" &&
-      record.destination.parentKey === projectRecord.key,
-  );
-  if (!taskRecords.length || taskRecords.length > 2)
+      record.destination.parentKey === projectRecord.key
+    );
+  });
+  if (
+    !taskRecords.length ||
+    taskRecords.length > 2 ||
+    (taskKeys && taskRecords.length !== taskKeys.length)
+  )
     fail("selected-task-scope-invalid");
-  const noteRecords = records.filter((record) => record.kind === "note");
   const noteEntries = new Map();
   const sourceBodies = {};
   const sourceClosure = new Map(
@@ -368,6 +393,7 @@ export async function materializePilotDestinations(input) {
     const reviewed = planBySourceKey.get(record.key);
     if (
       !file ||
+      (taskKeys && reviewed?.sourceChecksum !== file.sha256) ||
       reviewed?.entryKind !== "quest" ||
       reviewed.decision !== "create"
     )
@@ -396,11 +422,18 @@ export async function materializePilotDestinations(input) {
           parentSourceKey: projectRecord.key,
           projectId,
           status,
-          libraryLinks: projectLinks.map(({ sourceItemId, sourceItemKey }) => ({
-            questId,
-            sourceItemId,
-            sourceItemKey,
-          })),
+          libraryLinks: projectLinks
+            .filter(
+              ({ sourceItemId }) =>
+                !taskKeys ||
+                sourceItemId ===
+                  noteEntries.get(noteByPath.get(record.sourcePath).key)?.id,
+            )
+            .map(({ sourceItemId, sourceItemKey }) => ({
+              questId,
+              sourceItemId,
+              sourceItemKey,
+            })),
         },
       }),
     );
@@ -409,8 +442,18 @@ export async function materializePilotDestinations(input) {
     (relation) =>
       relation?.relationType === "link" &&
       typeof relation.sourceKey === "string" &&
-      noteEntries.has(relation.sourceKey),
+      noteEntries.has(relation.sourceKey) &&
+      (!taskKeys || relation.candidates?.some((key) => noteEntries.has(key))),
   );
+  if (
+    taskKeys &&
+    !pilotNotesAreLinked(
+      projectRecord.key,
+      new Set(noteEntries.keys()),
+      linkedRelations,
+    )
+  )
+    fail("explicit-pilot-note-is-not-connected");
   for (const relation of linkedRelations) {
     const sourceNote = noteEntries.get(relation.sourceKey);
     assertReviewedOccurrence(
@@ -490,7 +533,8 @@ export async function materializePilotDestinations(input) {
     (attachment) =>
       attachment?.status === "hashed" &&
       attachment?.sourceKey &&
-      attachment?.sourcePath,
+      attachment?.sourcePath &&
+      (!taskKeys || attachment.sourcePath === attachmentPath),
   );
   if (attachmentCandidates.length !== 1) fail("pilot-attachment-count");
   const attachment = attachmentCandidates[0];

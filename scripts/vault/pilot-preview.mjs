@@ -14,7 +14,10 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { mkdtemp, rm } from "node:fs/promises";
-import { prepareReviewedCanonicalPlan } from "./reviewed-canonical-plan.mjs";
+import {
+  pilotNotesAreLinked,
+  prepareReviewedCanonicalPlan,
+} from "./reviewed-canonical-plan.mjs";
 
 const exec = promisify(execFile);
 const repo = path.resolve(
@@ -30,6 +33,7 @@ const MAX_FILES = 64;
 const MAX_SOURCE_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 128 * 1024 * 1024;
 const MAX_MAPPING_BYTES = 256 * 1024;
+const TASK_KEY = /^task:[0-9a-f]{64}$/u;
 
 function sanitizedError(error) {
   const code = typeof error?.code === "string" ? error.code : "preview-failed";
@@ -52,7 +56,7 @@ function fail(message) {
 }
 
 function parse(argv) {
-  const values = { projects: [] };
+  const values = { projects: [], taskKeys: [], sourceNotes: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
     if (key === "--project") {
@@ -62,12 +66,28 @@ function parse(argv) {
       values.projects.push(value);
       continue;
     }
+    if (key === "--task-key") {
+      const value = argv[++i];
+      if (!value) fail("missing-task-key");
+      if (values.taskKeys.length >= MAX_TASKS) fail("task-scope-limit");
+      if (!TASK_KEY.test(value)) fail("invalid-task-key");
+      values.taskKeys.push(value);
+      continue;
+    }
+    if (key === "--source-note") {
+      const value = argv[++i];
+      if (!value) fail("missing-source-note");
+      if (values.sourceNotes.length >= 2) fail("source-note-scope-limit");
+      values.sourceNotes.push(value);
+      continue;
+    }
     if (
       [
         "--snapshot",
         "--private-output",
         "--portable-output",
         "--pilot",
+        "--attachment",
       ].includes(key)
     ) {
       const value = argv[++i];
@@ -81,20 +101,38 @@ function parse(argv) {
   for (const key of ["--snapshot", "--private-output", "--portable-output"])
     if (!values[key] || !path.isAbsolute(values[key]))
       fail("absolute-arguments-required");
-  if (!values.projects.length) fail("at-least-one-project-required");
+  const explicitOptions =
+    values.taskKeys.length ||
+    values.sourceNotes.length ||
+    values["--attachment"];
+  if (explicitOptions) {
+    if (values.projects.length !== 1) fail("explicit-project-required");
+    if (values.taskKeys.length < MIN_TASKS) fail("explicit-task-required");
+    if (values.sourceNotes.length < 1) fail("explicit-source-note-required");
+    if (!values["--attachment"]) fail("explicit-attachment-required");
+    if (new Set(values.taskKeys).size !== values.taskKeys.length)
+      fail("duplicate-task-key");
+    if (new Set(values.sourceNotes).size !== values.sourceNotes.length)
+      fail("duplicate-source-note");
+  } else if (!values.projects.length) {
+    fail("at-least-one-project-required");
+  }
   values["--pilot"] = values["--pilot"] ?? defaultPilot;
   return values;
 }
 
-function relativeKey(value) {
-  if (path.isAbsolute(value) || /^[a-z]:/i.test(value))
-    fail("project-must-be-relative");
+function relativeKey(value, error = "project-must-be-relative") {
+  if (path.isAbsolute(value) || /^[a-z]:/i.test(value)) fail(error);
   const normalized = value.replaceAll("\\", "/").replace(/^\.\//, "");
   if (
     !normalized ||
     normalized.split("/").some((part) => part === ".." || part === "")
   )
-    fail("project-path-escape");
+    fail(
+      error === "project-must-be-relative"
+        ? "project-path-escape"
+        : "source-path-escape",
+    );
   return normalized;
 }
 
@@ -311,10 +349,35 @@ const portableOutput = await assertOutputAbsent(
 );
 if (privateOutput === portableOutput) fail("duplicate-output-path");
 
-const queue = args.projects.map((project) => ({
-  relative: relativeKey(project),
-  kind: "selected-project",
-}));
+const explicitMode =
+  args.taskKeys.length || args.sourceNotes.length || args["--attachment"];
+const projectKeys = args.projects.map((project) => relativeKey(project));
+const sourceNoteKeys = args.sourceNotes.map((note) =>
+  relativeKey(note, "source-note-must-be-relative"),
+);
+const attachmentKey = args["--attachment"]
+  ? relativeKey(args["--attachment"], "attachment-must-be-relative")
+  : null;
+if (explicitMode) {
+  const paths = [...projectKeys, ...sourceNoteKeys, attachmentKey];
+  if (
+    new Set(paths.map((value) => value.normalize("NFC").toLowerCase())).size !==
+    paths.length
+  )
+    fail("duplicate-explicit-pilot-path");
+}
+const queue = [
+  ...projectKeys.map((relative) => ({ relative, kind: "selected-project" })),
+  ...(explicitMode
+    ? [
+        ...sourceNoteKeys.map((relative) => ({
+          relative,
+          kind: "selected-note",
+        })),
+        { relative: attachmentKey, kind: "selected-attachment" },
+      ]
+    : []),
+];
 const seen = new Map();
 let totalBytes = 0;
 for (let index = 0; index < queue.length; index += 1) {
@@ -333,7 +396,7 @@ for (let index = 0; index < queue.length; index += 1) {
   };
   seen.set(resolved.relative, record);
   if (seen.size > MAX_FILES) fail("source-closure-limit");
-  if (resolved.relative.toLowerCase().endsWith(".md")) {
+  if (!explicitMode && resolved.relative.toLowerCase().endsWith(".md")) {
     const text = bytes.toString("utf8");
     for (const target of candidatesFromMarkdown(text, resolved.relative)) {
       const targetResolved = await resolveRelative(snapshotReal, target);
@@ -376,7 +439,31 @@ try {
       maxBytes: MAX_MAPPING_BYTES,
     }),
   );
-  pilot.projectSources = args.projects.map(relativeKey);
+  const selectedProject = [...seen.values()].find(
+    (item) => item.kind === "selected-project",
+  );
+  const selectedNotes = [...seen.values()].filter(
+    (item) => item.kind === "selected-note",
+  );
+  const selectedAttachment = [...seen.values()].find(
+    (item) => item.kind === "selected-attachment",
+  );
+  const selectedPaths = new Set([
+    selectedProject?.relative,
+    ...selectedNotes.map((item) => item.relative),
+  ]);
+  if (explicitMode) {
+    if (!selectedProject || selectedNotes.length !== sourceNoteKeys.length)
+      fail("explicit-selection-not-regular");
+    if (
+      selectedNotes.some((item) => !/\.(?:md|markdown)$/i.test(item.relative))
+    )
+      fail("source-note-must-be-markdown");
+    if (!selectedAttachment) fail("attachment-not-regular");
+  }
+  pilot.projectSources = explicitMode
+    ? [selectedProject.relative]
+    : args.projects.map(relativeKey);
   pilot.quests = (pilot.quests ?? []).filter((quest) =>
     pilot.projectSources.includes(relativeKey(quest.projectSource)),
   );
@@ -403,7 +490,9 @@ try {
     { cwd: repo, windowsHide: true },
   );
   const report = JSON.parse(await fs.readFile(privateTemp, "utf8"));
-  const selectedProjects = new Set(args.projects.map(relativeKey));
+  const selectedProjects = new Set(
+    explicitMode ? [selectedProject.relative] : args.projects.map(relativeKey),
+  );
   const selectedProjectRecords = report.records.filter(
     (record) =>
       record?.kind === "note" &&
@@ -412,11 +501,17 @@ try {
   );
   const selectedTaskRecords = report.records.filter(
     (record) =>
-      record?.kind === "task" && selectedProjects.has(record.sourcePath),
+      record?.kind === "task" &&
+      (explicitMode
+        ? selectedPaths.has(record.sourcePath)
+        : selectedProjects.has(record.sourcePath)),
   );
   const linkedNotes = report.records.filter(
     (record) =>
-      record?.kind === "note" && !selectedProjects.has(record.sourcePath),
+      record?.kind === "note" &&
+      (explicitMode
+        ? selectedNotes.some((item) => item.relative === record.sourcePath)
+        : !selectedProjects.has(record.sourcePath)),
   );
   const supportedAttachments = report.attachments.filter(
     (attachment) =>
@@ -426,25 +521,68 @@ try {
   );
   if (selectedProjectRecords.length !== selectedProjects.size)
     fail("pilot-scope-project-required");
-  if (
-    selectedTaskRecords.length < MIN_TASKS ||
-    selectedTaskRecords.length > MAX_TASKS
-  )
-    fail("pilot-scope-task-limit");
-  if (!linkedNotes.length) fail("pilot-scope-note-required");
-  if (!supportedAttachments.length) fail("pilot-scope-attachment-required");
+  if (!explicitMode) {
+    if (
+      selectedTaskRecords.length < MIN_TASKS ||
+      selectedTaskRecords.length > MAX_TASKS
+    )
+      fail("pilot-scope-task-limit");
+    if (!linkedNotes.length) fail("pilot-scope-note-required");
+    if (!supportedAttachments.length) fail("pilot-scope-attachment-required");
+  } else {
+    const selectedTaskKeys = [...args.taskKeys].sort();
+    const tasksByKey = new Map(
+      selectedTaskRecords.map((record) => [record.key, record]),
+    );
+    if (
+      selectedTaskKeys.some(
+        (key) =>
+          !tasksByKey.has(key) ||
+          !selectedPaths.has(tasksByKey.get(key).sourcePath),
+      )
+    )
+      fail("selected-task-not-in-scope");
+    const projectKey = selectedProjectRecords[0].key;
+    const noteKeys = new Set([
+      projectKey,
+      ...linkedNotes.map(({ key }) => key),
+    ]);
+    if (
+      linkedNotes.length !== selectedNotes.length ||
+      !pilotNotesAreLinked(projectKey, noteKeys, report.relationships)
+    )
+      fail("selected-note-not-linked");
+    const selectedAttachmentOccurrences = (report.attachments ?? []).filter(
+      (attachment) => attachment?.sourcePath === attachmentKey,
+    );
+    if (
+      selectedAttachmentOccurrences.length !== 1 ||
+      selectedAttachmentOccurrences[0]?.status !== "hashed" ||
+      !Number.isSafeInteger(selectedAttachmentOccurrences[0]?.size) ||
+      !/^[0-9a-f]{64}$/u.test(selectedAttachmentOccurrences[0]?.sha256 ?? "") ||
+      !noteKeys.has(selectedAttachmentOccurrences[0]?.sourceKey)
+    )
+      fail("selected-attachment-not-unambiguous");
+  }
   report.review = {
     scopeKind: "vault-pilot",
-    explicitProjects: args.projects.map(relativeKey),
+    explicitProjects: explicitMode
+      ? [selectedProject.relative]
+      : args.projects.map(relativeKey),
     scope: {
       projects: selectedProjectRecords.length,
-      tasks: selectedTaskRecords.length,
+      tasks: explicitMode ? args.taskKeys.length : selectedTaskRecords.length,
       linkedNotes: linkedNotes.length,
-      supportedAttachments: supportedAttachments.length,
+      supportedAttachments: explicitMode ? 1 : supportedAttachments.length,
     },
     closure: [...seen.values()].map(({ relative, kind, size, sha256 }) => ({
       relative,
-      kind,
+      kind:
+        explicitMode && kind === "selected-note"
+          ? "linked-note"
+          : explicitMode && kind === "selected-attachment"
+            ? "linked-attachment"
+            : kind,
       size,
       sha256,
     })),
@@ -461,6 +599,10 @@ try {
     sourceRevalidationRequired: true,
     writesPerformed: false,
   };
+  if (explicitMode) {
+    report.review.taskKeys = [...args.taskKeys].sort();
+    report.review.attachmentPath = attachmentKey;
+  }
   const portable = JSON.parse(await fs.readFile(portableTemp, "utf8"));
   portable.scope = {
     kind: "vault-pilot",

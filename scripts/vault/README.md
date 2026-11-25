@@ -100,6 +100,14 @@ the privately reviewed mapping and file hashes with the snapshot. The import
 commands require an explicit `DATABASE_URL`. Set the managed asset root and
 byte limit for the target and rehearsal.
 
+For a project with a larger task list, use the private dry-run report to find
+one or two stable `task:` keys. Supply each with `--task-key`, select one or
+two linked Markdown sources with `--source-note`, and select the exact
+managed asset with `--attachment`. The preview stages only these paths and
+the project. A selected task may come from the project or an admitted linked
+note. Each quest points to its own source note. Other rows and links remain
+in the original Markdown.
+
 The acquisition record is a private JSON file alongside the `snapshot` folder.
 Use `version: 1`, the ordered `files` array of `{path, size, sha256}` records
 from the verified copy, and `fingerprint` as the SHA-256 of compact UTF-8 JSON
