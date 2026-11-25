@@ -35,7 +35,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A13:** Four clickable **standard buttons** on Hideout (Quests, Crew, Library, Workshop), no illustrated navigation map.
 - **A14:** Home displays at most three attention items before expansion.
 - **A15:** Keyboard can operate menus, dialogs, board/list, assign, review, and capture. `Esc` closes overlays, `Ctrl/Cmd+K` opens search.
-- **A16:** At 320, 393, 768, 1024 and 1440px viewports: no horizontal document overflow; controls do not overlap with bottom navigation.
+- **A16.** At 320, 393, 768, 1024, 1366 and 1440px, content fits the document client width with classic and overlay scrollbars. Include a populated Portfolio and verify the last control clears bottom navigation.
 - **A17:** Reduced-motion support, visible focus, descriptive statuses without relying on color alone.
 - **A18:** Empty data, missing previews, offline, unavailable adapters, denied actions and failed runs have truthful states.
 
@@ -48,8 +48,8 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A23:** Destructive actions require explicit confirmation; high-impact agent proposals require owner approval before tool execution.
 - **A24:** User can distinguish queued, running, completed, awaiting review, accepted, blocked, and failed.
 - **A25:** Unsupported live approvals and capabilities are unavailable in the assignment UI. The mock approval path remains clearly simulated.
-- **A26 — Obsidian source copy:** Publish a complete acquired snapshot and verify every file by checksum. Find an original by its path or family, read inert text, open an existing canonical record and download a binary original byte-for-byte. Reject an incomplete or changed source copy and restore the same complete copy to a disposable destination.
-- **A27 — Movement Review.** Open the collapsed Hideout Quick actions and start reviewing. Copy an ordered Obsidian list once, resume at the next pending item, keep entries in Library, and make a linked workspace record. Exercise scoped previews and assistant requests. Verify Undo, the 30-day retention boundary, and disposable recovery.
+- **A26 — Obsidian source copy.** Publish a complete acquired snapshot and verify every file by checksum. Find an original by its path or family, read inert text, open an existing canonical record and download a binary original byte-for-byte. Verify that reload, browser Back, and the Source copy link preserve the submitted search, family, and page. Reject an incomplete or changed source copy and restore the same complete copy to a disposable destination.
+- **A27 — Movement Review.** Open the collapsed Hideout Quick actions and start reviewing. Copy an ordered Obsidian list once, resume at the next pending item, keep entries in Library, and make a linked workspace record. Navigate three items with touch and keyboard at phone widths, checking focus, queue position, and the stop at either end. Exercise scoped previews and assistant requests. Verify Undo, the 30-day retention boundary, and disposable recovery.
 
 ## Definition of done
 

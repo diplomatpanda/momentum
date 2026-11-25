@@ -51,6 +51,7 @@ Desktop: sidebar with Hideout, Quests, Crew, Library; top search, quick capture.
 - Search + filters by tag/type/status, note edits with autosave, and project link picker.
 - Archive and Restore are reversible; deletion asks for confirmation and is not present in the basic review queue.
 - Discover shows one item, a relevance reason, and Keep / Explore / Make quest / Skip / Archive.
+- Obsidian originals keeps the submitted search, family, and page when you open an original and return to the list.
 
 ## Movement Review
 
@@ -58,6 +59,9 @@ Capture a Review item or send an existing Library item to the Review inbox.
 Copy an Obsidian list after inspecting a preview of the ordered entries and
 its checked and unresolved items. The queue shows one item at a time, with
 access to pending, kept, deferred and archived items.
+Previous and Next stop at the ends of the queue. Moving to another item
+brings its heading into view and announces its position. Both controls
+have at least a 44 × 44 CSS pixel hit area.
 
 Keep or defer an item, or review what will be created as a note, task or
 project. Delete offers Undo and a deadline for restoring the item. The
@@ -70,7 +74,7 @@ to Movement.
 - Desktop ≥1100px: full sidebar, four camp buttons in a row, two-column Home, multi-lane project board.
 - Medium 700–1099px: bottom nav or collapsible sidebar, camp buttons 2×2, boards may stack.
 - Small <700px: bottom nav, camp buttons 2×2, one-column content; drawer becomes a full-height or bottom-sheet detail view.
-- 320px viewport: content must never horizontally overflow; button labels remain usable.
+- 320px viewport: content fits the document client width, including with a classic scrollbar. Keep focus and the last control clear of fixed navigation.
 
 ## Non-happy states
 

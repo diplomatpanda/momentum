@@ -200,9 +200,12 @@ export function MovementReviewWorkspace({
   const [readerLoading, setReaderLoading] = useState(false);
   const [readerRefreshing, setReaderRefreshing] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const reviewItemHeadingRef = useRef<HTMLHeadingElement>(null);
+  const reviewProgressRef = useRef<HTMLDivElement>(null);
   const initialSelectionRef = useRef(initialItemId);
   const listRequestRef = useRef(0);
   const currentItemRef = useRef<string | undefined>(undefined);
+  const headingFocusId = useRef<string | null>(null);
 
   const loadItems = useCallback(async () => {
     const requestNumber = ++listRequestRef.current;
@@ -259,6 +262,15 @@ export function MovementReviewWorkspace({
 
   useLayoutEffect(() => {
     currentItemRef.current = currentId;
+    if (!currentId || headingFocusId.current !== currentId) return;
+    const heading = reviewItemHeadingRef.current;
+    if (!heading) return;
+    headingFocusId.current = null;
+    heading.focus({ preventScroll: true });
+    (reviewProgressRef.current ?? heading).scrollIntoView({
+      block: "start",
+      behavior: "instant",
+    });
   }, [currentId]);
 
   useEffect(() => {
@@ -395,8 +407,10 @@ export function MovementReviewWorkspace({
   }, [embedLoaded]);
 
   const goTo = (next: number) => {
-    if (pendingCount === 0) return;
-    setIndex((next + pendingCount) % pendingCount);
+    const nextItem = items[next];
+    if (!nextItem || next === index) return;
+    headingFocusId.current = nextItem.id;
+    setIndex(next);
   };
 
   function requestIdFor(itemId: string, version: number, action: string) {
@@ -749,8 +763,12 @@ export function MovementReviewWorkspace({
 
       {item && !loading && (
         <>
-          <div className="movement-review-progress" aria-live="polite">
-            <span>{positionLabel}</span>
+          <div
+            ref={reviewProgressRef}
+            className="movement-review-progress"
+            aria-live="polite"
+          >
+            <span id="review-item-position">{positionLabel}</span>
             <span>
               {pendingCount} {lane === "pending" ? "waiting" : "records"}
             </span>
@@ -768,7 +786,14 @@ export function MovementReviewWorkspace({
             <div className="movement-review-card-heading">
               <div>
                 <span className="item-kind">{item.kind}</span>
-                <h3 id="review-item-title">{item.title}</h3>
+                <h3
+                  ref={reviewItemHeadingRef}
+                  id="review-item-title"
+                  tabIndex={-1}
+                  aria-describedby="review-item-position"
+                >
+                  {item.title}
+                </h3>
               </div>
               <span className="status-pill">{laneLabels[item.state]}</span>
             </div>
@@ -931,7 +956,7 @@ export function MovementReviewWorkspace({
                 type="button"
                 className="link-button"
                 onClick={() => goTo(index - 1)}
-                disabled={pendingCount < 2}
+                disabled={pendingCount < 2 || index === 0}
               >
                 ← Previous
               </button>
@@ -939,7 +964,7 @@ export function MovementReviewWorkspace({
                 type="button"
                 className="link-button"
                 onClick={() => goTo(index + 1)}
-                disabled={pendingCount < 2}
+                disabled={pendingCount < 2 || index === pendingCount - 1}
               >
                 Next →
               </button>

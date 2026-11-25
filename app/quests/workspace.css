@@ -556,6 +556,7 @@
 }
 
 .portfolio-panel {
+  container: portfolio / inline-size;
   display: grid;
   gap: 14px;
 }
@@ -630,6 +631,7 @@
 
 .portfolio-group-heading {
   align-items: center;
+  overflow-wrap: anywhere;
 }
 
 .portfolio-group-heading a,
@@ -731,7 +733,7 @@
   color: #f1d5a1;
 }
 
-@media (max-width: 760px) {
+@container portfolio (max-width: 780px) {
   .portfolio-heading,
   .portfolio-review-bar,
   .portfolio-group-heading {
@@ -883,7 +885,9 @@
 
 .weekly-shortlist {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
+  overflow-wrap: anywhere;
 }
 
 .weekly-shortlist-add {
@@ -953,6 +957,10 @@
   display: grid;
   gap: 3px;
   min-width: 0;
+}
+
+.weekly-shortlist-suggestions li > button {
+  max-width: 100%;
 }
 
 .weekly-shortlist-suggestions li span {
@@ -1041,7 +1049,7 @@
 
 @media (max-width: 699px) {
   .weekly-shortlist-add {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .weekly-shortlist-add label {

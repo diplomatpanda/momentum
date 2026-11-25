@@ -1,3 +1,4 @@
+import { readVaultSourceQuery } from "../../../../lib/vault-source-query";
 import { VAULT_PAGE_SIZE, loadVaultArchive, publicFile } from "./_archive";
 
 export const dynamic = "force-dynamic";
@@ -23,17 +24,10 @@ export async function GET(request: Request) {
         },
         { headers: { "Cache-Control": "no-store" } },
       );
-    const params = new URL(request.url).searchParams;
-    const query = (params.get("q") ?? "")
-      .trim()
-      .slice(0, 200)
-      .toLocaleLowerCase();
-    const family = (params.get("family") ?? "")
-      .trim()
-      .slice(0, 64)
-      .toLocaleLowerCase();
-    const rawPage = Number(params.get("page") ?? "1");
-    const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+    const context = readVaultSourceQuery(new URL(request.url).searchParams);
+    const { page } = context;
+    const query = context.query.toLocaleLowerCase();
+    const family = context.family.toLocaleLowerCase();
     const files = loaded.archive.files
       .filter((file) => !family || file.family.toLocaleLowerCase() === family)
       .filter((file) => {

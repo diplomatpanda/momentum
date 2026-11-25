@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import {
+  readVaultSourceQuery,
+  vaultSourceHref,
+  type VaultSourceQuery,
+} from "../lib/vault-source-query";
 
 type VaultItem = {
   id: string;
@@ -49,20 +55,40 @@ function familyLabel(family: string) {
 }
 
 export function VaultLibrary() {
-  const [query, setQuery] = useState("");
-  const [family, setFamily] = useState("");
-  const [page, setPage] = useState(1);
-  const [data, setData] = useState<VaultListResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const context = readVaultSourceQuery(useSearchParams());
+  const { query, family, page } = context;
+  const requestUrl = vaultSourceHref("/api/library/vault", context);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const previousQuery = useRef(query);
+  const [result, setResult] = useState<{
+    requestUrl: string;
+    reload: number;
+    data?: VaultListResponse;
+    error?: string;
+  }>();
   const [reload, setReload] = useState(0);
+  const data = result?.data;
+  const loading = result?.requestUrl !== requestUrl || result.reload !== reload;
+  const error = loading ? null : result.error;
+
+  function updateList(next: VaultSourceQuery) {
+    const href = vaultSourceHref("/library/vault", next);
+    if (href === location.pathname + location.search) {
+      setReload((value) => value + 1);
+    } else {
+      window.history.pushState(null, "", href);
+    }
+  }
+
+  useEffect(() => {
+    if (previousQuery.current === query) return;
+    previousQuery.current = query;
+    if (searchInput.current) searchInput.current.value = query;
+  }, [query]);
 
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams({ page: String(page) });
-    if (query.trim()) params.set("q", query.trim());
-    if (family) params.set("family", family);
-    void fetch(`/api/library/vault?${params}`, {
+    void fetch(requestUrl, {
       cache: "no-store",
       signal: controller.signal,
     })
@@ -74,32 +100,28 @@ export function VaultLibrary() {
       })
       .then((body) => {
         if (!controller.signal.aborted) {
-          setData(body);
-          setError(null);
+          setResult({ requestUrl, reload, data: body });
         }
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted)
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : "Vault could not be loaded.",
-          );
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted) {
+          setResult((previous) => ({
+            requestUrl,
+            reload,
+            data: previous?.data,
+            error:
+              reason instanceof Error
+                ? reason.message
+                : "Vault could not be loaded.",
+          }));
+        }
       });
     return () => controller.abort();
-  }, [family, page, query, reload]);
+  }, [requestUrl, reload]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setLoading(true);
-    setError(null);
-    setPage(1);
-    setQuery(
-      (event.currentTarget.elements.namedItem("q") as HTMLInputElement).value,
-    );
+    updateList({ query: searchInput.current?.value ?? "", family, page: 1 });
   }
 
   const items = data?.items ?? [];
@@ -125,6 +147,7 @@ export function VaultLibrary() {
         <label>
           <span>Search source copy</span>
           <input
+            ref={searchInput}
             name="q"
             defaultValue={query}
             placeholder="File name or folder"
@@ -135,12 +158,9 @@ export function VaultLibrary() {
           <span>Family</span>
           <select
             value={family}
-            onChange={(event) => {
-              setLoading(true);
-              setError(null);
-              setFamily(event.target.value);
-              setPage(1);
-            }}
+            onChange={(event) =>
+              updateList({ query, family: event.target.value, page: 1 })
+            }
           >
             <option value="">All families</option>
             {(data?.families ?? []).map((value) => (
@@ -167,11 +187,7 @@ export function VaultLibrary() {
           <button
             className="secondary-button"
             type="button"
-            onClick={() => {
-              setLoading(true);
-              setError(null);
-              setReload((value) => value + 1);
-            }}
+            onClick={() => setReload((value) => value + 1)}
           >
             Retry
           </button>
@@ -192,7 +208,7 @@ export function VaultLibrary() {
           <p>Try a different search or family filter.</p>
         </div>
       )}
-      {!!items.length && (
+      {!loading && !error && items.length > 0 && (
         <>
           <p className="vault-result-count" role="status">
             {data?.total ?? items.length} source files
@@ -205,7 +221,10 @@ export function VaultLibrary() {
                     {familyLabel(item.family)}
                   </span>
                   <h2>
-                    <Link href={item.detailUrl} prefetch={false}>
+                    <Link
+                      href={vaultSourceHref(item.detailUrl, context)}
+                      prefetch={false}
+                    >
                       {item.name}
                     </Link>
                   </h2>
@@ -229,7 +248,7 @@ export function VaultLibrary() {
                   )}
                   <Link
                     className="text-button"
-                    href={item.detailUrl}
+                    href={vaultSourceHref(item.detailUrl, context)}
                     prefetch={false}
                   >
                     View details
@@ -243,10 +262,7 @@ export function VaultLibrary() {
               className="secondary-button"
               type="button"
               disabled={page <= 1 || loading}
-              onClick={() => {
-                setLoading(true);
-                setPage((value) => value - 1);
-              }}
+              onClick={() => updateList({ ...context, page: page - 1 })}
             >
               Previous
             </button>
@@ -255,10 +271,7 @@ export function VaultLibrary() {
               className="secondary-button"
               type="button"
               disabled={!data?.hasNext || loading}
-              onClick={() => {
-                setLoading(true);
-                setPage((value) => value + 1);
-              }}
+              onClick={() => updateList({ ...context, page: page + 1 })}
             >
               Next
             </button>
@@ -270,6 +283,7 @@ export function VaultLibrary() {
 }
 
 export function VaultFileDetail({ id }: { id: string }) {
+  const context = readVaultSourceQuery(useSearchParams());
   const [data, setData] = useState<VaultDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -299,7 +313,10 @@ export function VaultFileDetail({ id }: { id: string }) {
   const item = data?.item;
   return (
     <section className="vault-page" aria-labelledby="vault-detail-title">
-      <Link className="vault-back-link" href="/library/vault">
+      <Link
+        className="vault-back-link"
+        href={vaultSourceHref("/library/vault", context)}
+      >
         ← Source copy
       </Link>
       {error && (
