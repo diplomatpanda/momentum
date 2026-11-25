@@ -256,7 +256,7 @@ async function requireSource(
   source: Pick<PersonProvenanceInput, "sourceItemId" | "sourceItemVersion">,
 ) {
   const [row] =
-    await tx`SELECT id,version FROM content_items WHERE id=${source.sourceItemId} AND owner_key=${ownerKey}`;
+    await tx`SELECT id,version FROM content_items WHERE id=${source.sourceItemId} AND owner_key=${ownerKey} AND kind <> 'Review'`;
   if (!row)
     throw new PersonInputError(
       "A provenance source is not in this owner's Library.",

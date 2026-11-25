@@ -18,6 +18,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useFixtureData } from "./fixture-data";
 import type { FixtureData } from "../lib/gallery-data";
 import type { UnifiedSearchResponse, SearchType } from "../lib/search";
+import type { CaptureKind, LibraryContentKind } from "../lib/library-kinds";
 import {
   createContext,
   FormEvent,
@@ -45,7 +46,7 @@ export type Capture = {
   text: string;
   context?: string;
   title?: string;
-  kind?: "Note" | "Link";
+  kind?: LibraryContentKind;
   version?: number;
 };
 
@@ -142,6 +143,7 @@ type CampContextValue = {
     text: string,
     context?: string,
     requestId?: string,
+    kind?: CaptureKind,
   ) => Promise<Capture>;
   openCapture: () => void;
   openSearch: () => void;
@@ -261,7 +263,7 @@ export function CampProvider({
       captureSyncResult,
       syncQueuedCaptures,
       archiveRevision,
-      persistCapture: async (text, context, idempotencyKey) => {
+      persistCapture: async (text, context, idempotencyKey, kind) => {
         if (galleryRoute) {
           const capture = { id: `capture-${Date.now()}`, text, context };
           setCaptures((items) => [capture, ...items]);
@@ -271,6 +273,7 @@ export function CampProvider({
           requestId: idempotencyKey ?? createCaptureRequestId(),
           text,
           context,
+          kind,
         });
         if (outcome.status !== "saved") {
           if (outcome.durable && outcome.status === "deferred")
@@ -390,8 +393,13 @@ function OverlayLayer({
           offlineDemo={offlineDemo}
           reconnected={offlineReconnected}
           onReconnect={reconnectOffline}
-          onSave={async (text, context, idempotencyKey) => {
-            const capture = await persistCapture(text, context, idempotencyKey);
+          onSave={async (text, context, idempotencyKey, kind) => {
+            const capture = await persistCapture(
+              text,
+              context,
+              idempotencyKey,
+              kind,
+            );
             setUndoError(false);
             setLastCapture(capture);
             setToast(true);
@@ -439,7 +447,9 @@ function OverlayLayer({
               ? "Could not undo. Try again."
               : gallery
                 ? "Added to demo Library. Clears on reload."
-                : "Saved to Library"}
+                : lastCapture.kind === "Review"
+                  ? "Added to Review inbox"
+                  : "Saved to Library"}
           </span>
           {(gallery || lastCapture.version === 1) && (
             <button
@@ -594,7 +604,12 @@ function CaptureDialog({
   onReconnect,
 }: {
   onClose: () => void;
-  onSave: (text: string, context?: string, requestId?: string) => Promise<void>;
+  onSave: (
+    text: string,
+    context?: string,
+    requestId?: string,
+    kind?: CaptureKind,
+  ) => Promise<void>;
   opener: HTMLElement | null;
   offlineDemo?: boolean;
   reconnected?: boolean;
@@ -602,6 +617,7 @@ function CaptureDialog({
 }) {
   const [text, setText] = useState("");
   const [context, setContext] = useState("");
+  const [kind, setKind] = useState<CaptureKind>();
   const [more, setMore] = useState(false);
   const [offlineError, setOfflineError] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -621,14 +637,18 @@ function CaptureDialog({
       if (record.requestId !== idempotencyKey.current) return;
       idempotencyKey.current = null;
       failedDraft.current = null;
-      if (text === record.text && (context || undefined) === record.context) {
+      if (
+        text === record.text &&
+        (context || undefined) === record.context &&
+        kind === record.kind
+      ) {
         setText("");
         setContext("");
       }
       setSaveError(null);
       setReplayNotice(true);
     });
-  }, [captureSyncResult, context, gallery, saving, text]);
+  }, [captureSyncResult, context, gallery, kind, saving, text]);
   return (
     <Dialog
       title="Quick capture"
@@ -645,7 +665,7 @@ function CaptureDialog({
             setOfflineError(true);
             return;
           }
-          const draftKey = `${text}\u0000${context}`;
+          const draftKey = `${text}\u0000${context}\u0000${kind ?? ""}`;
           if (
             !idempotencyKey.current ||
             (failedDraft.current && failedDraft.current !== draftKey)
@@ -656,7 +676,12 @@ function CaptureDialog({
           setSaveError(null);
           setReplayNotice(false);
           try {
-            await onSave(text, context || undefined, idempotencyKey.current);
+            await onSave(
+              text,
+              context || undefined,
+              idempotencyKey.current,
+              kind,
+            );
             failedDraft.current = null;
           } catch (error) {
             failedDraft.current = draftKey;
@@ -678,6 +703,20 @@ function CaptureDialog({
           placeholder="A thought, link, task, or something to remember…"
           required
         />
+        {!gallery && (
+          <label>
+            Save as
+            <select
+              value={kind ?? ""}
+              onChange={(event) =>
+                setKind(event.target.value === "Review" ? "Review" : undefined)
+              }
+            >
+              <option value="">Note or link</option>
+              <option value="Review">Review</option>
+            </select>
+          </label>
+        )}
         <button
           type="button"
           className="optional-toggle"
@@ -795,7 +834,7 @@ function CaptureRecord({
   );
 }
 
-type SearchKind = "note" | "link" | "project" | "quest";
+type SearchKind = Exclude<SearchType, "all">;
 type SearchResult = {
   id: string;
   kind: SearchKind;
@@ -817,7 +856,7 @@ function workspaceStatus(value: string) {
 function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
   const library = payload.library.map((row) => ({
     id: row.id,
-    kind: row.kind.toLowerCase() as "note" | "link",
+    kind: row.kind.toLowerCase() as Lowercase<LibraryContentKind>,
     label: row.title,
     tags: row.tags,
     meta: `Library · ${row.kind}${row.status === "archived" ? " · Archived" : ""}`,
@@ -1034,7 +1073,9 @@ function SearchDialog({
   const term = query.trim();
   const tagFilter = tag.trim();
   const workspaceOnly = filter === "project" || filter === "quest";
-  const hasCriteria = Boolean(term || tagFilter);
+  const hasCriteria = Boolean(
+    term || tagFilter || (!gallery && filter === "review"),
+  );
   const searchKey = JSON.stringify([
     searchScope,
     term,
@@ -1459,6 +1500,7 @@ function SearchDialog({
                       <option value="all">All</option>
                       <option value="note">Notes</option>
                       <option value="link">Links</option>
+                      {!gallery && <option value="review">Review items</option>}
                       <option value="project">Projects</option>
                       <option value="quest">Quests</option>
                     </select>

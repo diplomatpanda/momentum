@@ -206,7 +206,7 @@ export async function listReviewCollectionCandidates(): Promise<
   const rows = await sql`
     SELECT id,title,kind,status,version
     FROM content_items
-    WHERE owner_key=${OWNER} AND status='active'
+    WHERE owner_key=${OWNER} AND status='active' AND kind <> 'Review'
     ORDER BY updated_at DESC,id
     LIMIT 100
   `;
@@ -467,7 +467,7 @@ export async function mutateReviewCollection(input: {
             400,
           );
         const items =
-          await tx`SELECT id,version,status FROM content_items WHERE owner_key=${OWNER} AND id=${input.itemId} FOR SHARE`;
+          await tx`SELECT id,version,status FROM content_items WHERE owner_key=${OWNER} AND id=${input.itemId} AND kind <> 'Review' FOR SHARE`;
         if (!items[0]) missing("Library item not found.");
         if (items[0].status !== "active")
           conflict("Restore the Library item before adding it.");

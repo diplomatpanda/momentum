@@ -18,6 +18,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "playwright test",
     "test:restore": "node --test tests/m20-restore.test.mjs",
+    "test:movement-review-recovery": "node --test tests/m20-movement-review-recovery.test.mjs",
     "test:worker": "npm run worker:build && node --test tests/worker-lifecycle.mjs tests/harness-worker.mjs tests/workstation-worker.mjs tests/m17-worker-movement.test.mjs tests/m17-live-movement-wire.test.mjs tests/m25-guide-opencode-payload.mjs tests/m18-harness-fixtures.mjs tests/m18-controls.mjs tests/m18-candidate-probe.mjs",
     "test:movement": "node --experimental-strip-types --test tests/m17-live-movement.test.mjs tests/m17-coordinator-codec.test.mjs tests/m17-coordinator-persistence.test.mjs tests/m17-coordinator-preflight.test.mjs tests/m17-coordinator-http.test.mjs tests/m17-coordinator-http-db.test.mjs tests/m17-coordinator-admission-db.test.mjs tests/m17-coordinator-acceptance-db.test.mjs tests/m17-coordinator-apply-db.test.mjs tests/m17-coordinator-apply-proof.test.mjs tests/m17-coordinator-read-db.test.mjs tests/m17-coordinator-apply-receipt-db.test.mjs",
     "test:m18-candidates": "npm run worker:build && node --test tests/m18-candidate-probe.mjs",

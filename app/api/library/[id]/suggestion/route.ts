@@ -32,7 +32,7 @@ export async function GET(_: Request, context: Context) {
     const { sql } = getDb();
     const [item] = await sql`
       SELECT id,title,body,user_comment,version,status,kind,original_url FROM content_items
-      WHERE id=${id} AND owner_key='local'
+      WHERE id=${id} AND owner_key='local' AND kind <> 'Review'
     `;
     if (!item)
       return Response.json(
@@ -239,7 +239,7 @@ export async function POST(request: Request, context: Context) {
         return { id: String(replay.id), created: false };
       }
       const [item] =
-        await tx`SELECT id,title,body,user_comment,version,status FROM content_items WHERE id=${id} AND owner_key='local' FOR UPDATE`;
+        await tx`SELECT id,title,body,user_comment,version,status FROM content_items WHERE id=${id} AND owner_key='local' AND kind <> 'Review' FOR UPDATE`;
       if (!item) conflict("Library item not found.");
       if (String(item.status) !== "active")
         conflict("Restore this Library item before enriching it.");

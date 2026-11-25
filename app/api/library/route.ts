@@ -7,8 +7,11 @@ import {
   isItemId,
   libraryUnavailable,
   rejectCrossOriginWrite,
+  workspaceMutationError,
 } from "../../../lib/db/http";
 import { withServerTiming } from "../../../lib/server-timing";
+import { captureMovementReview } from "../../../lib/db/movement-review";
+import { WorkspaceError } from "../../../lib/workspace";
 
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
@@ -53,6 +56,7 @@ async function capture(request: Request) {
     !isItemId(payload.requestId) ||
     typeof payload.text !== "string" ||
     !payload.text.trim() ||
+    (payload.kind !== undefined && payload.kind !== "Review") ||
     (payload.context !== undefined && typeof payload.context !== "string") ||
     payload.text.includes("\0") ||
     payload.context?.includes("\0")
@@ -64,11 +68,15 @@ async function capture(request: Request) {
       { status: 400 },
     );
   try {
-    const saved = await createContentItem({
+    const input = {
       text: payload.text,
       context: payload.context,
       requestId: payload.requestId,
-    });
+    };
+    const saved =
+      payload.kind === "Review"
+        ? await captureMovementReview(input)
+        : await createContentItem(input);
     if (!saved)
       return Response.json(
         {
@@ -81,7 +89,9 @@ async function capture(request: Request) {
       { item: saved.item },
       { status: saved.created ? 201 : 200 },
     );
-  } catch {
-    return libraryUnavailable();
+  } catch (error) {
+    return error instanceof WorkspaceError
+      ? workspaceMutationError(error)
+      : libraryUnavailable();
   }
 }

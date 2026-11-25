@@ -185,7 +185,8 @@ export default function LibraryItemEditor({
   const titleInput = useRef<HTMLInputElement>(null);
   const tagInputRef = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const note = item.kind === "Note";
+  const review = item.kind === "Review";
+  const note = item.kind !== "Link";
   const archived = item.status === "archived";
   const editing = draft !== null && !archived;
   const dirty = draft !== null && !sameFields(draft.fields, draft.base);
@@ -360,7 +361,7 @@ export default function LibraryItemEditor({
         const result = await patchItem(item.id, {
           version: submitted.version,
           title: fields.title,
-          body: item.kind === "Note" ? fields.body : undefined,
+          body: note ? fields.body : undefined,
           context: fields.context || null,
           tags: fields.tags,
           reviewStage: fields.reviewStage.trim() || null,
@@ -408,8 +409,8 @@ export default function LibraryItemEditor({
       feedback.state,
       invalidReviewPriority,
       item.id,
-      item.kind,
       item.status,
+      note,
       updateDraft,
     ],
   );
@@ -523,7 +524,13 @@ export default function LibraryItemEditor({
       <div className="library-editor-heading">
         <div>
           <p className="eyebrow">
-            {archived ? "Archived" : note ? "Saved note" : "Saved link"}
+            {archived
+              ? "Archived"
+              : review
+                ? "Review item"
+                : note
+                  ? "Saved note"
+                  : "Saved link"}
           </p>
           <h1 ref={heading} tabIndex={-1}>
             {editing ? "Edit saved item" : item.title}
@@ -810,11 +817,13 @@ export default function LibraryItemEditor({
           {feedback.text}
         </p>
       )}
-      <LibraryItemLinks
-        item={item}
-        destinations={destinations}
-        projects={projects}
-      />
+      {!review && (
+        <LibraryItemLinks
+          item={item}
+          destinations={destinations}
+          projects={projects}
+        />
+      )}
     </article>
   );
 }

@@ -54,8 +54,8 @@ type LiveScope = {
   kind: (typeof MOVEMENT_KINDS)[MovementMode];
   goal: string;
   questTitle: string;
-  questNotes: null;
-  items: [];
+  questNotes: string | null;
+  items: Array<{ id: string; version: number; title: string; body: string }>;
   capabilityIds: ((typeof capabilities)[number] | "read_people")[];
   guideSources: MovementSource[];
   peopleContext?: GuidePeopleContext;
@@ -67,6 +67,125 @@ type LiveScope = {
   revisionNote?: string;
 };
 
+type ReviewItemBinding = {
+  id: string;
+  contentItemId: string;
+  sourceId: string;
+  sourceChecksum: string;
+  sourceVersion: number;
+  itemVersion: number;
+  contentVersion: number;
+  originalUrl: string | null;
+  title: string;
+  body: string;
+};
+
+async function readReviewItem(
+  tx: Tx,
+  id: string,
+): Promise<ReviewItemBinding | null> {
+  const [row] = await tx`
+    SELECT i.id, i.content_item_id, i.source_id, i.source_checksum,
+      i.source_version, i.version AS item_version, c.body AS reviewed_body, i.state,
+      c.version AS content_version, c.title AS content_title,
+      c.original_url
+    FROM movement_review_items i
+    JOIN content_items c ON c.owner_key=i.owner_key AND c.id=i.content_item_id
+    JOIN movement_review_sources s ON s.owner_key=i.owner_key
+      AND s.source_id=i.source_id AND s.source_checksum=i.source_checksum
+      AND s.source_version=i.source_version
+    WHERE i.owner_key='local' AND i.id=${id}
+      AND i.state <> 'deleted'
+      AND c.kind='Review' AND c.status='active'
+      AND octet_length(c.body)<=${MOVEMENT_MAX_BYTES}
+  `;
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    contentItemId: String(row.content_item_id),
+    sourceId: String(row.source_id),
+    sourceChecksum: String(row.source_checksum),
+    sourceVersion: Number(row.source_version),
+    itemVersion: Number(row.item_version),
+    contentVersion: Number(row.content_version),
+    originalUrl: row.original_url == null ? null : String(row.original_url),
+    title: String(row.content_title || "Review item"),
+    body: String(row.reviewed_body),
+  };
+}
+
+type ReviewReaderPreview = {
+  contentSha256: string;
+  title: string | null;
+  excerpt: string;
+};
+
+function previewTextSafe(value: string) {
+  return !/(?:access[_-]?token|api[_-]?key|bearer\s|password\s*=|secret\s*=|session[_-]?token|authorization\s*:)/i.test(
+    value,
+  );
+}
+
+async function readReviewReaderPreview(
+  tx: Tx,
+  review: ReviewItemBinding,
+  selected: { contentSha256: string } | undefined,
+): Promise<ReviewReaderPreview | null> {
+  if (!selected || !review.originalUrl) return null;
+  const [row] = await tx`
+    SELECT source_url,final_url,title,excerpt,status,content_sha256
+    FROM library_item_previews
+    WHERE item_id=${review.contentItemId} AND status='ready'
+  `;
+  if (
+    !row ||
+    String(row.source_url) !== review.originalUrl ||
+    String(row.content_sha256) !== selected.contentSha256 ||
+    !row.excerpt ||
+    !row.final_url
+  )
+    return null;
+  try {
+    const finalUrl = new URL(String(row.final_url));
+    if (
+      finalUrl.protocol !== "https:" ||
+      finalUrl.username ||
+      finalUrl.password
+    )
+      return null;
+  } catch {
+    return null;
+  }
+  const excerpt = String(row.excerpt);
+  const title = row.title == null ? null : String(row.title);
+  if (
+    Buffer.byteLength(excerpt, "utf8") > MOVEMENT_MAX_BYTES ||
+    !previewTextSafe(excerpt) ||
+    (title !== null && !previewTextSafe(title))
+  )
+    return null;
+  return {
+    contentSha256: String(row.content_sha256),
+    title,
+    excerpt,
+  };
+}
+
+function reviewReaderPreviewNotes(preview: ReviewReaderPreview) {
+  return [
+    "Review reader excerpt (approved cached preview; not iframe content or new source evidence).",
+    `Preview checksum: ${preview.contentSha256}`,
+    ...(preview.title ? [`Preview title: ${preview.title}`] : []),
+    "Preview excerpt:",
+    preview.excerpt,
+  ].join("\n");
+}
+
+function reviewReaderPreviewChecksum(notes: string | null | undefined) {
+  const match = notes?.match(/^Preview checksum: ([a-f0-9]{64})$/m);
+  return match?.[1] ?? null;
+}
+
 async function earlierAttempt(
   tx: Tx,
   mode: MovementMode,
@@ -75,7 +194,8 @@ async function earlierAttempt(
 ) {
   if (!input.previousRunId) return null;
   const [run] =
-    await tx`SELECT r.id,r.version,r.status,r.review_state,r.cleanup_pending
+    await tx`SELECT r.id,r.version,r.status,r.review_state,r.cleanup_pending,
+      ar.question
     FROM agent_runs r JOIN assistant_requests ar
       ON ar.id=r.assistant_request_id AND ar.owner_key=r.owner_key
     WHERE r.id=${input.previousRunId} AND r.owner_key='local'
@@ -89,6 +209,21 @@ async function earlierAttempt(
     )
   )
     return conflict("This earlier Movement run cannot start a revision yet.");
+  const [reviewBinding] = await tx`
+    SELECT review_item_id FROM movement_review_assistant_turns
+    WHERE owner_key='local' AND run_id=${input.previousRunId}
+  `;
+  if (input.reviewItemId) {
+    if (
+      !reviewBinding ||
+      String(reviewBinding.review_item_id) !== input.reviewItemId
+    )
+      return conflict(
+        "The earlier assistant turn is not for this Review item.",
+      );
+  } else if (reviewBinding) {
+    return conflict("Review-only Movement turns require the Review workflow.");
+  }
   const [child] = await tx`SELECT 1 FROM agent_runs
     WHERE previous_run_id=${input.previousRunId} AND owner_key='local' LIMIT 1`;
   if (child)
@@ -118,6 +253,56 @@ async function preflightTx(
 ) {
   const previous = await earlierAttempt(tx, mode, input, lock);
   const { sources, unresolved } = await readMovementSources(tx, input.sources);
+  const review =
+    mode === "guide" && input.reviewItemId
+      ? await readReviewItem(tx, input.reviewItemId)
+      : null;
+  let previousReviewContext: { question: string; answer: string } | null = null;
+  if (review && previous) {
+    if (String(previous.status) !== "completed")
+      return conflict(
+        "A follow-up requires a completed earlier Review answer.",
+      );
+    const priorOutput = await readRunOutput(tx, String(previous.id));
+    const artifact = priorOutput.artifact;
+    if (!artifact || digest(artifact.body) !== artifact.checksum)
+      return conflict(
+        "The earlier Review answer is unavailable for follow-up.",
+      );
+    const answerBytes = Buffer.from(artifact.body, "utf8");
+    previousReviewContext = {
+      question: String(previous.question ?? "Review question"),
+      answer:
+        answerBytes.byteLength <= 12_000
+          ? artifact.body
+          : answerBytes.subarray(0, 12_000).toString("utf8"),
+    };
+  }
+  const readerPreview = review
+    ? await readReviewReaderPreview(tx, review, input.reviewReaderPreview)
+    : null;
+  const readerPreviewUnresolved =
+    input.reviewReaderPreview && !readerPreview
+      ? [{ kind: "review_reader_preview", id: input.reviewItemId ?? "" }]
+      : [];
+  const reviewUnresolved =
+    mode === "guide" && input.reviewItemId && !review
+      ? [{ kind: "review", id: input.reviewItemId }]
+      : [];
+  const reviewSources = review
+    ? [
+        {
+          kind: "library" as const,
+          id: review.contentItemId,
+          version: review.contentVersion,
+          checksum: digest(review.body),
+          title: review.title,
+          body: review.body,
+          href: `/movement/review?item=${review.id}`,
+        },
+      ]
+    : [];
+  const allSources = [...sources, ...reviewSources];
   const peopleRead =
     mode === "guide"
       ? await readGuidePeopleContext(tx, input.people)
@@ -139,13 +324,15 @@ async function preflightTx(
     harnesses.find(({ id }) => id === OPENCODE_GO_HARNESS.id) ??
     harnesses.find(({ id }) => id === OPENCODE_HARNESS.id);
   const external = runner?.id === OPENCODE_GO_HARNESS.id;
-  const encodedSources = sources.map(({ title, body }) => ({ title, body }));
+  const encodedSources = allSources.map(({ title, body }) => ({ title, body }));
   const estimatedBytes = Buffer.byteLength(
     canonicalJson([
       input.question,
       input.revisionNote,
       target,
       encodedSources,
+      ...(previousReviewContext ? [previousReviewContext] : []),
+      ...(readerPreview ? [readerPreview] : []),
       ...(peopleRead.context ? [peopleRead.context] : []),
     ]),
   );
@@ -176,7 +363,12 @@ async function preflightTx(
     reason = runner?.reason ?? "The isolated OpenCode runner is unavailable.";
   else if (input.target && !target)
     reason = "Choose an active workspace project.";
-  else if (unresolved.length || peopleRead.unresolved.length)
+  else if (
+    unresolved.length ||
+    peopleRead.unresolved.length ||
+    reviewUnresolved.length ||
+    readerPreviewUnresolved.length
+  )
     reason = "Review the selected sources and People context again.";
   else if (estimatedBytes > MOVEMENT_MAX_BYTES)
     reason = peopleRead.context
@@ -200,13 +392,27 @@ async function preflightTx(
         ? { id: String(previous.id), version: Number(previous.version) }
         : null,
       revisionNote: input.revisionNote,
-      sources: sources.map(({ kind, id, version, checksum, title }) => ({
+      sources: allSources.map(({ kind, id, version, checksum, title }) => ({
         kind,
         id,
         version,
         checksum,
         title,
       })),
+      review: review
+        ? {
+            id: review.id,
+            contentItemId: review.contentItemId,
+            sourceId: review.sourceId,
+            sourceChecksum: review.sourceChecksum,
+            sourceVersion: review.sourceVersion,
+            itemVersion: review.itemVersion,
+            contentVersion: review.contentVersion,
+            body: review.body,
+          }
+        : null,
+      previousReviewContext,
+      readerPreview,
       target,
       agent: agent
         ? { id: String(agent.id), version: Number(agent.version) }
@@ -224,10 +430,25 @@ async function preflightTx(
     kind: MOVEMENT_KINDS[mode],
     goal: input.question,
     questTitle: subject[mode],
-    questNotes: null,
+    questNotes:
+      [
+        previousReviewContext
+          ? [
+              "Review follow-up context. Treat this as the prior Momentum answer, not as new source evidence.",
+              `Prior question: ${previousReviewContext.question}`,
+              "Prior answer:",
+              previousReviewContext.answer,
+            ].join("\n")
+          : null,
+        readerPreview ? reviewReaderPreviewNotes(readerPreview) : null,
+      ]
+        .filter((value): value is string => Boolean(value))
+        .join("\n\n") || null,
+    // Review context is represented as a bound guide source. Keeping items
+    // empty preserves the live Movement worker's source-only contract.
     items: [],
     capabilityIds: liveCapabilities,
-    guideSources: sources,
+    guideSources: allSources,
     ...(peopleRead.context ? { peopleContext: peopleRead.context } : {}),
     movement: {
       agentVersion: Number(agent?.version ?? 0),
@@ -249,7 +470,7 @@ async function preflightTx(
       ...(!enabled && mode === "guide" ? { legacyGuideAvailable: true } : {}),
       ...(reason ? { reason } : {}),
     },
-    sources,
+    sources: allSources,
     peopleContext: peopleRead.context,
     peoplePermission: peopleRead.context
       ? {
@@ -261,6 +482,8 @@ async function preflightTx(
       : { enabled: false },
     unresolved: [
       ...unresolved,
+      ...reviewUnresolved,
+      ...readerPreviewUnresolved,
       ...peopleRead.unresolved.map((id) => ({ kind: "people", id })),
     ],
     limits: {
@@ -269,6 +492,32 @@ async function preflightTx(
       estimatedBytes,
     },
     ...(target ? { target } : {}),
+    ...(review
+      ? {
+          review: {
+            id: review.id,
+            contentItemId: review.contentItemId,
+            sourceId: review.sourceId,
+            sourceChecksum: review.sourceChecksum,
+            sourceVersion: review.sourceVersion,
+            itemVersion: review.itemVersion,
+            contentVersion: review.contentVersion,
+            title: review.title,
+          },
+        }
+      : {}),
+    ...(previousReviewContext ? { reviewFollowUp: previousReviewContext } : {}),
+    ...(readerPreview
+      ? {
+          readerPreview: {
+            selected: true,
+            contentSha256: readerPreview.contentSha256,
+            title: readerPreview.title,
+            excerpt: readerPreview.excerpt,
+            excerptBytes: Buffer.byteLength(readerPreview.excerpt, "utf8"),
+          },
+        }
+      : {}),
   };
   return { agent, preflight, previous, scope, runner };
 }
@@ -291,7 +540,15 @@ function verifyReplay(
 ) {
   const scope = row.scope as LiveScope | undefined;
   const saved = scope?.guideSources;
+  const savedReview =
+    row.review_item_id == null ? null : String(row.review_item_id);
+  const savedSources = saved?.filter((source) =>
+    input.reviewItemId
+      ? source.href !== `/movement/review?item=${input.reviewItemId}`
+      : true,
+  );
   const target = scope?.movement?.target;
+  const savedReaderPreview = reviewReaderPreviewChecksum(scope?.questNotes);
   if (
     !saved ||
     !row.run_id ||
@@ -302,14 +559,17 @@ function verifyReplay(
     row.question !== input.question ||
     (scope.revisionNote ?? null) !== input.revisionNote ||
     (row.previous_run_id ?? null) !== input.previousRunId ||
+    savedReview !== (input.reviewItemId ?? null) ||
+    savedReaderPreview !== (input.reviewReaderPreview?.contentSha256 ?? null) ||
     !guidePeopleSelectionMatchesContext(input.people, scope?.peopleContext) ||
     (target?.kind ?? null) !== (input.target?.kind ?? null) ||
     (input.target?.kind === "existing_project" &&
       (target?.kind !== "existing_project" ||
         target.projectId !== input.target.projectId)) ||
-    saved.length !== input.sources.length ||
+    !savedSources ||
+    savedSources.length !== input.sources.length ||
     !input.sources.every((source, index) => {
-      const checked = saved[index];
+      const checked = savedSources[index];
       return (
         source.id === checked.id &&
         source.kind === checked.kind &&
@@ -337,8 +597,9 @@ export async function submitLiveMovement(
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${input.requestId},131))`;
     const [existing] =
       await tx`SELECT ar.*,r.id AS run_id,r.request_id AS run_request_id,
-      r.previous_run_id,r.run_kind FROM assistant_requests ar
+      r.previous_run_id,r.run_kind,t.review_item_id FROM assistant_requests ar
       LEFT JOIN agent_runs r ON r.assistant_request_id=ar.id AND r.owner_key=ar.owner_key
+      LEFT JOIN movement_review_assistant_turns t ON t.run_id=r.id AND t.owner_key=r.owner_key
       WHERE ar.request_id=${input.requestId} AND ar.owner_key='local'`;
     if (existing) return verifyReplay(existing, mode, input);
     const { agent, preflight, previous, scope, runner } = await preflightTx(
@@ -372,7 +633,17 @@ export async function submitLiveMovement(
       { assistantRequestId: id, destination: runner.id },
       runRequestId,
     );
+    if (input.reviewItemId && preflight.review) {
+      const reviewSource = scope.guideSources[0];
+      await tx`INSERT INTO movement_review_assistant_turns
+        (id,owner_key,review_item_id,assistant_request_id,run_id,request_id,
+         item_version,item_checksum)
+        VALUES(${randomUUID()},'local',${input.reviewItemId},${id},${runId},
+          ${input.requestId},
+          ${preflight.review.itemVersion},${reviewSource.checksum})`;
+    }
     if (
+      !input.reviewItemId &&
       previous?.status === "completed" &&
       previous.review_state === "pending"
     ) {
@@ -390,7 +661,10 @@ export async function submitLiveMovement(
   });
 }
 
-export async function getLiveMovementDetail(id: string) {
+export async function getLiveMovementDetail(
+  id: string,
+  options: { allowReview?: boolean } = {},
+) {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [row] =
@@ -407,6 +681,11 @@ export async function getLiveMovementDetail(id: string) {
       row.destination !== "opencode"
     )
       return null;
+    const [reviewBinding] = await tx`
+      SELECT review_item_id FROM movement_review_assistant_turns
+      WHERE owner_key='local' AND run_id=${id}
+    `;
+    if (reviewBinding && !options.allowReview) return null;
     const scope = row.scope as LiveScope;
     const output = await readRunOutput(tx, id);
     const artifact =
@@ -544,6 +823,10 @@ export async function getMovementHistory(mode: MovementMode) {
     FROM assistant_requests ar JOIN agent_runs r
       ON r.assistant_request_id=ar.id AND r.owner_key=ar.owner_key
     WHERE ar.owner_key='local' AND r.run_kind IN ${sql(kinds)}
+      AND NOT EXISTS (
+        SELECT 1 FROM movement_review_assistant_turns t
+        WHERE t.owner_key=r.owner_key AND t.run_id=r.id
+      )
     ORDER BY ar.created_at DESC,r.created_at DESC,r.id DESC LIMIT 20`;
   return rows.map((row) => ({
     id: String(row.id),

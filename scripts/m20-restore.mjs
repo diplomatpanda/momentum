@@ -16,6 +16,7 @@ import {
   readGalleryOccurrenceRows,
 } from "./m24-gallery-occurrence-storage.mjs";
 import {
+  MOVEMENT_REVIEW_TABLES,
   REVIEWED_IMPORT_TABLES,
   splitReviewedImportMigrations,
 } from "./vault/reviewed-migrations.mjs";
@@ -144,6 +145,7 @@ const INTERACTIONS_PUBLIC_TABLES = [
   "person_relationship_removals",
 ];
 const FOLLOW_UP_PUBLIC_TABLES = ["person_follow_up_actions"];
+const MOVEMENT_REVIEW_PUBLIC_TABLES = [...MOVEMENT_REVIEW_TABLES];
 const FOLLOW_UP_GUARD_TRIGGERS = [
   "m25_legacy_follow_up_guard",
   "m25_legacy_snapshot_follow_up_guard",
@@ -980,8 +982,11 @@ export async function assertDisposableDestination(
   if (!attestation)
     throw new Error("disposable restore attestation is missing or stale");
   const migrations = await tx`SELECT id FROM schema_migrations ORDER BY id`;
-  const { base: migrationIds, reviewed: hasReviewedImportSchema } =
-    splitReviewedImportMigrations(migrations.map((row) => String(row.id)));
+  const {
+    base: migrationIds,
+    reviewed: hasReviewedImportSchema,
+    movementReview: hasMovementReviewSchema,
+  } = splitReviewedImportMigrations(migrations.map((row) => String(row.id)));
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
   );
@@ -1176,6 +1181,7 @@ export async function assertDisposableDestination(
     ...(hasImportedGallerySchema ? ["content_item_gallery_occurrences"] : []),
     ...(hasFollowUpSchema ? FOLLOW_UP_PUBLIC_TABLES : []),
     ...(hasReviewedImportSchema ? REVIEWED_IMPORT_TABLES : []),
+    ...(hasMovementReviewSchema ? MOVEMENT_REVIEW_PUBLIC_TABLES : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -1269,6 +1275,22 @@ export async function assertDisposableDestination(
     if (importState?.present !== false)
       throw new Error(
         "destination contains reviewed vault state outside the portable restore contract",
+      );
+  }
+  if (hasMovementReviewSchema) {
+    const [reviewState] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM movement_review_sources
+        UNION ALL SELECT 1 FROM movement_review_items
+        UNION ALL SELECT 1 FROM movement_review_action_receipts
+        UNION ALL SELECT 1 FROM movement_review_conversions
+        UNION ALL SELECT 1 FROM movement_review_assistant_turns
+        UNION ALL SELECT 1 FROM movement_review_tombstones
+      ) AS present
+    `;
+    if (reviewState?.present !== false)
+      throw new Error(
+        "destination contains Movement Review state outside the portable restore contract",
       );
   }
   if (hasPortfolioSchema) {
@@ -2074,6 +2096,11 @@ async function assertCliSelectedProfile(manifest) {
     await import("./m20-accepted-import-profile.mjs");
   if (manifest.profileId === ACCEPTED_IMPORT_PROFILE_ID)
     return "momentum_m20_vault_cli";
+  if (
+    manifest.profileVersion === 2 &&
+    (manifest.selection.reviewItemIds || manifest.selection.reviewSourceIds)
+  )
+    return "momentum_m20_review_cli";
   const { assertCollectionSelection } =
     await import("./m23-collection-recovery.mjs");
   assertCollectionSelection(manifest.selection);

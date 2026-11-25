@@ -23,7 +23,7 @@ function reference(row: Row): LibraryReference {
 
 async function lockLibraryItem(tx: Tx, itemId: string) {
   const item =
-    await tx`SELECT id,title,status FROM content_items WHERE id=${itemId} FOR UPDATE`;
+    await tx`SELECT id,title,status,kind FROM content_items WHERE id=${itemId} FOR UPDATE`;
   if (!item[0]) throw new WorkspaceError("Library item not found.", 404);
   return item[0];
 }
@@ -137,6 +137,11 @@ export async function setWorkspaceLinkInTransaction(
   input: WorkspaceLinkInput,
 ) {
   const item = await lockLibraryItem(tx, input.itemId);
+  if (input.linked && item.kind === "Review")
+    throw new WorkspaceError(
+      "Convert the Review item from Movement first.",
+      409,
+    );
   const destination = await lockDestination(
     tx,
     input.kind,
@@ -183,6 +188,8 @@ export async function convertLibraryItemToQuest(input: {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     const item = await lockLibraryItem(tx, input.itemId);
+    if (item.kind === "Review")
+      throw new WorkspaceError("Make this task from Movement Review.", 409);
     const existing =
       await tx`SELECT * FROM quests WHERE source_item_id=${input.itemId} FOR UPDATE`;
     if (existing[0]) return { quest: mapQuestRow(existing[0]), created: false };

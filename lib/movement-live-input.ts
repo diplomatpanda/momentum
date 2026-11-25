@@ -19,6 +19,9 @@ export type LiveMovementInput = {
   revisionNote: string | null;
   preflightFingerprint?: string;
   people?: GuidePeopleSelection | null;
+  /** Set only by the dedicated Review assistant route. */
+  reviewItemId?: string;
+  reviewReaderPreview?: { contentSha256: string };
 };
 
 const hash = /^[a-f0-9]{64}$/;
@@ -55,6 +58,7 @@ function targetFrom(mode: MovementMode, value: unknown): MovementTarget | null {
 export function readLiveMovementInput(
   mode: MovementMode,
   value: unknown,
+  options: { allowReviewItem?: boolean } = {},
 ): LiveMovementInput {
   const input = record(value, [
     "destination",
@@ -66,6 +70,8 @@ export function readLiveMovementInput(
     "revisionNote",
     "preflightFingerprint",
     "people",
+    ...(options.allowReviewItem ? ["reviewItemId"] : []),
+    ...(options.allowReviewItem ? ["reviewReaderPreview"] : []),
   ]);
   if (input.destination !== "opencode" || !isItemId(input.requestId))
     return invalid("Provide the reviewed OpenCode destination and request ID.");
@@ -133,6 +139,18 @@ export function readLiveMovementInput(
       !hash.test(input.preflightFingerprint))
   )
     return invalid("The reviewed Movement scope is invalid.");
+  if (options.allowReviewItem && !isItemId(input.reviewItemId))
+    return invalid("Provide a valid Review item.");
+  let reviewReaderPreview: { contentSha256: string } | undefined;
+  if (options.allowReviewItem && input.reviewReaderPreview !== undefined) {
+    const preview = record(input.reviewReaderPreview, ["contentSha256"]);
+    if (
+      typeof preview.contentSha256 !== "string" ||
+      !hash.test(preview.contentSha256)
+    )
+      return invalid("The selected Review reader preview is invalid.");
+    reviewReaderPreview = { contentSha256: preview.contentSha256 };
+  }
   return {
     requestId: input.requestId.toLowerCase(),
     question:
@@ -152,5 +170,9 @@ export function readLiveMovementInput(
         ? input.preflightFingerprint
         : undefined,
     people,
+    ...(options.allowReviewItem && isItemId(input.reviewItemId)
+      ? { reviewItemId: input.reviewItemId.toLowerCase() }
+      : {}),
+    ...(reviewReaderPreview ? { reviewReaderPreview } : {}),
   };
 }

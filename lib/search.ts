@@ -1,12 +1,14 @@
 import { searchContentItems } from "./db/library";
 import { getDb } from "./db/client";
+import type { LibraryContentKind } from "./library-kinds";
 
-export type SearchType = "all" | "note" | "link" | "project" | "quest";
+export type SearchType =
+  "all" | Lowercase<LibraryContentKind> | "project" | "quest";
 
 export type LibrarySearchResult = {
   id: string;
   title: string;
-  kind: "Note" | "Link";
+  kind: LibraryContentKind;
   status: "active" | "archived";
   tags: string[];
   updatedAt: string;
@@ -81,7 +83,9 @@ export async function searchLibrary(options: {
       ? "Note"
       : options.type === "link"
         ? "Link"
-        : undefined;
+        : options.type === "review"
+          ? "Review"
+          : undefined;
   const limit = options.limit ?? 10;
   const rows = await searchContentItems({
     query,
@@ -93,7 +97,7 @@ export async function searchLibrary(options: {
   const selected = rows.slice(0, limit).map((item) => ({
     id: item.id,
     title: item.title,
-    kind: item.kind as "Note" | "Link",
+    kind: item.kind as LibraryContentKind,
     status: item.status as "active" | "archived",
     tags: item.tags,
     updatedAt: item.updatedAt.toISOString(),

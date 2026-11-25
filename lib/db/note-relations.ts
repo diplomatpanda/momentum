@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { getDb } from "./client";
 import {
   contentItems,
@@ -130,7 +130,11 @@ async function assertWritableRelation(input: CreateNoteRelationInput) {
     .select({ id: contentItems.id })
     .from(contentItems)
     .where(
-      and(inArray(contentItems.id, ids), eq(contentItems.ownerKey, "local")),
+      and(
+        inArray(contentItems.id, ids),
+        eq(contentItems.ownerKey, "local"),
+        ne(contentItems.kind, "Review"),
+      ),
     );
   if (rows.length !== ids.length)
     throw new Error("Every note relation item must belong to the local owner.");

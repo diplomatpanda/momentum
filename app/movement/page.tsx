@@ -39,6 +39,11 @@ export default async function MovementPage({
         eyebrow="Workspace guide"
         title="Movement"
         description="Ask one grounded question using only the Momentum records you select."
+        action={
+          <Link className="secondary-button" href="/movement/review">
+            Review imported records
+          </Link>
+        }
       />
       <MovementWorkspace
         initialRequests={requests}

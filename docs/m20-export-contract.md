@@ -121,3 +121,11 @@ only two checksum-addressed byte files.
 `createSyntheticGroupingFixture()` and
 `exportSyntheticGroupingFixture()` exercise the optional quest grouping
 projection without reading a live workspace.
+
+### Movement Review profile
+
+An owner-selected Movement Review export sets `profileVersion: 2` and uses
+the `momentum.movement-review` profile group by selecting `reviewItemIds` or
+`reviewSourceIds`. Its closure retains source checksums and authored
+positions, action receipts, conversions, and review-only assistant turns. The
+default v1 profile remains unchanged and does not silently claim review rows.

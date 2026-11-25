@@ -8,7 +8,14 @@ import { withServerTiming } from "../../../lib/server-timing";
 
 export const dynamic = "force-dynamic";
 
-const types = new Set<SearchType>(["all", "note", "link", "project", "quest"]);
+const types = new Set<SearchType>([
+  "all",
+  "note",
+  "link",
+  "review",
+  "project",
+  "quest",
+]);
 
 export async function GET(request: Request) {
   return withServerTiming("search", () => search(request));
@@ -20,7 +27,7 @@ async function search(request: Request) {
   const type = (params.get("type") ?? "all").toLowerCase() as SearchType;
   if (!types.has(type))
     return Response.json(
-      { error: "Type must be all, note, link, project, or quest." },
+      { error: "Choose all, note, link, review, project, or quest." },
       { status: 400 },
     );
   let tag: string | undefined;
@@ -41,7 +48,7 @@ async function search(request: Request) {
   const includeArchived = params.get("includeArchived") === "true";
   const workspaceType = type === "project" || type === "quest";
   const [library, workspace] = await Promise.allSettled([
-    !workspaceType && (query || tag)
+    !workspaceType && (query || tag || type === "review")
       ? searchLibrary({ query, type, tag, includeArchived })
       : { library: [], limited: false },
     (workspaceType || type === "all") && query && !tag

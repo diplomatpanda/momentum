@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium } from "@playwright/test";
+import { seedMovementReviewArchive } from "../tests/movement-review-archive-fixture.mjs";
 
 const integration = process.argv.includes("--integration");
 const env = Object.fromEntries(
@@ -71,6 +72,16 @@ async function integrationChecks() {
     npm("run", "test:storage");
     npm("run", "test:movement");
     npm("run", "test:worker");
+    node(["--test", "tests/m20-movement-review-recovery.test.mjs"], {
+      MOMENTUM_M20_FIXTURE_SERVICE: "1",
+    });
+    node([
+      "--experimental-strip-types",
+      "--test",
+      "tests/movement-review-purge.test.mjs",
+      "tests/movement-review-schema.test.mjs",
+      "tests/movement-review-assistant-db.test.mjs",
+    ]);
     node([
       "--test",
       "tests/vault-reviewed-authority-db.test.mjs",
@@ -87,10 +98,12 @@ async function integrationChecks() {
     ]);
 
     assetRoot = await mkdtemp(join(tmpdir(), "momentum-verify-assets-"));
+    await seedMovementReviewArchive(assetRoot);
     const browserEnv = {
       DATABASE_URL: url,
       TEST_DATABASE_URL: url,
       MOMENTUM_ASSET_ROOT: assetRoot,
+      MOMENTUM_REVIEW_SOURCE_FIXTURE: "1",
       M13_RECURRENCE_LIVE: "1",
       MOMENTUM_M23_GENERATED_SCHEMA_TEST: "1",
       MOMENTUM_FOLLOW_UP_TIME_ZONE: "America/New_York",
@@ -189,6 +202,9 @@ try {
       "--test",
       "tests/m25-guide-people-policy.test.mjs",
       "tests/m25-guide-people-live.test.mjs",
+      "tests/movement-review-import.test.mjs",
+      "tests/movement-review-reader.test.mjs",
+      "tests/movement-review-assistant-contract.test.mjs",
     ]);
     console.log(
       "Skipped database, production web build, and browser checks. Run npm run verify:integration for those checks.",

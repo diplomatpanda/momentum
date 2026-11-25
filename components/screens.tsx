@@ -521,7 +521,8 @@ export function CrewScreen({
   );
 }
 
-type LibraryTab = "Discover" | "Browse" | "Notes" | "Archived" | "People";
+type LibraryTab =
+  "Discover" | "Browse" | "Notes" | "Review" | "Archived" | "People";
 
 export function LibraryScreen({
   onOpenItem,
@@ -558,6 +559,7 @@ export function LibraryScreen({
   const tab =
     savedTab ?? selectedTab ?? (captures.length ? "Browse" : "Discover");
   const tabs: LibraryTab[] = ["Browse", "Notes", "Archived"];
+  if (realOnly) tabs.splice(2, 0, "Review");
   if (!realOnly || includeDiscover) tabs.unshift("Discover");
   if (realOnly) tabs.push("People");
   const selectTab = (value: LibraryTab) => {
@@ -600,9 +602,11 @@ export function LibraryScreen({
               ? capture.kind === "Note"
               : !/^https?:\/\//i.test(capture.text.trim()),
           )
-        : tab === "Archived"
-          ? archived
-          : [];
+        : tab === "Review"
+          ? captures.filter((capture) => capture.kind === "Review")
+          : tab === "Archived"
+            ? archived
+            : [];
   return (
     <>
       <ScreenHeading
@@ -758,7 +762,9 @@ export function LibraryScreen({
                     {realOnly
                       ? capture.kind === "Link"
                         ? "Saved link"
-                        : "Saved note"
+                        : capture.kind === "Review"
+                          ? "Review item"
+                          : "Saved note"
                       : "Demo capture"}
                   </span>
                   <h2>{capture.title ?? capture.text}</h2>

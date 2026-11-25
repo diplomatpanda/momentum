@@ -16,10 +16,11 @@ Desktop: sidebar with Hideout, Quests, Crew, Library; top search, quick capture.
    - Crew — Recruit & assign
    - Library — Notes & saved links
    - Workshop — Tools & permissions
-3. Primary "Next quest" card with Resume.
-4. "At camp": at most three outstanding items, ordered: approval needed, blocked runs, available task.
-5. Compact crew activity; one current milestone trail; optional collapsed Library suggestion.
-6. Empty state shows one capture affordance plus one create-project action. No task pressure.
+3. Collapsed **Quick actions** beneath the camp buttons includes **Start reviewing**.
+4. Primary "Next quest" card with Resume.
+5. "At camp": at most three outstanding items, ordered: approval needed, blocked runs, available task.
+6. Compact crew activity; one current milestone trail; optional collapsed Library suggestion.
+7. Empty state shows one capture affordance plus one create-project action. No task pressure.
 
 ## Quests / Projects
 
@@ -45,11 +46,24 @@ Desktop: sidebar with Hideout, Quests, Crew, Library; top search, quick capture.
 
 ## Library
 
-- Tabs: Discover / Browse / Notes / Archived.
+- Tabs include Discover, Browse, Notes, Review and Archived.
 - Rich but compact cards with type, original link, user notes, optional preview.
 - Search + filters by tag/type/status, note edits with autosave, and project link picker.
 - Archive and Restore are reversible; deletion asks for confirmation and is not present in the basic review queue.
 - Discover shows one item, a relevance reason, and Keep / Explore / Make quest / Skip / Archive.
+
+## Movement Review
+
+Capture a Review item or send an existing Library item to the Review inbox.
+Copy an Obsidian list after inspecting a preview of the ordered entries and
+its checked and unresolved items. The queue shows one item at a time, with
+access to pending, kept, deferred and archived items.
+
+Keep or defer an item, or review what will be created as a note, task or
+project. Delete offers Undo and a deadline for restoring the item. The
+Reader offers an explicit preview action and a link to the original.
+Review the data and provider before sending a summary request or a follow-up
+to Movement.
 
 ## Responsive states
 

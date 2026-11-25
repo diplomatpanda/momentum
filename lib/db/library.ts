@@ -1,6 +1,7 @@
 import { eq, or, and, desc, sql } from "drizzle-orm";
 import { getDb } from "./client";
 import { contentItems, type ContentItem } from "./schema";
+import type { LibraryContentKind } from "../library-kinds";
 
 export type ContentItemStatus = "active" | "archived";
 export type ContentItemStatusFilter = ContentItemStatus | "all";
@@ -59,6 +60,7 @@ export async function createContentItem(input: CreateContentInput) {
     .limit(1);
   if (
     !previous ||
+    previous.kind !== row.kind ||
     (previous.originalBody ?? previous.body) !== text ||
     (previous.originalBody === null
       ? previous.userComment
@@ -110,7 +112,7 @@ export async function listContentItems(
 export async function searchContentItems(options: {
   query?: string;
   statusFilter?: ContentItemStatusFilter;
-  kind?: "Note" | "Link";
+  kind?: LibraryContentKind;
   tag?: string;
   limit?: number;
 }) {
@@ -252,6 +254,11 @@ export async function setContentItemStatus(
   const { db } = getDb();
   const current = await getContentItem(id, "all");
   if (!current) return null;
+  if (current.kind === "Review") {
+    const { setMovementReviewLibraryStatus } =
+      await import("./movement-review");
+    return setMovementReviewLibraryStatus(id, version, status);
+  }
   if (current.status === status && current.version === version)
     return { item: current, conflict: false };
   if (current.version !== version)
@@ -291,6 +298,11 @@ export async function setContentItemStatus(
 
 export async function archiveContentItem(id: string) {
   const { db } = getDb();
+  const current = await getContentItem(id, "all");
+  if (current?.kind === "Review") {
+    const result = await setContentItemStatus(id, current.version, "archived");
+    return result && !result.conflict ? result.item : null;
+  }
   const now = new Date();
   const rows = await db
     .update(contentItems)

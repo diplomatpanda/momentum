@@ -1,5 +1,7 @@
 "use client";
 
+import type { CaptureKind, LibraryContentKind } from "./library-kinds";
+
 /**
  * A very small, browser-only outbox for capture requests.
  *
@@ -14,6 +16,7 @@ export type CaptureOutboxRecord = {
   requestId: string;
   text: string;
   context?: string;
+  kind?: CaptureKind;
   createdAt: number;
   status: CaptureOutboxStatus;
   lastError?: string;
@@ -21,7 +24,7 @@ export type CaptureOutboxRecord = {
 
 type CaptureRequest = Pick<
   CaptureOutboxRecord,
-  "requestId" | "text" | "context"
+  "requestId" | "text" | "context" | "kind"
 >;
 
 export type CaptureLibraryItem = {
@@ -29,7 +32,7 @@ export type CaptureLibraryItem = {
   body: string;
   userComment: string | null;
   title: string;
-  kind: "Note" | "Link";
+  kind: LibraryContentKind;
   version: number;
 };
 
@@ -157,7 +160,9 @@ export async function enqueueCapture(record: CaptureRequest) {
   await changeRecord(record.requestId, (existing) => {
     if (
       existing &&
-      (existing.text !== record.text || existing.context !== record.context)
+      (existing.text !== record.text ||
+        existing.context !== record.context ||
+        existing.kind !== record.kind)
     )
       throw new CaptureOutboxConflictError();
     return existing ?? { ...record, createdAt: Date.now(), status: "pending" };
@@ -214,6 +219,7 @@ async function sendCapture(record: CaptureRequest): Promise<CaptureResponse> {
         requestId: record.requestId,
         text: record.text,
         context: record.context,
+        kind: record.kind,
       }),
       signal: AbortSignal.timeout(10_000),
     });
