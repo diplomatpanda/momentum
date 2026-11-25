@@ -76,7 +76,11 @@ test("the vault API filters real originals, previews inert text, and downloads e
       },
       index: {
         version: 1,
-        files: files.map(({ bytes: _bytes, ...entry }) => entry),
+        files: files.map(({ path, family, libraryId }) => ({
+          path,
+          family,
+          ...(libraryId ? { libraryId } : {}),
+        })),
       },
     });
 
