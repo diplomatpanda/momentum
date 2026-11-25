@@ -33,17 +33,12 @@ its own review state. The Coordinator requires an explicit selection preview,
 acceptance, and apply command before it changes workspace records. See the
 [review decision](docs/adr/0029-movement-live-review.md).
 
-Movement Review's Generate summary action uses the Guide pipeline with a
-dedicated turn bound to one Review item and its version. It sends the item's
-text and includes a cached Reader excerpt when one is available. The worker
-rechecks the item, excerpt checksum, and approvals before dispatch. When
-Movement has the **Field Glass** grant, the worker sends only the Review item
-title to the isolated search service, saves its bounded result and checksum in
-the run event history, and supplies that result as untrusted evidence. The
-assistant must link web-derived claims to result URLs and cite the Review item
-with its normal source marker. Without Field Glass the summary uses only the
-item and saved excerpt. Temporary browser frames stay outside the request
-context.
+The server retains a scoped Guide pipeline for Review-item research, with
+source/version checks, optional Field Glass web search, bounded run history,
+and the normal approval rules. The Review page currently exposes no assistant
+card or controls; item reading, text previews, and workspace conversion remain
+available there. Any future UI must use the existing scoped API and disclose
+external search before dispatch.
 
 ## Adapter contract
 

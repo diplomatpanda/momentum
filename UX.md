@@ -67,11 +67,6 @@ Keep or defer an item, or review what will be created as a note, task or
 project. Delete offers Undo and a deadline for restoring the item. A saved
 text excerpt appears inline when available and loads automatically from a
 linked public HTTPS page when the item opens.
-Generate summary sends this item and its saved text preview, when available,
-to the configured Movement assistant. With Field Glass enabled, Momentum also
-sends the item title to public web search and supplies bounded search results
-to the assistant. Its response appears below the button with links for web
-claims. Review text and page content are not sent to the search provider.
 
 ## Responsive states
 
