@@ -28,13 +28,26 @@ test.describe("Movement review", () => {
         }),
       });
     });
-    await page.route("**/api/movement/review/review-1/assistant", (route) =>
-      route.fulfill({
-        status: 200,
+    await page.route("**/api/movement/review/review-1/assistant", (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ turns: [] }),
+        });
+      return route.fulfill({
+        status: 201,
         contentType: "application/json",
-        body: JSON.stringify({ history: [] }),
-      }),
-    );
+        body: JSON.stringify({
+          request: {
+            id: "assistant-request-1",
+            question:
+              "Summarize this Review item in three bullets and suggest one next step.",
+          },
+          run: { id: "summary-run-1", status: "queued" },
+        }),
+      });
+    });
     await page.route("**/api/movement/review/review-1/reader", (route) =>
       route.fulfill({
         status: 200,
@@ -120,10 +133,57 @@ test.describe("Movement review", () => {
     ).toBeVisible();
   });
 
-  test("supports keyboard-friendly assistant preflight and no overflow on mobile", async ({
+  test("loads a missing linked-page preview automatically", async ({
+    page,
+  }) => {
+    const refreshRequests: Record<string, unknown>[] = [];
+    await page.unroute("**/api/movement/review/review-1/reader");
+    await page.route("**/api/movement/review/review-1/reader", (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({
+          json: {
+            reader: {
+              mode: "fallback",
+              url: null,
+              openUrl: "https://example.com/garden",
+              fallbackUrl: "/library/content-1",
+            },
+            preview: { status: "missing", excerpt: null },
+          },
+        });
+      refreshRequests.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: {
+          reader: {
+            mode: "fallback",
+            url: null,
+            openUrl: "https://example.com/garden",
+            fallbackUrl: "/library/content-1",
+          },
+          preview: {
+            status: "ready",
+            excerpt: "Text fetched from the linked page.",
+            contentSha256: "d".repeat(64),
+          },
+        },
+      });
+    });
+    await page.goto("/movement/review?item=review-1");
+    await expect(
+      page.getByText("Text fetched from the linked page."),
+    ).toBeVisible();
+    expect(refreshRequests[0]).toMatchObject({ action: "refresh" });
+    expect(refreshRequests[0].requestId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i,
+    );
+  });
+
+  test("generates a source-bound summary and shows the completed response", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 393, height: 844 });
+    const checksum = "b".repeat(64);
+    let historyCalls = 0;
     await page.route(
       "**/api/movement/review/review-1/assistant/preflight",
       (route) =>
@@ -149,12 +209,70 @@ test.describe("Movement review", () => {
           }),
         }),
     );
+    let submitted: Record<string, unknown> | null = null;
+    await page.route("**/api/movement/review/review-1/assistant", (route) => {
+      if (route.request().method() === "POST") {
+        submitted = route.request().postDataJSON();
+        return route.fulfill({
+          status: 201,
+          contentType: "application/json",
+          body: JSON.stringify({
+            request: {
+              id: "assistant-request-1",
+              question:
+                "Summarize this Review item in three bullets and suggest one next step.",
+            },
+            run: { id: "summary-run-1", status: "queued" },
+          }),
+        });
+      }
+      historyCalls += 1;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          turns:
+            historyCalls === 1
+              ? []
+              : [
+                  {
+                    run: { id: "summary-run-1", status: "completed" },
+                    request: {
+                      question:
+                        "Summarize this Review item in three bullets and suggest one next step.",
+                    },
+                    artifact: {
+                      body: "• The key point is clear. [source 1]\n• One detail needs review. [source 1]\n• Next, make a short task. [source 1] [Garden planting guide](https://example.com/garden-guide)",
+                    },
+                    createdAt: "2026-11-25T12:00:00.000Z",
+                  },
+                ],
+        }),
+      });
+    });
     await page.goto("/movement/review");
-    await page.getByLabel("Question").fill("What is the useful next step?");
-    await page.getByRole("button", { name: "Check question" }).click();
+    await expect(page.getByText("A concise fixture preview.")).toBeVisible();
+    const button = page.getByRole("button", { name: "Generate summary" });
+    await button.focus();
+    await button.press("Enter");
+    await expect
+      .poll(() => submitted)
+      .toMatchObject({
+        question:
+          "Summarize this Review item in three bullets and suggest one next step.",
+        reviewReaderPreview: { contentSha256: checksum },
+        preflightFingerprint: "a".repeat(64),
+      });
     await expect(
-      page.getByText("Ready to send the reviewed context."),
-    ).toBeVisible();
+      page.getByRole("region", { name: "Summary response" }),
+    ).toContainText("The key point is clear.");
+    await expect(
+      page.getByRole("link", { name: "Garden planting guide" }),
+    ).toHaveAttribute("target", "_blank");
+    await expect(page.getByLabel("Question")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Ask assistant" }),
+    ).toHaveCount(0);
     await expect
       .poll(() =>
         page.evaluate(
@@ -168,27 +286,9 @@ test.describe("Movement review", () => {
     expect(scan.violations.map(({ id }) => id)).toEqual([]);
   });
 
-  test("requires a fresh disclosure after adding a text preview", async ({
+  test("fails closed when the assistant preflight is unavailable", async ({
     page,
   }) => {
-    const checksum = "b".repeat(64);
-    await page.route("**/api/movement/review/review-1/reader", (route) =>
-      route.fulfill({
-        json: {
-          reader: {
-            mode: "fallback",
-            url: null,
-            openUrl: item.originalUrl,
-            fallbackUrl: "/library/content-1",
-          },
-          preview: {
-            status: "ready",
-            excerpt: "A short fixture excerpt.",
-            contentSha256: checksum,
-          },
-        },
-      }),
-    );
     await page.route(
       "**/api/movement/review/review-1/assistant/preflight",
       (route) =>
@@ -196,33 +296,24 @@ test.describe("Movement review", () => {
           json: {
             preflight: {
               fingerprint: "a".repeat(64),
-              destination: { name: "OpenCode Go", available: true },
-            },
-            disclosure: {
-              destination: { name: "OpenCode Go", available: true },
+              destination: {
+                available: false,
+                name: "OpenCode Go",
+                reason: "OpenCode Go is disconnected.",
+              },
             },
           },
         }),
     );
     await page.goto("/movement/review");
-    await page.getByLabel("Question").fill("Summarize this item.");
-    const checked = page.getByRole("button", { name: "Check question" });
-    const ask = page.getByRole("button", { name: "Ask assistant" });
-    await checked.click();
-    await expect(ask).toBeEnabled();
-    await page
-      .getByRole("checkbox", { name: "Include the text preview" })
-      .check();
-    await expect(ask).toBeDisabled();
-    const nextCheck = page.waitForRequest(
-      "**/api/movement/review/review-1/assistant/preflight",
-    );
-    await checked.click();
-    expect((await nextCheck).postDataJSON().reviewReaderPreview).toEqual({
-      contentSha256: checksum,
-    });
-    await expect(page.getByText("The text preview shown above")).toBeVisible();
-    await expect(ask).toBeEnabled();
+    await page.getByRole("button", { name: "Generate summary" }).click();
+    await expect(page.getByText("OpenCode Go is disconnected.")).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Summary response" }),
+    ).toContainText("Your summary will appear here.");
+    await expect(
+      page.getByRole("button", { name: "Generate summary" }),
+    ).toBeEnabled();
   });
 
   test("archives with an undo path", async ({ page }) => {

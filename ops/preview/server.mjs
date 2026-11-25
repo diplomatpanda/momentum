@@ -8,6 +8,8 @@ import { pathToFileURL } from "node:url";
 const BODY_LIMIT = 512 * 1024;
 const REQUEST_LIMIT = 10 * 1024;
 const DEADLINE_MS = 5000;
+const SEARCH_DEADLINE_MS = 12_000;
+const SEARCH_OUTPUT_LIMIT = 8_000;
 const REDIRECTS = 2;
 const reserved = new BlockList();
 // IANA special-purpose address registries, plus IPv4 multicast/reserved.
@@ -88,7 +90,10 @@ export function previewTarget(source, allowedHosts) {
     )
   )
     throw new Error("invalid_url");
-  if (!allowedHosts.has(hostname)) throw new Error("host_not_allowed");
+  // `*` is an explicit opt-in for any public HTTPS host. DNS resolution and
+  // every redirect are still checked against the public-address boundary.
+  if (!allowedHosts.has("*") && !allowedHosts.has(hostname))
+    throw new Error("host_not_allowed");
   url.hostname = hostname;
   url.hash = "";
   return url;
@@ -263,13 +268,114 @@ export async function fetchPublicPreview(
   return failure("http_error");
 }
 
+/** Search through the fixed public Exa MCP endpoint; no caller URL is fetched. */
+export async function searchPublicWeb(query, signal, fetcher = fetch) {
+  const normalized = query
+    .trim()
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .slice(0, 300);
+  if (!normalized) return { ok: false, code: "invalid_query" };
+  const bounded = AbortSignal.any([
+    signal,
+    AbortSignal.timeout(SEARCH_DEADLINE_MS),
+  ]);
+  try {
+    const response = await fetcher("https://mcp.exa.ai/mcp", {
+      method: "POST",
+      redirect: "error",
+      signal: bounded,
+      headers: {
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "web_search_exa",
+          arguments: {
+            query: normalized,
+            type: "auto",
+            numResults: 5,
+            livecrawl: "fallback",
+            contextMaxCharacters: SEARCH_OUTPUT_LIMIT,
+          },
+        },
+      }),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return { ok: false, code: "search_unavailable" };
+    }
+    const reader = response.body?.getReader();
+    if (!reader) return { ok: false, code: "search_unavailable" };
+    const chunks = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > 64 * 1024) {
+          await reader.cancel();
+          return { ok: false, code: "search_too_large" };
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const raw = Buffer.concat(
+      chunks.map((chunk) => Buffer.from(chunk)),
+    ).toString("utf8");
+    const payloads = raw.trim().startsWith("{")
+      ? [raw.trim()]
+      : raw
+          .split("\n")
+          .filter((line) => line.startsWith("data: "))
+          .map((line) => line.slice(6));
+    for (const payload of payloads) {
+      let parsed;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        continue;
+      }
+      const output = parsed?.result?.content?.find(
+        (part) => part?.type === "text" && typeof part.text === "string",
+      )?.text;
+      if (typeof output === "string" && output.trim()) {
+        const boundedOutput = output.trim().slice(0, SEARCH_OUTPUT_LIMIT);
+        return {
+          ok: true,
+          query: normalized,
+          output: boundedOutput,
+          contentSha256: createHash("sha256")
+            .update(normalized)
+            .update("\0")
+            .update(boundedOutput)
+            .digest("hex"),
+        };
+      }
+    }
+    return { ok: false, code: "search_unavailable" };
+  } catch {
+    return {
+      ok: false,
+      code: bounded.aborted ? "search_timeout" : "search_unavailable",
+    };
+  }
+}
+
 export function createPreviewServer(
   allowedHosts,
   fetchPreview = fetchPublicPreview,
+  searchWeb = searchPublicWeb,
 ) {
   let busy = false;
   return createServer(
-    { requestTimeout: 6000, headersTimeout: 3000 },
+    { requestTimeout: SEARCH_DEADLINE_MS + 2000, headersTimeout: 3000 },
     async (incoming, response) => {
       const send = (status, result) => {
         if (response.destroyed) return;
@@ -280,8 +386,11 @@ export function createPreviewServer(
         response.end(JSON.stringify(result));
       };
       if (incoming.method === "GET" && incoming.url === "/health")
-        return send(200, { status: "ok" });
-      if (incoming.method !== "POST" || incoming.url !== "/preview")
+        return send(200, { status: "ok", preview: true, search: true });
+      if (
+        incoming.method !== "POST" ||
+        (incoming.url !== "/preview" && incoming.url !== "/search")
+      )
         return send(404, failure("invalid_url"));
       if (busy) return send(429, failure("busy"));
       busy = true;
@@ -289,9 +398,24 @@ export function createPreviewServer(
       response.once("close", () => client.abort());
       try {
         const raw = await readBody(incoming, REQUEST_LIMIT, client.signal);
-        const { url } = JSON.parse(raw.toString("utf8"));
-        if (typeof url !== "string") return send(400, failure("invalid_url"));
-        const result = await fetchPreview(url, allowedHosts, client.signal);
+        const payload = JSON.parse(raw.toString("utf8"));
+        if (incoming.url === "/search") {
+          if (
+            typeof payload?.query !== "string" ||
+            payload.query.trim().length < 1 ||
+            payload.query.length > 300
+          )
+            return send(400, { ok: false, code: "invalid_query" });
+          const result = await searchWeb(payload.query, client.signal);
+          return send(result.ok ? 200 : 502, result);
+        }
+        if (typeof payload?.url !== "string")
+          return send(400, failure("invalid_url"));
+        const result = await fetchPreview(
+          payload.url,
+          allowedHosts,
+          client.signal,
+        );
         send(result.ok ? 200 : 422, result);
       } catch {
         send(400, failure("invalid_url"));

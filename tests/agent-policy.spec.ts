@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import {
   allowsSimulationCapability,
+  allowsHarnessCapability,
   isCapabilityId,
   simulationCapabilities,
 } from "../lib/agent-policy";
@@ -37,5 +38,32 @@ test.describe("M3 capability policy", () => {
     expect(allowsSimulationCapability("external_action", granted, scoped)).toBe(
       false,
     );
+  });
+
+  test("requires Field Glass grant, scope, and OpenCode web research support", () => {
+    expect(
+      allowsHarnessCapability(
+        "web_research",
+        ["web_research"],
+        ["web_research"],
+        ["web_research"],
+      ),
+    ).toBe(true);
+    expect(
+      allowsHarnessCapability(
+        "web_research",
+        [],
+        ["web_research"],
+        ["web_research"],
+      ),
+    ).toBe(false);
+    expect(
+      allowsHarnessCapability(
+        "web_research",
+        ["web_research"],
+        ["web_research"],
+        [],
+      ),
+    ).toBe(false);
   });
 });

@@ -33,11 +33,17 @@ its own review state. The Coordinator requires an explicit selection preview,
 acceptance, and apply command before it changes workspace records. See the
 [review decision](docs/adr/0029-movement-live-review.md).
 
-Movement Review uses the Guide pipeline with a dedicated turn bound to one
-Review item and its version. The owner can include the cached Reader excerpt
-and a prior answer from that item. Preflight lists the destination and
-selected context. The worker rechecks the item, cached excerpt, and approvals
-before dispatch. Temporary browser frames stay outside the request context.
+Movement Review's Generate summary action uses the Guide pipeline with a
+dedicated turn bound to one Review item and its version. It sends the item's
+text and includes a cached Reader excerpt when one is available. The worker
+rechecks the item, excerpt checksum, and approvals before dispatch. When
+Movement has the **Field Glass** grant, the worker sends only the Review item
+title to the isolated search service, saves its bounded result and checksum in
+the run event history, and supplies that result as untrusted evidence. The
+assistant must link web-derived claims to result URLs and cite the Review item
+with its normal source marker. Without Field Glass the summary uses only the
+item and saved excerpt. Temporary browser frames stay outside the request
+context.
 
 ## Adapter contract
 
@@ -75,10 +81,13 @@ See the [workstation relay guide](docs/m6-workstation-relay-contract.md).
 M4 can read selected Library snapshots and return a text draft. OpenCode
 denies native tools at agent and session boundaries. The local model sees the
 explicit input, with source text separated from trusted instructions, and
-can return text only. External research, repository access, browser
-navigation, and consequential action proposals are unavailable. Runtime
-network and filesystem restrictions limit the data and services reachable
-even if source text attempts to request another action.
+can return text only. General public web search for Review summaries is a
+Momentum-owned, bounded read performed by the isolated preview service, only
+when Field Glass is granted and the selected scope is one Review item. It
+searches through a fixed provider endpoint; it does not give OpenCode raw
+network, page-fetch, browser, repository, shell, or write tools. Consequential
+action proposals remain unavailable. Search queries and results are public
+provider data and must be treated as untrusted.
 
 OpenCode Go uses the same execution contract with a distinct registry entry.
 Selecting it authorizes sending the displayed execution context to the hosted
