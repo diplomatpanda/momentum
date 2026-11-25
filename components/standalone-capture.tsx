@@ -14,11 +14,17 @@ import {
 } from "../lib/capture-outbox";
 import { useCamp } from "./camp";
 import { useOfflineShellReady } from "./use-offline-shell-ready";
+import type { CaptureKind } from "../lib/library-kinds";
 
-const emptyDraft = { text: "", context: "", requestKey: null as string | null };
+const emptyDraft = {
+  text: "",
+  context: "",
+  requestKey: null as string | null,
+  kind: undefined as CaptureKind | undefined,
+};
 const undoStorageKey = "momentum:standalone-capture-undo";
 
-type CaptureUndoTarget = { id: string; version: number };
+type CaptureUndoTarget = { id: string; version: number; kind?: CaptureKind };
 
 function readUndoTarget(): CaptureUndoTarget | null {
   try {
@@ -33,7 +39,11 @@ function readUndoTarget(): CaptureUndoTarget | null {
       target.version < 1
     )
       return null;
-    return { id: target.id, version: target.version };
+    return {
+      id: target.id,
+      version: target.version,
+      kind: target.kind === "Review" ? "Review" : undefined,
+    };
   } catch {
     return null;
   }
@@ -51,11 +61,16 @@ function rememberUndoTarget(target: CaptureUndoTarget | null) {
 
 export function StandaloneCapture({
   sharedFromAndroid = false,
+  initialReview = false,
 }: {
   sharedFromAndroid?: boolean;
+  initialReview?: boolean;
 }) {
-  const [draft, setDraft] = useState(emptyDraft);
-  const { text, context, requestKey } = draft;
+  const [draft, setDraft] = useState({
+    ...emptyDraft,
+    kind: initialReview ? "Review" : undefined,
+  } as typeof emptyDraft);
+  const { text, context, requestKey, kind } = draft;
   const edited = useRef(false);
   const replayedRequest = useRef<string | null>(null);
   const [shareDraftId, setShareDraftId] = useState<string>();
@@ -90,13 +105,16 @@ export function StandaloneCapture({
       if (edited.current) return;
       const queued = sharedFromAndroid
         ? records.find((record) => record.requestId === shareId)
-        : records[0];
+        : initialReview
+          ? records.find((record) => record.kind === "Review")
+          : records[0];
       if (queued) {
         if (shareId) setShareDraftId(shareId);
         setDraft({
           text: queued.text,
           context: queued.context ?? "",
           requestKey: queued.requestId,
+          kind: queued.kind,
         });
         setShowContext(Boolean(queued.context));
         setStatus(
@@ -108,7 +126,11 @@ export function StandaloneCapture({
         const previousCapture = readUndoTarget();
         if (previousCapture) {
           setSavedCapture(previousCapture);
-          setStatus("Saved to Library.");
+          setStatus(
+            previousCapture.kind === "Review"
+              ? "Added to Review inbox."
+              : "Saved to Library.",
+          );
         }
       } else if (shareId && sharedDraft) {
         const { text, url, title } = sharedDraft;
@@ -121,27 +143,38 @@ export function StandaloneCapture({
           text: values.join("\n") || title || "",
           context: "",
           requestKey: shareId,
+          kind: undefined,
         });
       }
     });
     return () => {
       active = false;
     };
-  }, [sharedFromAndroid]);
+  }, [initialReview, sharedFromAndroid]);
 
   const acknowledge = useCallback(
     (
-      record: { requestId: string; text: string; context?: string },
+      record: {
+        requestId: string;
+        text: string;
+        context?: string;
+        kind?: CaptureKind;
+      },
       item: { id: string; version?: number },
     ) => {
       setDraft((current) => {
         if (current.requestKey !== record.requestId) return current;
         return current.text === record.text &&
-          (current.context || undefined) === record.context
-          ? emptyDraft
+          (current.context || undefined) === record.context &&
+          current.kind === record.kind
+          ? { ...emptyDraft, kind: current.kind }
           : { ...current, requestKey: null };
       });
-      const target = { id: item.id, version: item.version ?? 1 };
+      const target = {
+        id: item.id,
+        version: item.version ?? 1,
+        kind: record.kind,
+      };
       rememberUndoTarget(target);
       setSavedCapture(target);
       setError(null);
@@ -192,7 +225,11 @@ export function StandaloneCapture({
           return;
         replayedRequest.current = acknowledgement.record.requestId;
         acknowledge(acknowledgement.record, acknowledgement.item);
-        setStatus("Saved queued captures to Library.");
+        setStatus(
+          acknowledgement.record.kind === "Review"
+            ? "Added to Review inbox."
+            : "Saved queued captures to Library.",
+        );
       });
     }
     return () => {
@@ -264,7 +301,7 @@ export function StandaloneCapture({
     event.preventDefault();
     if (!text.trim() || saving) return;
     const id = requestKey ?? createCaptureRequestId();
-    const record = { requestId: id, text, context: context || undefined };
+    const record = { requestId: id, text, context: context || undefined, kind };
     setDraft((current) => ({ ...current, requestKey: id }));
     setSaving(true);
     setStatus(null);
@@ -275,7 +312,9 @@ export function StandaloneCapture({
       const outcome = await submitCapture(record);
       if (outcome.status === "saved") {
         acknowledge(record, outcome.item);
-        setStatus("Saved to Library.");
+        setStatus(
+          kind === "Review" ? "Added to Review inbox." : "Saved to Library.",
+        );
         if (shareDraftId)
           await removeShareDraft(shareDraftId).catch(() => undefined);
       } else {
@@ -377,6 +416,25 @@ export function StandaloneCapture({
             placeholder="A thought, link, task, or something to remember…"
             required
           />
+          <label>
+            Save as
+            <select
+              value={kind ?? ""}
+              onChange={(event) => {
+                edited.current = true;
+                const selection =
+                  event.target.value === "Review" ? "Review" : undefined;
+                setDraft((current) => ({
+                  ...current,
+                  kind: selection,
+                  requestKey: null,
+                }));
+              }}
+            >
+              <option value="">Note or link</option>
+              <option value="Review">Review</option>
+            </select>
+          </label>
           <button
             type="button"
             className="optional-toggle"
@@ -432,9 +490,15 @@ export function StandaloneCapture({
                   <>
                     <Link
                       className="button button-primary"
-                      href={`/quests?new=quest&sourceItemId=${encodeURIComponent(savedCapture.id)}`}
+                      href={
+                        savedCapture.kind === "Review"
+                          ? `/movement/review?item=${encodeURIComponent(savedCapture.id)}`
+                          : `/quests?new=quest&sourceItemId=${encodeURIComponent(savedCapture.id)}`
+                      }
                     >
-                      Make quest
+                      {savedCapture.kind === "Review"
+                        ? "Open Review"
+                        : "Make quest"}
                     </Link>
                     <button
                       type="button"

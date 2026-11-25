@@ -374,6 +374,10 @@ export async function restoreRecoveryBundle({
   const registry = await recoveryRegistry({
     collection: Boolean(validated.manifest.selection.collectionIds),
     acceptedImport: validated.manifest.profileId === ACCEPTED_IMPORT_PROFILE_ID,
+    movementReview: Boolean(
+      validated.manifest.selection.reviewItemIds ||
+      validated.manifest.selection.reviewSourceIds,
+    ),
   });
   const ordered = orderRecoveryRecords(validated.records, registry);
   return state.begin(async (tx) => {

@@ -42,6 +42,24 @@ match a Stage and sort by Priority. Save the reviewed rule, then use
 decisions stay with their canonical items, including when an item leaves
 the filter and returns later.
 
+## Work through a review list
+
+Open **Quick actions → Start reviewing** on Hideout or open **Movement →
+Review**. Choose **Copy an Obsidian list** to select an ordered note from Obsidian
+originals, preview the entries, and copy it into Momentum. Capture a note
+or link as **Review** to add it to the Review inbox. Review items also appear
+in Library and global Search.
+
+Read the item, then keep it, defer it, or turn it into a saved note, task,
+or project. Link items offer a Reader preview and an eligible embedded page
+after you choose to load it. Select **Summarize** or **Ask a follow-up** and
+check which sources and provider Movement will use before sending.
+
+Delete moves a Review item to Archived with Undo. Restore it before the
+displayed 30-day deadline. The review retention sweep removes expired
+items and their review-only assistant history. Linked Obsidian originals
+and independently saved records stay available.
+
 ## Capture from Android
 
 Use the private HTTPS address from the Unraid runbook and trust the verified public CA certificate on your phone. Install Momentum in Android Chrome and choose it when sharing text or a link. Review the draft before saving. **Queued on this device** means the browser has saved the capture in its outbox. Reopen Momentum after reconnecting to sync it with the Library. A queued share can reopen from the same share page. If the Library reports a conflict, the capture stays on this device and you can choose **Retry sync**. **Saved to Library** confirms the Library returned its stored item.

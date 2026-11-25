@@ -1,4 +1,5 @@
 import { createWorker } from "./engine";
+import { purgeMovementReviewInTransaction } from "../lib/movement-review-purge";
 import {
   OPENCODE_GO_HARNESS,
   OPENCODE_GO_MODEL,
@@ -39,11 +40,25 @@ async function run() {
   const stop = () => {
     stopping.abort();
   };
+  const purgeEnabled = process.env.MOMENTUM_ENABLE_REVIEW_PURGE === "1";
+  let nextReviewSweep = 0;
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
   try {
     while (!stopping.signal.aborted) {
       await worker.runOnce(stopping.signal);
+      if (
+        purgeEnabled &&
+        !stopping.signal.aborted &&
+        Date.now() >= nextReviewSweep
+      ) {
+        nextReviewSweep = Date.now() + 60 * 60 * 1000;
+        try {
+          await worker.sql.begin((tx) => purgeMovementReviewInTransaction(tx));
+        } catch {
+          console.error("Movement Review retention sweep will retry.");
+        }
+      }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   } finally {

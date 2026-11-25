@@ -7,7 +7,8 @@ import { LibraryDiscover } from "./library-discover";
 import Link from "next/link";
 import { PeopleView } from "./people-view";
 
-type SavedTab = "Discover" | "Browse" | "Notes" | "Archived" | "People";
+type SavedTab =
+  "Discover" | "Browse" | "Notes" | "Review" | "Archived" | "People";
 type ArchiveLoad = { revision: number; items: Capture[]; error?: string };
 
 export function SavedLibrary({

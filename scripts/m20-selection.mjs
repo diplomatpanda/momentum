@@ -49,12 +49,17 @@ import { importProofs } from "./vault/import-runtime.mjs";
 export const SELECTED_RECOVERY_FORMAT = "momentum-selected-recovery";
 export const SELECTED_RECOVERY_PROFILE_ID = "momentum.selected-recovery";
 export const SELECTED_RECOVERY_PROFILE_VERSION = 1;
+export const MOVEMENT_REVIEW_RECOVERY_PROFILE_VERSION = 2;
 const MAX_ASSET_BYTES = 512 * 1024 * 1024;
 export const PEOPLE_FOLLOW_UP_MIGRATION = "0039_people_followups_privacy";
 const PRE_PEOPLE_RECOVERY_MIGRATION = "0038_generated_collection_persistence";
 const REVIEWED_IMPORT_MIGRATIONS = [
   "0040_import_operation_proofs",
   "0041_reviewed_vault_import",
+];
+export const MOVEMENT_REVIEW_MIGRATIONS = [
+  "0042_movement_review",
+  "0043_movement_review_assistant",
 ];
 const MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
 const migrationDirectory = fileURLToPath(
@@ -73,17 +78,35 @@ function profileDescriptor(profile) {
   };
 }
 
-async function recoveryProfileGroups() {
-  const [workspace, family, history] = await Promise.all([
+async function recoveryProfileGroups({ movementReview = false } = {}) {
+  const [workspace, family, history, review] = await Promise.all([
     import("./m20-profile-workspace.mjs"),
     import("./m20-profile-families.mjs"),
     import("./m20-profile-history.mjs"),
+    import("./m20-profile-review.mjs"),
   ]);
-  return [
+  const workspaceProfiles = movementReview
+    ? workspace.workspaceProfiles.map((entry) =>
+        entry.table === "content_items"
+          ? {
+              ...entry,
+              children: [
+                ...(entry.children ?? []),
+                {
+                  table: "movement_review_items",
+                  columns: ["content_item_id"],
+                  source: ["id"],
+                },
+              ],
+            }
+          : entry,
+      )
+    : workspace.workspaceProfiles;
+  const groups = [
     {
       id: workspace.WORKSPACE_PROFILE_ID,
       version: workspace.WORKSPACE_PROFILE_VERSION,
-      profiles: workspace.workspaceProfiles,
+      profiles: workspaceProfiles,
     },
     {
       id: family.FAMILY_PROFILE_ID,
@@ -96,17 +119,27 @@ async function recoveryProfileGroups() {
       profiles: history.historyProfiles,
     },
   ];
+  if (movementReview)
+    groups.push({
+      id: review.REVIEW_PROFILE_ID,
+      version: review.REVIEW_PROFILE_VERSION,
+      profiles: review.reviewProfiles,
+    });
+  return groups;
 }
 
 export async function recoveryProfileContract({
   collection = false,
   acceptedImport = false,
+  movementReview = false,
 } = {}) {
   if (collection && acceptedImport)
     throw new Error(
       "collection and accepted import profiles cannot be combined",
     );
-  const groups = await recoveryProfileGroups();
+  if (acceptedImport && movementReview)
+    throw new Error("accepted import cannot include Movement Review records");
+  const groups = await recoveryProfileGroups({ movementReview });
   const profiles = groups.flatMap(({ profiles }) => profiles);
   const legacyRegistry = makeRecoveryRegistry(profiles);
   if (acceptedImport) {
@@ -135,7 +168,9 @@ export async function recoveryProfileContract({
   const hash = digestRecovery(
     canonicalJson({
       id: SELECTED_RECOVERY_PROFILE_ID,
-      version: SELECTED_RECOVERY_PROFILE_VERSION,
+      version: movementReview
+        ? MOVEMENT_REVIEW_RECOVERY_PROFILE_VERSION
+        : SELECTED_RECOVERY_PROFILE_VERSION,
       groups: groups.map(({ id, version, profiles: entries }) => ({
         id,
         version,
@@ -145,7 +180,9 @@ export async function recoveryProfileContract({
   );
   return {
     id: SELECTED_RECOVERY_PROFILE_ID,
-    version: SELECTED_RECOVERY_PROFILE_VERSION,
+    version: movementReview
+      ? MOVEMENT_REVIEW_RECOVERY_PROFILE_VERSION
+      : SELECTED_RECOVERY_PROFILE_VERSION,
     hash,
     registry,
   };
@@ -170,6 +207,20 @@ function assertVaultProfile(records, selection, acceptedImport) {
   }
 }
 
+export function assertMovementReviewSelection(records, selection) {
+  const optedIn = Boolean(selection.reviewItemIds || selection.reviewSourceIds);
+  if (optedIn) return;
+  const reachesReview = records.some(
+    ({ type, data }) =>
+      (type === "content_items" && data.kind === "Review") ||
+      (type === "review_collections" && data.name === "Movement Review"),
+  );
+  if (reachesReview)
+    throw new Error(
+      "Movement Review records require reviewItemIds or reviewSourceIds in the selection file",
+    );
+}
+
 export async function expectedMigrations() {
   return (await readdir(migrationDirectory))
     .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/.test(name))
@@ -190,21 +241,33 @@ export async function assertRecoveryMigrations(tx) {
 export async function supportsBundleMigrations(source) {
   const expected = await expectedMigrations();
   if (canonicalJson(source) === canonicalJson(expected)) return true;
+  const movementStart = expected.indexOf(MOVEMENT_REVIEW_MIGRATIONS[0]);
+  const preMovement =
+    movementStart !== -1 &&
+    expected
+      .slice(movementStart)
+      .every((id, index) => id === MOVEMENT_REVIEW_MIGRATIONS[index])
+      ? expected.slice(0, movementStart)
+      : expected;
+  if (canonicalJson(source) === canonicalJson(preMovement)) return true;
   // Explicitly recognize the pre-import ledgers. Both releases used the same
   // legacy contracts. The selected restore still verifies its target ledger.
   const importStart = expected.indexOf(REVIEWED_IMPORT_MIGRATIONS[0]);
-  const prior =
-    importStart !== -1 &&
-    expected
-      .slice(importStart)
-      .every((id, index) => id === REVIEWED_IMPORT_MIGRATIONS[index])
-      ? expected.slice(0, importStart)
-      : expected;
+  const prior = importStart !== -1 ? expected.slice(0, importStart) : expected;
   return (
     prior.at(-1) === PEOPLE_FOLLOW_UP_MIGRATION &&
     prior.at(-2) === PRE_PEOPLE_RECOVERY_MIGRATION &&
     (canonicalJson(source) === canonicalJson(prior) ||
       canonicalJson(source) === canonicalJson(prior.slice(0, -1)))
+  );
+}
+
+export async function isPreMovementMigrationSet(source) {
+  const expected = await expectedMigrations();
+  const movementStart = expected.indexOf(MOVEMENT_REVIEW_MIGRATIONS[0]);
+  return (
+    movementStart !== -1 &&
+    canonicalJson(source) === canonicalJson(expected.slice(0, movementStart))
   );
 }
 
@@ -368,17 +431,25 @@ export async function validateSelectedBundle(bundleDirectory) {
   const selection = normalizeRecoverySelection(manifest.selection);
   const collection = Boolean(selection.collectionIds);
   const acceptedImport = manifest.profileId === ACCEPTED_IMPORT_PROFILE_ID;
+  const movementReview = Boolean(
+    selection.reviewItemIds || selection.reviewSourceIds,
+  );
   if (acceptedImport) {
     acceptedImportSelection(selection);
     if (
       canonicalJson(manifest.sourceMigrations) !==
-      canonicalJson(await expectedMigrations())
+        canonicalJson(await expectedMigrations()) &&
+      !(await isPreMovementMigrationSet(manifest.sourceMigrations))
     )
       throw new Error(
         "accepted vault recovery requires the reviewed import schema",
       );
   }
-  const profile = await recoveryProfileContract({ collection, acceptedImport });
+  const profile = await recoveryProfileContract({
+    collection,
+    acceptedImport,
+    movementReview,
+  });
   if (
     manifest.profileId !== profile.id ||
     manifest.profileVersion !== profile.version ||
@@ -392,6 +463,7 @@ export async function validateSelectedBundle(bundleDirectory) {
       manifest.selection,
     );
   else validateRecoveryRecords(records, profile.registry, selection);
+  assertMovementReviewSelection(records, selection);
   assertVaultProfile(records, selection, acceptedImport);
   if (
     !bytes.equals(bytesForRecords(records)) ||
@@ -441,6 +513,9 @@ export async function exportSelectedBundle({
   const profile = await recoveryProfileContract({
     collection: Boolean(selection.collectionIds),
     acceptedImport,
+    movementReview: Boolean(
+      selection.reviewItemIds || selection.reviewSourceIds,
+    ),
   });
   const { registry } = profile;
   const sql = postgres(databaseUrl, {
@@ -474,6 +549,7 @@ export async function exportSelectedBundle({
           selection,
         ));
       }
+      assertMovementReviewSelection(records, selection);
       await assertLegacyPeopleRecoveryScope(tx, records, sourceMigrations);
       if (selection.collectionIds)
         assertCollectionRecoveryRecords(records, registry, selection);

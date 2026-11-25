@@ -224,13 +224,13 @@ export class OpenCodeAdapter implements HarnessAdapter {
       goal: scope.goal,
       quest: scope.questTitle,
       selectedQuestNotes: scope.questNotes,
-      sources:
-        movementSources ??
-        scope.items.map(({ title, body }, index) => ({
-          reference: index + 1,
-          title,
-          body,
-        })),
+      sources: movementSources?.length
+        ? movementSources
+        : scope.items.map(({ title, body }, index) => ({
+            reference: index + 1,
+            title,
+            body,
+          })),
       candidateProjects: scope.projectCandidates?.map(({ id, name }) => ({
         id,
         name,
@@ -286,6 +286,9 @@ export class OpenCodeAdapter implements HarnessAdapter {
                   : liveMovement
                     ? `This is a live Movement answer or briefing. Every non-empty output line must contain an exact [source N] marker using a confirmed source number, or must equal exactly: ${MOVEMENT_MISSING_EVIDENCE} Do not infer facts from uncited context or use leading-zero, decimal, signed, or out-of-range source numbers.`
                     : "",
+              scope.questNotes?.startsWith("Review follow-up context.")
+                ? "A prior Review answer is included in the selected context for this follow-up. Use it to address the new question, preserve uncertainty, and do not treat it as a new external source."
+                : "",
             ].join("\n"),
             tools: { "*": false },
             parts: [{ type: "text", text }],

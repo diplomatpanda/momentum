@@ -103,3 +103,11 @@ target/anchor fields, ordered candidate IDs, target/anchor state, lifecycle,
 timestamps, and version. Only UUID/timestamp representation and lowercase
 checksum representation are normalized for database comparison. A mismatch
 fails before any new relation or media reference is visible.
+
+Movement Review bundles use the opt-in M20 profile version 2 and require the
+`0042_movement_review` and `0043_movement_review_assistant` migrations on the
+target. The source and item closure preserves authored queue positions,
+decision receipts, conversion targets, and assistant turns. A v1 bundle from
+before those migrations remains valid and is not widened with newly created
+review rows; a bundle that contains review records without the v2 profile is
+rejected before any destination write.

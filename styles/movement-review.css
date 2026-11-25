@@ -1,0 +1,316 @@
+.movement-review-page {
+  display: grid;
+  gap: 1rem;
+}
+
+.hideout-quick-actions {
+  margin: 0 0 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.hideout-quick-actions summary {
+  cursor: pointer;
+  padding: 0.75rem 1rem;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.hideout-quick-actions-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0 1rem 1rem;
+}
+
+.movement-review {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.movement-review-lanes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.movement-review-lanes button {
+  min-height: 42px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 0.5rem 0.8rem;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.movement-review-lanes button:hover,
+.movement-review-lanes button.is-active {
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.movement-review-toolbar,
+.movement-review-card-heading,
+.movement-review-source,
+.movement-review-progress,
+.movement-review-secondary-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.movement-review-toolbar h2,
+.movement-review-card h3,
+.movement-review-preview h3,
+.movement-review-assistant h3 {
+  margin: 0.15rem 0 0;
+  font-family: var(--serif);
+  color: var(--ink);
+}
+
+.movement-review-toolbar .screen-description {
+  max-width: 44rem;
+}
+
+.movement-review-demo,
+.movement-review-notice,
+.movement-review-error {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--gold) 10%, var(--surface));
+}
+
+.movement-review-error {
+  border-color: color-mix(in srgb, #e58b8b 60%, var(--line));
+  background: color-mix(in srgb, #e58b8b 12%, var(--surface));
+}
+
+.movement-review-progress {
+  align-items: center;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.movement-review-progress-bar {
+  flex: 1;
+  max-width: 14rem;
+  height: 0.35rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+
+.movement-review-progress-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--plum);
+}
+
+.movement-review-card,
+.movement-review-preview,
+.movement-review-assistant {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.movement-review-card {
+  padding: clamp(1rem, 2vw, 1.5rem);
+}
+
+.movement-review-card h3 {
+  font-size: clamp(1.4rem, 2.5vw, 2rem);
+  overflow-wrap: anywhere;
+}
+
+.movement-review-source {
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.movement-review-source code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--plum);
+}
+
+.movement-review-retention {
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+
+.movement-review-reader {
+  display: grid;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 45%, var(--surface));
+}
+
+.movement-review-body {
+  margin: 0;
+  max-width: 70ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.movement-review-reader iframe {
+  width: 100%;
+  min-height: 16rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.movement-review-reader a {
+  color: var(--plum);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.movement-review-actions,
+.movement-review-secondary-actions,
+.movement-review-assistant .dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.movement-review-secondary-actions {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.movement-review-preview,
+.movement-review-assistant {
+  padding: 1rem;
+}
+
+.movement-review-assistant label {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.movement-review-assistant textarea {
+  width: 100%;
+  min-height: 4.5rem;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.7rem;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.movement-review-assistant-message {
+  margin: 0;
+  color: var(--muted);
+}
+
+.movement-review-history {
+  border-top: 1px solid var(--line);
+  padding-top: 0.75rem;
+}
+
+.movement-review-history summary {
+  cursor: pointer;
+  color: var(--plum);
+  font-weight: 700;
+}
+
+.movement-review-history ol {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0.75rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.movement-review-history li {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.movement-review-history li span {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.movement-review-history pre {
+  max-width: 100%;
+  overflow: auto;
+  margin: 0.7rem 0 0;
+  padding: 0.7rem;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.movement-review-empty {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.movement-review-empty h3 {
+  margin: 0;
+  font-family: var(--serif);
+}
+
+@media (max-width: 620px) {
+  .movement-review-toolbar,
+  .movement-review-card-heading {
+    display: grid;
+  }
+
+  .movement-review-toolbar .secondary-button {
+    width: 100%;
+    text-align: center;
+  }
+
+  .movement-review-progress {
+    display: grid;
+    grid-template-columns: auto auto;
+  }
+
+  .movement-review-progress-bar {
+    grid-column: 1 / -1;
+    max-width: none;
+    width: 100%;
+  }
+
+  .movement-review-actions > button {
+    flex: 1 1 calc(50% - 0.6rem);
+  }
+
+  .movement-review-actions .quiet-button {
+    flex-basis: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .movement-review * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

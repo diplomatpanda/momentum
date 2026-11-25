@@ -14,6 +14,8 @@ import "../styles/review-collections.css";
 import "../styles/library-media-gallery.css";
 import "../styles/runs.css";
 import "../styles/vault-library.css";
+import "../styles/movement-review.css";
+import "../styles/movement-review-import.css";
 
 export const metadata: Metadata = {
   title: "Momentum · Hideout",

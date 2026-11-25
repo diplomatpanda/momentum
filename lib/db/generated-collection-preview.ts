@@ -224,7 +224,7 @@ export async function buildGeneratedCollectionPreviewInTransaction(
     const rows = await tx`
         SELECT c.id,c.version,c.status
         FROM content_items c
-        WHERE c.owner_key=${OWNER} AND c.status='active'
+        WHERE c.owner_key=${OWNER} AND c.status='active' AND c.kind <> 'Review'
           AND c.review_stage=${definition.clauses[0].value}
           AND NOT EXISTS (
             SELECT 1 FROM review_collection_members m

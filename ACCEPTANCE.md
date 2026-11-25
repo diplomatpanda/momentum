@@ -49,6 +49,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A24:** User can distinguish queued, running, completed, awaiting review, accepted, blocked, and failed.
 - **A25:** Unsupported live approvals and capabilities are unavailable in the assignment UI. The mock approval path remains clearly simulated.
 - **A26 — Obsidian source copy:** Publish a complete acquired snapshot and verify every file by checksum. Find an original by its path or family, read inert text, open an existing canonical record and download a binary original byte-for-byte. Reject an incomplete or changed source copy and restore the same complete copy to a disposable destination.
+- **A27 — Movement Review.** Open the collapsed Hideout Quick actions and start reviewing. Copy an ordered Obsidian list once, resume at the next pending item, keep entries in Library, and make a linked workspace record. Exercise scoped previews and assistant requests. Verify Undo, the 30-day retention boundary, and disposable recovery.
 
 ## Definition of done
 

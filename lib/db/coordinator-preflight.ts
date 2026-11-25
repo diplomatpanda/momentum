@@ -154,7 +154,7 @@ async function sourceRow(tx: Tx, ref: CoordinatorSourceRef) {
   if (ref.kind === "library") {
     const [row] = await tx`
       SELECT id,owner_key,version,status,title,body
-      FROM content_items WHERE id=${ref.id}
+      FROM content_items WHERE id=${ref.id} AND kind <> 'Review'
     `;
     if (!row) conflict("missing", `Coordinator source ${ref.id} is missing.`);
     if (String(row.owner_key) !== "local")

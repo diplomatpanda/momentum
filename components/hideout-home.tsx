@@ -28,6 +28,7 @@ export function HideoutHome({
     <>
       <ScreenHeading title="Hideout" />
       <CampNavigation onOpenWorkshop={openWorkshop} />
+      <QuickActions />
       {!view ? (
         <section
           className="section-block"
@@ -65,6 +66,22 @@ export function HideoutHome({
         </div>
       )}
     </>
+  );
+}
+
+function QuickActions() {
+  return (
+    <details className="hideout-quick-actions">
+      <summary>Quick actions</summary>
+      <div className="hideout-quick-actions-list">
+        <Link className="secondary-button" href="/movement/review">
+          Start reviewing
+        </Link>
+        <Link className="secondary-button" href="/capture?type=review">
+          Capture for review
+        </Link>
+      </div>
+    </details>
   );
 }
 

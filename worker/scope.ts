@@ -1,4 +1,5 @@
 import type { Sql } from "postgres";
+import { createHash } from "node:crypto";
 import { allowsHarnessCapability } from "../lib/agent-policy";
 import type { CompanionInstructions } from "../lib/harness";
 import type { RunScope } from "./types";
@@ -33,6 +34,8 @@ function companion(value: unknown): CompanionInstructions | undefined {
 const UUID_V4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
+const digest = (value: string) =>
+  createHash("sha256").update(value, "utf8").digest("hex");
 const MOVEMENT_SOURCE_KINDS = [
   "library",
   "project",
@@ -335,6 +338,7 @@ export function parseScope(value: unknown): RunScope | null {
 export async function scopedPermissions(
   tx: Sql,
   run: {
+    id: string;
     agent_id: string;
     quest_id: string | null;
     run_kind?: string;
@@ -401,6 +405,59 @@ export async function scopedPermissions(
         ).length
     )
       return "The Movement scope is invalid.";
+    const libraryIds = scope.guideSources
+      .filter(({ kind }) => kind === "library")
+      .map(({ id }) => id);
+    const reviewSources = await tx`
+      SELECT id FROM content_items
+      WHERE owner_key='local' AND kind='Review'
+        AND id=ANY(${tx.array(libraryIds, 2950)}::uuid[])
+    `;
+    const [boundReview] = await tx`
+      SELECT t.review_item_id,t.item_version,t.item_checksum,
+        i.content_item_id,i.source_id,i.source_checksum,i.source_version,
+        i.version AS review_version,i.state,
+        c.version AS content_version,c.status AS content_status,c.body,
+        s.source_checksum AS source_row_checksum,s.source_version AS source_row_version
+      FROM movement_review_assistant_turns t
+      JOIN movement_review_items i ON i.id=t.review_item_id
+      JOIN content_items c ON c.owner_key=i.owner_key AND c.id=i.content_item_id
+      JOIN movement_review_sources s ON s.owner_key=i.owner_key
+        AND s.source_id=i.source_id AND s.source_checksum=i.source_checksum
+        AND s.source_version=i.source_version
+      WHERE t.owner_key='local' AND t.run_id=${run.id}
+      LIMIT 1
+    `;
+    if (reviewSources.length > 0) {
+      if (!boundReview || reviewSources.length !== 1)
+        return "The Review source is not bound to this assistant turn.";
+      const reviewSource = scope.guideSources.find(
+        ({ id }) => id === String(boundReview.content_item_id),
+      );
+      if (
+        !reviewSource ||
+        String(boundReview.state) === "deleted" ||
+        String(boundReview.content_status) !== "active" ||
+        Number(boundReview.item_version) !==
+          Number(boundReview.review_version) ||
+        String(boundReview.item_checksum) !==
+          digest(String(boundReview.body)) ||
+        String(boundReview.content_item_id) !== String(reviewSource.id) ||
+        reviewSource.href !==
+          `/movement/review?item=${String(boundReview.review_item_id)}` ||
+        Number(boundReview.content_version) !== Number(reviewSource.version) ||
+        digest(String(boundReview.body)) !== String(reviewSource.checksum) ||
+        String(boundReview.source_id).length === 0 ||
+        String(boundReview.source_checksum) !==
+          String(boundReview.source_row_checksum) ||
+        Number(boundReview.source_version) !==
+          Number(boundReview.source_row_version) ||
+        Buffer.byteLength(String(boundReview.body), "utf8") > MOVEMENT_MAX_BYTES
+      )
+        return "The bound Review item changed before execution.";
+    } else if (boundReview) {
+      return "The Review assistant scope is missing its bound source.";
+    }
     const checked = await readMovementSources(
       tx,
       scope.guideSources.map(({ kind, id, version, checksum }) => ({
@@ -409,6 +466,7 @@ export async function scopedPermissions(
         version,
         checksum,
       })),
+      { allowReview: reviewSources.length > 0 && Boolean(boundReview) },
     );
     if (
       checked.unresolved.length ||

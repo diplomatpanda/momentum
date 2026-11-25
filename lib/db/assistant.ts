@@ -125,7 +125,7 @@ async function canonicalSources(tx: Tx, selected: GuideSourceInput[]) {
   for (const source of selected) {
     if (source.kind === "library") {
       const [row] = await tx`SELECT id,version,title,body FROM content_items
-        WHERE id=${source.id} AND owner_key='local' AND status='active'`;
+        WHERE id=${source.id} AND owner_key='local' AND status='active' AND kind <> 'Review'`;
       if (!row) {
         unresolved.push(source);
         continue;

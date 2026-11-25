@@ -20,7 +20,9 @@ export default async function LibraryPage({
         ? "People"
         : params.status === "archived"
           ? "Archived"
-          : "Browse";
+          : params.view === "review"
+            ? "Review"
+            : "Browse";
   return (
     <SavedLibrary
       key={`${initialTab}:${person ?? ""}`}

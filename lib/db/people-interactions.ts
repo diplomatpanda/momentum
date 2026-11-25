@@ -332,7 +332,7 @@ async function requireSource(
 ) {
   const [source] = await tx`
     SELECT id,version FROM content_items
-    WHERE id=${sourceItemId} AND owner_key=${ownerKey}
+    WHERE id=${sourceItemId} AND owner_key=${ownerKey} AND kind <> 'Review'
   `;
   if (!source)
     throw new InteractionInputError(
@@ -707,8 +707,8 @@ async function requireTarget(
   const rows =
     kind === "library"
       ? lock
-        ? await tx`SELECT id,status FROM content_items WHERE id=${id} AND owner_key=${ownerKey} FOR UPDATE`
-        : await tx`SELECT id,status FROM content_items WHERE id=${id} AND owner_key=${ownerKey}`
+        ? await tx`SELECT id,status FROM content_items WHERE id=${id} AND owner_key=${ownerKey} AND kind <> 'Review' FOR UPDATE`
+        : await tx`SELECT id,status FROM content_items WHERE id=${id} AND owner_key=${ownerKey} AND kind <> 'Review'`
       : kind === "project"
         ? lock
           ? await tx`SELECT id,state FROM projects WHERE id=${id} AND owner_key=${ownerKey} FOR UPDATE`

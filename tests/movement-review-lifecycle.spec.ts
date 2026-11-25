@@ -1,0 +1,111 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
+import { isLocalTestTarget } from "./local-test-target";
+
+test("Review commands replay, fence stale decisions, and preserve canonical outputs", async ({
+  baseURL,
+  request,
+}, testInfo) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) || !process.env.MOMENTUM_REVIEW_SOURCE_FIXTURE,
+    "Use the disposable integration workspace.",
+  );
+  test.skip(testInfo.project.name !== "desktop", "Exercise storage once.");
+
+  const sourceIdempotencyKey = randomUUID();
+  const title = `Review decision fixture ${sourceIdempotencyKey}`;
+  const canonical = await request.post("/api/library", {
+    data: { requestId: sourceIdempotencyKey, text: title },
+  });
+  expect(canonical.status()).toBe(201);
+  const { item: original } = await canonical.json();
+  expect(original.kind).toBe("Note");
+
+  const send = await request.post(`/api/library/${original.id}/review`, {
+    data: { requestId: randomUUID() },
+  });
+  expect(send.ok()).toBe(true);
+  const { reviewId } = await send.json();
+  const detailPath = `/api/movement/review/${reviewId}`;
+  const commandPath = detailPath + "/actions";
+
+  async function item() {
+    const response = await request.get(detailPath);
+    expect(response.ok()).toBe(true);
+    return (await response.json()).item;
+  }
+
+  const first = await item();
+  expect(first.contentItemId).not.toBe(original.id);
+  expect(first.state).toBe("pending");
+  const keep = {
+    requestId: randomUUID(),
+    itemId: reviewId,
+    itemVersion: first.version,
+    action: "keep",
+  };
+  const defer = { ...keep, requestId: randomUUID(), action: "defer" };
+  const decisions = await Promise.all([
+    request.post(commandPath, { data: keep }),
+    request.post(commandPath, { data: defer }),
+  ]);
+  const success = decisions.findIndex((response) => response.ok());
+  expect(success).toBeGreaterThanOrEqual(0);
+  expect(decisions[1 - success].status()).toBe(409);
+  const repeat = await request.post(commandPath, {
+    data: [keep, defer][success],
+  });
+  expect(await repeat.json()).toEqual(await decisions[success].json());
+
+  const reviewed = await item();
+  const taskTitle = `Task made from ${title}`;
+  const convert = {
+    requestId: randomUUID(),
+    itemId: reviewId,
+    itemVersion: reviewed.version,
+    action: "convert",
+    targetKind: "quest",
+    title: taskTitle,
+  };
+  const created = await request.post(commandPath, { data: convert });
+  expect(created.ok()).toBe(true);
+  const replay = await request.post(commandPath, { data: convert });
+  expect(await replay.json()).toEqual(await created.json());
+
+  const archive = await request.post(commandPath, {
+    data: {
+      requestId: randomUUID(),
+      itemId: reviewId,
+      itemVersion: (await item()).version,
+      action: "delete",
+    },
+  });
+  expect(archive.ok()).toBe(true);
+  const archived = await item();
+  expect(archived.state).toBe("deleted");
+
+  const restore = await request.post(commandPath, {
+    data: {
+      requestId: randomUUID(),
+      itemId: reviewId,
+      itemVersion: archived.version,
+      action: "restore",
+    },
+  });
+  expect(restore.ok()).toBe(true);
+  expect((await item()).state).toBe("kept");
+
+  const source = await request.get(`/api/library/${original.id}`);
+  expect((await source.json()).item).toMatchObject({
+    body: title,
+    kind: "Note",
+    status: "active",
+  });
+  const results = await request.get(
+    "/api/search?" + new URLSearchParams({ q: taskTitle, type: "quest" }),
+  );
+  const quests = (await results.json()).quests.filter(
+    (result: { title: string }) => result.title === taskTitle,
+  );
+  expect(quests).toHaveLength(1);
+});

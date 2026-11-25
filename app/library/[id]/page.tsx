@@ -23,6 +23,7 @@ import {
   listForwardNoteRelations,
 } from "../../../lib/db/note-relations";
 import { LibraryNoteGraph } from "../../../components/library-note-graph";
+import { LibraryReviewEntry } from "../../../components/library-review-entry";
 
 export const dynamic = "force-dynamic";
 export default async function LibraryItemPage({
@@ -81,6 +82,11 @@ export default async function LibraryItemPage({
   }
   return (
     <>
+      <LibraryReviewEntry
+        itemId={id}
+        review={item.kind === "Review"}
+        archived={item.status === "archived"}
+      />
       <LibraryItemEditor
         key={`${id}:${item.version}`}
         initialItem={editorItem}
@@ -138,7 +144,9 @@ export default async function LibraryItemPage({
         }))}
         occurrenceReadError={occurrenceReadError}
       />
-      {item.status === "active" && <LibrarySuggestionPanel itemId={id} />}
+      {item.status === "active" && item.kind !== "Review" && (
+        <LibrarySuggestionPanel itemId={id} />
+      )}
       <LibraryNoteGraph forward={forward} backlinks={backlinks} />
     </>
   );

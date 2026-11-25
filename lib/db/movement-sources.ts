@@ -40,10 +40,15 @@ function source(
   };
 }
 
-async function readSource(tx: Tx, ref: MovementSourceRef) {
+async function readSource(
+  tx: Tx,
+  ref: MovementSourceRef,
+  options: { allowReview?: boolean } = {},
+) {
   if (ref.kind === "library") {
     const [row] = await tx`SELECT id,version,title,body FROM content_items
       WHERE id=${ref.id} AND owner_key='local' AND status='active'
+        AND (${options.allowReview === true} OR kind <> 'Review')
         AND octet_length(body)<=${MOVEMENT_MAX_BYTES}`;
     if (row)
       return source(
@@ -148,11 +153,12 @@ async function readSource(tx: Tx, ref: MovementSourceRef) {
 export async function readMovementSources(
   tx: Tx,
   selected: MovementSourceRef[],
+  options: { allowReview?: boolean } = {},
 ) {
   const sources: MovementSource[] = [];
   const unresolved: MovementSourceRef[] = [];
   for (const ref of selected) {
-    const resolved = await readSource(tx, ref);
+    const resolved = await readSource(tx, ref, options);
     if (resolved) sources.push(resolved);
     else unresolved.push(ref);
   }
@@ -179,7 +185,8 @@ export async function readMovementTarget(
 export async function listMovementSources(tx: Tx, mode: MovementMode) {
   const [library, projects, quests, runs] = await Promise.all([
     tx`SELECT id,title FROM content_items
-      WHERE owner_key='local' AND status='active' ORDER BY updated_at DESC,id LIMIT 25`,
+      WHERE owner_key='local' AND status='active' AND kind <> 'Review'
+      ORDER BY updated_at DESC,id LIMIT 25`,
     tx`SELECT id,name,state,checkpoint_at FROM projects
       WHERE owner_key='local' AND state<>'archived' ORDER BY updated_at DESC,id LIMIT 25`,
     tx`SELECT q.id,q.title FROM quests q LEFT JOIN projects p ON p.id=q.project_id

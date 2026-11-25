@@ -19,6 +19,8 @@ export type LiveMovementInput = {
   revisionNote: string | null;
   preflightFingerprint?: string;
   people?: GuidePeopleSelection | null;
+  /** Set only by the dedicated Review assistant route. */
+  reviewItemId?: string;
 };
 
 const hash = /^[a-f0-9]{64}$/;
@@ -55,6 +57,7 @@ function targetFrom(mode: MovementMode, value: unknown): MovementTarget | null {
 export function readLiveMovementInput(
   mode: MovementMode,
   value: unknown,
+  options: { allowReviewItem?: boolean } = {},
 ): LiveMovementInput {
   const input = record(value, [
     "destination",
@@ -66,6 +69,7 @@ export function readLiveMovementInput(
     "revisionNote",
     "preflightFingerprint",
     "people",
+    ...(options.allowReviewItem ? ["reviewItemId"] : []),
   ]);
   if (input.destination !== "opencode" || !isItemId(input.requestId))
     return invalid("Provide the reviewed OpenCode destination and request ID.");
@@ -133,6 +137,8 @@ export function readLiveMovementInput(
       !hash.test(input.preflightFingerprint))
   )
     return invalid("The reviewed Movement scope is invalid.");
+  if (options.allowReviewItem && !isItemId(input.reviewItemId))
+    return invalid("Provide a valid Review item.");
   return {
     requestId: input.requestId.toLowerCase(),
     question:
@@ -152,5 +158,8 @@ export function readLiveMovementInput(
         ? input.preflightFingerprint
         : undefined,
     people,
+    ...(options.allowReviewItem && isItemId(input.reviewItemId)
+      ? { reviewItemId: input.reviewItemId.toLowerCase() }
+      : {}),
   };
 }

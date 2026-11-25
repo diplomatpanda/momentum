@@ -63,6 +63,8 @@ const selections = Object.freeze({
   movementRequestIds: ["assistant_requests", ["id"], "uuid"],
   templateReceiptIds: ["template_apply_receipts", ["request_id"], "uuid"],
   portfolioReceiptIds: ["portfolio_batch_receipts", ["request_id"], "uuid"],
+  reviewItemIds: ["movement_review_items", ["id"], "uuid"],
+  reviewSourceIds: ["movement_review_sources", ["id"], "uuid"],
 });
 const MAX_RECORDS = 20_000;
 
