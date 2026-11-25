@@ -563,11 +563,7 @@ test.describe("M19-02 Hideout timely connection", () => {
       });
       expect(saved.status()).toBe(200);
       await page.reload();
-      await expect(
-        page.locator(
-          `.connection-suggestion .connection-evidence a[href="/library/${fixture.first.id}"]`,
-        ),
-      ).toHaveCount(0);
+      await expect(page.locator(".connection-suggestion")).toHaveCount(0);
 
       const changed = await request.patch(`/api/quests/${fixture.quest.id}`, {
         data: {
@@ -613,11 +609,7 @@ test.describe("M19-02 Hideout timely connection", () => {
       });
       expect(saved.status()).toBe(200);
       await page.reload();
-      await expect(
-        page.locator(
-          `.connection-suggestion .connection-evidence a[href="/library/${fixture.first.id}"]`,
-        ),
-      ).toHaveCount(0);
+      await expect(page.locator(".connection-suggestion")).toHaveCount(0);
 
       const changed = await request.patch(
         `/api/projects/${fixture.project.id}`,
