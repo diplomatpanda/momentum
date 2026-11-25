@@ -22,6 +22,17 @@ Use **Fetch preview** on approved Library links to save a bounded text excerpt a
 
 Use **Suggest tags and projects** to review the information sent to DeepSeek through OpenCode Go. Choose which suggestions to apply once the draft is ready.
 
+## Open preserved Obsidian files
+
+Open **Library → Obsidian originals** to find a preserved file by its
+name, path, or family. Read a text preview or download the exact original.
+When a file already has a canonical record, open that record from the
+original's detail page. The copy is read-only. Keep the Obsidian vault for
+editing any workflows you still use there.
+
+The [vault operator guide](scripts/vault/README.md#publish-a-complete-source-copy)
+describes publication and recovery.
+
 ## Review a saved collection
 
 In a Library item, open **Edit** to set its Stage and optional Priority.

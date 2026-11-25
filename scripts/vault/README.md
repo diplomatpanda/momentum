@@ -161,3 +161,45 @@ The core route uses the shipped ledger and accepted recovery profile within
 their existing bounds. The complete Obsidian vault remains the original
 backup. A larger family or a new destination type needs its own verified
 admission, rollback, and recovery support before applying real records.
+
+## Publish a complete source copy
+
+Prepare one index covering the exact acquisition. Use `version: 1` and a
+`files` array containing each acquisition `path` and its M8 `family` ID.
+Include a `libraryId` only when the accepted import ledger and current
+canonical source prove the same original was imported. The index contains
+private paths. Keep it alongside the acquisition outside Git.
+
+Run the vault CLI from the packaged `owner-export` image using the Node
+entrypoint. Mount the snapshot, acquisition and index read-only. Mount the
+private managed asset root writable for the owner command and use the
+reserved `vault-source-copy` child directory as the output. The directory
+that owns the output must be private to the command's user. Linux
+publication uses the packaged exclusive rename helper. The web service
+reads the copy through its existing asset mount.
+
+```sh
+node scripts/vault/archive-copy.mjs publish --snapshot "$SNAPSHOT" --acquisition "$ACQUISITION" --index "$INDEX" --out "$ASSET_ROOT/vault-source-copy"
+node scripts/vault/archive-copy.mjs verify --archive "$ASSET_ROOT/vault-source-copy"
+node scripts/vault/archive-copy.mjs restore --archive "$ASSET_ROOT/vault-source-copy" --out "$DISPOSABLE_COPY"
+node scripts/vault/archive-copy.mjs verify --archive "$DISPOSABLE_COPY"
+```
+
+Compare the acquisition fingerprint, file count, byte count, and linked
+record count from publication and restoration. Back up the completed
+directory as a unit in private storage. Use the same restore command to
+verify a backup before publishing it at a new managed asset root. Recover
+canonical records, managed media, and import receipts with the separate M20
+profile before restoring the source copy under that asset root.
+Keep the complete Obsidian vault. The source copy does not change or remove
+its files.
+
+A valid catalog can still identify a file whose payload was damaged after
+publication. Downloads and text previews check the selected payload before
+returning it. Use `verify` for a full integrity check.
+
+If the owner process is killed during publication, an unpublished
+`.vault-source-copy-*.partial` or `.vault-restore-*.partial` directory may
+remain beside the requested output. Confirm the owner process has stopped
+and scope cleanup to that temporary directory. A new copy uses a fresh
+staging directory, and the Library opens only the published archive.
