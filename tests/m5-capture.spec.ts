@@ -28,7 +28,7 @@ test.describe("M5 durable capture shell", () => {
     const manifest = await response.json();
     expect(manifest).toMatchObject({
       id: "/capture",
-      start_url: "/capture",
+      start_url: "/",
       scope: "/",
       display: "standalone",
       shortcuts: [

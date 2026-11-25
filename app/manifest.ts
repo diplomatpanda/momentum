@@ -8,7 +8,7 @@ export default function manifest(): MetadataRoute.Manifest {
       "A calm private workspace for saved things, projects, and quests.",
     // Chrome previously derived this identity from the Capture start URL.
     id: "/capture",
-    start_url: "/capture",
+    start_url: "/",
     scope: "/",
     display: "standalone",
     background_color: "#0c0f20",
