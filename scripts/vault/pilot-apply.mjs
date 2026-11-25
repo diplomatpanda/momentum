@@ -46,6 +46,9 @@ function entryShape(entry, index) {
       kind: "reviewed-vault-pilot",
       sourceKey: entry.sourceKey,
       sourceChecksum: entry.sourceChecksum,
+      ...(entry.destinationKind === "note" && entry.mapping?.reuse
+        ? { borrowed: true }
+        : {}),
       ...(["project", "quest"].includes(entry.destinationKind) &&
       entry.mapping.libraryLinks
         ? {
@@ -162,6 +165,21 @@ export async function applyReviewedPilot(sql, sourceScope, plan, snapshot) {
     if (current?.state !== "pending" || current.lease_owner)
       throw new Error("reviewed import is not available for application");
     await readLedger(tx, scope, planned);
+    const borrowedNoteIds = new Set(
+      plan.entries
+        .filter(
+          (entry) => entry.destinationKind === "note" && entry.mapping?.reuse,
+        )
+        .map((entry) => entry.destinationId),
+    );
+    if (
+      plan.entries.some(
+        (entry) =>
+          entry.entryKind === "link" &&
+          borrowedNoteIds.has(entry.mapping?.sourceItemId),
+      )
+    )
+      throw new Error("reviewed borrowed note cannot own a new relation");
     const leaseOwner = randomUUID();
     const [lease] = await tx`
       UPDATE import_batches
@@ -172,9 +190,6 @@ export async function applyReviewedPilot(sql, sourceScope, plan, snapshot) {
     const leaseFence = Number(lease.lease_fence);
     const attestationEntries = [];
     for (const entry of plan.entries) {
-      const beforeSnapshot = proofs.buildSyntheticAbsentApplySnapshot({
-        reason: "create-only-reviewed-pilot",
-      });
       const materialized = await materializePilotEntry(tx, entry, {
         scope,
         snapshot,
@@ -188,17 +203,31 @@ export async function applyReviewedPilot(sql, sourceScope, plan, snapshot) {
           { cause: error },
         );
       });
+      const beforeSnapshot =
+        materialized.beforeSnapshot ??
+        proofs.buildSyntheticAbsentApplySnapshot({
+          reason: "create-only-reviewed-pilot",
+        });
       const {
         result,
         snapshot: afterSnapshot,
         version,
         canonicalRelationId,
       } = materialized;
-      const status = result === "unresolved" ? "unresolved" : "committed";
+      const status =
+        result === "unresolved"
+          ? "unresolved"
+          : result === "reused"
+            ? "unchanged"
+            : "committed";
       const beforeFingerprint = snapshotHash(proofs, beforeSnapshot);
       const afterFingerprint = snapshotHash(proofs, afterSnapshot);
       const reasonCode =
-        status === "unresolved" ? "unresolved-source-target" : null;
+        status === "unresolved"
+          ? "unresolved-source-target"
+          : result === "reused"
+            ? "reviewed-existing-note"
+            : null;
       const proof = {
         batchId: scope.batch_id,
         sequence: entry.sequence,

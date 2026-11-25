@@ -12,6 +12,11 @@ import {
 import { prepareReviewedCanonicalPlan } from "./reviewed-canonical-plan.mjs";
 import { reviewedImportDigest } from "./reviewed-authority.mjs";
 import {
+  CORE_FAMILY_FORMAT,
+  materializeCoreFamily,
+  requireCoreFamily,
+} from "./core-family-plan.mjs";
+import {
   reproduceSplitPilot,
   requireSplitPilot,
   SPLIT_PILOT_FORMAT,
@@ -42,20 +47,9 @@ function stableBatchId(planChecksum) {
   ].join("-");
 }
 
-function validateClosure(review, split) {
-  const closure = review?.closure;
-  const selection = split ? review.selection : review?.explicitProjects;
-  const rootKind =
-    split && review.pilotKind === "media" ? "linked-note" : "selected-project";
-  if (
-    (!split && review?.scopeKind !== "vault-pilot") ||
-    !Array.isArray(selection) ||
-    selection.length !== 1 ||
-    !Array.isArray(closure) ||
-    (split ? closure.length !== 2 : closure.length < 3) ||
-    closure.length > 64
-  )
-    throw new Error("invalid reviewed pilot scope");
+function validateSourceClosure(closure) {
+  if (!Array.isArray(closure) || !closure.length || closure.length > 64)
+    throw new Error("invalid reviewed pilot source closure");
   const unique = new Set();
   let bytes = 0;
   for (const entry of closure) {
@@ -84,14 +78,28 @@ function validateClosure(review, split) {
     unique.add(key);
     bytes += entry.size;
   }
+  if (bytes > MAX_CLOSURE_BYTES)
+    throw new Error("reviewed pilot has an invalid closure");
+}
+
+function validateClosure(review, split) {
+  const closure = review?.closure;
+  const selection = split ? review.selection : review?.explicitProjects;
+  const rootKind =
+    split && review.pilotKind === "media" ? "linked-note" : "selected-project";
   if (
-    bytes > MAX_CLOSURE_BYTES ||
+    (!split && review?.scopeKind !== "vault-pilot") ||
+    !Array.isArray(selection) ||
+    selection.length !== 1 ||
+    !Array.isArray(closure) ||
+    (split ? closure.length !== 2 : closure.length < 3) ||
     closure.filter((entry) => entry.kind === rootKind).length !== 1 ||
     !closure.some(
       (entry) => entry.kind === rootKind && entry.relative === selection[0],
     )
   )
     throw new Error("reviewed pilot has an invalid closure");
+  validateSourceClosure(closure);
   return { closure, selection };
 }
 
@@ -166,23 +174,30 @@ export async function withReviewedPilot(
   const manifestReport = JSON.parse(
     new TextDecoder("utf-8", { fatal: true }).decode(manifestBytes),
   );
+  const core =
+    manifestReport?.format === CORE_FAMILY_FORMAT
+      ? requireCoreFamily(manifestReport)
+      : null;
   const split =
     manifestReport?.format === SPLIT_PILOT_FORMAT
       ? requireSplitPilot(manifestReport)
       : null;
-  const { closure, selection } = validateClosure(
-    split ?? manifestReport.review,
-    Boolean(split),
-  );
+  const { closure, selection } =
+    core ?? validateClosure(split ?? manifestReport.review, Boolean(split));
+  if (core) validateSourceClosure(closure);
   const acquisitionFingerprint = acquisitionFile
     ? await verifyAcquisition(acquisitionFile, root, closure)
     : null;
   if (
-    split &&
+    (core || split) &&
     acquisitionFingerprint &&
     acquisitionFingerprint !== manifestReport.acquisitionFingerprint
   )
-    throw new Error("reviewed-import-split-acquisition-mismatch");
+    throw new Error(
+      core
+        ? "reviewed-import-family-acquisition-mismatch"
+        : "reviewed-import-split-acquisition-mismatch",
+    );
   const evidence = dirname(manifest);
   const stage = await mkdtemp(join(evidence, ".momentum-pilot-source-"));
   if (dirname(resolve(stage)) !== evidence)
@@ -199,6 +214,40 @@ export async function withReviewedPilot(
         expectedSha256: entry.sha256,
         maxBytes: MAX_SOURCE_BYTES,
         label: "reviewed source",
+      });
+    }
+    if (core) {
+      const snapshotFingerprint = reviewedImportDigest(
+        [...closure].sort((a, b) =>
+          a.relative < b.relative ? -1 : a.relative > b.relative ? 1 : 0,
+        ),
+      );
+      const selectionFingerprint = reviewedImportDigest(
+        manifestReport.selection,
+      );
+      const planChecksum = reviewedImportDigest({
+        format: CORE_FAMILY_FORMAT,
+        manifestChecksum,
+        snapshotFingerprint,
+        selectionFingerprint,
+        acquisitionFingerprint,
+      });
+      const scope = {
+        batch_id: stableBatchId(planChecksum),
+        snapshot_fingerprint: snapshotFingerprint,
+        manifest_checksum: manifestChecksum,
+        selection_fingerprint: selectionFingerprint,
+        plan_checksum: planChecksum,
+        acquisition_fingerprint: acquisitionFingerprint,
+      };
+      return await operation({
+        scope,
+        destinationPlan: await materializeCoreFamily({
+          manifest: manifestReport,
+          snapshot: stage,
+          scope,
+        }),
+        snapshot: stage,
       });
     }
     const report = split

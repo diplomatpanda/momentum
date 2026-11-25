@@ -6,6 +6,7 @@ import {
   vaultPermissionSnapshot,
 } from "./vault/reviewed-authority.mjs";
 import { canonicalJson } from "./m20-canonical-json.mjs";
+import { workspaceProfiles } from "./m20-profile-workspace.mjs";
 import { isRecoveryHash } from "./m20-selection-contract.mjs";
 
 export const ACCEPTED_IMPORT_PROFILE_ID = "momentum.accepted-vault-import";
@@ -21,6 +22,9 @@ const ACCEPTED_IMPORT_TABLES = Object.freeze([
   "import_scope_acceptances",
 ]);
 const GALLERY_TABLE = "content_item_gallery_occurrences";
+const noteRecoveryChildren = workspaceProfiles.find(
+  (profile) => profile.table === "content_items",
+).children;
 
 const galleryOccurrenceProfile = {
   table: GALLERY_TABLE,
@@ -298,6 +302,45 @@ function assertAcceptedMedia(records) {
   }
 }
 
+function assertAcceptedReusedNotes(records) {
+  const entries = rowSet(records, "import_ledger_entries").filter(
+    (entry) => entry.provenance?.borrowed === true,
+  );
+  for (const entry of entries) {
+    const note = oneFor(
+      records,
+      "content_items",
+      "id",
+      entry.destination_id,
+      "reviewed existing note",
+    );
+    const snapshot = entry.after_snapshot;
+    if (
+      entry.destination_kind !== "note" ||
+      entry.status !== "unchanged" ||
+      snapshot?.present !== true ||
+      snapshot.identity !== note.id ||
+      snapshot.version !== note.version ||
+      snapshot.creationProof !== note.request_id ||
+      snapshot.mutableFingerprint !== reviewedImportDigest(note) ||
+      canonicalJson(entry.before_snapshot) !== canonicalJson(snapshot)
+    )
+      throw new Error(
+        "accepted import existing note differs from its reviewed version",
+      );
+    if (
+      noteRecoveryChildren.some(({ table, columns, source }) =>
+        rowSet(records, table).some((child) =>
+          columns.every((key, index) => child[key] === note[source[index]]),
+        ),
+      )
+    )
+      throw new Error(
+        "accepted import existing note has an unreviewed dependency",
+      );
+  }
+}
+
 /**
  * Validate the complete reviewed-vault proof independently of SQL triggers.
  * This is called both before export publication and before restore writes.
@@ -388,6 +431,7 @@ export function validateAcceptedImportRecords(records, selection) {
   )
     throw new Error("accepted import contains evidence outside its selection");
   assertAcceptedMedia(records);
+  assertAcceptedReusedNotes(records);
   return records;
 }
 

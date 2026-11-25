@@ -6,7 +6,10 @@ import {
   reviewedImportDigest,
   vaultReconciliationChecksum,
 } from "./reviewed-authority.mjs";
-import { readPilotDestination } from "./pilot-records.mjs";
+import {
+  noteHasForwardDependencies,
+  readPilotDestination,
+} from "./pilot-records.mjs";
 
 export async function readPilotState(
   tx,
@@ -50,7 +53,9 @@ export async function inspectPilotDestinations(tx, entries) {
     );
     if (
       !row ||
-      reviewedImportDigest(row) !== entry.after_snapshot.mutableFingerprint
+      reviewedImportDigest(row) !== entry.after_snapshot.mutableFingerprint ||
+      (entry.provenance.borrowed === true &&
+        (await noteHasForwardDependencies(tx, entry.destination_id)))
     ) {
       changed.push(entry.id);
       continue;
@@ -90,11 +95,46 @@ export async function inspectPilotDestinations(tx, entries) {
   return changed;
 }
 
-export async function reconcileReviewedPilot(sql, batchId, confirmation) {
+export async function reconcileReviewedPilot(
+  sql,
+  batchId,
+  confirmation,
+  { inspect = false } = {},
+) {
   return sql.begin(async (tx) => {
-    const { batch, review, entries } = await readPilotState(tx, batchId);
+    const { batch, review, entries } = await readPilotState(tx, batchId, {
+      currentApproval: !inspect,
+    });
+    if (inspect && batch.state === "rolled_back")
+      return { mode: "inspected", batchId, state: batch.state, entries: [] };
     const checksum = vaultReconciliationChecksum(review, batch, entries);
     const changed = await inspectPilotDestinations(tx, entries);
+    if (inspect) {
+      const [approval] = await tx`SELECT NOT EXISTS (
+        SELECT 1 FROM import_scope_revocations WHERE scope_review_id = ${review.id}
+      ) AS current`;
+      return {
+        mode: "inspected",
+        batchId,
+        state: batch.state,
+        approvalCurrent: approval.current,
+        reconciliationChecksum: checksum,
+        entries: entries.map((entry) => ({
+          id: entry.id,
+          sequence: entry.sequence,
+          kind: entry.entry_kind,
+          status: entry.status,
+          destinationId: entry.destination_id,
+          observedVersion: entry.observed_version,
+          fingerprint: changed.includes(entry.id)
+            ? null
+            : (entry.after_snapshot?.mutableFingerprint ?? null),
+          reason: changed.includes(entry.id)
+            ? "destination-changed"
+            : entry.reason_code,
+        })),
+      };
+    }
     if (changed.length) {
       if (confirmation)
         throw new Error(

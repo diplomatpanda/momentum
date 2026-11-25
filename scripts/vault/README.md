@@ -138,3 +138,26 @@ Export with the packaged owner CLI using `--accepted-vault --selection
 contains only `version: 1` and the explicit `acceptedBatchIds` array.
 Validate and restore with the packaged disposable CLI. Switch a family
 workflow after the owner checks its restored sources and output.
+
+## Review a core family batch
+
+The manifest format `momentum-vault-family-manifest-v1` uses `family: core`,
+the acquisition fingerprint, and an exact list of Markdown sources with path,
+size, and SHA-256. Its selection names the original notes, project roots,
+project-linked task occurrences, and authored note links. Use the stable
+source keys from the private dry run. An optional project source link can
+point to a selected area note. Project checkpoints and task windows use
+explicit reviewed mappings. An unresolved short link keeps its original
+authored text and a reviewable relation.
+
+Give an existing canonical note a reviewed version and fingerprint through
+its `reuse` field. Keep existing forward dependencies in a separate review.
+Pass the exact manifest and checksum to the existing preview, approval, and
+apply commands. Use `inspect --batch "$BATCH_ID"` to see destination IDs,
+versions, fingerprints and per-entry review reasons without changing the
+batch. Keep this output with the owner's evidence.
+
+The core route uses the shipped ledger and accepted recovery profile within
+their existing bounds. The complete Obsidian vault remains the original
+backup. A larger family or a new destination type needs its own verified
+admission, rollback, and recovery support before applying real records.

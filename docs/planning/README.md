@@ -4,7 +4,8 @@ These briefs describe the acceptance criteria and dependencies for each Momentum
 
 ## Where to begin
 
-The active work includes owner-selected project recovery, generated collections, gallery editing and recovery, People follow-ups, and the vault pilot. Keep independent work moving, then exercise the supported workflows and a clean restore before an owner-approved batch cutover.
+The active work is M26-04 vault migration by family. Use the shipped workflow
+and recovery evidence to select each batch and rehearse a clean restore.
 
 | Brief | State or next reviewable task | Dependency or handoff |
 | --- | --- | --- |
@@ -19,13 +20,13 @@ The active work includes owner-selected project recovery, generated collections,
 | [M17 · Movement assistant](m17-movement.md) | Complete. Guide, written Briefing, and reviewed Coordinator are live on Unraid. | M18 owns additional harness qualification. |
 | [M18 · Harness evaluation](m18-harness-evaluation.md) | Fixture evaluation complete. Hermes and Octop runtime qualification is deferred. | Reuse the role-matched fixture evidence for any separately approved qualification. |
 | [M19 · Contextual RPG experiences](m19-magic.md) | Complete. Factual suggestions, return summaries, trails, and quiet states are live. | Use the checked M12/M13 facts and interaction evidence. |
-| [M20 · Portability and recovery](m20-portability.md) | Advance owner-selected export and a clean representative restore. | Prove recovery of the M26 pilot before a broader batch. |
+| [M20 · Portability and recovery](m20-portability.md) | Complete. Both accepted pilots restored and replayed exactly. | Each broader M26 batch needs its own recovery check. |
 | [M21 · Shared agent system](m21-agent-system.md) | Complete. Assignment preflight, run recovery, and revision comparison are live. | M17 consumes the shared preflight and review flows. M18 owns harness qualification. |
 | [M22 · Weekly shortlist](m22-weekly-shortlist.md) | Complete. Weekly selection, ordering, and carry-forward are live. | Weekly migration remains subject to the M26 batch acceptance process. |
 | [M23 · Linked notes, memory, and review collections](m23-linked-notes-and-collections.md) | Complete. Note links, Memories, and manual and generated collections are live. | Selected collection recovery is verified. Approved vault batches remain M26 work. |
 | [M24 · Media library and galleries](m24-media-galleries.md) | Complete. Ordered galleries, portable recovery, and verified downloads up to 128 MiB are live. | M26 uses the format review and effective limit for each approved batch. |
 | [M25 · People and relationships](m25-people-and-relationships.md) | Complete on Unraid. Follow-up actions, explicit Guide permission, and selected People history restore passed. | Use the verified People mapping in an M26 read-only vault preview. |
-| [M26 · Vault migration](m26-vault-migration.md) | The synthetic dry run and durable ledger are live. | Prove canonical apply, rollback, and clean pilot recovery before a wider batch. |
+| [M26 · Vault migration](m26-vault-migration.md) | Two real pilots accepted and recovered. M26-04 remains open. | Start with core notes, projects and task lists. Record the outcome of each audited family. |
 | [M27 · Code quality and agent maintainability](m27-maintainability.md) | Complete. The maintainer guide and verification commands are available. | Use the shared API and database seams for future changes. |
 
 ## Scheduling decisions

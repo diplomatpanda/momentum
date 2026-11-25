@@ -15,6 +15,7 @@ const commands = {
   preview: sourceArgs,
   approve: [...sourceArgs, "--confirm"],
   apply: sourceArgs,
+  inspect: ["--batch"],
   reconcile: ["--batch"],
   accept: ["--batch", "--confirm"],
   rollback: ["--batch", "--confirm"],
@@ -100,7 +101,9 @@ export async function runVaultImport(
           maxAssetBytes: importAssets().assetMaxBytes(),
         },
         async (input) => {
-          const plan = await materializePilotDestinations(input);
+          const plan =
+            input.destinationPlan ??
+            (await materializePilotDestinations(input));
           const scope = bindPilotPlan(input.scope, plan);
           if (verb === "preview")
             return {
@@ -112,6 +115,16 @@ export async function runVaultImport(
               unresolved: plan.entries.filter(
                 (entry) => entry.decision === "unresolved",
               ).length,
+              ...(input.destinationPlan
+                ? {
+                    destinations: plan.entries.map((entry) => ({
+                      sequence: entry.sequence,
+                      kind: entry.destinationKind,
+                      id: entry.destinationId,
+                      decision: entry.mapping.reuse ? "reuse" : entry.decision,
+                    })),
+                  }
+                : {}),
             };
           if (verb === "approve") {
             const approval = await sql.begin((tx) =>
@@ -132,7 +145,9 @@ export async function runVaultImport(
     if (verb === "revoke") return await revoke(sql, batchId, confirmation);
     if (verb === "rollback")
       return await rollbackReviewedPilot(sql, batchId, confirmation);
-    return await reconcileReviewedPilot(sql, batchId, confirmation);
+    return await reconcileReviewedPilot(sql, batchId, confirmation, {
+      inspect: verb === "inspect",
+    });
   } finally {
     await sql?.end({ timeout: 5 });
   }
