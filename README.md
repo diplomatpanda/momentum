@@ -50,16 +50,11 @@ originals, preview the entries, and copy it into Momentum. Capture a note
 or link as **Review** to add it to the Review inbox. Review items also appear
 in Library and global Search.
 
-Read the item, then keep it, defer it, or turn it into a saved note, task,
-or project. Link items offer a Reader preview and an eligible embedded page
-after you choose to load it. Use **Suggest a summary** or **Ask a follow-up**,
-then check what Movement will share and which provider will receive it.
-Select **Include the Reader excerpt** to summarize fetched page text.
-
-Delete moves a Review item to Archived with Undo. Restore it before the
-displayed 30-day deadline. The review retention sweep removes expired
-items and their review-only assistant history. Linked Obsidian originals
-and independently saved records stay available.
+Read the item and its inline text preview, then keep it, defer it, or turn it
+into a saved note, task, or project. Delete moves a Review item to Archived
+with Undo. Restore it before the displayed 30-day deadline. The review
+retention sweep removes expired items and their review-only assistant history.
+Linked Obsidian originals and independently saved records stay available.
 
 ## Capture from Android
 
