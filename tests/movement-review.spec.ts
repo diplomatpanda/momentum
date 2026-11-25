@@ -11,6 +11,7 @@ const item = {
   version: 1,
   sourcePath: "Projects/Garden.md",
   sourceFamily: "projects",
+  sourceId: "c".repeat(64),
   originalUrl: "https://example.com/garden",
   embedAllowed: false,
 };
@@ -22,7 +23,9 @@ test.describe("Movement review", () => {
       return route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ items: state === "kept" ? [] : [item] }),
+        body: JSON.stringify({
+          items: state === "kept" || state === "deferred" ? [] : [item],
+        }),
       });
     });
     await page.route("**/api/movement/review/review-1/assistant", (route) =>
@@ -43,7 +46,11 @@ test.describe("Movement review", () => {
             openUrl: "https://example.com/garden",
             fallbackUrl: "/library/content-1",
           },
-          preview: null,
+          preview: {
+            status: "ready",
+            excerpt: "A concise fixture preview.",
+            contentSha256: "b".repeat(64),
+          },
         }),
       }),
     );
@@ -74,7 +81,8 @@ test.describe("Movement review", () => {
       name: "Review list status",
     });
     await expect(filters).toBeVisible();
-    await expect(filters.getByRole("button")).toHaveCount(4);
+    await expect(filters.getByRole("button")).toHaveCount(3);
+    await expect(filters.getByRole("button", { name: "Kept" })).toHaveCount(0);
     await expect(review.getByText("Copy an Obsidian list")).toHaveCount(0);
     await expect(
       review.getByTestId("movement-review").locator(":scope > :first-child"),
@@ -93,10 +101,13 @@ test.describe("Movement review", () => {
     await expect(
       page.getByRole("heading", { name: "Garden notes" }),
     ).toBeVisible();
-    await expect(page.getByText("Open original in a new tab")).toBeVisible();
+    await expect(page.getByText("A concise fixture preview.")).toBeVisible();
+    await expect(page.getByText("Open Obsidian source")).toHaveCount(0);
+    await expect(page.getByText("Load embedded page")).toHaveCount(0);
+    await expect(page.getByText("Reader", { exact: true })).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Refresh approved reader" }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     await page.getByRole("button", { name: "Make task" }).click();
     await expect(
       page.getByRole("heading", { name: "Demo task preview" }),
@@ -157,7 +168,7 @@ test.describe("Movement review", () => {
     expect(scan.violations.map(({ id }) => id)).toEqual([]);
   });
 
-  test("requires a fresh disclosure after adding a Reader excerpt", async ({
+  test("requires a fresh disclosure after adding a text preview", async ({
     page,
   }) => {
     const checksum = "b".repeat(64);
@@ -200,7 +211,7 @@ test.describe("Movement review", () => {
     await checked.click();
     await expect(ask).toBeEnabled();
     await page
-      .getByRole("checkbox", { name: "Include the Reader excerpt" })
+      .getByRole("checkbox", { name: "Include the text preview" })
       .check();
     await expect(ask).toBeDisabled();
     const nextCheck = page.waitForRequest(
@@ -210,9 +221,7 @@ test.describe("Movement review", () => {
     expect((await nextCheck).postDataJSON().reviewReaderPreview).toEqual({
       contentSha256: checksum,
     });
-    await expect(
-      page.getByText("The Reader excerpt shown above"),
-    ).toBeVisible();
+    await expect(page.getByText("The text preview shown above")).toBeVisible();
     await expect(ask).toBeEnabled();
   });
 
@@ -256,7 +265,9 @@ test.describe("Movement review", () => {
     await expect(page.getByText("Restored to the review list.")).toBeVisible();
   });
 
-  test("offers Keep and Defer lanes", async ({ page }) => {
+  test("keeps Keep and Defer actions without a Kept filter", async ({
+    page,
+  }) => {
     await page.route("**/api/movement/review/review-1/actions", (route) =>
       route.fulfill({
         status: 200,
@@ -269,10 +280,14 @@ test.describe("Movement review", () => {
     await expect(
       page.getByRole("button", { name: "Defer", exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Keep" }).click();
-    await page.getByRole("button", { name: "Kept" }).click();
     await expect(
-      page.getByRole("heading", { name: "Kept is clear" }),
+      page
+        .getByRole("navigation", { name: "Review list status" })
+        .getByRole("button"),
+    ).toHaveCount(3);
+    await page.getByRole("button", { name: "Keep" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Pending is clear" }),
     ).toBeVisible();
   });
 
@@ -282,9 +297,9 @@ test.describe("Movement review", () => {
     await expect(
       page.getByRole("heading", { name: "Garden notes" }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Kept", exact: true }).click();
+    await page.getByRole("button", { name: "Deferred", exact: true }).click();
     await expect(
-      page.getByRole("heading", { name: "Kept is clear" }),
+      page.getByRole("heading", { name: "Deferred is clear" }),
     ).toBeVisible();
     await expect(
       page.getByRole("heading", { name: "Garden notes" }),
