@@ -10,6 +10,7 @@ import {
   type LiveMovementInput,
 } from "../movement-live-input";
 import { WorkspaceError } from "../workspace";
+import { checkPublicWebResearchService } from "../web-research";
 
 const digest = (value: string) =>
   createHash("sha256").update(value, "utf8").digest("hex");
@@ -126,13 +127,24 @@ export async function getMovementReviewAssistantPreflight(
   const input = makeInput(itemId, value);
   await assertPreviousTurn(itemId, input.previousRunId);
   const preflight = await getLiveMovementPreflight("guide", input);
+  const researchAvailable = preflight.webResearch.enabled
+    ? await checkPublicWebResearchService()
+    : true;
+  const destination =
+    !researchAvailable && preflight.destination.available
+      ? {
+          ...preflight.destination,
+          available: false,
+          reason: "The public web research service is not responding.",
+        }
+      : preflight.destination;
   const clientPreflight = Object.fromEntries(
     Object.entries(preflight).filter(([key]) => key !== "review"),
   ) as Omit<typeof preflight, "review">;
   return {
     reviewItem: itemSummary(item),
     disclosure: {
-      destination: preflight.destination,
+      destination,
       data: {
         reviewItemId: item.id,
         reviewItemVersion: item.itemVersion,
@@ -151,6 +163,7 @@ export async function getMovementReviewAssistantPreflight(
     // private source names, paths, or raw review text to the client.
     preflight: {
       ...clientPreflight,
+      destination,
       sources: clientPreflight.sources.map(
         ({ kind, id, version, checksum }) => ({
           kind,

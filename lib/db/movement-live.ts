@@ -56,7 +56,9 @@ type LiveScope = {
   questTitle: string;
   questNotes: string | null;
   items: Array<{ id: string; version: number; title: string; body: string }>;
-  capabilityIds: ((typeof capabilities)[number] | "read_people")[];
+  capabilityIds: (
+    (typeof capabilities)[number] | "read_people" | "web_research"
+  )[];
   guideSources: MovementSource[];
   peopleContext?: GuidePeopleContext;
   movement: {
@@ -315,14 +317,22 @@ async function preflightTx(
     WHERE agent_id=${agent.id} AND enabled`
     : [];
   const granted = new Set(grants.map(({ capability_id }) => capability_id));
-  const liveCapabilities: ((typeof capabilities)[number] | "read_people")[] =
-    peopleRead.context
-      ? [capabilities[0], "read_people", capabilities[1]]
-      : [...capabilities];
+  const liveCapabilities: (
+    (typeof capabilities)[number] | "read_people" | "web_research"
+  )[] = [
+    ...(peopleRead.context
+      ? [capabilities[0], "read_people" as const]
+      : [capabilities[0]]),
+    ...(review && granted.has("web_research") ? ["web_research" as const] : []),
+    capabilities[1],
+  ];
   const { harnesses } = await getHarnessAvailability(tx);
   const runner =
     harnesses.find(({ id }) => id === OPENCODE_GO_HARNESS.id) ??
     harnesses.find(({ id }) => id === OPENCODE_HARNESS.id);
+  const webResearchServiceReady = Boolean(
+    process.env.MOMENTUM_PREVIEW_URL?.trim(),
+  );
   const external = runner?.id === OPENCODE_GO_HARNESS.id;
   const encodedSources = allSources.map(({ title, body }) => ({ title, body }));
   const estimatedBytes = Buffer.byteLength(
@@ -357,10 +367,15 @@ async function preflightTx(
     !liveCapabilities.every(
       (capability) =>
         capability === "read_people" ||
-        runner.capabilities.includes(capability),
+        (capability === "web_research"
+          ? webResearchServiceReady
+          : runner.capabilities.includes(capability)),
     )
   )
-    reason = runner?.reason ?? "The isolated OpenCode runner is unavailable.";
+    reason =
+      liveCapabilities.includes("web_research") && !webResearchServiceReady
+        ? "The public web research service is unavailable."
+        : (runner?.reason ?? "The isolated OpenCode runner is unavailable.");
   else if (input.target && !target)
     reason = "Choose an active workspace project.";
   else if (
@@ -480,6 +495,10 @@ async function preflightTx(
             : {}),
         }
       : { enabled: false },
+    webResearch: {
+      enabled: liveCapabilities.includes("web_research"),
+      serviceConfigured: webResearchServiceReady,
+    },
     unresolved: [
       ...unresolved,
       ...reviewUnresolved,

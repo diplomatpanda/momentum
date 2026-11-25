@@ -133,6 +133,51 @@ test.describe("Movement review", () => {
     ).toBeVisible();
   });
 
+  test("loads a missing linked-page preview automatically", async ({
+    page,
+  }) => {
+    const refreshRequests: Record<string, unknown>[] = [];
+    await page.unroute("**/api/movement/review/review-1/reader");
+    await page.route("**/api/movement/review/review-1/reader", (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({
+          json: {
+            reader: {
+              mode: "fallback",
+              url: null,
+              openUrl: "https://example.com/garden",
+              fallbackUrl: "/library/content-1",
+            },
+            preview: { status: "missing", excerpt: null },
+          },
+        });
+      refreshRequests.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: {
+          reader: {
+            mode: "fallback",
+            url: null,
+            openUrl: "https://example.com/garden",
+            fallbackUrl: "/library/content-1",
+          },
+          preview: {
+            status: "ready",
+            excerpt: "Text fetched from the linked page.",
+            contentSha256: "d".repeat(64),
+          },
+        },
+      });
+    });
+    await page.goto("/movement/review?item=review-1");
+    await expect(
+      page.getByText("Text fetched from the linked page."),
+    ).toBeVisible();
+    expect(refreshRequests[0]).toMatchObject({ action: "refresh" });
+    expect(refreshRequests[0].requestId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i,
+    );
+  });
+
   test("generates a source-bound summary and shows the completed response", async ({
     page,
   }) => {
@@ -197,7 +242,7 @@ test.describe("Movement review", () => {
                         "Summarize this Review item in three bullets and suggest one next step.",
                     },
                     artifact: {
-                      body: "• The key point is clear.\n• One detail needs review.\n• Next, make a short task.",
+                      body: "• The key point is clear. [source 1]\n• One detail needs review. [source 1]\n• Next, make a short task. [source 1] [Garden planting guide](https://example.com/garden-guide)",
                     },
                     createdAt: "2026-11-25T12:00:00.000Z",
                   },
@@ -221,6 +266,9 @@ test.describe("Movement review", () => {
     await expect(
       page.getByRole("region", { name: "Summary response" }),
     ).toContainText("The key point is clear.");
+    await expect(
+      page.getByRole("link", { name: "Garden planting guide" }),
+    ).toHaveAttribute("target", "_blank");
     await expect(page.getByLabel("Question")).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Ask assistant" }),

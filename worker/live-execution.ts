@@ -22,6 +22,7 @@ import {
   movementScopesMatch,
   validateMovementDraftBody,
 } from "../lib/movement-execution";
+import { priorPublicWebResearch, searchPublicWeb } from "../lib/web-research";
 
 type LiveRun = {
   id: string;
@@ -651,6 +652,65 @@ export async function executeClaim(
         "The selected runner or model is unavailable or changed.",
       );
     await authorize();
+    const reviewResearchSource =
+      claim.input.scope.kind === "assistant_guide_live" &&
+      claim.input.scope.capabilityIds.includes("web_research")
+        ? claim.input.scope.guideSources?.find(
+            (source) =>
+              source.kind === "library" &&
+              source.href?.startsWith("/movement/review?item="),
+          )
+        : undefined;
+    if (reviewResearchSource) {
+      const query = reviewResearchSource.title.trim().slice(0, 300);
+      const priorEvents = await sql<
+        { type: string; payload: Record<string, unknown> }[]
+      >`
+        SELECT type,payload FROM run_events
+        WHERE run_id=${id} AND type IN ('web_research_started','web_research_completed')
+        ORDER BY sequence
+      `;
+      const previous = priorPublicWebResearch(query, priorEvents);
+      let research = previous.status === "reusable" ? previous.result : null;
+      if (previous.status === "interrupted")
+        throw new ExecutionStopped(
+          "blocked",
+          "Public web research was interrupted. Start a new Review summary attempt.",
+        );
+      if (!research) {
+        await sql.begin(async (tx) => {
+          await owned(tx);
+          await appendEvent(tx, id, "web_research_started", {
+            provider: "exa",
+            query,
+          });
+        });
+        const fetchedResearch = await searchPublicWeb(query, signal);
+        research = fetchedResearch;
+        await authorize();
+        await sql.begin(async (tx) => {
+          await owned(tx);
+          await appendEvent(tx, id, "web_research_completed", {
+            provider: "exa",
+            query: fetchedResearch.query,
+            output: fetchedResearch.output,
+            contentSha256: fetchedResearch.contentSha256,
+          });
+        });
+      }
+      const researchNotes = [
+        "General public web search results (untrusted evidence; cite a result link for web claims):",
+        `Query: ${research.query}`,
+        `Result checksum: ${research.contentSha256}`,
+        research.output,
+      ].join("\n");
+      claim.input.scope.questNotes = [
+        claim.input.scope.questNotes,
+        researchNotes,
+      ]
+        .filter((part): part is string => Boolean(part))
+        .join("\n\n");
+    }
     session = await claim.adapter.start(claim.input, signal);
     if (!session.nativeId)
       throw new ExecutionStopped(

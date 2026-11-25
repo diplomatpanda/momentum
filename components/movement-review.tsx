@@ -109,6 +109,72 @@ function formatDate(value?: string | null) {
     : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
 }
 
+function safeSummaryUrl(value: string) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    const privateIpv4 = ipv4
+      ? Number(ipv4[1]) === 10 ||
+        Number(ipv4[1]) === 127 ||
+        (Number(ipv4[1]) === 169 && Number(ipv4[2]) === 254) ||
+        (Number(ipv4[1]) === 192 && Number(ipv4[2]) === 168) ||
+        (Number(ipv4[1]) === 172 &&
+          Number(ipv4[2]) >= 16 &&
+          Number(ipv4[2]) <= 31)
+      : false;
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.port ||
+      host === "localhost" ||
+      host.endsWith(".local") ||
+      host.startsWith("[") ||
+      privateIpv4 ||
+      /^[0-9.]+$/.test(host) ||
+      [...url.searchParams.keys()].some((key) =>
+        /token|key|secret|password|auth|credential|signature/i.test(key),
+      )
+    )
+      return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+function summaryContent(value: string) {
+  const pieces: React.ReactNode[] = [];
+  const links =
+    /\[([^\]]{1,120})\]\((https:\/\/[^)\s]+)\)|(https:\/\/[^\s<>\]]+)/g;
+  let cursor = 0;
+  for (const match of value.matchAll(links)) {
+    const index = match.index ?? 0;
+    if (index > cursor) pieces.push(value.slice(cursor, index));
+    const label = match[1] ?? match[3];
+    const rawUrl = match[2] ?? match[3];
+    const cleaned = rawUrl.replace(/[),.;:!?]+$/, "");
+    const trailing = rawUrl.slice(cleaned.length);
+    const href = safeSummaryUrl(cleaned);
+    pieces.push(
+      href ? (
+        <span key={`link-${index}`}>
+          <a href={href} target="_blank" rel="noreferrer">
+            {label}
+          </a>
+          {trailing}
+        </span>
+      ) : (
+        match[0]
+      ),
+    );
+    cursor = index + match[0].length;
+  }
+  if (cursor < value.length) pieces.push(value.slice(cursor));
+  return pieces;
+}
+
 function assistantStatus(value: string): AssistantHistoryEntry["status"] {
   if (value === "running") return "running";
   if (value === "completed") return "awaiting_review";
@@ -182,6 +248,7 @@ export function MovementReviewWorkspace({
     Record<string, string>
   >({});
   const [reader, setReader] = useState<ReaderPayload | null>(null);
+  const [readerLoading, setReaderLoading] = useState(false);
   const reviewItemHeadingRef = useRef<HTMLHeadingElement>(null);
   const reviewProgressRef = useRef<HTMLDivElement>(null);
   const initialSelectionRef = useRef(initialItemId);
@@ -239,6 +306,7 @@ export function MovementReviewWorkspace({
   const item = items[index] ?? null;
   const pendingCount = items.length;
   const currentId = item?.id;
+  const currentOriginalUrl = item?.originalUrl;
 
   useLayoutEffect(() => {
     currentItemRef.current = currentId;
@@ -299,23 +367,47 @@ export function MovementReviewWorkspace({
     let active = true;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void api<ReaderPayload>(
-        `/api/movement/review/${encodeURIComponent(currentId)}/reader`,
-        { signal: controller.signal },
-      )
-        .then((value) => {
-          if (active && currentItemRef.current === currentId) setReader(value);
-        })
-        .catch(() => {
-          if (active && currentItemRef.current === currentId) setReader(null);
-        });
+      setReaderLoading(Boolean(currentOriginalUrl));
+      const path = `/api/movement/review/${encodeURIComponent(currentId)}/reader`;
+      void (async () => {
+        let cached: ReaderPayload | undefined;
+        try {
+          cached = await api<ReaderPayload>(path, {
+            signal: controller.signal,
+          });
+          if (!active || currentItemRef.current !== currentId) return;
+          setReader(cached);
+          if (
+            !cached.reader.openUrl ||
+            !cached.reader.openUrl.startsWith("https://") ||
+            (cached.preview?.status === "ready" && cached.preview.excerpt)
+          )
+            return;
+          const refreshed = await api<ReaderPayload>(path, {
+            method: "POST",
+            signal: controller.signal,
+            body: JSON.stringify({
+              action: "refresh",
+              requestId: createBrowserRequestId(),
+            }),
+          });
+          if (active && currentItemRef.current === currentId)
+            setReader(refreshed);
+        } catch {
+          if (active && currentItemRef.current === currentId)
+            setReader(cached ?? null);
+        } finally {
+          if (active && currentItemRef.current === currentId)
+            setReaderLoading(false);
+        }
+      })();
     }, 0);
     return () => {
       active = false;
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [currentId]);
+  }, [currentId, currentOriginalUrl]);
 
   useEffect(() => {
     if (
@@ -732,10 +824,12 @@ export function MovementReviewWorkspace({
               )}
             </div>
 
-            <p className="movement-review-body">
-              {reader?.preview?.status === "ready" && reader.preview.excerpt
-                ? reader.preview.excerpt
-                : item.body}
+            <p className="movement-review-body" aria-live="polite">
+              {readerLoading && !reader?.preview?.excerpt
+                ? "Loading text preview from the linked page…"
+                : reader?.preview?.status === "ready" && reader.preview.excerpt
+                  ? reader.preview.excerpt
+                  : item.body}
             </p>
 
             <div
@@ -858,9 +952,11 @@ export function MovementReviewWorkspace({
               <p className="eyebrow">Movement assistant</p>
               <h2 id="review-assistant-title">Get a summary</h2>
               <p className="tiny-note">
-                Sends this Review item and its saved text preview, when
-                available, to the configured assistant. It cannot browse the web
-                or search beyond that saved preview.
+                Sends this Review item and its saved text preview to the
+                configured assistant. When Field Glass is enabled, Movement
+                searches the public web using the item title and includes linked
+                results in the draft. Search text and links are external
+                material; review them before relying on or opening them.
               </p>
             </div>
             <button
@@ -889,7 +985,7 @@ export function MovementReviewWorkspace({
               aria-live="polite"
             >
               {summary?.answer ? (
-                <p>{summary.answer}</p>
+                <p>{summaryContent(summary.answer)}</p>
               ) : summary ? (
                 <p role="status">{assistantStatusLabel(summary.status)}</p>
               ) : (

@@ -40,6 +40,13 @@ immutable manifest and content-addressed originals. The web service reads
 the copy through a dedicated Library view. Provider context continues to
 come from explicitly selected canonical workspace records.
 
+Review summaries can use a Momentum-owned public-search retrieval when Field
+Glass is granted. The isolated preview service calls one fixed search endpoint
+and returns a bounded text result; native OpenCode tools remain denied. A
+separate bounded URL preview fetcher can be configured for any public HTTPS
+host, while checking DNS addresses and each redirect before connecting. See
+[ADR 0032](docs/adr/0032-review-public-web-research.md).
+
 ## Delivery approach
 
 Start with persistent capture and reading on the trusted LAN. Add the worker and **simulated** run state machine, then enable the scoped OpenCode adapter. OpenCode supports read-only research and draft output with tools denied. Code modification, browser access, and external actions require separately verified boundaries. M6 adds on-demand Codex drafting through the workstation relay.

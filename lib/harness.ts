@@ -59,12 +59,14 @@ export const CODEX_HARNESS: HarnessDescriptor = {
   ...OPENCODE_HARNESS,
   id: "codex",
   name: "Codex",
+  capabilities: ["read_library", "write_draft"],
 };
 
 export const CURSOR_HARNESS: HarnessDescriptor = {
   ...OPENCODE_HARNESS,
   id: "cursor",
   name: "Cursor",
+  capabilities: ["read_library", "write_draft"],
 };
 
 export const CODEX_WORKSTATION_MODEL = "gpt-6-luna";

@@ -5,6 +5,8 @@ import {
   fetchPublicPreview,
   isPublicAddress,
   previewTarget,
+  searchPublicWeb,
+  createPreviewServer,
 } from "../ops/preview/server.mjs";
 
 const hosts = new Set(["github.com", "developer.mozilla.org"]);
@@ -72,6 +74,89 @@ test("preview pins the validated address and escapes to a bounded plain-text exc
   assert.equal(result.title, "IndexedDB");
   assert.equal(result.excerpt, "A & B");
   assert.match(result.contentSha256, /^[a-f0-9]{64}$/);
+});
+
+test("an explicit wildcard permits any public HTTPS host and redirects", async () => {
+  const wildcard = new Set(["*"]);
+  assert.equal(
+    previewTarget("https://any-public-site.example/article", wildcard).hostname,
+    "any-public-site.example",
+  );
+  assert.throws(
+    () => previewTarget("http://any-public-site.example/article", wildcard),
+    /invalid_url/,
+  );
+  assert.throws(
+    () => previewTarget("https://10.0.0.2/private", wildcard),
+    /invalid_url/,
+  );
+});
+
+test("public web search calls only the fixed provider with a bounded query", async () => {
+  let request;
+  const result = await searchPublicWeb(
+    "  garden safety\n",
+    new AbortController().signal,
+    async (url, options) => {
+      request = { url, options };
+      return Response.json({
+        result: {
+          content: [{ type: "text", text: "[Guide](https://example.org)" }],
+        },
+      });
+    },
+  );
+  assert.equal(request.url, "https://mcp.exa.ai/mcp");
+  assert.deepEqual(JSON.parse(request.options.body).params.arguments, {
+    query: "garden safety",
+    type: "auto",
+    numResults: 5,
+    livecrawl: "fallback",
+    contextMaxCharacters: 8000,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.output, "[Guide](https://example.org)");
+  assert.match(result.contentSha256, /^[a-f0-9]{64}$/);
+});
+
+test("isolated service exposes only its bounded search request shape", async () => {
+  const server = createPreviewServer(
+    new Set(),
+    async () => assert.fail("Search must not fetch a caller URL."),
+    async (query) => ({
+      ok: true,
+      query,
+      output: "Public result",
+      contentSha256: "e".repeat(64),
+    }),
+  );
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = server.address().port;
+    const response = await fetch(`http://127.0.0.1:${port}/search`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "Garden notes" }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      ok: true,
+      query: "Garden notes",
+      output: "Public result",
+      contentSha256: "e".repeat(64),
+    });
+    const invalid = await fetch(`http://127.0.0.1:${port}/search`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "x".repeat(301) }),
+    });
+    assert.equal(invalid.status, 400);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve(undefined))),
+    );
+  }
 });
 
 test("an off-list redirect or an unsafe DNS answer is stopped before connecting", async () => {

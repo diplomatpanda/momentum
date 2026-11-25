@@ -374,12 +374,26 @@ export async function scopedPermissions(
   `;
   const granted = grants.map(({ capability_id }) => capability_id);
   const selected = scope.capabilityIds;
+  const reviewWebResearch =
+    run.run_kind === "assistant_guide_live" &&
+    scope.kind === "assistant_guide_live" &&
+    scope.capabilityIds.includes("web_research") &&
+    Boolean(process.env.MOMENTUM_PREVIEW_URL?.trim()) &&
+    scope.guideSources?.some(
+      (source) =>
+        source.kind === "library" &&
+        source.href?.startsWith("/movement/review?item="),
+    );
   const allowed = (id: string) =>
     allowsHarnessCapability(
       id,
       granted,
       selected,
-      id === "read_people" ? [...supported, "read_people"] : supported,
+      id === "read_people"
+        ? [...supported, "read_people"]
+        : id === "web_research" && reviewWebResearch
+          ? [...supported, "web_research"]
+          : supported,
     );
   const enrichment =
     run.run_kind === "library_enrichment" ||

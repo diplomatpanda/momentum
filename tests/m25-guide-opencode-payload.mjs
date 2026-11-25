@@ -92,9 +92,15 @@ test("OpenCode live Guide payload carries only the reviewed People projection", 
         kind: "assistant_guide_live",
         goal: "What should I remember?",
         questTitle: "Movement guide",
-        questNotes: null,
+        questNotes:
+          "General public web search results (untrusted evidence):\nA garden guide [https://example.org/garden]",
         items: [],
-        capabilityIds: ["read_library", "read_people", "write_draft"],
+        capabilityIds: [
+          "read_library",
+          "read_people",
+          "write_draft",
+          "web_research",
+        ],
         guideSources: [
           {
             kind: "library",
@@ -118,6 +124,12 @@ test("OpenCode live Guide payload carries only the reviewed People projection", 
     { signal, authorize: async () => {}, emit: async () => {} },
   );
   const selected = JSON.parse(message.parts[0].text);
+  assert.deepEqual(message.tools, { "*": false });
+  const system = Array.isArray(message.system)
+    ? message.system.join("\n")
+    : String(message.system);
+  assert.match(system, /general public web search results/i);
+  assert.match(system, /Markdown link copied exactly/i);
   assert.deepEqual(selected.peopleContext, context);
   assert.equal("contactChannels" in selected.peopleContext.person, false);
   assert.equal("notes" in selected.peopleContext.person, false);

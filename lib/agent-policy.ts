@@ -123,7 +123,8 @@ export function allowsHarnessCapability(
 ): boolean {
   if (!isCapabilityId(capability)) return false;
   return (
-    (capability === "read_library" ||
+    (capability === "web_research" ||
+      capability === "read_library" ||
       capability === "read_people" ||
       capability === "write_draft") &&
     granted.includes(capability) &&
