@@ -208,6 +208,13 @@
   font-weight: 700;
 }
 
+.movement-review-reader-excerpt {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  min-height: 44px;
+}
+
 .movement-review-assistant textarea {
   width: 100%;
   min-height: 4.5rem;

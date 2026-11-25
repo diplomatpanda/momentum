@@ -98,14 +98,30 @@ test.describe("Movement review", () => {
         route.fulfill({
           status: 200,
           contentType: "application/json",
-          body: JSON.stringify({ allowed: true }),
+          body: JSON.stringify({
+            preflight: {
+              fingerprint: "a".repeat(64),
+              destination: {
+                available: true,
+                name: "OpenCode Go",
+                external: true,
+              },
+            },
+            disclosure: {
+              destination: {
+                available: true,
+                name: "OpenCode Go",
+                external: true,
+              },
+            },
+          }),
         }),
     );
     await page.goto("/movement/review");
     await page.getByLabel("Question").fill("What is the useful next step?");
     await page.getByRole("button", { name: "Check question" }).click();
     await expect(
-      page.getByText("Ready to ask from this item only."),
+      page.getByText("Ready to send the reviewed context."),
     ).toBeVisible();
     await expect
       .poll(() =>
@@ -118,6 +134,65 @@ test.describe("Movement review", () => {
       .withTags(["wcag2a", "wcag2aa"])
       .analyze();
     expect(scan.violations.map(({ id }) => id)).toEqual([]);
+  });
+
+  test("requires a fresh disclosure after adding a Reader excerpt", async ({
+    page,
+  }) => {
+    const checksum = "b".repeat(64);
+    await page.route("**/api/movement/review/review-1/reader", (route) =>
+      route.fulfill({
+        json: {
+          reader: {
+            mode: "fallback",
+            url: null,
+            openUrl: item.originalUrl,
+            fallbackUrl: "/library/content-1",
+          },
+          preview: {
+            status: "ready",
+            excerpt: "A short fixture excerpt.",
+            contentSha256: checksum,
+          },
+        },
+      }),
+    );
+    await page.route(
+      "**/api/movement/review/review-1/assistant/preflight",
+      (route) =>
+        route.fulfill({
+          json: {
+            preflight: {
+              fingerprint: "a".repeat(64),
+              destination: { name: "OpenCode Go", available: true },
+            },
+            disclosure: {
+              destination: { name: "OpenCode Go", available: true },
+            },
+          },
+        }),
+    );
+    await page.goto("/movement/review");
+    await page.getByLabel("Question").fill("Summarize this item.");
+    const checked = page.getByRole("button", { name: "Check question" });
+    const ask = page.getByRole("button", { name: "Ask assistant" });
+    await checked.click();
+    await expect(ask).toBeEnabled();
+    await page
+      .getByRole("checkbox", { name: "Include the Reader excerpt" })
+      .check();
+    await expect(ask).toBeDisabled();
+    const nextCheck = page.waitForRequest(
+      "**/api/movement/review/review-1/assistant/preflight",
+    );
+    await checked.click();
+    expect((await nextCheck).postDataJSON().reviewReaderPreview).toEqual({
+      contentSha256: checksum,
+    });
+    await expect(
+      page.getByText("The Reader excerpt shown above"),
+    ).toBeVisible();
+    await expect(ask).toBeEnabled();
   });
 
   test("archives with an undo path", async ({ page }) => {

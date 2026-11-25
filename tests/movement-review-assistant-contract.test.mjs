@@ -37,3 +37,29 @@ test("review Movement input accepts a typed item binding", () => {
   assert.equal(input.reviewItemId, reviewItemId);
   assert.deepEqual(input.sources, []);
 });
+
+test("review Movement input accepts only a checksum for an optional reader preview", () => {
+  const input = readLiveMovementInput(
+    "guide",
+    {
+      ...base(randomUUID()),
+      reviewReaderPreview: { contentSha256: "a".repeat(64) },
+    },
+    { allowReviewItem: true },
+  );
+  assert.deepEqual(input.reviewReaderPreview, {
+    contentSha256: "a".repeat(64),
+  });
+  assert.throws(
+    () =>
+      readLiveMovementInput(
+        "guide",
+        {
+          ...base(randomUUID()),
+          reviewReaderPreview: { contentSha256: "not-a-checksum" },
+        },
+        { allowReviewItem: true },
+      ),
+    /reader preview is invalid/i,
+  );
+});

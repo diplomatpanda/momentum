@@ -52,8 +52,9 @@ in Library and global Search.
 
 Read the item, then keep it, defer it, or turn it into a saved note, task,
 or project. Link items offer a Reader preview and an eligible embedded page
-after you choose to load it. Select **Summarize** or **Ask a follow-up** and
-check which sources and provider Movement will use before sending.
+after you choose to load it. Use **Suggest a summary** or **Ask a follow-up**,
+then check what Movement will share and which provider will receive it.
+Select **Include the Reader excerpt** to summarize fetched page text.
 
 Delete moves a Review item to Archived with Undo. Restore it before the
 displayed 30-day deadline. The review retention sweep removes expired

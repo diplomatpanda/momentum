@@ -7,9 +7,11 @@ import {
   isItemId,
   libraryUnavailable,
   rejectCrossOriginWrite,
+  workspaceMutationError,
 } from "../../../lib/db/http";
 import { withServerTiming } from "../../../lib/server-timing";
 import { captureMovementReview } from "../../../lib/db/movement-review";
+import { WorkspaceError } from "../../../lib/workspace";
 
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
@@ -87,7 +89,9 @@ async function capture(request: Request) {
       { item: saved.item },
       { status: saved.created ? 201 : 200 },
     );
-  } catch {
-    return libraryUnavailable();
+  } catch (error) {
+    return error instanceof WorkspaceError
+      ? workspaceMutationError(error)
+      : libraryUnavailable();
   }
 }

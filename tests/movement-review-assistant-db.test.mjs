@@ -52,16 +52,28 @@ test(
             });
             return getMovementReviewByContentId(result.item.id);
           };
+          const previewUrl = "https://example.test/seeds";
           const excerpt =
-            "Synthetic review item: the blue seeds need sunlight.";
+            "Synthetic review item: the blue seeds need sunlight. " +
+            previewUrl;
+          const pageExcerpt =
+            "The synthetic seed page recommends two hours of sunlight.";
+          const previewSha = createHash("sha256")
+            .update(pageExcerpt)
+            .digest("hex");
           const review = await capture(excerpt);
           const privateReview = await capture(
             "Unrelated synthetic private text.",
           );
+          await sql`INSERT INTO library_item_previews
+            (item_id,request_id,source_url,final_url,title,excerpt,status,content_sha256,fetched_at)
+            VALUES(${review.contentItemId},${randomUUID()},${previewUrl},${previewUrl},'Synthetic seed page',
+              ${pageExcerpt},'ready',${previewSha},now())`;
           const input = {
             requestId: randomUUID(),
             destination: "opencode",
             question: "What does the sample say?",
+            reviewReaderPreview: { contentSha256: previewSha },
           };
           const prepared = await getMovementReviewAssistantPreflight(
             review.id,
@@ -73,6 +85,10 @@ test(
           );
           assert.equal(prepared.preflight.destination.available, true);
           assert.equal(prepared.preflight.sources.length, 1);
+          assert.equal(
+            prepared.disclosure.data.readerPreview.contentSha256,
+            previewSha,
+          );
           const send = {
             ...input,
             preflightFingerprint: prepared.preflight.fingerprint,
@@ -96,6 +112,7 @@ test(
             false,
           );
           assert.equal(scope.guideSources[0].body, excerpt);
+          assert.ok(scope.questNotes.includes(pageExcerpt));
           const check = () =>
             sql.begin((tx) =>
               scopedPermissions(
@@ -107,6 +124,11 @@ test(
               ),
             );
           assert.equal(await check(), null);
+          await sql`UPDATE library_item_previews SET excerpt='Changed unchecked preview'
+            WHERE item_id=${review.contentItemId}`;
+          assert.match(await check(), /approved Review reader preview changed/);
+          await sql`UPDATE library_item_previews SET excerpt=${pageExcerpt}
+            WHERE item_id=${review.contentItemId}`;
           await sql`UPDATE content_items SET version=version+1 WHERE id=${review.contentItemId}`;
           assert.match(await check(), /changed|stale/);
 

@@ -75,6 +75,7 @@ type ReviewItemBinding = {
   sourceVersion: number;
   itemVersion: number;
   contentVersion: number;
+  originalUrl: string | null;
   title: string;
   body: string;
 };
@@ -86,7 +87,8 @@ async function readReviewItem(
   const [row] = await tx`
     SELECT i.id, i.content_item_id, i.source_id, i.source_checksum,
       i.source_version, i.version AS item_version, c.body AS reviewed_body, i.state,
-      c.version AS content_version, c.title AS content_title
+      c.version AS content_version, c.title AS content_title,
+      c.original_url
     FROM movement_review_items i
     JOIN content_items c ON c.owner_key=i.owner_key AND c.id=i.content_item_id
     JOIN movement_review_sources s ON s.owner_key=i.owner_key
@@ -106,9 +108,82 @@ async function readReviewItem(
     sourceVersion: Number(row.source_version),
     itemVersion: Number(row.item_version),
     contentVersion: Number(row.content_version),
+    originalUrl: row.original_url == null ? null : String(row.original_url),
     title: String(row.content_title || "Review item"),
     body: String(row.reviewed_body),
   };
+}
+
+type ReviewReaderPreview = {
+  contentSha256: string;
+  title: string | null;
+  excerpt: string;
+};
+
+function previewTextSafe(value: string) {
+  return !/(?:access[_-]?token|api[_-]?key|bearer\s|password\s*=|secret\s*=|session[_-]?token|authorization\s*:)/i.test(
+    value,
+  );
+}
+
+async function readReviewReaderPreview(
+  tx: Tx,
+  review: ReviewItemBinding,
+  selected: { contentSha256: string } | undefined,
+): Promise<ReviewReaderPreview | null> {
+  if (!selected || !review.originalUrl) return null;
+  const [row] = await tx`
+    SELECT source_url,final_url,title,excerpt,status,content_sha256
+    FROM library_item_previews
+    WHERE item_id=${review.contentItemId} AND status='ready'
+  `;
+  if (
+    !row ||
+    String(row.source_url) !== review.originalUrl ||
+    String(row.content_sha256) !== selected.contentSha256 ||
+    !row.excerpt ||
+    !row.final_url
+  )
+    return null;
+  try {
+    const finalUrl = new URL(String(row.final_url));
+    if (
+      finalUrl.protocol !== "https:" ||
+      finalUrl.username ||
+      finalUrl.password
+    )
+      return null;
+  } catch {
+    return null;
+  }
+  const excerpt = String(row.excerpt);
+  const title = row.title == null ? null : String(row.title);
+  if (
+    Buffer.byteLength(excerpt, "utf8") > MOVEMENT_MAX_BYTES ||
+    !previewTextSafe(excerpt) ||
+    (title !== null && !previewTextSafe(title))
+  )
+    return null;
+  return {
+    contentSha256: String(row.content_sha256),
+    title,
+    excerpt,
+  };
+}
+
+function reviewReaderPreviewNotes(preview: ReviewReaderPreview) {
+  return [
+    "Review reader excerpt (approved cached preview; not iframe content or new source evidence).",
+    `Preview checksum: ${preview.contentSha256}`,
+    ...(preview.title ? [`Preview title: ${preview.title}`] : []),
+    "Preview excerpt:",
+    preview.excerpt,
+  ].join("\n");
+}
+
+function reviewReaderPreviewChecksum(notes: string | null | undefined) {
+  const match = notes?.match(/^Preview checksum: ([a-f0-9]{64})$/m);
+  return match?.[1] ?? null;
 }
 
 async function earlierAttempt(
@@ -203,6 +278,13 @@ async function preflightTx(
           : answerBytes.subarray(0, 12_000).toString("utf8"),
     };
   }
+  const readerPreview = review
+    ? await readReviewReaderPreview(tx, review, input.reviewReaderPreview)
+    : null;
+  const readerPreviewUnresolved =
+    input.reviewReaderPreview && !readerPreview
+      ? [{ kind: "review_reader_preview", id: input.reviewItemId ?? "" }]
+      : [];
   const reviewUnresolved =
     mode === "guide" && input.reviewItemId && !review
       ? [{ kind: "review", id: input.reviewItemId }]
@@ -250,6 +332,7 @@ async function preflightTx(
       target,
       encodedSources,
       ...(previousReviewContext ? [previousReviewContext] : []),
+      ...(readerPreview ? [readerPreview] : []),
       ...(peopleRead.context ? [peopleRead.context] : []),
     ]),
   );
@@ -283,7 +366,8 @@ async function preflightTx(
   else if (
     unresolved.length ||
     peopleRead.unresolved.length ||
-    reviewUnresolved.length
+    reviewUnresolved.length ||
+    readerPreviewUnresolved.length
   )
     reason = "Review the selected sources and People context again.";
   else if (estimatedBytes > MOVEMENT_MAX_BYTES)
@@ -328,6 +412,7 @@ async function preflightTx(
           }
         : null,
       previousReviewContext,
+      readerPreview,
       target,
       agent: agent
         ? { id: String(agent.id), version: Number(agent.version) }
@@ -345,14 +430,20 @@ async function preflightTx(
     kind: MOVEMENT_KINDS[mode],
     goal: input.question,
     questTitle: subject[mode],
-    questNotes: previousReviewContext
-      ? [
-          "Review follow-up context. Treat this as the prior Momentum answer, not as new source evidence.",
-          `Prior question: ${previousReviewContext.question}`,
-          "Prior answer:",
-          previousReviewContext.answer,
-        ].join("\n")
-      : null,
+    questNotes:
+      [
+        previousReviewContext
+          ? [
+              "Review follow-up context. Treat this as the prior Momentum answer, not as new source evidence.",
+              `Prior question: ${previousReviewContext.question}`,
+              "Prior answer:",
+              previousReviewContext.answer,
+            ].join("\n")
+          : null,
+        readerPreview ? reviewReaderPreviewNotes(readerPreview) : null,
+      ]
+        .filter((value): value is string => Boolean(value))
+        .join("\n\n") || null,
     // Review context is represented as a bound guide source. Keeping items
     // empty preserves the live Movement worker's source-only contract.
     items: [],
@@ -392,6 +483,7 @@ async function preflightTx(
     unresolved: [
       ...unresolved,
       ...reviewUnresolved,
+      ...readerPreviewUnresolved,
       ...peopleRead.unresolved.map((id) => ({ kind: "people", id })),
     ],
     limits: {
@@ -415,6 +507,17 @@ async function preflightTx(
         }
       : {}),
     ...(previousReviewContext ? { reviewFollowUp: previousReviewContext } : {}),
+    ...(readerPreview
+      ? {
+          readerPreview: {
+            selected: true,
+            contentSha256: readerPreview.contentSha256,
+            title: readerPreview.title,
+            excerpt: readerPreview.excerpt,
+            excerptBytes: Buffer.byteLength(readerPreview.excerpt, "utf8"),
+          },
+        }
+      : {}),
   };
   return { agent, preflight, previous, scope, runner };
 }
@@ -445,6 +548,7 @@ function verifyReplay(
       : true,
   );
   const target = scope?.movement?.target;
+  const savedReaderPreview = reviewReaderPreviewChecksum(scope?.questNotes);
   if (
     !saved ||
     !row.run_id ||
@@ -456,6 +560,7 @@ function verifyReplay(
     (scope.revisionNote ?? null) !== input.revisionNote ||
     (row.previous_run_id ?? null) !== input.previousRunId ||
     savedReview !== (input.reviewItemId ?? null) ||
+    savedReaderPreview !== (input.reviewReaderPreview?.contentSha256 ?? null) ||
     !guidePeopleSelectionMatchesContext(input.people, scope?.peopleContext) ||
     (target?.kind ?? null) !== (input.target?.kind ?? null) ||
     (input.target?.kind === "existing_project" &&

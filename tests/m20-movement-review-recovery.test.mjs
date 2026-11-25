@@ -22,6 +22,7 @@ import {
   exportSelectedBundle,
   validateSelectedBundle,
 } from "../scripts/m20-selection.mjs";
+import { splitReviewedImportMigrations } from "../scripts/vault/reviewed-migrations.mjs";
 import {
   createDisposableDatabase,
   withDisposableDatabase,
@@ -316,6 +317,26 @@ test("legacy M20 profile remains unchanged and Movement Review is opt-in", async
   );
 });
 
+test("reviewed migration suffixes fail closed unless complete", () => {
+  const prefix = ["0039_people_followups_privacy"];
+  assert.throws(
+    () => splitReviewedImportMigrations([...prefix, "0042_movement_review"]),
+    /incomplete or unavailable/,
+  );
+  assert.throws(
+    () =>
+      splitReviewedImportMigrations([
+        ...prefix,
+        "0040_import_operation_proofs",
+        "0041_reviewed_vault_import",
+        "0042_movement_review",
+        "0043_movement_review_assistant",
+        "0044_unknown_suffix",
+      ]),
+    /incomplete or unavailable/,
+  );
+});
+
 const pgRoundTripEnabled =
   process.env.MOMENTUM_M20_PG_ROUNDTRIP === "1" &&
   process.env.MOMENTUM_M20_FIXTURE_SERVICE === "1" &&
@@ -381,6 +402,10 @@ test(
         databaseUrl: source.url,
       });
       const validated = await validateSelectedBundle(bundle);
+      const { dryRunRestore } = await import("../scripts/m20-restore.mjs");
+      const dryRun = await dryRunRestore(bundle);
+      assert.equal(dryRun.mode, "dry_run");
+      assert.equal(dryRun.recordsSha256, validated.recordsSha256);
       assert.equal(validated.manifest.profileVersion, 2);
       assert.equal(validated.manifest.selection.reviewItemIds[0], ids.review);
       assert.ok(

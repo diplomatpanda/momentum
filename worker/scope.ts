@@ -36,6 +36,17 @@ const UUID_V4 =
 const SHA256 = /^[0-9a-f]{64}$/;
 const digest = (value: string) =>
   createHash("sha256").update(value, "utf8").digest("hex");
+
+function readerPreviewChecksum(notes: string | null | undefined) {
+  const match = notes?.match(/^Preview checksum: ([a-f0-9]{64})$/m);
+  return match?.[1] ?? null;
+}
+
+function readerPreviewTextSafe(value: string) {
+  return !/(?:access[_-]?token|api[_-]?key|bearer\s|password\s*=|secret\s*=|session[_-]?token|authorization\s*:)/i.test(
+    value,
+  );
+}
 const MOVEMENT_SOURCE_KINDS = [
   "library",
   "project",
@@ -418,13 +429,19 @@ export async function scopedPermissions(
         i.content_item_id,i.source_id,i.source_checksum,i.source_version,
         i.version AS review_version,i.state,
         c.version AS content_version,c.status AS content_status,c.body,
-        s.source_checksum AS source_row_checksum,s.source_version AS source_row_version
+        c.original_url,
+        s.source_checksum AS source_row_checksum,s.source_version AS source_row_version,
+        p.source_url AS preview_source_url,p.final_url AS preview_final_url,
+        p.title AS preview_title,p.excerpt AS preview_excerpt,
+        p.content_sha256 AS preview_checksum,p.status AS preview_status
       FROM movement_review_assistant_turns t
       JOIN movement_review_items i ON i.id=t.review_item_id
       JOIN content_items c ON c.owner_key=i.owner_key AND c.id=i.content_item_id
       JOIN movement_review_sources s ON s.owner_key=i.owner_key
         AND s.source_id=i.source_id AND s.source_checksum=i.source_checksum
         AND s.source_version=i.source_version
+      LEFT JOIN library_item_previews p ON p.item_id=i.content_item_id
+        AND p.status='ready'
       WHERE t.owner_key='local' AND t.run_id=${run.id}
       LIMIT 1
     `;
@@ -455,6 +472,31 @@ export async function scopedPermissions(
         Buffer.byteLength(String(boundReview.body), "utf8") > MOVEMENT_MAX_BYTES
       )
         return "The bound Review item changed before execution.";
+      const selectedPreviewChecksum = readerPreviewChecksum(scope.questNotes);
+      if (selectedPreviewChecksum) {
+        const previewNotes = [
+          "Review reader excerpt (approved cached preview; not iframe content or new source evidence).",
+          `Preview checksum: ${selectedPreviewChecksum}`,
+          ...(boundReview.preview_title
+            ? [`Preview title: ${String(boundReview.preview_title)}`]
+            : []),
+          "Preview excerpt:",
+          String(boundReview.preview_excerpt ?? ""),
+        ].join("\n");
+        if (
+          String(boundReview.preview_status) !== "ready" ||
+          String(boundReview.preview_source_url) !==
+            String(boundReview.original_url) ||
+          !String(boundReview.preview_final_url ?? "").startsWith("https://") ||
+          String(boundReview.preview_checksum) !== selectedPreviewChecksum ||
+          !boundReview.preview_excerpt ||
+          !readerPreviewTextSafe(String(boundReview.preview_excerpt)) ||
+          (boundReview.preview_title &&
+            !readerPreviewTextSafe(String(boundReview.preview_title))) ||
+          !scope.questNotes?.includes(previewNotes)
+        )
+          return "The approved Review reader preview changed before execution.";
+      }
     } else if (boundReview) {
       return "The Review assistant scope is missing its bound source.";
     }

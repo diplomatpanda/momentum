@@ -34,6 +34,21 @@ async function tempDirectory() {
 // later tables, otherwise exact migration/table inventory checks see a
 // reachable 0033/0034 schema in an intended pre-M17 target.
 async function removeMovementCoordinatorSchema(sql) {
+  await sql`DROP TABLE IF EXISTS movement_review_assistant_turns CASCADE`;
+  await sql`DROP TABLE IF EXISTS movement_review_tombstones CASCADE`;
+  await sql`DROP TABLE IF EXISTS movement_review_conversions CASCADE`;
+  await sql`DROP TABLE IF EXISTS movement_review_action_receipts CASCADE`;
+  await sql`DROP TABLE IF EXISTS movement_review_items CASCADE`;
+  await sql`DROP TABLE IF EXISTS movement_review_sources CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS reject_review_content_reference() CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS guard_movement_review_status() CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS guard_movement_review_membership() CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS guard_movement_review_inbox() CASCADE`;
+  await sql`DELETE FROM schema_migrations
+    WHERE id IN ('0042_movement_review','0043_movement_review_assistant')`;
+  await sql`ALTER TABLE content_items DROP CONSTRAINT IF EXISTS content_items_kind_check`;
+  await sql`ALTER TABLE content_items ADD CONSTRAINT content_items_kind_check
+    CHECK (kind IN ('Note', 'Link'))`;
   await sql`DROP TRIGGER IF EXISTS m17_coordinator_accepted_run_guard ON agent_runs`;
   await sql`DROP TRIGGER IF EXISTS m17_coordinator_acceptance_event_guard ON run_events`;
   await sql`DROP INDEX IF EXISTS agent_runs_open_live_assistant_idx`;

@@ -144,6 +144,7 @@ export async function getMovementReviewAssistantPreflight(
               previousAnswer: preflight.reviewFollowUp.answer,
             }
           : null,
+        readerPreview: preflight.readerPreview ?? null,
       },
     },
     // The browser needs the fingerprint and destination only. Do not return

@@ -78,7 +78,25 @@ type ReaderPayload = {
     status: string;
     title: string | null;
     fetchedAt: string | null;
+    contentSha256?: string | null;
   } | null;
+};
+
+type AssistantDestination = {
+  available: boolean;
+  name: string;
+  model?: string | null;
+  external?: boolean;
+  reason?: string;
+};
+
+type AssistantDisclosure = {
+  destination: AssistantDestination;
+  data?: {
+    excerptBytes?: number;
+    followUp?: { previousQuestion: string; previousAnswer: string } | null;
+    readerExcerpt?: { excerpt: string } | null;
+  };
 };
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -158,19 +176,16 @@ export function MovementReviewWorkspace({
     "idle" | "checking" | "ready" | "sending"
   >("idle");
   const [assistantMessage, setAssistantMessage] = useState<string | null>(null);
-  const [assistantRequestId, setAssistantRequestId] = useState<string | null>(
-    null,
-  );
-  const [assistantFingerprint, setAssistantFingerprint] = useState<
-    string | null
-  >(null);
+  const [checkedQuestion, setCheckedQuestion] = useState<{
+    key: string;
+    requestId: string;
+    fingerprint: string;
+    disclosure: AssistantDisclosure;
+  } | null>(null);
   const [assistantPreviousRunId, setAssistantPreviousRunId] = useState<
     string | null
   >(null);
-  const [assistantDisclosure, setAssistantDisclosure] = useState<Record<
-    string,
-    unknown
-  > | null>(null);
+  const [shareReaderExcerpt, setShareReaderExcerpt] = useState(false);
   const [assistantHistory, setAssistantHistory] = useState<
     AssistantHistoryEntry[]
   >([]);
@@ -253,10 +268,10 @@ export function MovementReviewWorkspace({
       setPreview(null);
       setAssistantMessage(null);
       setAssistantState("idle");
-      setAssistantRequestId(null);
-      setAssistantFingerprint(null);
+      setCheckedQuestion(null);
+      setAssistantQuestion("");
       setAssistantPreviousRunId(null);
-      setAssistantDisclosure(null);
+      setShareReaderExcerpt(false);
       setEmbedLoaded(false);
       setReader(null);
       if (!currentId) {
@@ -530,6 +545,7 @@ export function MovementReviewWorkspace({
       );
       if (currentItemRef.current !== itemId) return;
       setReader(next);
+      setShareReaderExcerpt(false);
       setEmbedLoaded(false);
     } catch (cause) {
       if (currentItemRef.current === itemId)
@@ -541,40 +557,66 @@ export function MovementReviewWorkspace({
     }
   }
 
+  const readyExcerpt =
+    reader?.preview?.status === "ready" && reader.preview.excerpt
+      ? reader.preview
+      : null;
+  const assistantDraft = {
+    destination: "opencode",
+    question: assistantQuestion.trim(),
+    sources: [],
+    target: null,
+    previousRunId: assistantPreviousRunId,
+    revisionNote: null,
+    ...(shareReaderExcerpt && readyExcerpt?.contentSha256
+      ? { reviewReaderPreview: { contentSha256: readyExcerpt.contentSha256 } }
+      : {}),
+  };
+  const assistantKey = JSON.stringify([
+    currentId,
+    item?.version,
+    item?.itemVersion,
+    assistantDraft,
+  ]);
+  const reviewedQuestion =
+    checkedQuestion?.key === assistantKey ? checkedQuestion : null;
+
   async function checkAssistant() {
-    if (!item || !assistantQuestion.trim()) return;
+    if (!item || !assistantDraft.question) return;
     const itemId = item.id;
+    const requestId = createBrowserRequestId();
     setAssistantState("checking");
     setAssistantMessage(null);
+    setCheckedQuestion(null);
     try {
-      const requestId = createBrowserRequestId();
-      const body = await api<{ preflight?: { fingerprint?: string } }>(
+      const result = await api<{
+        preflight: { fingerprint: string; destination: AssistantDestination };
+        disclosure: AssistantDisclosure;
+      }>(
         `/api/movement/review/${encodeURIComponent(itemId)}/assistant/preflight`,
         {
           method: "POST",
-          body: JSON.stringify({
-            destination: "opencode",
-            requestId,
-            question: assistantQuestion.trim(),
-            sources: [],
-            target: null,
-            previousRunId: null,
-            revisionNote: null,
-            ...(assistantPreviousRunId
-              ? { previousRunId: assistantPreviousRunId }
-              : {}),
-          }),
+          body: JSON.stringify({ ...assistantDraft, requestId }),
         },
       );
       if (currentItemRef.current !== itemId) return;
-      setAssistantRequestId(requestId);
-      setAssistantFingerprint(body.preflight?.fingerprint ?? null);
-      setAssistantDisclosure(
-        (body as { disclosure?: Record<string, unknown> }).disclosure ?? null,
-      );
+      if (!result.preflight.destination.available) {
+        setAssistantState("idle");
+        setAssistantMessage(
+          result.preflight.destination.reason ?? "Movement is unavailable.",
+        );
+        return;
+      }
+      setCheckedQuestion({
+        key: assistantKey,
+        requestId,
+        fingerprint: result.preflight.fingerprint,
+        disclosure: result.disclosure,
+      });
       setAssistantState("ready");
-      setAssistantMessage("Ready to ask from this item only.");
+      setAssistantMessage("Ready to send the reviewed context.");
     } catch (cause) {
+      if (currentItemRef.current !== itemId) return;
       setAssistantState("idle");
       setAssistantMessage(
         cause instanceof Error ? cause.message : "Assistant unavailable",
@@ -583,7 +625,7 @@ export function MovementReviewWorkspace({
   }
 
   async function askAssistant() {
-    if (!item || !assistantQuestion.trim()) return;
+    if (!item || !reviewedQuestion || assistantState !== "ready") return;
     const itemId = item.id;
     setAssistantState("sending");
     try {
@@ -593,17 +635,9 @@ export function MovementReviewWorkspace({
       }>(`/api/movement/review/${encodeURIComponent(itemId)}/assistant`, {
         method: "POST",
         body: JSON.stringify({
-          destination: "opencode",
-          requestId: assistantRequestId ?? createBrowserRequestId(),
-          question: assistantQuestion.trim(),
-          sources: [],
-          target: null,
-          previousRunId: null,
-          revisionNote: null,
-          preflightFingerprint: assistantFingerprint,
-          ...(assistantPreviousRunId
-            ? { previousRunId: assistantPreviousRunId }
-            : {}),
+          ...assistantDraft,
+          requestId: reviewedQuestion.requestId,
+          preflightFingerprint: reviewedQuestion.fingerprint,
         }),
       });
       if (currentItemRef.current !== itemId) return;
@@ -620,9 +654,11 @@ export function MovementReviewWorkspace({
         ]);
       }
       setAssistantQuestion("");
+      setCheckedQuestion(null);
       setAssistantState("idle");
       setAssistantMessage("Question queued for the assistant.");
     } catch (cause) {
+      if (currentItemRef.current !== itemId) return;
       setAssistantState("ready");
       setAssistantMessage(
         cause instanceof Error ? cause.message : "Question could not be sent",
@@ -949,8 +985,7 @@ export function MovementReviewWorkspace({
                 Ask Movement for a short summary
               </h3>
               <p className="tiny-note">
-                The assistant sees this review item only after you check and
-                send the question.
+                Check what Movement will share before sending your question.
               </p>
             </div>
             <label htmlFor="review-assistant-question">Question</label>
@@ -961,13 +996,28 @@ export function MovementReviewWorkspace({
               onChange={(event) => setAssistantQuestion(event.target.value)}
               placeholder="What is the useful next step?"
             />
+            {readyExcerpt?.contentSha256 && (
+              <label className="movement-review-reader-excerpt">
+                <input
+                  type="checkbox"
+                  checked={shareReaderExcerpt}
+                  onChange={(event) => {
+                    setShareReaderExcerpt(event.target.checked);
+                    setAssistantMessage(null);
+                  }}
+                />
+                Include the Reader excerpt
+              </label>
+            )}
             <div className="dialog-actions">
               <button
                 type="button"
                 className="secondary-button"
                 onClick={() => {
                   setAssistantQuestion(
-                    "Summarize this item in three bullets and suggest one next step.",
+                    assistantDraft.reviewReaderPreview
+                      ? "Summarize the Reader excerpt in three bullets and suggest one next step."
+                      : "Summarize this item in three bullets and suggest one next step.",
                   );
                   setAssistantPreviousRunId(null);
                 }}
@@ -988,9 +1038,7 @@ export function MovementReviewWorkspace({
                 type="button"
                 className="primary-button"
                 onClick={() => void askAssistant()}
-                disabled={
-                  assistantState !== "ready" || !assistantQuestion.trim()
-                }
+                disabled={assistantState !== "ready" || !reviewedQuestion}
               >
                 Ask assistant
               </button>
@@ -1000,10 +1048,27 @@ export function MovementReviewWorkspace({
                 {assistantMessage}
               </p>
             )}
-            {assistantDisclosure && (
-              <details className="movement-review-history">
+            {reviewedQuestion && (
+              <details className="movement-review-history" open>
                 <summary>What will be shared</summary>
-                <pre>{JSON.stringify(assistantDisclosure, null, 2)}</pre>
+                <p>
+                  {reviewedQuestion.disclosure.destination.name}
+                  {reviewedQuestion.disclosure.destination.model
+                    ? " · " + reviewedQuestion.disclosure.destination.model
+                    : ""}
+                  {reviewedQuestion.disclosure.destination.external
+                    ? " · hosted provider"
+                    : ""}
+                </p>
+                <ul>
+                  <li>Your question and this Review item’s text</li>
+                  {assistantDraft.reviewReaderPreview && (
+                    <li>The Reader excerpt shown above</li>
+                  )}
+                  {reviewedQuestion.disclosure.data?.followUp && (
+                    <li>The earlier question and answer selected below</li>
+                  )}
+                </ul>
               </details>
             )}
             {assistantHistory.length > 0 && (
@@ -1019,7 +1084,7 @@ export function MovementReviewWorkspace({
                       {entry.answer && (
                         <span>{assistantStatusLabel(entry.status)}</span>
                       )}
-                      {entry.runId && (
+                      {entry.runId && entry.answer && (
                         <button
                           type="button"
                           className="link-button"

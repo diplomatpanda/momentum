@@ -369,6 +369,8 @@ test(
           "0039_people_followups_privacy",
           "0040_import_operation_proofs",
           "0041_reviewed_vault_import",
+          "0042_movement_review",
+          "0043_movement_review_assistant",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

@@ -21,6 +21,7 @@ export type LiveMovementInput = {
   people?: GuidePeopleSelection | null;
   /** Set only by the dedicated Review assistant route. */
   reviewItemId?: string;
+  reviewReaderPreview?: { contentSha256: string };
 };
 
 const hash = /^[a-f0-9]{64}$/;
@@ -70,6 +71,7 @@ export function readLiveMovementInput(
     "preflightFingerprint",
     "people",
     ...(options.allowReviewItem ? ["reviewItemId"] : []),
+    ...(options.allowReviewItem ? ["reviewReaderPreview"] : []),
   ]);
   if (input.destination !== "opencode" || !isItemId(input.requestId))
     return invalid("Provide the reviewed OpenCode destination and request ID.");
@@ -139,6 +141,16 @@ export function readLiveMovementInput(
     return invalid("The reviewed Movement scope is invalid.");
   if (options.allowReviewItem && !isItemId(input.reviewItemId))
     return invalid("Provide a valid Review item.");
+  let reviewReaderPreview: { contentSha256: string } | undefined;
+  if (options.allowReviewItem && input.reviewReaderPreview !== undefined) {
+    const preview = record(input.reviewReaderPreview, ["contentSha256"]);
+    if (
+      typeof preview.contentSha256 !== "string" ||
+      !hash.test(preview.contentSha256)
+    )
+      return invalid("The selected Review reader preview is invalid.");
+    reviewReaderPreview = { contentSha256: preview.contentSha256 };
+  }
   return {
     requestId: input.requestId.toLowerCase(),
     question:
@@ -161,5 +173,6 @@ export function readLiveMovementInput(
     ...(options.allowReviewItem && isItemId(input.reviewItemId)
       ? { reviewItemId: input.reviewItemId.toLowerCase() }
       : {}),
+    ...(reviewReaderPreview ? { reviewReaderPreview } : {}),
   };
 }

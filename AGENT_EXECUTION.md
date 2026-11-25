@@ -33,6 +33,12 @@ its own review state. The Coordinator requires an explicit selection preview,
 acceptance, and apply command before it changes workspace records. See the
 [review decision](docs/adr/0029-movement-live-review.md).
 
+Movement Review uses the Guide pipeline with a dedicated turn bound to one
+Review item and its version. The owner can include the cached Reader excerpt
+and a prior answer from that item. Preflight lists the destination and
+selected context. The worker rechecks the item, cached excerpt, and approvals
+before dispatch. Temporary browser frames stay outside the request context.
+
 ## Adapter contract
 
 The [typed worker contract](worker/adapters/contract.ts) defines connection
