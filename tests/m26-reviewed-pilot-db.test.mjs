@@ -113,6 +113,10 @@ test(
               preview.batchId,
             );
             assert.equal(reconciled.mode, "reconciled");
+            assert.equal(
+              reconciled.unresolved,
+              kind === "project-and-task" ? 1 : 0,
+            );
             const accepted = await command(
               "accept",
               "--batch",
@@ -153,16 +157,32 @@ test(
               { mode: 0o600 },
             );
             const output = join(exportRoot, "accepted");
-            await exportSelectedBundle({
-              selectionFile,
-              databaseUrl: url,
-              exportRoot,
+            const exported = await run(
+              process.execPath,
+              [
+                resolve(import.meta.dirname, "../scripts/m20-export.mjs"),
+                "--accepted-vault",
+                "--selection",
+                selectionFile,
+                "--export-root",
+                exportRoot,
+                "--out",
+                output,
+                "--asset-root",
+                assetRoot,
+              ],
+              { env: { ...process.env, DATABASE_URL: url } },
+            );
+            assert.equal(JSON.parse(exported.stdout).mode, "exported");
+            const validated = await run(process.execPath, [
+              resolve(import.meta.dirname, "../scripts/m20-restore.mjs"),
+              "--dry-run",
+              "--bundle",
               output,
-              assetRoot,
-              acceptedImport: true,
-            });
+            ]);
+            assert.equal(JSON.parse(validated.stdout).mode, "dry_run");
             const destination = await createDisposableDatabase(
-              "momentum_m26_split_restore",
+              "momentum_m20_split_restore",
             );
             try {
               const restore = () =>
@@ -212,6 +232,8 @@ test(
 
 async function readSplitPilotRecords(sql) {
   return {
+    notes:
+      await sql`SELECT id, version, original_body FROM content_items ORDER BY id`,
     quests: await sql`SELECT q.id, q.title, q.status, ci.title AS source_title
       FROM quests q JOIN quest_library_items ql ON ql.quest_id = q.id
       JOIN content_items ci ON ci.id = ql.item_id ORDER BY q.id`,

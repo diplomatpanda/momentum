@@ -26,6 +26,7 @@ for (const kind of ["project-and-task", "media"]) {
     const plan = await preview(...source);
     assert.deepEqual(await preview(...source), plan);
     assert.equal(plan.manifestChecksum, manifestChecksum);
+    assert.equal(plan.unresolved, kind === "project-and-task" ? 1 : 0);
     assert.deepEqual(
       plan.counts,
       kind === "project-and-task"

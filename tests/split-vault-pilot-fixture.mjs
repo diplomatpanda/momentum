@@ -12,7 +12,7 @@ export async function createSplitPilotFixture(root, kind) {
   const taskPath = "notes/Weekly List.md";
   const mediaPath = "notes/Media Source.md";
   const assetPath = "attachments/pilot.png";
-  const taskLink = `[[${projectPath}]]`;
+  const taskLink = "[[Split Project]]";
   const asset = await readFile(
     new URL("./fixtures/vault-inventory/attachments/tiny.png", import.meta.url),
   );
