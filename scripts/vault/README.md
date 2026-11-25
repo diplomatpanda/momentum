@@ -108,6 +108,17 @@ the project. A selected task may come from the project or an admitted linked
 note. Each quest points to its own source note. Other rows and links remain
 in the original Markdown.
 
+The import CLI also accepts the reviewed `momentum-vault-split-preview-v1`
+format. The project scope creates a project, two original notes, and one
+open quest with an authored link to the project. The media scope creates an
+original note and one authored attachment occurrence. The selected paths,
+checksums, task and attachment metadata, and reproduced dry-run digest must
+match the reviewed document. Pass the original reviewed document and its
+exact SHA-256 to `import.mjs preview`. Review, apply, reconcile, and accept
+the resulting batches independently. All excluded task rows and references
+remain in the original notes. A short link that the approved file set cannot
+disambiguate across the vault remains unresolved.
+
 The acquisition record is a private JSON file alongside the `snapshot` folder.
 Use `version: 1`, the ordered `files` array of `{path, size, sha256}` records
 from the verified copy, and `fingerprint` as the SHA-256 of compact UTF-8 JSON

@@ -5,6 +5,13 @@ its reviewed tasks, source notes and a supported attachment. Ambiguous targets
 remain visible for review. Plugin and query text stays inert in the original
 Markdown. Existing Momentum records keep their identity and versions.
 
+When the reviewed project and attachment come from separate parts of the
+vault, approve them as two independent batches. Each split review binds two
+source files and one exact task or attachment occurrence to its destination
+plan. The task link must be authored on the selected task row. The media
+type must match the inspected file bytes. Split reviews use the same durable
+writer, receipts, and accepted-batch recovery profile.
+
 The owner CLI verifies every file in the reviewed closure. Approval binds the
 source and destination plans and remains revocable. Apply creates records within
 a fenced transaction using the existing ledger, canonical workspace tables and

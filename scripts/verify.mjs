@@ -164,6 +164,7 @@ try {
       "tests/vault-dry-run.test.mjs",
       "tests/vault-pilot-preview.test.mjs",
       "tests/vault-pilot-destinations.test.mjs",
+      "tests/vault-split-pilot.test.mjs",
       "tests/vault-reviewed-plan.test.mjs",
       "tests/vault-reviewed-authority.test.mjs",
       "tests/m26-review-mapping.test.mjs",

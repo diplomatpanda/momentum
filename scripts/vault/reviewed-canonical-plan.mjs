@@ -45,6 +45,40 @@ function validateSelection(selection) {
 }
 
 function explicitPilotSelection(review) {
+  if (review?.pilotKind === "project-and-task") {
+    if (
+      !Array.isArray(review.taskKeys) ||
+      review.taskKeys.length !== 1 ||
+      !TASK_KEY.test(review.taskKeys[0]) ||
+      review.attachmentPath !== null ||
+      !/^line:\d+:\d+$/u.test(review.projectLinkLocator) ||
+      typeof review.projectLinkSourceKey !== "string"
+    )
+      fail("invalid-reviewed-task-selection");
+    return {
+      pilotKind: review.pilotKind,
+      taskKeys: review.taskKeys,
+      attachmentPath: null,
+      projectLinkLocator: review.projectLinkLocator,
+      projectLinkSourceKey: review.projectLinkSourceKey,
+    };
+  }
+  if (review?.pilotKind === "media") {
+    if (
+      !Array.isArray(review.taskKeys) ||
+      review.taskKeys.length ||
+      !/^line:\d+:\d+$/u.test(review.attachmentLocator) ||
+      typeof review.attachmentMediaType !== "string"
+    )
+      fail("invalid-reviewed-attachment-selection");
+    return {
+      pilotKind: review.pilotKind,
+      taskKeys: [],
+      attachmentPath: validateSelection([review.attachmentPath])[0],
+      attachmentLocator: review.attachmentLocator,
+      attachmentMediaType: review.attachmentMediaType,
+    };
+  }
   if (review?.taskKeys === undefined && review?.attachmentPath === undefined)
     return null;
   const { taskKeys, attachmentPath } = review;
@@ -155,9 +189,11 @@ export async function prepareReviewedCanonicalPlan(input) {
     explicit &&
     (!closure ||
       closurePaths.size !== files.length ||
-      files.length < 3 ||
-      files.length > 4 ||
-      !closurePaths.has(explicit.attachmentPath))
+      (explicit.pilotKind
+        ? files.length !== 2
+        : files.length < 3 || files.length > 4) ||
+      (explicit.attachmentPath !== null &&
+        !closurePaths.has(explicit.attachmentPath)))
   )
     fail("invalid-explicit-pilot-closure");
   const entries = [];
@@ -194,7 +230,12 @@ export async function prepareReviewedCanonicalPlan(input) {
       });
     }
     for (const attachment of file.attachmentRefs) {
-      if (explicit && attachment.sourcePath !== explicit.attachmentPath)
+      if (
+        explicit &&
+        (attachment.sourcePath !== explicit.attachmentPath ||
+          (explicit.pilotKind === "media" &&
+            attachment.occurrenceLocator !== explicit.attachmentLocator))
+      )
         continue;
       if (!attachment.sourceKey || !HASH.test(file.sha256))
         fail("invalid-canonical-attachment");
@@ -230,18 +271,28 @@ export async function prepareReviewedCanonicalPlan(input) {
       tasks.some(({ decision }) => decision !== "create")
     )
       fail("selected-task-not-in-approved-closure");
-    if (attachments.length !== 1 || attachments[0].decision !== "create")
+    const expectedAttachments =
+      explicit.pilotKind === "project-and-task" ? 0 : 1;
+    if (
+      attachments.length !== expectedAttachments ||
+      attachments.some(({ decision }) => decision !== "create")
+    )
       fail("selected-attachment-not-in-approved-closure");
   }
   entries.sort((left, right) => left.sourceKey.localeCompare(right.sourceKey));
   const contract = {
     ...preflight.contract,
+    ...(explicit?.pilotKind
+      ? { manifestChecksum: input.approvalManifestChecksum }
+      : {}),
     selection,
     ...(explicit ?? {}),
     selectionFingerprint: checksum(
       explicit ? { selection, ...explicit } : selection,
     ),
   };
+  if (explicit?.pilotKind && !HASH.test(contract.manifestChecksum))
+    fail("invalid-split-approval-checksum");
   const sourceClosure = files.map(({ sourcePath, size, sha256 }) => ({
     sourcePath,
     size,

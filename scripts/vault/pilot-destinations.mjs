@@ -247,9 +247,32 @@ function assertReviewedOccurrence(reference, note, body) {
 export async function materializePilotDestinations(input) {
   validateInput(input ?? {});
   const { scope, plan, report, snapshot } = input;
+  const pilotKind = plan.contract.pilotKind;
+  const splitProject = pilotKind === "project-and-task";
+  const splitMedia = pilotKind === "media";
+  if (pilotKind !== undefined && !splitProject && !splitMedia)
+    fail("invalid-pilot-kind");
   const taskKeys = plan.contract.taskKeys;
   const attachmentPath = plan.contract.attachmentPath;
-  if (
+  const attachmentLocator = plan.contract.attachmentLocator;
+  const attachmentMediaType = plan.contract.attachmentMediaType;
+  const projectLinkSourceKey = plan.contract.projectLinkSourceKey;
+  const projectLinkLocator = plan.contract.projectLinkLocator;
+  if (splitProject || splitMedia) {
+    if (
+      report.review?.pilotKind !== pilotKind ||
+      !Array.isArray(taskKeys) ||
+      canonicalJson(taskKeys) !== canonicalJson(report.review?.taskKeys) ||
+      attachmentPath !== report.review?.attachmentPath ||
+      (splitProject &&
+        (projectLinkSourceKey !== report.review?.projectLinkSourceKey ||
+          projectLinkLocator !== report.review?.projectLinkLocator)) ||
+      (splitMedia &&
+        (attachmentLocator !== report.review?.attachmentLocator ||
+          attachmentMediaType !== report.review?.attachmentMediaType))
+    )
+      fail("explicit-pilot-selection-changed");
+  } else if (
     taskKeys &&
     (canonicalJson(taskKeys) !==
       canonicalJson(report.review?.taskKeys ?? null) ||
@@ -284,12 +307,26 @@ export async function materializePilotDestinations(input) {
       record.destination?.type === "project" &&
       record.sourcePath === selectedProjectPath,
   );
-  if (!projectRecord) fail("selected-project-record-missing");
-  const noteRecords = records.filter((record) => record.kind === "note");
+  const mediaNoteRecord = records.find(
+    (record) =>
+      record.kind === "note" &&
+      record.sourcePath === selectedProjectPath &&
+      record.destination?.type !== "project",
+  );
+  if (splitMedia ? !mediaNoteRecord : !projectRecord)
+    fail(
+      splitMedia
+        ? "selected-media-note-missing"
+        : "selected-project-record-missing",
+    );
+  const noteRecords = splitMedia
+    ? [mediaNoteRecord]
+    : records.filter((record) => record.kind === "note");
   const noteByPath = new Map(
     noteRecords.map((record) => [record.sourcePath, record]),
   );
   const taskRecords = records.filter((record) => {
+    if (splitMedia) return false;
     if (record.kind !== "task") return false;
     if (taskKeys)
       return (
@@ -305,11 +342,13 @@ export async function materializePilotDestinations(input) {
     );
   });
   if (
-    !taskRecords.length ||
+    (!splitMedia && !taskRecords.length) ||
     taskRecords.length > 2 ||
     (taskKeys && taskRecords.length !== taskKeys.length)
   )
     fail("selected-task-scope-invalid");
+  if (splitProject && (noteRecords.length !== 2 || taskRecords.length !== 1))
+    fail("split-project-scope-invalid");
   const noteEntries = new Map();
   const sourceBodies = {};
   const sourceClosure = new Map(
@@ -340,7 +379,9 @@ export async function materializePilotDestinations(input) {
       title: titleFor(record.sourcePath, body),
     });
   }
-  const projectId = destinationId("project", projectRecord.key);
+  const projectId = projectRecord
+    ? destinationId("project", projectRecord.key)
+    : null;
   const projectLinks = [...noteEntries.values()]
     .sort((left, right) => left.sourceKey.localeCompare(right.sourceKey))
     .map((note) => ({
@@ -349,25 +390,26 @@ export async function materializePilotDestinations(input) {
       sourceItemKey: note.sourceKey,
     }));
   const entries = [];
-  entries.push(
-    makeEntry({
-      batchId: scope.batch_id,
-      entryKind: "project",
-      sourceKey: projectRecord.key,
-      sourcePath: projectRecord.sourcePath,
-      sourceChecksum: sourceClosure.get(projectRecord.sourcePath)?.sha256,
-      decision: "create",
-      destinationKind: "project",
-      destinationId: projectId,
-      mapping: {
-        name: titleFor(
-          projectRecord.sourcePath,
-          sourceBodies[sourceNoteKey(projectRecord.key)],
-        ),
-        libraryLinks: projectLinks,
-      },
-    }),
-  );
+  if (!splitMedia)
+    entries.push(
+      makeEntry({
+        batchId: scope.batch_id,
+        entryKind: "project",
+        sourceKey: projectRecord.key,
+        sourcePath: projectRecord.sourcePath,
+        sourceChecksum: sourceClosure.get(projectRecord.sourcePath)?.sha256,
+        decision: "create",
+        destinationKind: "project",
+        destinationId: projectId,
+        mapping: {
+          name: titleFor(
+            projectRecord.sourcePath,
+            sourceBodies[sourceNoteKey(projectRecord.key)],
+          ),
+          libraryLinks: projectLinks,
+        },
+      }),
+    );
   for (const record of noteRecords.sort((left, right) =>
     left.key.localeCompare(right.key),
   )) {
@@ -419,7 +461,7 @@ export async function materializePilotDestinations(input) {
         destinationId: questId,
         mapping: {
           title: record.task?.text,
-          parentSourceKey: projectRecord.key,
+          parentSourceKey: projectRecord?.key ?? null,
           projectId,
           status,
           libraryLinks: projectLinks
@@ -438,14 +480,21 @@ export async function materializePilotDestinations(input) {
       }),
     );
   }
-  const linkedRelations = report.relationships.filter(
-    (relation) =>
-      relation?.relationType === "link" &&
-      typeof relation.sourceKey === "string" &&
-      noteEntries.has(relation.sourceKey) &&
-      (!taskKeys || relation.candidates?.some((key) => noteEntries.has(key))),
-  );
+  const linkedRelations = splitMedia
+    ? []
+    : report.relationships.filter(
+        (relation) =>
+          relation?.relationType === "link" &&
+          typeof relation.sourceKey === "string" &&
+          noteEntries.has(relation.sourceKey) &&
+          (!splitProject ||
+            (relation.sourceKey === projectLinkSourceKey &&
+              relation.occurrenceLocator === projectLinkLocator)) &&
+          (!taskKeys ||
+            relation.candidates?.some((key) => noteEntries.has(key))),
+      );
   if (
+    !splitMedia &&
     taskKeys &&
     !pilotNotesAreLinked(
       projectRecord.key,
@@ -529,79 +578,96 @@ export async function materializePilotDestinations(input) {
       }),
     );
   }
-  const attachmentCandidates = report.attachments.filter(
-    (attachment) =>
-      attachment?.status === "hashed" &&
-      attachment?.sourceKey &&
-      attachment?.sourcePath &&
-      (!taskKeys || attachment.sourcePath === attachmentPath),
-  );
-  if (attachmentCandidates.length !== 1) fail("pilot-attachment-count");
-  const attachment = attachmentCandidates[0];
-  const attachmentOwner = noteEntries.get(attachment.sourceKey);
-  if (!attachmentOwner) fail("attachment-owner-not-reviewed");
-  assertReviewedOccurrence(
-    attachment,
-    attachmentOwner,
-    sourceBodies[attachmentOwner.sourceKey],
-  );
-  const attachmentPlan = plan.entries.find(
-    (entry) =>
-      entry.entryKind === "attachment" &&
-      entry.sourceKey.endsWith(`:attachment:${attachment.occurrenceLocator}`),
-  );
-  if (!attachmentPlan || attachmentPlan.decision !== "create")
-    fail("attachment-not-reviewed");
-  if (
-    attachmentPlan.mapping?.blobChecksum !== attachment.sha256 ||
-    attachmentPlan.mapping?.byteSize !== attachment.size
-  )
-    fail("attachment-review-mismatch");
-  const attachmentFile = sourceClosure.get(attachment.sourcePath);
-  if (!attachmentFile) fail("attachment-not-in-closure");
-  const attachmentBytes = await readVerified(
-    snapshot,
-    attachmentFile.sourcePath,
-    attachmentFile.size,
-    attachmentFile.sha256,
-  );
-  const detectedMediaType = detectFixtureMediaType(attachmentBytes);
-  if (detectedMediaType === "application/octet-stream")
-    fail("unsupported-pilot-attachment-type");
-  const attachmentSourceKey = attachmentPlan.sourceKey;
-  entries.push(
-    makeEntry({
-      batchId: scope.batch_id,
-      entryKind: "attachment",
-      sourceKey: attachmentSourceKey,
-      sourcePath: attachmentPlan.sourcePath,
-      sourceChecksum: attachmentPlan.sourceChecksum,
-      occurrenceLocator: attachment.occurrenceLocator,
-      decision: "create",
-      destinationKind: "content-item-attachment",
-      destinationId: destinationId("attachment", attachmentSourceKey),
-      mapping: {
-        ownerSourceKey:
-          noteEntries.get(attachment.sourceKey)?.sourceKey ??
-          sourceNoteKey(attachment.sourceKey),
-        ownerDestinationId: noteEntries.get(attachment.sourceKey)?.id ?? null,
-        sourceItemId: noteEntries.get(attachment.sourceKey)?.id ?? null,
-        blobPath: attachment.sourcePath,
-        blobChecksum: attachment.sha256,
-        byteSize: attachment.size,
-        position: Math.max(0, (attachment.position ?? 1) - 1),
-        originalReference: attachment.rawReference ?? attachment.rawTarget,
-        rawReference: attachment.rawReference ?? null,
-        rawTarget: attachment.rawTarget ?? null,
-        rawFragment: attachment.rawFragment ?? null,
-        rawPipe: attachment.rawPipe ?? null,
-        altText: attachment.altText ?? null,
-        displayWidthPx: attachment.displayWidthPx ?? null,
-        caption: attachment.caption ?? null,
-        detectedMediaType,
-      },
-    }),
-  );
+  if (!splitProject) {
+    const attachmentCandidates = report.attachments.filter(
+      (attachment) =>
+        attachment?.status === "hashed" &&
+        attachment?.sourceKey &&
+        attachment?.sourcePath &&
+        (!taskKeys || attachment.sourcePath === attachmentPath) &&
+        (!splitMedia ||
+          (attachment.sourceKey === mediaNoteRecord.key &&
+            attachment.occurrenceLocator === attachmentLocator)),
+    );
+    if (attachmentCandidates.length !== 1) fail("pilot-attachment-count");
+    const attachment = attachmentCandidates[0];
+    const attachmentOwner = noteEntries.get(attachment.sourceKey);
+    if (!attachmentOwner) fail("attachment-owner-not-reviewed");
+    assertReviewedOccurrence(
+      attachment,
+      attachmentOwner,
+      sourceBodies[attachmentOwner.sourceKey],
+    );
+    const attachmentPlan = plan.entries.find(
+      (entry) =>
+        entry.entryKind === "attachment" &&
+        (splitMedia
+          ? entry.sourceKey ===
+            `${attachment.sourceKey}:attachment:${attachment.occurrenceLocator}`
+          : entry.sourceKey.endsWith(
+              `:attachment:${attachment.occurrenceLocator}`,
+            )),
+    );
+    if (!attachmentPlan || attachmentPlan.decision !== "create")
+      fail("attachment-not-reviewed");
+    if (
+      attachmentPlan.mapping?.blobChecksum !== attachment.sha256 ||
+      attachmentPlan.mapping?.byteSize !== attachment.size ||
+      (splitMedia &&
+        (attachmentPlan.occurrenceLocator !== attachment.occurrenceLocator ||
+          attachmentPlan.sourceChecksum !== attachment.sourceChecksum ||
+          attachmentPlan.mapping?.ownerSourceKey !== attachment.sourceKey ||
+          attachmentPlan.mapping?.blobPath !== attachment.sourcePath))
+    )
+      fail("attachment-review-mismatch");
+    const attachmentFile = sourceClosure.get(attachment.sourcePath);
+    if (!attachmentFile) fail("attachment-not-in-closure");
+    const attachmentBytes = await readVerified(
+      snapshot,
+      attachmentFile.sourcePath,
+      attachmentFile.size,
+      attachmentFile.sha256,
+    );
+    const detectedMediaType = detectFixtureMediaType(attachmentBytes);
+    if (detectedMediaType === "application/octet-stream")
+      fail("unsupported-pilot-attachment-type");
+    if (splitMedia && detectedMediaType !== attachmentMediaType)
+      fail("attachment-media-type-mismatch");
+    const attachmentSourceKey = attachmentPlan.sourceKey;
+    entries.push(
+      makeEntry({
+        batchId: scope.batch_id,
+        entryKind: "attachment",
+        sourceKey: attachmentSourceKey,
+        sourcePath: attachmentPlan.sourcePath,
+        sourceChecksum: attachmentPlan.sourceChecksum,
+        occurrenceLocator: attachment.occurrenceLocator,
+        decision: "create",
+        destinationKind: "content-item-attachment",
+        destinationId: destinationId("attachment", attachmentSourceKey),
+        mapping: {
+          ownerSourceKey:
+            noteEntries.get(attachment.sourceKey)?.sourceKey ??
+            sourceNoteKey(attachment.sourceKey),
+          ownerDestinationId: noteEntries.get(attachment.sourceKey)?.id ?? null,
+          sourceItemId: noteEntries.get(attachment.sourceKey)?.id ?? null,
+          blobPath: attachment.sourcePath,
+          blobChecksum: attachment.sha256,
+          byteSize: attachment.size,
+          position: Math.max(0, (attachment.position ?? 1) - 1),
+          originalReference: attachment.rawReference ?? attachment.rawTarget,
+          rawReference: attachment.rawReference ?? null,
+          rawTarget: attachment.rawTarget ?? null,
+          rawFragment: attachment.rawFragment ?? null,
+          rawPipe: attachment.rawPipe ?? null,
+          altText: attachment.altText ?? null,
+          displayWidthPx: attachment.displayWidthPx ?? null,
+          caption: attachment.caption ?? null,
+          detectedMediaType,
+        },
+      }),
+    );
+  }
   if (
     entries.length > 64 ||
     new Set(entries.map(({ sourceKey }) => sourceKey)).size !== entries.length

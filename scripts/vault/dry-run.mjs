@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { TextDecoder } from "node:util";
 import { compareEmbedOccurrences } from "./embed-manifest.mjs";
 
@@ -1269,6 +1270,20 @@ async function main() {
     args["--private-output"],
   );
   const pilotBytes = await fs.readFile(args["--pilot"]);
+  const prior = args["--prior-manifest"]
+    ? await readJson(args["--prior-manifest"])
+    : null;
+  const report = await buildVaultDryRun(snapshot, pilotBytes, prior);
+  await writeOutput(privateOutput, json(report), snapshot, portableOutput);
+  await writeOutput(
+    portableOutput,
+    json(portable(report)),
+    snapshot,
+    privateOutput,
+  );
+}
+
+export async function buildVaultDryRun(snapshot, pilotBytes, prior = null) {
   const pilotSha256 = sha(pilotBytes);
   const pilot = JSON.parse(pilotBytes.toString("utf8"));
   if (pilot.formatVersion !== 1) fail("unsupported-pilot");
@@ -1287,9 +1302,6 @@ async function main() {
   ).slice(0, 32);
   const built = buildRecords(collected.files);
   const links = resolveRelationships(collected.files, built);
-  const prior = args["--prior-manifest"]
-    ? await readJson(args["--prior-manifest"])
-    : null;
   const history = validatePrior(
     prior,
     { records: built.records, files: collected.files },
@@ -1386,20 +1398,19 @@ async function main() {
     },
   };
   if (review) report.reviewMappings = review.evidence;
-  await writeOutput(privateOutput, json(report), snapshot, portableOutput);
-  await writeOutput(
-    portableOutput,
-    json(portable(report)),
-    snapshot,
-    privateOutput,
-  );
+  return report;
 }
 
-try {
-  await main();
-} catch (error) {
-  process.stderr.write(
-    `dry-run failed: ${error?.code && /^[a-z0-9-]+$/.test(error.code) ? error.code : "operation-failed"}\n`,
-  );
-  process.exitCode = 1;
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  try {
+    await main();
+  } catch (error) {
+    process.stderr.write(
+      `dry-run failed: ${error?.code && /^[a-z0-9-]+$/.test(error.code) ? error.code : "operation-failed"}\n`,
+    );
+    process.exitCode = 1;
+  }
 }

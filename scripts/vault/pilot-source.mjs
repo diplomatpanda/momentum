@@ -11,6 +11,11 @@ import {
 } from "../m20-export.mjs";
 import { prepareReviewedCanonicalPlan } from "./reviewed-canonical-plan.mjs";
 import { reviewedImportDigest } from "./reviewed-authority.mjs";
+import {
+  reproduceSplitPilot,
+  requireSplitPilot,
+  SPLIT_PILOT_FORMAT,
+} from "./split-pilot-review.mjs";
 
 const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 const MAX_SOURCE_BYTES = 50 * 1024 * 1024;
@@ -37,15 +42,17 @@ function stableBatchId(planChecksum) {
   ].join("-");
 }
 
-function validateClosure(review) {
+function validateClosure(review, split) {
   const closure = review?.closure;
-  const selection = review?.explicitProjects;
+  const selection = split ? review.selection : review?.explicitProjects;
+  const rootKind =
+    split && review.pilotKind === "media" ? "linked-note" : "selected-project";
   if (
-    review?.scopeKind !== "vault-pilot" ||
+    (!split && review?.scopeKind !== "vault-pilot") ||
     !Array.isArray(selection) ||
     selection.length !== 1 ||
     !Array.isArray(closure) ||
-    closure.length < 3 ||
+    (split ? closure.length !== 2 : closure.length < 3) ||
     closure.length > 64
   )
     throw new Error("invalid reviewed pilot scope");
@@ -79,10 +86,9 @@ function validateClosure(review) {
   }
   if (
     bytes > MAX_CLOSURE_BYTES ||
-    closure.filter((entry) => entry.kind === "selected-project").length !== 1 ||
+    closure.filter((entry) => entry.kind === rootKind).length !== 1 ||
     !closure.some(
-      (entry) =>
-        entry.kind === "selected-project" && entry.relative === selection[0],
+      (entry) => entry.kind === rootKind && entry.relative === selection[0],
     )
   )
     throw new Error("reviewed pilot has an invalid closure");
@@ -157,13 +163,26 @@ export async function withReviewedPilot(
       manifestChecksum
   )
     throw new Error("reviewed pilot manifest has changed");
-  const report = JSON.parse(
+  const manifestReport = JSON.parse(
     new TextDecoder("utf-8", { fatal: true }).decode(manifestBytes),
   );
-  const { closure, selection } = validateClosure(report.review);
+  const split =
+    manifestReport?.format === SPLIT_PILOT_FORMAT
+      ? requireSplitPilot(manifestReport)
+      : null;
+  const { closure, selection } = validateClosure(
+    split ?? manifestReport.review,
+    Boolean(split),
+  );
   const acquisitionFingerprint = acquisitionFile
     ? await verifyAcquisition(acquisitionFile, root, closure)
     : null;
+  if (
+    split &&
+    acquisitionFingerprint &&
+    acquisitionFingerprint !== manifestReport.acquisitionFingerprint
+  )
+    throw new Error("reviewed-import-split-acquisition-mismatch");
   const evidence = dirname(manifest);
   const stage = await mkdtemp(join(evidence, ".momentum-pilot-source-"));
   if (dirname(resolve(stage)) !== evidence)
@@ -182,10 +201,19 @@ export async function withReviewedPilot(
         label: "reviewed source",
       });
     }
+    const report = split
+      ? await reproduceSplitPilot(stage, manifestReport, split)
+      : manifestReport;
+    const reportBytes = split
+      ? Buffer.from(JSON.stringify(report))
+      : manifestBytes;
     const plan = await prepareReviewedCanonicalPlan({
       snapshot: stage,
-      manifestBytes,
-      manifestChecksum,
+      manifestBytes: reportBytes,
+      manifestChecksum: split
+        ? createHash("sha256").update(reportBytes).digest("hex")
+        : manifestChecksum,
+      ...(split ? { approvalManifestChecksum: manifestChecksum } : {}),
       approvedSnapshot: report.source,
       selection,
       maxAssetBytes,

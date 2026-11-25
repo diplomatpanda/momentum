@@ -23,6 +23,7 @@ import {
   createDisposableDatabase,
   withDisposableDatabase,
 } from "./disposable-database.mjs";
+import { createSplitPilotFixture } from "./split-vault-pilot-fixture.mjs";
 
 const run = promisify(execFile);
 const fixture = resolve(import.meta.dirname, "fixtures/vault-inventory");
@@ -30,6 +31,196 @@ const vaultPreview = resolve(
   import.meta.dirname,
   "../scripts/vault/pilot-preview.mjs",
 );
+
+test(
+  "approved split project and media pilots apply, replay, recover and roll back independently",
+  {
+    skip: !process.env.TEST_DATABASE_URL || process.platform !== "linux",
+    timeout: 180_000,
+  },
+  async (t) => {
+    for (const kind of ["project-and-task", "media"]) {
+      await t.test(kind, async (scopeTest) => {
+        const root = await mkdtemp(join(tmpdir(), `momentum-split-${kind}-`));
+        scopeTest.after(() => rm(root, { recursive: true, force: true }));
+        const prepared = await createSplitPilotFixture(root, kind);
+        const source = [
+          ...prepared.source,
+          "--acquisition",
+          prepared.acquisitionFile,
+        ];
+        const assetRoot = join(root, "assets");
+        const exportRoot = join(root, "exports");
+        await mkdir(assetRoot, { mode: 0o700 });
+        await mkdir(exportRoot, { mode: 0o700 });
+        const formerAssetRoot = process.env.MOMENTUM_ASSET_ROOT;
+        process.env.MOMENTUM_ASSET_ROOT = assetRoot;
+        scopeTest.after(() => {
+          if (formerAssetRoot == null) delete process.env.MOMENTUM_ASSET_ROOT;
+          else process.env.MOMENTUM_ASSET_ROOT = formerAssetRoot;
+        });
+
+        await withDisposableDatabase(
+          "momentum_m26_split",
+          async ({ sql, url }) => {
+            const command = (verb, ...args) =>
+              runVaultImport([verb, ...args], {
+                databaseUrl: url,
+              });
+            const preview = await command("preview", ...source);
+            assert.equal(preview.mode, "preview");
+            assert.equal(
+              preview.counts.projects,
+              kind === "project-and-task" ? 1 : 0,
+            );
+            assert.equal(
+              preview.counts.quests,
+              kind === "project-and-task" ? 1 : 0,
+            );
+            assert.equal(preview.counts.attachments, kind === "media" ? 1 : 0);
+            assert.equal(preview.counts.notes, kind === "media" ? 1 : 2);
+            assert.equal(
+              (await command("preview", ...source)).planChecksum,
+              preview.planChecksum,
+            );
+            await assert.rejects(
+              command("apply", ...source),
+              /approval is missing or stale/,
+            );
+
+            await command(
+              "approve",
+              ...source,
+              "--confirm",
+              `APPROVE ${preview.planChecksum}`,
+            );
+            const [first, second] = await Promise.all([
+              command("apply", ...source),
+              command("apply", ...source),
+            ]);
+            assert.deepEqual([first.mode, second.mode].sort(), [
+              "applied",
+              "replay",
+            ]);
+            assert.equal(
+              first.applyReceiptChecksum,
+              second.applyReceiptChecksum,
+            );
+
+            const reconciled = await command(
+              "reconcile",
+              "--batch",
+              preview.batchId,
+            );
+            assert.equal(reconciled.mode, "reconciled");
+            const accepted = await command(
+              "accept",
+              "--batch",
+              preview.batchId,
+              "--confirm",
+              `ACCEPT ${reconciled.reconciliationChecksum}`,
+            );
+            assert.equal(accepted.mode, "accepted");
+
+            const records = await readSplitPilotRecords(sql);
+            if (kind === "project-and-task") {
+              assert.equal(records.quests.length, 1);
+              assert.equal(
+                records.quests[0].title,
+                prepared.approval.selection.quests[0].title,
+              );
+              assert.equal(records.quests[0].source_title, "Weekly List");
+              assert.equal(records.media.length, 0);
+            } else {
+              assert.equal(records.quests.length, 0);
+              assert.equal(records.media.length, 1);
+              assert.equal(
+                records.media[0].checksum_sha256,
+                prepared.approval.selection.attachment.sha256,
+              );
+              assert.equal(
+                records.media[0].display_width_px,
+                prepared.approval.selection.attachment.displayWidthPx,
+              );
+            }
+            const selectionFile = join(root, "selection.json");
+            await writeFile(
+              selectionFile,
+              JSON.stringify({
+                version: 1,
+                acceptedBatchIds: [preview.batchId],
+              }),
+              { mode: 0o600 },
+            );
+            const output = join(exportRoot, "accepted");
+            await exportSelectedBundle({
+              selectionFile,
+              databaseUrl: url,
+              exportRoot,
+              output,
+              assetRoot,
+              acceptedImport: true,
+            });
+            const destination = await createDisposableDatabase(
+              "momentum_m26_split_restore",
+            );
+            try {
+              const restore = () =>
+                restoreSelectedBundle({
+                  sandbox: destination.restoreSandbox,
+                  bundleDirectory: output,
+                  assetRoot: destination.assetRoot,
+                });
+              assert.equal((await restore()).mode, "restored");
+              assert.equal((await restore()).mode, "replay");
+              assert.deepEqual(
+                await readSplitPilotRecords(destination.sql),
+                records,
+              );
+            } finally {
+              await destination.close();
+            }
+
+            const rollback = await command(
+              "rollback",
+              "--batch",
+              preview.batchId,
+              "--confirm",
+              `ROLLBACK ${first.applyReceiptChecksum}`,
+            );
+            assert.equal(rollback.mode, "rolled-back");
+            const rollbackReplay = await command(
+              "rollback",
+              "--batch",
+              preview.batchId,
+              "--confirm",
+              `ROLLBACK ${first.applyReceiptChecksum}`,
+            );
+            assert.equal(rollbackReplay.mode, "replay");
+            assert.equal(
+              (
+                await sql`SELECT count(*)::int AS count FROM import_batches WHERE id=${preview.batchId}`
+              )[0].count,
+              1,
+            );
+          },
+        );
+      });
+    }
+  },
+);
+
+async function readSplitPilotRecords(sql) {
+  return {
+    quests: await sql`SELECT q.id, q.title, q.status, ci.title AS source_title
+      FROM quests q JOIN quest_library_items ql ON ql.quest_id = q.id
+      JOIN content_items ci ON ci.id = ql.item_id ORDER BY q.id`,
+    media:
+      await sql`SELECT a.id, a.checksum_sha256, g.confirmed_width AS display_width_px
+      FROM content_item_attachments a JOIN content_item_gallery_occurrences g
+      ON g.attachment_id = a.id ORDER BY a.id`,
+  };
+}
 
 test(
   "reviewed pilot lifecycle applies and recovers real canonical rows on disposable storage",
