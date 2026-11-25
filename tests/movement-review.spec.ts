@@ -66,9 +66,28 @@ test.describe("Movement review", () => {
     page,
   }) => {
     await page.goto("/movement/review?item=review-1");
+    const review = page.getByRole("region", { name: "Movement Review" });
+    const heading = review.getByRole("heading", { level: 1 });
+    await expect(heading).toHaveAccessibleName("Movement Review");
+    await expect(heading).toHaveClass("sr-only");
+    const filters = review.getByRole("navigation", {
+      name: "Review list status",
+    });
+    await expect(filters).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Review list" }),
-    ).toBeVisible();
+      review.getByTestId("movement-review").locator(":scope > :first-child"),
+    ).toHaveAccessibleName("Review list status");
+    await expect(
+      filters.getByRole("button", { name: "Pending" }),
+    ).toHaveAttribute("aria-current", "page");
+    await expect(
+      review.getByRole("link", { name: /back to (library|movement)/i }),
+    ).toHaveCount(0);
+    await expect(
+      review.getByText(
+        /a calm, one-at-a-time pass|one item at a time|decide what each imported record/i,
+      ),
+    ).toHaveCount(0);
     await expect(
       page.getByRole("heading", { name: "Garden notes" }),
     ).toBeVisible();

@@ -201,7 +201,7 @@ export function MovementReviewImport({
           className="movement-review-import-preview"
           aria-labelledby="movement-review-import-title"
         >
-          <h3 id="movement-review-import-title">List preview</h3>
+          <h2 id="movement-review-import-title">List preview</h2>
           <p className="movement-review-body">{preview.source.path}</p>
           {preview.entries.length > 0 ? (
             <>

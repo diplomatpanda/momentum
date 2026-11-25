@@ -687,20 +687,6 @@ export function MovementReviewWorkspace({
 
   return (
     <div className="movement-review" data-testid="movement-review">
-      <div className="movement-review-toolbar">
-        <div>
-          <p className="eyebrow">One item at a time</p>
-          <h2 id="movement-review-list-title">Review list</h2>
-          <p className="screen-description">
-            Decide what each imported record should become. Nothing changes
-            until you confirm.
-          </p>
-        </div>
-        <Link className="secondary-button" href="/library">
-          Back to Library
-        </Link>
-      </div>
-
       <nav className="movement-review-lanes" aria-label="Review list status">
         {(Object.keys(laneLabels) as ReviewLane[]).map((value) => (
           <button
@@ -729,7 +715,7 @@ export function MovementReviewWorkspace({
           className="movement-review-empty panel"
           aria-labelledby="review-unavailable-title"
         >
-          <h3 id="review-unavailable-title">Review list unavailable</h3>
+          <h2 id="review-unavailable-title">Review list unavailable</h2>
           <p>
             The workspace could not load this lane. No records were changed.
           </p>
@@ -747,7 +733,7 @@ export function MovementReviewWorkspace({
           className="movement-review-empty panel"
           aria-labelledby="review-empty-title"
         >
-          <h3 id="review-empty-title">{laneLabels[lane]} is clear</h3>
+          <h2 id="review-empty-title">{laneLabels[lane]} is clear</h2>
           <p>
             No records are in this lane. Your Obsidian source remains unchanged.
           </p>
@@ -786,14 +772,14 @@ export function MovementReviewWorkspace({
             <div className="movement-review-card-heading">
               <div>
                 <span className="item-kind">{item.kind}</span>
-                <h3
+                <h2
                   ref={reviewItemHeadingRef}
                   id="review-item-title"
                   tabIndex={-1}
                   aria-describedby="review-item-position"
                 >
                   {item.title}
-                </h3>
+                </h2>
               </div>
               <span className="status-pill">{laneLabels[item.state]}</span>
             </div>
@@ -978,7 +964,7 @@ export function MovementReviewWorkspace({
             >
               <div>
                 <p className="eyebrow">Confirm change</p>
-                <h3 id="review-preview-title">{preview.title}</h3>
+                <h2 id="review-preview-title">{preview.title}</h2>
                 <p>{preview.description}</p>
               </div>
               <div className="dialog-actions">
@@ -1006,9 +992,9 @@ export function MovementReviewWorkspace({
           >
             <div>
               <p className="eyebrow">Optional, on demand</p>
-              <h3 id="review-assistant-title">
+              <h2 id="review-assistant-title">
                 Ask Movement for a short summary
-              </h3>
+              </h2>
               <p className="tiny-note">
                 Check what Movement will share before sending your question.
               </p>
