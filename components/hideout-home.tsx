@@ -80,6 +80,9 @@ function QuickActions() {
         <Link className="secondary-button" href="/capture?type=review">
           Capture for review
         </Link>
+        <Link className="secondary-button" href="/install">
+          Install on Android
+        </Link>
       </div>
     </details>
   );

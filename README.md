@@ -61,9 +61,19 @@ displayed 30-day deadline. The review retention sweep removes expired
 items and their review-only assistant history. Linked Obsidian originals
 and independently saved records stay available.
 
-## Capture from Android
+## Install and capture on Android
 
-Use the private HTTPS address from the Unraid runbook and trust the verified public CA certificate on your phone. Install Momentum in Android Chrome and choose it when sharing text or a link. Review the draft before saving. **Queued on this device** means the browser has saved the capture in its outbox. Reopen Momentum after reconnecting to sync it with the Library. A queued share can reopen from the same share page. If the Library reports a conflict, the capture stays on this device and you can choose **Retry sync**. **Saved to Library** confirms the Library returned its stored item.
+Open the trusted private HTTPS address in Android Chrome. On Hideout, expand
+**Quick actions** and choose **Install on Android**. The
+[Android setup guide](docs/android-install.md) covers first-time certificate
+trust, launcher installation, offline use, and recovery.
+
+Choose Momentum when sharing text or a link and review the draft before saving.
+**Queued on this device** means the capture is in the device outbox. Reopen
+Momentum after reconnecting to sync it with the Library. A queued share can
+reopen from the same share page. If the Library reports a conflict, the capture
+stays on this device and you can choose **Retry sync**. **Saved to Library**
+confirms the Library returned its stored item.
 
 ## Read selected work offline
 

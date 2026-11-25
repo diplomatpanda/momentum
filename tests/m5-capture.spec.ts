@@ -20,11 +20,41 @@ async function outboxCount(page: import("@playwright/test").Page) {
 }
 
 test.describe("M5 durable capture shell", () => {
-  test("manifest exposes an Android POST share target", async ({ request }) => {
+  test("manifest exposes a stable Android app and POST share target", async ({
+    request,
+  }) => {
     const response = await request.get("/manifest.webmanifest");
     expect(response.ok()).toBeTruthy();
     const manifest = await response.json();
-    expect(manifest.start_url).toBe("/capture");
+    expect(manifest).toMatchObject({
+      id: "/capture",
+      start_url: "/capture",
+      scope: "/",
+      display: "standalone",
+      shortcuts: [
+        { name: "Capture", url: "/capture" },
+        { name: "Offline work", url: "/offline" },
+      ],
+    });
+    for (const [purpose, size] of [
+      ["any", 192],
+      ["any", 512],
+      ["maskable", 512],
+    ] as const) {
+      const icon = manifest.icons.find(
+        (icon: { purpose: string; sizes: string }) =>
+          icon.purpose === purpose && icon.sizes === `${size}x${size}`,
+      );
+      expect(icon?.type).toBe("image/png");
+      const image = await request.get(icon.src);
+      expect(image.ok()).toBe(true);
+      expect(image.headers()["content-type"]).toContain("image/png");
+      const png = await image.body();
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([
+        size,
+        size,
+      ]);
+    }
     expect(manifest.share_target).toMatchObject({
       action: "/share",
       method: "POST",

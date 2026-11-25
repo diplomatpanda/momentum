@@ -10,6 +10,12 @@ three documents and their assets before taking control.
 Android shares enter as drafts and follow the same confirmation and outbox
 path as typed captures.
 
+When a document navigation to Hideout fails to reach the network, the worker
+redirects to the precached Offline work page. Hideout content stays
+network-only, and server HTTP responses are delivered as returned. The
+existing Chrome installation identity stays bound to `/capture` while the
+manifest launch URL moves to Hideout in a separate release.
+
 Use a separate versioned IndexedDB database to store read-only copies of work
 the owner explicitly pins. Return a bounded field projection from the online
 snapshot endpoint. A project copy contains the overview, checkpoint, milestones,

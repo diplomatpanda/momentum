@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { ServiceWorkerRegistration } from "../components/service-worker-registration";
+import { PwaInstallProvider } from "../components/pwa-install";
 import { WorkspaceShell } from "../components/workspace-shell";
 import "./globals.css";
 import "../styles/screens.css";
@@ -16,6 +17,7 @@ import "../styles/runs.css";
 import "../styles/vault-library.css";
 import "../styles/movement-review.css";
 import "../styles/movement-review-import.css";
+import "../styles/pwa-install.css";
 
 export const metadata: Metadata = {
   title: "Momentum · Hideout",
@@ -35,7 +37,9 @@ export default function RootLayout({
     <html lang="en">
       <body>
         <ServiceWorkerRegistration />
-        <WorkspaceShell>{children}</WorkspaceShell>
+        <PwaInstallProvider>
+          <WorkspaceShell>{children}</WorkspaceShell>
+        </PwaInstallProvider>
       </body>
     </html>
   );

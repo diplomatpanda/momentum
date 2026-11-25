@@ -236,6 +236,77 @@ async function seedIncompatibleSnapshot(page: Page) {
   );
 }
 
+test("cold-launches Hideout through the cached offline route without caching workspace data", async ({
+  page,
+  context,
+}) => {
+  fixture.setServiceWorkerRevision(4);
+  await page.goto(fixture.url("/capture"));
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register("/service-worker.js", {
+      scope: "/",
+    });
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  expect(await waitForWorkerReady(page)).toBe(true);
+
+  const cachedPaths = await page.evaluate(async () => {
+    const paths: string[] = [];
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      for (const request of await cache.keys())
+        paths.push(new URL(request.url).pathname);
+    }
+    return paths;
+  });
+  expect(cachedPaths).toContain("/offline");
+  expect(cachedPaths).not.toContain("/");
+  expect(cachedPaths).not.toContain("/workspace");
+  expect(cachedPaths.some((path) => path.startsWith("/api/"))).toBe(false);
+
+  await context.setOffline(true);
+  try {
+    const response = await page.goto(fixture.url("/"), {
+      waitUntil: "domcontentloaded",
+    });
+    expect(response?.fromServiceWorker()).toBe(true);
+    expect(response?.status()).toBe(200);
+    expect(new URL(page.url()).pathname).toBe("/offline");
+    await expect(
+      page.getByRole("heading", { name: "Offline copies", level: 1 }),
+    ).toBeVisible();
+  } finally {
+    await context.setOffline(false);
+  }
+});
+
+test("retains a live Hideout HTTP error instead of showing the offline route", async ({
+  page,
+}) => {
+  fixture.setServiceWorkerRevision(4);
+  await page.goto(fixture.url("/capture"));
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register("/service-worker.js", {
+      scope: "/",
+    });
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  expect(await waitForWorkerReady(page)).toBe(true);
+  fixture.setServiceWorkerPreparationFailure(true, ["/"]);
+  try {
+    const response = await page.goto(fixture.url("/"), {
+      waitUntil: "domcontentloaded",
+    });
+    expect(response?.status()).toBe(503);
+    expect(new URL(page.url()).pathname).toBe("/");
+    await expect(page.getByText("fixture preparation failure")).toBeVisible();
+  } finally {
+    fixture.setServiceWorkerPreparationFailure(false);
+  }
+});
+
 test("pins only the selected project and quest, then reads them after offline reload", async ({
   page,
   request,

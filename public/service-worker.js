@@ -1,7 +1,7 @@
 /* Only the stateless offline documents and their assets belong in this cache.
  * Android's POST share target stores an opaque draft in IndexedDB. */
 const CACHE_PREFIX = "momentum-capture-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v3`;
+const CACHE_NAME = `${CACHE_PREFIX}v4`;
 const SHELL_DOCUMENTS = ["/capture", "/share", "/offline"];
 const SHELL_ASSETS = [
   "/manifest.webmanifest",
@@ -192,10 +192,10 @@ self.addEventListener("fetch", (event) => {
     request.method === "GET" &&
     request.mode === "navigate" &&
     url.origin === self.location.origin &&
-    SHELL_DOCUMENTS.includes(url.pathname)
+    (url.pathname === "/" || SHELL_DOCUMENTS.includes(url.pathname))
   ) {
     const network = fetch(request);
-    if (!url.search) {
+    if (!url.search && SHELL_DOCUMENTS.includes(url.pathname)) {
       // Keep the last usable document if an app build changes static assets
       // without changing worker code. Use this cache handle through activation.
       const copy = network.then((response) => response.clone());
@@ -207,16 +207,7 @@ self.addEventListener("fetch", (event) => {
           .catch(() => undefined),
       );
     }
-    event.respondWith(
-      network.catch(
-        async () =>
-          (await caches.match(url.pathname, { cacheName: CACHE_NAME })) ??
-          new Response(
-            "Open Momentum while connected once before using it offline.",
-            { status: 503 },
-          ),
-      ),
-    );
+    event.respondWith(network.catch(() => offlineNavigation(url)));
     return;
   }
   // Serve assets collected with the offline documents. Workspace requests may
@@ -234,3 +225,20 @@ self.addEventListener("fetch", (event) => {
     );
   }
 });
+
+async function offlineNavigation(url) {
+  const fallbackPath = SHELL_DOCUMENTS.includes(url.pathname)
+    ? url.pathname
+    : "/offline";
+  const fallback = await caches.match(fallbackPath, {
+    cacheName: CACHE_NAME,
+  });
+  if (!fallback) {
+    return new Response(
+      "Open Momentum while connected once before using it offline.",
+      { status: 503 },
+    );
+  }
+  if (fallbackPath === url.pathname) return fallback;
+  return Response.redirect(new URL(fallbackPath, self.location.origin), 302);
+}

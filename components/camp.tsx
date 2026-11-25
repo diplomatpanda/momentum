@@ -1609,6 +1609,7 @@ const utilitySections = new Map([
   ["/capture", "Capture"],
   ["/share", "Capture"],
   ["/runs", "Runs"],
+  ["/install", "Install"],
 ]);
 
 export function AppChrome({ children }: { children: ReactNode }) {

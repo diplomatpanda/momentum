@@ -1,0 +1,23 @@
+.pwa-install-actions {
+  display: grid;
+  gap: 1rem;
+  width: min(100%, 36rem);
+  overflow-wrap: anywhere;
+}
+
+.pwa-install-actions .primary-button {
+  justify-self: start;
+}
+
+.pwa-install-status,
+.pwa-install-steps {
+  margin: 0;
+  color: var(--muted);
+}
+
+.pwa-install-steps {
+  display: grid;
+  gap: 0.6rem;
+  padding-inline-start: 1.35rem;
+  list-style: decimal;
+}
