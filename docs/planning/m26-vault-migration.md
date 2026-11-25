@@ -42,10 +42,8 @@ All seven live services passed health. Read-only browser smoke checked
 existing workflows at 393px and 1440px over private HTTP and HTTPS. Backup
 restore drills passed before and after the release.
 
-Canonical apply, workspace-aware rollback and recovery of an accepted pilot
-remain separate release gates. Owner acceptance is required for each real
-migration batch.
-
+This ledger release preceded the reviewed pilot writer. Owner acceptance is
+required for each real migration batch.
 
 ## People mapping evidence
 
@@ -56,17 +54,26 @@ unresolved and checks reviewed source evidence against the pinned dry-run
 manifest. Run \`node --test tests/m26-people-mapping.test.mjs\` for the proof.
 A real People batch still requires its own preview and decision.
 
-## Reviewed pilot candidate
+## Accepted project and media pilots
 
 The [vault operator guide](../../scripts/vault/README.md) describes exact
 preview, approval, apply, reconciliation, acceptance and rollback commands.
 The [recovery decision](../adr/m20-m26-reviewed-vault-pilot.md) defines the
 separately versioned accepted-batch profile and its prior-format compatibility.
 
-A disposable PostgreSQL 17 rehearsal applied the reviewed synthetic pilot,
-replayed a duplicate apply and restored its accepted bundle twice. It verified
-the original Markdown, canonical quest source links, media checksum, retained
-owner edit and exact rollback receipt. The held release still needs a real
-pilot and family decisions. A verified fresh copy found no source matching the
-agreed pilot criteria. Each approved family still needs its own reconciliation
-and workflow review.
+Momentum release `882b1f9` shipped the reviewed writer and accepted-batch
+recovery through Momentum PR #146 and server_manager PR #68. Disposable
+PostgreSQL 17 tests verified duplicate apply, exact restore replay, rollback
+receipts and preservation of a later owner edit.
+
+The owner accepted two independent real batches. The project batch created
+one project, one quest from the reviewed task list, and two original notes.
+The media batch preserved one original note and its authored attachment
+occurrence. One short Obsidian link remains unresolved in the project batch.
+The quest opens its exact Library source. Other task rows remain in the
+original note. The [M20 recovery proof](m20-portability.md#accepted-vault-pilot-recovery)
+verified both batches together through the packaged export and restore.
+
+M26-01 through M26-03 are complete for these pilots. M26-04 remains open.
+Each additional family needs an exact preview, owner approval, its M8
+workflow check, and reconciliation and acceptance before switching over.

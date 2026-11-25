@@ -98,13 +98,13 @@ parallel first tasks and release evidence. Each linked brief records its scope a
 | [M17 · Movement assistant](docs/planning/m17-movement.md) | **Complete.** Guide, written Briefing, and reviewed Coordinator are live on Unraid. |
 | [M18 · Harness evaluation](docs/planning/m18-harness-evaluation.md) | **Fixture evaluation complete.** Hermes and Octop runtime qualification is deferred for research, drafting and planning. |
 | [M19 · Contextual RPG experiences](docs/planning/m19-magic.md) | Complete. Factual suggestions, return summaries, completion trails, and quiet states are live. Disposable concurrency and recovery checks passed. |
-| [M20 · Portability and recovery](docs/planning/m20-portability.md) | Recover a representative project and follow its sources after moving it. |
+| [M20 · Portability and recovery](docs/planning/m20-portability.md) | **Complete.** Both accepted vault pilots restored and replayed in disposable PostgreSQL. The restored quest source and gallery passed mobile and desktop checks. |
 | [M21 · Shared agent system](docs/planning/m21-agent-system.md) | Complete. Inspect an assignment, recover interrupted work and compare revisions across harnesses. |
 | [M22 · Weekly shortlist](docs/planning/m22-weekly-shortlist.md) | **Complete.** Choose and reorder the week’s important quests and carry unfinished work forward explicitly. |
 | [M23 · Linked notes, memory, and review collections](docs/planning/m23-linked-notes-and-collections.md) | Complete. Generated collections and selected portable recovery are live on `6d5cdba` alongside note links, Memories, and manual collections. |
 | [M24 · Media library and galleries](docs/planning/m24-media-galleries.md) | **Complete.** Gallery recovery and verified streaming up to 128 MiB are live on `df8c9e4`. The M8 format-size review is recorded. |
 | [M25 · People and relationships](docs/planning/m25-people-and-relationships.md) | Complete on Unraid. People follow-ups, reviewed Guide context, and selected People recovery are live. M26 uses the verified synthetic People mapping. |
-| [M26 · Vault migration](docs/planning/m26-vault-migration.md) | Synthetic dry run and durable ledger are live. Canonical batch apply, rollback and accepted pilot recovery remain open. |
+| [M26 · Vault migration](docs/planning/m26-vault-migration.md) | M26-01 through M26-03 are complete for the accepted project and media pilots. M26-04 remains open for reviewed family expansion. |
 | [M27 · Code quality and agent maintainability](docs/planning/m27-maintainability.md) | **Complete.** Reduce duplication, clarify shared boundaries, and make verification easier for maintainers and agents. |
 
 M8's [coverage matrix](docs/vault-audit/workflow-map.md) identifies the

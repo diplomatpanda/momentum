@@ -45,13 +45,12 @@ Chromium at 393px and 1440px opened the restored quest, followed the original
 Library source, downloaded its attachment and displayed the accepted draft.
 The attachment bytes and draft body matched their stored checksums. The
 restored history labels unavailable capability records as “Not recorded”.
-The accepted M26 pilot needs its own isolated recovery proof.
 [Portable recovery check](../../tests/m20-recovery-browser.test.mjs)
 
 ### Owner-selected project export release
 
-Momentum PR #130 adds the owner-selected project export command in the
-non-root Docker `owner-export` target. Private Unraid runs
+Momentum PR #130 added the owner-selected project export command in the
+non-root Docker `owner-export` target. Private Unraid shipped it with
 `afc775edb30bf2fa4551330d54130c71dbe587d3`, pinned by server_manager PR #60.
 The command reads one explicitly selected project and its supported canonical
 records, validates the bundle and publishes it as a new private directory.
@@ -80,8 +79,25 @@ M13 adds [owner-selected recurrence recovery](m13-02-recurrence-recovery-schema-
 for a series and its supported canonical records. The clean restore proof
 covers both project and quest series, including history before a series edit.
 
-Imported embed evidence, additional record families and recovery of the
-accepted M26 pilot are open.
+### Accepted vault pilot recovery
+
+M20 is complete for the approved pilot scope on Unraid release `882b1f9`
+through Momentum PR #146 and server_manager PR #68. The packaged owner
+export selected both accepted M26 batches and published a private readable
+bundle. The packaged restore loaded it into clean PostgreSQL 17. A separate
+attested disposable restore verified exact replay with the same record
+checksum.
+
+The recovery preserved one project, one quest, three original notes, one
+attachment with its gallery occurrence, both acceptance receipts, and the
+import history. The restored record IDs, versions, and all three original
+Markdown checksums matched. Chromium at 393px and 1440px followed the quest
+to its source note, opened the gallery, and verified the downloaded bytes
+without horizontal overflow. The synthetic checkpoint covers the accepted
+draft and its checksum.
+
+M26-04 still requires recovery evidence for any additional approved record
+families before expanding their migration.
 
 ## Interfaces and acceptance
 
