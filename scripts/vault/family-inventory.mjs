@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertSafeAncestors, isWithin } from "../m20-export.mjs";
 
 const TOOL = "momentum-vault-family-inventory";
 const SCHEMA_VERSION = 1;
@@ -639,8 +640,10 @@ async function readJson(filename, label) {
   }
 }
 
-async function assertCreateOnly(filename) {
+async function assertCreateOnly(filename, snapshot) {
   const absolute = path.resolve(filename);
+  if (isWithin(snapshot, absolute)) fail("output-inside-snapshot");
+  await assertSafeAncestors(absolute);
   try {
     const stat = await fs.lstat(absolute);
     if (stat.isSymbolicLink()) fail("output-is-symlink");
@@ -682,22 +685,20 @@ export async function writeFamilyInventory({
     path.resolve(privateOutput) === path.resolve(portableOutput)
   )
     fail("invalid-output-paths");
+  const snapshot = inventory?.snapshot?.path;
+  if (typeof snapshot !== "string" || !path.isAbsolute(snapshot))
+    fail("inventory-snapshot-required");
+  const snapshotRoot = await fs.realpath(snapshot);
   const reports = buildFamilyInventory({
     inventory,
     dryRun,
     acquisition,
     acquisitionExclusions,
   });
-  const privatePath = await assertCreateOnly(privateOutput);
-  const portablePath = await assertCreateOnly(portableOutput);
+  const privatePath = await assertCreateOnly(privateOutput, snapshotRoot);
+  const portablePath = await assertCreateOnly(portableOutput, snapshotRoot);
   await createOutput(privatePath, reports.privateReport);
-  try {
-    await createOutput(portablePath, reports.portableReport);
-  } catch (error) {
-    // The first file is intentionally retained as private evidence. A caller
-    // can remove the pair and retry; this avoids silently replacing evidence.
-    throw error;
-  }
+  await createOutput(portablePath, reports.portableReport);
   return reports;
 }
 

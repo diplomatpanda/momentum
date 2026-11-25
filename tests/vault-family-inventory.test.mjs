@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -240,6 +240,9 @@ test("CLI writes a private report and safe aggregate once", async (t) => {
   t.after(() => rm(root, { recursive: true, force: true }));
   const input = syntheticInputs();
   const inventoryFile = path.join(root, "inventory.json");
+  const snapshot = path.join(root, "snapshot");
+  await mkdir(snapshot);
+  input.inventory.snapshot = { path: snapshot };
   const dryRunFile = path.join(root, "dry-run.json");
   const acquisitionFile = path.join(root, "acquisition.json");
   const acquisitionExclusionsFile = path.join(
@@ -283,6 +286,25 @@ test("CLI writes a private report and safe aggregate once", async (t) => {
     input.acquisition.fingerprint,
   );
   assert.equal(portableReport.counts.auditedEntries, 18);
+  assert.throws(
+    () =>
+      execFileSync(
+        process.execPath,
+        [
+          cli,
+          "--inventory",
+          inventoryFile,
+          "--dry-run",
+          dryRunFile,
+          "--private-output",
+          path.join(snapshot, "private.json"),
+          "--portable-output",
+          path.join(root, "portable-2.json"),
+        ],
+        { cwd: repo, stdio: "pipe" },
+      ),
+    /output-inside-snapshot/,
+  );
   assert.throws(
     () =>
       execFileSync(

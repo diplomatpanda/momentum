@@ -157,6 +157,13 @@ test("materializeCoreFamily uses exact bytes, stable keys, reuse mapping, and co
     link.mapping.targetSourceKey,
     manifest.selection.notes[1].sourceKey,
   );
+  const borrowedSource = structuredClone(manifest);
+  borrowedSource.selection.links[0].sourceKey =
+    manifest.selection.notes[1].sourceKey;
+  assert.throws(
+    () => requireCoreFamily(borrowedSource),
+    /borrowed-note-link-source/,
+  );
   assert.deepEqual(
     result.entries.map((entry) => entry.sequence),
     [1, 2, 3, 4, 5],

@@ -6,7 +6,10 @@ import {
   reviewedImportDigest,
   vaultReconciliationChecksum,
 } from "./reviewed-authority.mjs";
-import { readPilotDestination } from "./pilot-records.mjs";
+import {
+  noteHasForwardDependencies,
+  readPilotDestination,
+} from "./pilot-records.mjs";
 
 export async function readPilotState(
   tx,
@@ -50,7 +53,9 @@ export async function inspectPilotDestinations(tx, entries) {
     );
     if (
       !row ||
-      reviewedImportDigest(row) !== entry.after_snapshot.mutableFingerprint
+      reviewedImportDigest(row) !== entry.after_snapshot.mutableFingerprint ||
+      (entry.provenance.borrowed === true &&
+        (await noteHasForwardDependencies(tx, entry.destination_id)))
     ) {
       changed.push(entry.id);
       continue;

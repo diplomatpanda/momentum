@@ -6,6 +6,7 @@ import {
   vaultPermissionSnapshot,
 } from "./vault/reviewed-authority.mjs";
 import { canonicalJson } from "./m20-canonical-json.mjs";
+import { workspaceProfiles } from "./m20-profile-workspace.mjs";
 import { isRecoveryHash } from "./m20-selection-contract.mjs";
 
 export const ACCEPTED_IMPORT_PROFILE_ID = "momentum.accepted-vault-import";
@@ -21,6 +22,9 @@ const ACCEPTED_IMPORT_TABLES = Object.freeze([
   "import_scope_acceptances",
 ]);
 const GALLERY_TABLE = "content_item_gallery_occurrences";
+const noteRecoveryChildren = workspaceProfiles.find(
+  (profile) => profile.table === "content_items",
+).children;
 
 const galleryOccurrenceProfile = {
   table: GALLERY_TABLE,
@@ -323,6 +327,16 @@ function assertAcceptedReusedNotes(records) {
     )
       throw new Error(
         "accepted import existing note differs from its reviewed version",
+      );
+    if (
+      noteRecoveryChildren.some(({ table, columns, source }) =>
+        rowSet(records, table).some((child) =>
+          columns.every((key, index) => child[key] === note[source[index]]),
+        ),
+      )
+    )
+      throw new Error(
+        "accepted import existing note has an unreviewed dependency",
       );
   }
 }

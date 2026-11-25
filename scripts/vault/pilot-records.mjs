@@ -129,42 +129,7 @@ async function reuseNote(tx, entry, snapshot, proofs) {
     WHERE scope_review_id = ${acceptedIdentity.review_id}`;
   if (revocation) throw new Error("reviewed note reuse approval is revoked");
 
-  // A borrowed note may be linked into this batch, but it must not bring an
-  // existing outgoing recovery graph into the portable bundle. Incoming
-  // project/quest links remain safe because this batch owns those links.
-  const [dependencies] = await tx`
-    SELECT EXISTS (
-      SELECT 1 FROM note_relations
-        WHERE source_item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM content_item_attachments
-        WHERE content_item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM content_item_gallery_occurrences
-        WHERE content_item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM review_collection_members
-        WHERE item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM library_suggestions
-        WHERE content_item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM library_item_previews
-        WHERE item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM library_discover_decisions
-        WHERE item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM discover_relevance_decisions
-        WHERE source_item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM person_relationships
-        WHERE library_item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM person_field_sources
-        WHERE source_item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM person_aliases
-        WHERE source_item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM person_interactions
-        WHERE source_item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM person_interaction_versions
-        WHERE source_item_id = ${entry.destinationId}
-      UNION ALL SELECT 1 FROM person_interaction_sources
-        WHERE source_item_id = ${entry.destinationId}
-    ) AS present
-  `;
-  if (dependencies.present)
+  if (await noteHasForwardDependencies(tx, entry.destinationId))
     throw new Error("reviewed note reuse has forward dependencies");
 
   const realSnapshot = proofs.buildSyntheticPresentApplySnapshot(
@@ -185,6 +150,43 @@ async function reuseNote(tx, entry, snapshot, proofs) {
     version: Number(row.version),
     borrowed: true,
   };
+}
+
+// Incoming project and quest links are not part of a note's forward graph.
+export async function noteHasForwardDependencies(tx, id) {
+  const [dependencies] = await tx`
+    SELECT EXISTS (
+      SELECT 1 FROM note_relations
+        WHERE source_item_id = ${id}
+      UNION ALL SELECT 1 FROM content_item_attachments
+        WHERE content_item_id = ${id}
+      UNION ALL SELECT 1 FROM content_item_gallery_occurrences
+        WHERE content_item_id = ${id}
+      UNION ALL SELECT 1 FROM review_collection_members
+        WHERE item_id = ${id}
+      UNION ALL SELECT 1 FROM library_suggestions
+        WHERE content_item_id = ${id}
+      UNION ALL SELECT 1 FROM library_item_previews
+        WHERE item_id = ${id}
+      UNION ALL SELECT 1 FROM library_discover_decisions
+        WHERE item_id = ${id}
+      UNION ALL SELECT 1 FROM discover_relevance_decisions
+        WHERE source_item_id = ${id}
+      UNION ALL SELECT 1 FROM person_relationships
+        WHERE library_item_id = ${id}
+      UNION ALL SELECT 1 FROM person_field_sources
+        WHERE source_item_id = ${id}
+      UNION ALL SELECT 1 FROM person_aliases
+        WHERE source_item_id = ${id}
+      UNION ALL SELECT 1 FROM person_interactions
+        WHERE source_item_id = ${id}
+      UNION ALL SELECT 1 FROM person_interaction_versions
+        WHERE source_item_id = ${id}
+      UNION ALL SELECT 1 FROM person_interaction_sources
+        WHERE source_item_id = ${id}
+    ) AS present
+  `;
+  return dependencies.present;
 }
 
 async function insertQuest(tx, entry, scope) {

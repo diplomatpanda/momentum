@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -286,6 +286,35 @@ test(
         } finally {
           await target.close();
         }
+
+        const newRelation = randomUUID();
+        await sql`INSERT INTO note_relations (
+        id, request_id, caller_id, source_item_id, source_version,
+        source_checksum, occurrence_locator, raw_target,
+        relation_type, target_status, anchor_status
+      ) VALUES (
+        ${newRelation}, ${newRelation}, ${newRelation}, ${id.id}, ${shared.version},
+        ${sha(sharedText)}, 'line:1:0', 'Later fixture link', 'link', 'unresolved', 'none'
+      )`;
+        const widerGraph = await command("inspect", "--batch", preview.batchId);
+        assert.equal(
+          widerGraph.entries.filter(
+            ({ reason }) => reason === "destination-changed",
+          ).length,
+          1,
+        );
+        await assert.rejects(
+          exportSelectedBundle({
+            selectionFile,
+            databaseUrl: url,
+            assetRoot,
+            exportRoot: root,
+            output: join(root, "unreviewed-graph"),
+            acceptedImport: true,
+          }),
+          /existing note has an unreviewed dependency/,
+        );
+        await sql`DELETE FROM note_relations WHERE id=${newRelation}`;
 
         await sql`UPDATE content_items SET version=version+1 WHERE original_body=${taskText}`;
         const changed = await command("inspect", "--batch", preview.batchId);
