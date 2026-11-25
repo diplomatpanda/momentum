@@ -18,6 +18,7 @@ import {
   exportSelectedBundle,
   restoreSelectedBundle,
 } from "../scripts/m20-selection.mjs";
+import { validateAcceptedImportRecords } from "../scripts/m20-accepted-import-profile.mjs";
 import { runVaultImport } from "../scripts/vault/import.mjs";
 import {
   createDisposableDatabase,
@@ -181,6 +182,34 @@ test(
               output,
             ]);
             assert.equal(JSON.parse(validated.stdout).mode, "dry_run");
+            if (kind === "media") {
+              const rows = (
+                await readFile(join(output, "records.jsonl"), "utf8")
+              )
+                .trimEnd()
+                .split("\n")
+                .map((line) => JSON.parse(line));
+              const gallery = rows.find(
+                (row) => row.type === "content_item_gallery_occurrences",
+              );
+              const selection = {
+                version: 1,
+                acceptedBatchIds: [preview.batchId],
+              };
+              assert.throws(
+                () =>
+                  validateAcceptedImportRecords(
+                    rows.filter((row) => row !== gallery),
+                    selection,
+                  ),
+                /gallery coverage/,
+              );
+              gallery.data.confirmed_width += 1;
+              assert.throws(
+                () => validateAcceptedImportRecords(rows, selection),
+                /gallery differs/,
+              );
+            }
             const destination = await createDisposableDatabase(
               "momentum_m20_split_restore",
             );

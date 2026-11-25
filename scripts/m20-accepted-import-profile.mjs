@@ -1,4 +1,5 @@
 import {
+  reviewedImportDigest,
   vaultAcceptanceChecksum,
   vaultApprovalChecksum,
   vaultReconciliationChecksum,
@@ -19,6 +20,44 @@ const ACCEPTED_IMPORT_TABLES = Object.freeze([
   "import_scope_revocations",
   "import_scope_acceptances",
 ]);
+const GALLERY_TABLE = "content_item_gallery_occurrences";
+
+const galleryOccurrenceProfile = {
+  table: GALLERY_TABLE,
+  key: ["owner_key", "occurrence_key"],
+  fields: {
+    owner_key: OWNER,
+    occurrence_key: "text",
+    content_item_id: UUID,
+    source_version: "int",
+    source_checksum_sha256: HASH,
+    occurrence_locator: "text",
+    source_position: "int",
+    raw_reference: "text",
+    raw_target: "text?",
+    raw_fragment: "text?",
+    raw_pipe: "text?",
+    caption: "text?",
+    alt_text: "text?",
+    confirmed_width: "int?",
+    status: "text",
+    attachment_id: UUID,
+    created_at: TIMESTAMP,
+    updated_at: TIMESTAMP,
+  },
+  refs: [
+    {
+      table: "content_items",
+      columns: ["owner_key", "content_item_id"],
+      target: ["owner_key", "id"],
+    },
+    {
+      table: "content_item_attachments",
+      columns: ["owner_key", "content_item_id", "attachment_id"],
+      target: ["owner_key", "content_item_id", "id"],
+    },
+  ],
+};
 
 const scopeReviewProfile = {
   table: "import_scope_reviews",
@@ -131,8 +170,9 @@ function acceptedBatchIds(selection) {
 export function acceptedImportRegistry(baseRegistry) {
   const registry = new Map(baseRegistry);
   const batch = registry.get("import_batches");
-  if (!batch)
-    throw new Error("accepted import requires the import batch profile");
+  const attachment = registry.get("content_item_attachments");
+  if (!batch || !attachment)
+    throw new Error("accepted import requires workspace and batch profiles");
   registry.set(
     "import_batches",
     cloneProfile(batch, {
@@ -173,6 +213,16 @@ export function acceptedImportRegistry(baseRegistry) {
   registry.set("import_scope_reviews", scopeReviewProfile);
   registry.set("import_scope_revocations", scopeRevocationProfile);
   registry.set("import_scope_acceptances", scopeAcceptanceProfile);
+  registry.set(GALLERY_TABLE, galleryOccurrenceProfile);
+  registry.set(
+    "content_item_attachments",
+    cloneProfile(attachment, {
+      children: [
+        ...(attachment.children ?? []),
+        { table: GALLERY_TABLE, columns: ["attachment_id"], source: ["id"] },
+      ],
+    }),
+  );
   return registry;
 }
 
@@ -208,6 +258,44 @@ export function acceptedImportProfileHashDescriptor(registry) {
       validate: profile.validate?.toString().replaceAll("\r\n", "\n") ?? null,
     })),
   };
+}
+
+function assertAcceptedMedia(records) {
+  const galleryRows = rowSet(records, GALLERY_TABLE);
+  const entries = rowSet(records, "import_ledger_entries").filter(
+    (entry) =>
+      entry.destination_kind === "content-item-attachment" &&
+      entry.status === "committed",
+  );
+  if (galleryRows.length !== entries.length)
+    throw new Error("accepted import gallery coverage is incomplete");
+  for (const entry of entries) {
+    const attachment = oneFor(
+      records,
+      "content_item_attachments",
+      "id",
+      entry.destination_id,
+      "accepted attachment",
+    );
+    const gallery = oneFor(
+      records,
+      GALLERY_TABLE,
+      "attachment_id",
+      entry.destination_id,
+      "accepted attachment placement",
+    );
+    if (
+      gallery.status !== "resolved" ||
+      gallery.source_checksum_sha256 !== entry.source_checksum ||
+      gallery.occurrence_locator !== entry.occurrence_locator ||
+      attachment.checksum_sha256 !== entry.blob_checksum_sha256 ||
+      reviewedImportDigest({ ...attachment, gallery }) !==
+        entry.after_snapshot?.mutableFingerprint
+    )
+      throw new Error(
+        "accepted import gallery differs from the applied attachment",
+      );
+  }
 }
 
 /**
@@ -299,6 +387,7 @@ export function validateAcceptedImportRecords(records, selection) {
     )
   )
     throw new Error("accepted import contains evidence outside its selection");
+  assertAcceptedMedia(records);
   return records;
 }
 

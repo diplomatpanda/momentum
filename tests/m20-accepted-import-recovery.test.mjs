@@ -97,6 +97,12 @@ test("accepted import overlay preserves the v1 and collection profile hashes", a
     "c9e6d9820634b197961b590f76db5b1b7cfe58e6c521b102e56cfdbfc8c3996a",
   );
   const accepted = await recoveryProfileContract({ acceptedImport: true });
+  assert.ok(accepted.registry.has("content_item_gallery_occurrences"));
+  assert.ok(
+    !(await recoveryProfileContract()).registry.has(
+      "content_item_gallery_occurrences",
+    ),
+  );
   assert.ok(accepted.registry.has("import_scope_reviews"));
   assert.ok(accepted.registry.has("import_scope_acceptances"));
   assert.ok(accepted.registry.has("import_scope_revocations"));

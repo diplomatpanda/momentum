@@ -31,6 +31,9 @@ through the previous deployed image's Library and workspace routes.
 
 An accepted vault batch has its own M20 profile. Its bundle includes the
 selected forward graph, review, ledger entries, apply proofs and acceptance.
+For managed media it preserves the applied attachment and its authored
+gallery occurrence. An absent or changed occurrence fails validation
+against the applied attachment receipt.
 Restore requires a fresh attested disposable destination or exact replay.
 Existing project, collection and People formats retain their checked contracts.
 
