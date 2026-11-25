@@ -56,15 +56,16 @@ Desktop: sidebar with Hideout, Quests, Crew, Library; top search, quick capture.
 ## Movement Review
 
 Capture a Review item or send an existing Library item to the Review inbox.
-Review opens directly on a single row of status filters for pending, kept,
-deferred and archived items. The queue shows one item at a time.
+Review opens directly on a single row of status filters for pending, deferred
+and archived items. Kept items remain available in Library. The queue shows
+one item at a time.
 Previous and Next stop at the ends of the queue. Moving to another item
 brings its heading into view and announces its position. Both controls
 have at least a 44 × 44 CSS pixel hit area.
 
 Keep or defer an item, or review what will be created as a note, task or
-project. Delete offers Undo and a deadline for restoring the item. The
-Reader offers an explicit preview action and a link to the original.
+project. Delete offers Undo and a deadline for restoring the item. An approved
+text excerpt appears inline when available.
 Review the data and provider before sending a summary request or a follow-up
 to Movement.
 

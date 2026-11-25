@@ -32,7 +32,6 @@ export type MovementReviewItem = {
   createdAt?: string | null;
   archivedAt?: string | null;
   deleteAfter?: string | null;
-  sourceId?: string;
   sourceChecksum?: string;
   sourceVersion?: number;
   version?: number;
@@ -57,10 +56,9 @@ type AssistantHistoryEntry = {
   runId?: string;
 };
 
-type ReviewLane = MovementReviewState;
+type ReviewLane = Exclude<MovementReviewState, "kept">;
 const laneLabels: Record<ReviewLane, string> = {
   pending: "Pending",
-  kept: "Kept",
   deferred: "Deferred",
   deleted: "Archived",
 };
@@ -116,16 +114,6 @@ function formatDate(value?: string | null) {
   return Number.isNaN(date.valueOf())
     ? value
     : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
-}
-
-function safeExternalUrl(value?: string | null) {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:" ? value : null;
-  } catch {
-    return null;
-  }
 }
 
 function assistantStatus(value: string): AssistantHistoryEntry["status"] {
@@ -194,11 +182,7 @@ export function MovementReviewWorkspace({
   const [actionRequestIds, setActionRequestIds] = useState<
     Record<string, string>
   >({});
-  const [embedLoaded, setEmbedLoaded] = useState(false);
   const [reader, setReader] = useState<ReaderPayload | null>(null);
-  const [readerLoading, setReaderLoading] = useState(false);
-  const [readerRefreshing, setReaderRefreshing] = useState(false);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
   const reviewItemHeadingRef = useRef<HTMLHeadingElement>(null);
   const reviewProgressRef = useRef<HTMLDivElement>(null);
   const initialSelectionRef = useRef(initialItemId);
@@ -231,7 +215,7 @@ export function MovementReviewWorkspace({
         : loaded;
       initialSelectionRef.current = undefined;
       if (requestedId && requested && requested.state !== lane) {
-        setLane(requested.state);
+        setLane(requested.state === "kept" ? "pending" : requested.state);
       }
       setItems(next);
       setIndex(0);
@@ -256,8 +240,6 @@ export function MovementReviewWorkspace({
   const item = items[index] ?? null;
   const pendingCount = items.length;
   const currentId = item?.id;
-  const readerEmbedUrl = safeExternalUrl(reader?.reader.url);
-  const originalUrl = safeExternalUrl(reader?.reader.openUrl);
 
   useLayoutEffect(() => {
     currentItemRef.current = currentId;
@@ -283,7 +265,6 @@ export function MovementReviewWorkspace({
       setAssistantQuestion("");
       setAssistantPreviousRunId(null);
       setShareReaderExcerpt(false);
-      setEmbedLoaded(false);
       setReader(null);
       if (!currentId) {
         setAssistantHistory([]);
@@ -331,7 +312,6 @@ export function MovementReviewWorkspace({
     let active = true;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setReaderLoading(true);
       void api<ReaderPayload>(
         `/api/movement/review/${encodeURIComponent(currentId)}/reader`,
         { signal: controller.signal },
@@ -341,10 +321,6 @@ export function MovementReviewWorkspace({
         })
         .catch(() => {
           if (active && currentItemRef.current === currentId) setReader(null);
-        })
-        .finally(() => {
-          if (active && currentItemRef.current === currentId)
-            setReaderLoading(false);
         });
     }, 0);
     return () => {
@@ -396,14 +372,6 @@ export function MovementReviewWorkspace({
       window.clearInterval(timer);
     };
   }, [assistantHistory, currentId]);
-
-  useEffect(() => {
-    if (embedLoaded && iframeRef.current) {
-      // credentialless is not present in every React DOM type version. Set it
-      // as a boolean content attribute so older browsers simply ignore it.
-      iframeRef.current.setAttribute("credentialless", "");
-    }
-  }, [embedLoaded]);
 
   const goTo = (next: number) => {
     const nextItem = items[next];
@@ -541,33 +509,6 @@ export function MovementReviewWorkspace({
 
   async function undoArchive() {
     if (archivedItem) await apply("restore");
-  }
-
-  async function refreshReader() {
-    if (!item) return;
-    const itemId = item.id;
-    setReaderRefreshing(true);
-    setError(null);
-    try {
-      const next = await api<ReaderPayload>(
-        `/api/movement/review/${encodeURIComponent(itemId)}/reader`,
-        {
-          method: "POST",
-          body: JSON.stringify({ requestId: createBrowserRequestId() }),
-        },
-      );
-      if (currentItemRef.current !== itemId) return;
-      setReader(next);
-      setShareReaderExcerpt(false);
-      setEmbedLoaded(false);
-    } catch (cause) {
-      if (currentItemRef.current === itemId)
-        setError(
-          cause instanceof Error ? cause.message : "Reader refresh unavailable",
-        );
-    } finally {
-      if (currentItemRef.current === itemId) setReaderRefreshing(false);
-    }
   }
 
   const readyExcerpt =
@@ -779,7 +720,9 @@ export function MovementReviewWorkspace({
                   {item.title}
                 </h2>
               </div>
-              <span className="status-pill">{laneLabels[item.state]}</span>
+              <span className="status-pill">
+                {item.state === "kept" ? "Kept" : laneLabels[item.state]}
+              </span>
             </div>
             <div className="movement-review-source">
               {item.canonicalSourceItemId ? (
@@ -789,10 +732,6 @@ export function MovementReviewWorkspace({
                   }
                 >
                   Open Library source
-                </Link>
-              ) : item.sourceId && /^[a-f0-9]{64}$/.test(item.sourceId) ? (
-                <Link href={"/library/vault/" + item.sourceId}>
-                  Open Obsidian source
                 </Link>
               ) : (
                 <span>Review capture</span>
@@ -812,65 +751,11 @@ export function MovementReviewWorkspace({
               )}
             </div>
 
-            <div className="movement-review-reader">
-              <p className="eyebrow">Reader</p>
-              <p className="movement-review-body">{item.body}</p>
-              {readerLoading && (
-                <p className="tiny-note" role="status">
-                  Checking the approved reader preview…
-                </p>
-              )}
-              {reader?.preview?.excerpt && (
-                <p className="tiny-note">{reader.preview.excerpt}</p>
-              )}
-              {reader?.reader.mode === "iframe" && readerEmbedUrl ? (
-                embedLoaded ? (
-                  <iframe
-                    ref={iframeRef}
-                    title={`Reader preview for ${item.title}`}
-                    src={readerEmbedUrl}
-                    loading="lazy"
-                    sandbox=""
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => setEmbedLoaded(true)}
-                  >
-                    Load embedded page
-                  </button>
-                )
-              ) : originalUrl ? (
-                <p className="tiny-note">
-                  Inline preview is unavailable for this source.{" "}
-                  <a href={originalUrl} target="_blank" rel="noreferrer">
-                    Open original in a new tab
-                  </a>
-                  .
-                </p>
-              ) : (
-                <p className="tiny-note">No external source attached.</p>
-              )}
-              {reader?.reader.fallbackUrl && (
-                <Link className="link-button" href={reader.reader.fallbackUrl}>
-                  Open saved Library record
-                </Link>
-              )}
-              {originalUrl && (
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() => void refreshReader()}
-                  disabled={readerRefreshing}
-                >
-                  {readerRefreshing
-                    ? "Refreshing reader…"
-                    : "Refresh approved reader"}
-                </button>
-              )}
-            </div>
+            <p className="movement-review-body">
+              {reader?.preview?.status === "ready" && reader.preview.excerpt
+                ? reader.preview.excerpt
+                : item.body}
+            </p>
 
             <div
               className="movement-review-actions"
@@ -1015,7 +900,7 @@ export function MovementReviewWorkspace({
                     setAssistantMessage(null);
                   }}
                 />
-                Include the Reader excerpt
+                Include the text preview
               </label>
             )}
             <div className="dialog-actions">
@@ -1025,7 +910,7 @@ export function MovementReviewWorkspace({
                 onClick={() => {
                   setAssistantQuestion(
                     assistantDraft.reviewReaderPreview
-                      ? "Summarize the Reader excerpt in three bullets and suggest one next step."
+                      ? "Summarize the text preview in three bullets and suggest one next step."
                       : "Summarize this item in three bullets and suggest one next step.",
                   );
                   setAssistantPreviousRunId(null);
@@ -1072,7 +957,7 @@ export function MovementReviewWorkspace({
                 <ul>
                   <li>Your question and this Review item’s text</li>
                   {assistantDraft.reviewReaderPreview && (
-                    <li>The Reader excerpt shown above</li>
+                    <li>The text preview shown above</li>
                   )}
                   {reviewedQuestion.disclosure.data?.followUp && (
                     <li>The earlier question and answer selected below</li>

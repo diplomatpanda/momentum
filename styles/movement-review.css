@@ -151,34 +151,11 @@
   overflow-wrap: anywhere;
 }
 
-.movement-review-reader {
-  display: grid;
-  gap: 0.5rem;
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--bg) 45%, var(--surface));
-}
-
 .movement-review-body {
   margin: 0;
   max-width: 70ch;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.movement-review-reader iframe {
-  width: 100%;
-  min-height: 16rem;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg);
-}
-
-.movement-review-reader a {
-  color: var(--plum);
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
 }
 
 .movement-review-actions,
