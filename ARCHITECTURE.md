@@ -34,6 +34,12 @@ runner uses a separate restricted container and the structured serve API.
 - Keep adapter metadata immutable per attempt. A companion can use different compatible harnesses across quests without changing its identity or history.
 - Calculate effective permissions as the intersection of owner grants, equipped capabilities, selected scope, adapter capabilities, and execution policy. Unsupported capabilities remain unavailable.
 
+The [Obsidian source copy](docs/adr/m26-vault-source-copy.md) uses the
+existing private asset mount. The owner CLI publishes and verifies an
+immutable manifest and content-addressed originals. The web service reads
+the copy through a dedicated Library view. Provider context continues to
+come from explicitly selected canonical workspace records.
+
 ## Delivery approach
 
 Start with persistent capture and reading on the trusted LAN. Add the worker and **simulated** run state machine, then enable the scoped OpenCode adapter. OpenCode supports read-only research and draft output with tools denied. Code modification, browser access, and external actions require separately verified boundaries. M6 adds on-demand Codex drafting through the workstation relay.

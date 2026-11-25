@@ -168,6 +168,8 @@ try {
       "tests/vault-split-pilot.test.mjs",
       "tests/vault-core-family-plan.test.mjs",
       "tests/vault-family-inventory.test.mjs",
+      "tests/vault-archive-store.test.mjs",
+      "tests/vault-archive-api.test.mjs",
       "tests/vault-reviewed-plan.test.mjs",
       "tests/vault-reviewed-authority.test.mjs",
       "tests/m26-review-mapping.test.mjs",

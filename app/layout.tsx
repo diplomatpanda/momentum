@@ -13,6 +13,7 @@ import "../styles/library-preview.css";
 import "../styles/review-collections.css";
 import "../styles/library-media-gallery.css";
 import "../styles/runs.css";
+import "../styles/vault-library.css";
 
 export const metadata: Metadata = {
   title: "Momentum · Hideout",

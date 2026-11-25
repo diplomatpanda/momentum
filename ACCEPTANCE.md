@@ -48,6 +48,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A23:** Destructive actions require explicit confirmation; high-impact agent proposals require owner approval before tool execution.
 - **A24:** User can distinguish queued, running, completed, awaiting review, accepted, blocked, and failed.
 - **A25:** Unsupported live approvals and capabilities are unavailable in the assignment UI. The mock approval path remains clearly simulated.
+- **A26 — Obsidian source copy:** Publish a complete acquired snapshot and verify every file by checksum. Find an original by its path or family, read inert text, open an existing canonical record and download a binary original byte-for-byte. Reject an incomplete or changed source copy and restore the same complete copy to a disposable destination.
 
 ## Definition of done
 

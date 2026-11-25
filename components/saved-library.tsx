@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { readLibrary, useCamp, type Capture } from "./camp";
 import { LibraryScreen } from "./screens";
 import { LibraryDiscover } from "./library-discover";
+import Link from "next/link";
 import { PeopleView } from "./people-view";
 
 type SavedTab = "Discover" | "Browse" | "Notes" | "Archived" | "People";
@@ -58,25 +59,30 @@ export function SavedLibrary({
   };
 
   return (
-    <LibraryScreen
-      captures={captures}
-      archived={archive?.revision === revision ? archive.items : []}
-      savedTab={tab}
-      onTabChange={onTabChange}
-      includeDiscover
-      discoverContent={<LibraryDiscover />}
-      peopleContent={<PeopleView initialPersonId={initialPersonId} />}
-      capturesLoading={
-        showingArchive ? archive?.revision !== revision : capturesLoading
-      }
-      capturesError={showingArchive ? archive?.error : capturesError}
-      onRetry={
-        showingArchive
-          ? () => setReload((value) => value + 1)
-          : () => void refreshCaptures().catch(() => undefined)
-      }
-      realOnly
-      onCapture={openCapture}
-    />
+    <>
+      <div className="library-source-link">
+        <Link href="/library/vault">Browse Obsidian originals →</Link>
+      </div>
+      <LibraryScreen
+        captures={captures}
+        archived={archive?.revision === revision ? archive.items : []}
+        savedTab={tab}
+        onTabChange={onTabChange}
+        includeDiscover
+        discoverContent={<LibraryDiscover />}
+        peopleContent={<PeopleView initialPersonId={initialPersonId} />}
+        capturesLoading={
+          showingArchive ? archive?.revision !== revision : capturesLoading
+        }
+        capturesError={showingArchive ? archive?.error : capturesError}
+        onRetry={
+          showingArchive
+            ? () => setReload((value) => value + 1)
+            : () => void refreshCaptures().catch(() => undefined)
+        }
+        realOnly
+        onCapture={openCapture}
+      />
+    </>
   );
 }

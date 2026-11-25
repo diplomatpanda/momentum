@@ -77,3 +77,17 @@ verified both batches together through the packaged export and restore.
 M26-01 through M26-03 are complete for these pilots. M26-04 remains open.
 Each additional family needs an exact preview, owner approval, its M8
 workflow check, and reconciliation and acceptance before switching over.
+
+## Complete source copy
+
+The Library source copy makes every verified file available to open or
+download from Momentum, including source formats without a native workflow.
+It retains the acquired relative paths and exact bytes. Existing imported
+files open their canonical Library records from the source detail. The
+original vault stays intact.
+
+Verify the manifest and every file on publication. Restore the complete copy
+to an isolated destination and compare file counts, checksums and canonical
+links. Confirm search, family filtering, an inert text preview and an exact
+download from the private browser. Track native conversions independently
+against the M8 matrix. [Decision record](../adr/m26-vault-source-copy.md)
