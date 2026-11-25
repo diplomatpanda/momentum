@@ -27,15 +27,24 @@ const attachment = {
 
 async function mockVault(page: Page) {
   await page.route(/\/api\/library\/vault(?:\?.*)?$/, async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const requestedPage = Number(params.get("page") ?? "1");
+    const query = params.get("q")?.toLowerCase() ?? "";
+    const family = params.get("family");
+    const items = [note, attachment].filter(
+      (item) =>
+        (!family || item.family === family) &&
+        item.path.toLowerCase().includes(query),
+    );
     await route.fulfill({
       contentType: "application/json",
       body: JSON.stringify({
         available: true,
-        items: [note, attachment],
-        page: 1,
+        items,
+        page: requestedPage,
         pageSize: 24,
-        hasNext: false,
-        total: 2,
+        hasNext: requestedPage === 1 && !!family && !!query,
+        total: items.length,
         families: ["attachments", "notes"],
       }),
     });
@@ -95,8 +104,50 @@ test.describe("Obsidian originals UI", () => {
     await expect(page.locator("pre")).toContainText("https://example.invalid");
     await expect(page.locator("pre a")).toHaveCount(0);
     await expect(
+      page.getByRole("link", { name: "← Source copy" }),
+    ).toHaveAttribute("href", "/library/vault");
+    await expect(
       page.getByRole("link", { name: "Download original bytes" }),
     ).toHaveAttribute("download", "");
+  });
+
+  test("preserves source search context through detail, back, and reload", async ({
+    page,
+  }) => {
+    await mockVault(page);
+    await page.goto("/library/vault");
+    const original = page.getByRole("link", { name: "Research.md" });
+    await expect(original).toBeVisible();
+    const query = page.getByRole("searchbox", { name: "Search source copy" });
+    await query.fill("Research");
+    await query.press("Enter");
+    await expect(page).toHaveURL(/\/library\/vault\?q=Research$/);
+    await page.getByLabel("Family").selectOption("notes");
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(page.getByText("Page 2")).toBeVisible();
+    const listing = /\/library\/vault\?q=Research&family=notes&page=2$/;
+    await expect(page).toHaveURL(listing);
+
+    const detail =
+      /\/library\/vault\/note-opaque-1\?q=Research&family=notes&page=2$/;
+    await original.click();
+    await expect(page).toHaveURL(detail);
+    await page.goBack();
+    await expect(page).toHaveURL(listing);
+    await expect(query).toHaveValue("Research");
+    await expect(page.getByText("Page 2")).toBeVisible();
+    await original.click();
+    await expect(page).toHaveURL(detail);
+    await page.reload();
+    await page.getByRole("link", { name: "← Source copy" }).click();
+    await expect(page).toHaveURL(listing);
+    await expect(query).toHaveValue("Research");
+    await expect(page.getByLabel("Family")).toHaveValue("notes");
+
+    await page.reload();
+    await expect(query).toHaveValue("Research");
+    await expect(page.getByLabel("Family")).toHaveValue("notes");
+    await expect(page.getByText("Page 2")).toBeVisible();
   });
 
   test("has no critical accessibility findings on desktop", async ({

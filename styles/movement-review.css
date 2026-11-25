@@ -135,6 +135,12 @@
   overflow-wrap: anywhere;
 }
 
+.movement-review-card h3:focus-visible {
+  outline: 3px solid var(--plum);
+  outline-offset: 0.25rem;
+  border-radius: 0.2rem;
+}
+
 .movement-review-source {
   align-items: center;
   justify-content: flex-start;
@@ -196,6 +202,12 @@
 .movement-review-secondary-actions {
   padding-top: 0.75rem;
   border-top: 1px solid var(--line);
+}
+
+.movement-review-secondary-actions .link-button {
+  min-width: 7rem;
+  min-height: 44px;
+  padding: 0.55rem 0.75rem;
 }
 
 .movement-review-preview,

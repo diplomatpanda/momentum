@@ -1,21 +1,42 @@
 import { expect, test, type Page } from "@playwright/test";
 
+test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
+
 const routes = [
   ["Quests", "/quests", "Quest board"],
   ["Crew", "/crew", "Crew camp"],
   ["Library", "/library", "Library"],
 ] as const;
-const widths = [320, 393, 768, 1024, 1440];
+const widths = [320, 393, 768, 1024, 1366, 1440];
+
+const workspaceRoutes = [
+  "/",
+  "/quests",
+  "/quests/recurrence",
+  "/library",
+  "/library?view=people",
+  "/library/memories",
+  "/library/vault",
+  "/collections",
+  "/movement",
+  "/movement/review",
+  "/crew",
+  "/runs",
+  "/capture",
+  "/offline",
+  "/share",
+];
 
 async function expectFits(page: Page) {
   const bounds = await page.evaluate(() => {
     const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+    const { clientWidth, scrollWidth } = document.documentElement;
     return {
-      documentFits: document.documentElement.scrollWidth <= innerWidth,
+      documentFits: scrollWidth <= clientWidth + 1,
       dialogFits:
         !dialog ||
         (dialog.scrollWidth <= dialog.clientWidth + 1 &&
-          dialog.getBoundingClientRect().right <= innerWidth + 1),
+          dialog.getBoundingClientRect().right <= clientWidth + 1),
     };
   });
   expect(bounds).toEqual({ documentFits: true, dialogFits: true });
@@ -137,6 +158,34 @@ for (const width of widths) {
     }
   });
 }
+
+test.describe("classic scrollbar layout", () => {
+  for (const width of widths) {
+    test(`workspace fits into the client width at ${width}px`, async ({
+      page,
+      isMobile,
+    }) => {
+      test.skip(isMobile, "The phone project exercises overlay scrollbars.");
+      await page.setViewportSize({ width, height: 844 });
+      for (const route of workspaceRoutes) {
+        await test.step(route, async () => {
+          await page.goto(route);
+          await page.addStyleTag({
+            content:
+              "html { overflow-y: scroll; } ::-webkit-scrollbar { width: 15px; }",
+          });
+          await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+          expect(
+            await page.evaluate(
+              () => innerWidth - document.documentElement.clientWidth,
+            ),
+          ).toBe(15);
+          await expectFits(page);
+        });
+      }
+    });
+  }
+});
 
 test("reduced motion and keyboard focus", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });

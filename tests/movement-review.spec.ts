@@ -276,4 +276,78 @@ test.describe("Movement review", () => {
       )
       .toBe(true);
   });
+
+  test("keeps the next item visible and focused at narrow widths", async ({
+    page,
+    isMobile,
+  }) => {
+    const items = [
+      item,
+      {
+        ...item,
+        id: "review-2",
+        title: "Second garden note",
+        body: `https://example.invalid/${"garden".repeat(60)}`,
+      },
+      { ...item, id: "review-3", title: "Third garden note" },
+    ];
+    await page.route("**/api/movement/review?**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items }),
+      }),
+    );
+
+    for (const [width, reducedMotion] of [
+      [320, "reduce"],
+      [393, "no-preference"],
+    ] as const) {
+      await page.emulateMedia({ reducedMotion });
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/movement/review");
+      const first = page.getByRole("heading", {
+        name: "Garden notes",
+        exact: true,
+      });
+      await expect(first).toBeVisible();
+      await expect(first).not.toBeFocused();
+      const next = page.getByRole("button", { name: "Next →", exact: true });
+      const previous = page.getByRole("button", {
+        name: "← Previous",
+        exact: true,
+      });
+      await expect(previous).toBeDisabled();
+      for (const button of [previous, next]) {
+        const bounds = (await button.boundingBox())!;
+        expect(bounds.width).toBeGreaterThanOrEqual(44);
+        expect(bounds.height).toBeGreaterThanOrEqual(44);
+      }
+
+      if (isMobile) await next.tap();
+      else await next.click();
+      const second = page.getByRole("heading", { name: "Second garden note" });
+      await expect(second).toBeFocused();
+      await expect(second).toHaveAccessibleDescription("2 of 3");
+      await expect(page.getByText("2 of 3", { exact: true })).toBeInViewport();
+      const bounds = (await second.boundingBox())!;
+      const top = (await page.getByRole("banner").boundingBox())!;
+      const nav = (await page
+        .getByRole("navigation", { name: "Main navigation" })
+        .boundingBox())!;
+      expect(bounds.y).toBeGreaterThanOrEqual(top.y + top.height);
+      expect(bounds.y + bounds.height).toBeLessThan(nav.y);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+
+      await next.press("Enter");
+      const third = page.getByRole("heading", { name: "Third garden note" });
+      await expect(third).toBeFocused();
+      await expect(third).toHaveAccessibleDescription("3 of 3");
+      await expect(next).toBeDisabled();
+      await previous.press("Enter");
+      await expect(second).toBeFocused();
+    }
+  });
 });
