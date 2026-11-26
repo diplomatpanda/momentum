@@ -114,7 +114,6 @@ export function MovementReviewWorkspace({
   const [reader, setReader] = useState<ReaderPayload | null>(null);
   const [readerLoading, setReaderLoading] = useState(false);
   const reviewItemHeadingRef = useRef<HTMLHeadingElement>(null);
-  const reviewProgressRef = useRef<HTMLDivElement>(null);
   const initialSelectionRef = useRef(initialItemId);
   const listRequestRef = useRef(0);
   const currentItemRef = useRef<string | undefined>(undefined);
@@ -179,8 +178,8 @@ export function MovementReviewWorkspace({
     if (!heading) return;
     headingFocusId.current = null;
     heading.focus({ preventScroll: true });
-    (reviewProgressRef.current ?? heading).scrollIntoView({
-      block: "start",
+    heading.scrollIntoView({
+      block: "center",
       behavior: "instant",
     });
   }, [currentId]);
@@ -438,31 +437,45 @@ export function MovementReviewWorkspace({
         </section>
       )}
 
+      {(notice || error) && (
+        <div
+          className={error ? "movement-review-error" : "movement-review-notice"}
+          role={error ? "alert" : "status"}
+        >
+          <span>{error ?? notice}</span>
+          {!error && conversionTarget && (
+            <Link href={conversionTarget.href}>{conversionTarget.label}</Link>
+          )}
+          {!error && archivedItem && (
+            <>
+              <span className="tiny-note">
+                Restore is available before the 30-day retention window.
+              </span>
+              {!item && (
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => void undoArchive()}
+                >
+                  Undo archive
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {item && !loading && (
         <>
-          <div
-            ref={reviewProgressRef}
-            className="movement-review-progress"
-            aria-live="polite"
-          >
-            <span id="review-item-position">{positionLabel}</span>
-            <span>
-              {pendingCount} {lane === "pending" ? "waiting" : "records"}
-            </span>
-            <div className="movement-review-progress-bar" aria-hidden="true">
-              <span
-                style={{ width: `${((index + 1) / pendingCount) * 100}%` }}
-              />
-            </div>
-          </div>
-
           <article
             className="movement-review-card panel"
             aria-labelledby="review-item-title"
           >
             <div className="movement-review-card-heading">
               <div>
-                <span className="item-kind">{item.kind}</span>
+                <span className="status-pill">
+                  {item.state === "kept" ? "Kept" : laneLabels[item.state]}
+                </span>
                 <h2
                   ref={reviewItemHeadingRef}
                   id="review-item-title"
@@ -472,9 +485,6 @@ export function MovementReviewWorkspace({
                   {item.title}
                 </h2>
               </div>
-              <span className="status-pill">
-                {item.state === "kept" ? "Kept" : laneLabels[item.state]}
-              </span>
             </div>
             <div className="movement-review-source">
               {item.canonicalSourceItemId ? (
@@ -510,88 +520,6 @@ export function MovementReviewWorkspace({
                   ? reader.preview.excerpt
                   : item.body}
             </p>
-
-            <div
-              className="movement-review-actions"
-              aria-label="Review actions"
-            >
-              {lane === "pending" && (
-                <>
-                  <button
-                    type="button"
-                    className="primary-button"
-                    onClick={() => void apply("keep")}
-                  >
-                    Keep
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => void apply("defer")}
-                  >
-                    Defer
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => void prepare("note")}
-                  >
-                    Make note
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => void prepare("task")}
-                  >
-                    Make task
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => void prepare("project")}
-                  >
-                    Make project
-                  </button>
-                </>
-              )}
-              {lane !== "deleted" && (
-                <button
-                  type="button"
-                  className="quiet-button"
-                  onClick={() => void apply("archive")}
-                >
-                  Delete
-                </button>
-              )}
-              {lane === "deleted" && (
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() => void apply("restore")}
-                >
-                  Restore
-                </button>
-              )}
-            </div>
-
-            <div className="movement-review-secondary-actions">
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => goTo(index - 1)}
-                disabled={pendingCount < 2 || index === 0}
-              >
-                ← Previous
-              </button>
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => goTo(index + 1)}
-                disabled={pendingCount < 2 || index === pendingCount - 1}
-              >
-                Next →
-              </button>
-            </div>
           </article>
 
           {preview && (
@@ -604,51 +532,132 @@ export function MovementReviewWorkspace({
                 <h2 id="review-preview-title">{preview.title}</h2>
                 <p>{preview.description}</p>
               </div>
-              <div className="dialog-actions">
-                <button
-                  type="button"
-                  className="primary-button"
-                  onClick={() => void apply(preview.action)}
-                >
-                  Confirm {preview.action}
-                </button>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => setPreview(null)}
-                >
-                  Cancel
-                </button>
-              </div>
             </section>
           )}
-        </>
-      )}
 
-      {(notice || error) && (
-        <div
-          className={error ? "movement-review-error" : "movement-review-notice"}
-          role={error ? "alert" : "status"}
-        >
-          <span>{error ?? notice}</span>
-          {!error && conversionTarget && (
-            <Link href={conversionTarget.href}>{conversionTarget.label}</Link>
-          )}
-          {!error && archivedItem && (
-            <>
-              <span className="tiny-note">
-                Restore is available before the 30-day retention window.
-              </span>
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => void undoArchive()}
-              >
-                Undo archive
-              </button>
-            </>
-          )}
-        </div>
+          <div className="movement-review-sticky-rails">
+            <div
+              role="group"
+              className="movement-review-action-rail"
+              aria-label="Review actions"
+            >
+              {preview ? (
+                <>
+                  <button
+                    type="button"
+                    className="primary-button"
+                    onClick={() => void apply(preview.action)}
+                  >
+                    Confirm {preview.action}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setPreview(null)}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <>
+                  {lane === "pending" && (
+                    <>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => void apply("defer")}
+                      >
+                        Defer
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => void prepare("note")}
+                      >
+                        Make note
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => void prepare("task")}
+                      >
+                        Make task
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => void prepare("project")}
+                      >
+                        Make project
+                      </button>
+                    </>
+                  )}
+                  {lane !== "deleted" && (
+                    <button
+                      type="button"
+                      className="quiet-button"
+                      onClick={() => void apply("archive")}
+                    >
+                      Delete
+                    </button>
+                  )}
+                  {lane === "deleted" && (
+                    <button
+                      type="button"
+                      className="primary-button"
+                      onClick={() => void apply("restore")}
+                    >
+                      Restore
+                    </button>
+                  )}
+                  {archivedItem && (
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => void undoArchive()}
+                    >
+                      Undo archive
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+            <div className="movement-review-pagination-rail">
+              <div className="movement-review-progress" aria-live="polite">
+                <span id="review-item-position">{positionLabel}</span>
+                <span>
+                  {pendingCount} {lane === "pending" ? "waiting" : "records"}
+                </span>
+                <div
+                  className="movement-review-progress-bar"
+                  aria-hidden="true"
+                >
+                  <span
+                    style={{ width: `${((index + 1) / pendingCount) * 100}%` }}
+                  />
+                </div>
+              </div>
+              <nav aria-label="Review item pagination">
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => goTo(index - 1)}
+                  disabled={pendingCount < 2 || index === 0}
+                >
+                  ← Previous
+                </button>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => goTo(index + 1)}
+                  disabled={pendingCount < 2 || index === pendingCount - 1}
+                >
+                  Next →
+                </button>
+              </nav>
+            </div>
+          </div>
+        </>
       )}
     </div>
   );

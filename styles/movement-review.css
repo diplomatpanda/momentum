@@ -20,8 +20,10 @@
 }
 
 .movement-review {
-  display: grid;
-  gap: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: calc(100vh - 155px);
   min-width: 0;
 }
 
@@ -30,6 +32,7 @@
   flex-wrap: nowrap;
   gap: 0.45rem;
   padding: 0.25rem;
+  margin-top: -0.35rem;
   border-bottom: 1px solid var(--line);
 }
 
@@ -53,9 +56,7 @@
 }
 
 .movement-review-card-heading,
-.movement-review-source,
-.movement-review-progress,
-.movement-review-secondary-actions {
+.movement-review-source {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -86,28 +87,6 @@
   background: color-mix(in srgb, #e58b8b 12%, var(--surface));
 }
 
-.movement-review-progress {
-  align-items: center;
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.movement-review-progress-bar {
-  flex: 1;
-  max-width: 14rem;
-  height: 0.35rem;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--surface-3);
-}
-
-.movement-review-progress-bar span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--plum);
-}
-
 .movement-review-card,
 .movement-review-preview {
   display: grid;
@@ -120,7 +99,7 @@
 }
 
 .movement-review-card h2 {
-  font-size: clamp(1.4rem, 2.5vw, 2rem);
+  font-size: clamp(1.2rem, 1.8vw, 1.5rem);
   overflow-wrap: anywhere;
 }
 
@@ -156,23 +135,80 @@
   overflow-wrap: anywhere;
 }
 
-.movement-review-actions,
-.movement-review-secondary-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem;
+.movement-review-sticky-rails {
+  position: sticky;
+  z-index: 40;
+  bottom: 0;
+  display: grid;
+  gap: 0.45rem;
+  margin-top: auto;
+  padding: 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: 0 -10px 32px #08081655;
+  backdrop-filter: blur(14px);
 }
 
-.movement-review-secondary-actions {
-  padding-top: 0.75rem;
+.movement-review-action-rail {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.movement-review-action-rail > button {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 0.45rem;
+  overflow-wrap: anywhere;
+}
+
+.movement-review-pagination-rail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem;
+  padding-top: 0.45rem;
   border-top: 1px solid var(--line);
 }
 
-.movement-review-secondary-actions .link-button {
-  min-width: 7rem;
+.movement-review-progress {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  gap: 0.15rem 0.65rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.movement-review-progress-bar {
+  grid-column: 1 / -1;
+  width: 100%;
+  max-width: none;
+  height: 0.3rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+
+.movement-review-progress-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--plum);
+}
+
+.movement-review-pagination-rail nav {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.movement-review-pagination-rail .link-button {
+  min-width: 6rem;
   min-height: 44px;
-  padding: 0.55rem 0.75rem;
+  padding: 0.45rem 0.55rem;
 }
 
 .movement-review-preview {
@@ -189,7 +225,34 @@
   font-family: var(--serif);
 }
 
+@media (max-width: 1099px) {
+  .main-content:has(.movement-review) {
+    padding-bottom: calc(73px + env(safe-area-inset-bottom));
+  }
+
+  .movement-review {
+    min-height: calc(100vh - 176px - env(safe-area-inset-bottom));
+  }
+
+  .movement-review-sticky-rails {
+    bottom: calc(73px + env(safe-area-inset-bottom));
+    margin-inline: -28px;
+    padding-inline: 28px;
+    border-right: 0;
+    border-left: 0;
+    border-radius: 12px 12px 0 0;
+  }
+}
+
 @media (max-width: 620px) {
+  .main-content:has(.movement-review) {
+    padding-bottom: calc(73px + env(safe-area-inset-bottom));
+  }
+
+  .movement-review {
+    min-height: calc(100vh - 160px - env(safe-area-inset-bottom));
+  }
+
   .movement-review-card-heading {
     display: grid;
   }
@@ -203,23 +266,43 @@
     font-size: 0.82rem;
   }
 
-  .movement-review-progress {
-    display: grid;
-    grid-template-columns: auto auto;
+  .movement-review-sticky-rails {
+    bottom: calc(73px + env(safe-area-inset-bottom));
+    margin-inline: -14px;
+    padding: 0.5rem 14px;
+    border-right: 0;
+    border-left: 0;
+    border-radius: 12px 12px 0 0;
   }
 
-  .movement-review-progress-bar {
-    grid-column: 1 / -1;
-    max-width: none;
-    width: 100%;
+  .movement-review-action-rail {
+    gap: 0.35rem;
   }
 
-  .movement-review-actions > button {
-    flex: 1 1 calc(50% - 0.6rem);
+  .movement-review-action-rail > button {
+    font-size: 0.82rem;
   }
 
-  .movement-review-actions .quiet-button {
-    flex-basis: 100%;
+  .movement-review-pagination-rail {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.4rem;
+  }
+
+  .movement-review-pagination-rail .link-button {
+    min-width: 5.4rem;
+    padding-inline: 0.35rem;
+    font-size: 0.82rem;
+  }
+}
+
+@media (min-width: 621px) {
+  .movement-review-action-rail {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .movement-review-action-rail > button {
+    flex: 0 1 auto;
   }
 }
 

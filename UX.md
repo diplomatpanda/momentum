@@ -63,10 +63,11 @@ Previous and Next stop at the ends of the queue. Moving to another item
 brings its heading into view and announces its position. Both controls
 have at least a 44 × 44 CSS pixel hit area.
 
-Keep or defer an item, or review what will be created as a note, task or
-project. Delete offers Undo and a deadline for restoring the item. A saved
-text excerpt appears inline when available and loads automatically from a
-linked public HTTPS page when the item opens.
+Defer an item or review what will be created as a note, task or project.
+Delete offers Undo and a deadline for restoring the item. A saved text excerpt
+appears inline when available and loads automatically from a linked public
+HTTPS page when the item opens. The status sits above a smaller title. Actions
+and Previous / Next occupy two sticky bottom rails, above mobile navigation.
 
 ## Responsive states
 

@@ -74,6 +74,13 @@ test.describe("Movement review", () => {
       name: "Review list status",
     });
     await expect(filters).toBeVisible();
+    expect(
+      Number.parseFloat(
+        await filters.evaluate(
+          (element) => getComputedStyle(element).marginTop,
+        ),
+      ),
+    ).toBeLessThan(0);
     await expect(filters.getByRole("button")).toHaveCount(3);
     await expect(filters.getByRole("button", { name: "Kept" })).toHaveCount(0);
     await expect(review.getByText("Copy an Obsidian list")).toHaveCount(0);
@@ -93,6 +100,34 @@ test.describe("Movement review", () => {
     ).toHaveCount(0);
     await expect(
       page.getByRole("heading", { name: "Garden notes" }),
+    ).toBeVisible();
+    const card = page.locator(".movement-review-card");
+    await expect(card.locator(".status-pill")).toHaveText("Pending");
+    await expect(card.locator(".item-kind")).toHaveCount(0);
+    const titleFontSize = await page
+      .getByRole("heading", { name: "Garden notes" })
+      .evaluate((element) =>
+        Number.parseFloat(getComputedStyle(element).fontSize),
+      );
+    expect(titleFontSize).toBeLessThan(26);
+    const rails = page.locator(".movement-review-sticky-rails");
+    expect(
+      await rails.evaluate((element) => getComputedStyle(element).position),
+    ).toBe("sticky");
+    const bottomNav = await page.locator(".bottom-nav").boundingBox();
+    if (bottomNav) {
+      const railBounds = (await rails.boundingBox())!;
+      expect(bottomNav.y - (railBounds.y + railBounds.height)).toBeLessThan(12);
+    }
+    const actionRail = rails.getByRole("group", { name: "Review actions" });
+    await expect(actionRail.getByRole("button", { name: "Keep" })).toHaveCount(
+      0,
+    );
+    await expect(
+      actionRail.getByRole("button", { name: "Defer" }),
+    ).toBeVisible();
+    await expect(
+      rails.getByRole("navigation", { name: "Review item pagination" }),
     ).toBeVisible();
     await expect(page.getByText("A concise fixture preview.")).toBeVisible();
     await expect(page.getByText("Open Obsidian source")).toHaveCount(0);
@@ -234,18 +269,18 @@ test.describe("Movement review", () => {
     await expect(page.getByText("Restored to the review list.")).toBeVisible();
   });
 
-  test("keeps Keep and Defer actions without a Kept filter", async ({
+  test("omits Keep while retaining Defer and three status filters", async ({
     page,
   }) => {
     await page.route("**/api/movement/review/review-1/actions", (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ state: "kept", action: "keep" }),
+        body: JSON.stringify({ state: "deferred", action: "defer" }),
       }),
     );
     await page.goto("/movement/review");
-    await expect(page.getByRole("button", { name: "Keep" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Keep" })).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Defer", exact: true }),
     ).toBeVisible();
@@ -254,7 +289,7 @@ test.describe("Movement review", () => {
         .getByRole("navigation", { name: "Review list status" })
         .getByRole("button"),
     ).toHaveCount(3);
-    await page.getByRole("button", { name: "Keep" }).click();
+    await page.getByRole("button", { name: "Defer", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Pending is clear" }),
     ).toBeVisible();
@@ -307,6 +342,9 @@ test.describe("Movement review", () => {
     for (const [width, reducedMotion] of [
       [320, "reduce"],
       [393, "no-preference"],
+      [768, "no-preference"],
+      [1024, "no-preference"],
+      [1440, "no-preference"],
     ] as const) {
       await page.emulateMedia({ reducedMotion });
       await page.setViewportSize({ width, height: 844 });
@@ -335,13 +373,26 @@ test.describe("Movement review", () => {
       await expect(second).toBeFocused();
       await expect(second).toHaveAccessibleDescription("2 of 3");
       await expect(page.getByText("2 of 3", { exact: true })).toBeInViewport();
+      const rails = page.locator(".movement-review-sticky-rails");
+      expect(
+        await rails.evaluate((element) => getComputedStyle(element).position),
+      ).toBe("sticky");
       const bounds = (await second.boundingBox())!;
       const top = (await page.getByRole("banner").boundingBox())!;
-      const nav = (await page
-        .getByRole("navigation", { name: "Main navigation" })
-        .boundingBox())!;
+      const nav = await page.locator(".bottom-nav").boundingBox();
+      const railBounds = (await rails.boundingBox())!;
       expect(bounds.y).toBeGreaterThanOrEqual(top.y + top.height);
-      expect(bounds.y + bounds.height).toBeLessThan(nav.y);
+      if (width <= 1099) {
+        expect(nav).not.toBeNull();
+        expect(railBounds.y + railBounds.height).toBeLessThanOrEqual(
+          nav!.y + 1,
+        );
+        expect(bounds.y + bounds.height).toBeLessThan(nav!.y);
+      } else {
+        expect(nav).toBeNull();
+        expect(railBounds.y + railBounds.height).toBeLessThanOrEqual(844);
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(844);
+      }
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBeLessThanOrEqual(width);
