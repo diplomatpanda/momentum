@@ -12,6 +12,7 @@ test("a queued Review capture keeps its type, opens in Review, and can be undone
 }) => {
   const title = `Review capture ${randomUUID()}`;
   await page.goto("/capture?type=review");
+  await page.getByRole("button", { name: "Details", exact: true }).click();
   await expect(page.getByLabel("Save as")).toHaveValue("Review");
   await page.getByLabel("What did you find?").fill(title);
   const blockSave = "**/api/library";

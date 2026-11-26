@@ -10,6 +10,11 @@ Desktop: sidebar with Hideout, Quests, Crew, Library; top search, quick capture.
 
 ## App-wide design rules
 
+Quick capture keeps the primary Save control within the visible sheet while
+typing. Details contains the optional capture type and context. Back closes
+the sheet to its opener. Opening Capture again restores the unfinished draft
+and selection, including after a browser restart on the same device.
+
 1. Start with the task. Put the content or control people came for first.
 2. Give each screen a clear focus. Show one record at a time for a sequential decision and use status badges for meaningful states.
 3. Bring context to the point of use. Show useful saved excerpts and keep setup and tools in clearly labeled disclosures.

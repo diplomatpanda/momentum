@@ -41,6 +41,12 @@ import {
   type CaptureOutboxSyncResult,
 } from "../lib/capture-outbox";
 import { useCaptureSync } from "./use-capture-sync";
+import {
+  clearQuickCaptureDraft,
+  readQuickCaptureDraft,
+  writeQuickCaptureDraft,
+  type QuickCaptureDraft,
+} from "../lib/quick-capture-draft";
 
 export type Capture = {
   id: string;
@@ -180,7 +186,7 @@ export function useSearchShortcut(openSearch: () => void, enabled = true) {
 }
 
 type Overlay =
-  | { type: "capture" }
+  | { type: "capture"; historyId?: string }
   | { type: "search" }
   | { type: "workshop"; agentId?: string; agentName?: string }
   | { type: "record"; kind: RecordKind; id: string };
@@ -204,6 +210,8 @@ export function CampProvider({
   const [offlineReconnected, setOfflineReconnected] = useState(!offlineDemo);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const captureBackPending = useRef(false);
+  const nextOverlayAfterBack = useRef<Overlay | null>(null);
   const refreshSequence = useRef(0);
   const [archiveRevision, setArchiveRevision] = useState(0);
   const refreshCaptures = useCallback(async () => {
@@ -241,18 +249,61 @@ export function CampProvider({
   }, [pathname, refreshCaptures]);
   const { result: captureSyncResult, sync: syncQueuedCaptures } =
     useCaptureSync(!galleryRoute, refreshCaptures);
+  const leaveCapture = useCallback((next: Overlay | null) => {
+    nextOverlayAfterBack.current = next;
+    if (captureBackPending.current) return;
+    captureBackPending.current = true;
+    window.history.back();
+  }, []);
+
   const openOverlay = useCallback(
     (next: Overlay) => {
+      if (overlay?.type === "capture" && overlay.historyId) {
+        if (next.type !== "capture") leaveCapture(next);
+        return;
+      }
       if (!overlay)
         setOpener(
           document.activeElement instanceof HTMLElement
             ? document.activeElement
             : null,
         );
+      if (next.type === "capture" && !galleryRoute) {
+        const historyId = createCaptureRequestId();
+        window.history.pushState({ momentumCapture: historyId }, "");
+        setOverlay({ type: "capture", historyId });
+        return;
+      }
       setOverlay(next);
     },
-    [overlay],
+    [galleryRoute, leaveCapture, overlay],
   );
+  useEffect(() => {
+    if (galleryRoute) return;
+    const restore = () => {
+      const historyId: unknown = window.history.state?.momentumCapture;
+      const next = nextOverlayAfterBack.current;
+      nextOverlayAfterBack.current = null;
+      captureBackPending.current = false;
+      if (typeof historyId === "string") {
+        setOverlay({ type: "capture", historyId });
+      } else {
+        setOverlay((current) => (current?.type === "capture" ? next : current));
+      }
+    };
+    // A reload keeps the current history entry. A new visit starts closed.
+    restore();
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [galleryRoute, pathname]);
+  const closeOverlay = useCallback(() => {
+    if (overlay?.type === "capture" && overlay.historyId) {
+      if (window.history.state?.momentumCapture === overlay.historyId)
+        leaveCapture(null);
+      return;
+    }
+    setOverlay((current) => (current === overlay ? null : current));
+  }, [leaveCapture, overlay]);
 
   const value = useMemo<CampContextValue>(
     () => ({
@@ -349,7 +400,7 @@ export function CampProvider({
       {!(workspaceOnly && galleryRoute) && (
         <OverlayLayer
           overlay={overlay}
-          onClose={() => setOverlay(null)}
+          onClose={closeOverlay}
           opener={opener}
           offlineDemo={offlineDemo}
           blockedTool={blockedTool}
@@ -411,7 +462,6 @@ function OverlayLayer({
                   ? "Added to Review inbox"
                   : "Saved to Library",
               );
-            onClose();
           }}
         />
       )}
@@ -568,7 +618,7 @@ function useDialogFocus(
       dialog.removeEventListener("compositionstart", startComposition);
       dialog.removeEventListener("compositionend", endComposition);
       if (dialog.open) dialog.close();
-      opener?.focus();
+      opener?.focus({ preventScroll: true });
     };
   }, [initialFocus, onClose, opener]);
   return ref;
@@ -615,6 +665,17 @@ export function Dialog({
   );
 }
 
+function emptyCaptureDraft(): QuickCaptureDraft {
+  return {
+    text: "",
+    context: "",
+    more: false,
+    selectionStart: 0,
+    selectionEnd: 0,
+    requestId: createCaptureRequestId(),
+  };
+}
+
 function CaptureDialog({
   onClose,
   onSave,
@@ -635,40 +696,76 @@ function CaptureDialog({
   reconnected?: boolean;
   onReconnect?: () => void;
 }) {
-  const [text, setText] = useState("");
-  const [context, setContext] = useState("");
-  const [kind, setKind] = useState<CaptureKind>();
-  const [more, setMore] = useState(false);
+  const { gallery, captureSyncResult } = useCamp();
+  const [draft, setDraft] = useState<QuickCaptureDraft>(
+    () => (!gallery && readQuickCaptureDraft()) || emptyCaptureDraft(),
+  );
+  const { text, context, kind, more } = draft;
+  const current = useRef(draft);
+  const captureInput = useRef<HTMLTextAreaElement>(null);
   const [offlineError, setOfflineError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [replayNotice, setReplayNotice] = useState(false);
-  const idempotencyKey = useRef<string | null>(null);
-  const { gallery, captureSyncResult } = useCamp();
-  const failedDraft = useRef<string | null>(null);
+  const [draftStorageError, setDraftStorageError] = useState(false);
   useEffect(() => {
-    if (gallery || saving || !idempotencyKey.current) return;
-    const acknowledged = captureSyncResult?.acknowledged.find(
-      ({ record }) => record.requestId === idempotencyKey.current,
-    );
-    if (!acknowledged) return;
+    const { selectionStart, selectionEnd } = current.current;
+    const field = captureInput.current;
+    if (!field) return;
+    field.setSelectionRange(selectionStart, selectionEnd);
+    const rememberSelection = () => {
+      const draft = current.current;
+      if (gallery || draft.text !== field.value) return;
+      const next = {
+        ...draft,
+        selectionStart: field.selectionStart,
+        selectionEnd: field.selectionEnd,
+      };
+      current.current = next;
+      if (next.text || next.context) writeQuickCaptureDraft(next, true);
+    };
+    field.addEventListener("select", rememberSelection);
+    window.addEventListener("pagehide", rememberSelection);
+    return () => {
+      field.removeEventListener("select", rememberSelection);
+      window.removeEventListener("pagehide", rememberSelection);
+    };
+  }, [gallery]);
+  function update(patch: Partial<QuickCaptureDraft>, content = false) {
+    const previous = current.current;
+    const next = { ...previous, ...patch };
+    if (
+      Object.entries(patch).every(
+        ([key, value]) => previous[key as keyof QuickCaptureDraft] === value,
+      )
+    )
+      return;
+    if (content) next.requestId = createCaptureRequestId();
+    current.current = next;
+    setDraft(next);
+    if (!gallery) {
+      const ok =
+        next.text || next.context
+          ? writeQuickCaptureDraft(next, !content)
+          : clearQuickCaptureDraft(previous.requestId);
+      setDraftStorageError(!ok);
+    }
+  }
+  useEffect(() => {
+    if (gallery || saving || !captureSyncResult?.acknowledged.length) return;
     void Promise.resolve().then(() => {
-      const { record } = acknowledged;
-      if (record.requestId !== idempotencyKey.current) return;
-      idempotencyKey.current = null;
-      failedDraft.current = null;
       if (
-        text === record.text &&
-        (context || undefined) === record.context &&
-        kind === record.kind
-      ) {
-        setText("");
-        setContext("");
-      }
+        !captureSyncResult.acknowledged.some(
+          ({ record }) => record.requestId === current.current.requestId,
+        )
+      )
+        return;
+      current.current = emptyCaptureDraft();
+      setDraft(current.current);
       setSaveError(null);
       setReplayNotice(true);
     });
-  }, [captureSyncResult, context, gallery, kind, saving, text]);
+  }, [captureSyncResult, gallery, saving]);
   return (
     <Dialog
       title="Quick capture"
@@ -685,26 +782,20 @@ function CaptureDialog({
             setOfflineError(true);
             return;
           }
-          const draftKey = `${text}\u0000${context}\u0000${kind ?? ""}`;
-          if (
-            !idempotencyKey.current ||
-            (failedDraft.current && failedDraft.current !== draftKey)
-          ) {
-            idempotencyKey.current = requestId();
-          }
+          const submitted = current.current;
           setSaving(true);
           setSaveError(null);
           setReplayNotice(false);
           try {
             await onSave(
-              text,
-              context || undefined,
-              idempotencyKey.current,
-              kind,
+              submitted.text,
+              submitted.context || undefined,
+              submitted.requestId,
+              submitted.kind,
             );
-            failedDraft.current = null;
+            if (!gallery) clearQuickCaptureDraft(submitted.requestId);
+            if (current.current.requestId === submitted.requestId) onClose();
           } catch (error) {
-            failedDraft.current = draftKey;
             setSaveError(
               error instanceof Error
                 ? error.message
@@ -718,48 +809,81 @@ function CaptureDialog({
         <label htmlFor="capture-input">What did you find?</label>
         <textarea
           id="capture-input"
+          ref={captureInput}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            const { value, selectionStart, selectionEnd } = event.target;
+            update({ text: value, selectionStart, selectionEnd }, true);
+          }}
+          onSelect={({ currentTarget: { selectionStart, selectionEnd } }) =>
+            update({ selectionStart, selectionEnd })
+          }
           placeholder="A thought, link, task, or something to remember…"
           required
         />
-        {!gallery && (
-          <label>
-            Save as
-            <select
-              value={kind ?? ""}
-              onChange={(event) =>
-                setKind(event.target.value === "Review" ? "Review" : undefined)
-              }
-            >
-              <option value="">Note or link</option>
-              <option value="Review">Review</option>
-            </select>
-          </label>
-        )}
         <button
           type="button"
           className="optional-toggle"
           aria-expanded={more}
-          onClick={() => setMore(!more)}
+          onClick={() => update({ more: !more })}
         >
-          <Sparkles size={15} />{" "}
-          {more ? "Hide optional details" : "Add context (optional)"}
+          <Sparkles size={15} /> {more ? "Hide Details" : "Details"}
         </button>
         {more && (
           <>
+            {!gallery && (
+              <label>
+                Save as
+                <select
+                  value={kind ?? ""}
+                  onChange={(event) =>
+                    update(
+                      {
+                        kind:
+                          event.target.value === "Review"
+                            ? "Review"
+                            : undefined,
+                      },
+                      true,
+                    )
+                  }
+                >
+                  <option value="">Note or link</option>
+                  <option value="Review">Review</option>
+                </select>
+              </label>
+            )}
             <label htmlFor="capture-context" className="muted">
               Why it matters
             </label>
             <input
               id="capture-context"
               value={context}
-              onChange={(event) => setContext(event.target.value)}
+              onChange={(event) =>
+                update({ context: event.target.value }, true)
+              }
               placeholder="A note for future you…"
             />
           </>
         )}
-        <div className="dialog-actions">
+        {more && (text || context) && (
+          <button
+            type="button"
+            className="button button-ghost"
+            onClick={() => {
+              if (!gallery)
+                setDraftStorageError(
+                  !clearQuickCaptureDraft(current.current.requestId),
+                );
+              current.current = emptyCaptureDraft();
+              setDraft(current.current);
+              setSaveError(null);
+            }}
+          >
+            Discard draft
+          </button>
+        )}
+        <div className="dialog-actions capture-dialog-actions">
           <button
             className="button button-primary"
             type="submit"
@@ -813,6 +937,11 @@ function CaptureDialog({
           <p className="form-note" role="alert">
             {saveError} Your draft remains unchanged. Retry when the Library is
             available.
+          </p>
+        )}
+        {draftStorageError && (
+          <p className="form-note" role="alert">
+            This browser could not keep the draft on this device.
           </p>
         )}
         <p className="form-note">

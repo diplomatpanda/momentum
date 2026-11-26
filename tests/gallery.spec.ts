@@ -131,7 +131,7 @@ test.describe("M0-03 fixture gallery", () => {
     const raw = "  offline note from camp\nexact draft  ";
     const context = "  Keep this exact context after reconnecting.  ";
     await dialog.getByLabel("What did you find?").fill(raw);
-    await dialog.getByRole("button", { name: /add context/i }).click();
+    await dialog.getByRole("button", { name: "Details", exact: true }).click();
     await dialog.getByLabel("Why it matters").fill(context);
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(dialog.getByRole("alert")).toContainText(/offline/i);

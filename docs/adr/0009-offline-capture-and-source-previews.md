@@ -10,6 +10,13 @@ three documents and their assets before taking control.
 Android shares enter as drafts and follow the same confirmation and outbox
 path as typed captures.
 
+Keep an unfinished ordinary capture on the device across browser restarts.
+Quick capture and the Capture page recover the text, optional fields and
+editing position. Closing the sheet keeps the draft. Discard removes it.
+Only pressing Save hands a version of the draft to the idempotent outbox.
+An acknowledgement clears the submitted version while preserving subsequent
+edits. The share target continues to use its own opaque draft identifier.
+
 Use a separate versioned IndexedDB database to store read-only copies of work
 the owner explicitly pins. Return a bounded field projection from the online
 snapshot endpoint. A project copy contains the overview, checkpoint, milestones,
@@ -37,6 +44,8 @@ the explicit Generate summary action.
 The outbox belongs to one browser and origin until the server acknowledges
 the capture. Browser storage clearing can discard queued items. A stable
 request ID makes acknowledged and interrupted writes safe to replay.
+Clearing site data can also remove unfinished captures. When the browser
+cannot store a draft, keep the editor usable and disclose this beside it.
 
 Copies belong to one browser and origin. The reader shows the last successful
 check, and a disconnected or failed refresh can leave older data visible.
