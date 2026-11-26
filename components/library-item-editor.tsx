@@ -202,7 +202,7 @@ export default function LibraryItemEditor({
   const [tagInput, setTagInput] = useState("");
   const [tagMessage, setTagMessage] = useState<string | null>(null);
   const backFallback =
-    initialItem.status === "archived" ? "/library?status=archived" : "/library";
+    item.status === "archived" ? "/library?status=archived" : "/library";
   const backHref = useSyncExternalStore(
     libraryReturnSubscribe,
     () => readLibraryReturn(backFallback),
