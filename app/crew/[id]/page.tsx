@@ -9,6 +9,7 @@ import { getAssignmentQuests, getCompanionRuns } from "../../../lib/db/runs";
 import { isItemId } from "../../../lib/db/http";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Companion" };
 
 export default async function CrewProfilePage({
   params,

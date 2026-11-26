@@ -2,6 +2,7 @@ import { LiveCrew } from "../../components/live-crew";
 import { getCrew } from "../../lib/db/crew";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Crew" };
 
 export default async function CrewPage() {
   let agents;

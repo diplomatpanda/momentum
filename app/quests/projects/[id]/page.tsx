@@ -9,6 +9,7 @@ import { readMilestoneCompletionTrail } from "../../../../lib/db/completion-trai
 import { WorkspaceLibraryLinks } from "../../../../components/workspace-library";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Project" };
 
 export default async function ProjectRoute({
   params,

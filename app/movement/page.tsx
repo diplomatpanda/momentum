@@ -7,6 +7,7 @@ import {
 import { getAssistantRequestHistory } from "../../lib/db/assistant";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Movement" };
 export default async function MovementPage({
   searchParams,
 }: {

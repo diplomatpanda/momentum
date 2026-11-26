@@ -5,6 +5,7 @@ import { getRunHistory, type RunHistoryLane } from "../../lib/db/run-history";
 import type { RunStatus } from "../../lib/runs";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Runs" };
 
 const statuses = new Set<RunStatus>([
   "queued",

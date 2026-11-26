@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { SuccessToast, useSuccessToast } from "./success-toast";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useFixtureData } from "./fixture-data";
 import type { FixtureData } from "../lib/gallery-data";
 import type { UnifiedSearchResponse, SearchType } from "../lib/search";
@@ -1498,6 +1498,17 @@ function SearchDialog({
                     }}
                   />
                 </div>
+                <Link
+                  className="link-button search-source-link"
+                  href={
+                    term
+                      ? `/library/vault?q=${encodeURIComponent(term)}`
+                      : "/library/vault"
+                  }
+                  onClick={onClose}
+                >
+                  Search Obsidian originals
+                </Link>
                 <div
                   className="search-filters"
                   role="group"
@@ -1629,10 +1640,29 @@ const utilitySections = new Map([
   ["/capture", "Capture"],
   ["/share", "Capture"],
   ["/runs", "Runs"],
+  ["/movement", "Movement"],
+  ["/movement/review", "Movement / Review"],
+  ["/collections", "Collections"],
+  ["/quests/recurrence", "Quests / Recurrence"],
+  ["/library/memories", "Library / Memories"],
+  ["/library/vault", "Library / Originals"],
+  ["/library/relations", "Library / Unresolved note links"],
 ]);
+
+const detailSections = [
+  ["/collections/", "Collections / Collection"],
+  ["/runs/", "Runs / Run detail"],
+  ["/quests/projects/", "Quests / Project"],
+  ["/quests/", "Quests / Quest"],
+  ["/library/vault/", "Library / Original detail"],
+  ["/library/relations/", "Library / Note relation"],
+  ["/library/", "Library / Saved item"],
+  ["/crew/", "Crew / Companion"],
+] as const;
 
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { openCapture, openSearch } = useCamp();
   const section = navItems.find(
     ({ href }) =>
@@ -1640,17 +1670,10 @@ export function AppChrome({ children }: { children: ReactNode }) {
   );
   const breadcrumb =
     utilitySections.get(pathname) ??
-    (pathname.startsWith("/runs/")
-      ? "Runs / Run detail"
-      : pathname.startsWith("/quests/projects/")
-        ? "Quests / Project"
-        : pathname.startsWith("/quests/recurrence")
-          ? "Quests / Recurrence"
-          : pathname.startsWith("/quests/")
-            ? "Quests / Quest"
-            : pathname.startsWith("/library/")
-              ? "Library / Saved item"
-              : (section?.label ?? "Hideout"));
+    detailSections.find(([prefix]) => pathname.startsWith(prefix))?.[1] ??
+    (pathname === "/library" && searchParams.get("view") === "people"
+      ? "Library / People"
+      : (section?.label ?? "Hideout"));
   const galleryRoute = pathname.startsWith("/fixtures");
   useSearchShortcut(openSearch, !galleryRoute);
   if (galleryRoute) return <>{children}</>;
@@ -1702,7 +1725,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
         </div>
         <div className="top-actions">
           <Link className="demo-chip" href="/fixtures">
-            DEMO
+            Examples
           </Link>
           <button
             className="top-icon"

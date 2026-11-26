@@ -152,6 +152,7 @@ export function VaultLibrary() {
             defaultValue={query}
             placeholder="File name or folder"
             type="search"
+            autoFocus
           />
         </label>
         <label>
