@@ -574,21 +574,21 @@ export function MovementReviewWorkspace({
                         className="secondary-button"
                         onClick={() => void prepare("note")}
                       >
-                        Make note
+                        Note
                       </button>
                       <button
                         type="button"
                         className="secondary-button"
                         onClick={() => void prepare("task")}
                       >
-                        Make task
+                        Task
                       </button>
                       <button
                         type="button"
                         className="secondary-button"
                         onClick={() => void prepare("project")}
                       >
-                        Make project
+                        Project
                       </button>
                     </>
                   )}
@@ -625,9 +625,6 @@ export function MovementReviewWorkspace({
             <div className="movement-review-pagination-rail">
               <div className="movement-review-progress" aria-live="polite">
                 <span id="review-item-position">{positionLabel}</span>
-                <span>
-                  {pendingCount} {lane === "pending" ? "waiting" : "records"}
-                </span>
                 <div
                   className="movement-review-progress-bar"
                   aria-hidden="true"

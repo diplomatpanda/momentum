@@ -126,6 +126,37 @@ test.describe("Movement review", () => {
     await expect(
       actionRail.getByRole("button", { name: "Defer" }),
     ).toBeVisible();
+    for (const name of ["Note", "Task", "Project"]) {
+      await expect(
+        actionRail.getByRole("button", { name, exact: true }),
+      ).toBeVisible();
+      await expect(
+        actionRail.getByRole("button", { name: `Make ${name.toLowerCase()}` }),
+      ).toHaveCount(0);
+    }
+    await expect(review.getByText(/\d+ waiting/)).toHaveCount(0);
+    await expect(review.locator("#review-item-position")).toHaveText("1 of 1");
+    for (const width of [320, 393]) {
+      await page.setViewportSize({ width, height: 844 });
+      const layout = await actionRail.evaluate((rail) => {
+        const buttons = Array.from(rail.querySelectorAll("button"));
+        return {
+          tops: buttons.map((button) =>
+            Math.round(button.getBoundingClientRect().top),
+          ),
+          fits: rail.scrollWidth <= rail.clientWidth,
+          documentFits:
+            document.documentElement.scrollWidth <= window.innerWidth + 1,
+          allVisible: buttons.every(
+            (button) => button.getBoundingClientRect().width >= 44,
+          ),
+        };
+      });
+      expect(new Set(layout.tops).size).toBe(1);
+      expect(layout.fits).toBe(true);
+      expect(layout.documentFits).toBe(true);
+      expect(layout.allVisible).toBe(true);
+    }
     await expect(
       rails.getByRole("navigation", { name: "Review item pagination" }),
     ).toBeVisible();
@@ -136,7 +167,7 @@ test.describe("Movement review", () => {
     await expect(
       page.getByRole("button", { name: "Refresh approved reader" }),
     ).toHaveCount(0);
-    await page.getByRole("button", { name: "Make task" }).click();
+    await page.getByRole("button", { name: "Task", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Demo task preview" }),
     ).toHaveCount(0);
