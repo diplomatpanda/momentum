@@ -418,8 +418,9 @@ test("refreshes and removes one local snapshot without changing the server recor
     times: 1,
   });
   const refreshButton = page.getByRole("button", { name: "Refresh copy" });
+  const refreshError = page.locator(".offline-reader").getByRole("alert");
   await refreshButton.click();
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(refreshError).toBeVisible();
   await expect(offlineCopy(page, project.name)).toBeVisible();
   await expect(refreshButton).toBeEnabled();
   const refreshed = page.waitForResponse(
@@ -431,7 +432,7 @@ test("refreshes and removes one local snapshot without changing the server recor
   expect((await refreshed).ok()).toBeTruthy();
   await expect(refreshButton).toBeEnabled();
   await expect(offlineCopy(page, renamed)).toBeVisible();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(refreshError).toHaveCount(0);
   await page.goto(`/quests/projects/${project.id}`);
   await expectPinned(page);
 
