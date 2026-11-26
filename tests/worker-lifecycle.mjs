@@ -7,6 +7,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import postgres from "postgres";
+import { HarnessFailure } from "../worker-dist/worker/adapters/contract.js";
+import { HarnessRegistry } from "../worker-dist/worker/adapters/registry.js";
+import { createWorker } from "../worker-dist/worker/engine.js";
 
 const execute = promisify(execFile);
 const workerPath = fileURLToPath(
@@ -209,6 +212,137 @@ test(
       );
     } finally {
       await stop("SIGTERM");
+      await sql.end({ timeout: 5 });
+      if (created)
+        await admin.unsafe("DROP DATABASE " + name + " WITH (FORCE)");
+      await admin.end({ timeout: 5 });
+    }
+  },
+);
+
+test(
+  "mock adapter-declared statuses settle at both adapter boundaries and the next job runs",
+  { timeout: 60_000 },
+  async () => {
+    assert.ok(process.env.TEST_DATABASE_URL);
+    const adminUrl = new URL(process.env.TEST_DATABASE_URL);
+    const name = "momentum_mock_statuses_" + randomUUID().replaceAll("-", "");
+    const database = new URL(adminUrl);
+    database.pathname = "/" + name;
+    const admin = postgres(adminUrl.href, { max: 1, onnotice: () => {} });
+    const sql = postgres(database.href, { max: 2, prepare: false });
+    let created = false;
+    try {
+      await admin.unsafe("CREATE DATABASE " + name);
+      created = true;
+      await execute(process.execPath, ["scripts/migrate.mjs"], {
+        env: { ...process.env, DATABASE_URL: database.href },
+        windowsHide: true,
+      });
+      const [{ id: agentId }] =
+        await sql`SELECT id FROM agents WHERE template_id='scout'`;
+      await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled)
+        VALUES(${agentId},'write_draft',true)`;
+      const state = { phase: "start", status: "failed" };
+      const fixture = {
+        descriptor: {
+          id: "mock",
+          name: "Mock status fixture",
+          simulated: true,
+          capabilities: ["write_draft"],
+          features: {
+            continuation: false,
+            toolApprovals: false,
+            simulatedApproval: false,
+          },
+        },
+        check: async () => ({ available: true }),
+        start: async () => {
+          if (state.phase === "start")
+            throw new HarnessFailure(state.status, `start ${state.status}`);
+          return { nativeId: null };
+        },
+        execute: async () => {
+          if (state.phase === "execute")
+            throw new HarnessFailure(state.status, `execute ${state.status}`);
+          return { body: "healthy mock draft" };
+        },
+        cancel: async () => {},
+      };
+      let worker = createWorker(database.href, new HarnessRegistry([fixture]));
+      const seed = async (suffix) => {
+        const projectId = randomUUID();
+        const questId = randomUUID();
+        const runId = randomUUID();
+        await sql`INSERT INTO projects(id,request_id,name,state,created_at,updated_at)
+          VALUES(${projectId},${randomUUID()},${`Status ${suffix}`},'active',now(),now())`;
+        await sql`INSERT INTO quests(id,request_id,project_id,title,status,created_at,updated_at)
+          VALUES(${questId},${randomUUID()},${projectId},${`Status quest ${suffix}`},'in_progress',now(),now())`;
+        await sql`INSERT INTO agent_runs(id,quest_id,agent_id,request_id,scenario,status,scope,adapter_id)
+          VALUES(${runId},${questId},${agentId},${randomUUID()},'draft','queued',
+          ${JSON.stringify({ goal: "Draft", questTitle: `Status quest ${suffix}`, questNotes: null, items: [], capabilityIds: ["write_draft"], companion: { name: "Scout", role: "Research", instructions: "Use only supplied context.", specialties: [] } })}::text::jsonb,'mock')`;
+        return { questId, runId };
+      };
+      try {
+        let healthy;
+        for (const phase of ["start", "execute"]) {
+          for (const status of ["failed", "blocked", "cancelled"]) {
+            state.phase = phase;
+            state.status = status;
+            const run = await seed(`${phase}-${status}`);
+            await worker.runOnce();
+            await sql`UPDATE agent_runs SET next_step_at=now() WHERE id=${run.runId}`;
+            await sql`INSERT INTO run_approvals(id,run_id,action,target,status)
+              VALUES(${randomUUID()},${run.runId},'Fixture approval','Local draft','pending')`;
+            if (phase === "execute" && status === "cancelled")
+              healthy = await seed("healthy");
+            const result = await worker.runOnce();
+            assert.equal(result.status, status);
+            const [approval] =
+              await sql`SELECT status FROM run_approvals WHERE run_id=${run.runId}`;
+            assert.equal(approval.status, "cancelled");
+            const [row] =
+              await sql`SELECT status,error_message FROM agent_runs WHERE id=${run.runId}`;
+            assert.deepEqual(row, {
+              status,
+              error_message: `${phase} ${status}`,
+            });
+            assert.equal(
+              (await sql`SELECT status FROM quests WHERE id=${run.questId}`)[0]
+                .status,
+              "ready",
+            );
+            assert.equal(
+              (
+                await sql`SELECT count(*) FROM run_events WHERE run_id=${run.runId} AND type=${`simulation_${status}`}`
+              )[0].count,
+              "1",
+            );
+            assert.equal(
+              (
+                await sql`SELECT id FROM run_artifacts WHERE run_id=${run.runId}`
+              ).length,
+              0,
+            );
+          }
+        }
+        state.phase = "healthy";
+        assert.ok(healthy);
+        await worker.sql.end({ timeout: 5 });
+        worker = createWorker(database.href, new HarnessRegistry([fixture]));
+        await worker.runOnce();
+        await sql`UPDATE agent_runs SET next_step_at=now() WHERE id=${healthy.runId}`;
+        assert.equal((await worker.runOnce()).status, "completed");
+        assert.equal(
+          (
+            await sql`SELECT status FROM agent_runs WHERE id=${healthy.runId}`
+          )[0].status,
+          "completed",
+        );
+      } finally {
+        await worker.sql.end({ timeout: 5 });
+      }
+    } finally {
       await sql.end({ timeout: 5 });
       if (created)
         await admin.unsafe("DROP DATABASE " + name + " WITH (FORCE)");

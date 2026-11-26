@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import postgres, { type Sql } from "postgres";
+import { HarnessFailure } from "./adapters/contract";
 import type { HarnessAdapter } from "./adapters/contract";
 import { configuredHarnesses, type HarnessRegistry } from "./adapters/registry";
 import { appendEvent, heartbeat } from "./journal";
@@ -26,6 +27,48 @@ type RunRow = {
   version: number;
   scope: unknown;
 };
+
+async function settleSimulationFailure(
+  tx: Sql,
+  quest: {
+    id: string;
+    project_id: string | null;
+    title: string;
+  },
+  run: RunRow,
+  failure: HarnessFailure,
+  restoreQuest = true,
+): Promise<WorkerResult> {
+  const reason = failure.message;
+  await tx`
+    UPDATE agent_runs
+    SET status=${failure.status}, error_message=${reason}, review_state=NULL,
+        finished_at=now(), next_step_at=now(), updated_at=now(), version=version+1
+    WHERE id=${run.id} AND status IN ('queued','running') AND version=${run.version}
+  `;
+  if (restoreQuest)
+    await tx`
+      UPDATE quests SET status='ready', updated_at=now(), version=version+1
+      WHERE id=${quest.id} AND status='in_progress'
+    `;
+  await tx`
+    UPDATE run_approvals SET status='cancelled', decided_at=now()
+    WHERE run_id=${run.id} AND status='pending'
+  `;
+  await appendEvent(tx, run.id, `simulation_${failure.status}`, { reason });
+  if (quest.project_id)
+    await tx`
+      INSERT INTO project_events (id, project_id, event_type, payload, created_at)
+        VALUES (${crypto.randomUUID()}, ${quest.project_id}, ${`simulation_${failure.status}`},
+        ${JSON.stringify({ title: quest.title, questId: quest.id, runId: run.id })}::text::jsonb, now())
+    `;
+  return {
+    processed: true,
+    runId: run.id,
+    status: failure.status,
+    nextStep: run.next_step,
+  };
+}
 
 async function processCandidate(
   sql: Sql,
@@ -92,33 +135,13 @@ async function processCandidate(
     else if (missingApproval) reason = "The saved proposal needs approval.";
     else if (unavailableQuest)
       reason = "The quest is no longer available for this simulation.";
-    await tx`
-        UPDATE agent_runs
-        SET status = 'failed', error_message = ${reason}, finished_at = now(), updated_at = now(), version = version + 1
-        WHERE id = ${run.id} AND status = ${run.status} AND version = ${run.version}
-      `;
-    if (!closedProject)
-      await tx`
-        UPDATE quests SET status='ready', updated_at=now(), version=version+1
-        WHERE id=${run.quest_id} AND status='in_progress'
-      `;
-    await tx`
-        UPDATE run_approvals
-        SET status = 'cancelled', decided_at = now()
-        WHERE run_id = ${run.id} AND status = 'pending'
-      `;
-    await appendEvent(tx, run.id, "simulation_failed", { reason });
-    if (quest.project_id) {
-      await tx`INSERT INTO project_events (id, project_id, event_type, payload, created_at)
-        VALUES (${crypto.randomUUID()}, ${quest.project_id}, 'simulation_failed',
-        ${JSON.stringify({ title: quest.title, questId: run.quest_id, runId: run.id })}::text::jsonb, now())`;
-    }
-    return {
-      processed: true,
-      runId: run.id,
-      status: "failed",
-      nextStep: run.next_step,
-    };
+    return settleSimulationFailure(
+      tx,
+      quest,
+      run,
+      new HarnessFailure("failed", reason),
+      !closedProject,
+    );
   }
 
   if (run.next_step === 0) {
@@ -167,12 +190,19 @@ async function processCandidate(
       specialties: [],
     },
   };
-  const session = await adapter.start(input, signal);
-  const artifact = await adapter.execute(session, input, {
-    signal,
-    authorize: async () => {},
-    emit: async () => {},
-  });
+  let session;
+  let artifact;
+  try {
+    session = await adapter.start(input, signal);
+    artifact = await adapter.execute(session, input, {
+      signal,
+      authorize: async () => {},
+      emit: async () => {},
+    });
+  } catch (error) {
+    if (!(error instanceof HarnessFailure)) throw error;
+    return settleSimulationFailure(tx, quest, run, error);
+  }
   const checksum = crypto
     .createHash("sha256")
     .update(artifact.body)
