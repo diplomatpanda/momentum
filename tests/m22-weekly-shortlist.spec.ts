@@ -759,7 +759,7 @@ test.describe("M22 weekly shortlist contract", () => {
       await page.goBack();
       await expect(
         firstWeek.locator(".weekly-shortlist-list").getByRole("link").first(),
-      ).toHaveText("UI Beta");
+      ).toHaveText("UI Alpha");
       await firstWeek.getByRole("button", { name: "Save list" }).click();
       await expect(firstWeek.getByText("Weekly list saved.")).toHaveAttribute(
         "role",

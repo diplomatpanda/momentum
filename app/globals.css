@@ -264,7 +264,7 @@ textarea:focus-visible {
   padding: 0.7rem;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--bg) 70%, var(--plum));
+  background: var(--surface-3);
 }
 .interaction-card p {
   margin: 0;
