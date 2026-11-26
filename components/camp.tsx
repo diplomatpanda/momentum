@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
+import { SuccessToast, useSuccessToast } from "./success-toast";
 import { usePathname, useRouter } from "next/navigation";
 import { useFixtureData } from "./fixture-data";
 import type { FixtureData } from "../lib/gallery-data";
@@ -382,8 +383,9 @@ function OverlayLayer({
   const router = useRouter();
   const [undoError, setUndoError] = useState(false);
   const [toast, setToast] = useState(false);
+  const [captureSuccess, showCaptureSuccess] = useSuccessToast();
   const [lastCapture, setLastCapture] = useState<Capture | null>(null);
-  if (!overlay && !toast) return null;
+  if (!overlay && !toast && !captureSuccess) return null;
   return (
     <>
       {overlay?.type === "capture" && (
@@ -403,6 +405,12 @@ function OverlayLayer({
             setUndoError(false);
             setLastCapture(capture);
             setToast(true);
+            if (!gallery)
+              showCaptureSuccess(
+                capture.kind === "Review"
+                  ? "Added to Review inbox"
+                  : "Saved to Library",
+              );
             onClose();
           }}
         />
@@ -439,18 +447,29 @@ function OverlayLayer({
           )}
         </Dialog>
       )}
+      {!gallery && (toast || captureSuccess) && (
+        <SuccessToast message={captureSuccess} />
+      )}
       {toast && lastCapture && (
-        <div className="toast" role="status">
-          <Check size={16} aria-hidden="true" />
-          <span>
-            {undoError
-              ? "Could not undo. Try again."
-              : gallery
-                ? "Added to demo Library. Clears on reload."
-                : lastCapture.kind === "Review"
-                  ? "Added to Review inbox"
-                  : "Saved to Library"}
-          </span>
+        <div className="toast" role={gallery ? "status" : undefined}>
+          {undoError && <span role="alert">Could not undo. Try again.</span>}
+          {gallery && !undoError && (
+            <span>Added to demo Library. Clears on reload.</span>
+          )}
+          {!gallery && (
+            <Link
+              className="toast-undo"
+              href={
+                lastCapture.kind === "Review"
+                  ? `/movement/review?item=${encodeURIComponent(lastCapture.id)}`
+                  : `/library/${encodeURIComponent(lastCapture.id)}`
+              }
+            >
+              {lastCapture.kind === "Review"
+                ? "Open review item"
+                : "Open saved item"}
+            </Link>
+          )}
           {(gallery || lastCapture.version === 1) && (
             <button
               type="button"
@@ -459,6 +478,7 @@ function OverlayLayer({
                 void undoCapture(lastCapture.id)
                   .then(() => {
                     setToast(false);
+                    showCaptureSuccess(null);
                     if (!gallery) router.refresh();
                   })
                   .catch(() => setUndoError(true));

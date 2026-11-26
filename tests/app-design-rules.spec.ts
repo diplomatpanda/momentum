@@ -2,6 +2,34 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { isLocalTestTarget } from "./local-test-target";
 
+test("Quick Capture keeps recovery actions after success feedback", async ({
+  baseURL,
+  page,
+}) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) || !process.env.TEST_DATABASE_URL,
+    "Use a disposable workspace.",
+  );
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Capture", exact: true })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Quick capture" });
+  await dialog
+    .getByRole("textbox", { name: "What did you find?" })
+    .fill(`Synthetic capture with recovery ${crypto.randomUUID()}`);
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  const toast = page.locator(".success-toast");
+  const receipt = page.getByRole("link", { name: "Open saved item" });
+  await expect(toast).toBeVisible();
+  await expect(receipt).toHaveAttribute("href", /^\/library\//);
+  await expect(toast).toHaveCount(0);
+  await expect(receipt).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(receipt).toHaveCount(0);
+});
+
 test("Quests opens on the task controls and keeps each view addressable", async ({
   baseURL,
   page,

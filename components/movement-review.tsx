@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { createBrowserRequestId } from "../lib/browser-request-id";
+import { SuccessToast, useSuccessToast } from "./success-toast";
 
 export type MovementReviewKind =
   "note" | "task" | "project" | "link" | "memory";
@@ -97,7 +98,7 @@ export function MovementReviewWorkspace({
     href: string;
     label: string;
   } | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useSuccessToast();
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{
     action: ReviewAction;
@@ -165,12 +166,6 @@ export function MovementReviewWorkspace({
     const timer = window.setTimeout(() => void loadItems(), 0);
     return () => window.clearTimeout(timer);
   }, [loadItems]);
-
-  useEffect(() => {
-    if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 1800);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
 
   const item = items[index] ?? null;
   const pendingCount = items.length;
@@ -276,13 +271,8 @@ export function MovementReviewWorkspace({
 
   async function apply(
     action: "archive" | "restore" | "delete" | "keep" | "defer" | ReviewAction,
+    activeItem = item,
   ) {
-    const activeItem =
-      action === "restore"
-        ? item?.state === "deleted"
-          ? item
-          : archivedItem
-        : item;
     if (!activeItem) return;
     setConversionTarget(null);
     setNotice(null);
@@ -309,7 +299,9 @@ export function MovementReviewWorkspace({
           },
         );
         setNotice("Restored.");
-        setArchivedItem(null);
+        setArchivedItem((previous) =>
+          previous?.id === activeItem.id ? null : previous,
+        );
         await loadItems();
         return;
       }
@@ -357,7 +349,13 @@ export function MovementReviewWorkspace({
           label: kind === "quest" ? "Open task" : "Open " + kind,
         });
       }
-      setNotice(action === "archive" ? "Archived." : `Saved as ${action}.`);
+      setNotice(
+        action === "archive"
+          ? "Archived."
+          : action === "defer"
+            ? "Deferred."
+            : `Saved as ${action}.`,
+      );
       if (action === "archive") setArchivedItem(activeItem);
       setItems((current) =>
         current.filter((entry) => entry.id !== activeItem.id),
@@ -370,7 +368,7 @@ export function MovementReviewWorkspace({
   }
 
   async function undoArchive() {
-    if (archivedItem) await apply("restore");
+    if (archivedItem) await apply("restore", archivedItem);
   }
 
   const positionLabel = useMemo(
@@ -439,31 +437,27 @@ export function MovementReviewWorkspace({
         </section>
       )}
 
-      {(notice || error) && (
-        <div
-          className={error ? "movement-review-error" : "movement-review-toast"}
-          role={error ? "alert" : "status"}
-          aria-atomic={error ? undefined : true}
-        >
-          {error ? (
-            <span>{error}</span>
-          ) : (
-            <>
-              <span
-                className="movement-review-complete-mark"
-                aria-hidden="true"
-              >
-                ✓
-              </span>
-              <span className="sr-only">{notice}</span>
-            </>
-          )}
-        </div>
+      <SuccessToast message={error ? null : notice} />
+      {error && (
+        <p className="movement-review-error" role="alert">
+          {error}
+        </p>
       )}
       {!error && conversionTarget && (
         <p className="movement-review-conversion-link">
           <Link href={conversionTarget.href}>{conversionTarget.label}</Link>
         </p>
+      )}
+      {!item && !loading && archivedItem && (
+        <div className="workspace-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => void undoArchive()}
+          >
+            Undo archive
+          </button>
+        </div>
       )}
 
       {item && !loading && (

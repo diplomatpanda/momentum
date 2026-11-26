@@ -33,6 +33,8 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 
 ## UX / accessibility
 
+- **Focused workspace views.** Open Quests on Board with its filters and layout switch visible at phone and desktop widths. Navigate Weekly, Projects and Portfolio with Back and Forward. Follow a legacy weekly link, save an ordered weekly list, and keep conflict recovery visible. Check that actions remain reachable past sticky controls and routine success toasts expire independently of follow-up actions.
+
 - **A13:** Four clickable **standard buttons** on Hideout (Quests, Crew, Library, Workshop), no illustrated navigation map.
 - **A14:** Home displays at most three attention items before expansion.
 - **A15:** Keyboard can operate menus, dialogs, board/list, assign, review, and capture. `Esc` closes overlays, `Ctrl/Cmd+K` opens search.
