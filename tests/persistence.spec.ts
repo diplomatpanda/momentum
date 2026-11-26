@@ -30,7 +30,7 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
     .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("What did you find?").fill(text);
-  await dialog.getByRole("button", { name: /add context/i }).click();
+  await dialog.getByRole("button", { name: "Details", exact: true }).click();
   await dialog.getByLabel("Why it matters").fill(context);
   const saved = page.waitForResponse(
     (response) =>

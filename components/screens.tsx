@@ -91,11 +91,11 @@ export function HideoutScreen({
                   className="link-button"
                   onClick={() => onNavigate("quests")}
                 >
-                  All quests <span>›</span>
+                  All quests <span>â€º</span>
                 </button>
               ) : (
                 <Link href="/quests">
-                  All quests <span>›</span>
+                  All quests <span>â€º</span>
                 </Link>
               )}
             </div>
@@ -105,14 +105,14 @@ export function HideoutScreen({
                   <div className="eyebrow">{nextQuest.project}</div>
                   <h3>{nextQuest.title}</h3>
                   <p>
-                    {nextQuest.estimate} · {nextQuest.status}
+                    {nextQuest.estimate} Â· {nextQuest.status}
                   </p>
                 </div>
                 <button
                   className="primary-button"
                   onClick={() => onRecord("quest", nextQuest.id)}
                 >
-                  ▷ Resume
+                  â–· Resume
                 </button>
               </article>
             ) : (
@@ -125,7 +125,7 @@ export function HideoutScreen({
                 <div className="dialog-actions">
                   {onCapture && (
                     <button className="primary-button" onClick={onCapture}>
-                      ＋ Capture
+                      ï¼‹ Capture
                     </button>
                   )}
                   {onEmptyProject && (
@@ -250,13 +250,13 @@ function LibrarySuggestion({ onOpen }: { onOpen: () => void }) {
         <CampIcon name="library" />
         <strong>From the library</strong>
         <span className="suggestion-count">Sample suggestion</span>
-        <span className="chevron">{open ? "⌃" : "⌄"}</span>
+        <span className="chevron">{open ? "âŒƒ" : "âŒ„"}</span>
       </button>
       {open && (
         <button type="button" onClick={onOpen} className="suggestion-detail">
           <span>{item.title}</span>
           <span>
-            Open <span aria-hidden="true">›</span>
+            Open <span aria-hidden="true">â€º</span>
           </span>
         </button>
       )}
@@ -279,11 +279,11 @@ export function CrewSummary({
             className="link-button"
             onClick={() => onNavigate("crew")}
           >
-            Visit <span>›</span>
+            Visit <span>â€º</span>
           </button>
         ) : (
           <Link href="/crew">
-            Visit <span>›</span>
+            Visit <span>â€º</span>
           </Link>
         )}
       </div>
@@ -330,11 +330,11 @@ export function JourneyCard({
             className="link-button"
             onClick={() => onNavigate("quests")}
           >
-            See path <span>›</span>
+            See path <span>â€º</span>
           </button>
         ) : (
           <Link href="/quests">
-            See path <span>›</span>
+            See path <span>â€º</span>
           </Link>
         )}
       </div>
@@ -434,7 +434,7 @@ export function QuestsScreen({
                       <span className="quest-project">{q.project}</span>
                       <strong>{q.title}</strong>
                       <span className="quest-meta">
-                        {q.estimate} <span>·</span> {q.owner}
+                        {q.estimate} <span>Â·</span> {q.owner}
                       </span>
                     </button>
                   ))}
@@ -454,7 +454,7 @@ export function QuestsScreen({
               <span>
                 <strong>{q.title}</strong>
                 <small>
-                  {q.project} · {q.estimate}
+                  {q.project} Â· {q.estimate}
                 </small>
               </span>
               <Status value={q.status} />
@@ -506,7 +506,7 @@ export function CrewScreen({
             <span className="agent-availability">
               {disconnected
                 ? "Example profile"
-                : "Demo profile · connector unavailable"}
+                : "Demo profile Â· connector unavailable"}
             </span>
           </button>
         ))}
@@ -673,7 +673,7 @@ export function LibraryScreen({
       )}
       {(capturesLoading || cardsLoading) && (
         <p className="form-note" role="status">
-          Loading your Library…
+          Loading your Libraryâ€¦
         </p>
       )}
       {(capturesError || cardsError) && !capturesLoading && !cardsLoading && (
@@ -772,7 +772,7 @@ export function LibraryScreen({
               </div>
               <div className="library-card-body">
                 <span className="item-kind">
-                  {item.kind} · {item.source}
+                  {item.kind} Â· {item.source}
                 </span>
                 <h2>{item.title}</h2>
                 <p>{readableLibraryExcerpt(item.detail, 360)}</p>
@@ -861,7 +861,7 @@ export function LibraryScreen({
                     {card.kind === "Review"
                       ? "Review item"
                       : `Saved ${card.kind.toLowerCase()}`}
-                    {card.source ? ` · ${card.source}` : ""}
+                    {card.source ? ` Â· ${card.source}` : ""}
                   </span>
                   <h2>{card.title}</h2>
                   <p>{readableLibraryExcerpt(card.excerpt, 360)}</p>
@@ -892,7 +892,7 @@ export function LibraryScreen({
           onClick={onLoadMore}
           disabled={cardsLoadingMore}
         >
-          {cardsLoadingMore ? "Loading more…" : "Load more"}
+          {cardsLoadingMore ? "Loading moreâ€¦" : "Load more"}
         </button>
       )}
       {!capturesLoading &&
@@ -954,7 +954,7 @@ export function RecordContent({
     if (!project) return <p>Project unavailable.</p>;
     return (
       <>
-        <span className="eyebrow">Sample project · {project.status}</span>
+        <span className="eyebrow">Sample project Â· {project.status}</span>
         <h2>{project.name}</h2>
         <p>{project.description}</p>
         <h3>Quests</h3>
@@ -966,7 +966,7 @@ export function RecordContent({
               .filter((q) => q.project === project.name)
               .map((q) => (
                 <li key={q.id}>
-                  {q.title} · {q.status}
+                  {q.title} Â· {q.status}
                 </li>
               ))}
           </ul>
@@ -979,7 +979,7 @@ export function RecordContent({
     if (!q) return <p className="muted">That demo quest is unavailable.</p>;
     return (
       <>
-        <span className="eyebrow">Sample quest · {q.project}</span>
+        <span className="eyebrow">Sample quest Â· {q.project}</span>
         <h2>{q.title}</h2>
         <p>{q.description}</p>
         <div className="record-meta">
@@ -1022,7 +1022,7 @@ export function RecordContent({
   return (
     <>
       <span className="eyebrow">
-        {item.kind} · {item.source}
+        {item.kind} Â· {item.source}
       </span>
       <h2>{item.title}</h2>
       <p>{item.detail}</p>
@@ -1030,7 +1030,9 @@ export function RecordContent({
         <p>Preview unavailable. The original source is still saved.</p>
       )}
       {item.project && <span className="item-project">{item.project}</span>}
-      <div className="demo-callout">Fixture data · available in this demo.</div>
+      <div className="demo-callout">
+        Fixture data Â· available in this demo.
+      </div>
     </>
   );
 }
@@ -1071,7 +1073,7 @@ export function WorkshopContent({
               <strong>{a.name}</strong>
               <span>
                 {selected === a.id
-                  ? `${a.tools[0]} · ${a.tools[1]}`
+                  ? `${a.tools[0]} Â· ${a.tools[1]}`
                   : `Inspect example gear`}
               </span>
             </div>

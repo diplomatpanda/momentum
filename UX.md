@@ -10,6 +10,11 @@ Desktop: sidebar with Hideout, Quests, Crew, Library; top search, quick capture.
 
 ## App-wide design rules
 
+Quick capture keeps the primary Save control within the visible sheet while
+typing. Details contains the optional capture type and context. Back closes
+the sheet to its opener. Opening Capture again restores the unfinished draft
+and selection, including after a browser restart on the same device.
+
 1. Start with the task. Put the content or control people came for first.
 2. Give each screen a clear focus. Show one record at a time for a sequential decision and use status badges for meaningful states.
 3. Bring context to the point of use. Show useful saved excerpts and keep setup and tools in clearly labeled disclosures.
@@ -66,6 +71,15 @@ Desktop: sidebar with Hideout, Quests, Crew, Library; top search, quick capture.
 - Archive and Restore are reversible; deletion asks for confirmation and is not present in the basic review queue.
 - Discover shows one item, a relevance reason, and Keep / Explore / Make quest / Skip / Archive.
 - Obsidian originals keeps the submitted search, family, and page when you open an original and return to the list.
+- Returning to a saved-item list restores its visible card within that view.
+  Returning to a Library search restores its query, filters and last result.
+
+## Run review
+
+Show the draft and its sources before the execution details. Keep the
+review decision reachable while reading. After a decision, show the saved
+outcome in the review and history lists. If a reply is interrupted, check
+the saved run before offering another decision.
 
 ## Movement Review
 

@@ -25,6 +25,23 @@ type PageState = {
   loadMoreError: string | null;
 };
 
+const libraryPositionKey = "momentum:library-position";
+const cardSelector = "[data-library-card-id]";
+
+type LibraryPosition = {
+  id: string;
+  y: number;
+  top?: number;
+  minimumItems: number;
+  path: string;
+  restoreFocus?: boolean;
+};
+
+function libraryHeaderOffset() {
+  const header = document.querySelector<HTMLElement>(".topbar");
+  return Math.max(72, (header?.getBoundingClientRect().bottom ?? 0) + 16);
+}
+
 const EMPTY_PAGE: PageState = {
   items: [],
   nextCursor: null,
@@ -86,12 +103,13 @@ export function SavedLibrary() {
   const filter = useMemo(() => pageFilter(tab, query, tag), [tab, query, tag]);
   const filterKey = JSON.stringify(filter);
   const [page, setPage] = useState<PageState>(EMPTY_PAGE);
-  const [returnPosition, setReturnPosition] = useState<{
-    id: string;
-    y: number;
-    minimumItems: number;
-    path: string;
-  } | null>(null);
+  const [returnPosition, setReturnPosition] = useState<LibraryPosition | null>(
+    null,
+  );
+  const viewPath =
+    pathname + (searchParams.size ? "?" + searchParams.toString() : "");
+  const restoring = useRef(true);
+  const openingCard = useRef(false);
   const sequence = useRef(0);
 
   const loadFirstPage = useCallback(
@@ -205,80 +223,78 @@ export function SavedLibrary() {
   }, [pathname, searchParams]);
 
   useEffect(() => {
-    try {
-      const raw = window.sessionStorage.getItem("momentum:library-position");
-      if (!raw) return;
-      const saved = JSON.parse(raw) as {
-        id?: string;
-        y?: number;
-        minimumItems?: number;
-        path?: string;
-      };
-      if (
-        typeof saved.id !== "string" ||
-        typeof saved.y !== "number" ||
-        typeof saved.minimumItems !== "number" ||
-        typeof saved.path !== "string"
-      )
-        return;
-      const currentPath = `${window.location.pathname}${window.location.search}`;
-      if (saved.path !== currentPath) {
-        window.sessionStorage.removeItem("momentum:library-position");
-        return;
+    restoring.current = true;
+    openingCard.current = false;
+    const timer = window.setTimeout(() => {
+      let position: LibraryPosition | null = null;
+      try {
+        const raw = window.sessionStorage.getItem(libraryPositionKey);
+        const saved = raw
+          ? (JSON.parse(raw) as Partial<LibraryPosition>)
+          : null;
+        if (
+          saved?.path === viewPath &&
+          typeof saved.id === "string" &&
+          typeof saved.y === "number" &&
+          typeof saved.minimumItems === "number"
+        ) {
+          position = {
+            ...saved,
+            id: saved.id,
+            y: saved.y,
+            minimumItems: saved.minimumItems,
+            path: viewPath,
+          };
+        }
+      } catch {
+        // Keep browsing usable if session storage is unavailable.
       }
-      setReturnPosition({
-        id: saved.id,
-        y: saved.y,
-        minimumItems: Math.max(1, saved.minimumItems),
-        path: saved.path,
-      });
-    } catch {
-      // Position restoration is a convenience, not a requirement for browsing.
-    }
-  }, []);
+      setReturnPosition(position);
+      if (!position) restoring.current = false;
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [viewPath]);
 
   useEffect(() => {
     if (
       !returnPosition ||
+      returnPosition.path !== viewPath ||
       page.loading ||
       page.loadingMore ||
       page.error ||
       page.loadMoreError
     )
       return;
-    const card = page.items.find((item) => item.id === returnPosition.id);
-    if (
-      !card &&
-      page.nextCursor &&
-      page.items.length < returnPosition.minimumItems
-    ) {
+    if (page.nextCursor && page.items.length < returnPosition.minimumItems) {
       void loadMore();
       return;
     }
-    if (!card) {
-      setReturnPosition(null);
-      try {
-        window.sessionStorage.removeItem("momentum:library-position");
-      } catch {
-        // Position restoration is a convenience, not a requirement for browsing.
+    const frame = window.requestAnimationFrame(() => {
+      const card = document.querySelector<HTMLElement>(
+        '[data-library-card-id="' + CSS.escape(returnPosition.id) + '"]',
+      );
+      const header = libraryHeaderOffset();
+      const top =
+        returnPosition.restoreFocus === false
+          ? returnPosition.top
+          : Math.min(
+              Math.max(returnPosition.top ?? header, header),
+              Math.max(header, innerHeight - 80),
+            );
+      const y =
+        card && typeof top === "number"
+          ? window.scrollY + card.getBoundingClientRect().top - top
+          : returnPosition.y;
+      window.scrollTo({ top: y, behavior: "auto" });
+      if (card && returnPosition.restoreFocus !== false) {
+        card.setAttribute("data-library-return-card", "true");
+        card.focus({ preventScroll: true });
       }
-      return;
-    }
-    window.requestAnimationFrame(() => {
-      window.scrollTo({ top: returnPosition.y, behavior: "auto" });
-      const cardElement = Array.from(
-        document.querySelectorAll<HTMLElement>("[data-library-card-id]"),
-      ).find((element) => element.dataset.libraryCardId === returnPosition.id);
-      cardElement?.setAttribute("data-library-return-card", "true");
-      cardElement?.focus({ preventScroll: true });
+      restoring.current = false;
+      setReturnPosition(null);
     });
-    setReturnPosition(null);
-    try {
-      window.sessionStorage.removeItem("momentum:library-position");
-    } catch {
-      // Position restoration is a convenience, not a requirement for browsing.
-    }
-  }, [loadMore, page, returnPosition]);
+    return () => window.cancelAnimationFrame(frame);
+  }, [loadMore, page, returnPosition, viewPath]);
 
   useEffect(() => {
     if (tab === "Discover" || tab === "People") return;
@@ -293,25 +309,78 @@ export function SavedLibrary() {
     };
   }, [loadFirstPage, tab]);
 
-  const onCardOpen = (card: LibraryCard) => {
-    try {
-      const index = page.items.findIndex((item) => item.id === card.id);
-      window.sessionStorage.setItem(
-        "momentum:library-position",
-        JSON.stringify({
-          id: card.id,
-          y: window.scrollY,
-          minimumItems: Math.max(1, index + 1),
-          path: `${window.location.pathname}${window.location.search}`,
-        }),
+  const savePosition = useCallback(
+    (id: string, top: number, restoreFocus: boolean) => {
+      const index = page.items.findIndex((item) => item.id === id);
+      if (index < 0) return;
+      try {
+        window.sessionStorage.setItem(
+          libraryPositionKey,
+          JSON.stringify({
+            id,
+            y: window.scrollY,
+            top,
+            minimumItems: page.items.length,
+            path: viewPath,
+            restoreFocus,
+          } satisfies LibraryPosition),
+        );
+      } catch {
+        // Keep navigation usable if session storage is unavailable.
+      }
+    },
+    [page.items, viewPath],
+  );
+
+  useEffect(() => {
+    let frame = 0;
+    const flush = () => {
+      if (restoring.current || openingCard.current) return;
+      const header = libraryHeaderOffset();
+      const cards = Array.from(
+        document.querySelectorAll<HTMLElement>(cardSelector),
       );
-    } catch {
-      // Detail navigation remains usable when browser storage is unavailable.
-    }
+      const card = cards.find((element) => {
+        const bounds = element.getBoundingClientRect();
+        return bounds.bottom > header && bounds.top < window.innerHeight - 80;
+      });
+      if (card?.dataset.libraryCardId) {
+        savePosition(
+          card.dataset.libraryCardId,
+          card.getBoundingClientRect().top,
+          false,
+        );
+      }
+    };
+    const scroll = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        flush();
+      });
+    };
+    window.addEventListener("scroll", scroll, { passive: true });
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("scroll", scroll);
+      window.removeEventListener("pagehide", flush);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [savePosition]);
+
+  const onCardOpen = (card: LibraryCard) => {
+    const element = document.querySelector<HTMLElement>(
+      '[data-library-card-id="' + CSS.escape(card.id) + '"]',
+    );
+    if (element)
+      savePosition(card.id, element.getBoundingClientRect().top, true);
+    openingCard.current = true;
   };
 
   const onTabChange = (next: SavedTab) => {
     if (next === tab) return;
+    restoring.current = true;
+    window.scrollTo({ top: 0, behavior: "auto" });
     window.history.pushState(null, "", libraryTabQuery(next));
   };
 

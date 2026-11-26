@@ -6,6 +6,8 @@ import {
   type CaptureOutboxSyncResult,
 } from "../lib/capture-outbox";
 
+import { clearQuickCaptureDraft } from "../lib/quick-capture-draft";
+
 export function useCaptureSync(
   enabled: boolean,
   refreshLibrary: () => Promise<unknown>,
@@ -13,6 +15,8 @@ export function useCaptureSync(
   const [result, setResult] = useState<CaptureOutboxSyncResult | null>(null);
   const sync = useCallback(async () => {
     const next = await syncCaptureOutbox();
+    for (const { record } of next.acknowledged)
+      clearQuickCaptureDraft(record.requestId);
     setResult(next);
     return next;
   }, []);

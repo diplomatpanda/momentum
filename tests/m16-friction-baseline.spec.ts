@@ -862,7 +862,7 @@ async function runReview(
       await reviewLink.click();
       await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
       await expect(
-        page.getByRole("heading", { name: "Durable artifact" }),
+        page.getByRole("heading", { name: "Draft to review" }),
       ).toBeVisible();
       projectShortcutMetric = await readMeasurement(
         page,
@@ -883,7 +883,7 @@ async function runReview(
     await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
     await expect(page.getByText("Completed awaiting review")).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Durable artifact" }),
+      page.getByRole("heading", { name: "Draft to review" }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Accept result" }),

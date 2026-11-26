@@ -20,6 +20,19 @@ async function createItem(request: APIRequestContext, text: string) {
   return (await response.json()).item;
 }
 
+async function archiveItem(
+  request: APIRequestContext,
+  item: { id: string; version: number },
+) {
+  const current = (await (await request.get(`/api/library/${item.id}`)).json())
+    .item as { version: number; status: string };
+  if (current.status === "archived") return;
+  const response = await request.patch(`/api/library/${item.id}`, {
+    data: { version: current.version, status: "archived" },
+  });
+  expect(response.ok()).toBeTruthy();
+}
+
 async function createProject(request: APIRequestContext, name: string) {
   const response = await request.post("/api/projects", {
     data: { name, requestId: randomUUID() },
@@ -45,6 +58,148 @@ async function openSearch(page: Page) {
     .click();
   return page.getByRole("dialog", { name: "Search" });
 }
+
+test("restores Library search context after opening a saved item", async ({
+  page,
+  request,
+}) => {
+  const title = `Search context ${randomUUID()}`;
+  const item = await createItem(request, title);
+  try {
+    await page.goto("/library");
+    const search = await openSearch(page);
+    await search.locator("#search-input").fill(title);
+    await expect(search.getByRole("link", { name: title })).toBeVisible();
+    await search.getByRole("link", { name: title }).click();
+    await expect(page).toHaveURL(new RegExp(`/library/${item.id}$`));
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/library$/);
+    const reopened = await openSearch(page);
+    await expect(reopened.locator("#search-input")).toHaveValue(title);
+    await expect(reopened.getByRole("link", { name: title })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+
+    await reopened.getByRole("button", { name: "Close dialog" }).click();
+    const fresh = await openSearch(page);
+    await expect(fresh.locator("#search-input")).toHaveValue("");
+  } finally {
+    await archiveItem(request, item);
+  }
+});
+
+test("restores filtered search after Hideout-origin item navigation", async ({
+  page,
+  request,
+}) => {
+  const title = `https://example.test/hideout-search-${randomUUID()}`;
+  const item = await createItem(request, title);
+  try {
+    await page.goto("/");
+    const search = await openSearch(page);
+    await search.getByLabel("Type", { exact: true }).selectOption("link");
+    await search.locator("#search-input").fill(title);
+    await search.getByRole("link", { name: title }).click();
+    await expect(page).toHaveURL(new RegExp(`/library/${item.id}$`));
+    await page.getByRole("link", { name: /Back to Library/i }).click();
+    await expect(page).toHaveURL(/\/library$/);
+
+    const reopened = await openSearch(page);
+    await expect(reopened.locator("#search-input")).toHaveValue(title);
+    await expect(reopened.getByLabel("Type", { exact: true })).toHaveValue(
+      "link",
+    );
+    await expect(reopened.getByRole("link", { name: title })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  } finally {
+    await archiveItem(request, item);
+  }
+});
+
+test("restores the Library card after Back and reload", async ({
+  page,
+  request,
+}) => {
+  const items = await Promise.all(
+    Array.from({ length: 30 }, (_, index) =>
+      createItem(request, `Scroll continuity ${index} ${randomUUID()}`),
+    ),
+  );
+  try {
+    for (const viewport of [
+      { width: 393, height: 844 },
+      { width: 320, height: 640 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.goto("/library");
+      const cards = page.locator("[data-library-card-id]");
+      const more = page.getByRole("button", { name: "Load more", exact: true });
+      await expect(cards.first()).toBeVisible();
+      while ((await cards.count()) <= 27) {
+        const previousCount = await cards.count();
+        await more.click();
+        await expect.poll(() => cards.count()).toBeGreaterThan(previousCount);
+      }
+      await expect.poll(() => cards.count()).toBeGreaterThan(27);
+      const targetId = await cards.nth(27).getAttribute("data-library-card-id");
+      expect(targetId).toBeTruthy();
+      const card = page.locator(`[data-library-card-id="${targetId}"]`);
+      await expect(card).toBeVisible();
+      await card.evaluate((node) =>
+        node.scrollIntoView({ behavior: "auto", block: "center" }),
+      );
+      await page.waitForTimeout(50);
+      const before = await card.evaluate(
+        (node) => node.getBoundingClientRect().top,
+      );
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(
+        viewport.height * 4,
+      );
+      await card.click();
+      await expect(page).toHaveURL(new RegExp(`/library/${targetId}$`));
+
+      await page.goBack();
+      await expect(page).toHaveURL(/\/library$/);
+      await expect(card).toBeVisible();
+      await expect
+        .poll(() => card.evaluate((node) => node.getBoundingClientRect().top))
+        .toBeGreaterThan(60);
+      await expect
+        .poll(() => card.evaluate((node) => node.getBoundingClientRect().top))
+        .toBeLessThan(viewport.height - 60);
+      await expect
+        .poll(() => card.evaluate((node) => node.getBoundingClientRect().top))
+        .toBeCloseTo(before, -1);
+
+      await page.reload();
+      const reloadedCard = page.locator(`[data-library-card-id="${targetId}"]`);
+      await expect(reloadedCard).toBeVisible();
+      await expect
+        .poll(() =>
+          reloadedCard.evaluate((node) => node.getBoundingClientRect().top),
+        )
+        .toBeGreaterThan(60);
+      await expect
+        .poll(() =>
+          reloadedCard.evaluate((node) => node.getBoundingClientRect().top),
+        )
+        .toBeLessThan(viewport.height - 60);
+      await expect
+        .poll(() =>
+          reloadedCard.evaluate((node) => node.getBoundingClientRect().top),
+        )
+        .toBeCloseTo(before, -1);
+      await reloadedCard.click();
+      await expect(page).toHaveURL(new RegExp("/library/" + targetId + "$"));
+    }
+  } finally {
+    await Promise.all(items.map((item) => archiveItem(request, item)));
+  }
+});
 
 test("unified search opens saved Library, project and quest results and combines filters", async ({
   page,

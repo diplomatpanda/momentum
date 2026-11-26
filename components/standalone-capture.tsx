@@ -21,12 +21,17 @@ import {
   CAPTURE_CONTEXT_MAX_BYTES,
   CAPTURE_TEXT_MAX_BYTES,
 } from "../lib/capture-contract";
+import {
+  clearQuickCaptureDraft,
+  readQuickCaptureDraft,
+  writeQuickCaptureDraft,
+} from "../lib/quick-capture-draft";
 
 const emptyDraft = {
   text: "",
   context: "",
   requestKey: null as string | null,
-  kind: undefined as CaptureKind | undefined,
+  kind: undefined as "Review" | undefined,
 };
 const undoStorageKey = "momentum:standalone-capture-undo";
 
@@ -72,19 +77,24 @@ export function StandaloneCapture({
   sharedFromAndroid?: boolean;
   initialReview?: boolean;
 }) {
-  const [draft, setDraft] = useState({
+  const [draft, setDraft] = useState<typeof emptyDraft>({
     ...emptyDraft,
     kind: initialReview ? "Review" : undefined,
-  } as typeof emptyDraft);
+  });
   const { text, context, requestKey, kind } = draft;
   const edited = useRef(false);
   const replayedRequest = useRef<string | null>(null);
+  const lastSubmittedRequest = useRef<string | null>(null);
   const [shareDraftId, setShareDraftId] = useState<string>();
   const [showContext, setShowContext] = useState(false);
+  const [selection, setSelection] = useState<[number, number]>([0, 0]);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const restoredSelection = useRef(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [outbox, setOutbox] = useState<CaptureOutboxRecord[]>([]);
+  const [storageError, setStorageError] = useState(false);
   const [savedCapture, setSavedCapture] = useState<CaptureUndoTarget | null>(
     null,
   );
@@ -93,6 +103,51 @@ export function StandaloneCapture({
   const { captureSyncResult, syncQueuedCaptures } = useCamp();
   const offlineShell = useOfflineShellReady();
 
+  const ordinary = !sharedFromAndroid && !initialReview;
+  function persistContent(next: {
+    text: string;
+    context: string;
+    kind?: CaptureKind;
+  }) {
+    edited.current = true;
+    const id = ordinary ? createCaptureRequestId() : requestKey;
+    setDraft({ ...next, kind: next.kind, requestKey: id });
+    if (!ordinary || !id) return;
+    const start = inputRef.current?.selectionStart ?? 0;
+    const end = inputRef.current?.selectionEnd ?? start;
+    if (!next.text && !next.context) {
+      if (requestKey) setStorageError(!clearQuickCaptureDraft(requestKey));
+      return;
+    }
+    setStorageError(
+      !writeQuickCaptureDraft({
+        ...next,
+        more: showContext,
+        selectionStart: start,
+        selectionEnd: end,
+        requestId: id,
+      }),
+    );
+  }
+
+  function rememberDetails(more: boolean) {
+    setShowContext(more);
+    if (ordinary && requestKey)
+      setStorageError(
+        !writeQuickCaptureDraft(
+          {
+            text,
+            context,
+            kind,
+            more,
+            selectionStart: selection[0],
+            selectionEnd: selection[1],
+            requestId: requestKey,
+          },
+          true,
+        ),
+      );
+  }
   const refreshOutbox = useCallback(async () => {
     const records = await listCaptureOutbox();
     setOutbox(records);
@@ -111,6 +166,8 @@ export function StandaloneCapture({
       if (!active) return;
       setOutbox(records);
       if (edited.current) return;
+      const savedOrdinary =
+        !sharedFromAndroid && !initialReview ? readQuickCaptureDraft() : null;
       const candidates = sharedFromAndroid
         ? records.filter(
             (record) =>
@@ -119,13 +176,18 @@ export function StandaloneCapture({
           )
         : initialReview
           ? records.filter((record) => record.kind === "Review")
-          : records;
+          : savedOrdinary
+            ? records.filter(
+                (record) => record.requestId === savedOrdinary.requestId,
+              )
+            : records;
       const queued =
         candidates.find(
           (record) =>
             record.status === "pending" || record.status === "conflict",
         ) ?? candidates[0];
       if (queued) {
+        lastSubmittedRequest.current = queued.requestId;
         if (shareId) setShareDraftId(shareId);
         setDraft({
           text: queued.text,
@@ -133,7 +195,12 @@ export function StandaloneCapture({
           requestKey: queued.status === "rejected" ? null : queued.requestId,
           kind: queued.kind,
         });
-        setShowContext(Boolean(queued.context));
+        setShowContext(savedOrdinary?.more ?? Boolean(queued.context));
+        if (savedOrdinary)
+          setSelection([
+            savedOrdinary.selectionStart,
+            savedOrdinary.selectionEnd,
+          ]);
         if (queued.status === "rejected") {
           setRejectedDraft(queued);
           setStatus("Capture was rejected. Edit the draft and save again.");
@@ -144,15 +211,27 @@ export function StandaloneCapture({
               : "A queued draft is ready to retry.",
           );
         }
-      } else if (!sharedFromAndroid) {
-        const previousCapture = readUndoTarget();
-        if (previousCapture) {
-          setSavedCapture(previousCapture);
-          setStatus(
-            previousCapture.kind === "Review"
-              ? "Added to Review inbox."
-              : "Saved to Library.",
-          );
+      } else if (!sharedFromAndroid && !initialReview) {
+        const saved = savedOrdinary;
+        if (saved) {
+          setDraft({
+            text: saved.text,
+            context: saved.context,
+            requestKey: saved.requestId ?? null,
+            kind: saved.kind,
+          });
+          setShowContext(saved.more);
+          setSelection([saved.selectionStart, saved.selectionEnd]);
+        } else {
+          const previousCapture = readUndoTarget();
+          if (previousCapture) {
+            setSavedCapture(previousCapture);
+            setStatus(
+              previousCapture.kind === "Review"
+                ? "Added to Review inbox."
+                : "Saved to Library.",
+            );
+          }
         }
       } else if (shareId && sharedDraft) {
         const { text, url, title } = sharedDraft;
@@ -173,6 +252,17 @@ export function StandaloneCapture({
       active = false;
     };
   }, [initialReview, sharedFromAndroid]);
+  useEffect(() => {
+    if (
+      edited.current ||
+      restoredSelection.current ||
+      !inputRef.current ||
+      !text
+    )
+      return;
+    restoredSelection.current = true;
+    inputRef.current.setSelectionRange(selection[0], selection[1]);
+  }, [selection, text]);
 
   const acknowledge = useCallback(
     (
@@ -184,11 +274,15 @@ export function StandaloneCapture({
       },
       item: { id: string; version?: number },
     ) => {
+      const matches =
+        requestKey === record.requestId &&
+        text === record.text &&
+        (context || undefined) === record.context &&
+        kind === record.kind;
+      if (matches) clearQuickCaptureDraft(record.requestId);
       setDraft((current) => {
         if (current.requestKey !== record.requestId) return current;
-        return current.text === record.text &&
-          (current.context || undefined) === record.context &&
-          current.kind === record.kind
+        return matches
           ? { ...emptyDraft, kind: current.kind }
           : { ...current, requestKey: null };
       });
@@ -201,7 +295,7 @@ export function StandaloneCapture({
       setSavedCapture(target);
       setError(null);
     },
-    [],
+    [context, kind, requestKey, text],
   );
 
   useEffect(() => {
@@ -213,7 +307,9 @@ export function StandaloneCapture({
         ? new URLSearchParams(window.location.search).get("draft")
         : null);
     const acknowledgement = captureSyncResult.acknowledged.find(
-      ({ record }) => record.requestId === activeId,
+      ({ record }) =>
+        record.requestId === activeId ||
+        record.requestId === lastSubmittedRequest.current,
     );
     void listCaptureOutbox()
       .then((records) => {
@@ -275,7 +371,6 @@ export function StandaloneCapture({
       record.status === "conflict" &&
       (!sharedFromAndroid || record.requestId === requestKey),
   );
-
   const textBytes = utf8ByteLength(text);
   const contextBytes = utf8ByteLength(context);
   const captureNearLimit =
@@ -327,8 +422,6 @@ export function StandaloneCapture({
 
   async function handOffShare(id: string) {
     if (!shareDraftId) return;
-    // Keep the original opaque handoff URL when a rejected draft is replaced.
-    // The replacement carries originRequestId so that URL can still reload it.
     if (shareDraftId !== id) return;
     await removeShareDraft(shareDraftId).catch(() => undefined);
   }
@@ -350,6 +443,7 @@ export function StandaloneCapture({
       rejectedDraft || !requestKey ? createCaptureRequestId() : requestKey;
     const previousRejectedId = rejectedDraft?.requestId;
     setRejectedDraft(null);
+    lastSubmittedRequest.current = id;
     const record = {
       requestId: id,
       originRequestId: previousRejectedId ?? shareDraftId,
@@ -484,11 +578,35 @@ export function StandaloneCapture({
           <label htmlFor="standalone-capture-input">What did you find?</label>
           <textarea
             id="standalone-capture-input"
+            ref={inputRef}
             value={text}
+            readOnly={saving && !ordinary}
             onChange={(event) => {
               edited.current = true;
               const value = event.target.value;
-              setDraft((current) => ({ ...current, text: value }));
+              persistContent({ text: value, context, kind });
+              setSelection([
+                event.target.selectionStart,
+                event.target.selectionEnd,
+              ]);
+            }}
+            onSelect={({ currentTarget: { selectionStart, selectionEnd } }) => {
+              setSelection([selectionStart, selectionEnd]);
+              if (ordinary && requestKey)
+                setStorageError(
+                  !writeQuickCaptureDraft(
+                    {
+                      text,
+                      context,
+                      kind,
+                      more: showContext,
+                      selectionStart,
+                      selectionEnd,
+                      requestId: requestKey,
+                    },
+                    true,
+                  ),
+                );
             }}
             placeholder="A thought, link, task, or something to remember…"
             required
@@ -505,45 +623,43 @@ export function StandaloneCapture({
                 : ""}
             </p>
           )}
-          <label>
-            Save as
-            <select
-              value={kind ?? ""}
-              onChange={(event) => {
-                edited.current = true;
-                const selection =
-                  event.target.value === "Review" ? "Review" : undefined;
-                setDraft((current) => ({
-                  ...current,
-                  kind: selection,
-                  requestKey: null,
-                }));
-              }}
-            >
-              <option value="">Note or link</option>
-              <option value="Review">Review</option>
-            </select>
-          </label>
           <button
             type="button"
             className="optional-toggle"
             aria-expanded={showContext}
-            onClick={() => setShowContext((value) => !value)}
+            onClick={() => rememberDetails(!showContext)}
           >
-            {showContext ? "Hide optional details" : "Add context (optional)"}
+            {showContext ? "Hide Details" : "Details"}
           </button>
           {showContext && (
             <>
+              <label>
+                Save as
+                <select
+                  disabled={saving && !ordinary}
+                  value={kind ?? ""}
+                  onChange={(event) => {
+                    edited.current = true;
+                    const nextKind =
+                      event.target.value === "Review" ? "Review" : undefined;
+                    persistContent({ text, context, kind: nextKind });
+                  }}
+                >
+                  <option value="">Note or link</option>
+                  <option value="Review">Review</option>
+                </select>
+              </label>
               <label htmlFor="standalone-capture-context" className="muted">
                 Why it matters
               </label>
               <input
                 id="standalone-capture-context"
+                readOnly={saving && !ordinary}
                 value={context}
                 onChange={(event) => {
                   edited.current = true;
                   const value = event.target.value;
-                  setDraft((current) => ({ ...current, context: value }));
+                  persistContent({ text, context: value, kind });
                 }}
                 placeholder="A note for future you…"
                 aria-describedby={
@@ -552,6 +668,25 @@ export function StandaloneCapture({
               />
             </>
           )}
+          {ordinary &&
+            showContext &&
+            (text || context) &&
+            !outbox.some((record) => record.requestId === requestKey) && (
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={() => {
+                  edited.current = true;
+                  if (requestKey)
+                    setStorageError(!clearQuickCaptureDraft(requestKey));
+                  setDraft({ ...emptyDraft });
+                  setSelection([0, 0]);
+                  setShowContext(false);
+                }}
+              >
+                Discard draft
+              </button>
+            )}
           <div className="dialog-actions">
             <button
               className="button button-primary"
@@ -574,6 +709,11 @@ export function StandaloneCapture({
               </a>
             )}
           </div>
+          {storageError && (
+            <p className="form-note" role="alert">
+              This browser could not keep the draft on this device.
+            </p>
+          )}
           <div className={status ? "form-note" : "sr-only"}>
             <span role="status">{status}</span>
             {status && (
