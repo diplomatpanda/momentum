@@ -47,7 +47,15 @@ import { captureSizeError } from "../lib/capture-contract";
 import { useCaptureSync } from "./use-capture-sync";
 import { notifyLibraryCardsChanged } from "../lib/library-cards";
 
-class CaptureRejectedError extends Error {}
+class CaptureSaveError extends Error {
+  constructor(
+    message: string,
+    readonly requestId: string,
+    readonly rejected: boolean,
+  ) {
+    super(message);
+  }
+}
 
 export type Capture = {
   id: string;
@@ -150,6 +158,7 @@ type CampContextValue = {
     context?: string,
     requestId?: string,
     kind?: CaptureKind,
+    originRequestId?: string,
   ) => Promise<Capture>;
   openCapture: () => void;
   openSearch: () => void;
@@ -268,27 +277,37 @@ export function CampProvider({
       refreshCaptures,
       captureSyncResult,
       syncQueuedCaptures,
-      persistCapture: async (text, context, idempotencyKey, kind) => {
+      persistCapture: async (
+        text,
+        context,
+        idempotencyKey,
+        kind,
+        originRequestId,
+      ) => {
         if (galleryRoute) {
           const capture = { id: `capture-${Date.now()}`, text, context };
           setCaptures((items) => [capture, ...items]);
           return capture;
         }
+        const captureRequestId = idempotencyKey ?? createCaptureRequestId();
         const outcome = await submitCapture({
-          requestId: idempotencyKey ?? createCaptureRequestId(),
+          requestId: captureRequestId,
+          originRequestId,
           text,
           context,
           kind,
         });
         if (outcome.status !== "saved") {
-          if (outcome.durable && outcome.status === "deferred")
-            throw new Error(queuedCaptureNotice);
           const detail = outcome.durable
             ? " Your draft is still on this device."
             : " The draft could not be kept on this device.";
-          if (outcome.status === "rejected")
-            throw new CaptureRejectedError(outcome.message + detail);
-          throw new Error(outcome.message + detail);
+          throw new CaptureSaveError(
+            outcome.durable && outcome.status === "deferred"
+              ? queuedCaptureNotice
+              : outcome.message + detail,
+            outcome.requestId ?? captureRequestId,
+            outcome.status === "rejected",
+          );
         }
         const capture = toCapture(outcome.item);
         setCaptures((items) =>
@@ -391,12 +410,19 @@ function OverlayLayer({
           offlineDemo={offlineDemo}
           reconnected={offlineReconnected}
           onReconnect={reconnectOffline}
-          onSave={async (text, context, idempotencyKey, kind) => {
+          onSave={async (
+            text,
+            context,
+            idempotencyKey,
+            kind,
+            originRequestId,
+          ) => {
             const capture = await persistCapture(
               text,
               context,
               idempotencyKey,
               kind,
+              originRequestId,
             );
             setUndoError(false);
             setLastCapture(capture);
@@ -634,6 +660,7 @@ function CaptureDialog({
     context?: string,
     requestId?: string,
     kind?: CaptureKind,
+    originRequestId?: string,
   ) => Promise<void>;
   opener: HTMLElement | null;
   offlineDemo?: boolean;
@@ -724,6 +751,7 @@ function CaptureDialog({
               context || undefined,
               idempotencyKey.current,
               kind,
+              rejectedRequestId.current ?? undefined,
             );
             if (rejectedRequestId.current)
               await discardCaptureFromOutbox(rejectedRequestId.current).catch(
@@ -732,10 +760,12 @@ function CaptureDialog({
             failedDraft.current = null;
           } catch (error) {
             failedDraft.current = draftKey;
-            if (error instanceof CaptureRejectedError)
-              rejectedRequestId.current = idempotencyKey.current;
+            if (error instanceof CaptureSaveError) {
+              idempotencyKey.current = error.requestId;
+              if (error.rejected) rejectedRequestId.current = error.requestId;
+            }
             setSaveError(
-              error instanceof CaptureRejectedError
+              error instanceof CaptureSaveError && error.rejected
                 ? error.message + " Edit the draft before saving again."
                 : error instanceof Error
                   ? error.message

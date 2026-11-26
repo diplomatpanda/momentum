@@ -10,6 +10,16 @@ three documents and their assets before taking control.
 Android shares enter as drafts and follow the same confirmation and outbox
 path as typed captures.
 
+All capture entry points use the same delivery path. A request leaves the
+outbox only after a 200 or 201 response contains the Library row fields the
+capture UI needs (including a positive version). Network failures, malformed
+success responses, timeouts, rate limits, and server failures leave the
+original request pending. A request conflict remains visible for manual
+review; other client rejections remain visible as rejected records and are
+not replayed automatically. Corrected records replace a rejected origin in
+one IndexedDB transaction; Android share handoff URLs remain stable through
+that replacement via the record's origin request ID.
+
 Use a separate versioned IndexedDB database to store read-only copies of work
 the owner explicitly pins. Return a bounded field projection from the online
 snapshot endpoint. A project copy contains the overview, checkpoint, milestones,

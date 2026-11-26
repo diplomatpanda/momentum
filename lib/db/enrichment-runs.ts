@@ -1,4 +1,4 @@
-import { CODEX_HARNESS, CURSOR_HARNESS } from "../harness";
+import { getHarnessName } from "../harness";
 import { movementModeForRun, type MovementRunKind } from "../movement-contract";
 import type { RunDetail, RunReviewState, RunStatus } from "../runs";
 import { getDb } from "./client";
@@ -36,14 +36,6 @@ export type EnrichmentRunDetail = {
   } | null;
 } & Pick<RunDetail, "events" | "artifact">;
 
-const harnessNames: Record<string, string> = {
-  mock: "Local simulation",
-  opencode: "OpenCode",
-  "opencode-go": "OpenCode Go",
-  codex: CODEX_HARNESS.name,
-  cursor: CURSOR_HARNESS.name,
-};
-
 function stringValue(value: unknown) {
   return value == null ? null : String(value);
 }
@@ -66,7 +58,7 @@ function runFromRow(row: Row): EnrichmentRunDetail["run"] {
     agentId: String(row.agent_id),
     agentName: String(row.agent_name),
     harnessId,
-    harnessName: harnessNames[harnessId] ?? harnessId,
+    harnessName: getHarnessName(harnessId),
     model: stringValue(row.model),
     status: String(row.status) as RunStatus,
     reviewState: stringValue(row.review_state) as RunReviewState | null,

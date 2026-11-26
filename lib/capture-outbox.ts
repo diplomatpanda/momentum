@@ -1,6 +1,7 @@
 "use client";
 
 import type { CaptureKind, LibraryContentKind } from "./library-kinds";
+import { createBrowserRequestId } from "./browser-request-id";
 
 /**
  * A very small, browser-only outbox for capture requests.
@@ -14,6 +15,7 @@ export type CaptureOutboxStatus = "pending" | "conflict" | "rejected";
 
 export type CaptureOutboxRecord = {
   requestId: string;
+  originRequestId?: string;
   text: string;
   context?: string;
   kind?: CaptureKind;
@@ -24,7 +26,7 @@ export type CaptureOutboxRecord = {
 
 type CaptureRequest = Pick<
   CaptureOutboxRecord,
-  "requestId" | "text" | "context" | "kind"
+  "requestId" | "originRequestId" | "text" | "context" | "kind"
 >;
 
 export type CaptureLibraryItem = {
@@ -39,6 +41,26 @@ export type CaptureLibraryItem = {
 type CaptureResponse =
   | { status: "saved"; item: CaptureLibraryItem }
   | { status: "conflict" | "deferred" | "rejected"; message: string };
+
+function isLibraryCaptureAcknowledgement(
+  value: unknown,
+): value is CaptureLibraryItem {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return (
+    typeof row.id === "string" &&
+    row.id.trim().length > 0 &&
+    typeof row.body === "string" &&
+    row.body.length > 0 &&
+    (row.userComment === null || typeof row.userComment === "string") &&
+    typeof row.title === "string" &&
+    row.title.length > 0 &&
+    (row.kind === "Note" || row.kind === "Link" || row.kind === "Review") &&
+    typeof row.version === "number" &&
+    Number.isSafeInteger(row.version) &&
+    row.version > 0
+  );
+}
 
 export type CaptureOutboxSyncResult = {
   acknowledged: { record: CaptureOutboxRecord; item: CaptureLibraryItem }[];
@@ -140,7 +162,13 @@ async function changeRecord(
         const previous = request.result as CaptureOutboxRecord | undefined;
         try {
           const next = update(previous);
-          if (next && next !== previous) store.put(next);
+          if (!next || next === previous) return;
+          if (next.requestId === requestId) store.put(next);
+          else {
+            // Add before deleting so a collision rolls back the whole update.
+            store.add(next);
+            store.delete(requestId);
+          }
         } catch (error) {
           reject(error);
           tx.abort();
@@ -180,6 +208,50 @@ async function getCaptureOutboxRecord(requestId: string) {
         (store) => store.get(requestId),
       )) ?? undefined
     );
+  } finally {
+    database.close();
+  }
+}
+
+type RejectedReplacementResult = "replaced" | "same" | "conflict";
+
+async function replaceRejectedCapture(
+  requestId: string,
+  replacement: CaptureRequest,
+): Promise<RejectedReplacementResult> {
+  const database = await openDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, "readwrite");
+      const store = transaction.objectStore(STORE_NAME);
+      const read = store.get(requestId);
+      let result: RejectedReplacementResult = "conflict";
+      read.onsuccess = () => {
+        const previous = read.result as CaptureOutboxRecord | undefined;
+        if (!previous || previous.status !== "rejected") return;
+        const sameDraft =
+          previous.text === replacement.text &&
+          previous.context === replacement.context &&
+          previous.kind === replacement.kind;
+        if (sameDraft) {
+          result = "same";
+          return;
+        }
+        store.add({
+          ...replacement,
+          originRequestId: previous.originRequestId ?? previous.requestId,
+          createdAt: previous.createdAt,
+          status: "pending",
+        });
+        store.delete(requestId);
+        result = "replaced";
+      };
+      read.onerror = () => reject(read.error);
+      transaction.oncomplete = () => resolve(result);
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error("Capture transaction aborted."));
+    });
   } finally {
     database.close();
   }
@@ -268,8 +340,7 @@ async function sendCapture(record: CaptureRequest): Promise<CaptureResponse> {
   if (response.ok) {
     if (
       (response.status === 200 || response.status === 201) &&
-      typeof body?.item?.id === "string" &&
-      body.item.id.trim()
+      isLibraryCaptureAcknowledgement(body?.item)
     ) {
       return { status: "saved", item: body.item };
     }
@@ -291,14 +362,15 @@ async function sendCapture(record: CaptureRequest): Promise<CaptureResponse> {
 }
 
 export async function submitCapture(record: CaptureRequest) {
+  let request = record;
   let durable = false;
   try {
-    const existing = await getCaptureOutboxRecord(record.requestId);
+    const existing = await getCaptureOutboxRecord(request.requestId);
     if (
       existing?.status === "rejected" &&
-      existing.text === record.text &&
-      existing.context === record.context &&
-      existing.kind === record.kind
+      existing.text === request.text &&
+      existing.context === request.context &&
+      existing.kind === request.kind
     )
       return {
         status: "rejected" as const,
@@ -307,22 +379,73 @@ export async function submitCapture(record: CaptureRequest) {
           "The Library rejected this capture. Edit the draft and try again.",
         durable: true,
       };
-    await enqueueCapture(record);
+    if (existing?.status === "rejected") {
+      request = {
+        ...request,
+        requestId: createBrowserRequestId(),
+        originRequestId: existing.originRequestId ?? existing.requestId,
+      };
+      const replacement = await replaceRejectedCapture(
+        existing.requestId,
+        request,
+      );
+      if (replacement === "same")
+        return {
+          status: "rejected" as const,
+          message:
+            existing.lastError ??
+            "The Library rejected this capture. Edit the draft and try again.",
+          durable: true,
+          requestId: existing.requestId,
+        };
+      if (replacement !== "replaced") throw new CaptureOutboxConflictError();
+    } else if (
+      request.originRequestId &&
+      request.originRequestId !== request.requestId
+    ) {
+      const origin = await getCaptureOutboxRecord(request.originRequestId);
+      if (origin?.status === "rejected") {
+        const sameDraft =
+          origin.text === request.text &&
+          origin.context === request.context &&
+          origin.kind === request.kind;
+        if (sameDraft)
+          return {
+            status: "rejected" as const,
+            message:
+              origin.lastError ??
+              "The Library rejected this capture. Edit the draft and try again.",
+            durable: true,
+            requestId: origin.requestId,
+          };
+        const replacement = await replaceRejectedCapture(
+          request.originRequestId,
+          request,
+        );
+        if (replacement !== "replaced") throw new CaptureOutboxConflictError();
+      } else if (origin) {
+        throw new CaptureOutboxConflictError();
+      } else {
+        await enqueueCapture(request);
+      }
+    } else {
+      await enqueueCapture(request);
+    }
     durable = true;
   } catch (error) {
     if (error instanceof CaptureOutboxConflictError) throw error;
   }
-  const response = await sendCapture(record);
+  const response = await sendCapture(request);
   if (durable && response.status === "saved") {
-    await discardCaptureFromOutbox(record.requestId).catch(() => undefined);
+    await discardCaptureFromOutbox(request.requestId).catch(() => undefined);
   } else if (durable && response.status === "conflict") {
-    await markCaptureConflict(record.requestId).catch(() => undefined);
+    await markCaptureConflict(request.requestId).catch(() => undefined);
   } else if (durable && response.status === "rejected") {
-    await markCaptureRejected(record.requestId, response.message).catch(
+    await markCaptureRejected(request.requestId, response.message).catch(
       () => undefined,
     );
   }
-  return { ...response, durable };
+  return { ...response, durable, requestId: request.requestId };
 }
 
 export function syncCaptureOutbox(): Promise<CaptureOutboxSyncResult> {

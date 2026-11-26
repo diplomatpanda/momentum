@@ -207,6 +207,7 @@ function AssignmentDialog({
   commandRunId,
   commandVersion,
   commandAction,
+  onConflict,
 }: {
   opener: HTMLElement | null;
   onClose: () => void;
@@ -218,6 +219,10 @@ function AssignmentDialog({
   commandRunId?: string;
   commandVersion?: number;
   commandAction?: "revise" | "retry";
+  onConflict?: (
+    message: string,
+    previousControl: HTMLElement | null,
+  ) => Promise<void>;
 }) {
   const router = useRouter();
   const [questId, setQuestId] = useState(initialQuestId ?? "");
@@ -450,6 +455,11 @@ function AssignmentDialog({
       );
     } catch (failure) {
       if (failure instanceof ApiRequestError && failure.status === 409) {
+        if (commandRunId && onConflict) {
+          onClose();
+          await onConflict(failure.message, opener);
+          return;
+        }
         setPreflight(null);
         await loadOptions(options.quest.id);
         setError(failure.message);
@@ -912,7 +922,7 @@ export function SimulationRun({ runId }: { runId: string }) {
   } | null>(null);
 
   const load = useCallback(
-    async (previousControl?: Element | null, keepError = false) => {
+    async (previousControl?: Element | null, retainedError = "") => {
       detailRequest.current?.controller.abort();
       const sequence = (detailRequest.current?.sequence ?? 0) + 1;
       const controller = new AbortController();
@@ -926,20 +936,18 @@ export function SimulationRun({ runId }: { runId: string }) {
           return;
         focusBeforeRefresh.current = previousControl ?? null;
         setPayload(result);
-        if (!keepError) setError("");
+        setError(retainedError);
       } catch (failure) {
         if (failure instanceof DOMException && failure.name === "AbortError") {
           return;
         }
         if (!mounted.current || detailRequest.current?.sequence !== sequence)
           return;
-        if (!keepError) {
-          setError(
-            failure instanceof Error
-              ? failure.message
-              : "Could not load the run.",
-          );
-        }
+        const readError =
+          failure instanceof Error
+            ? failure.message
+            : "Could not load the run.";
+        setError(retainedError ? `${retainedError} ${readError}` : readError);
       }
     },
     [runId],
@@ -983,6 +991,16 @@ export function SimulationRun({ runId }: { runId: string }) {
     return () => window.clearInterval(timer);
   }, [load, nextAction, status]);
 
+  const refreshAfterConflict = useCallback(
+    async (message: string, previousControl: Element | null) => {
+      if (!mounted.current) return;
+      setPayload(null);
+      setError(message);
+      await load(previousControl, message);
+    },
+    [load],
+  );
+
   const command = useCallback(
     async (action: string, commandNote?: string, assignment?: unknown) => {
       if (!payload || pending || commandPending.current) return;
@@ -1006,8 +1024,7 @@ export function SimulationRun({ runId }: { runId: string }) {
         await load(focusedAction);
       } catch (failure) {
         if (failure instanceof ApiRequestError && failure.status === 409) {
-          if (mounted.current) setError(failure.message);
-          await load(focusedAction, true);
+          await refreshAfterConflict(failure.message, focusedAction);
           return;
         }
         setError(
@@ -1020,7 +1037,7 @@ export function SimulationRun({ runId }: { runId: string }) {
         setPending(false);
       }
     },
-    [load, payload, pending, runId],
+    [load, payload, pending, refreshAfterConflict, runId],
   );
 
   const assignment = useMemo(() => {
@@ -1042,7 +1059,11 @@ export function SimulationRun({ runId }: { runId: string }) {
         <p className="simulation-error" role="alert">
           {error}
         </p>
-        <ActionButton label="Try again" onClick={() => void load()} />
+        <ActionButton
+          label="Try again"
+          onClick={() => void load(document.activeElement)}
+          disabled={pending}
+        />
       </section>
     );
   if (!payload)
@@ -1449,6 +1470,7 @@ export function SimulationRun({ runId }: { runId: string }) {
           commandRunId={run.id}
           commandVersion={run.version}
           commandAction="revise"
+          onConflict={refreshAfterConflict}
         />
       )}
       {retryOpener && assignment && (
@@ -1461,6 +1483,7 @@ export function SimulationRun({ runId }: { runId: string }) {
           commandRunId={run.id}
           commandVersion={run.version}
           commandAction="retry"
+          onConflict={refreshAfterConflict}
         />
       )}
     </section>

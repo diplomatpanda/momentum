@@ -102,6 +102,12 @@ test("shows an unknown outcome and requires cleanup before one explicit retry", 
     expect(replay.status()).toBe(200);
     const { run } = await created.json();
     expect((await replay.json()).run.id).toBe(run.id);
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Run stopped" }),
+    ).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    expect((await preflight(2)).status()).toBe(409);
     const attempts =
       await sql`SELECT id,previous_run_id FROM agent_runs WHERE quest_id=${questId} ORDER BY created_at`;
     expect(attempts).toEqual([

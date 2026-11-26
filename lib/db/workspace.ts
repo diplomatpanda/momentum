@@ -11,7 +11,7 @@ import type {
   ProjectOverview,
   QuestView,
 } from "../workspace";
-import { nextActionableQuest, WorkspaceError } from "../workspace";
+import { WorkspaceError } from "../workspace";
 import { recordProjectEvent } from "./project-events";
 import {
   buildCompletionTrail,
@@ -28,6 +28,7 @@ import {
   readQuestPrerequisites,
 } from "./quest-prerequisites";
 import { openRunPredicate } from "./run-state";
+import { selectNextQuest } from "./next-quest";
 
 type Row = Record<string, unknown>;
 
@@ -159,16 +160,12 @@ export async function getProjectOverview(
   const snapshot = await sql.begin(
     "isolation level repeatable read read only",
     async (tx) => {
-      const [projects, milestones, quests, events, pendingReview] =
+      const [projects, milestones, quests, events, pendingReview, nextQuest] =
         await Promise.all([
           tx`SELECT * FROM projects WHERE id = ${id} AND owner_key='local'`,
           tx`SELECT * FROM project_milestones WHERE project_id = ${id} AND owner_key='local' ORDER BY position, id`,
           tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title,
-              r.id AS active_run_id,
-              (SELECT r_latest.status FROM agent_runs r_latest
-               WHERE r_latest.quest_id=q.id AND r_latest.owner_key='local'
-               ORDER BY r_latest.created_at DESC, r_latest.id DESC
-               LIMIT 1) AS latest_run_status
+              r.id AS active_run_id
           FROM quests q
           LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
           LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
@@ -196,6 +193,7 @@ export async function getProjectOverview(
                         ELSE 2 END,
                    q.updated_at DESC,q.id
           LIMIT 1`,
+          selectNextQuest(tx, id),
         ]);
       if (!projects[0]) return null;
       const mapped = quests.map(mapQuestRow);
@@ -217,11 +215,7 @@ export async function getProjectOverview(
                 "awaiting_approval" | "completed",
             }
           : null,
-        blockedQuestIds: new Set(
-          quests
-            .filter((row) => row.latest_run_status === "blocked")
-            .map((row) => String(row.id)),
-        ),
+        nextQuest,
       };
     },
   );
@@ -232,16 +226,13 @@ export async function getProjectOverview(
     quests: snapshot.quests,
     events: snapshot.events,
   };
-  const blockedQuestIds = snapshot.blockedQuestIds;
   const linkedSources = await getWorkspaceLibrary("project", id).catch(
     () => null,
   );
   const nextQuest =
-    view.project.state === "archived"
-      ? null
-      : nextActionableQuest(
-          view.quests.filter((quest) => !blockedQuestIds.has(quest.id)),
-        );
+    snapshot.nextQuest && view.project.state !== "archived"
+      ? snapshot.nextQuest
+      : null;
 
   return {
     ...view,
@@ -252,9 +243,9 @@ export async function getProjectOverview(
     },
     nextQuest: nextQuest
       ? {
-          id: nextQuest.id,
-          title: nextQuest.title,
-          status: nextQuest.status,
+          id: String(nextQuest.id),
+          title: String(nextQuest.title),
+          status: String(nextQuest.status) as QuestStatus,
         }
       : null,
     linkedSources: linkedSources?.items ?? null,

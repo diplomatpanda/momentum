@@ -112,7 +112,11 @@ export function StandaloneCapture({
       setOutbox(records);
       if (edited.current) return;
       const candidates = sharedFromAndroid
-        ? records.filter((record) => record.requestId === shareId)
+        ? records.filter(
+            (record) =>
+              record.requestId === shareId ||
+              record.originRequestId === shareId,
+          )
         : initialReview
           ? records.filter((record) => record.kind === "Review")
           : records;
@@ -323,12 +327,9 @@ export function StandaloneCapture({
 
   async function handOffShare(id: string) {
     if (!shareDraftId) return;
-    if (shareDraftId !== id) {
-      const url = new URL(window.location.href);
-      url.searchParams.set("draft", id);
-      window.history.replaceState(window.history.state, "", url);
-      setShareDraftId(id);
-    }
+    // Keep the original opaque handoff URL when a rejected draft is replaced.
+    // The replacement carries originRequestId so that URL can still reload it.
+    if (shareDraftId !== id) return;
     await removeShareDraft(shareDraftId).catch(() => undefined);
   }
 
@@ -345,11 +346,17 @@ export function StandaloneCapture({
       setStatus("Capture was rejected. Edit the draft and save again.");
       return;
     }
-    const id =
+    let id =
       rejectedDraft || !requestKey ? createCaptureRequestId() : requestKey;
     const previousRejectedId = rejectedDraft?.requestId;
     setRejectedDraft(null);
-    const record = { requestId: id, text, context: context || undefined, kind };
+    const record = {
+      requestId: id,
+      originRequestId: previousRejectedId ?? shareDraftId,
+      text,
+      context: context || undefined,
+      kind,
+    };
     setDraft((current) => ({ ...current, requestKey: id }));
     setSaving(true);
     setStatus(null);
@@ -358,6 +365,11 @@ export function StandaloneCapture({
     rememberUndoTarget(null);
     try {
       const outcome = await submitCapture(record);
+      if (outcome.requestId && outcome.requestId !== id) {
+        id = outcome.requestId;
+        record.requestId = id;
+        setDraft((current) => ({ ...current, requestKey: id }));
+      }
       if (outcome.status === "saved") {
         if (previousRejectedId && previousRejectedId !== id)
           await discardCaptureFromOutbox(previousRejectedId).catch(
