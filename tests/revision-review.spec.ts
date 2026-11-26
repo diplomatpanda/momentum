@@ -6,7 +6,7 @@ import { isLocalTestTarget } from "./local-test-target";
 test("compares immutable drafts and follows a citation to the supplied source version", async ({
   baseURL,
   page,
-}) => {
+}, testInfo) => {
   test.skip(
     !isLocalTestTarget(baseURL) ||
       !process.env.TEST_DATABASE_URL ||
@@ -60,8 +60,50 @@ test("compares immutable drafts and follows a citation to the supplied source ve
       page.getByRole("heading", { name: "Compare revision" }),
     ).toBeVisible();
     await expect(page.getByText(feedback, { exact: true })).toBeVisible();
+    const artifactFirst = page.locator(".simulation-artifact-first");
+    await expect(artifactFirst).toBeVisible();
+    expect(
+      await page.locator(".simulation-run-panel").evaluate((panel) => {
+        const artifact = panel.querySelector(".simulation-artifact-first");
+        const decisions = panel.querySelector(".sticky-decision-bar");
+        return Boolean(
+          artifact &&
+          decisions &&
+          artifact.compareDocumentPosition(decisions) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      }),
+    ).toBe(true);
+    await page.screenshot({
+      path: testInfo.outputPath("artifact-first-desktop.png"),
+      fullPage: false,
+    });
+    for (const viewport of [
+      { width: 320, height: 740 },
+      { width: 393, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.reload();
+      await expect(artifactFirst).toBeVisible();
+      await page.screenshot({
+        path: testInfo.outputPath(
+          `artifact-first-${viewport.width}x${viewport.height}.png`,
+        ),
+        fullPage: false,
+      });
+      const firstLine = await page
+        .locator(".simulation-artifact")
+        .first()
+        .boundingBox();
+      expect(firstLine).not.toBeNull();
+      expect(firstLine!.y + 24).toBeLessThanOrEqual(viewport.height);
+    }
     const before = page.getByRole("region", { name: "Original draft" });
     const after = page.getByRole("region", { name: "Revised draft" });
+    const originalDisclosure = page.getByTestId("original-draft-disclosure");
+    await expect(originalDisclosure).not.toHaveAttribute("open", "");
+    await originalDisclosure.locator("summary").click();
+    await expect(originalDisclosure).toHaveAttribute("open", "");
     await expect(before.locator(".simulation-artifact")).toHaveText(original);
     await expect(after.locator(".simulation-artifact")).toHaveText(revised);
     await expect(before.getByText(/Changes requested/)).toBeVisible();
