@@ -166,6 +166,12 @@ export function MovementReviewWorkspace({
     return () => window.clearTimeout(timer);
   }, [loadItems]);
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
   const item = items[index] ?? null;
   const pendingCount = items.length;
   const currentId = item?.id;
@@ -302,7 +308,7 @@ export function MovementReviewWorkspace({
             }),
           },
         );
-        setNotice("Restored to the review list.");
+        setNotice("Restored.");
         setArchivedItem(null);
         await loadItems();
         return;
@@ -351,11 +357,7 @@ export function MovementReviewWorkspace({
           label: kind === "quest" ? "Open task" : "Open " + kind,
         });
       }
-      setNotice(
-        action === "archive"
-          ? "Moved to the archive; it can be restored before the retention window ends."
-          : `Saved as ${action}.`,
-      );
+      setNotice(action === "archive" ? "Archived." : `Saved as ${action}.`);
       if (action === "archive") setArchivedItem(activeItem);
       setItems((current) =>
         current.filter((entry) => entry.id !== activeItem.id),
@@ -439,8 +441,9 @@ export function MovementReviewWorkspace({
 
       {(notice || error) && (
         <div
-          className={error ? "movement-review-error" : "movement-review-notice"}
+          className={error ? "movement-review-error" : "movement-review-toast"}
           role={error ? "alert" : "status"}
+          aria-atomic={error ? undefined : true}
         >
           {error ? (
             <span>{error}</span>
@@ -455,10 +458,12 @@ export function MovementReviewWorkspace({
               <span className="sr-only">{notice}</span>
             </>
           )}
-          {!error && conversionTarget && (
-            <Link href={conversionTarget.href}>{conversionTarget.label}</Link>
-          )}
         </div>
+      )}
+      {!error && conversionTarget && (
+        <p className="movement-review-conversion-link">
+          <Link href={conversionTarget.href}>{conversionTarget.label}</Link>
+        </p>
       )}
 
       {item && !loading && (

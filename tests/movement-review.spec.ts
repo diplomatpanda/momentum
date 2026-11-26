@@ -309,12 +309,11 @@ test.describe("Movement review", () => {
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(page.getByText("Next garden note")).toBeVisible();
     const completion = page.getByRole("status");
+    await expect(completion).toHaveClass("movement-review-toast");
     await expect(
       completion.locator(".movement-review-complete-mark"),
     ).toHaveText("✓");
-    await expect(completion.getByText(/Moved to the archive/i)).toHaveClass(
-      "sr-only",
-    );
+    await expect(completion.getByText("Archived.")).toHaveClass("sr-only");
     await expect(completion.getByText(/30-day retention/i)).toHaveCount(0);
     const actionRail = page.getByRole("group", { name: "Review actions" });
     await expect(
@@ -339,15 +338,18 @@ test.describe("Movement review", () => {
         )
         .toBe(true);
     }
+    await expect(completion).toHaveCount(0);
+    await expect(
+      actionRail.getByRole("button", { name: "Undo archive" }),
+    ).toBeVisible();
     await actionRail.getByRole("button", { name: "Undo archive" }).click();
     await expect(page.getByText("Garden notes")).toBeVisible();
     const restored = page.getByRole("status");
+    await expect(restored).toHaveClass("movement-review-toast");
     await expect(restored.locator(".movement-review-complete-mark")).toHaveText(
       "✓",
     );
-    await expect(
-      restored.getByText("Restored to the review list."),
-    ).toHaveClass("sr-only");
+    await expect(restored.getByText("Restored.")).toHaveClass("sr-only");
   });
 
   test("omits Keep while retaining Defer and three status filters", async ({
