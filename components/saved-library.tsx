@@ -265,12 +265,7 @@ export function SavedLibrary() {
       page.loadMoreError
     )
       return;
-    const index = page.items.findIndex((item) => item.id === returnPosition.id);
-    if (
-      index < 0 &&
-      page.nextCursor &&
-      page.items.length < returnPosition.minimumItems
-    ) {
+    if (page.nextCursor && page.items.length < returnPosition.minimumItems) {
       void loadMore();
       return;
     }
@@ -279,12 +274,15 @@ export function SavedLibrary() {
         '[data-library-card-id="' + CSS.escape(returnPosition.id) + '"]',
       );
       const header = libraryHeaderOffset();
-      const top = Math.min(
-        Math.max(returnPosition.top ?? header, header),
-        Math.max(header, innerHeight - 80),
-      );
+      const top =
+        returnPosition.restoreFocus === false
+          ? returnPosition.top
+          : Math.min(
+              Math.max(returnPosition.top ?? header, header),
+              Math.max(header, innerHeight - 80),
+            );
       const y =
-        card && typeof returnPosition.top === "number"
+        card && typeof top === "number"
           ? window.scrollY + card.getBoundingClientRect().top - top
           : returnPosition.y;
       window.scrollTo({ top: y, behavior: "auto" });
@@ -322,7 +320,7 @@ export function SavedLibrary() {
             id,
             y: window.scrollY,
             top,
-            minimumItems: index + 1,
+            minimumItems: page.items.length,
             path: viewPath,
             restoreFocus,
           } satisfies LibraryPosition),
