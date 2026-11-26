@@ -235,7 +235,7 @@ test.describe("M10 capture recovery", () => {
       "Capture was rejected",
     );
     await page.getByLabel("What did you find?").fill("Corrected share");
-    await page.getByRole("button", { name: "Save to Library" }).click();
+    await page.getByRole("button", { name: "Retry save" }).click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
     );
