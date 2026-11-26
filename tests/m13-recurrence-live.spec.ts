@@ -34,6 +34,7 @@ function addDays(value: string, amount: number) {
 
 async function createTemplateThroughUi(page: Page, name: string) {
   await page.goto("/quests");
+  await page.getByText("Planning tools", { exact: true }).click();
   await page.getByRole("button", { name: "New project template" }).click();
   const dialog = page.getByRole("dialog");
   await expect(

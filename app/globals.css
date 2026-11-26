@@ -977,6 +977,41 @@ dialog.dialog::backdrop {
   font-weight: 700;
 }
 
+.success-toast {
+  position: fixed;
+  z-index: 120;
+  top: calc(5.5rem + env(safe-area-inset-top));
+  left: 50%;
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  place-items: center;
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--green);
+  box-shadow: 0 8px 24px #08081666;
+  pointer-events: none;
+}
+
+.sticky-decision-bar {
+  position: sticky;
+  top: 85px;
+  z-index: 10;
+  background: var(--surface-2);
+}
+
+html:has(.sticky-decision-bar:not([hidden] *)) {
+  scroll-padding-top: 175px;
+}
+
+@media (max-width: 640px) {
+  .sticky-decision-bar {
+    top: 65px;
+  }
+}
+
 @media (max-width: 1099px) {
   html:has(.bottom-nav) {
     scroll-padding-bottom: calc(82px + env(safe-area-inset-bottom));

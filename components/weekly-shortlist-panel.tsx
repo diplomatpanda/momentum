@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Quest, Workspace } from "../lib/workspace";
+import { SuccessToast, useSuccessToast } from "./success-toast";
 import {
   localCivilDate,
   type WeeklySuggestion,
@@ -31,6 +32,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
   const pristineRef = useRef<string[]>([]);
   const [selected, setSelected] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [success, showSuccess] = useSuccessToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const operation = useRef<"loading" | "saving" | null>(null);
@@ -181,7 +183,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       setPristine(nextPristine);
       draftRef.current = nextPristine;
       setDraft(nextPristine);
-      setNotice("Weekly list saved.");
+      showSuccess("Weekly list saved.");
     } catch (error) {
       setNotice(
         error instanceof Error
@@ -208,24 +210,25 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
             A small ordered list for the week of {week?.weekStart ?? "…"}.
           </p>
         </div>
-        <div className="workspace-actions">
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => void load()}
-            disabled={loading || saving}
-          >
-            Refresh
-          </button>
-          <button
-            className="primary-button"
-            type="button"
-            onClick={() => void save()}
-            disabled={!week || loading || saving}
-          >
-            {saving ? "Saving…" : "Save list"}
-          </button>
-        </div>
+      </div>
+      <SuccessToast message={success} />
+      <div className="workspace-actions sticky-decision-bar weekly-save-bar">
+        <button
+          className="secondary-button"
+          type="button"
+          onClick={() => void load()}
+          disabled={loading || saving}
+        >
+          Refresh
+        </button>
+        <button
+          className="primary-button"
+          type="button"
+          onClick={() => void save()}
+          disabled={!week || loading || saving}
+        >
+          {saving ? "Saving…" : "Save list"}
+        </button>
       </div>
       {notice && (
         <p className="workspace-notice" role="alert">
