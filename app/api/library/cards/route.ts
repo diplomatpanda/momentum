@@ -1,0 +1,119 @@
+import { createHash } from "node:crypto";
+import { libraryUnavailable } from "../../../../lib/db/http";
+import {
+  listLibraryCardRows,
+  type ContentItemStatusFilter,
+  type LibraryCardPosition,
+} from "../../../../lib/db/library";
+import type { LibraryCardPage } from "../../../../lib/library-cards";
+import type { LibraryContentKind } from "../../../../lib/library-kinds";
+import { readableLibraryExcerpt } from "../../../../lib/library-text";
+import { normalizeTags, TagValidationError } from "../../../../lib/tags";
+
+export const dynamic = "force-dynamic";
+
+function cursorPosition(
+  value: string,
+  key: string,
+): LibraryCardPosition | null {
+  if (!/^[\w-]{1,512}$/.test(value)) return null;
+  try {
+    const cursor = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+    if (
+      cursor?.key === key &&
+      [0, 1, 2].includes(cursor.rank) &&
+      typeof cursor.updated === "string" &&
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(cursor.updated) &&
+      Number.isFinite(Date.parse(cursor.updated)) &&
+      typeof cursor.id === "string" &&
+      /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(cursor.id)
+    ) {
+      return { rank: cursor.rank, updated: cursor.updated, id: cursor.id };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export async function GET(request: Request) {
+  const params = new URL(request.url).searchParams;
+  const query = (params.get("q") ?? "").trim();
+  const requestedStatus = params.get("status") ?? "active";
+  const requestedKind = params.get("kind");
+  const kinds = new Map<string, LibraryContentKind>([
+    ["note", "Note"],
+    ["link", "Link"],
+    ["review", "Review"],
+  ]);
+  if (!["active", "archived", "all"].includes(requestedStatus))
+    return Response.json(
+      { error: "Choose active, archived or all." },
+      { status: 400 },
+    );
+  const statusFilter = requestedStatus as ContentItemStatusFilter;
+  const kind = requestedKind === null ? undefined : kinds.get(requestedKind);
+  if (requestedKind !== null && !kind)
+    return Response.json(
+      { error: "Choose note, link or review." },
+      { status: 400 },
+    );
+
+  try {
+    const rawTag = params.get("tag");
+    const tag = rawTag === null ? undefined : normalizeTags([rawTag])[0];
+    if (rawTag !== null && !tag)
+      return Response.json(
+        { error: "Tag must not be empty." },
+        { status: 400 },
+      );
+    const key = createHash("sha256")
+      .update(JSON.stringify([query, statusFilter, kind, tag]))
+      .digest("base64url");
+    const cursor = params.get("cursor");
+    const after = cursor === null ? undefined : cursorPosition(cursor, key);
+    if (after === null)
+      return Response.json(
+        { error: "This page no longer matches the Library filters." },
+        { status: 400 },
+      );
+
+    const rows = await listLibraryCardRows(
+      { query, kind, statusFilter, tag },
+      after,
+    );
+    const page = rows.slice(0, 25);
+    const last = rows.length > page.length ? page.at(-1) : undefined;
+    const response: LibraryCardPage = {
+      items: page.map(
+        ({ id, title, kind, status, updatedAt, body, tags, source }) => ({
+          id,
+          title,
+          kind: kind as LibraryContentKind,
+          status: status as "active" | "archived",
+          updatedAt: updatedAt.toISOString(),
+          excerpt: readableLibraryExcerpt(body, 360),
+          tags,
+          ...(source ? { source } : {}),
+        }),
+      ),
+      nextCursor: last
+        ? Buffer.from(
+            JSON.stringify({
+              key,
+              rank: last.rank,
+              updated: last.updated,
+              id: last.id,
+            }),
+          ).toString("base64url")
+        : null,
+    };
+    return Response.json(response, {
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch (error) {
+    if (error instanceof TagValidationError)
+      return Response.json({ error: error.message }, { status: 400 });
+    return libraryUnavailable();
+  }
+}

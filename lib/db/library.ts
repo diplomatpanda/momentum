@@ -88,6 +88,82 @@ function matchesText(pattern: string) {
   );
 }
 
+type LibraryMatch = {
+  query?: string;
+  statusFilter?: ContentItemStatusFilter;
+  kind?: LibraryContentKind;
+  tag?: string;
+};
+
+function libraryMatch(options: LibraryMatch) {
+  const query = options.query?.trim() ?? "";
+  const pattern = literalPattern(query);
+  return {
+    conditions: [
+      options.statusFilter && options.statusFilter !== "all"
+        ? eq(contentItems.status, options.statusFilter)
+        : undefined,
+      query ? matchesText(pattern) : undefined,
+      options.kind ? eq(contentItems.kind, options.kind) : undefined,
+      options.tag
+        ? sql`${contentItems.tags} @> ARRAY[${options.tag}]::text[]`
+        : undefined,
+    ],
+    rank: query
+      ? sql<number>`CASE
+          WHEN lower(${contentItems.title}) = lower(${query})
+            OR coalesce(${contentItems.originalUrl}, '') = ${query} THEN 0
+          WHEN ${contentItems.title} ILIKE ${pattern} ESCAPE '\\' THEN 1
+          ELSE 2
+        END`
+      : sql<number>`0::integer`,
+  };
+}
+
+export type LibraryCardPosition = { rank: number; updated: string; id: string };
+
+export async function listLibraryCardRows(
+  options: LibraryMatch,
+  after?: LibraryCardPosition,
+) {
+  const { db } = getDb();
+  const { conditions, rank } = libraryMatch(options);
+  const ranked = Boolean(options.query);
+  const older = after
+    ? sql`(${contentItems.updatedAt} < ${after.updated}::timestamptz OR
+      (${contentItems.updatedAt} = ${after.updated}::timestamptz AND ${contentItems.id} > ${after.id}::uuid))`
+    : undefined;
+  return db
+    .select({
+      id: contentItems.id,
+      title: contentItems.title,
+      kind: contentItems.kind,
+      status: contentItems.status,
+      tags: contentItems.tags,
+      updatedAt: contentItems.updatedAt,
+      updated: sql<string>`to_char(${contentItems.updatedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+      rank,
+      body: sql<string>`coalesce(${contentItems.userComment}, ${contentItems.body})`,
+      source: sql<string | null>`left(${contentItems.originalUrl}, 512)`,
+    })
+    .from(contentItems)
+    .where(
+      and(
+        eq(contentItems.ownerKey, "local"),
+        ...conditions,
+        after && ranked
+          ? sql`(${rank} > ${after.rank} OR (${rank} = ${after.rank} AND ${older}))`
+          : older,
+      ),
+    )
+    .orderBy(
+      ...(ranked ? [rank] : []),
+      desc(contentItems.updatedAt),
+      contentItems.id,
+    )
+    .limit(26);
+}
+
 export async function listContentItems(
   query?: string,
   statusFilter: ContentItemStatusFilter = "active",
@@ -109,44 +185,18 @@ export async function listContentItems(
 }
 
 /** Search with database-side ranking and a small look-ahead for the cap flag. */
-export async function searchContentItems(options: {
-  query?: string;
-  statusFilter?: ContentItemStatusFilter;
-  kind?: LibraryContentKind;
-  tag?: string;
-  limit?: number;
-}) {
+export async function searchContentItems(
+  options: LibraryMatch & { limit?: number },
+) {
   const { db } = getDb();
-  const query = options.query?.trim() ?? "";
-  const pattern = literalPattern(query);
-  const status =
-    options.statusFilter === "all" || !options.statusFilter
-      ? undefined
-      : eq(contentItems.status, options.statusFilter);
-  const rank = query
-    ? sql<number>`CASE
-        WHEN lower(${contentItems.title}) = lower(${query})
-          OR coalesce(${contentItems.originalUrl}, '') = ${query} THEN 0
-        WHEN ${contentItems.title} ILIKE ${pattern} ESCAPE '\\' THEN 1
-        ELSE 2
-      END`
-    : sql<number>`0`;
-  const order = query
+  const { conditions, rank } = libraryMatch(options);
+  const order = options.query?.trim()
     ? ([rank, desc(contentItems.updatedAt), contentItems.id] as const)
     : ([desc(contentItems.updatedAt), contentItems.id] as const);
   const rows = await db
     .select()
     .from(contentItems)
-    .where(
-      and(
-        status,
-        query ? matchesText(pattern) : undefined,
-        options.kind ? eq(contentItems.kind, options.kind) : undefined,
-        options.tag
-          ? sql`${contentItems.tags} @> ARRAY[${options.tag}]::text[]`
-          : undefined,
-      ),
-    )
+    .where(and(...conditions))
     .orderBy(...order)
     .limit(options.limit ?? 11);
   return rows;
