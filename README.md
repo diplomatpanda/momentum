@@ -24,7 +24,7 @@ Use **Suggest tags and projects** to review the information sent to DeepSeek thr
 
 ## Open preserved Obsidian files
 
-Open **Library → Obsidian originals** to find a preserved file by its
+Open **Library → More in Library → Obsidian originals** to find a preserved file by its
 name, path, or family. Read a text preview or download the exact original.
 When a file already has a canonical record, open that record from the
 original's detail page. The copy is read-only. Keep the Obsidian vault for
@@ -36,7 +36,7 @@ describes publication and recovery.
 ## Review a saved collection
 
 In a Library item, open **Edit** to set its Stage and optional Priority.
-Open **Library → Collections**, select a collection, and preview a rule to
+Open **Library → More in Library → Collections**, select a collection, and use **Edit rule** to preview a rule to
 match a Stage and sort by Priority. Save the reviewed rule, then use
 **Refresh** to update its list. Manually pinned items stay first. Review
 decisions stay with their canonical items, including when an item leaves
@@ -44,11 +44,9 @@ the filter and returns later.
 
 ## Work through a review list
 
-Open **Quick actions → Start reviewing** on Hideout or open **Movement →
-Review**. Choose **Copy an Obsidian list** to select an ordered note from Obsidian
-originals, preview the entries, and copy it into Momentum. Capture a note
-or link as **Review** to add it to the Review inbox. Review items also appear
-in Library and global Search.
+Open **Quick actions → Start reviewing** on Hideout or **Library → Review items
+→ Start reviewing**. Capture a note or link as **Review** to add it to the
+queue. Review items also appear in Library and global Search.
 
 Read the item and its inline text preview, then defer it or turn it into a
 saved note, task, or project. Item status appears above its title. Actions and
@@ -64,17 +62,17 @@ Use the private HTTPS address from the Unraid runbook and trust the verified pub
 
 ## Read selected work offline
 
-On the private HTTPS address, open a project or quest and choose **Pin for offline**. Open **Offline work** from Capture to read the copy on that browser after disconnecting. The reader shows when each copy was last checked. Reconnect and choose **Refresh copy** for the latest data. **Remove copy** and **Clear pinned copies** free local storage without changing workspace records or queued captures.
+On the private HTTPS address, open a project or quest and choose **Pin for offline**. Open **Offline work** from Capture to read the copy on that browser after disconnecting. The reader shows when each copy was last checked. Reconnect and choose **Refresh copy** on the selected record for the latest data. If refresh fails, the existing copy is still readable. **Remove copy** and **Clear pinned copies** free local storage without changing workspace records or queued captures.
 
 ## Work on projects and quests
 
-Open **Quests** to create a project or a quest. A quest can also stand on its own. Set the project state and append milestones from the project detail. Move a quest through Ready, In progress, Review, and Done. Use a blocker reason to flag what is holding it up. Archive a project to hide it and its quests. The project detail can restore the previous state and all its quests.
+Open **Quests** to create a project or a quest. Use **Board** for status lanes or the task list, **Weekly** for your ordered shortlist, **Projects** for project details, and **Portfolio** for planning across projects. A quest can also stand on its own. Set the project state and append milestones from the project detail. Move a quest through Ready, In progress, Review, and Done. Use a blocker reason to flag what is holding it up. Archive a project to hide it and its quests. The project detail can restore the previous state and all its quests.
 
 Open a project or quest to link active Library items. A saved item lists the records that use it. **Make quest** creates one quest with a permanent reference to that item. The source and quest stay linked when the quest changes projects. Ordinary references can be removed separately.
 
 Open the project from Quests or the milestone trail in Hideout to see its goal, state, progress, and linked Library items. Use **Save checkpoint** to keep your last decision and next action. The Resume section shows those notes, recent project events, and a ready or in-progress quest you can act on. Use **Resume project** to return a paused project to Active. If the project changed while you were editing a checkpoint, compare the latest saved text with your draft before choosing **Save my checkpoint**.
 
-Open **Quests → Recurrence** to preview dates from a project or quest template.
+Open **Quests → Planning tools → Recurrence** to preview dates from a project or quest template.
 Review and confirm one date to create its workspace records. Skip or reschedule
 from the same page, and use its history to open the generated work.
 

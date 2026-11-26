@@ -5,10 +5,12 @@ import {
   clearOfflineSnapshots,
   listOfflineSnapshots,
   OfflineSnapshotClientError,
+  refreshOfflineSnapshot,
   removeOfflineSnapshot,
 } from "../lib/offline-snapshots";
 import type { StoredOfflineSnapshot } from "../lib/offline-snapshot-contract";
 import { workspaceLabel } from "../lib/workspace";
+import { SuccessToast, useSuccessToast } from "./success-toast";
 
 const dateFormat = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
@@ -24,6 +26,8 @@ export function OfflineReader() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [successMessage, showSuccess] = useSuccessToast();
+  const [refreshing, setRefreshing] = useState(false);
   const [online, setOnline] = useState(() =>
     typeof navigator === "undefined" ? true : navigator.onLine !== false,
   );
@@ -97,6 +101,40 @@ export function OfflineReader() {
     }
   }
 
+  async function refreshSelected() {
+    if (!selected || !online || refreshing) return;
+    setRefreshing(true);
+    setError(null);
+    showSuccess(null);
+    try {
+      const next = await refreshOfflineSnapshot(selected.kind, selected.id);
+      if (!next) {
+        await load();
+        setError(
+          "This offline copy is no longer pinned. Pin it again while connected.",
+        );
+        return;
+      }
+      setRecords((current) =>
+        current.map((record) =>
+          record.kind === next.kind && record.id === next.id ? next : record,
+        ),
+      );
+      showSuccess("Offline copy refreshed.");
+    } catch (cause) {
+      // Refresh failures deliberately keep the last good copy. Reload the
+      // local index so its stale marker is visible without losing the record.
+      await load();
+      setError(
+        cause instanceof OfflineSnapshotClientError
+          ? cause.message
+          : "Refresh failed. The previous offline copy is still available.",
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   return (
     <main className="offline-reader workspace-shell">
       <header className="workspace-heading">
@@ -127,6 +165,7 @@ export function OfflineReader() {
           {error}
         </p>
       )}
+      <SuccessToast message={successMessage} />
       {loading ? (
         <div className="workspace-empty">
           <p>Reading this device…</p>
@@ -173,6 +212,8 @@ export function OfflineReader() {
             <OfflineCopyView
               record={selected}
               online={online}
+              refreshing={refreshing}
+              onRefresh={refreshSelected}
               onRemove={removeSelected}
             />
           )}
@@ -185,10 +226,14 @@ export function OfflineReader() {
 function OfflineCopyView({
   record,
   online,
+  refreshing,
+  onRefresh,
   onRemove,
 }: {
   record: StoredOfflineSnapshot;
   online: boolean;
+  refreshing: boolean;
+  onRefresh: () => Promise<void>;
   onRemove: () => Promise<void>;
 }) {
   const project = record.project;
@@ -208,13 +253,24 @@ function OfflineCopyView({
         Captured {dateFormat.format(new Date(record.capturedAt))} ·{" "}
         {isStale(record, online) ? "Stale" : "Saved copy"}
       </p>
-      <button
-        className="secondary-button"
-        type="button"
-        onClick={() => void onRemove()}
-      >
-        Remove copy
-      </button>
+      <div className="workspace-actions">
+        <button
+          className="secondary-button"
+          type="button"
+          disabled={!online || refreshing}
+          onClick={() => void onRefresh()}
+        >
+          {refreshing ? "Refreshing…" : "Refresh copy"}
+        </button>
+        <button
+          className="secondary-button"
+          type="button"
+          disabled={refreshing}
+          onClick={() => void onRemove()}
+        >
+          Remove copy
+        </button>
+      </div>
       {project && (
         <div>
           <p>{project.description || "No project description."}</p>

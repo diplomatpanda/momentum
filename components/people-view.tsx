@@ -2054,9 +2054,18 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
             them.
           </p>
         </div>
-        <button className="primary-button" type="button" onClick={beginCreate}>
-          Add person
-        </button>
+        <div className="people-intro-actions">
+          <Link className="secondary-button" href="#next-action-title">
+            Follow-ups
+          </Link>
+          <button
+            className="primary-button"
+            type="button"
+            onClick={beginCreate}
+          >
+            Add person
+          </button>
+        </div>
       </div>
       <FollowUpPanel />
       {editor && (

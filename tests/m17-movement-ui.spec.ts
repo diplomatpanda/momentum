@@ -151,6 +151,29 @@ test.describe("M17 Movement responsive workspace", () => {
     expect(requestBodies[0].requestId).toBe(requestBodies[1].requestId);
   });
 
+  test("keeps each mode draft and reports selected evidence count", async ({
+    page,
+  }) => {
+    await mockMovementApis(page);
+    await page.goto("/movement");
+    await page.getByLabel("Question").fill("Keep this Guide draft");
+    await page.getByLabel("Garden checkpoint").check();
+    await expect(
+      page.getByText("Available bounded context · 1 selected"),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Briefing", exact: true }).click();
+    await page
+      .getByLabel("Briefing question (optional)")
+      .fill("Keep this Briefing draft");
+    await page.getByRole("button", { name: "Guide", exact: true }).click();
+
+    await expect(page.getByLabel("Question")).toHaveValue(
+      "Keep this Guide draft",
+    );
+    await expect(page.getByLabel("Garden checkpoint")).toBeChecked();
+  });
+
   test("rotates request IDs for new preflight sends", async ({ page }) => {
     await mockMovementApis(page);
     const ids: string[] = [];

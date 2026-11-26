@@ -61,7 +61,7 @@ async function removeFixtures(
 
 async function openPortfolio(page: Page) {
   const portfolio = page.getByRole("region", { name: "Portfolio planning" });
-  await page.goto("/quests");
+  await page.goto("/quests?view=portfolio");
   await expect(
     portfolio.getByRole("heading", { name: "Portfolio planning" }),
   ).toBeVisible();
@@ -100,9 +100,7 @@ test.describe("M13 portfolio UI", () => {
       const end = group.getByLabel(`${questTitle} target end`);
       const nav = page.getByRole("navigation", { name: "Main navigation" });
       await expect(
-        page
-          .getByRole("region", { name: "Weekly quests" })
-          .getByRole("button", { name: `Add ${questTitle}`, exact: true }),
+        page.getByRole("link", { name: "Weekly", exact: true }),
       ).toBeVisible();
       for (const width of [320, 393, 768, 1024, 1366]) {
         await test.step(`${width}px`, async () => {
@@ -228,8 +226,8 @@ test.describe("M13 portfolio UI", () => {
         .getByRole("button", { name: /Save selected \(1\)/ })
         .click();
       await expect(
-        portfolio.locator(".portfolio-review-bar [role=status]"),
-      ).toContainText("1 change saved.");
+        portfolio.getByText("1 change saved.", { exact: true }),
+      ).toHaveAttribute("role", "status");
       const [eventCount] = await sql`
         SELECT count(*)::int AS count
         FROM project_events

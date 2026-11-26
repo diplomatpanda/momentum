@@ -273,3 +273,10 @@
     flex-direction: column;
   }
 }
+.home-rail {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.next-quest-card h3 {
+  overflow-wrap: anywhere;
+}

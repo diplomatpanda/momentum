@@ -202,6 +202,7 @@ try {
       "--test",
       "tests/m25-guide-people-policy.test.mjs",
       "tests/m25-guide-people-live.test.mjs",
+      "tests/library-text.test.mjs",
       "tests/movement-review-import.test.mjs",
       "tests/movement-review-reader.test.mjs",
       "tests/movement-review-assistant-contract.test.mjs",

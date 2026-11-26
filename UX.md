@@ -8,6 +8,18 @@ Desktop: sidebar with Hideout, Quests, Crew, Library; top search, quick capture.
 
 `Ctrl/Cmd+K` → universal search; `Esc` closes dialogs; capture accessible from every screen. The only required capture field is text/URL; optional context and destination are collapsed. No required title or category. Successful capture saves immediately and provides unobtrusive feedback with an undo path for reversible actions.
 
+## App-wide design rules
+
+1. Start with the task. Put the content or control people came for first.
+2. Give each screen a clear focus. Show one record at a time for a sequential decision and use status badges for meaningful states.
+3. Bring context to the point of use. Show useful saved excerpts and keep setup and tools in clearly labeled disclosures.
+4. Use short labels that name the action or outcome. Preview consequential changes before confirmation.
+5. Keep frequent controls within reach. Give long decision workflows a sticky action area with visible focus and touch targets.
+6. Show progress once. Keep navigation separate from decisions and make the ends of a sequence clear.
+7. Match feedback to the outcome. Use a brief checkmark with a screen reader announcement for routine success. Keep errors, pending states and approvals readable where the user can act.
+8. Keep recovery and follow-up available. Undo, retry, and links to created records should outlast a toast.
+9. Design for the narrowest viewport. Allow wrapping where needed and keep content and focus clear of sticky controls and app navigation.
+
 ## Hideout
 
 1. Short heading and no marketing introduction.
@@ -23,6 +35,8 @@ Desktop: sidebar with Hideout, Quests, Crew, Library; top search, quick capture.
 7. Empty state shows one capture affordance plus one create-project action. No task pressure.
 
 ## Quests / Projects
+
+- Quests opens on Board, with its project filter and Board/List controls above the tasks. Weekly, Projects and Portfolio have their own addressable views. Open Planning tools for Templates and Recurrence.
 
 - Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button.
 - Task board: Ready, In progress, Review, Done; list view toggle. Keyboard and touch navigation supported; drag/drop is not necessary for first release.

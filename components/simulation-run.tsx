@@ -1114,6 +1114,52 @@ export function SimulationRun({ runId }: { runId: string }) {
           ? "Simulated demo only. This run is inert and cannot call external tools."
           : "Harness execution is restricted to the approved scope and remains subject to review."}
       </p>
+      <div className="simulation-actions simulation-run-actions sticky-decision-bar">
+        {isActive && (
+          <ActionButton
+            label={
+              run.cancellationRequestedAt
+                ? "Cancellation requested"
+                : "Cancel run"
+            }
+            onClick={() => void command("cancel")}
+            disabled={pending || Boolean(run.cancellationRequestedAt)}
+          />
+        )}
+        {isReview && (
+          <>
+            <ActionButton
+              label="Accept result"
+              onClick={() => void command("accept")}
+              disabled={pending}
+            />
+            <ActionButton
+              label="Request changes"
+              onClick={() =>
+                setRevisionOpener(document.activeElement as HTMLElement)
+              }
+              disabled={pending}
+            />
+          </>
+        )}
+        {recovery?.nextAction === "retry" && (
+          <ActionButton
+            label={run.simulated ? "Retry simulation" : "Retry execution"}
+            onClick={() => {
+              retryButton.current = document.activeElement as HTMLElement;
+              setRetryOpener(retryButton.current);
+            }}
+            disabled={pending}
+          />
+        )}
+        {isReview && (
+          <ActionButton
+            label="Discard result"
+            onClick={() => void command("discard")}
+            disabled={pending}
+          />
+        )}
+      </div>
       {run.goal && (
         <div className="simulation-run-card">
           <h2>Goal</h2>
@@ -1363,52 +1409,6 @@ export function SimulationRun({ runId }: { runId: string }) {
           {error}
         </p>
       )}
-      <div className="simulation-actions simulation-run-actions">
-        {isActive && (
-          <ActionButton
-            label={
-              run.cancellationRequestedAt
-                ? "Cancellation requested"
-                : "Cancel run"
-            }
-            onClick={() => void command("cancel")}
-            disabled={pending || Boolean(run.cancellationRequestedAt)}
-          />
-        )}
-        {isReview && (
-          <>
-            <ActionButton
-              label="Accept result"
-              onClick={() => void command("accept")}
-              disabled={pending}
-            />
-            <ActionButton
-              label="Request changes"
-              onClick={() =>
-                setRevisionOpener(document.activeElement as HTMLElement)
-              }
-              disabled={pending}
-            />
-          </>
-        )}
-        {recovery?.nextAction === "retry" && (
-          <ActionButton
-            label={run.simulated ? "Retry simulation" : "Retry execution"}
-            onClick={() => {
-              retryButton.current = document.activeElement as HTMLElement;
-              setRetryOpener(retryButton.current);
-            }}
-            disabled={pending}
-          />
-        )}
-        {isReview && (
-          <ActionButton
-            label="Discard result"
-            onClick={() => void command("discard")}
-            disabled={pending}
-          />
-        )}
-      </div>
       {revisionOpener && assignment && (
         <AssignmentDialog
           opener={revisionOpener}

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { readableLibraryExcerpt } from "../lib/library-text";
+import { SuccessToast, useSuccessToast } from "./success-toast";
 
 type DiscoverItem = {
   id: string;
@@ -21,6 +23,7 @@ export function LibraryDiscover() {
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [success, showSuccess] = useSuccessToast();
 
   async function load() {
     setLoading(true);
@@ -47,6 +50,7 @@ export function LibraryDiscover() {
     if (!item || pending) return;
     setPending(true);
     setMessage(null);
+    showSuccess(null);
     try {
       const response = await fetch("/api/library/discover", {
         method: "POST",
@@ -63,7 +67,16 @@ export function LibraryDiscover() {
       setItem(result.item);
       if (result.quest)
         router.push(`/quests/${encodeURIComponent(result.quest.id)}`);
-      else router.refresh();
+      else {
+        showSuccess(
+          name === "archive"
+            ? "Archived."
+            : name === "kept"
+              ? "Kept."
+              : "Skipped.",
+        );
+        router.refresh();
+      }
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -77,6 +90,7 @@ export function LibraryDiscover() {
 
   return (
     <section className="discover-card" aria-labelledby="discover-title">
+      <SuccessToast message={success} />
       <div>
         <h2 id="discover-title">Suggested item</h2>
         {loading ? (
@@ -90,9 +104,8 @@ export function LibraryDiscover() {
             </p>
             <h3>{item.title}</h3>
             <p>
-              {(item.userComment || item.previewExcerpt || item.body).slice(
-                0,
-                800,
+              {readableLibraryExcerpt(
+                item.userComment || item.previewExcerpt || item.body,
               )}
             </p>
             <div className="discover-actions">
@@ -100,7 +113,7 @@ export function LibraryDiscover() {
                 className="secondary-button"
                 href={`/library/${encodeURIComponent(item.id)}`}
               >
-                Explore
+                Open item
               </Link>
               <button
                 className="secondary-button"
@@ -118,22 +131,27 @@ export function LibraryDiscover() {
               >
                 Skip 7 days
               </button>
-              <button
-                className="secondary-button"
-                type="button"
-                onClick={() => void action("archive")}
-                disabled={pending}
-              >
-                Archive
-              </button>
-              <button
-                className="secondary-button"
-                type="button"
-                onClick={() => void action("quest")}
-                disabled={pending}
-              >
-                Make quest
-              </button>
+              <details className="discover-more-actions">
+                <summary>More actions</summary>
+                <div>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={() => void action("archive")}
+                    disabled={pending}
+                  >
+                    Archive
+                  </button>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={() => void action("quest")}
+                    disabled={pending}
+                  >
+                    Create quest
+                  </button>
+                </div>
+              </details>
             </div>
           </>
         ) : (

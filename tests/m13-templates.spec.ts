@@ -340,6 +340,7 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
   try {
     await page.setViewportSize({ width: 1366, height: 900 });
     await page.goto("/quests");
+    await page.getByText("Planning tools", { exact: true }).click();
     await page
       .getByRole("button", { name: "New quest template", exact: true })
       .click();
@@ -508,6 +509,7 @@ test("stale template preview offers refresh before any saved apply", async ({
   };
   try {
     await page.goto("/quests");
+    await page.getByText("Planning tools", { exact: true }).click();
     const card = page.getByRole("article").filter({ hasText: title });
     await card
       .getByRole("button", { name: `Preview and apply ${title}` })
@@ -652,6 +654,7 @@ test("template apply replays every request identity after a lost response", asyn
   });
   try {
     await page.goto("/quests");
+    await page.getByText("Planning tools", { exact: true }).click();
     const card = page.getByRole("article").filter({ hasText: title });
     await card
       .getByRole("button", { name: `Preview and apply ${title}` })
@@ -667,6 +670,7 @@ test("template apply replays every request identity after a lost response", asyn
     await expect(preview).toHaveCount(0);
     previewUnavailable = true;
     await page.goto("/quests");
+    await page.getByText("Planning tools", { exact: true }).click();
     const reopen = page.getByRole("button", {
       name: "Reopen exact apply",
       exact: true,
@@ -750,6 +754,7 @@ test("malformed persisted template intent is cleared without resubmission", asyn
     );
   });
   await page.goto("/quests");
+  await page.getByText("Planning tools", { exact: true }).click();
   await expect(
     page.getByText(
       "A saved template apply intent was invalid and has been cleared.",

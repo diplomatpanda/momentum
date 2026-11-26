@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { requestId } from "./camp";
+import { SuccessToast, useSuccessToast } from "./success-toast";
 import {
   applyPortfolioBatchResult,
   buildPortfolioOperations,
@@ -45,6 +46,7 @@ export function PortfolioPanel({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [message, setMessage] = useState("");
+  const [success, showSuccess] = useSuccessToast();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const batchRequestId = useRef<string | null>(null);
@@ -171,13 +173,14 @@ export function PortfolioPanel({
           id: item.id,
         })),
       );
-      setMessage(
-        body.outcome === "partial"
-          ? `${body.applied.length} change${body.applied.length === 1 ? "" : "s"} saved. Review ${body.conflicts.length} conflict${body.conflicts.length === 1 ? "" : "s"}.`
-          : body.outcome === "conflict"
-            ? "No changes were saved. Review the conflicts below."
-            : `${body.applied.length} change${body.applied.length === 1 ? "" : "s"} saved.`,
-      );
+      const saved = `${body.applied.length} change${body.applied.length === 1 ? "" : "s"} saved.`;
+      if (body.outcome === "partial")
+        setMessage(
+          `${saved} Review ${body.conflicts.length} conflict${body.conflicts.length === 1 ? "" : "s"}.`,
+        );
+      else if (body.outcome === "conflict")
+        setMessage("No changes were saved. Review the conflicts below.");
+      else showSuccess(saved);
     } catch (failure) {
       const transportFailure =
         failure instanceof Error &&
@@ -201,6 +204,7 @@ export function PortfolioPanel({
       className="workspace-panel portfolio-panel"
       aria-labelledby="portfolio-title"
     >
+      <SuccessToast message={success} />
       <div className="portfolio-heading">
         <div>
           <p className="eyebrow">Cross-project planning</p>
@@ -233,7 +237,7 @@ export function PortfolioPanel({
         </div>
       ) : (
         <>
-          <div className="portfolio-review-bar">
+          <div className="portfolio-review-bar sticky-decision-bar">
             <p role="status" aria-live="polite">
               {message ||
                 (targetCount

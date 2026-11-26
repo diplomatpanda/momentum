@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createBrowserRequestId } from "../lib/browser-request-id";
 
 export type MovementMode = "guide" | "briefing" | "coordinator";
@@ -162,6 +162,19 @@ type WorkspaceProps = {
   previousRunId?: string;
 };
 
+type MovementDraft = {
+  question: string;
+  sourceText: string;
+  selectedKeys: string[];
+  selectedPersonId: string;
+  selectedInteractionIds: string[];
+  selectedFollowUpIds: string[];
+  targetKind: string;
+  projectId: string;
+  revisionNote: string;
+  legacyGuide: boolean;
+};
+
 const modeCopy: Record<MovementMode, { label: string; description: string }> = {
   guide: {
     label: "Guide",
@@ -194,6 +207,10 @@ function parseManualSources(value: string): { kind: string; id: string }[] {
     );
 }
 
+function defaultQuestion(mode: MovementMode) {
+  return mode === "coordinator" ? "Plan the next step" : "";
+}
+
 function safeProposal(body: string): Proposal | null {
   try {
     const value = JSON.parse(body) as Proposal;
@@ -209,6 +226,17 @@ function editLabel(edit: ProposalEdit) {
   return `${edit.kind} · ${typeof title === "string" ? title : edit.itemId}`;
 }
 
+function sourceHref(kind: string, id: string) {
+  if (kind === "library") return `/library/${encodeURIComponent(id)}`;
+  if (kind === "project_checkpoint")
+    return `/quests/projects/${encodeURIComponent(id)}`;
+  return null;
+}
+
+function sourceLabel(kind: string) {
+  return kind === "project_checkpoint" ? "Project checkpoint" : kind;
+}
+
 export function MovementWorkspace({
   initialRequests,
   initialMode = "guide",
@@ -216,13 +244,7 @@ export function MovementWorkspace({
 }: WorkspaceProps) {
   const router = useRouter();
   const [mode, setMode] = useState<MovementMode>(initialMode);
-  const [question, setQuestion] = useState(
-    initialMode === "briefing"
-      ? ""
-      : initialMode === "coordinator"
-        ? "Plan the next step"
-        : "",
-  );
+  const [question, setQuestion] = useState(defaultQuestion(initialMode));
   const [sourceText, setSourceText] = useState("");
   const [peopleOptions, setPeopleOptions] = useState<
     { id: string; displayName: string }[]
@@ -257,6 +279,9 @@ export function MovementWorkspace({
   const [projectId, setProjectId] = useState("");
   const [revisionNote, setRevisionNote] = useState("");
   const [preflight, setPreflight] = useState<Preflight | null>(null);
+  const [preflightDraftFingerprint, setPreflightDraftFingerprint] = useState<
+    string | null
+  >(null);
   const [requests, setRequests] = useState(initialRequests);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -285,11 +310,47 @@ export function MovementWorkspace({
   );
   const [applied, setApplied] = useState(false);
 
+  // Keep the three drafting modes independent for the duration of this page
+  // session. Switching modes should not erase a half-written request or its
+  // bounded source selection.
+  const modeDrafts = useRef<Partial<Record<MovementMode, MovementDraft>>>({});
+
   const [requestId, setRequestId] = useState(createBrowserRequestId);
   const selectedSources = useMemo(
     () => sourceOptions.filter((source) => selectedKeys.has(keyFor(source))),
     [selectedKeys, sourceOptions],
   );
+  const draftFingerprint = useMemo(
+    () =>
+      JSON.stringify({
+        mode,
+        question,
+        sourceText,
+        selectedKeys: [...selectedKeys].sort(),
+        selectedPersonId,
+        selectedInteractionIds: [...selectedInteractionIds].sort(),
+        selectedFollowUpIds: [...selectedFollowUpIds].sort(),
+        targetKind,
+        projectId,
+        revisionNote,
+      }),
+    [
+      mode,
+      question,
+      sourceText,
+      selectedKeys,
+      selectedPersonId,
+      selectedInteractionIds,
+      selectedFollowUpIds,
+      targetKind,
+      projectId,
+      revisionNote,
+    ],
+  );
+  const draftFingerprintRef = useRef(draftFingerprint);
+  useEffect(() => {
+    draftFingerprintRef.current = draftFingerprint;
+  }, [draftFingerprint]);
 
   useEffect(() => {
     let active = true;
@@ -463,6 +524,30 @@ export function MovementWorkspace({
   }, [coordinatorRunId, mode]);
 
   function chooseMode(next: MovementMode) {
+    modeDrafts.current[mode] = {
+      question,
+      sourceText,
+      selectedKeys: [...selectedKeys],
+      selectedPersonId,
+      selectedInteractionIds: [...selectedInteractionIds],
+      selectedFollowUpIds: [...selectedFollowUpIds],
+      targetKind,
+      projectId,
+      revisionNote,
+      legacyGuide,
+    };
+    const draft = modeDrafts.current[next] ?? {
+      question: defaultQuestion(next),
+      sourceText: "",
+      selectedKeys: [],
+      selectedPersonId: "",
+      selectedInteractionIds: [],
+      selectedFollowUpIds: [],
+      targetKind: "new_project",
+      projectId: "",
+      revisionNote: "",
+      legacyGuide: false,
+    };
     setMode(next);
     setPreflight(null);
     setNotice(null);
@@ -476,20 +561,17 @@ export function MovementWorkspace({
     setApplyRequestId(null);
     setApplyResult(null);
     setApplied(false);
-    setQuestion(
-      next === "briefing"
-        ? ""
-        : next === "coordinator"
-          ? "Plan the next step"
-          : "",
-    );
-    setRevisionNote("");
-    setSelectedKeys(new Set());
-    setSelectedPersonId("");
+    setQuestion(draft.question);
+    setSourceText(draft.sourceText);
+    setRevisionNote(draft.revisionNote);
+    setSelectedKeys(new Set(draft.selectedKeys));
+    setSelectedPersonId(draft.selectedPersonId);
+    setSelectedInteractionIds(new Set(draft.selectedInteractionIds));
+    setSelectedFollowUpIds(new Set(draft.selectedFollowUpIds));
+    setTargetKind(draft.targetKind);
+    setProjectId(draft.projectId);
     setPeopleInteractions([]);
-    setSelectedInteractionIds(new Set());
-    setSelectedFollowUpIds(new Set());
-    setLegacyGuide(false);
+    setLegacyGuide(draft.legacyGuide);
     router.replace(`/movement?mode=${next}`);
   }
 
@@ -592,6 +674,7 @@ export function MovementWorkspace({
     // request. A new preview starts a fresh request so a revision cannot be
     // mistaken for a replay of the prior send.
     const activeRequestId = createBrowserRequestId();
+    const requestDraftFingerprint = draftFingerprintRef.current;
     setRequestId(activeRequestId);
     try {
       const livePayload = {
@@ -643,11 +726,22 @@ export function MovementWorkspace({
           preflight?: Preflight;
           error?: string;
         };
-        if (response.ok) setLegacyGuide(true);
+        if (response.ok) {
+          setLegacyGuide(true);
+        }
       }
       if (!response.ok)
         throw new Error(body.error ?? "Movement is unavailable.");
+      if (draftFingerprintRef.current !== requestDraftFingerprint) {
+        setPreflight(null);
+        setPreflightDraftFingerprint(null);
+        setNotice(
+          "The draft changed while scope was loading. Review it again.",
+        );
+        return;
+      }
       setPreflight(body.preflight ?? null);
+      setPreflightDraftFingerprint(requestDraftFingerprint);
     } catch (error) {
       setOffline(true);
       setNotice(
@@ -834,18 +928,11 @@ export function MovementWorkspace({
                 )}
               </>
             )}
-            <label htmlFor="movement-sources">
-              Selected Library IDs (optional)
-            </label>
-            <input
-              id="movement-sources"
-              value={sourceText}
-              onChange={(event) => setSourceText(event.target.value)}
-              placeholder="Paste saved item IDs separated by commas"
-            />
             {sourceOptions.length > 0 && (
               <fieldset className="movement-source-picker">
-                <legend>Available bounded context</legend>
+                <legend>
+                  Available bounded context · {selectedSources.length} selected
+                </legend>
                 {sourceOptions.map((source) => {
                   const key = keyFor(source);
                   return (
@@ -862,12 +949,30 @@ export function MovementWorkspace({
                           })
                         }
                       />
-                      <span>{source.title}</span>
+                      <span>
+                        {source.href ? (
+                          <Link href={source.href}>{source.title}</Link>
+                        ) : (
+                          source.title
+                        )}
+                      </span>
                     </label>
                   );
                 })}
               </fieldset>
             )}
+            <details className="movement-advanced-sources">
+              <summary>Advanced source IDs</summary>
+              <label htmlFor="movement-sources">
+                Paste IDs when a saved record is not listed
+              </label>
+              <input
+                id="movement-sources"
+                value={sourceText}
+                onChange={(event) => setSourceText(event.target.value)}
+                placeholder="library ID, project:ID"
+              />
+            </details>
             {mode === "guide" && peopleOptions.length > 0 && (
               <fieldset className="movement-source-picker">
                 <legend>People access for Guide (optional)</legend>
@@ -1048,7 +1153,7 @@ export function MovementWorkspace({
         </div>
       )}
 
-      {preflight && (
+      {preflight && preflightDraftFingerprint === draftFingerprint && (
         <ScopePreview
           mode={mode}
           preflight={preflight}
@@ -1581,9 +1686,27 @@ function CoordinatorReviewPanel({
                 />
                 <span>
                   <strong>{editLabel(edit)}</strong>
+                  {edit.targetId &&
+                    (edit.kind === "project" || edit.kind === "quest") && (
+                      <Link
+                        href={
+                          edit.kind === "project"
+                            ? `/quests/projects/${encodeURIComponent(edit.targetId)}`
+                            : `/quests/${encodeURIComponent(edit.targetId)}`
+                        }
+                      >
+                        Open linked {edit.kind}
+                      </Link>
+                    )}
                   <small>
-                    {edit.targetId ? `Target ${edit.targetId}` : "New record"}
+                    {edit.targetId ? "Linked record" : "New record"}
                   </small>
+                  {edit.targetId && (
+                    <details>
+                      <summary>Evidence details</summary>
+                      <small>Target ID · {edit.targetId}</small>
+                    </details>
+                  )}
                   {!accepted &&
                     !applied &&
                     (edit.kind === "project" || edit.kind === "quest") && (
@@ -1697,7 +1820,10 @@ function CoordinatorReviewPanel({
                   ) : (
                     <span>Prerequisite updated</span>
                   )}
-                  <small>{item.targetId}</small>
+                  <details>
+                    <summary>Evidence details</summary>
+                    <small>Target ID · {item.targetId}</small>
+                  </details>
                 </li>
               ))}
             </ul>
@@ -1711,9 +1837,24 @@ function CoordinatorReviewPanel({
         <h3 id="coordinator-evidence-title">Source-linked context</h3>
         {review.selection.sourceRefs.length ? (
           review.selection.sourceRefs.map((source) => (
-            <p key={`${source.kind}:${source.id}`}>
-              <strong>{source.kind}</strong> · {source.id} · v{source.version}
-            </p>
+            <div key={`${source.kind}:${source.id}`}>
+              <strong>
+                {sourceHref(source.kind, source.id) ? (
+                  <Link href={sourceHref(source.kind, source.id)!}>
+                    {sourceLabel(source.kind)}
+                  </Link>
+                ) : (
+                  sourceLabel(source.kind)
+                )}
+              </strong>{" "}
+              · v{source.version}{" "}
+              <details>
+                <summary>Evidence details</summary>
+                <small>
+                  Source ID · {source.id} · Checksum · {source.checksum}
+                </small>
+              </details>
+            </div>
           ))
         ) : (
           <p className="empty-note">No source references were stored.</p>

@@ -27,9 +27,9 @@ test("opens the factual overview from Quests and Hideout at phone and desktop wi
   const path = `/quests/projects/${project.id}`;
   try {
     await page.setViewportSize({ width: 393, height: 844 });
-    await page.goto("/quests");
+    await page.goto("/quests?view=projects");
     const projectLink = page
-      .getByRole("region", { name: "Projects", exact: true })
+      .getByRole("region", { name: "Active projects", exact: true })
       .getByRole("link", { name: project.name, exact: true });
     await projectLink.focus();
     await projectLink.press("Enter");
@@ -112,7 +112,7 @@ test("opens the factual overview from Quests and Hideout at phone and desktop wi
         });
       }
 
-      await page.goto("/quests");
+      await page.goto("/quests?view=projects");
       await projectLink.focus();
       await projectLink.press("Enter");
       await expect(resume.getByText("Check the first draft")).toBeVisible();

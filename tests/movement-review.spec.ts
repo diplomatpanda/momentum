@@ -308,13 +308,11 @@ test.describe("Movement review", () => {
     await page.goto("/movement/review");
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(page.getByText("Next garden note")).toBeVisible();
+    const toast = page.locator(".success-toast");
     const completion = page.getByRole("status");
-    await expect(completion).toHaveClass("movement-review-toast");
-    await expect(
-      completion.locator(".movement-review-complete-mark"),
-    ).toHaveText("✓");
-    await expect(completion.getByText("Archived.")).toHaveClass("sr-only");
-    await expect(completion.getByText(/30-day retention/i)).toHaveCount(0);
+    await expect(toast).toBeVisible();
+    await expect(completion).toHaveText("Archived.");
+    await expect(completion).toHaveClass("sr-only");
     const actionRail = page.getByRole("group", { name: "Review actions" });
     await expect(
       actionRail.getByRole("button", { name: "Undo archive" }),
@@ -338,18 +336,14 @@ test.describe("Movement review", () => {
         )
         .toBe(true);
     }
-    await expect(completion).toHaveCount(0);
+    await expect(toast).toHaveCount(0);
     await expect(
       actionRail.getByRole("button", { name: "Undo archive" }),
     ).toBeVisible();
     await actionRail.getByRole("button", { name: "Undo archive" }).click();
     await expect(page.getByText("Garden notes")).toBeVisible();
-    const restored = page.getByRole("status");
-    await expect(restored).toHaveClass("movement-review-toast");
-    await expect(restored.locator(".movement-review-complete-mark")).toHaveText(
-      "✓",
-    );
-    await expect(restored.getByText("Restored.")).toHaveClass("sr-only");
+    await expect(toast).toBeVisible();
+    await expect(completion).toHaveText("Restored.");
   });
 
   test("omits Keep while retaining Defer and three status filters", async ({
@@ -376,6 +370,32 @@ test.describe("Movement review", () => {
     await expect(
       page.getByRole("heading", { name: "Pending is clear" }),
     ).toBeVisible();
+  });
+
+  test("keeps Undo available for the final active item after the toast", async ({
+    page,
+  }) => {
+    await page.route("**/api/movement/review/review-1/actions", (route) =>
+      route.fulfill({ json: { state: "deleted", action: "delete" } }),
+    );
+    await page.route("**/api/movement/review/review-1", (route) =>
+      route.fulfill({ json: { item: { ...item, version: 2 } } }),
+    );
+    await page.route("**/api/movement/review/review-1/restore", (route) =>
+      route.fulfill({ json: { state: "pending", action: "restore" } }),
+    );
+    await page.goto("/movement/review");
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Pending is clear" }),
+    ).toBeVisible();
+    await expect(page.getByText("Archived.", { exact: true })).toHaveAttribute(
+      "role",
+      "status",
+    );
+    await expect(page.locator(".success-toast")).toHaveCount(0);
+    await page.getByRole("button", { name: "Undo archive" }).click();
+    await expect(page.getByRole("heading", { name: item.title })).toBeVisible();
   });
 
   test("consumes a deep link once before switching lanes", async ({ page }) => {

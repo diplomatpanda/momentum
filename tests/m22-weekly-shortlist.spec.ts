@@ -739,8 +739,8 @@ test.describe("M22 weekly shortlist contract", () => {
     await installWeeklyMock(page);
     await installWeeklyMock(second);
     try {
-      await page.goto("/quests");
-      await second.goto("/quests");
+      await page.goto("/quests?view=weekly");
+      await second.goto("/quests?view=weekly");
       await expect(firstWeek).toBeVisible();
       await expect(secondWeek).toBeVisible();
       await expect(
@@ -751,10 +751,20 @@ test.describe("M22 weekly shortlist contract", () => {
         .first();
       await firstMove.focus();
       await firstMove.press("Enter");
+      await page
+        .getByRole("navigation", { name: "Quests views" })
+        .getByRole("link", { name: "Board" })
+        .click();
+      await expect(firstWeek).toBeHidden();
+      await page.goBack();
+      await expect(
+        firstWeek.locator(".weekly-shortlist-list").getByRole("link").first(),
+      ).toHaveText("UI Alpha");
       await firstWeek.getByRole("button", { name: "Save list" }).click();
-      await expect(firstWeek.getByRole("alert")).toContainText("saved", {
-        ignoreCase: true,
-      });
+      await expect(firstWeek.getByText("Weekly list saved.")).toHaveAttribute(
+        "role",
+        "status",
+      );
 
       await secondWeek.getByRole("button", { name: "Remove" }).last().click();
       await secondWeek.getByRole("button", { name: "Save list" }).click();

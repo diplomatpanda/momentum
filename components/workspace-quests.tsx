@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
+  useEffect,
   useRef,
   useState,
   type FormEvent,
@@ -41,6 +42,13 @@ type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
 type SourceItem = { id: string; title: string };
 type SourceIssue = "archived" | "missing" | "unavailable";
 
+const questSections = [
+  { id: "board", label: "Board" },
+  { id: "weekly", label: "Weekly" },
+  { id: "projects", label: "Projects" },
+  { id: "portfolio", label: "Portfolio" },
+] as const;
+
 const eventDate = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
   timeZone: "UTC",
@@ -74,6 +82,28 @@ export function QuestsWorkspace({
   initialSourceIssue?: SourceIssue | null;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const router = useRouter();
+  const params = useSearchParams();
+  const section =
+    questSections.find(({ id }) => id === params.get("view")) ??
+    questSections[0];
+  // Keep visited views mounted so switching views preserves unsaved drafts.
+  const [visited, setVisited] = useState(() => new Set([section.id]));
+  if (!visited.has(section.id)) setVisited(new Set([...visited, section.id]));
+  const query = params.toString();
+  useEffect(() => {
+    function followLegacyWeeklyLink() {
+      if (window.location.hash !== "#weekly-shortlist") return;
+      const next = new URLSearchParams(window.location.search);
+      if (next.has("view")) return;
+      next.set("view", "weekly");
+      router.replace(`/quests?${next}`);
+    }
+    followLegacyWeeklyLink();
+    window.addEventListener("hashchange", followLegacyWeeklyLink);
+    return () =>
+      window.removeEventListener("hashchange", followLegacyWeeklyLink);
+  }, [router]);
   const [form, setForm] = useState<
     (OpenForm & { sourceItem?: SourceItem }) | null
   >(
@@ -86,11 +116,17 @@ export function QuestsWorkspace({
   const close = useCallback(() => setForm(null), []);
   const closeSourceDraft = useCallback(() => {
     setForm(null);
-    window.history.replaceState(window.history.state, "", "/quests");
+    const next = new URLSearchParams(window.location.search);
+    next.delete("new");
+    next.delete("sourceItemId");
+    window.history.replaceState(
+      window.history.state,
+      "",
+      next.size ? `/quests?${next}` : "/quests",
+    );
     window.setTimeout(() => headingRef.current?.focus(), 0);
   }, []);
   const [selected, setSelected] = useState("");
-  const router = useRouter();
   const active = workspace.projects.filter(
     (project) => project.state !== "archived",
   );
@@ -109,17 +145,13 @@ export function QuestsWorkspace({
   const selectedProject = active.find((project) => project.id === selected);
   return (
     <div className="workspace-shell">
-      <header className="workspace-heading">
+      <header className="workspace-heading quests-heading">
         <div>
-          <p className="eyebrow">Projects & tasks</p>
           <h1 ref={headingRef} tabIndex={-1}>
-            Quest board
+            {section.id === "board" ? "Quest board" : section.label}
           </h1>
         </div>
         <div className="workspace-actions">
-          <Link className="secondary-button" href="/quests/recurrence">
-            Recurrence
-          </Link>
           <button
             className="secondary-button"
             type="button"
@@ -140,60 +172,99 @@ export function QuestsWorkspace({
           </button>
         </div>
       </header>
-      <div className="workspace-toolbar">
-        <label>
-          Project filter
-          <select
-            value={selected}
-            onChange={(event) => setSelected(event.target.value)}
-          >
-            <option value="">All projects</option>
-            <option value="standalone">No project</option>
-            {active.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {selectedProject && (
-          <Link
-            className="secondary-button"
-            href={`/quests/projects/${selectedProject.id}`}
-          >
-            Open project
-          </Link>
-        )}
-      </div>
-      <WeeklyShortlistPanel workspace={workspace} />
-      <PortfolioPanel initialPortfolio={portfolio} />
-      <QuestViews quests={shown} projects={active} />
-      <WorkspaceTemplates
-        projectTemplates={projectTemplates}
-        questTemplates={questTemplates}
-        projects={active}
-      />
+      <nav className="workspace-view-nav" aria-label="Quests views">
+        {questSections.map(({ id, label }) => {
+          const next = new URLSearchParams(query);
+          next.set("view", id);
+          return (
+            <Link
+              key={id}
+              className="secondary-button"
+              href={`/quests?${next}`}
+              aria-current={section.id === id ? "page" : undefined}
+              prefetch={false}
+            >
+              {label}
+            </Link>
+          );
+        })}
+      </nav>
       {initialSourceIssue && (
         <SourceIssueNotice
           issue={initialSourceIssue}
           sourceItem={initialSourceItem}
         />
       )}
-      {active.length > 0 && (
+      {visited.has("board") && (
+        <div className="quest-view-content" hidden={section.id !== "board"}>
+          <div className="workspace-toolbar">
+            <label>
+              Project filter
+              <select
+                value={selected}
+                onChange={(event) => setSelected(event.target.value)}
+              >
+                <option value="">All projects</option>
+                <option value="standalone">No project</option>
+                {active.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {selectedProject && (
+              <Link
+                className="secondary-button"
+                href={`/quests/projects/${selectedProject.id}`}
+              >
+                Open project
+              </Link>
+            )}
+          </div>
+          <QuestViews quests={shown} projects={active} />
+        </div>
+      )}
+      {visited.has("weekly") && (
+        <div className="quest-view-content" hidden={section.id !== "weekly"}>
+          <WeeklyShortlistPanel workspace={workspace} />
+        </div>
+      )}
+      {visited.has("portfolio") && (
+        <div className="quest-view-content" hidden={section.id !== "portfolio"}>
+          <PortfolioPanel initialPortfolio={portfolio} />
+        </div>
+      )}
+      {section.id === "projects" && (
         <section
           className="workspace-panel"
           aria-labelledby="projects-list-heading"
         >
-          <h2 id="projects-list-heading">Projects</h2>
-          <ProjectLinks projects={active} />
+          <h2 id="projects-list-heading">Active projects</h2>
+          {active.length ? (
+            <ProjectLinks projects={active} />
+          ) : (
+            <p>No active projects.</p>
+          )}
         </section>
       )}
-      {archived.length > 0 && (
+      {section.id === "projects" && archived.length > 0 && (
         <details className="workspace-panel">
           <summary>Archived projects</summary>
           <ProjectLinks projects={archived} />
         </details>
       )}
+      <details className="workspace-panel quest-planning-tools">
+        <summary>Planning tools</summary>
+        <Link className="secondary-button" href="/quests/recurrence">
+          Recurrence
+        </Link>
+        <WorkspaceTemplates
+          projectTemplates={projectTemplates}
+          questTemplates={questTemplates}
+          projects={active}
+        />
+      </details>
       {form?.kind === "project" && (
         <WorkspaceForm
           title="New project"

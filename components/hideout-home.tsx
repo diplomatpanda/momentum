@@ -43,12 +43,12 @@ export function HideoutHome({
         <div className="home-grid">
           <div className="home-main">
             <NextQuest quest={view.next} onCapture={openCapture} />
-            <MovementEntry />
-            <LocalBriefing briefing={view.briefing} />
+            <AttentionItems items={view.attention} />
             {view.continuity && (
               <ProjectContinuity continuity={view.continuity} />
             )}
-            <AttentionItems items={view.attention} />
+            <MovementEntry />
+            <LocalBriefing briefing={view.briefing} />
             {view.connectionSuggestion && (
               <ConnectionSuggestion
                 key={view.connectionSuggestion.id}
@@ -98,9 +98,6 @@ function MovementEntry() {
         <div className="movement-entry-actions">
           <Link href="/movement">
             Open guide <span aria-hidden="true">›</span>
-          </Link>
-          <Link href="/movement?mode=briefing">
-            Draft briefing <span aria-hidden="true">›</span>
           </Link>
         </div>
       </div>
@@ -214,7 +211,7 @@ function NextQuest({
         <Link href="/quests">
           All quests <span aria-hidden="true">›</span>
         </Link>
-        <Link href="/quests#weekly-shortlist">
+        <Link href="/quests?view=weekly">
           Weekly list <span aria-hidden="true">›</span>
         </Link>
       </div>

@@ -136,6 +136,7 @@ test.describe("M23 generated collection rule UI", () => {
             exact: true,
           }),
         ).toBeVisible();
+        await page.getByRole("button", { name: "Edit rule" }).click();
         if (
           process.env.M23_SCREENSHOTS === "1" &&
           (width === 393 || width === 1440)
@@ -183,7 +184,7 @@ test.describe("M23 generated collection rule UI", () => {
           sourceEvidence: { sourceItemId: null },
         });
         const editRule = page.getByRole("button", {
-          name: "Edit generated rule",
+          name: "Edit rule",
         });
         await expect(editRule).toBeVisible();
         await expect(editRule).toHaveAttribute("aria-expanded", "false");
@@ -262,6 +263,7 @@ test.describe("M23 generated collection rule UI", () => {
     expect(created.status()).toBe(200);
     const collection = (await created.json()).collection as { id: string };
     await page.goto(`/collections/${collection.id}`);
+    await page.getByRole("button", { name: "Edit rule" }).click();
     await page.getByLabel("Review stage", { exact: true }).fill(stage);
     await page
       .getByLabel("Priority order", { exact: true })
