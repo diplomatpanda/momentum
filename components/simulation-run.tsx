@@ -60,7 +60,7 @@ const recoveryActionText = {
   wait_for_cleanup:
     "Reconnect the runner so it can confirm cleanup. Retry will be available after cleanup is confirmed.",
   wait_for_worker: "Wait for the worker to reconnect before retrying.",
-  retry: "Review the assignment and confirm a new attempt when you’re ready.",
+  retry: "Review the assignment and confirm a new attempt when youâ€™re ready.",
   open_quest: "Open the quest to see its latest attempt.",
 };
 
@@ -118,16 +118,16 @@ function AssignmentPreflightDetails({
           <dt>Runner</dt>
           <dd>
             {harness.name}
-            {preflight.adapter.model ? ` · ${preflight.adapter.model}` : ""}
+            {preflight.adapter.model ? ` Â· ${preflight.adapter.model}` : ""}
             {preflight.adapter.version
-              ? ` · v${preflight.adapter.version}`
+              ? ` Â· v${preflight.adapter.version}`
               : ""}
           </dd>
         </div>
         <div>
           <dt>Companion</dt>
           <dd>
-            {companion.name} · {companion.role} · v{companion.version}
+            {companion.name} Â· {companion.role} Â· v{companion.version}
           </dd>
         </div>
         <div>
@@ -142,7 +142,7 @@ function AssignmentPreflightDetails({
           <dt>Input limits</dt>
           <dd>
             {limits.estimatedBytes.toLocaleString()} of{" "}
-            {limits.maxBytes.toLocaleString()} bytes · {scope.items.length} of{" "}
+            {limits.maxBytes.toLocaleString()} bytes Â· {scope.items.length} of{" "}
             {limits.maxItems} Library items
           </dd>
         </div>
@@ -168,7 +168,7 @@ function AssignmentPreflightDetails({
         <pre>{companion.instructions}</pre>
         {companion.specialties.length > 0 && (
           <p className="simulation-muted">
-            Specialties · {companion.specialties.join(", ")}
+            Specialties Â· {companion.specialties.join(", ")}
           </p>
         )}
         {scope.revisionNote && (
@@ -179,14 +179,14 @@ function AssignmentPreflightDetails({
         )}
         {scope.questNotes !== null && (
           <div>
-            <strong>Quest notes · v{preflight.quest.version}</strong>
+            <strong>Quest notes Â· v{preflight.quest.version}</strong>
             <pre>{scope.questNotes || "Empty"}</pre>
           </div>
         )}
         {scope.items.map((item) => (
           <div key={item.id}>
             <strong>
-              {item.title} · v{item.version}
+              {item.title} Â· v{item.version}
             </strong>
             <pre>{item.body}</pre>
           </div>
@@ -540,7 +540,7 @@ function AssignmentDialog({
         )}
         {loadingOptions && (
           <p className="simulation-muted" role="status">
-            Loading options…
+            Loading optionsâ€¦
           </p>
         )}
         {!preflight && options && (
@@ -590,9 +590,9 @@ function AssignmentDialog({
                       {harness.name}
                       {harness.available
                         ? harness.model
-                          ? ` · ${harness.model}`
+                          ? ` Â· ${harness.model}`
                           : ""
-                        : " · unavailable"}
+                        : " Â· unavailable"}
                     </option>
                   ))}
               </select>
@@ -649,7 +649,7 @@ function AssignmentDialog({
             )}
             <fieldset className="simulation-fieldset">
               <legend>
-                Library context <span>(optional · up to 5)</span>
+                Library context <span>(optional Â· up to 5)</span>
               </legend>
               {options.items.length ? (
                 options.items.map((item) => (
@@ -673,7 +673,7 @@ function AssignmentDialog({
               {selectedItems.length > 0 && (
                 <div className="simulation-context-preview">
                   <strong>
-                    Selected library context · {selectedItems.length}/5
+                    Selected library context Â· {selectedItems.length}/5
                   </strong>
                   {selectedItems.map((item) => (
                     <div key={item.id}>
@@ -694,7 +694,7 @@ function AssignmentDialog({
                 <option value="">Choose a companion</option>
                 {options.agents.map((agent) => (
                   <option key={agent.id} value={agent.id}>
-                    {agent.name} · v{agent.version}
+                    {agent.name} Â· v{agent.version}
                   </option>
                 ))}
               </select>
@@ -794,8 +794,8 @@ function AssignmentDialog({
           >
             {pending
               ? preflight
-                ? "Assigning…"
-                : "Checking assignment…"
+                ? "Assigningâ€¦"
+                : "Checking assignmentâ€¦"
               : !preflight
                 ? "Review assignment"
                 : requiredFeedback
@@ -877,7 +877,7 @@ function eventText(event: RunDetailPayload["events"][number]) {
   const description = message ?? detail ?? reason;
   if (typeof description === "string") return description;
   if (typeof inputTokens === "number" && typeof outputTokens === "number") {
-    return `${inputTokens} input tokens · ${outputTokens} output tokens`;
+    return `${inputTokens} input tokens Â· ${outputTokens} output tokens`;
   }
   return null;
 }
@@ -904,8 +904,11 @@ function ActionButton({
 }
 
 export function SimulationRun({ runId }: { runId: string }) {
+  const router = useRouter();
   const [payload, setPayload] = useState<RunDetailPayload | null>(null);
   const [error, setError] = useState("");
+  const [commandNotice, setCommandNotice] = useState("");
+  const [statusCheckRequired, setStatusCheckRequired] = useState(false);
   const [pending, setPending] = useState(false);
   const [revisionOpener, setRevisionOpener] = useState<HTMLElement | null>(
     null,
@@ -933,13 +936,14 @@ export function SimulationRun({ runId }: { runId: string }) {
           { signal: controller.signal },
         );
         if (!mounted.current || detailRequest.current?.sequence !== sequence)
-          return;
+          return result;
         focusBeforeRefresh.current = previousControl ?? null;
         setPayload(result);
         setError(retainedError);
+        return result;
       } catch (failure) {
         if (failure instanceof DOMException && failure.name === "AbortError") {
-          return;
+          return null;
         }
         if (!mounted.current || detailRequest.current?.sequence !== sequence)
           return;
@@ -948,6 +952,7 @@ export function SimulationRun({ runId }: { runId: string }) {
             ? failure.message
             : "Could not load the run.";
         setError(retainedError ? `${retainedError} ${readError}` : readError);
+        return null;
       }
     },
     [runId],
@@ -1003,11 +1008,14 @@ export function SimulationRun({ runId }: { runId: string }) {
 
   const command = useCallback(
     async (action: string, commandNote?: string, assignment?: unknown) => {
-      if (!payload || pending || commandPending.current) return;
+      if (!payload || pending || commandPending.current || statusCheckRequired)
+        return;
       const focusedAction = document.activeElement;
       commandPending.current = true;
       setPending(true);
       setError("");
+      setCommandNotice("");
+      setStatusCheckRequired(false);
       try {
         await apiJson(`/api/runs/${encodeURIComponent(runId)}/commands`, {
           method: "POST",
@@ -1021,15 +1029,40 @@ export function SimulationRun({ runId }: { runId: string }) {
             assignment,
           }),
         });
-        await load(focusedAction);
+        if (!(await load(focusedAction))) {
+          setStatusCheckRequired(true);
+          setCommandNotice(
+            "Request received. Check status to refresh this run.",
+          );
+        }
+        router.refresh();
       } catch (failure) {
         if (failure instanceof ApiRequestError && failure.status === 409) {
           await refreshAfterConflict(failure.message, focusedAction);
+          router.refresh();
+          return;
+        }
+        if (
+          failure instanceof ApiRequestError &&
+          failure.status >= 400 &&
+          failure.status < 500
+        ) {
+          setError(failure.message);
+          return;
+        }
+        setStatusCheckRequired(true);
+        setCommandNotice("Checking run statusâ€¦");
+        const confirmed = await load(focusedAction);
+        if (confirmed) {
+          setStatusCheckRequired(false);
+          setCommandNotice("");
+          setError("");
+          router.refresh();
           return;
         }
         setError(
           failure instanceof Error
-            ? failure.message
+            ? `${failure.message} We could not confirm the request. Check status before retrying.`
             : "The run command could not be completed.",
         );
       } finally {
@@ -1037,8 +1070,34 @@ export function SimulationRun({ runId }: { runId: string }) {
         setPending(false);
       }
     },
-    [load, payload, pending, refreshAfterConflict, runId],
+    [
+      load,
+      payload,
+      pending,
+      refreshAfterConflict,
+      router,
+      runId,
+      statusCheckRequired,
+    ],
   );
+
+  const checkStatus = useCallback(async () => {
+    if (pending || commandPending.current) return;
+    commandPending.current = true;
+    setPending(true);
+    setError("");
+    setCommandNotice("Checking run statusâ€¦");
+    const confirmed = await load(document.activeElement);
+    commandPending.current = false;
+    setPending(false);
+    if (confirmed) {
+      setStatusCheckRequired(false);
+      setCommandNotice("");
+      router.refresh();
+    } else {
+      setError("Run status could not be confirmed. Try checking again.");
+    }
+  }, [load, pending, router]);
 
   const assignment = useMemo(() => {
     const scope = payload?.run.scope;
@@ -1070,7 +1129,7 @@ export function SimulationRun({ runId }: { runId: string }) {
     return (
       <section className="simulation-run-panel">
         <p className="simulation-muted" role="status">
-          Loading run…
+          Loading runâ€¦
         </p>
       </section>
     );
@@ -1088,15 +1147,15 @@ export function SimulationRun({ runId }: { runId: string }) {
     <section aria-labelledby="original-draft-title">
       <h3 id="original-draft-title">Original draft</h3>
       <p className="simulation-muted">
-        {comparison.previous.run.companionName} ·{" "}
+        {comparison.previous.run.companionName} Â·{" "}
         {comparison.previous.run.harnessName}
         {comparison.previous.run.model
-          ? ` · ${comparison.previous.run.model}`
+          ? ` Â· ${comparison.previous.run.model}`
           : ""}
         {comparison.previous.run.harnessVersion
-          ? ` · v${comparison.previous.run.harnessVersion}`
+          ? ` Â· v${comparison.previous.run.harnessVersion}`
           : ""}
-        {` · ${runStatusLabel("completed", comparison.previous.decision.state)}`}
+        {` Â· ${runStatusLabel("completed", comparison.previous.decision.state)}`}
       </p>
       <RunArtifact
         {...comparison.previous.artifact}
@@ -1109,25 +1168,33 @@ export function SimulationRun({ runId }: { runId: string }) {
     <section aria-labelledby="revised-draft-title">
       <h3 id="revised-draft-title">Revised draft</h3>
       <p className="simulation-muted">
-        {scope.companion?.name ?? run.agentName} · {run.harnessName}
-        {run.model ? ` · ${run.model}` : ""}
-        {run.harnessVersion ? ` · v${run.harnessVersion}` : ""}
-        {` · ${runStatusLabel(run.status, run.reviewState)}`}
+        {scope.companion?.name ?? run.agentName} Â· {run.harnessName}
+        {run.model ? ` Â· ${run.model}` : ""}
+        {run.harnessVersion ? ` Â· v${run.harnessVersion}` : ""}
+        {` Â· ${runStatusLabel(run.status, run.reviewState)}`}
       </p>
       {artifact ? (
         <RunArtifact {...artifact} provenance={provenance} id={run.id} />
       ) : (
         <p className="simulation-muted">
-          A revised draft will appear here when it’s saved.
+          A revised draft will appear here when itâ€™s saved.
         </p>
       )}
     </section>
   ) : null;
   const artifactCard =
     artifact || comparison ? (
-      <div className="simulation-run-card simulation-artifact-first">
+      <div
+        className={`simulation-run-card simulation-artifact-first${isReview ? " simulation-review-preview" : ""}`}
+      >
         <div className="simulation-card-heading">
-          <h2>{comparison ? "Compare revision" : "Durable artifact"}</h2>
+          <h2 id="review-draft-title">
+            {comparison
+              ? "Compare revision"
+              : isReview
+                ? "Draft to review"
+                : "Durable artifact"}
+          </h2>
           <span className="simulation-readonly">Read-only</span>
         </div>
         {comparison ? (
@@ -1188,9 +1255,9 @@ export function SimulationRun({ runId }: { runId: string }) {
             {run.agentName
               ? `Assigned to ${run.agentName}`
               : "Companion assignment"}{" "}
-            · {run.harnessName}
-            {run.model ? ` · ${run.model}` : ""}
-            {run.harnessVersion ? ` · v${run.harnessVersion}` : ""} · Run{" "}
+            Â· {run.harnessName}
+            {run.model ? ` Â· ${run.model}` : ""}
+            {run.harnessVersion ? ` Â· v${run.harnessVersion}` : ""} Â· Run{" "}
             {run.id}
           </p>
           {run.previousRunId && (
@@ -1211,6 +1278,11 @@ export function SimulationRun({ runId }: { runId: string }) {
           {runStatusLabel(run.status, run.reviewState)}
         </span>
       </div>
+      {commandNotice && (
+        <p className="simulation-notice" role="status" aria-live="polite">
+          {commandNotice}
+        </p>
+      )}
       {!isReview && (
         <>
           <p className="simulation-disclaimer">
@@ -1219,6 +1291,13 @@ export function SimulationRun({ runId }: { runId: string }) {
               : "Harness execution is restricted to the approved scope and remains subject to review."}
           </p>
           <div className="simulation-actions simulation-run-actions sticky-decision-bar">
+            {statusCheckRequired && (
+              <ActionButton
+                label="Check status"
+                onClick={() => void checkStatus()}
+                disabled={pending}
+              />
+            )}
             {isActive && (
               <ActionButton
                 label={
@@ -1227,7 +1306,11 @@ export function SimulationRun({ runId }: { runId: string }) {
                     : "Cancel run"
                 }
                 onClick={() => void command("cancel")}
-                disabled={pending || Boolean(run.cancellationRequestedAt)}
+                disabled={
+                  pending ||
+                  statusCheckRequired ||
+                  Boolean(run.cancellationRequestedAt)
+                }
               />
             )}
             {recovery?.nextAction === "retry" && (
@@ -1237,12 +1320,13 @@ export function SimulationRun({ runId }: { runId: string }) {
                   retryButton.current = document.activeElement as HTMLElement;
                   setRetryOpener(retryButton.current);
                 }}
-                disabled={pending}
+                disabled={pending || statusCheckRequired}
               />
             )}
           </div>
         </>
       )}
+      {isReview && artifactCard}
       {run.goal && (
         <div
           className={
@@ -1254,25 +1338,31 @@ export function SimulationRun({ runId }: { runId: string }) {
           <p>{run.goal}</p>
         </div>
       )}
-      {isReview && artifactCard}
       {isReview && (
         <div className="simulation-actions simulation-run-actions sticky-decision-bar">
+          {statusCheckRequired && (
+            <ActionButton
+              label="Check status"
+              onClick={() => void checkStatus()}
+              disabled={pending}
+            />
+          )}
           <ActionButton
             label="Accept result"
             onClick={() => void command("accept")}
-            disabled={pending}
+            disabled={pending || statusCheckRequired}
           />
           <ActionButton
             label="Request changes"
             onClick={() =>
               setRevisionOpener(document.activeElement as HTMLElement)
             }
-            disabled={pending}
+            disabled={pending || statusCheckRequired}
           />
           <ActionButton
             label="Discard result"
             onClick={() => void command("discard")}
-            disabled={pending}
+            disabled={pending || statusCheckRequired}
           />
         </div>
       )}
@@ -1289,10 +1379,10 @@ export function SimulationRun({ runId }: { runId: string }) {
           <h2 id="run-recovery-title">Run stopped</h2>
           <p>{recovery.stopReason}</p>
           <p className="simulation-muted">
-            Last confirmed event ·{" "}
+            Last confirmed event Â·{" "}
             {recovery.lastConfirmedEvent ? (
               <>
-                {recovery.lastConfirmedEvent.type.replaceAll("_", " ")} ·{" "}
+                {recovery.lastConfirmedEvent.type.replaceAll("_", " ")} Â·{" "}
                 <time dateTime={recovery.lastConfirmedEvent.createdAt}>
                   {new Date(
                     recovery.lastConfirmedEvent.createdAt,
@@ -1311,7 +1401,7 @@ export function SimulationRun({ runId }: { runId: string }) {
           <div>
             <h2>Approval checkpoint</h2>
             <p>
-              <strong>{approval.action}</strong> → {approval.target}
+              <strong>{approval.action}</strong> â†’ {approval.target}
             </p>
             <p className="simulation-muted">
               Approval status: <strong>{approval.status}</strong>
@@ -1360,7 +1450,7 @@ export function SimulationRun({ runId }: { runId: string }) {
       </div>
       {!run.simulated && run.nativeSessionId && (
         <p className="simulation-muted">
-          Native session · <code>{run.nativeSessionId}</code>
+          Native session Â· <code>{run.nativeSessionId}</code>
         </p>
       )}
       <div className="simulation-run-card">
@@ -1375,7 +1465,7 @@ export function SimulationRun({ runId }: { runId: string }) {
             : "Draft only"}
         </p>
         <p className="simulation-muted">
-          Capabilities ·{" "}
+          Capabilities Â·{" "}
           {Array.isArray(scope.capabilityIds)
             ? scope.capabilityIds.map(capabilityLabel).join(", ") || "None"
             : "Not recorded"}
@@ -1387,7 +1477,7 @@ export function SimulationRun({ runId }: { runId: string }) {
               <div>
                 <dt>Companion</dt>
                 <dd>
-                  {scope.companion.name} · {scope.companion.role} · v
+                  {scope.companion.name} Â· {scope.companion.role} Â· v
                   {accepted.agentVersion}
                 </dd>
               </div>
@@ -1407,7 +1497,7 @@ export function SimulationRun({ runId }: { runId: string }) {
                 <dt>Input limits</dt>
                 <dd>
                   {accepted.limits.estimatedBytes.toLocaleString()} of{" "}
-                  {accepted.limits.maxBytes.toLocaleString()} bytes ·{" "}
+                  {accepted.limits.maxBytes.toLocaleString()} bytes Â·{" "}
                   {scope.items.length} of {accepted.limits.maxItems} Library
                   items
                 </dd>
@@ -1428,7 +1518,7 @@ export function SimulationRun({ runId }: { runId: string }) {
             <pre>{scope.companion.instructions}</pre>
             {scope.companion.specialties.length > 0 && (
               <p className="simulation-muted">
-                Specialties · {scope.companion.specialties.join(", ")}
+                Specialties Â· {scope.companion.specialties.join(", ")}
               </p>
             )}
           </details>
@@ -1445,7 +1535,7 @@ export function SimulationRun({ runId }: { runId: string }) {
             {scope.items.map((item) => (
               <div key={`${item.id}-${item.version}`}>
                 <Link href={`/library/${item.id}`}>
-                  {item.title} · saved version {item.version}
+                  {item.title} Â· saved version {item.version}
                 </Link>
                 <pre>{item.body}</pre>
               </div>

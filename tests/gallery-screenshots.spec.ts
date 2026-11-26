@@ -18,7 +18,7 @@ test("captures gallery release screenshots", async ({ page }, info) => {
     await dialog
       .getByLabel("What did you find?")
       .fill("Check the field notes on the train home.");
-    await dialog.getByRole("button", { name: /add context/i }).click();
+    await dialog.getByRole("button", { name: "Details", exact: true }).click();
     await dialog
       .getByLabel("Why it matters")
       .fill("Keep the original comparison handy.");
