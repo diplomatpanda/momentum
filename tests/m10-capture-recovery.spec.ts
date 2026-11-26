@@ -130,6 +130,89 @@ test.describe("M10 capture recovery", () => {
     });
   }
 
+  test("keeps a permanently rejected draft editable without replaying it after reload", async ({
+    page,
+  }) => {
+    let posts = 0;
+    await page.route("**/api/library**", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      posts += 1;
+      if (posts === 1)
+        return route.fulfill({
+          status: 413,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Capture text exceeds the limit." }),
+        });
+      return successfulLibraryResponse(route, "edited after rejection");
+    });
+
+    await page.goto("/capture");
+    await page.getByLabel("What did you find?").fill("rejected draft");
+    await page.getByRole("button", { name: "Save to Library" }).click();
+    await expect(page.getByRole("status")).toContainText(
+      "Capture was rejected",
+    );
+    expect(await outboxRecords(page)).toMatchObject([
+      { status: "rejected", text: "rejected draft" },
+    ]);
+
+    await page.reload();
+    await expect(page.getByRole("status")).toContainText(
+      "Edit the draft and save again",
+    );
+    expect(posts).toBe(1);
+    await page.getByRole("button", { name: "Save to Library" }).click();
+    await expect(
+      page.locator(".standalone-capture").getByRole("alert"),
+    ).toContainText("Edit the rejected draft");
+    expect(posts).toBe(1);
+
+    await page.getByLabel("What did you find?").fill("edited after rejection");
+    await page.getByRole("button", { name: "Save to Library" }).click();
+    await expect(page.getByRole("status")).toContainText("Saved to Library");
+    expect(posts).toBe(2);
+    expect(await outboxCount(page)).toBe(0);
+  });
+
+  test("Quick Capture keeps an editable rejection and replaces it on save", async ({
+    page,
+  }) => {
+    const writes: string[] = [];
+    await page.route("**/api/library**", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      const body = route.request().postDataJSON();
+      writes.push(body.requestId);
+      if (writes.length === 1)
+        return route.fulfill({
+          status: 413,
+          json: { error: "Capture too large." },
+        });
+      return successfulLibraryResponse(route, body.text);
+    });
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "Search", exact: true }).waitFor();
+    await page
+      .locator(".top-actions")
+      .getByRole("button", { name: "Capture", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Quick capture" });
+    const input = dialog.getByLabel("What did you find?");
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    await input.fill("Original draft");
+    await save.click();
+    await expect(dialog.getByRole("alert")).toContainText("Edit the draft");
+    await expect(input).toHaveValue("Original draft");
+    await save.click();
+    await expect(save).toBeEnabled();
+    expect(writes).toHaveLength(1);
+    await input.fill("Edited draft");
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => outboxCount(page)).toBe(0);
+    expect(new Set(writes).size).toBe(2);
+  });
+
   test("preserves a newer complete draft while replay clears the old key", async ({
     page,
   }) => {

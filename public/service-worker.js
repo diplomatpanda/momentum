@@ -1,16 +1,22 @@
 /* Only the stateless offline documents and their assets belong in this cache.
  * Android's POST share target stores an opaque draft in IndexedDB. */
 const CACHE_PREFIX = "momentum-capture-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v3`;
+const CACHE_NAME = `${CACHE_PREFIX}v4`;
 const SHELL_DOCUMENTS = ["/capture", "/share", "/offline"];
 const SHELL_ASSETS = [
   "/manifest.webmanifest",
   "/icons/momentum-192.png",
   "/icons/momentum-512.png",
 ];
-const MAX_TITLE = 2000;
-const MAX_TEXT = 10000;
-const MAX_URL = 2048;
+const MAX_TITLE_BYTES = 8 * 1024;
+const MAX_TEXT_BYTES = 64 * 1024;
+const MAX_URL_BYTES = 8 * 1024;
+// URL-encoded form fields can expand multi-byte text to three bytes per byte.
+const MAX_SHARE_REQUEST_BYTES = 256 * 1024;
+
+function utf8ByteLength(value) {
+  return new TextEncoder().encode(value).byteLength;
+}
 
 function openShareDatabase() {
   return new Promise((resolve, reject) => {
@@ -136,7 +142,7 @@ async function handleShare(request) {
     const { done, value } = await reader.read();
     if (done) break;
     bytes += value.byteLength;
-    if (bytes > 180_000) {
+    if (bytes > MAX_SHARE_REQUEST_BYTES) {
       await reader.cancel();
       return invalid();
     }
@@ -147,9 +153,9 @@ async function handleShare(request) {
   const text = form.get("text") ?? "";
   const url = form.get("url") ?? "";
   if (
-    title.length > MAX_TITLE ||
-    text.length > MAX_TEXT ||
-    url.length > MAX_URL ||
+    utf8ByteLength(title) > MAX_TITLE_BYTES ||
+    utf8ByteLength(text) > MAX_TEXT_BYTES ||
+    utf8ByteLength(url) > MAX_URL_BYTES ||
     !(title.trim() || text.trim() || url.trim()) ||
     [title, text, url].some((field) => field.includes("\0"))
   )
