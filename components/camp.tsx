@@ -592,9 +592,13 @@ function useDialogFocus(
       if (event.key !== "Tab") return;
       const controls = [
         ...dialog.querySelectorAll<HTMLElement>(
-          'button, input, textarea, select, [tabindex="0"]',
+          'button, input, textarea, select, a[href], [tabindex="0"]',
         ),
-      ].filter((element) => !element.hasAttribute("disabled"));
+      ].filter(
+        (element) =>
+          !element.hasAttribute("disabled") &&
+          element.getClientRects().length > 0,
+      );
       if (!controls.length) return;
       const firstControl = controls[0];
       const lastControl = controls[controls.length - 1];
@@ -1329,7 +1333,7 @@ function SearchDialog({
     !gallery && searchScope === "workspace" && !page && hasCriteria;
   const normalResults = page?.results ?? [];
   useEffect(() => {
-    if (!restoreRow.current || !page || loadingCards) return;
+    if (!restoreRow.current || !page || loadingCards || pageFailed) return;
     const saved = restoreRow.current;
     restoreRow.current = undefined;
     const frame = window.requestAnimationFrame(() => {
@@ -1342,7 +1346,7 @@ function SearchDialog({
       row?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [loadingCards, page]);
+  }, [loadingCards, page, pageFailed]);
 
   const closeSearch = useCallback(() => {
     if (!gallery) saveSearchReturn(null);

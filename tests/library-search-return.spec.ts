@@ -92,6 +92,8 @@ test("finds an older link after returning to a capped search", async ({
     await expect(dialog.getByLabel("Tag", { exact: true })).toHaveValue(key);
     await expect(dialog.getByLabel("Include archived")).toBeChecked();
     await expect(group.locator(`a[href="${wrong}"]`)).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(group.getByRole("link").nth(1)).toBeFocused();
     await all.click();
     await expect(group.getByRole("link")).toHaveCount(25);
     const more = dialog.getByRole("button", {
