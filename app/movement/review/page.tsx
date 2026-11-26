@@ -1,6 +1,7 @@
 import { MovementReviewWorkspace } from "../../../components/movement-review";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Movement Review" };
 
 export default async function MovementReviewPage({
   searchParams,
@@ -14,7 +15,7 @@ export default async function MovementReviewPage({
       <h1 className="sr-only" id="movement-review-page-title">
         Movement Review
       </h1>
-      <MovementReviewWorkspace initialItemId={item} />
+      <MovementReviewWorkspace key={item} initialItemId={item} />
     </section>
   );
 }
