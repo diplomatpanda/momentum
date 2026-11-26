@@ -9,6 +9,7 @@ import { CampNavigation } from "./camp-navigation";
 import { useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import Link from "next/link";
+import { readableLibraryExcerpt } from "../lib/library-text";
 
 function Status({ value }: { value: string }) {
   return (
@@ -581,7 +582,9 @@ export function LibraryScreen({
     if (next >= 0) {
       event.preventDefault();
       selectTab(tabs[next]);
-      document.getElementById(`library-tab-${tabs[next]}`)?.focus();
+      window.requestAnimationFrame(() =>
+        document.getElementById(`library-tab-${tabs[next]}`)?.focus(),
+      );
     }
   };
   const fixtureItems = realOnly
@@ -607,29 +610,47 @@ export function LibraryScreen({
           : tab === "Archived"
             ? archived
             : [];
+  const tabList = (
+    <div className="library-tabs" role="tablist" aria-label="Library views">
+      {tabs.map((value) => (
+        <button
+          key={value}
+          id={`library-tab-${value}`}
+          className={tab === value ? "active" : ""}
+          role="tab"
+          tabIndex={tab === value ? 0 : -1}
+          aria-selected={tab === value}
+          aria-controls="library-panel"
+          onKeyDown={onTabKeyDown}
+          onClick={() => selectTab(value)}
+        >
+          {realOnly && value === "Review" ? "Review items" : value}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <>
       <ScreenHeading
-        eyebrow="Saved material"
+        eyebrow={realOnly ? undefined : "Saved material"}
         title="Library"
-        description="Notes, links, and ideas kept within reach."
-        action={
-          realOnly ? (
-            <Link className="secondary-button" href="/collections">
-              Review collections
-            </Link>
-          ) : undefined
+        description={
+          realOnly ? undefined : "Notes, links, and ideas kept within reach."
         }
       />
+      {tabList}
       {realOnly && (
-        <p className="library-memory-entry">
-          <Link className="secondary-button" href="/library/memories">
-            Memories
-          </Link>
-          <span>
-            Retrieve saved notes by date, tag, text, project, or quest.
-          </span>
-        </p>
+        <details className="library-more">
+          <summary>More in Library</summary>
+          <nav aria-label="More Library destinations">
+            <Link href="/collections">Collections</Link>
+            <Link href="/library/memories">Memories</Link>
+            <Link href="/library/vault">Obsidian originals</Link>
+            <Link href="/library?view=people#next-action-title">
+              Follow-ups
+            </Link>
+          </nav>
+        </details>
       )}
       {capturesLoading && (
         <p className="form-note" role="status">
@@ -647,23 +668,6 @@ export function LibraryScreen({
           )}
         </div>
       )}
-      <div className="library-tabs" role="tablist" aria-label="Library views">
-        {tabs.map((value) => (
-          <button
-            key={value}
-            id={`library-tab-${value}`}
-            className={tab === value ? "active" : ""}
-            role="tab"
-            tabIndex={tab === value ? 0 : -1}
-            aria-selected={tab === value}
-            aria-controls="library-panel"
-            onKeyDown={onTabKeyDown}
-            onClick={() => selectTab(value)}
-          >
-            {value}
-          </button>
-        ))}
-      </div>
       {tab === "Discover" && !fixtureItems[0] && (
         <div
           role="tabpanel"
@@ -716,6 +720,17 @@ export function LibraryScreen({
           role="tabpanel"
           aria-labelledby={`library-tab-${tab}`}
         >
+          {tab === "Review" && (
+            <div className="library-review-queue">
+              <div>
+                <strong>Review items</strong>
+                <span>Work through one saved item at a time.</span>
+              </div>
+              <Link className="secondary-button" href="/movement/review">
+                Start reviewing
+              </Link>
+            </div>
+          )}
           {fixtureItems.map((item) => (
             <button
               className="library-card"
@@ -741,7 +756,7 @@ export function LibraryScreen({
                   {item.kind} · {item.source}
                 </span>
                 <h2>{item.title}</h2>
-                <p>{item.detail}</p>
+                <p>{readableLibraryExcerpt(item.detail, 360)}</p>
                 {item.project && (
                   <span className="item-project">{item.project}</span>
                 )}
@@ -769,8 +784,11 @@ export function LibraryScreen({
                   </span>
                   <h2>{capture.title ?? capture.text}</h2>
                   <p>
-                    {capture.context ??
-                      (realOnly ? capture.text.trim() : "Raw capture")}
+                    {readableLibraryExcerpt(
+                      capture.context ??
+                        (realOnly ? capture.text.trim() : "Raw capture"),
+                      360,
+                    )}
                   </p>
                 </div>
               </>

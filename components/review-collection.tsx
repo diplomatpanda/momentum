@@ -116,9 +116,7 @@ export function ReviewCollection({
   const [preview, setPreview] = useState<GeneratedPreview | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewConfirmed, setPreviewConfirmed] = useState(false);
-  const [ruleEditorOpen, setRuleEditorOpen] = useState(
-    () => !(initial as CollectionWithGenerated).generated,
-  );
+  const [ruleEditorOpen, setRuleEditorOpen] = useState(false);
   const previewSequence = useRef(0);
   const members = activeMembers(view);
   const archived = view.status === "archived";
@@ -328,6 +326,167 @@ export function ReviewCollection({
     setSelectedItemId("");
   }
 
+  const generatedRule = (
+    <section
+      className="collection-generated"
+      aria-labelledby="generated-heading"
+    >
+      {view.generated && (
+        <div className="collection-generated-saved" role="status">
+          <strong>Saved rule available</strong>
+          <span>
+            Last refreshed{" "}
+            {new Date(view.generated.refreshedAt).toLocaleString()}
+          </span>
+          <button
+            type="button"
+            className="button button-ghost"
+            disabled={archived || busy !== null || previewBusy}
+            onClick={() => void refreshSavedRule()}
+          >
+            {busy === "generated_refresh"
+              ? "Refreshing…"
+              : "Refresh using saved rule"}
+          </button>
+        </div>
+      )}
+      <div className="collection-generated-editor">
+        <div className="collection-generated-heading">
+          <h2 id="generated-heading">Generated review rule</h2>
+          <button
+            type="button"
+            className="collection-generated-toggle"
+            aria-expanded={ruleEditorOpen}
+            aria-controls="generated-rule-editor"
+            onClick={() => setRuleEditorOpen((open) => !open)}
+          >
+            <span className="eyebrow">Generated collection</span>
+            <span>{ruleEditorOpen ? "Hide rule editor" : "Edit rule"}</span>
+          </button>
+        </div>
+        {ruleEditorOpen && (
+          <div
+            id="generated-rule-editor"
+            className="collection-generated-panel"
+          >
+            <div className="collection-generated-body">
+              <p className="screen-description">
+                Filter by review stage, sort by priority, and cap the result at
+                100 items. Nothing changes until you confirm the preview.
+              </p>
+            </div>
+            <div className="collection-generated-fields">
+              <label htmlFor="generated-source-note">
+                Source note (optional)
+              </label>
+              <select
+                id="generated-source-note"
+                value={sourceNoteId}
+                disabled={archived || previewBusy || busy !== null}
+                onChange={(event) => {
+                  invalidatePreview();
+                  setSourceNoteId(event.target.value);
+                }}
+              >
+                <option value="">No linked source</option>
+                {sourceNotes.map((note) => (
+                  <option value={note.id} key={note.id}>
+                    {note.title} · v{note.version}
+                  </option>
+                ))}
+              </select>
+              <label htmlFor="generated-stage">Review stage</label>
+              <input
+                id="generated-stage"
+                value={stage}
+                maxLength={80}
+                placeholder="e.g. ready"
+                disabled={archived || previewBusy || busy !== null}
+                onChange={(event) => {
+                  invalidatePreview();
+                  setStage(event.target.value);
+                }}
+              />
+              <label htmlFor="generated-direction">Priority order</label>
+              <select
+                id="generated-direction"
+                value={direction}
+                disabled={archived || previewBusy || busy !== null}
+                onChange={(event) => {
+                  invalidatePreview();
+                  setDirection(event.target.value as "asc" | "desc");
+                }}
+              >
+                <option value="asc">Lowest first</option>
+                <option value="desc">Highest first</option>
+              </select>
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={
+                  archived || previewBusy || busy !== null || !stage.trim()
+                }
+                onClick={() => void previewGenerated()}
+              >
+                {previewBusy ? "Building preview…" : "Preview changes"}
+              </button>
+            </div>
+            {preview && (
+              <div className="collection-generated-preview" aria-live="polite">
+                <strong>
+                  {preview.status === "ok"
+                    ? "Preview ready"
+                    : "Source mapping unavailable"}
+                </strong>
+                <p>
+                  {preview.preview.diff.add.length} to add ·{" "}
+                  {preview.preview.diff.retain.length} to keep ·{" "}
+                  {preview.preview.diff.remove.length} to remove
+                  {preview.preview.diff.move?.length
+                    ? ` · ${preview.preview.diff.move.length} to move`
+                    : ""}
+                  .
+                </p>
+                {preview.preview.limited && (
+                  <p role="status">
+                    Only the first 100 matching items are shown.
+                  </p>
+                )}
+                {preview.status === "ok" && (
+                  <label className="collection-generated-confirm">
+                    <input
+                      type="checkbox"
+                      checked={previewConfirmed}
+                      onChange={(event) =>
+                        setPreviewConfirmed(event.target.checked)
+                      }
+                    />
+                    I reviewed these exact changes.
+                  </label>
+                )}
+                <button
+                  type="button"
+                  className="button button-primary"
+                  disabled={
+                    archived ||
+                    busy !== null ||
+                    preview.status !== "ok" ||
+                    !previewConfirmed
+                  }
+                  onClick={() => void applyGenerated()}
+                >
+                  {busy === "generated_refresh"
+                    ? "Applying…"
+                    : "Confirm refresh"}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+
   return (
     <section className="collection-review" aria-labelledby="collection-title">
       <div className="collection-review-header">
@@ -369,169 +528,15 @@ export function ReviewCollection({
           This collection is read-only until you restore it.
         </p>
       )}
-      <section
-        className="collection-generated"
-        aria-labelledby="generated-heading"
-      >
-        {view.generated && (
-          <div className="collection-generated-saved" role="status">
-            <strong>Saved rule available</strong>
-            <span>
-              Last refreshed{" "}
-              {new Date(view.generated.refreshedAt).toLocaleString()}
-            </span>
-            <button
-              type="button"
-              className="button button-ghost"
-              disabled={archived || busy !== null || previewBusy}
-              onClick={() => void refreshSavedRule()}
-            >
-              {busy === "generated_refresh"
-                ? "Refreshing…"
-                : "Refresh using saved rule"}
-            </button>
-          </div>
-        )}
-        <div className="collection-generated-editor">
-          <div className="collection-generated-heading">
-            <h2 id="generated-heading">Generated review rule</h2>
-            <button
-              type="button"
-              className="collection-generated-toggle"
-              aria-expanded={ruleEditorOpen}
-              aria-controls="generated-rule-editor"
-              onClick={() => setRuleEditorOpen((open) => !open)}
-            >
-              <span className="eyebrow">Generated collection</span>
-              <span>
-                {ruleEditorOpen ? "Hide rule editor" : "Edit generated rule"}
-              </span>
-            </button>
-          </div>
-          {ruleEditorOpen && (
-            <div
-              id="generated-rule-editor"
-              className="collection-generated-panel"
-            >
-              <div className="collection-generated-body">
-                <p className="screen-description">
-                  Filter by review stage, sort by priority, and cap the result
-                  at 100 items. Nothing changes until you confirm the preview.
-                </p>
-              </div>
-              <div className="collection-generated-fields">
-                <label htmlFor="generated-source-note">
-                  Source note (optional)
-                </label>
-                <select
-                  id="generated-source-note"
-                  value={sourceNoteId}
-                  disabled={archived || previewBusy || busy !== null}
-                  onChange={(event) => {
-                    invalidatePreview();
-                    setSourceNoteId(event.target.value);
-                  }}
-                >
-                  <option value="">No linked source</option>
-                  {sourceNotes.map((note) => (
-                    <option value={note.id} key={note.id}>
-                      {note.title} · v{note.version}
-                    </option>
-                  ))}
-                </select>
-                <label htmlFor="generated-stage">Review stage</label>
-                <input
-                  id="generated-stage"
-                  value={stage}
-                  maxLength={80}
-                  placeholder="e.g. ready"
-                  disabled={archived || previewBusy || busy !== null}
-                  onChange={(event) => {
-                    invalidatePreview();
-                    setStage(event.target.value);
-                  }}
-                />
-                <label htmlFor="generated-direction">Priority order</label>
-                <select
-                  id="generated-direction"
-                  value={direction}
-                  disabled={archived || previewBusy || busy !== null}
-                  onChange={(event) => {
-                    invalidatePreview();
-                    setDirection(event.target.value as "asc" | "desc");
-                  }}
-                >
-                  <option value="asc">Lowest first</option>
-                  <option value="desc">Highest first</option>
-                </select>
-                <button
-                  type="button"
-                  className="button button-primary"
-                  disabled={
-                    archived || previewBusy || busy !== null || !stage.trim()
-                  }
-                  onClick={() => void previewGenerated()}
-                >
-                  {previewBusy ? "Building preview…" : "Preview changes"}
-                </button>
-              </div>
-              {preview && (
-                <div
-                  className="collection-generated-preview"
-                  aria-live="polite"
-                >
-                  <strong>
-                    {preview.status === "ok"
-                      ? "Preview ready"
-                      : "Source mapping unavailable"}
-                  </strong>
-                  <p>
-                    {preview.preview.diff.add.length} to add ·{" "}
-                    {preview.preview.diff.retain.length} to keep ·{" "}
-                    {preview.preview.diff.remove.length} to remove
-                    {preview.preview.diff.move?.length
-                      ? ` · ${preview.preview.diff.move.length} to move`
-                      : ""}
-                    .
-                  </p>
-                  {preview.preview.limited && (
-                    <p role="status">
-                      Only the first 100 matching items are shown.
-                    </p>
-                  )}
-                  {preview.status === "ok" && (
-                    <label className="collection-generated-confirm">
-                      <input
-                        type="checkbox"
-                        checked={previewConfirmed}
-                        onChange={(event) =>
-                          setPreviewConfirmed(event.target.checked)
-                        }
-                      />
-                      I reviewed these exact changes.
-                    </label>
-                  )}
-                  <button
-                    type="button"
-                    className="button button-primary"
-                    disabled={
-                      archived ||
-                      busy !== null ||
-                      preview.status !== "ok" ||
-                      !previewConfirmed
-                    }
-                    onClick={() => void applyGenerated()}
-                  >
-                    {busy === "generated_refresh"
-                      ? "Applying…"
-                      : "Confirm refresh"}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+      <div className="collection-members-heading">
+        <div>
+          <span className="eyebrow">Canonical Library items</span>
+          <h2 id="collection-items-title">Collection items</h2>
         </div>
-      </section>
+        <span className="collection-member-count">
+          {members.length} {members.length === 1 ? "item" : "items"}
+        </span>
+      </div>
       <form className="collection-add" onSubmit={addSelected}>
         <label htmlFor="collection-item">Add a Library item</label>
         <div>
@@ -567,7 +572,10 @@ export function ReviewCollection({
           <span>Add a canonical Library item to begin the review.</span>
         </div>
       ) : (
-        <ol className="collection-member-list" aria-label="Collection items">
+        <ol
+          className="collection-member-list"
+          aria-labelledby="collection-items-title"
+        >
           {members.map((member, index) => {
             const stale =
               member.item.version !== member.itemVersion ||
@@ -712,6 +720,7 @@ export function ReviewCollection({
           })}
         </ol>
       )}
+      {generatedRule}
       <p className="collection-review-footnote">
         Decisions affect this collection only. They do not change the Library
         item, project, quest, or agent runs.

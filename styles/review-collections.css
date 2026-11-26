@@ -32,6 +32,25 @@
   border-radius: 10px;
 }
 
+.collection-members-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.collection-members-heading h2 {
+  margin: 4px 0 0;
+  font-size: 1.25rem;
+}
+
+.collection-member-count {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
 .collection-generated {
   display: grid;
   gap: 12px;
@@ -332,6 +351,11 @@
   .collection-review-actions {
     align-items: stretch;
     width: 100%;
+    flex-direction: column;
+  }
+
+  .collection-members-heading {
+    align-items: flex-start;
     flex-direction: column;
   }
 }

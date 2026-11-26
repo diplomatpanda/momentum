@@ -47,6 +47,35 @@
   margin-top: 16px;
 }
 
+.discover-more-actions {
+  position: relative;
+}
+
+.discover-more-actions summary {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.discover-more-actions summary:focus-visible {
+  outline: 3px solid var(--plum);
+  outline-offset: 3px;
+}
+
+.discover-more-actions > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .library-suggestion-panel details,
 .library-suggestion-panel fieldset {
   min-width: 0;
@@ -69,5 +98,24 @@
 @media (max-width: 560px) {
   .library-preview .secondary-button {
     width: 100%;
+  }
+}
+.people-intro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+@media (max-width: 640px) {
+  .people-intro-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .people-intro-actions .secondary-button,
+  .people-intro-actions .primary-button {
+    width: 100%;
+    text-align: center;
   }
 }

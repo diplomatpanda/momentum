@@ -2,7 +2,13 @@
 
 import { Archive, ArrowLeft, ExternalLink, RotateCcw } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { normalizeTags } from "../lib/tags";
 import type { LibraryDestinations } from "../lib/workspace-library";
 import { LibraryItemLinks } from "./workspace-library";
@@ -117,6 +123,22 @@ function storeDraft(id: string, draft: Draft | null) {
   }
 }
 
+const libraryReturnSubscribe = () => () => undefined;
+
+function readLibraryReturn(fallback: string) {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const value = window.sessionStorage.getItem("momentum:library-return");
+    if (!value) return fallback;
+    const url = new URL(value, window.location.origin);
+    if (url.origin !== window.location.origin || url.pathname !== "/library")
+      return fallback;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return fallback;
+  }
+}
+
 function readDraft(
   id: string,
   fallbackTags: string[],
@@ -179,6 +201,13 @@ export default function LibraryItemEditor({
   const [recovered, setRecovered] = useState(false);
   const [tagInput, setTagInput] = useState("");
   const [tagMessage, setTagMessage] = useState<string | null>(null);
+  const backFallback =
+    initialItem.status === "archived" ? "/library?status=archived" : "/library";
+  const backHref = useSyncExternalStore(
+    libraryReturnSubscribe,
+    () => readLibraryReturn(backFallback),
+    () => backFallback,
+  );
   const draftRef = useRef<Draft | null>(null);
   const writing = useRef(false);
   const mounted = useRef(false);
@@ -515,10 +544,7 @@ export default function LibraryItemEditor({
 
   return (
     <article id="source-note" className="library-detail library-editor">
-      <Link
-        className="detail-link"
-        href={archived ? "/library?status=archived" : "/library"}
-      >
+      <Link className="detail-link" href={backHref}>
         <ArrowLeft size={16} aria-hidden="true" /> Back to Library
       </Link>
       <div className="library-editor-heading">

@@ -734,6 +734,54 @@
   margin-bottom: 18px;
   flex-wrap: wrap;
 }
+.library-more {
+  margin: -6px 0 18px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.library-more summary {
+  width: fit-content;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--plum);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.library-more nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 8px;
+}
+.library-more nav a {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.library-review-queue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--plum) 14%, var(--surface));
+}
+.library-review-queue strong,
+.library-review-queue span {
+  display: block;
+}
+.library-review-queue span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
 .discover-card {
   display: flex;
   justify-content: space-between;
@@ -895,6 +943,13 @@
   .discover-card {
     align-items: start;
     flex-direction: column;
+  }
+  .library-review-queue {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .library-review-queue .secondary-button {
+    width: 100%;
   }
 }
 @media (max-width: 380px) {

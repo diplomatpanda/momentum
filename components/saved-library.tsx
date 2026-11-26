@@ -1,23 +1,30 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { readLibrary, useCamp, type Capture } from "./camp";
 import { LibraryScreen } from "./screens";
 import { LibraryDiscover } from "./library-discover";
-import Link from "next/link";
 import { PeopleView } from "./people-view";
 
 type SavedTab =
   "Discover" | "Browse" | "Notes" | "Review" | "Archived" | "People";
 type ArchiveLoad = { revision: number; items: Capture[]; error?: string };
 
-export function SavedLibrary({
-  initialTab,
-  initialPersonId,
-}: {
-  initialTab: SavedTab;
-  initialPersonId?: string;
-}) {
+function libraryTabQuery(tab: SavedTab) {
+  const params = new URLSearchParams();
+  if (tab === "Discover") params.set("view", "discover");
+  if (tab === "Notes") params.set("view", "notes");
+  if (tab === "Review") params.set("view", "review");
+  if (tab === "People") params.set("view", "people");
+  if (tab === "Archived") params.set("status", "archived");
+  const query = params.toString();
+  return query ? `/library?${query}` : "/library";
+}
+
+export function SavedLibrary() {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const {
     openCapture,
     captures,
@@ -26,11 +33,35 @@ export function SavedLibrary({
     refreshCaptures,
     archiveRevision,
   } = useCamp();
-  const [tab, setTab] = useState<SavedTab>(initialTab);
+  const view = searchParams.get("view");
+  const tab: SavedTab =
+    view === "people"
+      ? "People"
+      : view === "discover"
+        ? "Discover"
+        : view === "notes"
+          ? "Notes"
+          : searchParams.get("status") === "archived"
+            ? "Archived"
+            : view === "review"
+              ? "Review"
+              : "Browse";
+  const person = tab === "People" ? searchParams.get("person") : null;
   const [reload, setReload] = useState(0);
   const [archive, setArchive] = useState<ArchiveLoad | null>(null);
   const showingArchive = tab === "Archived";
   const revision = archiveRevision + reload;
+  useEffect(() => {
+    try {
+      const query = searchParams.toString();
+      window.sessionStorage.setItem(
+        "momentum:library-return",
+        `${pathname}${query ? `?${query}` : ""}`,
+      );
+    } catch {
+      // Library navigation remains usable when browser storage is unavailable.
+    }
+  }, [pathname, searchParams]);
   useEffect(() => {
     if (!showingArchive) return;
     const controller = new AbortController();
@@ -55,15 +86,13 @@ export function SavedLibrary({
   }, [showingArchive, revision]);
 
   const onTabChange = (next: SavedTab) => {
+    if (next === tab) return;
     if (next === "Archived" && !showingArchive) setReload((value) => value + 1);
-    setTab(next);
+    window.history.pushState(null, "", libraryTabQuery(next));
   };
 
   return (
     <>
-      <div className="library-source-link">
-        <Link href="/library/vault">Browse Obsidian originals →</Link>
-      </div>
       <LibraryScreen
         captures={captures}
         archived={archive?.revision === revision ? archive.items : []}
@@ -71,7 +100,9 @@ export function SavedLibrary({
         onTabChange={onTabChange}
         includeDiscover
         discoverContent={<LibraryDiscover />}
-        peopleContent={<PeopleView initialPersonId={initialPersonId} />}
+        peopleContent={
+          <PeopleView key={person} initialPersonId={person ?? undefined} />
+        }
         capturesLoading={
           showingArchive ? archive?.revision !== revision : capturesLoading
         }
