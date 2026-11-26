@@ -378,6 +378,7 @@ export async function submitCapture(record: CaptureRequest) {
           existing.lastError ??
           "The Library rejected this capture. Edit the draft and try again.",
         durable: true,
+        requestId: existing.requestId,
       };
     if (existing?.status === "rejected") {
       request = {
