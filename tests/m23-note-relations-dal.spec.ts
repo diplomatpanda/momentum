@@ -174,6 +174,78 @@ test("relation DAL replays, CAS-updates, reports stale source and hides retired 
   }
 });
 
+test("triages a source reference, then replays an explicit fixture resolution", async ({
+  request,
+  page,
+}) => {
+  const { createNoteRelation, getNoteRelationContext, retireNoteRelation } =
+    await loadNoteRelationDal();
+  const marker = randomUUID().slice(0, 8);
+  const source = await createItem(request, `[[Unresolved ${marker}]]`);
+  const target = await createItem(request, `Explicit target ${marker}`);
+  const input = {
+    requestId: randomUUID(),
+    callerId: `fixture:${randomUUID()}`,
+    sourceItemId: source.id,
+    sourceVersion: source.version,
+    sourceChecksum: sha256(source.body),
+    occurrenceLocator: "line:1:0",
+    rawTarget: `Unresolved ${marker}`,
+    relationType: "link" as const,
+    targetStatus: "unresolved" as const,
+    anchorStatus: "none" as const,
+  };
+  const unresolved = await createNoteRelation(input);
+  try {
+    await page.goto("/library");
+    await page.getByText("More in Library", { exact: true }).click();
+    await page.getByRole("link", { name: "Unresolved note links" }).click();
+    await expect(page).toHaveURL(/\/library\/relations$/);
+    const entry = page.locator(`a[href="/library/relations/${unresolved.id}"]`);
+    await expect(entry).toBeVisible();
+    await entry.press("Enter");
+    await page.getByText("Source occurrence", { exact: true }).click();
+    await expect(page.getByLabel("Original source context")).toContainText(
+      input.rawTarget,
+    );
+    await expect(
+      page.getByRole("link", { name: "Open canonical target" }),
+    ).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+
+    const reviewed = {
+      ...input,
+      requestId: randomUUID(),
+      expectedVersion: unresolved.version,
+      targetItemId: target.id,
+      targetStatus: "resolved" as const,
+    };
+    const resolved = await createNoteRelation(reviewed);
+    expect(await createNoteRelation(reviewed)).toEqual(resolved);
+    expect(resolved).toMatchObject({
+      id: unresolved.id,
+      requestId: reviewed.requestId,
+      version: unresolved.version + 1,
+      sourceChecksum: unresolved.sourceChecksum,
+    });
+    expect((await getNoteRelationContext(resolved.id))?.sourceStatus).toBe(
+      "current",
+    );
+    await page.reload();
+    await expect(
+      page.getByRole("link", { name: "Open canonical target" }),
+    ).toHaveAttribute("href", `/library/${target.id}`);
+    await page.goto("/library/relations");
+    await expect(entry).toHaveCount(0);
+  } finally {
+    const current = await getNoteRelationContext(unresolved.id);
+    if (current)
+      await retireNoteRelation(unresolved.id, current.relation.version);
+    await request.delete(`/api/library/${source.id}`);
+    await request.delete(`/api/library/${target.id}`);
+  }
+});
+
 test("browser note graph navigates forward links and backlinks with truthful state", async ({
   page,
   request,

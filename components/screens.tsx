@@ -646,6 +646,7 @@ export function LibraryScreen({
             <Link href="/collections">Collections</Link>
             <Link href="/library/memories">Memories</Link>
             <Link href="/library/vault">Obsidian originals</Link>
+            <Link href="/library/relations">Unresolved note links</Link>
             <Link href="/library?view=people#next-action-title">
               Follow-ups
             </Link>

@@ -4,6 +4,7 @@ import { getNoteRelationContext } from "../../../../lib/db/note-relations";
 import { isItemId } from "../../../../lib/db/http";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Note relation" };
 
 export default async function NoteRelationContextPage({
   params,
@@ -65,7 +66,10 @@ export default async function NoteRelationContextPage({
               <ul className="note-context-candidates">
                 {candidates.map((candidate) => (
                   <li key={candidate.id}>
-                    {candidate.title} ({candidate.id})
+                    <Link href={`/library/${candidate.id}`}>
+                      {candidate.title}
+                    </Link>
+                    {candidate.status === "archived" && " · Archived"}
                   </li>
                 ))}
               </ul>
