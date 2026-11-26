@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import {
-  nextActionableQuest,
   workspaceLabel,
   type ProjectEvent,
   type ProjectView,
@@ -108,7 +107,9 @@ export function ProjectResume({ view }: { view: ProjectView }) {
   const router = useRouter();
   const mutation = useWorkspaceWrite();
   const checkpoint = project.checkpoint;
-  const next = nextActionableQuest(quests);
+  const next = view.nextQuestId
+    ? (quests.find((quest) => quest.id === view.nextQuestId) ?? null)
+    : null;
   const endpoint = `/api/projects/${project.id}`;
   return (
     <section

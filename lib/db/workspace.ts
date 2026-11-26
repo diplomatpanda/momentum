@@ -12,6 +12,7 @@ import type {
   QuestView,
 } from "../workspace";
 import { WorkspaceError } from "../workspace";
+import { selectNextQuest } from "./next-quest";
 
 type Row = Record<string, unknown>;
 type Tx = ReturnType<typeof getDb>["sql"];
@@ -109,24 +110,30 @@ export async function getWorkspace(): Promise<Workspace> {
 
 export async function getProjectView(id: string): Promise<ProjectView | null> {
   const { sql } = getDb();
-  const [projects, milestones, quests, events] = await Promise.all([
-    sql`SELECT * FROM projects WHERE id = ${id}`,
-    sql`SELECT * FROM project_milestones WHERE project_id = ${id} ORDER BY position, id`,
-    sql`SELECT q.*,r.id AS active_run_id FROM quests q
-      LEFT JOIN agent_runs r ON r.quest_id=q.id AND (
-        r.status IN ('queued','running','awaiting_approval')
-        OR (r.status='completed' AND r.review_state='pending')
-      )
-      WHERE q.project_id = ${id} ORDER BY q.updated_at DESC,q.id`,
-    sql`SELECT * FROM project_events WHERE project_id = ${id} AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
-  ]);
-  if (!projects[0]) return null;
-  return {
-    project: project(projects[0]),
-    milestones: milestones.map(milestone),
-    quests: quests.map(mapQuestRow),
-    events: events.map(event),
-  };
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const [projects, milestones, quests, events, nextQuest] = await Promise.all(
+      [
+        tx`SELECT * FROM projects WHERE id = ${id}`,
+        tx`SELECT * FROM project_milestones WHERE project_id = ${id} ORDER BY position, id`,
+        tx`SELECT q.*,r.id AS active_run_id FROM quests q
+          LEFT JOIN agent_runs r ON r.quest_id=q.id AND (
+            r.status IN ('queued','running','awaiting_approval')
+            OR (r.status='completed' AND r.review_state='pending')
+          )
+          WHERE q.project_id = ${id} ORDER BY q.updated_at DESC,q.id`,
+        tx`SELECT * FROM project_events WHERE project_id = ${id} AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
+        selectNextQuest(tx, id),
+      ],
+    );
+    if (!projects[0]) return null;
+    return {
+      project: project(projects[0]),
+      milestones: milestones.map(milestone),
+      quests: quests.map(mapQuestRow),
+      events: events.map(event),
+      nextQuestId: nextQuest ? String(nextQuest.id) : null,
+    };
+  });
 }
 
 export async function getQuestView(id: string): Promise<QuestView | null> {

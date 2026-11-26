@@ -6,6 +6,7 @@ import type {
   HideoutTrail,
   HideoutView,
 } from "../hideout";
+import { selectNextQuest } from "./next-quest";
 
 type Row = Record<string, unknown>;
 type HideoutTransaction = ReturnType<typeof getDb>["sql"];
@@ -44,28 +45,8 @@ function hideoutQuest(row: Row): HideoutQuest {
 }
 
 async function loadNext(tx: HideoutTransaction) {
-  const rows = await tx`
-    SELECT q.id, q.title, q.status, q.blocked_reason, q.estimate_minutes,
-           q.project_id, p.name AS project_name
-    FROM quests q
-    LEFT JOIN projects p ON p.id = q.project_id
-    WHERE q.status IN ('in_progress', 'ready')
-      AND NOT COALESCE(q.blocked_reason ~ '[^[:space:]]', FALSE)
-      AND (q.project_id IS NULL OR p.state IN ('idea', 'exploring', 'active'))
-      AND NOT EXISTS (
-        SELECT 1 FROM agent_runs r WHERE r.quest_id=q.id
-          AND r.status IN ('queued','running','awaiting_approval')
-      )
-      AND COALESCE((
-        SELECT r.status FROM agent_runs r WHERE r.quest_id=q.id
-        ORDER BY r.created_at DESC, r.id DESC
-        LIMIT 1
-      ), '') <> 'blocked'
-    ORDER BY CASE q.status WHEN 'in_progress' THEN 0 ELSE 1 END,
-             q.updated_at DESC, q.id
-    LIMIT 1
-  `;
-  return rows[0] ? hideoutQuest(rows[0]) : null;
+  const row = await selectNextQuest(tx, null);
+  return row ? hideoutQuest(row) : null;
 }
 
 async function loadAttention(tx: HideoutTransaction, nextId: string | null) {
