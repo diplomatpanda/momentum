@@ -87,7 +87,9 @@ export default async function CrewProfilePage({
         </p>
         <div className="section-title">
           <h2>Runs</h2>
-          <Link href={`/runs?agentId=${encodeURIComponent(agent.id)}`}>
+          <Link
+            href={`/runs?lane=history&agentId=${encodeURIComponent(agent.id)}`}
+          >
             View all <span aria-hidden="true">›</span>
           </Link>
         </div>
