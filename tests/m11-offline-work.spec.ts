@@ -411,16 +411,28 @@ test("refreshes and removes one local snapshot without changing the server recor
   });
   expect(update.ok()).toBeTruthy();
 
-  await page.goto(`/quests/projects/${project.id}`);
+  await page.goto("/offline");
+  await offlineCopy(page, project.name).click();
+  const snapshotPath = `**/api/offline-snapshots/project/${project.id}`;
+  await page.route(snapshotPath, (route) => route.fulfill({ status: 503 }), {
+    times: 1,
+  });
+  const refreshButton = page.getByRole("button", { name: "Refresh copy" });
+  await refreshButton.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(offlineCopy(page, project.name)).toBeVisible();
+  await expect(refreshButton).toBeEnabled();
   const refreshed = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname ===
       `/api/offline-snapshots/project/${project.id}`,
   );
-  const refreshButton = page.getByRole("button", { name: "Refresh copy" });
   await refreshButton.click();
   expect((await refreshed).ok()).toBeTruthy();
   await expect(refreshButton).toBeEnabled();
+  await expect(offlineCopy(page, renamed)).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.goto(`/quests/projects/${project.id}`);
   await expectPinned(page);
 
   const secondTab = await context.newPage();

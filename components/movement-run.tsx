@@ -57,9 +57,36 @@ type Detail = {
   stale?: boolean;
 };
 
+const TERMINAL_RUN_STATUSES = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "blocked",
+]);
+
+function runWaitingCopy(detail: Detail) {
+  switch (detail.run.status) {
+    case "queued":
+      return "Queued · waiting for a worker.";
+    case "running":
+      return "Running · updates will appear here.";
+    case "awaiting_approval":
+      return "Waiting for approval before continuing.";
+    case "failed":
+      return "The run failed before it produced an artifact.";
+    case "cancelled":
+      return "The run was cancelled before it produced an artifact.";
+    case "blocked":
+      return "The run is blocked and needs attention before it can continue.";
+    default:
+      return "No artifact was produced for this run.";
+  }
+}
+
 export function MovementRun({ runId }: { runId: string }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshAttempt, setRefreshAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     const refresh = async () => {
@@ -68,7 +95,12 @@ export function MovementRun({ runId }: { runId: string }) {
           cache: "no-store",
         });
         if (!response.ok) throw new Error("Movement run unavailable.");
-        if (active) setDetail(await response.json());
+        const next = (await response.json()) as Detail;
+        if (active) {
+          setDetail(next);
+          setError(null);
+        }
+        return next;
       } catch (reason) {
         if (active)
           setError(
@@ -76,23 +108,44 @@ export function MovementRun({ runId }: { runId: string }) {
               ? reason.message
               : "Movement run unavailable.",
           );
+        return null;
       }
     };
-    void refresh();
-    const timer = window.setInterval(refresh, 2000);
+    let timer: number | undefined;
+    const poll = async () => {
+      const next = await refresh();
+      if (!active) return;
+      // Poll until the server reports a terminal run. Review state is separate
+      // from execution state, so completed runs remain actionable without
+      // keeping a network timer alive forever.
+      if (next && !TERMINAL_RUN_STATUSES.has(next.run.status))
+        timer = window.setTimeout(() => void poll(), 2000);
+    };
+    void poll();
     return () => {
       active = false;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [runId]);
-  if (error)
+  }, [runId, refreshAttempt]);
+  function retryRefresh() {
+    setError(null);
+    setRefreshAttempt((attempt) => attempt + 1);
+  }
+  if (error && !detail)
     return (
       <section className="library-detail">
         <Link className="back-link" href="/movement">
           ← Back to Movement
         </Link>
         <h1>Movement unavailable</h1>
-        <p>{error}</p>
+        <p role="alert">{error}</p>
+        <button
+          className="secondary-button"
+          type="button"
+          onClick={retryRefresh}
+        >
+          Retry
+        </button>
       </section>
     );
   if (!detail)
@@ -120,6 +173,18 @@ export function MovementRun({ runId }: { runId: string }) {
         · {detail.run.status}
       </p>
       <h1 id="movement-run-title">{detail.request.question}</h1>
+      {error && (
+        <div className="empty-note">
+          <p role="alert">{error} Showing the last loaded result.</p>
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={retryRefresh}
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {!detail.workerAvailable && (
         <p className="empty-note" role="status">
           <strong>Worker disconnected</strong>
@@ -146,13 +211,38 @@ export function MovementRun({ runId }: { runId: string }) {
           workspace changes.
         </p>
       )}
+      {detail.run.status === "completed" &&
+        detail.run.reviewState === "pending" &&
+        (detail.mode === "coordinator" ||
+        detail.run.runKind === "assistant_coordinator" ? (
+          <div className="dialog-actions sticky-decision-bar">
+            <Link
+              className="primary-button"
+              href={`/movement?mode=coordinator&runId=${runId}`}
+            >
+              Review coordinator proposal
+            </Link>
+          </div>
+        ) : (
+          <div className="dialog-actions sticky-decision-bar">
+            <button className="primary-button" onClick={() => decide("accept")}>
+              Save review
+            </button>
+            <button
+              className="secondary-button"
+              onClick={() => decide("discard")}
+            >
+              Dismiss
+            </button>
+          </div>
+        ))}
       {detail.artifact ? (
         <article className="panel movement-artifact">
           <pre>{detail.artifact.body}</pre>
           <small>Checksum · {detail.artifact.checksum}</small>
         </article>
       ) : (
-        <p role="status">Waiting for the local MockAdapter…</p>
+        <p role="status">{runWaitingCopy(detail)}</p>
       )}
       {!!detail.request.sources.length && (
         <section
@@ -202,31 +292,6 @@ export function MovementRun({ runId }: { runId: string }) {
           ))}
         </section>
       )}
-      {detail.run.status === "completed" &&
-        detail.run.reviewState === "pending" &&
-        (detail.mode === "coordinator" ||
-        detail.run.runKind === "assistant_coordinator" ? (
-          <div className="dialog-actions">
-            <Link
-              className="primary-button"
-              href={`/movement?mode=coordinator&runId=${runId}`}
-            >
-              Review coordinator proposal
-            </Link>
-          </div>
-        ) : (
-          <div className="dialog-actions">
-            <button className="primary-button" onClick={() => decide("accept")}>
-              Save review
-            </button>
-            <button
-              className="secondary-button"
-              onClick={() => decide("discard")}
-            >
-              Dismiss
-            </button>
-          </div>
-        ))}
       {detail.run.previousRunId && (
         <div className="dialog-actions">
           <Link
