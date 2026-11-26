@@ -19,6 +19,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useFixtureData } from "./fixture-data";
 import type { FixtureData } from "../lib/gallery-data";
 import type { UnifiedSearchResponse, SearchType } from "../lib/search";
+import type { LibraryCardPage } from "../lib/library-cards";
 import type { CaptureKind, LibraryContentKind } from "../lib/library-kinds";
 import {
   createContext,
@@ -186,9 +187,28 @@ export function useSearchShortcut(openSearch: () => void, enabled = true) {
 
 type Overlay =
   | { type: "capture" }
-  | { type: "search" }
+  | { type: "search"; restore?: SearchReturn }
   | { type: "workshop"; agentId?: string; agentName?: string }
   | { type: "record"; kind: RecordKind; id: string };
+
+type SearchReturn = {
+  query: string;
+  filter: SearchType;
+  tag: string;
+  includeArchived: boolean;
+  pages: number;
+  row: string;
+  scroll: number;
+};
+
+const searchReturnKey = "momentumSearchReturn";
+
+function saveSearchReturn(value: SearchReturn | null) {
+  window.history.replaceState(
+    { ...window.history.state, [searchReturnKey]: value },
+    "",
+  );
+}
 
 export function CampProvider({
   children,
@@ -209,6 +229,22 @@ export function CampProvider({
   const [offlineReconnected, setOfflineReconnected] = useState(!offlineDemo);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const closeOverlay = useCallback(() => setOverlay(null), []);
+  useEffect(() => {
+    if (galleryRoute) return;
+    const restoreSearch = (event: PopStateEvent) => {
+      const restore = event.state?.[searchReturnKey] as SearchReturn | null;
+      setOverlay((current) =>
+        restore
+          ? { type: "search", restore }
+          : current?.type === "search"
+            ? null
+            : current,
+      );
+    };
+    window.addEventListener("popstate", restoreSearch);
+    return () => window.removeEventListener("popstate", restoreSearch);
+  }, [galleryRoute]);
   const refreshSequence = useRef(0);
   const [archiveRevision, setArchiveRevision] = useState(0);
   const refreshCaptures = useCallback(async () => {
@@ -356,7 +392,7 @@ export function CampProvider({
       {!(workspaceOnly && galleryRoute) && (
         <OverlayLayer
           overlay={overlay}
-          onClose={() => setOverlay(null)}
+          onClose={closeOverlay}
           opener={opener}
           offlineDemo={offlineDemo}
           blockedTool={blockedTool}
@@ -423,7 +459,12 @@ function OverlayLayer({
         />
       )}
       {overlay?.type === "search" && (
-        <SearchDialog opener={opener} onClose={onClose} captures={captures} />
+        <SearchDialog
+          opener={opener}
+          onClose={onClose}
+          captures={captures}
+          restore={overlay.restore}
+        />
       )}
       {overlay?.type === "workshop" && (
         <Dialog title="Workshop" opener={opener} onClose={onClose}>
@@ -905,8 +946,10 @@ function workspaceStatus(value: string) {
   return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
 }
 
-function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
-  const library = payload.library.map((row) => ({
+function librarySearchResults(
+  rows: UnifiedSearchResponse["library"],
+): SearchResult[] {
+  return rows.map((row) => ({
     id: row.id,
     kind: row.kind.toLowerCase() as Lowercase<LibraryContentKind>,
     label: row.title,
@@ -915,6 +958,10 @@ function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
     source: row.source,
     updatedAt: row.updatedAt,
   }));
+}
+
+function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
+  const library = librarySearchResults(payload.library);
   const projects = payload.projects.map((row) => ({
     id: row.id,
     kind: "project" as const,
@@ -932,10 +979,10 @@ function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
 
 function SearchResultRow({
   result,
-  onClose,
+  onNavigate,
 }: {
   result: SearchResult;
-  onClose: () => void;
+  onNavigate: (row: string, scroll: number) => void;
 }) {
   const content = (
     <>
@@ -966,7 +1013,15 @@ function SearchResultRow({
     <Link
       href={`${prefix}/${encodeURIComponent(result.id)}`}
       className="search-result"
-      onClick={onClose}
+      data-search-record={`${result.kind}-${result.id}`}
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return;
+        onNavigate(
+          `${result.kind}-${result.id}`,
+          event.currentTarget.closest("dialog")?.scrollTop ?? 0,
+        );
+      }}
     >
       {content}
     </Link>
@@ -1082,20 +1137,24 @@ function SearchDialog({
   onClose,
   captures,
   opener,
+  restore,
 }: {
   onClose: () => void;
   captures: Capture[];
   opener: HTMLElement | null;
+  restore?: SearchReturn;
 }) {
   const { showRecord, gallery } = useCamp();
   const fixtureData = useFixtureData();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(restore?.query ?? "");
   const [searchScope, setSearchScope] = useState<"workspace" | "people">(
     "workspace",
   );
-  const [filter, setFilter] = useState<SearchType>("all");
-  const [tag, setTag] = useState("");
-  const [includeArchived, setIncludeArchived] = useState(false);
+  const [filter, setFilter] = useState<SearchType>(restore?.filter ?? "all");
+  const [tag, setTag] = useState(restore?.tag ?? "");
+  const [includeArchived, setIncludeArchived] = useState(
+    restore?.includeArchived ?? false,
+  );
   const [resultPage, setResultPage] = useState<{
     key: string;
     results: SearchResult[];
@@ -1135,6 +1194,75 @@ function SearchDialog({
     tagFilter,
     includeArchived,
     retry,
+  ]);
+  const restoreRow = useRef(restore);
+  const [expanded, setExpanded] = useState<{ key: string; pages: number }>(
+    () => ({
+      key: searchKey,
+      pages: restore?.pages ?? 0,
+    }),
+  );
+  const [cardResults, setCardResults] = useState<{
+    key: string;
+    pages: number;
+    rows: SearchResult[];
+    nextCursor: string | null;
+  } | null>(null);
+  const [pageFailure, setPageFailure] = useState<string | null>(null);
+  const cards = cardResults?.key === searchKey ? cardResults : null;
+  const desiredPages = expanded.key === searchKey ? expanded.pages : 0;
+  const pageFailed = pageFailure === searchKey;
+  const loadingCards =
+    searchScope === "workspace" &&
+    desiredPages > (cards?.pages ?? 0) &&
+    (!cards || cards.nextCursor !== null) &&
+    !pageFailed;
+
+  useEffect(() => {
+    if (!loadingCards) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams();
+    if (term) params.set("q", term);
+    if (tagFilter) params.set("tag", tagFilter);
+    if (filter !== "all") params.set("kind", filter);
+    if (includeArchived) params.set("status", "all");
+    if (cards?.nextCursor) params.set("cursor", cards.nextCursor);
+    void fetch(`/api/library/cards?${params}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok)
+          throw new Error("Library matches could not be loaded.");
+        return (await response.json()) as LibraryCardPage;
+      })
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        const previous = cards?.rows ?? [];
+        const seen = new Set(previous.map((row) => row.id));
+        setCardResults({
+          key: searchKey,
+          pages: (cards?.pages ?? 0) + 1,
+          rows: previous.concat(
+            librarySearchResults(response.items).filter(
+              (row) => !seen.has(row.id),
+            ),
+          ),
+          nextCursor: response.nextCursor,
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPageFailure(searchKey);
+      });
+    return () => controller.abort();
+  }, [
+    cards,
+    filter,
+    includeArchived,
+    loadingCards,
+    searchKey,
+    tagFilter,
+    term,
   ]);
 
   useEffect(() => {
@@ -1200,13 +1328,57 @@ function SearchDialog({
   const isSearching =
     !gallery && searchScope === "workspace" && !page && hasCriteria;
   const normalResults = page?.results ?? [];
+  useEffect(() => {
+    if (!restoreRow.current || !page || loadingCards) return;
+    const saved = restoreRow.current;
+    restoreRow.current = undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const dialog = scopeInput.current?.closest<HTMLElement>("dialog");
+      const row = Array.from(
+        dialog?.querySelectorAll<HTMLAnchorElement>("[data-search-record]") ??
+          [],
+      ).find((candidate) => candidate.dataset.searchRecord === saved.row);
+      if (dialog) dialog.scrollTop = saved.scroll;
+      row?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [loadingCards, page]);
+
+  const closeSearch = useCallback(() => {
+    if (!gallery) saveSearchReturn(null);
+    onClose();
+  }, [gallery, onClose]);
+
+  const resetWorkspaceResults = () => {
+    setResultPage(null);
+    setCardResults(null);
+    setPageFailure(null);
+    setExpanded({ key: "", pages: 0 });
+    restoreRow.current = undefined;
+  };
+
+  const openResult = (row: string, scroll: number) => {
+    saveSearchReturn({
+      query,
+      filter,
+      tag,
+      includeArchived,
+      pages: cards?.pages ?? 0,
+      row,
+      scroll,
+    });
+    onClose();
+  };
+
   const groups = [
     {
       kind: "library",
       label: "Library",
-      results: normalResults.filter(
-        (result) => result.kind === "note" || result.kind === "link",
-      ),
+      results:
+        cards?.rows ??
+        normalResults.filter(
+          (result) => result.kind !== "project" && result.kind !== "quest",
+        ),
     },
     {
       kind: "project",
@@ -1373,7 +1545,7 @@ function SearchDialog({
     <Dialog
       title="Search"
       opener={opener}
-      onClose={onClose}
+      onClose={closeSearch}
       initialFocus="#search-input"
     >
       <div className="search-form">
@@ -1525,7 +1697,7 @@ function SearchDialog({
                     value={query}
                     onChange={(event) => {
                       if (event.target.value.trim() !== term)
-                        setResultPage(null);
+                        resetWorkspaceResults();
                       setQuery(event.target.value);
                     }}
                   />
@@ -1537,7 +1709,7 @@ function SearchDialog({
                       ? `/library/vault?q=${encodeURIComponent(term)}`
                       : "/library/vault"
                   }
-                  onClick={onClose}
+                  onClick={closeSearch}
                 >
                   Search Obsidian originals
                 </Link>
@@ -1553,7 +1725,7 @@ function SearchDialog({
                       value={filter}
                       onChange={(event) => {
                         const next = event.target.value as SearchType;
-                        setResultPage(null);
+                        resetWorkspaceResults();
                         setFilter(next);
                         if (next === "project" || next === "quest") {
                           setTag("");
@@ -1576,7 +1748,7 @@ function SearchDialog({
                       placeholder="Any tag"
                       onChange={(event) => {
                         if (event.target.value.trim() !== tagFilter)
-                          setResultPage(null);
+                          resetWorkspaceResults();
                         setTag(event.target.value);
                       }}
                     />
@@ -1586,7 +1758,7 @@ function SearchDialog({
                       type="checkbox"
                       checked={includeArchived}
                       onChange={(event) => {
-                        setResultPage(null);
+                        resetWorkspaceResults();
                         setIncludeArchived(event.target.checked);
                       }}
                     />{" "}
@@ -1623,7 +1795,7 @@ function SearchDialog({
                             <SearchResultRow
                               key={`${result.kind}-${result.id}`}
                               result={result}
-                              onClose={onClose}
+                              onNavigate={openResult}
                             />
                           ))}
                         </section>
@@ -1636,12 +1808,34 @@ function SearchDialog({
                         : "Enter a word, URL, or tag to search."}
                     </p>
                   ) : null}
-                  {page?.limited ? (
-                    <p className="form-note">
-                      Showing the first 10 Library matches. Refine your search
-                      for more.
-                    </p>
-                  ) : null}
+                  {loadingCards && (
+                    <p className="form-note">Loading Library matches…</p>
+                  )}
+                  {pageFailed && (
+                    <p role="alert">Library matches could not be loaded.</p>
+                  )}
+                  {(pageFailed ||
+                    (cards ? cards.nextCursor : page?.limited)) && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={loadingCards}
+                      onClick={() => {
+                        if (pageFailed) setPageFailure(null);
+                        else
+                          setExpanded({
+                            key: searchKey,
+                            pages: (cards?.pages ?? 0) + 1,
+                          });
+                      }}
+                    >
+                      {pageFailed
+                        ? "Retry Library matches"
+                        : cards
+                          ? "Load more Library matches"
+                          : "All Library matches"}
+                    </button>
+                  )}
                 </div>
               </>
             )}
