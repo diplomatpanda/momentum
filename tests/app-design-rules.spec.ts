@@ -43,6 +43,19 @@ test("Quests opens on the task controls and keeps each view addressable", async 
     "This test sets its own widths.",
   );
 
+  const planningReads: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (
+      request.method() === "GET" &&
+      [
+        "/api/portfolio",
+        "/api/templates/projects",
+        "/api/templates/quests",
+      ].includes(pathname)
+    )
+      planningReads.push(pathname);
+  });
   await page.goto("/quests?from=fixture");
   const views = page.getByRole("navigation", { name: "Quests views" });
   const toggle = page.getByRole("group", { name: "Quest view", exact: true });
@@ -76,6 +89,7 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   }
 
   await toggle.getByRole("button", { name: "List" }).press("Enter");
+  expect(planningReads).toEqual([]);
   await expect(toggle.getByRole("button", { name: "List" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -85,6 +99,7 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   await expect(
     page.getByRole("heading", { name: "Portfolio planning" }),
   ).toBeVisible();
+  await expect.poll(() => planningReads).toEqual(["/api/portfolio"]);
   await page.goBack();
   await expect(toggle).toBeVisible();
   await expect(toggle.getByRole("button", { name: "List" })).toHaveAttribute(
@@ -107,6 +122,14 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   await expect(
     page.getByRole("link", { name: "Recurrence", exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "New project template" }),
+  ).toBeEnabled();
+  expect(planningReads.slice().sort()).toEqual([
+    "/api/portfolio",
+    "/api/templates/projects",
+    "/api/templates/quests",
+  ]);
 
   await page.goto("/quests#weekly-shortlist");
   await expect(page).toHaveURL(/view=weekly$/);
