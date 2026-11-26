@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { isLocalTestTarget } from "./local-test-target";
 
 type Card = {
   id: string;
@@ -23,47 +24,88 @@ function card(id: string, kind: Card["kind"] = "Note"): Card {
 }
 
 test.describe("bounded saved Library browse", () => {
-  test("does not request beyond the first server page until Load more", async ({
+  test("loads more on demand and returns to a card beyond the first page", async ({
     page,
+    request,
+    baseURL,
   }) => {
+    test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
+    const response = await request.post("/api/library", {
+      data: { text: "Saved 26", requestId: crypto.randomUUID() },
+    });
+    expect(response.status()).toBe(201);
+    const { item } = await response.json();
     const requests: URL[] = [];
+    const unbounded: URL[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === "/api/library" && request.method() === "GET")
+        unbounded.push(url);
+    });
+    let failNextPage = true;
     await page.route("**/api/library/cards**", async (route) => {
       const url = new URL(route.request().url());
       requests.push(url);
       const cursor = url.searchParams.get("cursor");
+      if (cursor && failNextPage) {
+        failNextPage = false;
+        return route.fulfill({
+          status: 503,
+          json: { error: "Synthetic failure" },
+        });
+      }
       await route.fulfill({
         contentType: "application/json",
         body: JSON.stringify({
           items: cursor
-            ? [card("26")]
+            ? [{ ...card("26"), id: item.id }]
             : Array.from({ length: 25 }, (_, i) => card(String(i + 1))),
           nextCursor: cursor ? null : "page-2",
         }),
       });
     });
 
-    await page.goto("/library");
-    await expect(
-      page.getByRole("heading", { name: "Saved 1", exact: true }),
-    ).toBeVisible();
-    expect(requests).toHaveLength(1);
-    expect(requests[0].searchParams.get("status")).toBe("active");
-    await expect(page.getByRole("button", { name: "Load more" })).toBeVisible();
+    try {
+      await page.goto("/library");
+      await expect(
+        page.getByRole("heading", { name: "Saved 1", exact: true }),
+      ).toBeVisible();
+      expect(requests).toHaveLength(1);
+      expect(requests[0].searchParams.get("status")).toBe("active");
+      await expect(
+        page.getByRole("button", { name: "Load more" }),
+      ).toBeVisible();
 
-    await page.getByRole("button", { name: "Load more" }).click();
-    await expect(page.getByRole("heading", { name: "Saved 26" })).toBeVisible();
-    expect(requests).toHaveLength(2);
-    expect(requests[1].searchParams.get("cursor")).toBe("page-2");
+      await page.getByRole("button", { name: "Load more" }).click();
+      await expect(
+        page.getByRole("button", { name: "Retry loading more" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Saved 1", exact: true }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Retry loading more" }).click();
+      await expect(
+        page.getByRole("heading", { name: "Saved 26" }),
+      ).toBeVisible();
+      expect(requests.map((url) => url.searchParams.get("cursor"))).toEqual([
+        null,
+        "page-2",
+        "page-2",
+      ]);
 
-    await page.evaluate(() =>
-      sessionStorage.setItem(
-        "momentum:library-position",
-        JSON.stringify({ id: "26", y: 0, minimumItems: 26, path: "/library" }),
-      ),
-    );
-    await page.goto("/library");
-    await expect(page.getByRole("heading", { name: "Saved 26" })).toBeVisible();
-    expect(requests).toHaveLength(4);
+      const detailPath = `/library/${item.id}`;
+      const cardLink = page.locator(`a[href="${detailPath}"]`);
+      await cardLink.click();
+      await expect(page).toHaveURL(new RegExp(detailPath + "$"));
+      await expect(
+        page.getByRole("heading", { name: "Saved 26", level: 1 }),
+      ).toBeVisible();
+      await page.goBack();
+      await expect(cardLink).toBeFocused();
+      expect(unbounded).toHaveLength(0);
+    } finally {
+      await request.delete(`/api/library/${item.id}`);
+    }
   });
 
   test("uses server filters for Library tabs", async ({ page }) => {
