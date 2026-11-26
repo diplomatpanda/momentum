@@ -89,6 +89,7 @@ test.describe("M16-03 return to work", () => {
       `M16 project next ${crypto.randomUUID()}`,
       project.id,
     );
+    await moveQuest(request, projectQuest, "in_progress");
     const nextProject = await createProject(
       request,
       `M16 next project ${crypto.randomUUID()}`,
@@ -136,12 +137,23 @@ test.describe("M16-03 return to work", () => {
         ).toHaveAttribute("href", `/quests/projects/${project.id}`);
         await expect(continuity).toContainText("Keep the recorded sample.");
         await expect(continuity).toContainText("Review the project source.");
+        await expect(
+          continuity.getByText("Your saved next action", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          continuity.getByText("Suggested from the quest queue", {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expect(
+          continuity.getByText("In progress", { exact: true }),
+        ).toBeVisible();
         await expect(continuity).toContainText(
           "Most recently updated active or paused project",
         );
         await expect(
           continuity.locator(`a[href="/quests/${projectQuest.id}"]`),
-        ).toHaveCount(0);
+        ).toHaveCount(1);
         await expectNoOverflow(page);
 
         const nextQuestRegion = page.getByRole("region", {
@@ -171,6 +183,9 @@ test.describe("M16-03 return to work", () => {
         continuation.getByText("Paused", { exact: true }),
       ).toBeVisible();
       await expect(continuation).toContainText("Keep the recorded sample.");
+      await expect(
+        continuation.getByText("Your saved next action", { exact: true }),
+      ).toBeVisible();
       await expect(
         page.locator(`a[href="/quests/${projectQuest.id}"]`),
       ).toHaveCount(0);

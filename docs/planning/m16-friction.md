@@ -188,6 +188,13 @@ quest or run is already present in **At camp**, the continuity entry omits
 that repeated description/link so At camp retains the priority and approval
 controls.
 
+The continuity entry labels the checkpoint value as **Your saved next action**
+and the read-only quest recommendation as **Suggested from the quest queue**.
+The recommendation keeps its existing status beside the quest title. Project
+Resume uses the same labels, while the checkpoint editor continues to use the
+field label **Next action** and the existing checkpoint values and quest ranking
+are unchanged.
+
 ### M16-04 implementation note
 
 Project Resume now exposes the same owner-scoped unresolved review selection

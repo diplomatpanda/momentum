@@ -260,7 +260,7 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           )}
           {checkpoint.nextAction && (
             <div>
-              <dt>Next action</dt>
+              <dt>Your saved next action</dt>
               <dd>{checkpoint.nextAction}</dd>
             </div>
           )}
@@ -268,7 +268,7 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
       )}
       {project.state !== "archived" && (
         <div className="resume-next">
-          <h3>Next actionable quest</h3>
+          <h3>Suggested from the quest queue</h3>
           {nextQuest ? (
             <>
               <Link href={`/quests/${nextQuest.id}`}>{nextQuest.title}</Link>
