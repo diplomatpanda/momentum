@@ -18,6 +18,19 @@ Momentum already owns companion profiles, grants, quest scopes, canonical run ID
 
 Extend the typed adapter fixtures with preflight, event, cancellation, and artifact assertions. Required scenarios include permission removal before execution preventing the capability, duplicate job delivery producing one result, worker restart preserving one attempt, untrusted source text failing to alter policy, and a revision preserving the original artifact and decision. Unsupported capabilities and disconnected harnesses fail closed. No successful run completes its quest automatically.
 
+### PR1 — artifact-first review validation
+
+The completed quest review keeps the compact status and goal at the top, then
+places the durable draft (or the revision feedback plus revised output) before
+review decisions. At 320×740 and 393×844, the first draft line must be visible
+without scrolling. In a pending revision preview, the lengthy original stays
+behind a closed native `details` disclosure; settled runs keep the original
+expanded order and normal status disclaimer. The original revision remains
+explicitly labeled, with its existing provenance citations, source links,
+actions, focus recovery, and review states unchanged. The responsive regression lives in
+`tests/revision-review.spec.ts`; run it against the disposable local stack
+with `npx playwright test tests/revision-review.spec.ts`.
+
 ## Dependencies, acceptance, and first PR
 
 M21-01 depends on the existing registry and policy data. M21-02 can proceed with MockAdapter and should precede new harness adapters. M21-03 feeds M17 assistant review and M18 harness comparison. The first PR is the preflight read model and fixture tests. M21 exits when an owner can inspect an assignment, recover a deliberately interrupted run, compare attempts, trace sources, and accept or revise without hidden side effects.

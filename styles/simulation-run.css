@@ -267,6 +267,46 @@
   background: var(--surface, #171a31);
 }
 
+.simulation-artifact-first {
+  scroll-margin-top: 10rem;
+}
+
+.simulation-original-disclosure > summary {
+  cursor: pointer;
+  color: var(--ink, #f5f1ff);
+  font-weight: 700;
+}
+
+.simulation-original-disclosure > section {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 0.65rem;
+}
+
+.simulation-original-disclosure > section h3 {
+  margin: 0;
+}
+
+.simulation-review-goal {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0;
+  color: var(--muted, #aaa8bf);
+  font-size: 0.86rem;
+}
+
+.simulation-review-goal strong {
+  color: var(--ink, #f5f1ff);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.simulation-review-goal p {
+  margin: 0;
+  color: var(--ink, #f5f1ff);
+}
+
 .simulation-run-card h2 {
   font-size: 1.05rem;
 }

@@ -1063,6 +1063,87 @@ export function SimulationRun({ runId }: { runId: string }) {
   const isActive = ["queued", "running", "awaiting_approval"].includes(
     run.status,
   );
+  const originalDraft = comparison ? (
+    <section aria-labelledby="original-draft-title">
+      <h3 id="original-draft-title">Original draft</h3>
+      <p className="simulation-muted">
+        {comparison.previous.run.companionName} ·{" "}
+        {comparison.previous.run.harnessName}
+        {comparison.previous.run.model
+          ? ` · ${comparison.previous.run.model}`
+          : ""}
+        {comparison.previous.run.harnessVersion
+          ? ` · v${comparison.previous.run.harnessVersion}`
+          : ""}
+        {` · ${runStatusLabel("completed", comparison.previous.decision.state)}`}
+      </p>
+      <RunArtifact
+        {...comparison.previous.artifact}
+        provenance={comparison.previous.provenance}
+        id={comparison.previous.run.id}
+      />
+    </section>
+  ) : null;
+  const revisedDraft = comparison ? (
+    <section aria-labelledby="revised-draft-title">
+      <h3 id="revised-draft-title">Revised draft</h3>
+      <p className="simulation-muted">
+        {scope.companion?.name ?? run.agentName} · {run.harnessName}
+        {run.model ? ` · ${run.model}` : ""}
+        {run.harnessVersion ? ` · v${run.harnessVersion}` : ""}
+        {` · ${runStatusLabel(run.status, run.reviewState)}`}
+      </p>
+      {artifact ? (
+        <RunArtifact {...artifact} provenance={provenance} id={run.id} />
+      ) : (
+        <p className="simulation-muted">
+          A revised draft will appear here when it’s saved.
+        </p>
+      )}
+    </section>
+  ) : null;
+  const artifactCard =
+    artifact || comparison ? (
+      <div className="simulation-run-card simulation-artifact-first">
+        <div className="simulation-card-heading">
+          <h2>{comparison ? "Compare revision" : "Durable artifact"}</h2>
+          <span className="simulation-readonly">Read-only</span>
+        </div>
+        {comparison ? (
+          isReview ? (
+            <>
+              <div className="simulation-comparison">{revisedDraft}</div>
+              <div className="simulation-context-preview">
+                <strong>Owner feedback</strong>
+                <pre>{comparison.feedback}</pre>
+              </div>
+              <details
+                className="simulation-context-preview simulation-original-disclosure"
+                data-testid="original-draft-disclosure"
+              >
+                <summary>Original draft</summary>
+                {originalDraft}
+              </details>
+            </>
+          ) : (
+            <>
+              <div className="simulation-context-preview">
+                <strong>Owner feedback</strong>
+                <pre>{comparison.feedback}</pre>
+              </div>
+              <div className="simulation-comparison">
+                {originalDraft}
+                {revisedDraft}
+              </div>
+            </>
+          )
+        ) : (
+          artifact && (
+            <RunArtifact {...artifact} provenance={provenance} id={run.id} />
+          )
+        )}
+      </div>
+    ) : null;
   return (
     <section
       className="simulation-run-panel"
@@ -1109,61 +1190,69 @@ export function SimulationRun({ runId }: { runId: string }) {
           {runStatusLabel(run.status, run.reviewState)}
         </span>
       </div>
-      <p className="simulation-disclaimer">
-        {run.simulated
-          ? "Simulated demo only. This run is inert and cannot call external tools."
-          : "Harness execution is restricted to the approved scope and remains subject to review."}
-      </p>
-      <div className="simulation-actions simulation-run-actions sticky-decision-bar">
-        {isActive && (
+      {!isReview && (
+        <>
+          <p className="simulation-disclaimer">
+            {run.simulated
+              ? "Simulated demo only. This run is inert and cannot call external tools."
+              : "Harness execution is restricted to the approved scope and remains subject to review."}
+          </p>
+          <div className="simulation-actions simulation-run-actions sticky-decision-bar">
+            {isActive && (
+              <ActionButton
+                label={
+                  run.cancellationRequestedAt
+                    ? "Cancellation requested"
+                    : "Cancel run"
+                }
+                onClick={() => void command("cancel")}
+                disabled={pending || Boolean(run.cancellationRequestedAt)}
+              />
+            )}
+            {recovery?.nextAction === "retry" && (
+              <ActionButton
+                label={run.simulated ? "Retry simulation" : "Retry execution"}
+                onClick={() => {
+                  retryButton.current = document.activeElement as HTMLElement;
+                  setRetryOpener(retryButton.current);
+                }}
+                disabled={pending}
+              />
+            )}
+          </div>
+        </>
+      )}
+      {run.goal && (
+        <div
+          className={
+            isReview ? "simulation-review-goal" : "simulation-run-card"
+          }
+        >
+          {!isReview && <h2>Goal</h2>}
+          {isReview && <strong>Goal</strong>}
+          <p>{run.goal}</p>
+        </div>
+      )}
+      {isReview && artifactCard}
+      {isReview && (
+        <div className="simulation-actions simulation-run-actions sticky-decision-bar">
           <ActionButton
-            label={
-              run.cancellationRequestedAt
-                ? "Cancellation requested"
-                : "Cancel run"
-            }
-            onClick={() => void command("cancel")}
-            disabled={pending || Boolean(run.cancellationRequestedAt)}
-          />
-        )}
-        {isReview && (
-          <>
-            <ActionButton
-              label="Accept result"
-              onClick={() => void command("accept")}
-              disabled={pending}
-            />
-            <ActionButton
-              label="Request changes"
-              onClick={() =>
-                setRevisionOpener(document.activeElement as HTMLElement)
-              }
-              disabled={pending}
-            />
-          </>
-        )}
-        {recovery?.nextAction === "retry" && (
-          <ActionButton
-            label={run.simulated ? "Retry simulation" : "Retry execution"}
-            onClick={() => {
-              retryButton.current = document.activeElement as HTMLElement;
-              setRetryOpener(retryButton.current);
-            }}
+            label="Accept result"
+            onClick={() => void command("accept")}
             disabled={pending}
           />
-        )}
-        {isReview && (
+          <ActionButton
+            label="Request changes"
+            onClick={() =>
+              setRevisionOpener(document.activeElement as HTMLElement)
+            }
+            disabled={pending}
+          />
           <ActionButton
             label="Discard result"
             onClick={() => void command("discard")}
             disabled={pending}
           />
-        )}
-      </div>
-      {run.goal && (
-        <div className="simulation-run-card">
-          <h2>Goal</h2>
-          <p>{run.goal}</p>
         </div>
       )}
       {!payload.workerAvailable && isActive && (
@@ -1343,67 +1432,7 @@ export function SimulationRun({ runId }: { runId: string }) {
           </div>
         )}
       </div>
-      {(artifact || comparison) && (
-        <div className="simulation-run-card">
-          <div className="simulation-card-heading">
-            <h2>{comparison ? "Compare revision" : "Durable artifact"}</h2>
-            <span className="simulation-readonly">Read-only</span>
-          </div>
-          {comparison ? (
-            <>
-              <div className="simulation-context-preview">
-                <strong>Owner feedback</strong>
-                <pre>{comparison.feedback}</pre>
-              </div>
-              <div className="simulation-comparison">
-                <section aria-labelledby="original-draft-title">
-                  <h3 id="original-draft-title">Original draft</h3>
-                  <p className="simulation-muted">
-                    {comparison.previous.run.companionName} ·{" "}
-                    {comparison.previous.run.harnessName}
-                    {comparison.previous.run.model
-                      ? ` · ${comparison.previous.run.model}`
-                      : ""}
-                    {comparison.previous.run.harnessVersion
-                      ? ` · v${comparison.previous.run.harnessVersion}`
-                      : ""}
-                    {` · ${runStatusLabel("completed", comparison.previous.decision.state)}`}
-                  </p>
-                  <RunArtifact
-                    {...comparison.previous.artifact}
-                    provenance={comparison.previous.provenance}
-                    id={comparison.previous.run.id}
-                  />
-                </section>
-                <section aria-labelledby="revised-draft-title">
-                  <h3 id="revised-draft-title">Revised draft</h3>
-                  <p className="simulation-muted">
-                    {scope.companion?.name ?? run.agentName} · {run.harnessName}
-                    {run.model ? ` · ${run.model}` : ""}
-                    {run.harnessVersion ? ` · v${run.harnessVersion}` : ""}
-                    {` · ${runStatusLabel(run.status, run.reviewState)}`}
-                  </p>
-                  {artifact ? (
-                    <RunArtifact
-                      {...artifact}
-                      provenance={provenance}
-                      id={run.id}
-                    />
-                  ) : (
-                    <p className="simulation-muted">
-                      A revised draft will appear here when it’s saved.
-                    </p>
-                  )}
-                </section>
-              </div>
-            </>
-          ) : (
-            artifact && (
-              <RunArtifact {...artifact} provenance={provenance} id={run.id} />
-            )
-          )}
-        </div>
-      )}
+      {!isReview && artifactCard}
       {error && (
         <p className="simulation-error" role="alert">
           {error}
