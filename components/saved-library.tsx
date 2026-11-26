@@ -90,6 +90,7 @@ export function SavedLibrary() {
     id: string;
     y: number;
     minimumItems: number;
+    path: string;
   } | null>(null);
   const sequence = useRef(0);
 
@@ -211,17 +212,25 @@ export function SavedLibrary() {
         id?: string;
         y?: number;
         minimumItems?: number;
+        path?: string;
       };
       if (
         typeof saved.id !== "string" ||
         typeof saved.y !== "number" ||
-        typeof saved.minimumItems !== "number"
+        typeof saved.minimumItems !== "number" ||
+        typeof saved.path !== "string"
       )
         return;
+      const currentPath = `${window.location.pathname}${window.location.search}`;
+      if (saved.path !== currentPath) {
+        window.sessionStorage.removeItem("momentum:library-position");
+        return;
+      }
       setReturnPosition({
         id: saved.id,
         y: saved.y,
         minimumItems: Math.max(1, saved.minimumItems),
+        path: saved.path,
       });
     } catch {
       // Position restoration is a convenience, not a requirement for browsing.
@@ -229,7 +238,14 @@ export function SavedLibrary() {
   }, []);
 
   useEffect(() => {
-    if (!returnPosition || page.loading || page.loadingMore) return;
+    if (
+      !returnPosition ||
+      page.loading ||
+      page.loadingMore ||
+      page.error ||
+      page.loadMoreError
+    )
+      return;
     const card = page.items.find((item) => item.id === returnPosition.id);
     if (
       !card &&
@@ -239,7 +255,15 @@ export function SavedLibrary() {
       void loadMore();
       return;
     }
-    if (!card && page.nextCursor) return;
+    if (!card) {
+      setReturnPosition(null);
+      try {
+        window.sessionStorage.removeItem("momentum:library-position");
+      } catch {
+        // Position restoration is a convenience, not a requirement for browsing.
+      }
+      return;
+    }
     window.requestAnimationFrame(() => {
       window.scrollTo({ top: returnPosition.y, behavior: "auto" });
       const cardElement = Array.from(
@@ -278,6 +302,7 @@ export function SavedLibrary() {
           id: card.id,
           y: window.scrollY,
           minimumItems: Math.max(1, index + 1),
+          path: `${window.location.pathname}${window.location.search}`,
         }),
       );
     } catch {
@@ -288,10 +313,10 @@ export function SavedLibrary() {
   const onTabChange = (next: SavedTab) => {
     if (next === tab) return;
     window.history.pushState(null, "", libraryTabQuery(next));
-    window.dispatchEvent(new PopStateEvent("popstate"));
   };
 
-  const retry = () => void loadFirstPage();
+  const retryFirstPage = () => void loadFirstPage();
+  const retryLoadMore = () => void loadMore();
 
   return (
     <LibraryScreen
@@ -308,8 +333,8 @@ export function SavedLibrary() {
       cardsLoadingMore={page.loadingMore}
       cardsLoadMoreError={page.loadMoreError}
       cardsHasMore={Boolean(page.nextCursor)}
-      onLoadMore={page.loadMoreError ? retry : loadMore}
-      onRetry={retry}
+      onLoadMore={page.loadMoreError ? retryLoadMore : loadMore}
+      onRetry={retryFirstPage}
       onOpenLibraryCard={onCardOpen}
       realOnly
       onCapture={openCapture}

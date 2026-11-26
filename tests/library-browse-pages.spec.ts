@@ -52,6 +52,16 @@ test.describe("bounded saved Library browse", () => {
     await expect(page.getByRole("heading", { name: "Saved 26" })).toBeVisible();
     expect(requests).toHaveLength(2);
     expect(requests[1].searchParams.get("cursor")).toBe("page-2");
+
+    await page.evaluate(() =>
+      sessionStorage.setItem(
+        "momentum:library-position",
+        JSON.stringify({ id: "26", y: 0, minimumItems: 26, path: "/library" }),
+      ),
+    );
+    await page.goto("/library");
+    await expect(page.getByRole("heading", { name: "Saved 26" })).toBeVisible();
+    expect(requests).toHaveLength(4);
   });
 
   test("uses server filters for Library tabs", async ({ page }) => {
