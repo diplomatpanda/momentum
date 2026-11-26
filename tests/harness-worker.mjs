@@ -152,6 +152,133 @@ test(
 );
 
 test(
+  "a simulated quest adapter failure settles once without an artifact or block",
+  { timeout: 45_000 },
+  async () => {
+    const database = await openHarnessDatabase("momentum_mock_failure");
+    const { sql, url, agentId } = database;
+    const mock = new MockAdapter();
+    let executions = 0;
+    mock.execute = async () => {
+      executions += 1;
+      throw new Error("fixture adapter failure");
+    };
+    const worker = createWorker(url, new HarnessRegistry([mock]));
+    try {
+      const run = await seed(sql, agentId, "mock", "failure");
+      await sql`UPDATE agent_runs SET next_step=1,next_step_at=now() WHERE id=${run.runId}`;
+      const result = await worker.runOnce();
+      assert.equal(result.status, "failed");
+      const failed = await waitFor(
+        sql,
+        run.runId,
+        ({ status }) => status === "failed",
+      );
+      assert.equal(failed.cleanup_pending, false);
+      assert.match(failed.error_message, /simulated runner/i);
+      assert.equal(
+        (await sql`SELECT status FROM quests WHERE id=${run.questId}`)[0]
+          .status,
+        "ready",
+      );
+      assert.equal(
+        (
+          await sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`
+        )[0].count,
+        "0",
+      );
+      assert.equal(
+        (
+          await sql`SELECT count(*) FROM run_events WHERE run_id=${run.runId} AND type='simulation_failed'`
+        )[0].count,
+        "1",
+      );
+      await worker.runOnce();
+      assert.equal(executions, 1);
+      assert.equal(
+        (
+          await sql`SELECT count(*) FROM run_events WHERE run_id=${run.runId} AND type='simulation_failed'`
+        )[0].count,
+        "1",
+      );
+    } finally {
+      await closeHarnessDatabase({ ...database, worker });
+    }
+  },
+);
+
+test(
+  "a simulated assistant adapter failure settles once without an artifact or block",
+  { timeout: 45_000 },
+  async () => {
+    const database = await openHarnessDatabase("momentum_mock_asst_fail");
+    const { sql, url } = database;
+    const [{ id: movementId }] =
+      await sql`SELECT id FROM agents WHERE template_id='movement'`;
+    const scope = {
+      kind: "assistant_guide",
+      goal: "Answer the workspace question",
+      questTitle: "",
+      questNotes: null,
+      items: [],
+      guideSources: [],
+      capabilityIds: ["write_draft"],
+      companion: {
+        name: "Movement",
+        role: "Workspace guide",
+        instructions: "Use only the supplied context.",
+        specialties: ["Workspace guidance"],
+      },
+    };
+    const requestId = randomUUID();
+    const runId = randomUUID();
+    await sql`INSERT INTO assistant_requests(id,request_id,kind,question,scope,fingerprint,destination)
+      VALUES(${requestId},${randomUUID()},'guide','What should I do next?',${sql.json(scope)},${"0".repeat(64)},'mock')`;
+    await sql`INSERT INTO agent_runs(id,agent_id,request_id,scenario,status,scope,adapter_id,model,harness_version,run_kind,assistant_request_id,next_step)
+      VALUES(${runId},${movementId},${randomUUID()},'draft','queued',${sql.json(scope)},'mock','mock','fixture-1','assistant_guide',${requestId},1)`;
+    const mock = new MockAdapter();
+    let executions = 0;
+    mock.execute = async () => {
+      executions += 1;
+      throw new Error("fixture assistant adapter failure");
+    };
+    const worker = createWorker(url, new HarnessRegistry([mock]));
+    try {
+      const result = await worker.runOnce();
+      assert.equal(result.status, "failed");
+      const failed = await waitFor(
+        sql,
+        runId,
+        ({ status }) => status === "failed",
+      );
+      assert.equal(failed.cleanup_pending, false);
+      assert.match(failed.error_message, /simulated runner/i);
+      assert.equal(
+        (await sql`SELECT count(*) FROM run_artifacts WHERE run_id=${runId}`)[0]
+          .count,
+        "0",
+      );
+      assert.equal(
+        (
+          await sql`SELECT count(*) FROM run_events WHERE run_id=${runId} AND type='assistant_failed'`
+        )[0].count,
+        "1",
+      );
+      await worker.runOnce();
+      assert.equal(executions, 1);
+      assert.equal(
+        (
+          await sql`SELECT count(*) FROM run_events WHERE run_id=${runId} AND type='assistant_failed'`
+        )[0].count,
+        "1",
+      );
+    } finally {
+      await closeHarnessDatabase({ ...database, worker });
+    }
+  },
+);
+
+test(
   "Library enrichment stores a reviewable result and denies a revoked draft grant",
   { timeout: 45_000 },
   async () => {

@@ -43,6 +43,66 @@ type RunRow = {
   scope: unknown;
 };
 
+const SIMULATION_FAILURE =
+  "The simulated runner did not return a usable result.";
+
+type SimulatedQuest = {
+  id: string;
+  project_id: string | null;
+  title: string;
+};
+
+async function settleSimulationFailure(
+  tx: Sql,
+  run: RunRow,
+  quest: SimulatedQuest,
+  closedProject: boolean,
+  reason = SIMULATION_FAILURE,
+): Promise<WorkerResult> {
+  await tx`
+    UPDATE agent_runs
+    SET status = 'failed', error_message = ${reason}, finished_at = now(), updated_at = now(), version = version + 1
+    WHERE id = ${run.id} AND status = ${run.status} AND version = ${run.version}
+  `;
+  if (!closedProject)
+    await tx`
+      UPDATE quests SET status='ready', updated_at=now(), version=version+1
+      WHERE id=${run.quest_id} AND status='in_progress'
+    `;
+  await tx`
+    UPDATE run_approvals
+    SET status = 'cancelled', decided_at = now()
+    WHERE run_id = ${run.id} AND status = 'pending'
+  `;
+  await appendEvent(tx, run.id, "simulation_failed", { reason });
+  if (quest.project_id) {
+    await tx`INSERT INTO project_events (id, project_id, event_type, payload, created_at)
+      VALUES (${crypto.randomUUID()}, ${quest.project_id}, 'simulation_failed',
+      ${JSON.stringify({ title: quest.title, questId: run.quest_id, runId: run.id })}::text::jsonb, now())`;
+  }
+  return {
+    processed: true,
+    runId: run.id,
+    status: "failed",
+    nextStep: run.next_step,
+  };
+}
+
+async function settleAssistantFailure(
+  sql: Sql,
+  run: RunRow & { assistant_request_id: string },
+  reason = SIMULATION_FAILURE,
+): Promise<WorkerResult> {
+  await sql`UPDATE agent_runs SET status='failed',error_message=${reason},finished_at=now(),updated_at=now(),version=version+1 WHERE id=${run.id} AND status=${run.status} AND version=${run.version}`;
+  await appendEvent(sql, run.id, "assistant_failed", { reason });
+  return {
+    processed: true,
+    runId: run.id,
+    status: "failed",
+    nextStep: run.next_step,
+  };
+}
+
 async function processAssistantCandidate(
   sql: Sql,
   candidate: Candidate,
@@ -123,12 +183,17 @@ async function processAssistantCandidate(
       specialties: ["Workspace guidance"],
     },
   };
-  const session = await adapter.start(input, signal);
-  const artifact = await adapter.execute(session, input, {
-    signal,
-    authorize: async () => {},
-    emit: async () => {},
-  });
+  let artifact: { body: string };
+  try {
+    const session = await adapter.start(input, signal);
+    artifact = await adapter.execute(session, input, {
+      signal,
+      authorize: async () => {},
+      emit: async () => {},
+    });
+  } catch {
+    return settleAssistantFailure(sql, run, SIMULATION_FAILURE);
+  }
   const checksum = crypto
     .createHash("sha256")
     .update(artifact.body)
@@ -212,33 +277,7 @@ async function processCandidate(
     else if (missingApproval) reason = "The saved proposal needs approval.";
     else if (unavailableQuest)
       reason = "The quest is no longer available for this simulation.";
-    await tx`
-        UPDATE agent_runs
-        SET status = 'failed', error_message = ${reason}, finished_at = now(), updated_at = now(), version = version + 1
-        WHERE id = ${run.id} AND status = ${run.status} AND version = ${run.version}
-      `;
-    if (!closedProject)
-      await tx`
-        UPDATE quests SET status='ready', updated_at=now(), version=version+1
-        WHERE id=${run.quest_id} AND status='in_progress'
-      `;
-    await tx`
-        UPDATE run_approvals
-        SET status = 'cancelled', decided_at = now()
-        WHERE run_id = ${run.id} AND status = 'pending'
-      `;
-    await appendEvent(tx, run.id, "simulation_failed", { reason });
-    if (quest.project_id) {
-      await tx`INSERT INTO project_events (id, project_id, event_type, payload, created_at)
-        VALUES (${crypto.randomUUID()}, ${quest.project_id}, 'simulation_failed',
-        ${JSON.stringify({ title: quest.title, questId: run.quest_id, runId: run.id })}::text::jsonb, now())`;
-    }
-    return {
-      processed: true,
-      runId: run.id,
-      status: "failed",
-      nextStep: run.next_step,
-    };
+    return settleSimulationFailure(tx, run, quest, closedProject, reason);
   }
 
   if (run.next_step === 0) {
@@ -287,12 +326,17 @@ async function processCandidate(
       specialties: [],
     },
   };
-  const session = await adapter.start(input, signal);
-  const artifact = await adapter.execute(session, input, {
-    signal,
-    authorize: async () => {},
-    emit: async () => {},
-  });
+  let artifact: { body: string };
+  try {
+    const session = await adapter.start(input, signal);
+    artifact = await adapter.execute(session, input, {
+      signal,
+      authorize: async () => {},
+      emit: async () => {},
+    });
+  } catch {
+    return settleSimulationFailure(tx, run, quest, closedProject);
+  }
   const checksum = crypto
     .createHash("sha256")
     .update(artifact.body)
