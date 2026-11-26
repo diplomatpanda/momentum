@@ -71,6 +71,8 @@ and selection, including after a browser restart on the same device.
 - Archive and Restore are reversible; deletion asks for confirmation and is not present in the basic review queue.
 - Discover shows one item, a relevance reason, and Keep / Explore / Make quest / Skip / Archive.
 - Obsidian originals keeps the submitted search, family, and page when you open an original and return to the list.
+- Returning to a saved-item list restores its visible card within that view.
+  Returning to a Library search restores its query, filters and last result.
 
 ## Movement Review
 

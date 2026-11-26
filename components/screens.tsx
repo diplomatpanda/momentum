@@ -736,6 +736,7 @@ export function LibraryScreen({
               className="library-card"
               type="button"
               key={item.id}
+              data-library-item-id={item.id}
               onClick={() => onOpenItem?.(item)}
             >
               <div
@@ -798,6 +799,7 @@ export function LibraryScreen({
                 className="library-card"
                 href={`/library/${encodeURIComponent(capture.id)}`}
                 key={capture.id}
+                data-library-item-id={capture.id}
               >
                 {body}
               </Link>
@@ -806,6 +808,7 @@ export function LibraryScreen({
                 className="library-card"
                 type="button"
                 key={capture.id}
+                data-library-item-id={capture.id}
                 onClick={() =>
                   onOpenItem?.({
                     id: capture.id,

@@ -1579,3 +1579,7 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
     justify-self: start;
   }
 }
+
+.search-result[aria-current="true"] {
+  box-shadow: inset 3px 0 var(--accent);
+}

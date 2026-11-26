@@ -998,6 +998,30 @@ type PeopleSearchResult = PeopleOption & {
   organization: string | null;
   contactChannels?: Array<{ kind: string; value: string; label?: string }>;
 };
+type SearchContext = {
+  version: 1;
+  path: string;
+  scope: "workspace" | "people";
+  query: string;
+  filter: SearchType;
+  tag: string;
+  includeArchived: boolean;
+  selectedResultId: string | null;
+};
+const searchContextKey = "momentum:search-context";
+function readSearchContext(pathname: string): Partial<SearchContext> | null {
+  if (typeof window === "undefined" || pathname !== "/library") return null;
+  try {
+    const raw = window.sessionStorage.getItem(searchContextKey);
+    if (!raw) return null;
+    const context = JSON.parse(raw) as Partial<SearchContext>;
+    return context.version === 1 && context.scope === "workspace"
+      ? context
+      : null;
+  } catch {
+    return null;
+  }
+}
 function workspaceStatus(value: string) {
   return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
 }
@@ -1030,9 +1054,13 @@ function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
 function SearchResultRow({
   result,
   onClose,
+  selected = false,
+  onSelect,
 }: {
   result: SearchResult;
   onClose: () => void;
+  selected?: boolean;
+  onSelect?: (result: SearchResult) => void;
 }) {
   const content = (
     <>
@@ -1062,8 +1090,12 @@ function SearchResultRow({
   return (
     <Link
       href={`${prefix}/${encodeURIComponent(result.id)}`}
-      className="search-result"
-      onClick={onClose}
+      className={`search-result${selected ? " selected" : ""}`}
+      aria-current={selected ? "true" : undefined}
+      onClick={() => {
+        onSelect?.(result);
+        onClose();
+      }}
     >
       {content}
     </Link>
@@ -1186,13 +1218,20 @@ function SearchDialog({
 }) {
   const { showRecord, gallery } = useCamp();
   const fixtureData = useFixtureData();
-  const [query, setQuery] = useState("");
+  const pathname = usePathname();
+  const navigatingRef = useRef(false);
+  const [initialContext] = useState(() => readSearchContext(pathname));
+  const [query, setQuery] = useState(initialContext?.query ?? "");
   const [searchScope, setSearchScope] = useState<"workspace" | "people">(
-    "workspace",
+    initialContext?.scope ?? "workspace",
   );
-  const [filter, setFilter] = useState<SearchType>("all");
-  const [tag, setTag] = useState("");
-  const [includeArchived, setIncludeArchived] = useState(false);
+  const [filter, setFilter] = useState<SearchType>(
+    initialContext?.filter ?? "all",
+  );
+  const [tag, setTag] = useState(initialContext?.tag ?? "");
+  const [includeArchived, setIncludeArchived] = useState(
+    Boolean(initialContext?.includeArchived),
+  );
   const [resultPage, setResultPage] = useState<{
     key: string;
     results: SearchResult[];
@@ -1216,9 +1255,67 @@ function SearchDialog({
     error: string | null;
     submitted: boolean;
   } | null>(null);
+  const [selectedResultId, setSelectedResultId] = useState<string | null>(
+    initialContext?.selectedResultId ?? null,
+  );
   const peopleOptionsController = useRef<AbortController | null>(null);
   const peopleSearchSequence = useRef(0);
   const scopeInput = useRef<HTMLInputElement>(null);
+  const handleClose = useCallback(() => {
+    if (!navigatingRef.current) {
+      try {
+        window.sessionStorage.removeItem(searchContextKey);
+      } catch {
+        // Search remains usable when browser storage is unavailable.
+      }
+    }
+    onClose();
+  }, [onClose]);
+  const saveContext = useCallback(
+    (selected: string | null = selectedResultId) => {
+      if (gallery || searchScope !== "workspace") return;
+      try {
+        const context: SearchContext = {
+          version: 1,
+          path: pathname,
+          scope: searchScope,
+          query,
+          filter,
+          tag,
+          includeArchived,
+          selectedResultId: selected,
+        };
+        window.sessionStorage.setItem(
+          searchContextKey,
+          JSON.stringify(context),
+        );
+      } catch {
+        // Search remains usable when browser storage is unavailable.
+      }
+    },
+    [
+      filter,
+      gallery,
+      includeArchived,
+      pathname,
+      query,
+      searchScope,
+      selectedResultId,
+      tag,
+    ],
+  );
+  useEffect(() => {
+    if (gallery || searchScope !== "workspace") return;
+    saveContext();
+  }, [gallery, saveContext, searchScope]);
+  const selectResult = useCallback(
+    (result: SearchResult) => {
+      setSelectedResultId(result.id);
+      saveContext(result.id);
+      navigatingRef.current = true;
+    },
+    [saveContext],
+  );
   const term = query.trim();
   const tagFilter = tag.trim();
   const workspaceOnly = filter === "project" || filter === "quest";
@@ -1470,7 +1567,7 @@ function SearchDialog({
     <Dialog
       title="Search"
       opener={opener}
-      onClose={onClose}
+      onClose={handleClose}
       initialFocus="#search-input"
     >
       <div className="search-form">
@@ -1623,6 +1720,8 @@ function SearchDialog({
                     onChange={(event) => {
                       if (event.target.value.trim() !== term)
                         setResultPage(null);
+                      if (event.target.value.trim() !== term)
+                        setSelectedResultId(null);
                       setQuery(event.target.value);
                     }}
                   />
@@ -1640,6 +1739,7 @@ function SearchDialog({
                       onChange={(event) => {
                         const next = event.target.value as SearchType;
                         setResultPage(null);
+                        setSelectedResultId(null);
                         setFilter(next);
                         if (next === "project" || next === "quest") {
                           setTag("");
@@ -1663,6 +1763,8 @@ function SearchDialog({
                       onChange={(event) => {
                         if (event.target.value.trim() !== tagFilter)
                           setResultPage(null);
+                        if (event.target.value.trim() !== tagFilter)
+                          setSelectedResultId(null);
                         setTag(event.target.value);
                       }}
                     />
@@ -1673,6 +1775,7 @@ function SearchDialog({
                       checked={includeArchived}
                       onChange={(event) => {
                         setResultPage(null);
+                        setSelectedResultId(null);
                         setIncludeArchived(event.target.checked);
                       }}
                     />{" "}
@@ -1709,7 +1812,9 @@ function SearchDialog({
                             <SearchResultRow
                               key={`${result.kind}-${result.id}`}
                               result={result}
-                              onClose={onClose}
+                              onClose={handleClose}
+                              selected={selectedResultId === result.id}
+                              onSelect={selectResult}
                             />
                           ))}
                         </section>
