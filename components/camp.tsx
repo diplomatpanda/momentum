@@ -806,7 +806,7 @@ function CaptureDialog({
       if (captureSyncResult.rejected.includes(id)) {
         rejectedRequestId.current = id;
         setSaveError(
-          "The Library rejected this draft. Edit it before saving again.",
+          "The Library rejected this draft. Edit the draft before saving again.",
         );
         return;
       }
@@ -847,7 +847,7 @@ function CaptureDialog({
           const rejectedId = rejectedRequestId.current;
           if (rejectedId === submitted.requestId) {
             setSaveError(
-              "The Library rejected this draft. Edit it before saving again.",
+              "The Library rejected this draft. Edit the draft before saving again.",
             );
             return;
           }
@@ -884,9 +884,11 @@ function CaptureDialog({
               if (error.rejected) rejectedRequestId.current = error.requestId;
             }
             setSaveError(
-              error instanceof Error
-                ? error.message
-                : "Capture could not be saved.",
+              error instanceof CaptureSaveError && error.rejected
+                ? error.message + " Edit the draft before saving again."
+                : error instanceof Error
+                  ? error.message
+                  : "Capture could not be saved.",
             );
           } finally {
             setSaving(false);
@@ -1022,8 +1024,7 @@ function CaptureDialog({
         )}
         {saveError && (
           <p className="form-note" role="alert">
-            {saveError} Your draft remains unchanged. Retry when the Library is
-            available.
+            {saveError}
           </p>
         )}
         {draftStorageError && (
@@ -1957,7 +1958,7 @@ function SearchDialog({
                               key={`${result.kind}-${result.id}`}
                               result={result}
                               selected={
-                                selectedRow === `\${result.kind}-\${result.id}`
+                                selectedRow === `${result.kind}-${result.id}`
                               }
                               onNavigate={openResult}
                             />

@@ -139,7 +139,7 @@ test("restores the Library card after Back and reload", async ({
       const cards = page.locator("[data-library-card-id]");
       const more = page.getByRole("button", { name: "Load more", exact: true });
       await expect(cards.first()).toBeVisible();
-      while ((await cards.count()) <= 24) {
+      while ((await cards.count()) <= 27) {
         const previousCount = await cards.count();
         await more.click();
         await expect.poll(() => cards.count()).toBeGreaterThan(previousCount);

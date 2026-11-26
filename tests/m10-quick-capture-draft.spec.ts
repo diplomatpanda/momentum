@@ -11,6 +11,8 @@ test.describe("quick capture draft recovery", () => {
               item: {
                 id: crypto.randomUUID(),
                 body: draft,
+                title: draft,
+                userComment: null,
                 kind: "Note",
                 version: 1,
               },
@@ -110,6 +112,8 @@ test("a late save acknowledgement protects a newer draft across both capture sur
         item: {
           id: crypto.randomUUID(),
           body: "First note",
+          title: "First note",
+          userComment: null,
           kind: "Note",
           version: 1,
         },
