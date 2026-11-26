@@ -1,5 +1,10 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Route,
+} from "@playwright/test";
 
 type Project = { id: string; version: number; state: string };
 type Quest = { id: string; version: number; status: string; title: string };
@@ -29,6 +34,7 @@ type RunDetail = {
     agentId: string;
     goal: string;
     scope: Record<string, unknown>;
+    isLatestAttempt: boolean;
   };
   events: { type: string; sequence: number }[];
   artifact: { body: string; checksum: string } | null;
@@ -492,6 +498,241 @@ test.describe("M3 simulation workflow", () => {
       );
       expect(revision.run.previousRunId).toBe(created.body.run.id);
       expect(revision.artifact?.body).toBeTruthy();
+    } finally {
+      await archiveFixture(request, fixture.project);
+    }
+  });
+
+  test("reloads a stale second review client after the first client accepts", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createFixture(request);
+    const secondPage = await page.context().newPage();
+    try {
+      const options = await assignmentOptions(request, fixture.quest.id);
+      const created = await postAssignment(
+        request,
+        fixture.quest.id,
+        assignment(options, chooseAgent(options)),
+      );
+      const completed = await waitForRun(
+        request,
+        created.body.run.id,
+        (detail) => detail.run.status === "completed",
+        "completed two-client review",
+      );
+      const originalArtifact = completed.artifact?.body;
+      expect(originalArtifact).toBeTruthy();
+
+      await Promise.all([
+        page.goto(`/runs/${created.body.run.id}`),
+        secondPage.goto(`/runs/${created.body.run.id}`),
+      ]);
+      for (const clientPage of [page, secondPage]) {
+        await expect(
+          clientPage.getByText("Completed awaiting review", { exact: true }),
+        ).toBeVisible({ timeout: 10_000 });
+        await expect(
+          clientPage.getByRole("button", { name: "Accept result" }),
+        ).toBeVisible();
+        await expect(
+          clientPage.getByRole("button", { name: "Request changes" }),
+        ).toBeVisible();
+        await expect(
+          clientPage.getByRole("button", { name: "Discard result" }),
+        ).toBeVisible();
+      }
+
+      await page.getByRole("button", { name: "Accept result" }).click();
+      await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+
+      await secondPage.getByRole("button", { name: "Discard result" }).click();
+      await expect(
+        secondPage.getByText(
+          "The simulation advanced. Review its current state and try again.",
+          { exact: false },
+        ),
+      ).toBeVisible();
+      await expect(
+        secondPage.getByText("Accepted", { exact: true }),
+      ).toBeVisible();
+      for (const action of [
+        "Accept result",
+        "Request changes",
+        "Discard result",
+      ]) {
+        await expect(
+          secondPage.getByRole("button", { name: action }),
+        ).toHaveCount(0);
+      }
+
+      const final = await json<RunDetail>(
+        await request.get(`/api/runs/${created.body.run.id}`),
+      );
+      expect(final.run.reviewState).toBe("accepted");
+      expect(final.artifact?.body).toBe(originalArtifact);
+      await expect(
+        page.getByRole("button", { name: "Accept result" }),
+      ).toHaveCount(0);
+    } finally {
+      await secondPage.close();
+      await archiveFixture(request, fixture.project);
+    }
+  });
+
+  test("reloads a stale review and retries the read without stale controls", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createFixture(request);
+    try {
+      const options = await assignmentOptions(request, fixture.quest.id);
+      const body = assignment(options, chooseAgent(options));
+      const created = await postAssignment(request, fixture.quest.id, body);
+      const completed = await waitForRun(
+        request,
+        created.body.run.id,
+        (detail) => detail.run.status === "completed",
+        "completed stale-review run",
+      );
+
+      await page.goto(`/runs/${created.body.run.id}`);
+      await expect(
+        page.getByText("Completed awaiting review", { exact: true }),
+      ).toBeVisible({ timeout: 10_000 });
+
+      const fresh = await json<RunDetail>(
+        await request.get(`/api/runs/${created.body.run.id}`),
+      );
+      const accepted = await request.post(
+        `/api/runs/${created.body.run.id}/commands`,
+        {
+          data: {
+            requestId: crypto.randomUUID(),
+            version: fresh.run.version,
+            action: "accept",
+          },
+        },
+      );
+      expect(accepted.ok()).toBeTruthy();
+
+      let failRead = true;
+      const runPath = `**/api/runs/${created.body.run.id}`;
+      const failRefresh = async (route: Route) => {
+        if (failRead) {
+          await route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "Read unavailable." }),
+          });
+        } else {
+          await route.continue();
+        }
+      };
+      await page.route(runPath, failRefresh);
+      await page.getByRole("button", { name: "Accept result" }).click();
+      await expect(
+        page.getByText(
+          "The simulation advanced. Review its current state and try again.",
+          {
+            exact: false,
+          },
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Accept result" }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "Try again" }),
+      ).toBeVisible();
+
+      failRead = false;
+      await page.getByRole("button", { name: "Try again" }).click();
+      await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+      await page.unroute(runPath, failRefresh);
+      expect(completed.run.reviewState).toBe("pending");
+    } finally {
+      await archiveFixture(request, fixture.project);
+    }
+  });
+
+  test("only the latest attempt exposes retry and accepts no historical retry", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createFixture(request);
+    try {
+      const options = await assignmentOptions(request, fixture.quest.id);
+      const first = await postAssignment(
+        request,
+        fixture.quest.id,
+        assignment(options, chooseAgent(options)),
+      );
+      const running = await waitForRun(
+        request,
+        first.body.run.id,
+        (detail) =>
+          ["queued", "running", "awaiting_approval"].includes(
+            detail.run.status,
+          ),
+        "open first attempt",
+      );
+      await cancelRun(request, first.body.run.id, running);
+      const cancelled = await waitForRun(
+        request,
+        first.body.run.id,
+        (detail) => detail.run.status === "cancelled",
+        "cancelled first attempt",
+      );
+
+      const retryOptions = await assignmentOptions(request, fixture.quest.id);
+      const retryAssignment = assignment(
+        retryOptions,
+        chooseAgent(retryOptions),
+      );
+      const retry = await request.post(
+        `/api/runs/${cancelled.run.id}/commands`,
+        {
+          data: {
+            requestId: retryAssignment.requestId,
+            version: cancelled.run.version,
+            action: "retry",
+            assignment: retryAssignment,
+          },
+        },
+      );
+      expect(retry.ok()).toBeTruthy();
+      const latestId = (await retry.json()).run.id as string;
+      const latest = await json<RunDetail>(
+        await request.get(`/api/runs/${latestId}`),
+      );
+      expect(latest.run.isLatestAttempt).toBeTruthy();
+      const historical = await json<RunDetail>(
+        await request.get(`/api/runs/${cancelled.run.id}`),
+      );
+      expect(historical.run.isLatestAttempt).toBeFalsy();
+
+      const historicalRetry = await request.post(
+        `/api/runs/${cancelled.run.id}/commands`,
+        {
+          data: {
+            requestId: crypto.randomUUID(),
+            version: historical.run.version,
+            action: "retry",
+            assignment: retryAssignment,
+          },
+        },
+      );
+      expect(historicalRetry.status()).toBe(409);
+      expect((await historicalRetry.json()).error).toMatch(/latest attempt/i);
+
+      await page.goto(`/runs/${cancelled.run.id}`);
+      await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: /Retry simulation|Retry execution/ }),
+      ).toHaveCount(0);
+      expect(latestId).not.toBe(cancelled.run.id);
     } finally {
       await archiveFixture(request, fixture.project);
     }

@@ -77,7 +77,7 @@ export type RunSummary = {
 };
 
 export type RunDetail = {
-  run: RunSummary & { scope: RunScope };
+  run: RunSummary & { scope: RunScope; isLatestAttempt: boolean };
   events: {
     sequence: number;
     type: string;

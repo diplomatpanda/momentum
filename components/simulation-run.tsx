@@ -102,6 +102,7 @@ function AssignmentDialog({
   commandRunId,
   commandVersion,
   commandAction,
+  onConflict,
 }: {
   opener: HTMLElement | null;
   onClose: () => void;
@@ -113,6 +114,7 @@ function AssignmentDialog({
   commandRunId?: string;
   commandVersion?: number;
   commandAction?: "revise" | "retry";
+  onConflict?: (message: string) => void;
 }) {
   const router = useRouter();
   const [questId, setQuestId] = useState(initialQuestId ?? "");
@@ -313,6 +315,14 @@ function AssignmentDialog({
       );
     } catch (failure) {
       if (failure instanceof ApiRequestError && failure.status === 409) {
+        const explanation =
+          failure.message ||
+          "This assignment changed elsewhere. Review the refreshed options and try again.";
+        if (commandRunId) {
+          onClose();
+          onConflict?.(explanation);
+          return;
+        }
         void loadOptions(options.quest.id).then(() =>
           setError(
             "This assignment was refreshed. Review the draft and try again.",
@@ -744,31 +754,36 @@ export function SimulationRun({ runId }: { runId: string }) {
     controller: AbortController;
   } | null>(null);
 
-  const load = useCallback(async () => {
-    detailRequest.current?.controller.abort();
-    const sequence = (detailRequest.current?.sequence ?? 0) + 1;
-    const controller = new AbortController();
-    detailRequest.current = { sequence, controller };
-    try {
-      const result = await apiJson<RunDetailPayload>(
-        `/api/runs/${encodeURIComponent(runId)}`,
-        { signal: controller.signal },
-      );
-      if (!mounted.current || detailRequest.current?.sequence !== sequence)
-        return;
-      setPayload(result);
-      setError("");
-    } catch (failure) {
-      if (failure instanceof DOMException && failure.name === "AbortError") {
-        return;
+  const load = useCallback(
+    async (retainedError = "") => {
+      detailRequest.current?.controller.abort();
+      const sequence = (detailRequest.current?.sequence ?? 0) + 1;
+      const controller = new AbortController();
+      detailRequest.current = { sequence, controller };
+      try {
+        const result = await apiJson<RunDetailPayload>(
+          `/api/runs/${encodeURIComponent(runId)}`,
+          { signal: controller.signal },
+        );
+        if (!mounted.current || detailRequest.current?.sequence !== sequence)
+          return;
+        setPayload(result);
+        setError(retainedError);
+      } catch (failure) {
+        if (failure instanceof DOMException && failure.name === "AbortError") {
+          return;
+        }
+        if (!mounted.current || detailRequest.current?.sequence !== sequence)
+          return;
+        const readError =
+          failure instanceof Error
+            ? failure.message
+            : "Could not load the run.";
+        setError(retainedError ? `${retainedError} ${readError}` : readError);
       }
-      if (!mounted.current || detailRequest.current?.sequence !== sequence)
-        return;
-      setError(
-        failure instanceof Error ? failure.message : "Could not load the run.",
-      );
-    }
-  }, [runId]);
+    },
+    [runId],
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -793,6 +808,15 @@ export function SimulationRun({ runId }: { runId: string }) {
     return () => window.clearInterval(timer);
   }, [load, status]);
 
+  const refreshAfterConflict = useCallback(
+    (message: string) => {
+      setPayload(null);
+      setError(message);
+      return load(message);
+    },
+    [load],
+  );
+
   const command = useCallback(
     async (action: string, commandNote?: string, assignment?: unknown) => {
       if (!payload || pending || commandPending.current) return;
@@ -814,6 +838,11 @@ export function SimulationRun({ runId }: { runId: string }) {
         });
         await load();
       } catch (failure) {
+        if (failure instanceof ApiRequestError && failure.status === 409) {
+          const explanation = failure.message || "The run changed elsewhere.";
+          await refreshAfterConflict(explanation);
+          return;
+        }
         setError(
           failure instanceof Error
             ? failure.message
@@ -824,7 +853,7 @@ export function SimulationRun({ runId }: { runId: string }) {
         setPending(false);
       }
     },
-    [load, payload, pending, runId],
+    [load, payload, pending, refreshAfterConflict, runId],
   );
 
   const assignment = useMemo(() => {
@@ -1066,16 +1095,17 @@ export function SimulationRun({ runId }: { runId: string }) {
             />
           </>
         )}
-        {["failed", "cancelled", "blocked"].includes(run.status) && (
-          <ActionButton
-            label={run.simulated ? "Retry simulation" : "Retry execution"}
-            onClick={() => {
-              retryButton.current = document.activeElement as HTMLElement;
-              setRetryOpener(retryButton.current);
-            }}
-            disabled={pending}
-          />
-        )}
+        {run.isLatestAttempt &&
+          ["failed", "cancelled", "blocked"].includes(run.status) && (
+            <ActionButton
+              label={run.simulated ? "Retry simulation" : "Retry execution"}
+              onClick={() => {
+                retryButton.current = document.activeElement as HTMLElement;
+                setRetryOpener(retryButton.current);
+              }}
+              disabled={pending}
+            />
+          )}
         {isReview && (
           <ActionButton
             label="Discard result"
@@ -1095,6 +1125,7 @@ export function SimulationRun({ runId }: { runId: string }) {
           commandRunId={run.id}
           commandVersion={run.version}
           commandAction="revise"
+          onConflict={refreshAfterConflict}
         />
       )}
       {retryOpener && assignment && (
@@ -1107,6 +1138,7 @@ export function SimulationRun({ runId }: { runId: string }) {
           commandRunId={run.id}
           commandVersion={run.version}
           commandAction="retry"
+          onConflict={refreshAfterConflict}
         />
       )}
     </section>

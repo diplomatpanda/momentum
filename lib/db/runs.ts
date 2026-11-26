@@ -42,6 +42,13 @@ const missing = (message: string): never => {
   throw new WorkspaceError(message, 404);
 };
 
+async function latestRunId(tx: Tx, questId: string): Promise<string | null> {
+  const [row] = await tx`SELECT id FROM agent_runs
+    WHERE quest_id=${questId} AND owner_key='local'
+    ORDER BY created_at DESC,id DESC LIMIT 1`;
+  return row?.id ? String(row.id) : null;
+}
+
 function summary(row: Row): RunSummary {
   const scope = row.scope as RunScope;
   const harnessId = String(row.adapter_id);
@@ -172,8 +179,10 @@ export async function getRunDetail(id: string): Promise<RunDetail | null> {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [run] = await tx`SELECT r.*,a.name AS agent_name FROM agent_runs r
-      JOIN agents a ON a.id=r.agent_id WHERE r.id=${id} AND a.owner_key='local' AND r.owner_key='local'`;
+      JOIN agents a ON a.id=r.agent_id
+      WHERE r.id=${id} AND a.owner_key='local' AND r.owner_key='local'`;
     if (!run) return null;
+    const latestId = await latestRunId(tx, String(run.quest_id));
     const [events, [artifact], [approval], workerAvailable] = await Promise.all(
       [
         tx`SELECT sequence,type,payload,created_at FROM run_events WHERE run_id=${id} ORDER BY sequence`,
@@ -183,7 +192,11 @@ export async function getRunDetail(id: string): Promise<RunDetail | null> {
       ],
     );
     return {
-      run: { ...summary(run), scope: run.scope as RunScope },
+      run: {
+        ...summary(run),
+        scope: run.scope as RunScope,
+        isLatestAttempt: latestId === String(run.id),
+      },
       events: events.map((event) => ({
         sequence: Number(event.sequence),
         type: String(event.type),
@@ -462,9 +475,8 @@ export async function commandSimulation(id: string, input: Command) {
           "This simulation is outside the state required for that action.",
         );
       if (!revision) {
-        const [latest] =
-          await tx`SELECT id FROM agent_runs WHERE quest_id=${locked.quest.id} ORDER BY created_at DESC,id DESC LIMIT 1`;
-        if (latest?.id !== id) conflict("Retry from the latest attempt.");
+        const latest = await latestRunId(tx, String(locked.quest.id));
+        if (latest !== id) conflict("Retry from the latest attempt.");
       }
       const assignment = input.assignment!;
       const scope = await validateScope(
