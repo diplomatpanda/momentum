@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ScreenHeading } from "../../components/screens";
 import { RunsHistory } from "../../components/runs-history";
+import { RunsRefresh } from "../../components/runs-refresh";
 import { getRunHistory, type RunHistoryLane } from "../../lib/db/run-history";
 import type { RunStatus } from "../../lib/runs";
 
@@ -58,6 +59,7 @@ export default async function RunsPage({
   }
   return (
     <section className="runs-page" aria-labelledby="runs-title">
+      <RunsRefresh />
       <ScreenHeading
         titleId="runs-title"
         eyebrow="Work log"

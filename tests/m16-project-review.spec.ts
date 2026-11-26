@@ -128,7 +128,7 @@ test("project Resume links to the pending review without deciding it", async ({
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
     await expect(
-      page.getByRole("heading", { name: "Durable artifact" }),
+      page.getByRole("heading", { name: "Draft to review" }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Accept result", exact: true }),

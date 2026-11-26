@@ -74,6 +74,13 @@ and selection, including after a browser restart on the same device.
 - Returning to a saved-item list restores its visible card within that view.
   Returning to a Library search restores its query, filters and last result.
 
+## Run review
+
+Show the draft and its sources before the execution details. Keep the
+review decision reachable while reading. After a decision, show the saved
+outcome in the review and history lists. If a reply is interrupted, check
+the saved run before offering another decision.
+
 ## Movement Review
 
 Capture a Review item or send an existing Library item to the Review inbox.

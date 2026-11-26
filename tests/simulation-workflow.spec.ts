@@ -618,7 +618,7 @@ test.describe("M3 simulation workflow", () => {
         timeout: 20_000,
       });
       await expect(
-        page.getByRole("heading", { name: "Durable artifact" }),
+        page.getByRole("heading", { name: "Draft to review" }),
       ).toBeVisible();
       for (const width of [320, 393, 768, 1024, 1440]) {
         await page.setViewportSize({ width, height: 844 });

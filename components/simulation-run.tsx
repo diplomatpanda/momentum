@@ -894,8 +894,11 @@ function ActionButton({
 }
 
 export function SimulationRun({ runId }: { runId: string }) {
+  const router = useRouter();
   const [payload, setPayload] = useState<RunDetailPayload | null>(null);
   const [error, setError] = useState("");
+  const [commandNotice, setCommandNotice] = useState("");
+  const [statusCheckRequired, setStatusCheckRequired] = useState(false);
   const [pending, setPending] = useState(false);
   const [revisionOpener, setRevisionOpener] = useState<HTMLElement | null>(
     null,
@@ -923,16 +926,17 @@ export function SimulationRun({ runId }: { runId: string }) {
           { signal: controller.signal },
         );
         if (!mounted.current || detailRequest.current?.sequence !== sequence)
-          return;
+          return null;
         focusBeforeRefresh.current = previousControl ?? null;
         setPayload(result);
         if (!keepError) setError("");
+        return result;
       } catch (failure) {
         if (failure instanceof DOMException && failure.name === "AbortError") {
-          return;
+          return null;
         }
         if (!mounted.current || detailRequest.current?.sequence !== sequence)
-          return;
+          return null;
         if (!keepError) {
           setError(
             failure instanceof Error
@@ -940,6 +944,7 @@ export function SimulationRun({ runId }: { runId: string }) {
               : "Could not load the run.",
           );
         }
+        return null;
       }
     },
     [runId],
@@ -985,11 +990,14 @@ export function SimulationRun({ runId }: { runId: string }) {
 
   const command = useCallback(
     async (action: string, commandNote?: string, assignment?: unknown) => {
-      if (!payload || pending || commandPending.current) return;
+      if (!payload || pending || commandPending.current || statusCheckRequired)
+        return;
       const focusedAction = document.activeElement;
       commandPending.current = true;
       setPending(true);
       setError("");
+      setCommandNotice("");
+      setStatusCheckRequired(false);
       try {
         await apiJson(`/api/runs/${encodeURIComponent(runId)}/commands`, {
           method: "POST",
@@ -1003,25 +1011,80 @@ export function SimulationRun({ runId }: { runId: string }) {
             assignment,
           }),
         });
-        await load(focusedAction);
+        if (!(await load(focusedAction))) {
+          setStatusCheckRequired(true);
+          setCommandNotice(
+            "Request received. Check status to refresh this run.",
+          );
+        }
+        router.refresh();
       } catch (failure) {
         if (failure instanceof ApiRequestError && failure.status === 409) {
           if (mounted.current) setError(failure.message);
-          await load(focusedAction, true);
+          if (!(await load(focusedAction, true))) setStatusCheckRequired(true);
+          router.refresh();
           return;
         }
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : "The run command could not be completed.",
+        if (
+          failure instanceof ApiRequestError &&
+          failure.status >= 400 &&
+          failure.status < 500
+        ) {
+          setError(failure.message);
+          return;
+        }
+        setStatusCheckRequired(true);
+        setCommandNotice(
+          action === "cancel"
+            ? "Checking cancellation status…"
+            : "Checking run status…",
         );
+        const confirmed = await load(focusedAction);
+        if (confirmed) {
+          const stillActive = [
+            "queued",
+            "running",
+            "awaiting_approval",
+          ].includes(confirmed.run.status);
+          if (action === "cancel" && stillActive) {
+            setCommandNotice("The run is still active.");
+            setError("");
+          } else {
+            setCommandNotice("");
+            setError("");
+          }
+          setStatusCheckRequired(false);
+          router.refresh();
+        } else {
+          setError(
+            `${failure instanceof Error ? failure.message : "The run command could not be completed."} We could not confirm the request. Check status before retrying.`,
+          );
+        }
       } finally {
         commandPending.current = false;
         setPending(false);
       }
     },
-    [load, payload, pending, runId],
+    [load, payload, pending, router, runId, statusCheckRequired],
   );
+
+  const checkStatus = useCallback(async () => {
+    if (pending || commandPending.current) return;
+    commandPending.current = true;
+    setPending(true);
+    setError("");
+    setCommandNotice("Checking run status…");
+    const confirmed = await load(document.activeElement);
+    setPending(false);
+    commandPending.current = false;
+    if (confirmed) {
+      setStatusCheckRequired(false);
+      setCommandNotice("");
+      router.refresh();
+    } else {
+      setError("Run status could not be confirmed. Try checking again.");
+    }
+  }, [load, pending, router]);
 
   const assignment = useMemo(() => {
     const scope = payload?.run.scope;
@@ -1062,6 +1125,80 @@ export function SimulationRun({ runId }: { runId: string }) {
     (!run.reviewState || run.reviewState === "pending");
   const isActive = ["queued", "running", "awaiting_approval"].includes(
     run.status,
+  );
+  const artifactPanel = (artifact || comparison) && (
+    <section
+      className={
+        isReview
+          ? "simulation-run-card simulation-review-preview"
+          : "simulation-run-card"
+      }
+      aria-labelledby="review-draft-title"
+    >
+      <div className="simulation-card-heading">
+        <h2 id="review-draft-title">
+          {comparison
+            ? "Compare revision"
+            : isReview
+              ? "Draft to review"
+              : "Durable artifact"}
+        </h2>
+        <span className="simulation-readonly">Read-only</span>
+      </div>
+      {comparison ? (
+        <>
+          <div className="simulation-context-preview">
+            <strong>Owner feedback</strong>
+            <pre>{comparison.feedback}</pre>
+          </div>
+          <div className="simulation-comparison">
+            <section aria-labelledby="original-draft-title">
+              <h3 id="original-draft-title">Original draft</h3>
+              <p className="simulation-muted">
+                {comparison.previous.run.companionName} ·{" "}
+                {comparison.previous.run.harnessName}
+                {comparison.previous.run.model
+                  ? ` · ${comparison.previous.run.model}`
+                  : ""}
+                {comparison.previous.run.harnessVersion
+                  ? ` · v${comparison.previous.run.harnessVersion}`
+                  : ""}
+                {` · ${runStatusLabel("completed", comparison.previous.decision.state)}`}
+              </p>
+              <RunArtifact
+                {...comparison.previous.artifact}
+                provenance={comparison.previous.provenance}
+                id={comparison.previous.run.id}
+              />
+            </section>
+            <section aria-labelledby="revised-draft-title">
+              <h3 id="revised-draft-title">Revised draft</h3>
+              <p className="simulation-muted">
+                {scope.companion?.name ?? run.agentName} · {run.harnessName}
+                {run.model ? ` · ${run.model}` : ""}
+                {run.harnessVersion ? ` · v${run.harnessVersion}` : ""}
+                {` · ${runStatusLabel(run.status, run.reviewState)}`}
+              </p>
+              {artifact ? (
+                <RunArtifact
+                  {...artifact}
+                  provenance={provenance}
+                  id={run.id}
+                />
+              ) : (
+                <p className="simulation-muted">
+                  A revised draft will appear here when it’s saved.
+                </p>
+              )}
+            </section>
+          </div>
+        </>
+      ) : (
+        artifact && (
+          <RunArtifact {...artifact} provenance={provenance} id={run.id} />
+        )
+      )}
+    </section>
   );
   return (
     <section
@@ -1109,12 +1246,25 @@ export function SimulationRun({ runId }: { runId: string }) {
           {runStatusLabel(run.status, run.reviewState)}
         </span>
       </div>
+      {commandNotice && (
+        <p className="simulation-notice" role="status" aria-live="polite">
+          {commandNotice}
+        </p>
+      )}
+      {isReview && artifactPanel}
       <p className="simulation-disclaimer">
         {run.simulated
           ? "Simulated demo only. This run is inert and cannot call external tools."
           : "Harness execution is restricted to the approved scope and remains subject to review."}
       </p>
       <div className="simulation-actions simulation-run-actions sticky-decision-bar">
+        {statusCheckRequired && (
+          <ActionButton
+            label="Check status"
+            onClick={() => void checkStatus()}
+            disabled={pending}
+          />
+        )}
         {isActive && (
           <ActionButton
             label={
@@ -1123,7 +1273,11 @@ export function SimulationRun({ runId }: { runId: string }) {
                 : "Cancel run"
             }
             onClick={() => void command("cancel")}
-            disabled={pending || Boolean(run.cancellationRequestedAt)}
+            disabled={
+              pending ||
+              statusCheckRequired ||
+              Boolean(run.cancellationRequestedAt)
+            }
           />
         )}
         {isReview && (
@@ -1131,14 +1285,14 @@ export function SimulationRun({ runId }: { runId: string }) {
             <ActionButton
               label="Accept result"
               onClick={() => void command("accept")}
-              disabled={pending}
+              disabled={pending || statusCheckRequired}
             />
             <ActionButton
               label="Request changes"
               onClick={() =>
                 setRevisionOpener(document.activeElement as HTMLElement)
               }
-              disabled={pending}
+              disabled={pending || statusCheckRequired}
             />
           </>
         )}
@@ -1149,14 +1303,14 @@ export function SimulationRun({ runId }: { runId: string }) {
               retryButton.current = document.activeElement as HTMLElement;
               setRetryOpener(retryButton.current);
             }}
-            disabled={pending}
+            disabled={pending || statusCheckRequired}
           />
         )}
         {isReview && (
           <ActionButton
             label="Discard result"
             onClick={() => void command("discard")}
-            disabled={pending}
+            disabled={pending || statusCheckRequired}
           />
         )}
       </div>
@@ -1216,12 +1370,12 @@ export function SimulationRun({ runId }: { runId: string }) {
               <ActionButton
                 label="Approve"
                 onClick={() => void command("approve")}
-                disabled={pending}
+                disabled={pending || statusCheckRequired}
               />
               <ActionButton
                 label="Deny"
                 onClick={() => void command("deny")}
-                disabled={pending}
+                disabled={pending || statusCheckRequired}
               />
             </div>
           )}
@@ -1343,67 +1497,7 @@ export function SimulationRun({ runId }: { runId: string }) {
           </div>
         )}
       </div>
-      {(artifact || comparison) && (
-        <div className="simulation-run-card">
-          <div className="simulation-card-heading">
-            <h2>{comparison ? "Compare revision" : "Durable artifact"}</h2>
-            <span className="simulation-readonly">Read-only</span>
-          </div>
-          {comparison ? (
-            <>
-              <div className="simulation-context-preview">
-                <strong>Owner feedback</strong>
-                <pre>{comparison.feedback}</pre>
-              </div>
-              <div className="simulation-comparison">
-                <section aria-labelledby="original-draft-title">
-                  <h3 id="original-draft-title">Original draft</h3>
-                  <p className="simulation-muted">
-                    {comparison.previous.run.companionName} ·{" "}
-                    {comparison.previous.run.harnessName}
-                    {comparison.previous.run.model
-                      ? ` · ${comparison.previous.run.model}`
-                      : ""}
-                    {comparison.previous.run.harnessVersion
-                      ? ` · v${comparison.previous.run.harnessVersion}`
-                      : ""}
-                    {` · ${runStatusLabel("completed", comparison.previous.decision.state)}`}
-                  </p>
-                  <RunArtifact
-                    {...comparison.previous.artifact}
-                    provenance={comparison.previous.provenance}
-                    id={comparison.previous.run.id}
-                  />
-                </section>
-                <section aria-labelledby="revised-draft-title">
-                  <h3 id="revised-draft-title">Revised draft</h3>
-                  <p className="simulation-muted">
-                    {scope.companion?.name ?? run.agentName} · {run.harnessName}
-                    {run.model ? ` · ${run.model}` : ""}
-                    {run.harnessVersion ? ` · v${run.harnessVersion}` : ""}
-                    {` · ${runStatusLabel(run.status, run.reviewState)}`}
-                  </p>
-                  {artifact ? (
-                    <RunArtifact
-                      {...artifact}
-                      provenance={provenance}
-                      id={run.id}
-                    />
-                  ) : (
-                    <p className="simulation-muted">
-                      A revised draft will appear here when it’s saved.
-                    </p>
-                  )}
-                </section>
-              </div>
-            </>
-          ) : (
-            artifact && (
-              <RunArtifact {...artifact} provenance={provenance} id={run.id} />
-            )
-          )}
-        </div>
-      )}
+      {!isReview && artifactPanel}
       {error && (
         <p className="simulation-error" role="alert">
           {error}

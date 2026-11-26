@@ -853,7 +853,7 @@ test.describe("M15-01 journey evidence", () => {
             page.getByText("Completed awaiting review"),
           ).toBeVisible();
           await expect(
-            page.getByRole("heading", { name: "Durable artifact" }),
+            page.getByRole("heading", { name: "Draft to review" }),
           ).toBeVisible();
           await expect(
             page.getByText("Supplied Library sources", { exact: true }),

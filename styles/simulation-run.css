@@ -386,6 +386,11 @@
   justify-content: flex-start;
 }
 
+.simulation-review-preview .simulation-artifact {
+  max-height: 24rem;
+  overflow: auto;
+}
+
 .simulation-history {
   display: grid;
   gap: 0.35rem;

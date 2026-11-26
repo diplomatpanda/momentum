@@ -201,7 +201,7 @@ test("OpenCode drafts from selected sources, preserves revisions, and waits for 
 
     await page.goto(first);
     await expect(
-      page.getByRole("heading", { name: "Durable artifact" }),
+      page.getByRole("heading", { name: "Draft to review" }),
     ).toBeVisible();
     expect(
       (
