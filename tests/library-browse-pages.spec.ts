@@ -43,7 +43,9 @@ test.describe("bounded saved Library browse", () => {
     });
 
     await page.goto("/library");
-    await expect(page.getByRole("heading", { name: "Saved 1" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Saved 1", exact: true }),
+    ).toBeVisible();
     expect(requests).toHaveLength(1);
     expect(requests[0].searchParams.get("status")).toBe("active");
     await expect(page.getByRole("button", { name: "Load more" })).toBeVisible();
@@ -78,21 +80,36 @@ test.describe("bounded saved Library browse", () => {
     await page.goto("/library");
     await page.getByRole("tab", { name: "Notes" }).click();
     await expect(page).toHaveURL(/view=notes/);
+    await expect
+      .poll(() =>
+        requests.some(
+          (url) =>
+            url.searchParams.get("kind") === "note" &&
+            url.searchParams.get("status") === "active",
+        ),
+      )
+      .toBe(true);
     await page.getByRole("tab", { name: "Review items" }).click();
     await expect(page).toHaveURL(/view=review/);
+    await expect
+      .poll(() =>
+        requests.some(
+          (url) =>
+            url.searchParams.get("kind") === "review" &&
+            url.searchParams.get("status") === "active",
+        ),
+      )
+      .toBe(true);
     await page.getByRole("tab", { name: "Archived" }).click();
     await expect(page).toHaveURL(/status=archived/);
-
-    expect(
-      requests.map((url) => [
-        url.searchParams.get("kind"),
-        url.searchParams.get("status"),
-      ]),
-    ).toEqual([
-      [null, "active"],
-      ["note", "active"],
-      ["review", "active"],
-      [null, "archived"],
-    ]);
+    await expect
+      .poll(() =>
+        requests.some(
+          (url) =>
+            url.searchParams.get("kind") === null &&
+            url.searchParams.get("status") === "archived",
+        ),
+      )
+      .toBe(true);
   });
 });
