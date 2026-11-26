@@ -1,10 +1,4 @@
-import {
-  CODEX_HARNESS,
-  CURSOR_HARNESS,
-  MOCK_HARNESS,
-  OPENCODE_GO_HARNESS,
-  OPENCODE_HARNESS,
-} from "../harness";
+import { BUILT_IN_HARNESSES, getHarnessName } from "../harness";
 import type { RunReviewState, RunStatus } from "../runs";
 import { getDb } from "./client";
 
@@ -53,14 +47,6 @@ export type RunHistoryResult = {
 };
 
 const PAGE_SIZE = 25;
-const harnesses = [
-  MOCK_HARNESS,
-  OPENCODE_HARNESS,
-  OPENCODE_GO_HARNESS,
-  CODEX_HARNESS,
-  CURSOR_HARNESS,
-];
-
 function date(value: unknown) {
   return value instanceof Date ? value.toISOString() : String(value);
 }
@@ -74,7 +60,7 @@ function nullableString(value: unknown) {
 }
 
 function harnessName(id: string) {
-  return harnesses.find((harness) => harness.id === id)?.name ?? id;
+  return getHarnessName(id);
 }
 
 function rowToRecord(row: Row): RunHistoryRecord {
@@ -172,6 +158,6 @@ export async function getRunHistory(
       id: String(row.id),
       name: String(row.name),
     })),
-    harnesses: harnesses.map(({ id, name }) => ({ id, name })),
+    harnesses: BUILT_IN_HARNESSES.map(({ id, name }) => ({ id, name })),
   };
 }

@@ -67,6 +67,25 @@ export const CURSOR_HARNESS: HarnessDescriptor = {
   name: "Cursor",
 };
 
+/**
+ * The built-in descriptor registry is intentionally separate from worker
+ * availability. A descriptor describes a persisted run; availability is a
+ * runtime capability reported by the worker heartbeat.
+ */
+export const BUILT_IN_HARNESSES = [
+  MOCK_HARNESS,
+  OPENCODE_HARNESS,
+  OPENCODE_GO_HARNESS,
+  CODEX_HARNESS,
+  CURSOR_HARNESS,
+] as const satisfies readonly HarnessDescriptor[];
+
+export function getHarnessName(id: string) {
+  return (
+    BUILT_IN_HARNESSES.find((descriptor) => descriptor.id === id)?.name ?? id
+  );
+}
+
 export const CODEX_WORKSTATION_MODEL = "gpt-6-luna";
 export const CURSOR_WORKSTATION_MODEL = "grok-4.7";
 
