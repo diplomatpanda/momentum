@@ -24,6 +24,7 @@ import {
   createContext,
   FormEvent,
   ReactNode,
+  Suspense,
   useContext,
   useCallback,
   useEffect,
@@ -1691,9 +1692,13 @@ const detailSections = [
   ["/crew/", "Crew / Companion"],
 ] as const;
 
+function LibraryBreadcrumb() {
+  const searchParams = useSearchParams();
+  return searchParams.get("view") === "people" ? "Library / People" : "Library";
+}
+
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
   const { openCapture, openSearch } = useCamp();
   const section = navItems.find(
     ({ href }) =>
@@ -1702,9 +1707,8 @@ export function AppChrome({ children }: { children: ReactNode }) {
   const breadcrumb =
     utilitySections.get(pathname) ??
     detailSections.find(([prefix]) => pathname.startsWith(prefix))?.[1] ??
-    (pathname === "/library" && searchParams.get("view") === "people"
-      ? "Library / People"
-      : (section?.label ?? "Hideout"));
+    section?.label ??
+    "Hideout";
   const galleryRoute = pathname.startsWith("/fixtures");
   useSearchShortcut(openSearch, !galleryRoute);
   if (galleryRoute) return <>{children}</>;
@@ -1752,7 +1756,15 @@ export function AppChrome({ children }: { children: ReactNode }) {
           <Moon size={16} aria-hidden="true" />
           <span>Your camp</span>
           <b>/</b>
-          <strong>{breadcrumb}</strong>
+          <strong>
+            {pathname === "/library" ? (
+              <Suspense fallback="Library">
+                <LibraryBreadcrumb />
+              </Suspense>
+            ) : (
+              breadcrumb
+            )}
+          </strong>
         </div>
         <div className="top-actions">
           <Link className="demo-chip" href="/fixtures">
