@@ -275,11 +275,27 @@ test.describe("Movement review", () => {
         body: JSON.stringify({ state: "pending", action: "restore" }),
       }),
     );
+    const nextItem = { ...item, id: "review-2", title: "Next garden note" };
+    await page.route("**/api/movement/review/review-2/reader", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          reader: {
+            mode: "fallback",
+            url: null,
+            openUrl: null,
+            fallbackUrl: "/library/content-1",
+          },
+          preview: { status: "missing", excerpt: null },
+        }),
+      }),
+    );
     await page.route("**/api/movement/review?**", (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ items: [item] }),
+        body: JSON.stringify({ items: [item, nextItem] }),
       }),
     );
     await page.route("**/api/movement/review/review-1", (route) =>
@@ -291,13 +307,47 @@ test.describe("Movement review", () => {
     );
     await page.goto("/movement/review");
     await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByText("Next garden note")).toBeVisible();
+    const completion = page.getByRole("status");
     await expect(
-      page.getByText(
-        "Restore is available before the 30-day retention window.",
-      ),
+      completion.locator(".movement-review-complete-mark"),
+    ).toHaveText("✓");
+    await expect(completion.getByText(/Moved to the archive/i)).toHaveClass(
+      "sr-only",
+    );
+    await expect(completion.getByText(/30-day retention/i)).toHaveCount(0);
+    const actionRail = page.getByRole("group", { name: "Review actions" });
+    await expect(
+      actionRail.getByRole("button", { name: "Undo archive" }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Undo archive" }).click();
-    await expect(page.getByText("Restored to the review list.")).toBeVisible();
+    await expect(actionRail.getByRole("button")).toHaveCount(6);
+    for (const width of [320, 393]) {
+      await page.setViewportSize({ width, height: 844 });
+      const actionRows = await actionRail
+        .locator(":scope > button")
+        .evaluateAll((buttons) =>
+          buttons.map((button) =>
+            Math.round(button.getBoundingClientRect().top),
+          ),
+        );
+      expect(new Set(actionRows).size).toBe(1);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+          ),
+        )
+        .toBe(true);
+    }
+    await actionRail.getByRole("button", { name: "Undo archive" }).click();
+    await expect(page.getByText("Garden notes")).toBeVisible();
+    const restored = page.getByRole("status");
+    await expect(restored.locator(".movement-review-complete-mark")).toHaveText(
+      "✓",
+    );
+    await expect(
+      restored.getByText("Restored to the review list."),
+    ).toHaveClass("sr-only");
   });
 
   test("omits Keep while retaining Defer and three status filters", async ({
