@@ -1173,7 +1173,11 @@ function FollowUpPanel() {
       <h3 id="next-action-title" ref={heading} tabIndex={-1}>
         Follow-ups
       </h3>
-      <div className="people-actions" role="group" aria-label="Follow-up view">
+      <div
+        className="people-follow-up-filters"
+        role="group"
+        aria-label="Follow-up view"
+      >
         {followUpViews.map((option) => (
           <button
             key={option}
@@ -1304,14 +1308,6 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
     {},
   );
   const focusedInitialPerson = useRef<string | null>(null);
-  const mounted = useRef(true);
-
-  useEffect(
-    () => () => {
-      mounted.current = false;
-    },
-    [],
-  );
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -1469,23 +1465,16 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
       !people.some((person) => person.id === initialPersonId)
     )
       return;
-    focusedInitialPerson.current = initialPersonId;
-    setExpandedPersonId(initialPersonId);
     const personId = initialPersonId;
-    let active = true;
-    window.queueMicrotask(() => {
-      if (!active || focusedInitialPerson.current !== personId) return;
+    const frame = window.requestAnimationFrame(() => {
+      focusedInitialPerson.current = personId;
+      setExpandedPersonId(personId);
+      document.getElementById(`person-${personId}`)?.focus();
       if (!details[personId] || details[personId].error)
         void loadPersonDetails(personId);
       if (!targetsLoaded && !targetsError) void loadTargets();
     });
-    window.requestAnimationFrame(() => {
-      if (mounted.current && focusedInitialPerson.current === personId)
-        document.getElementById(`person-${personId}`)?.focus();
-    });
-    return () => {
-      active = false;
-    };
+    return () => window.cancelAnimationFrame(frame);
   }, [
     details,
     initialPersonId,

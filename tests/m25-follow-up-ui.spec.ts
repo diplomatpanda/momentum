@@ -53,6 +53,24 @@ test("renders and completes an overdue next action at phone and desktop widths",
     "href",
     `/library?view=people&person=${person.id}#person-${person.id}`,
   );
+  await page.setViewportSize({ width: 393, height: 844 });
+  const filters = followUps.getByRole("group", { name: "Follow-up view" });
+  const filterLayout = await filters
+    .getByRole("button")
+    .evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { y, height, width } = button.getBoundingClientRect();
+        return { y, height, width };
+      }),
+    );
+  expect(filterLayout).toHaveLength(4);
+  expect(new Set(filterLayout.map(({ y }) => y)).size).toBe(1);
+  expect(
+    filterLayout.every(({ height, width }) => height >= 44 && width >= 44),
+  ).toBe(true);
+  await filters.getByRole("button", { name: "Overdue" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(filters.getByRole("button", { name: "Today" })).toBeFocused();
   await expect(page.getByRole("button", { name: "Overdue" })).toHaveAttribute(
     "aria-pressed",
     "true",
