@@ -70,7 +70,8 @@ HTTPS page when the item opens. The status sits above a smaller title. Actions
 and Previous / Next occupy two sticky bottom rails, above mobile navigation.
 The action rail stays on one line at 320px; conversion buttons are labeled
 Note, Task and Project. Queue position shows “1 of N” without a redundant
-waiting count.
+waiting count. Successful review actions use a compact check mark instead of
+an explanatory banner; archive Undo remains available in the action rail.
 
 ## Responsive states
 

@@ -442,25 +442,21 @@ export function MovementReviewWorkspace({
           className={error ? "movement-review-error" : "movement-review-notice"}
           role={error ? "alert" : "status"}
         >
-          <span>{error ?? notice}</span>
+          {error ? (
+            <span>{error}</span>
+          ) : (
+            <>
+              <span
+                className="movement-review-complete-mark"
+                aria-hidden="true"
+              >
+                ✓
+              </span>
+              <span className="sr-only">{notice}</span>
+            </>
+          )}
           {!error && conversionTarget && (
             <Link href={conversionTarget.href}>{conversionTarget.label}</Link>
-          )}
-          {!error && archivedItem && (
-            <>
-              <span className="tiny-note">
-                Restore is available before the 30-day retention window.
-              </span>
-              {!item && (
-                <button
-                  type="button"
-                  className="link-button"
-                  onClick={() => void undoArchive()}
-                >
-                  Undo archive
-                </button>
-              )}
-            </>
           )}
         </div>
       )}
@@ -614,9 +610,10 @@ export function MovementReviewWorkspace({
                     <button
                       type="button"
                       className="link-button"
+                      aria-label="Undo archive"
                       onClick={() => void undoArchive()}
                     >
-                      Undo archive
+                      Undo
                     </button>
                   )}
                 </>
