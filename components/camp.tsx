@@ -199,6 +199,7 @@ type SearchReturn = {
   pages: number;
   row: string;
   scroll: number;
+  resultsScroll: number;
 };
 
 const searchReturnKey = "momentumSearchReturn";
@@ -986,7 +987,7 @@ function SearchResultRow({
   onNavigate,
 }: {
   result: SearchResult;
-  onNavigate: (row: string, scroll: number) => void;
+  onNavigate: (row: string, element: HTMLAnchorElement) => void;
 }) {
   const content = (
     <>
@@ -1021,10 +1022,7 @@ function SearchResultRow({
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
           return;
-        onNavigate(
-          `${result.kind}-${result.id}`,
-          event.currentTarget.closest("dialog")?.scrollTop ?? 0,
-        );
+        onNavigate(`${result.kind}-${result.id}`, event.currentTarget);
       }}
     >
       {content}
@@ -1343,7 +1341,9 @@ function SearchDialog({
           [],
       ).find((candidate) => candidate.dataset.searchRecord === saved.row);
       if (dialog) dialog.scrollTop = saved.scroll;
-      row?.focus();
+      const results = dialog?.querySelector(".search-results");
+      if (results) results.scrollTop = saved.resultsScroll;
+      row?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [loadingCards, page, pageFailed]);
@@ -1361,7 +1361,7 @@ function SearchDialog({
     restoreRow.current = undefined;
   };
 
-  const openResult = (row: string, scroll: number) => {
+  const openResult = (row: string, element: HTMLAnchorElement) => {
     saveSearchReturn({
       query,
       filter,
@@ -1369,7 +1369,8 @@ function SearchDialog({
       includeArchived,
       pages: cards?.pages ?? 0,
       row,
-      scroll,
+      scroll: element.closest("dialog")?.scrollTop ?? 0,
+      resultsScroll: element.closest(".search-results")?.scrollTop ?? 0,
     });
     onClose();
   };
@@ -1674,7 +1675,7 @@ function SearchDialog({
                           key={result.id}
                           result={result}
                           includeContacts={peopleIncludeContacts}
-                          onClose={onClose}
+                          onClose={closeSearch}
                         />
                       ))
                     : null}
