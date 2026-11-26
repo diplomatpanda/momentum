@@ -12,7 +12,10 @@ import {
   normalizeGeneratedFilter,
 } from "../generated-filter";
 import { getDb } from "./client";
-import { hasGeneratedCollectionSchema } from "./review-collections";
+import {
+  hasGeneratedCollectionSchema,
+  MOVEMENT_REVIEW_COLLECTION_REQUEST_ID,
+} from "./review-collections";
 import { WorkspaceError } from "../workspace";
 
 type Sql = ReturnType<typeof getDb>["sql"];
@@ -191,11 +194,16 @@ export async function buildGeneratedCollectionPreviewInTransaction(
   );
 
   const [collection] = await tx`
-      SELECT id,version
+      SELECT id,version,request_id
       FROM review_collections
       WHERE owner_key=${OWNER} AND id=${collectionId}
     `;
   if (!collection) throw new WorkspaceError("Collection not found.", 404);
+  if (String(collection.request_id) === MOVEMENT_REVIEW_COLLECTION_REQUEST_ID)
+    throw new WorkspaceError(
+      "Movement Review is managed by its dedicated workflow. Open Movement Review to change it.",
+      409,
+    );
   const generatedSchema = await hasGeneratedCollectionSchema(tx);
   if (!generatedSchema)
     throw new WorkspaceError(

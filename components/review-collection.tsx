@@ -120,6 +120,7 @@ export function ReviewCollection({
   const previewSequence = useRef(0);
   const members = activeMembers(view);
   const archived = view.status === "archived";
+  const isMovementCollection = view.managed === "movement";
   const isGeneratedCollection = Boolean(view.generated);
   const sourceNotes = candidates.filter((item) => item.kind === "Note");
 
@@ -492,9 +493,11 @@ export function ReviewCollection({
       <div className="collection-review-header">
         <div>
           <span className="eyebrow">
-            {isGeneratedCollection
-              ? "Generated review collection"
-              : "Manual review collection"}
+            {isMovementCollection
+              ? "Movement Review inbox"
+              : isGeneratedCollection
+                ? "Generated review collection"
+                : "Manual review collection"}
           </span>
           <h1 id="collection-title">{view.name}</h1>
           <p className="screen-description">
@@ -508,14 +511,20 @@ export function ReviewCollection({
           >
             {archived ? "Archived" : "Active"}
           </span>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={busy !== null}
-            onClick={() => void action(archived ? "restore" : "archive")}
-          >
-            {archived ? "Restore collection" : "Archive collection"}
-          </button>
+          {isMovementCollection ? (
+            <Link className="secondary-button" href="/movement/review">
+              Open Movement Review
+            </Link>
+          ) : (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy !== null}
+              onClick={() => void action(archived ? "restore" : "archive")}
+            >
+              {archived ? "Restore collection" : "Archive collection"}
+            </button>
+          )}
         </div>
       </div>
       {error && (
@@ -528,6 +537,12 @@ export function ReviewCollection({
           This collection is read-only until you restore it.
         </p>
       )}
+      {isMovementCollection && (
+        <p className="collection-review-note" role="status">
+          This is the managed Movement Review inbox. Use Movement Review for
+          queue actions, decisions, and retention.
+        </p>
+      )}
       <div className="collection-members-heading">
         <div>
           <span className="eyebrow">Canonical Library items</span>
@@ -537,39 +552,46 @@ export function ReviewCollection({
           {members.length} {members.length === 1 ? "item" : "items"}
         </span>
       </div>
-      <form className="collection-add" onSubmit={addSelected}>
-        <label htmlFor="collection-item">Add a Library item</label>
-        <div>
-          <select
-            id="collection-item"
-            value={selectedItemId}
-            disabled={archived || busy !== null}
-            onChange={(event) => setSelectedItemId(event.target.value)}
-          >
-            <option value="">Choose a saved item</option>
-            {candidates
-              .filter(
-                (item) => !members.some((member) => member.itemId === item.id),
-              )
-              .map((item) => (
-                <option value={item.id} key={item.id}>
-                  {item.title}
-                </option>
-              ))}
-          </select>
-          <button
-            type="submit"
-            className="button button-primary"
-            disabled={archived || busy !== null || !selectedItemId}
-          >
-            Add item
-          </button>
-        </div>
-      </form>
+      {!isMovementCollection && (
+        <form className="collection-add" onSubmit={addSelected}>
+          <label htmlFor="collection-item">Add a Library item</label>
+          <div>
+            <select
+              id="collection-item"
+              value={selectedItemId}
+              disabled={archived || busy !== null}
+              onChange={(event) => setSelectedItemId(event.target.value)}
+            >
+              <option value="">Choose a saved item</option>
+              {candidates
+                .filter(
+                  (item) =>
+                    !members.some((member) => member.itemId === item.id),
+                )
+                .map((item) => (
+                  <option value={item.id} key={item.id}>
+                    {item.title}
+                  </option>
+                ))}
+            </select>
+            <button
+              type="submit"
+              className="button button-primary"
+              disabled={archived || busy !== null || !selectedItemId}
+            >
+              Add item
+            </button>
+          </div>
+        </form>
+      )}
       {!members.length ? (
         <div className="empty-note">
           <strong>No active items</strong>
-          <span>Add a canonical Library item to begin the review.</span>
+          <span>
+            {isMovementCollection
+              ? "Open Movement Review to manage this inbox."
+              : "Add a canonical Library item to begin the review."}
+          </span>
         </div>
       ) : (
         <ol
@@ -607,120 +629,122 @@ export function ReviewCollection({
                     </span>
                   )}
                 </div>
-                <div className="collection-member-controls">
-                  <button
-                    type="button"
-                    className="icon-button"
-                    disabled={
-                      archived ||
-                      busy !== null ||
-                      generatedMember ||
-                      index === 0
-                    }
-                    title={
-                      generatedMember
-                        ? "Priority rule controls generated order"
-                        : undefined
-                    }
-                    onClick={() => void move(member.id, -1)}
-                    aria-label={`Move ${member.item.title} up`}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    disabled={
-                      archived ||
-                      busy !== null ||
-                      generatedMember ||
-                      index === members.length - 1
-                    }
-                    title={
-                      generatedMember
-                        ? "Priority rule controls generated order"
-                        : undefined
-                    }
-                    onClick={() => void move(member.id, 1)}
-                    aria-label={`Move ${member.item.title} down`}
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={archived || busy !== null || stale}
-                    onClick={() =>
-                      void decide(
-                        member.id,
-                        "accepted",
-                        member.item.version,
-                        member.version,
-                      )
-                    }
-                  >
-                    Accept
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={archived || busy !== null || stale}
-                    onClick={() =>
-                      void decide(
-                        member.id,
-                        "deferred",
-                        member.item.version,
-                        member.version,
-                      )
-                    }
-                  >
-                    Defer
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={archived || busy !== null || stale}
-                    onClick={() =>
-                      void decide(
-                        member.id,
-                        "dismissed",
-                        member.item.version,
-                        member.version,
-                      )
-                    }
-                  >
-                    Dismiss
-                  </button>
-                  <button
-                    type="button"
-                    className="link-button"
-                    disabled={archived || busy !== null || generatedMember}
-                    title={
-                      generatedMember
-                        ? "Change the rule or Library properties to remove this item"
-                        : undefined
-                    }
-                    onClick={() =>
-                      void action("remove", {
-                        itemId: member.itemId,
-                        memberVersion: member.version,
-                      })
-                    }
-                  >
-                    Remove
-                  </button>
-                  {generatedMember && (
-                    <span className="collection-member-origin">
-                      Rule-controlled order
-                    </span>
-                  )}
-                </div>
+                {!isMovementCollection && (
+                  <div className="collection-member-controls">
+                    <button
+                      type="button"
+                      className="icon-button"
+                      disabled={
+                        archived ||
+                        busy !== null ||
+                        generatedMember ||
+                        index === 0
+                      }
+                      title={
+                        generatedMember
+                          ? "Priority rule controls generated order"
+                          : undefined
+                      }
+                      onClick={() => void move(member.id, -1)}
+                      aria-label={`Move ${member.item.title} up`}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      disabled={
+                        archived ||
+                        busy !== null ||
+                        generatedMember ||
+                        index === members.length - 1
+                      }
+                      title={
+                        generatedMember
+                          ? "Priority rule controls generated order"
+                          : undefined
+                      }
+                      onClick={() => void move(member.id, 1)}
+                      aria-label={`Move ${member.item.title} down`}
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={archived || busy !== null || stale}
+                      onClick={() =>
+                        void decide(
+                          member.id,
+                          "accepted",
+                          member.item.version,
+                          member.version,
+                        )
+                      }
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={archived || busy !== null || stale}
+                      onClick={() =>
+                        void decide(
+                          member.id,
+                          "deferred",
+                          member.item.version,
+                          member.version,
+                        )
+                      }
+                    >
+                      Defer
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={archived || busy !== null || stale}
+                      onClick={() =>
+                        void decide(
+                          member.id,
+                          "dismissed",
+                          member.item.version,
+                          member.version,
+                        )
+                      }
+                    >
+                      Dismiss
+                    </button>
+                    <button
+                      type="button"
+                      className="link-button"
+                      disabled={archived || busy !== null || generatedMember}
+                      title={
+                        generatedMember
+                          ? "Change the rule or Library properties to remove this item"
+                          : undefined
+                      }
+                      onClick={() =>
+                        void action("remove", {
+                          itemId: member.itemId,
+                          memberVersion: member.version,
+                        })
+                      }
+                    >
+                      Remove
+                    </button>
+                    {generatedMember && (
+                      <span className="collection-member-origin">
+                        Rule-controlled order
+                      </span>
+                    )}
+                  </div>
+                )}
               </li>
             );
           })}
         </ol>
       )}
-      {generatedRule}
+      {!isMovementCollection && generatedRule}
       <p className="collection-review-footnote">
         Decisions affect this collection only. They do not change the Library
         item, project, quest, or agent runs.
