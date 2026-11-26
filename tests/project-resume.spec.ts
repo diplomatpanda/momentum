@@ -111,6 +111,15 @@ test("recovers an exact checkpoint and ranks actionable quests after a pause", a
     await other.goto(path);
     await other.reload();
     const recap = other.getByRole("region", { name: "Resume", exact: true });
+    await expect(
+      recap.getByText("Your saved next action", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      recap.getByRole("heading", {
+        name: "Suggested from the quest queue",
+        exact: true,
+      }),
+    ).toBeVisible();
     expect(await recap.locator("dd").allTextContents()).toEqual([
       lastDecision,
       nextAction,
@@ -122,6 +131,7 @@ test("recovers an exact checkpoint and ranks actionable quests after a pause", a
       exact: true,
     });
     await expect(next).toHaveAttribute("href", `/quests/${candidate.id}`);
+    await expect(recap.getByText("In progress", { exact: true })).toBeVisible();
     await recap
       .getByRole("button", { name: "Resume project", exact: true })
       .click();

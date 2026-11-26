@@ -154,7 +154,7 @@ function ProjectContinuity({
             )}
             {continuity.checkpoint.nextAction && (
               <div>
-                <dt>Next action</dt>
+                <dt>Your saved next action</dt>
                 <dd>{continuity.checkpoint.nextAction}</dd>
               </div>
             )}
@@ -164,10 +164,13 @@ function ProjectContinuity({
         )}
         {continuity.nextQuest && (
           <p>
-            Next quest:{" "}
+            <strong>Suggested from the quest queue</strong>{" "}
             <Link href={`/quests/${continuity.nextQuest.id}`}>
               {continuity.nextQuest.title}
-            </Link>
+            </Link>{" "}
+            <span className="workspace-state">
+              {workspaceLabel(continuity.nextQuest.status)}
+            </span>
           </p>
         )}
         {continuity.review && (
