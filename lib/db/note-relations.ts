@@ -395,6 +395,39 @@ export function listBacklinkNoteRelations(
   );
 }
 
+export async function listUnresolvedNoteRelations() {
+  const { db } = getDb();
+  const rows = await db
+    .select({
+      id: noteRelations.id,
+      sourceTitle: contentItems.title,
+      rawTarget: noteRelations.rawTarget,
+      targetStatus: noteRelations.targetStatus,
+    })
+    .from(noteRelations)
+    .innerJoin(
+      contentItems,
+      and(
+        eq(contentItems.id, noteRelations.sourceItemId),
+        eq(contentItems.ownerKey, noteRelations.ownerKey),
+      ),
+    )
+    .where(
+      and(
+        eq(noteRelations.ownerKey, "local"),
+        eq(noteRelations.relationStatus, "active"),
+        inArray(noteRelations.targetStatus, ["ambiguous", "unresolved"]),
+      ),
+    )
+    .orderBy(
+      asc(contentItems.title),
+      asc(noteRelations.occurrenceLocator),
+      asc(noteRelations.id),
+    )
+    .limit(MAX_LIMIT + 1);
+  return { links: rows.slice(0, MAX_LIMIT), limited: rows.length > MAX_LIMIT };
+}
+
 export async function getNoteRelationContext(
   id: string,
   ownerKey = "local",

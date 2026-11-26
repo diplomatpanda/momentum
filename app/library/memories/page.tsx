@@ -8,6 +8,7 @@ import { isItemId } from "../../../lib/db/http";
 import { listPersonOptions } from "../../../lib/db/people";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Memories" };
 
 function valueOf(value: string | string[] | undefined) {
   return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");

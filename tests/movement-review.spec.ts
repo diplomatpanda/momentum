@@ -398,6 +398,171 @@ test.describe("Movement review", () => {
     await expect(page.getByRole("heading", { name: item.title })).toBeVisible();
   });
 
+  test("keeps the selected second item after deferred and archived lane hydration", async ({
+    page,
+  }) => {
+    const lanes = {
+      deferred: {
+        first: {
+          ...item,
+          id: "deferred-first",
+          contentItemId: "deferred-content-first",
+          title: "Deferred first note",
+          state: "deferred" as const,
+          originalUrl: "https://example.com/deferred-first",
+        },
+        second: {
+          ...item,
+          id: "deferred-second",
+          contentItemId: "deferred-content-second",
+          title: "Deferred second note",
+          state: "deferred" as const,
+          originalUrl: "https://example.com/deferred-second",
+        },
+      },
+      deleted: {
+        first: {
+          ...item,
+          id: "archived-first",
+          contentItemId: "archived-content-first",
+          title: "Archived first note",
+          state: "deleted" as const,
+          originalUrl: "https://example.com/archived-first",
+        },
+        second: {
+          ...item,
+          id: "archived-second",
+          contentItemId: "archived-content-second",
+          title: "Archived second note",
+          state: "deleted" as const,
+          originalUrl: "https://example.com/archived-second",
+        },
+      },
+    };
+
+    for (const [lane, records] of Object.entries(lanes) as Array<
+      [keyof typeof lanes, (typeof lanes)[keyof typeof lanes]]
+    >) {
+      const requests: Array<{
+        id: string;
+        action: string;
+        method: string;
+        url: string;
+      }> = [];
+      const list = [records.first, records.second];
+      await page.route("**/api/movement/review?**", (route) => {
+        const params = new URL(route.request().url()).searchParams;
+        const requestedState = params.get("state");
+        return route.fulfill({
+          json: {
+            // The item-scoped request and the follow-up lane request both
+            // return the same ordered pair, as the real API does.
+            items: requestedState && requestedState !== lane ? [] : list,
+          },
+        });
+      });
+      await page.route("**/api/movement/review/**/reader", (route) =>
+        route.fulfill({
+          json: {
+            reader: {
+              mode: "fallback",
+              url: null,
+              openUrl: null,
+              fallbackUrl: "/library/unused",
+            },
+            preview: { status: "missing", excerpt: null },
+          },
+        }),
+      );
+      await page.route("**/api/movement/review/**/actions", async (route) => {
+        const id =
+          route.request().url().split("/movement/review/")[1]?.split("/")[0] ??
+          "";
+        const body = route.request().postDataJSON() as { action?: string };
+        requests.push({
+          id,
+          action: body.action ?? "",
+          method: route.request().method(),
+          url: route.request().url(),
+        });
+        return route.fulfill({ json: { state: "deleted", action: "delete" } });
+      });
+      await page.route("**/api/movement/review/**", async (route) => {
+        const suffix =
+          route.request().url().split("/movement/review/")[1] ?? "";
+        const id = suffix.split("/")[0] ?? "";
+        if (suffix.endsWith("/reader") || suffix.endsWith("/actions"))
+          return route.fallback();
+        if (suffix === records.second.id && route.request().method() === "GET")
+          return route.fulfill({ json: { item: records.second } });
+        if (!suffix.endsWith("/restore")) return route.fallback();
+        requests.push({
+          id,
+          action: "restore",
+          method: route.request().method(),
+          url: route.request().url(),
+        });
+        return route.fulfill({ json: { state: "pending", action: "restore" } });
+      });
+
+      const firstUrl = `/movement/review?item=${records.first.id}`;
+      const secondUrl = `/movement/review?item=${records.second.id}`;
+      await page.goto(firstUrl);
+      await expect(
+        page.getByRole("heading", { name: records.first.title }),
+      ).toBeVisible();
+      await page.goto(secondUrl);
+      await expect(page).toHaveURL(
+        new RegExp(`${secondUrl.replace("?", "\\?")}$`),
+      );
+      await expect(
+        page.getByRole("heading", { name: records.second.title }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: records.first.title }),
+      ).toHaveCount(0);
+      await expect(page.locator("#review-item-position")).toHaveText("2 of 2");
+      await expect(
+        page.getByRole("heading", { name: records.second.title }),
+      ).toHaveAccessibleDescription("2 of 2");
+
+      await page.goBack();
+      await expect(page).toHaveURL(
+        new RegExp(`${firstUrl.replace("?", "\\?")}$`),
+      );
+      await expect(
+        page.getByRole("heading", { name: records.first.title }),
+      ).toBeVisible();
+      await page.goForward();
+      await expect(page).toHaveURL(
+        new RegExp(`${secondUrl.replace("?", "\\?")}$`),
+      );
+      await expect(
+        page.getByRole("heading", { name: records.second.title }),
+      ).toBeVisible();
+      await expect(page.locator("#review-item-position")).toHaveText("2 of 2");
+
+      await page.reload();
+      await expect(page).toHaveURL(
+        new RegExp(`${secondUrl.replace("?", "\\?")}$`),
+      );
+      await expect(
+        page.getByRole("heading", { name: records.second.title }),
+      ).toBeVisible();
+      await expect(page.locator("#review-item-position")).toHaveText("2 of 2");
+
+      const actionName = lane === "deleted" ? "Restore" : "Delete";
+      await page.getByRole("button", { name: actionName, exact: true }).click();
+      await expect.poll(() => requests.length).toBeGreaterThan(0);
+      expect(requests.at(-1)).toMatchObject({
+        id: records.second.id,
+        action: lane === "deleted" ? "restore" : "delete",
+        method: "POST",
+      });
+      expect(requests.some(({ id }) => id === records.first.id)).toBe(false);
+    }
+  });
+
   test("consumes a deep link once before switching lanes", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto("/movement/review?item=content-1");
@@ -418,6 +583,45 @@ test.describe("Movement review", () => {
         ),
       )
       .toBe(true);
+  });
+
+  test("locks the selected card while a decision is saving", async ({
+    page,
+  }) => {
+    const second = { ...item, id: "review-2", title: "Second garden note" };
+    await page.route("**/api/movement/review?**", (route) =>
+      route.fulfill({ json: { items: [item, second] } }),
+    );
+    let finish!: () => void;
+    const response = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let writes = 0;
+    await page.route(
+      "**/api/movement/review/review-1/actions",
+      async (route) => {
+        writes++;
+        await response;
+        await route.fulfill({ json: { state: "deferred" } });
+      },
+    );
+    await page.goto("/movement/review");
+    const defer = page.getByRole("button", { name: "Defer", exact: true });
+    try {
+      await defer.click();
+      await expect(defer).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Next →" })).toBeDisabled();
+      await expect(
+        page.getByRole("button", { name: "Deferred" }),
+      ).toBeDisabled();
+      expect(writes).toBe(1);
+    } finally {
+      finish();
+    }
+    await expect(
+      page.getByRole("heading", { name: second.title }),
+    ).toBeVisible();
+    await expect(defer).toBeEnabled();
   });
 
   test("keeps the next item visible and focused at narrow widths", async ({

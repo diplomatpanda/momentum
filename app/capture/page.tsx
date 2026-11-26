@@ -1,6 +1,7 @@
 import { StandaloneCapture } from "../../components/standalone-capture";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Capture" };
 
 export default async function CapturePage({
   searchParams,

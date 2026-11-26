@@ -47,6 +47,13 @@ does not delete queued records. The ranked table names its evidence and the
 selected slice removes one measured risk without a new data-loss or keyboard
 regression.
 
+Capture writes are bounded before JSON parsing: the request is at most 128 KiB,
+the exact capture text is at most 64 KiB UTF-8, and optional context is at most
+16 KiB UTF-8. A confirmed permanent rejection is retained as a `rejected`
+outbox record for editing; it is never replayed automatically. Editing creates
+a new request ID, while transient failures retain the original request ID for
+idempotent replay. Older records without the new status remain pending.
+
 ## M10-01 baseline contract and findings
 
 The first contract suite is `tests/m10-capture-outbox.spec.ts`. It uses a

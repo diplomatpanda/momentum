@@ -8,6 +8,7 @@ import { MovementRun } from "../../../components/movement-run";
 import { UnsupportedRun } from "../../../components/unsupported-run";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Run detail" };
 
 export default async function RunPage({
   params,

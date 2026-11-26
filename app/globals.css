@@ -417,7 +417,28 @@ textarea:focus-visible {
   gap: 0.5rem;
   margin-top: 0.35rem;
 }
+.people-follow-up-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.people-follow-up-filters .secondary-button {
+  min-height: 44px;
+}
+@media (max-width: 360px) {
+  .people-review .people-follow-up-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @media (max-width: 560px) {
+  .people-follow-up-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  }
+  .people-follow-up-filters .secondary-button {
+    padding-inline: 0.25rem;
+    font-size: 0.75rem;
+  }
   .people-actions .secondary-button {
     width: 100%;
   }

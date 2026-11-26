@@ -13,11 +13,12 @@ import {
   MOVEMENT_REVIEW_RETENTION_MS,
 } from "../movement-review-purge";
 import type { ContentItem } from "./schema";
+import { MOVEMENT_REVIEW_COLLECTION_REQUEST_ID } from "./review-collections";
 
 type Sql = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
 const OWNER = "local";
-const REVIEW_COLLECTION_REQUEST_ID = "a5d4c5cf-c90e-4025-9d1a-ad4194f1aef7";
+const REVIEW_COLLECTION_REQUEST_ID = MOVEMENT_REVIEW_COLLECTION_REQUEST_ID;
 
 const asText = (value: unknown) => String(value ?? "");
 const asDate = (value: unknown) =>

@@ -6,6 +6,7 @@ import { readShareDraft, removeShareDraft } from "../lib/share-draft";
 import {
   CaptureOutboxConflictError,
   createCaptureRequestId,
+  discardCaptureFromOutbox,
   type CaptureOutboxRecord,
   listCaptureOutbox,
   queuedCaptureNotice,
@@ -15,6 +16,11 @@ import {
 import { useCamp } from "./camp";
 import { useOfflineShellReady } from "./use-offline-shell-ready";
 import type { CaptureKind } from "../lib/library-kinds";
+import {
+  utf8ByteLength,
+  CAPTURE_CONTEXT_MAX_BYTES,
+  CAPTURE_TEXT_MAX_BYTES,
+} from "../lib/capture-contract";
 
 const emptyDraft = {
   text: "",
@@ -82,6 +88,8 @@ export function StandaloneCapture({
   const [savedCapture, setSavedCapture] = useState<CaptureUndoTarget | null>(
     null,
   );
+  const [rejectedDraft, setRejectedDraft] =
+    useState<CaptureOutboxRecord | null>(null);
   const { captureSyncResult, syncQueuedCaptures } = useCamp();
   const offlineShell = useOfflineShellReady();
 
@@ -103,25 +111,35 @@ export function StandaloneCapture({
       if (!active) return;
       setOutbox(records);
       if (edited.current) return;
-      const queued = sharedFromAndroid
-        ? records.find((record) => record.requestId === shareId)
+      const candidates = sharedFromAndroid
+        ? records.filter((record) => record.requestId === shareId)
         : initialReview
-          ? records.find((record) => record.kind === "Review")
-          : records[0];
+          ? records.filter((record) => record.kind === "Review")
+          : records;
+      const queued =
+        candidates.find(
+          (record) =>
+            record.status === "pending" || record.status === "conflict",
+        ) ?? candidates[0];
       if (queued) {
         if (shareId) setShareDraftId(shareId);
         setDraft({
           text: queued.text,
           context: queued.context ?? "",
-          requestKey: queued.requestId,
+          requestKey: queued.status === "rejected" ? null : queued.requestId,
           kind: queued.kind,
         });
         setShowContext(Boolean(queued.context));
-        setStatus(
-          queued.status === "conflict"
-            ? "This capture needs a manual retry."
-            : "A queued draft is ready to retry.",
-        );
+        if (queued.status === "rejected") {
+          setRejectedDraft(queued);
+          setStatus("Capture was rejected. Edit the draft and save again.");
+        } else {
+          setStatus(
+            queued.status === "conflict"
+              ? "This capture needs a manual retry."
+              : "A queued draft is ready to retry.",
+          );
+        }
       } else if (!sharedFromAndroid) {
         const previousCapture = readUndoTarget();
         if (previousCapture) {
@@ -208,6 +226,17 @@ export function StandaloneCapture({
           setStatus("A queued capture needs a manual retry.");
         } else if (
           requestKey &&
+          captureSyncResult.rejected.includes(requestKey)
+        ) {
+          const rejected = records.find(
+            (record) => record.requestId === requestKey,
+          );
+          if (rejected) {
+            setRejectedDraft(rejected);
+            setStatus("Capture was rejected. Edit the draft and save again.");
+          }
+        } else if (
+          requestKey &&
           captureSyncResult.deferred.includes(requestKey)
         ) {
           setStatus(
@@ -242,6 +271,12 @@ export function StandaloneCapture({
       record.status === "conflict" &&
       (!sharedFromAndroid || record.requestId === requestKey),
   );
+
+  const textBytes = utf8ByteLength(text);
+  const contextBytes = utf8ByteLength(context);
+  const captureNearLimit =
+    textBytes > CAPTURE_TEXT_MAX_BYTES * 0.75 ||
+    contextBytes > CAPTURE_CONTEXT_MAX_BYTES * 0.75;
 
   async function retryQueuedCapture() {
     if (!conflict || saving) return;
@@ -300,7 +335,20 @@ export function StandaloneCapture({
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!text.trim() || saving) return;
-    const id = requestKey ?? createCaptureRequestId();
+    if (
+      rejectedDraft &&
+      rejectedDraft.text === text &&
+      (rejectedDraft.context ?? "") === context &&
+      rejectedDraft.kind === kind
+    ) {
+      setError("Edit the rejected draft before saving it again.");
+      setStatus("Capture was rejected. Edit the draft and save again.");
+      return;
+    }
+    const id =
+      rejectedDraft || !requestKey ? createCaptureRequestId() : requestKey;
+    const previousRejectedId = rejectedDraft?.requestId;
+    setRejectedDraft(null);
     const record = { requestId: id, text, context: context || undefined, kind };
     setDraft((current) => ({ ...current, requestKey: id }));
     setSaving(true);
@@ -311,6 +359,10 @@ export function StandaloneCapture({
     try {
       const outcome = await submitCapture(record);
       if (outcome.status === "saved") {
+        if (previousRejectedId && previousRejectedId !== id)
+          await discardCaptureFromOutbox(previousRejectedId).catch(
+            () => undefined,
+          );
         acknowledge(record, outcome.item);
         setStatus(
           kind === "Review" ? "Added to Review inbox." : "Saved to Library.",
@@ -325,6 +377,19 @@ export function StandaloneCapture({
           setStatus(
             "The server reports a request conflict. Retry sync after checking the draft.",
           );
+        } else if (outcome.status === "rejected" && outcome.durable) {
+          const rejected = {
+            requestId: id,
+            text,
+            context: context || undefined,
+            kind,
+            createdAt: Date.now(),
+            status: "rejected" as const,
+            lastError: outcome.message,
+          };
+          setRejectedDraft(rejected);
+          setStatus("Capture was rejected. Edit the draft and save again.");
+          setError(outcome.message + " The draft is still on this device.");
         } else {
           const detail = outcome.durable
             ? " The draft is still on this device."
@@ -415,7 +480,19 @@ export function StandaloneCapture({
             }}
             placeholder="A thought, link, task, or something to remember…"
             required
+            aria-describedby={
+              captureNearLimit ? "standalone-capture-limit" : undefined
+            }
           />
+          {captureNearLimit && (
+            <p id="standalone-capture-limit" className="form-note">
+              {textBytes.toLocaleString()} /{" "}
+              {CAPTURE_TEXT_MAX_BYTES.toLocaleString()} bytes
+              {showContext
+                ? ` · context ${contextBytes.toLocaleString()} / ${CAPTURE_CONTEXT_MAX_BYTES.toLocaleString()} bytes`
+                : ""}
+            </p>
+          )}
           <label>
             Save as
             <select
@@ -457,6 +534,9 @@ export function StandaloneCapture({
                   setDraft((current) => ({ ...current, context: value }));
                 }}
                 placeholder="A note for future you…"
+                aria-describedby={
+                  captureNearLimit ? "standalone-capture-limit" : undefined
+                }
               />
             </>
           )}

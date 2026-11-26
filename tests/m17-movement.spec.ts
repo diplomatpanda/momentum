@@ -416,6 +416,9 @@ test("Movement guide supports keyboard preview without randomUUID", async ({
       configurable: true,
     });
   });
+  await page.route("**/api/movement/sources?mode=guide", (route) =>
+    route.fulfill({ json: { sources: [], projects: [] } }),
+  );
   await page.goto("/movement");
   const question = page.getByLabel("Question");
   await question.focus();
@@ -426,7 +429,12 @@ test("Movement guide supports keyboard preview without randomUUID", async ({
   ).toBeEnabled();
   await page.keyboard.press("Tab");
   await expect(
-    page.getByLabel("Selected Library IDs (optional)"),
+    page.getByText("Advanced source IDs", { exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByLabel("Paste IDs when a saved record is not listed"),
   ).toBeFocused();
   const request = page.waitForRequest((pending) =>
     pending.url().endsWith("/api/movement/guide/preflight"),

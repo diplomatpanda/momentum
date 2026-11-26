@@ -6,12 +6,19 @@ import {
 import {
   isItemId,
   libraryUnavailable,
+  readBoundedJson,
   rejectCrossOriginWrite,
   workspaceMutationError,
 } from "../../../lib/db/http";
 import { withServerTiming } from "../../../lib/server-timing";
 import { captureMovementReview } from "../../../lib/db/movement-review";
 import { WorkspaceError } from "../../../lib/workspace";
+import {
+  CAPTURE_CONTEXT_MAX_BYTES,
+  CAPTURE_REQUEST_MAX_BYTES,
+  CAPTURE_TEXT_MAX_BYTES,
+  utf8ByteLength,
+} from "../../../lib/capture-contract";
 
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
@@ -50,16 +57,49 @@ async function capture(request: Request) {
     "application/json"
   )
     return Response.json({ error: "Send a JSON capture." }, { status: 415 });
-  const payload = await request.json().catch(() => null);
+  const { payload, tooLarge } = await readBoundedJson(
+    request,
+    CAPTURE_REQUEST_MAX_BYTES,
+  );
+  const captureTextBytes =
+    payload &&
+    typeof payload === "object" &&
+    "text" in payload &&
+    typeof payload.text === "string"
+      ? utf8ByteLength(payload.text)
+      : 0;
+  const captureContextBytes =
+    payload &&
+    typeof payload === "object" &&
+    "context" in payload &&
+    typeof payload.context === "string"
+      ? utf8ByteLength(payload.context)
+      : 0;
+  if (tooLarge)
+    return Response.json(
+      { error: "Capture payload exceeds the 128 KiB request limit." },
+      { status: 413 },
+    );
+  if (captureTextBytes > CAPTURE_TEXT_MAX_BYTES)
+    return Response.json(
+      { error: "Capture text exceeds the 64 KiB limit." },
+      { status: 413 },
+    );
+  if (captureContextBytes > CAPTURE_CONTEXT_MAX_BYTES)
+    return Response.json(
+      { error: "Capture context exceeds the 16 KiB limit." },
+      { status: 413 },
+    );
+  const body = payload as Record<string, unknown> | null;
   if (
-    !payload ||
-    !isItemId(payload.requestId) ||
-    typeof payload.text !== "string" ||
-    !payload.text.trim() ||
-    (payload.kind !== undefined && payload.kind !== "Review") ||
-    (payload.context !== undefined && typeof payload.context !== "string") ||
-    payload.text.includes("\0") ||
-    payload.context?.includes("\0")
+    !body ||
+    !isItemId(body.requestId) ||
+    typeof body.text !== "string" ||
+    !body.text.trim() ||
+    (body.kind !== undefined && body.kind !== "Review") ||
+    (body.context !== undefined && typeof body.context !== "string") ||
+    body.text.includes("\0") ||
+    (typeof body.context === "string" && body.context.includes("\0"))
   )
     return Response.json(
       {
@@ -69,12 +109,12 @@ async function capture(request: Request) {
     );
   try {
     const input = {
-      text: payload.text,
-      context: payload.context,
-      requestId: payload.requestId,
+      text: body.text,
+      context: body.context as string | undefined,
+      requestId: body.requestId,
     };
     const saved =
-      payload.kind === "Review"
+      body.kind === "Review"
         ? await captureMovementReview(input)
         : await createContentItem(input);
     if (!saved)

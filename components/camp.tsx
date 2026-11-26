@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { SuccessToast, useSuccessToast } from "./success-toast";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useFixtureData } from "./fixture-data";
 import type { FixtureData } from "../lib/gallery-data";
 import type { UnifiedSearchResponse, SearchType } from "../lib/search";
@@ -24,6 +24,7 @@ import {
   createContext,
   FormEvent,
   ReactNode,
+  Suspense,
   useContext,
   useCallback,
   useEffect,
@@ -35,12 +36,16 @@ import { RecordContent, WorkshopContent } from "./screens";
 import { LiveWorkshopContent } from "./live-workshop";
 import {
   createCaptureRequestId,
+  discardCaptureFromOutbox,
   queuedCaptureNotice,
   submitCapture,
   type CaptureLibraryItem,
   type CaptureOutboxSyncResult,
 } from "../lib/capture-outbox";
+import { captureSizeError } from "../lib/capture-contract";
 import { useCaptureSync } from "./use-capture-sync";
+
+class CaptureRejectedError extends Error {}
 
 export type Capture = {
   id: string;
@@ -282,6 +287,8 @@ export function CampProvider({
           const detail = outcome.durable
             ? " Your draft is still on this device."
             : " The draft could not be kept on this device.";
+          if (outcome.status === "rejected")
+            throw new CaptureRejectedError(outcome.message + detail);
           throw new Error(outcome.message + detail);
         }
         const capture = toCapture(outcome.item);
@@ -646,17 +653,30 @@ function CaptureDialog({
   const idempotencyKey = useRef<string | null>(null);
   const { gallery, captureSyncResult } = useCamp();
   const failedDraft = useRef<string | null>(null);
+  const rejectedRequestId = useRef<string | null>(null);
   useEffect(() => {
     if (gallery || saving || !idempotencyKey.current) return;
     const acknowledged = captureSyncResult?.acknowledged.find(
       ({ record }) => record.requestId === idempotencyKey.current,
     );
-    if (!acknowledged) return;
+    if (!acknowledged) {
+      const rejectedId = idempotencyKey.current;
+      if (captureSyncResult?.rejected.includes(rejectedId))
+        void Promise.resolve().then(() => {
+          if (idempotencyKey.current !== rejectedId) return;
+          rejectedRequestId.current = rejectedId;
+          setSaveError(
+            "The Library rejected this draft. Edit it before saving again.",
+          );
+        });
+      return;
+    }
     void Promise.resolve().then(() => {
       const { record } = acknowledged;
       if (record.requestId !== idempotencyKey.current) return;
       idempotencyKey.current = null;
       failedDraft.current = null;
+      rejectedRequestId.current = null;
       if (
         text === record.text &&
         (context || undefined) === record.context &&
@@ -685,6 +705,11 @@ function CaptureDialog({
             setOfflineError(true);
             return;
           }
+          const sizeError = gallery ? null : captureSizeError(text, context);
+          if (sizeError) {
+            setSaveError(sizeError);
+            return;
+          }
           const draftKey = `${text}\u0000${context}\u0000${kind ?? ""}`;
           if (
             !idempotencyKey.current ||
@@ -702,13 +727,21 @@ function CaptureDialog({
               idempotencyKey.current,
               kind,
             );
+            if (rejectedRequestId.current)
+              await discardCaptureFromOutbox(rejectedRequestId.current).catch(
+                () => undefined,
+              );
             failedDraft.current = null;
           } catch (error) {
             failedDraft.current = draftKey;
+            if (error instanceof CaptureRejectedError)
+              rejectedRequestId.current = idempotencyKey.current;
             setSaveError(
-              error instanceof Error
-                ? error.message
-                : "Capture could not be saved.",
+              error instanceof CaptureRejectedError
+                ? error.message + " Edit the draft before saving again."
+                : error instanceof Error
+                  ? error.message
+                  : "Capture could not be saved.",
             );
           } finally {
             setSaving(false);
@@ -811,8 +844,7 @@ function CaptureDialog({
         )}
         {saveError && (
           <p className="form-note" role="alert">
-            {saveError} Your draft remains unchanged. Retry when the Library is
-            available.
+            {saveError}
           </p>
         )}
         <p className="form-note">
@@ -1498,6 +1530,17 @@ function SearchDialog({
                     }}
                   />
                 </div>
+                <Link
+                  className="link-button search-source-link"
+                  href={
+                    term
+                      ? `/library/vault?q=${encodeURIComponent(term)}`
+                      : "/library/vault"
+                  }
+                  onClick={onClose}
+                >
+                  Search Obsidian originals
+                </Link>
                 <div
                   className="search-filters"
                   role="group"
@@ -1629,7 +1672,30 @@ const utilitySections = new Map([
   ["/capture", "Capture"],
   ["/share", "Capture"],
   ["/runs", "Runs"],
+  ["/movement", "Movement"],
+  ["/movement/review", "Movement / Review"],
+  ["/collections", "Collections"],
+  ["/quests/recurrence", "Quests / Recurrence"],
+  ["/library/memories", "Library / Memories"],
+  ["/library/vault", "Library / Originals"],
+  ["/library/relations", "Library / Unresolved note links"],
 ]);
+
+const detailSections = [
+  ["/collections/", "Collections / Collection"],
+  ["/runs/", "Runs / Run detail"],
+  ["/quests/projects/", "Quests / Project"],
+  ["/quests/", "Quests / Quest"],
+  ["/library/vault/", "Library / Original detail"],
+  ["/library/relations/", "Library / Note relation"],
+  ["/library/", "Library / Saved item"],
+  ["/crew/", "Crew / Companion"],
+] as const;
+
+function LibraryBreadcrumb() {
+  const searchParams = useSearchParams();
+  return searchParams.get("view") === "people" ? "Library / People" : "Library";
+}
 
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -1640,17 +1706,9 @@ export function AppChrome({ children }: { children: ReactNode }) {
   );
   const breadcrumb =
     utilitySections.get(pathname) ??
-    (pathname.startsWith("/runs/")
-      ? "Runs / Run detail"
-      : pathname.startsWith("/quests/projects/")
-        ? "Quests / Project"
-        : pathname.startsWith("/quests/recurrence")
-          ? "Quests / Recurrence"
-          : pathname.startsWith("/quests/")
-            ? "Quests / Quest"
-            : pathname.startsWith("/library/")
-              ? "Library / Saved item"
-              : (section?.label ?? "Hideout"));
+    detailSections.find(([prefix]) => pathname.startsWith(prefix))?.[1] ??
+    section?.label ??
+    "Hideout";
   const galleryRoute = pathname.startsWith("/fixtures");
   useSearchShortcut(openSearch, !galleryRoute);
   if (galleryRoute) return <>{children}</>;
@@ -1698,11 +1756,19 @@ export function AppChrome({ children }: { children: ReactNode }) {
           <Moon size={16} aria-hidden="true" />
           <span>Your camp</span>
           <b>/</b>
-          <strong>{breadcrumb}</strong>
+          <strong>
+            {pathname === "/library" ? (
+              <Suspense fallback="Library">
+                <LibraryBreadcrumb />
+              </Suspense>
+            ) : (
+              breadcrumb
+            )}
+          </strong>
         </div>
         <div className="top-actions">
           <Link className="demo-chip" href="/fixtures">
-            DEMO
+            Examples
           </Link>
           <button
             className="top-icon"

@@ -571,6 +571,7 @@ test("rejects foreign endpoints and keeps canonical source links through the res
     );
     await page.setViewportSize({ width: 393, height: 844 });
     await page.goto("/library");
+    await page.getByText("More in Library", { exact: true }).press("Enter");
     await page.getByRole("link", { name: "Memories", exact: true }).focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/library\/memories$/);
@@ -586,7 +587,7 @@ test("rejects foreign endpoints and keeps canonical source links through the res
     expect(
       await textFilter.evaluate((element) => element.matches(":focus-visible")),
     ).toBe(true);
-    await textFilter.fill("Canonical memory");
+    await textFilter.fill(memory.title);
     await textFilter.press("Enter");
     await expect(
       page.getByRole("link", { name: memory.title, exact: true }),

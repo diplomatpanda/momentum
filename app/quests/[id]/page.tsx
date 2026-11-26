@@ -17,6 +17,7 @@ import { QuestSimulationAssignment } from "../../../components/simulation-run";
 import { SimulationHistory } from "../../../components/simulation-history";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Quest" };
 
 type QuestPerson = {
   id: string;

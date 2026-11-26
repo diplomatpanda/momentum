@@ -3,6 +3,7 @@ export type ReviewCollectionDecision =
   "pending" | "accepted" | "deferred" | "dismissed";
 export type ReviewCollectionMemberStatus = "active" | "removed";
 export type ReviewCollectionMemberOrigin = "manual" | "generated";
+export type ReviewCollectionManaged = "movement" | null;
 
 export type GeneratedCollectionMetadataView = {
   collectionId: string;
@@ -52,6 +53,7 @@ export type ReviewCollectionMemberView = {
 export type ReviewCollectionView = {
   id: string;
   name: string;
+  managed: ReviewCollectionManaged;
   status: ReviewCollectionStatus;
   version: number;
   updatedAt: string;

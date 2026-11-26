@@ -2,7 +2,7 @@
 
 Momentum saves Library captures, projects, milestones, and quests in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same workspace.
 
-Crew saves companions and Workshop saves their permissions. A local worker runs deterministic simulations by default and can use a configured harness through the adapter registry. The **Demo** link opens the isolated fixture gallery.
+Crew saves companions and Workshop saves their permissions. A local worker runs deterministic simulations by default and can use a configured harness through the adapter registry. **Examples** opens the isolated fixture gallery.
 
 ## Run locally
 
@@ -25,10 +25,14 @@ Use **Suggest tags and projects** to review the information sent to DeepSeek thr
 ## Open preserved Obsidian files
 
 Open **Library → More in Library → Obsidian originals** to find a preserved file by its
-name, path, or family. Read a text preview or download the exact original.
+name, path, or family. Global Search can send its current query to the originals browser.
+Read a text preview or download the exact original.
 When a file already has a canonical record, open that record from the
 original's detail page. The copy is read-only. Keep the Obsidian vault for
 editing any workflows you still use there.
+
+Use **Library → More in Library → Unresolved note links** to inspect an authored
+reference and its known candidates before deciding how it should be mapped.
 
 The [vault operator guide](scripts/vault/README.md#publish-a-complete-source-copy)
 describes publication and recovery.
@@ -49,7 +53,9 @@ Open **Quick actions → Start reviewing** on Hideout or **Library → Review it
 queue. Review items also appear in Library and global Search.
 
 Read the item and its inline text preview, then defer it or turn it into a
-saved note, task, or project. Item status appears above its title. Actions and
+saved note, task, or project. Open **Deferred** to convert a deferred item.
+The Movement inbox appears in Collections with a link to its review controls.
+Item status appears above its title. Actions and
 Previous / Next stay in two sticky rails at the bottom of the Review page.
 Delete moves a Review item to Archived with Undo. Restore it before the
 displayed 30-day deadline. The review retention sweep removes expired items

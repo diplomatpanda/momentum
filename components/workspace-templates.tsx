@@ -19,8 +19,6 @@ import {
 } from "./workspace-form";
 
 type TemplatePanelProps = {
-  projectTemplates: ProjectTemplate[];
-  questTemplates: QuestTemplate[];
   projects: Project[];
 };
 
@@ -43,11 +41,13 @@ export type PendingApplyIntent = {
   childTemplateIds: string[];
 };
 
-export function WorkspaceTemplates({
-  projectTemplates,
-  questTemplates,
-  projects,
-}: TemplatePanelProps) {
+export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
+  const [templateLists, setTemplateLists] = useState<{
+    projects: ProjectTemplate[];
+    quests: QuestTemplate[];
+  }>();
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [failedAttempt, setFailedAttempt] = useState<number>();
   const [form, setForm] = useState<OpenTemplateForm>(null);
   const [preview, setPreview] = useState<{
     mode: "project" | "quest";
@@ -62,7 +62,6 @@ export function WorkspaceTemplates({
   const [storageNotice, setStorageNotice] = useState("");
   const closeForm = useCallback(() => setForm(null), []);
   const closePreview = useCallback(() => setPreview(null), []);
-  const router = useRouter();
   const rememberPendingIntent = useCallback((intent: ApplyIntent | null) => {
     const pending = intent ? toPendingApplyIntent(intent) : null;
     setPendingIntent(pending);
@@ -86,6 +85,30 @@ export function WorkspaceTemplates({
         );
     });
   }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadTemplates<T>(kind: "projects" | "quests") {
+      const response = await fetch(`/api/templates/${kind}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error("Templates unavailable.");
+      return ((await response.json()) as { templates: T[] }).templates;
+    }
+    void Promise.resolve()
+      .then(async () => {
+        if (controller.signal.aborted) return;
+        const [projects, quests] = await Promise.all([
+          loadTemplates<ProjectTemplate>("projects"),
+          loadTemplates<QuestTemplate>("quests"),
+        ]);
+        if (!controller.signal.aborted) setTemplateLists({ projects, quests });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailedAttempt(loadAttempt);
+      });
+    return () => controller.abort();
+  }, [loadAttempt]);
   const reopenPending = useCallback(
     (event: MouseEvent<HTMLButtonElement>) => {
       if (!pendingIntent) return;
@@ -113,6 +136,7 @@ export function WorkspaceTemplates({
           <button
             className="secondary-button"
             type="button"
+            disabled={!templateLists}
             onClick={(event) =>
               setForm({ kind: "project", opener: event.currentTarget })
             }
@@ -122,6 +146,7 @@ export function WorkspaceTemplates({
           <button
             className="secondary-button"
             type="button"
+            disabled={!templateLists}
             onClick={(event) =>
               setForm({ kind: "quest", opener: event.currentTarget })
             }
@@ -150,13 +175,28 @@ export function WorkspaceTemplates({
           {storageNotice}
         </p>
       )}
-      {!projectTemplates.length && !questTemplates.length ? (
+      {!templateLists ? (
+        failedAttempt === loadAttempt ? (
+          <div>
+            <p role="status">Templates are unavailable.</p>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+            >
+              Retry templates
+            </button>
+          </div>
+        ) : (
+          <p role="status">Loading templates…</p>
+        )
+      ) : !templateLists.projects.length && !templateLists.quests.length ? (
         <p>
           No templates yet. Save an ordered starting point when it is useful.
         </p>
       ) : (
         <div className="template-list">
-          {projectTemplates.map((template) => (
+          {templateLists.projects.map((template) => (
             <TemplateCard
               key={`project-${template.id}`}
               label="Project template"
@@ -184,7 +224,7 @@ export function WorkspaceTemplates({
               }
             />
           ))}
-          {questTemplates.map((template) => (
+          {templateLists.quests.map((template) => (
             <TemplateCard
               key={`quest-${template.id}`}
               label="Quest template"
@@ -225,13 +265,23 @@ export function WorkspaceTemplates({
               .split("\n")
               .map((title) => title.trim())
               .filter(Boolean);
-            await workspaceWrite("/api/templates/projects", "POST", {
-              requestId: operationId,
-              name: field(values, "name"),
-              description: field(values, "description"),
-              quests: titles.map((title) => ({ title })),
-            });
-            router.refresh();
+            const { template }: { template: ProjectTemplate } =
+              await workspaceWrite("/api/templates/projects", "POST", {
+                requestId: operationId,
+                name: field(values, "name"),
+                description: field(values, "description"),
+                quests: titles.map((title) => ({ title })),
+              });
+            setTemplateLists(
+              (lists) =>
+                lists && {
+                  ...lists,
+                  projects: [
+                    template,
+                    ...lists.projects.filter(({ id }) => id !== template.id),
+                  ],
+                },
+            );
           }}
         >
           <label>
@@ -264,12 +314,22 @@ export function WorkspaceTemplates({
           onClose={closeForm}
           submitLabel="Save template"
           onSubmit={async (values, operationId) => {
-            await workspaceWrite("/api/templates/quests", "POST", {
-              requestId: operationId,
-              title: field(values, "title"),
-              notes: field(values, "notes"),
-            });
-            router.refresh();
+            const { template }: { template: QuestTemplate } =
+              await workspaceWrite("/api/templates/quests", "POST", {
+                requestId: operationId,
+                title: field(values, "title"),
+                notes: field(values, "notes"),
+              });
+            setTemplateLists(
+              (lists) =>
+                lists && {
+                  ...lists,
+                  quests: [
+                    template,
+                    ...lists.quests.filter(({ id }) => id !== template.id),
+                  ],
+                },
+            );
           }}
         >
           <label>

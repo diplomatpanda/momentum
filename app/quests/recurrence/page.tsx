@@ -6,6 +6,7 @@ import {
 } from "../../../lib/db/templates";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Recurrence" };
 
 export default async function RecurrencePage() {
   const [workspace, projectTemplates, questTemplates] = await Promise.all([

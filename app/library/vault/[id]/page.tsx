@@ -1,6 +1,7 @@
 import { VaultFileDetail } from "../../../../components/vault-library";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Obsidian original" };
 
 export default async function VaultFilePage({
   params,

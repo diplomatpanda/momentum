@@ -19,6 +19,10 @@ type ReceiptMetadata = {
 };
 
 const OWNER = "local";
+// This identity is persisted in review_collections.request_id by Movement
+// Review. API views expose only the derived managed kind, never this value.
+export const MOVEMENT_REVIEW_COLLECTION_REQUEST_ID =
+  "a5d4c5cf-c90e-4025-9d1a-ad4194f1aef7";
 const conflict = (message: string): never => {
   throw new WorkspaceError(message, 409);
 };
@@ -44,6 +48,10 @@ function collection(row: Row) {
   return {
     id: text(row.id),
     name: text(row.name),
+    managed:
+      text(row.request_id) === MOVEMENT_REVIEW_COLLECTION_REQUEST_ID
+        ? ("movement" as const)
+        : null,
     status: text(row.status) as ReviewCollectionStatus,
     version: Number(row.version),
     updatedAt: date(row.updated_at),
@@ -95,7 +103,7 @@ export async function readCollection(
           generated_source_evidence_checksum,generated_preview_fingerprint,generated_refreshed_at`
     : tx``;
   const rows = await tx`
-    SELECT id,name,status,version,updated_at${metadataSql}
+    SELECT id,name,request_id,status,version,updated_at${metadataSql}
     FROM review_collections
     WHERE owner_key=${OWNER} AND id=${id}${lockSql}
   `;
@@ -124,7 +132,7 @@ export async function readCollection(
 export async function listReviewCollections() {
   const { sql } = getDb();
   const rows = await sql`
-    SELECT id,name,status,version,updated_at
+    SELECT id,name,request_id,status,version,updated_at
     FROM review_collections
     WHERE owner_key=${OWNER}
     ORDER BY CASE WHEN status='active' THEN 0 ELSE 1 END, updated_at DESC,id
@@ -427,13 +435,17 @@ export async function mutateReviewCollection(input: {
     const replay = await receipt(tx, input.requestId, payloadHash);
     if (replay) return replayResult(tx, replay);
     const rows = await tx`
-      SELECT id,name,status,version,updated_at
+      SELECT id,name,request_id,status,version,updated_at
       FROM review_collections
       WHERE owner_key=${OWNER} AND id=${input.collectionId}
       FOR UPDATE
     `;
     if (!rows[0]) missing("Collection not found.");
     const current = rows[0] as Row;
+    if (text(current.request_id) === MOVEMENT_REVIEW_COLLECTION_REQUEST_ID)
+      conflict(
+        "Movement Review is managed by its dedicated workflow. Open Movement Review to change it.",
+      );
     const generatedSchema = await hasGeneratedCollectionSchema(tx);
     const generatedOrder =
       generatedSchema && ["add", "remove", "reorder"].includes(input.action)

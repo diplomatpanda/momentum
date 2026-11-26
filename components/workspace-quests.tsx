@@ -34,9 +34,7 @@ import { OfflineSnapshotControls } from "./offline-snapshot-controls";
 import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
 import { requestId } from "./camp";
 import { WorkspaceTemplates } from "./workspace-templates";
-import type { ProjectTemplate, QuestTemplate } from "../lib/db/templates";
 import { PortfolioPanel } from "./portfolio-panel";
-import type { PortfolioView } from "../lib/portfolio";
 
 type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
 type SourceItem = { id: string; title: string };
@@ -66,17 +64,11 @@ export function WorkspaceUnavailable() {
 
 export function QuestsWorkspace({
   workspace,
-  portfolio,
-  projectTemplates,
-  questTemplates,
   initialNewProject,
   initialSourceItem,
   initialSourceIssue,
 }: {
   workspace: Workspace;
-  portfolio: PortfolioView | null;
-  projectTemplates: ProjectTemplate[];
-  questTemplates: QuestTemplate[];
   initialNewProject: boolean;
   initialSourceItem?: SourceItem;
   initialSourceIssue?: SourceIssue | null;
@@ -90,6 +82,7 @@ export function QuestsWorkspace({
   // Keep visited views mounted so switching views preserves unsaved drafts.
   const [visited, setVisited] = useState(() => new Set([section.id]));
   if (!visited.has(section.id)) setVisited(new Set([...visited, section.id]));
+  const [planningVisited, setPlanningVisited] = useState(false);
   const query = params.toString();
   useEffect(() => {
     function followLegacyWeeklyLink() {
@@ -232,7 +225,7 @@ export function QuestsWorkspace({
       )}
       {visited.has("portfolio") && (
         <div className="quest-view-content" hidden={section.id !== "portfolio"}>
-          <PortfolioPanel initialPortfolio={portfolio} />
+          <PortfolioPanel />
         </div>
       )}
       {section.id === "projects" && (
@@ -254,16 +247,17 @@ export function QuestsWorkspace({
           <ProjectLinks projects={archived} />
         </details>
       )}
-      <details className="workspace-panel quest-planning-tools">
+      <details
+        className="workspace-panel quest-planning-tools"
+        onToggle={(event) => {
+          if (event.currentTarget.open) setPlanningVisited(true);
+        }}
+      >
         <summary>Planning tools</summary>
         <Link className="secondary-button" href="/quests/recurrence">
           Recurrence
         </Link>
-        <WorkspaceTemplates
-          projectTemplates={projectTemplates}
-          questTemplates={questTemplates}
-          projects={active}
-        />
+        {planningVisited && <WorkspaceTemplates projects={active} />}
       </details>
       {form?.kind === "project" && (
         <WorkspaceForm

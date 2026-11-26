@@ -26,6 +26,7 @@ import { LibraryNoteGraph } from "../../../components/library-note-graph";
 import { LibraryReviewEntry } from "../../../components/library-review-entry";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Library item" };
 export default async function LibraryItemPage({
   params,
 }: {

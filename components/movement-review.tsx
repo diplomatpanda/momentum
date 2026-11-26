@@ -104,6 +104,7 @@ export function MovementReviewWorkspace({
     action: ReviewAction;
     title: string;
     description: string;
+    target: MovementReviewItem;
     token?: string;
   } | null>(null);
   const [archivedItem, setArchivedItem] = useState<MovementReviewItem | null>(
@@ -114,6 +115,8 @@ export function MovementReviewWorkspace({
   >({});
   const [reader, setReader] = useState<ReaderPayload | null>(null);
   const [readerLoading, setReaderLoading] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const actionInFlight = useRef(false);
   const reviewItemHeadingRef = useRef<HTMLHeadingElement>(null);
   const initialSelectionRef = useRef(initialItemId);
   const listRequestRef = useRef(0);
@@ -130,25 +133,43 @@ export function MovementReviewWorkspace({
       const query = new URLSearchParams(requestedId ? {} : { state: lane });
       if (requestedId) query.set("item", requestedId);
       const body = await api<
-        { items?: MovementReviewItem[] } | MovementReviewItem[]
+        | {
+            items?: MovementReviewItem[];
+            item?: MovementReviewItem | null;
+          }
+        | MovementReviewItem[]
       >(`/api/movement/review?${query.toString()}`);
-      const loaded = Array.isArray(body) ? body : (body.items ?? []);
+      const loaded = Array.isArray(body)
+        ? body
+        : [...(body.items ?? []), ...(body.item ? [body.item] : [])].filter(
+            (entry, entryIndex, all) =>
+              all.findIndex((candidate) => candidate.id === entry.id) ===
+              entryIndex,
+          );
       const requested = requestedId
-        ? loaded.find(
-            (entry) =>
-              entry.id === requestedId || entry.contentItemId === requestedId,
-          )
+        ? (loaded.find((entry) => entry.id === requestedId) ??
+          loaded.find((entry) => entry.contentItemId === requestedId))
         : undefined;
       if (requestNumber !== listRequestRef.current) return;
-      const next = requested
-        ? [requested, ...loaded.filter((entry) => entry.id !== requested.id)]
-        : loaded;
-      initialSelectionRef.current = undefined;
-      if (requestedId && requested && requested.state !== lane) {
-        setLane(requested.state === "kept" ? "pending" : requested.state);
+      // Keep the server's collection order. A deep link chooses the selected
+      // row in that order instead of moving it to the front, which keeps
+      // position and neighboring cards stable across reloads and Back.
+      const next = loaded;
+      const selectedIndex = requested
+        ? next.findIndex((entry) => entry.id === requested.id)
+        : 0;
+      const requestedLane =
+        requested?.state === "kept" ? "pending" : requested?.state;
+      if (requestedId && requested && requestedLane !== lane) {
+        // Keep the identity for the follow-up lane load. The first response
+        // is intentionally allowed to establish the correct lane, while the
+        // second response selects that same card from the stable ordering.
+        setLane(requestedLane ?? "pending");
+      } else {
+        initialSelectionRef.current = undefined;
       }
       setItems(next);
-      setIndex(0);
+      setIndex(selectedIndex >= 0 ? selectedIndex : 0);
     } catch (cause) {
       if (requestNumber !== listRequestRef.current) return;
       setItems([]);
@@ -171,6 +192,17 @@ export function MovementReviewWorkspace({
   const pendingCount = items.length;
   const currentId = item?.id;
   const currentOriginalUrl = item?.originalUrl;
+
+  useEffect(() => {
+    if (!currentId) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("item") === currentId) return;
+    // Keep direct links addressable when moving through the queue. Replacing
+    // the current entry lets Back from a conversion target return to the
+    // exact card that produced it without adding a history entry per click.
+    url.searchParams.set("item", currentId);
+    window.history.replaceState(window.history.state, "", url);
+  }, [currentId]);
 
   useLayoutEffect(() => {
     currentItemRef.current = currentId;
@@ -237,6 +269,7 @@ export function MovementReviewWorkspace({
   const goTo = (next: number) => {
     const nextItem = items[next];
     if (!nextItem || next === index) return;
+    setPreview(null);
     headingFocusId.current = nextItem.id;
     setIndex(next);
   };
@@ -250,22 +283,15 @@ export function MovementReviewWorkspace({
     return requestId;
   }
 
-  async function prepare(action: ReviewAction) {
-    if (!item) {
-      setPreview({
-        action,
-        title: `Make ${action}`,
-        description:
-          "Confirm to create this workspace record from the review item.",
-      });
-      return;
-    }
+  function prepare(action: ReviewAction) {
+    if (!item || actionInFlight.current) return;
     setNotice(null);
     setError(null);
     setPreview({
       action,
       title: `Make ${action}: ${item.title}`,
       description: `Confirm to create a ${action} from this review item. The original source remains preserved.`,
+      target: item,
     });
   }
 
@@ -273,7 +299,9 @@ export function MovementReviewWorkspace({
     action: "archive" | "restore" | "delete" | "keep" | "defer" | ReviewAction,
     activeItem = item,
   ) {
-    if (!activeItem) return;
+    if (!activeItem || actionInFlight.current) return;
+    actionInFlight.current = true;
+    setApplying(true);
     setConversionTarget(null);
     setNotice(null);
     setError(null);
@@ -360,10 +388,21 @@ export function MovementReviewWorkspace({
       setItems((current) =>
         current.filter((entry) => entry.id !== activeItem.id),
       );
-      setIndex((current) => Math.max(0, Math.min(current, items.length - 2)));
+      const removedIndex = items.findIndex(
+        (entry) => entry.id === activeItem.id,
+      );
+      const nextLength = Math.max(0, items.length - 1);
+      setIndex((current) => {
+        if (!nextLength) return 0;
+        if (removedIndex >= 0 && current > removedIndex) return current - 1;
+        return Math.min(current, nextLength - 1);
+      });
       setPreview(null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Review action failed");
+    } finally {
+      actionInFlight.current = false;
+      setApplying(false);
     }
   }
 
@@ -376,6 +415,8 @@ export function MovementReviewWorkspace({
     [index, item, pendingCount],
   );
 
+  const showConversions = lane === "pending" || lane === "deferred";
+
   return (
     <div className="movement-review" data-testid="movement-review">
       <nav className="movement-review-lanes" aria-label="Review list status">
@@ -385,10 +426,12 @@ export function MovementReviewWorkspace({
             type="button"
             className={value === lane ? "is-active" : undefined}
             aria-current={value === lane ? "page" : undefined}
+            disabled={applying}
             onClick={() => {
               setLane(value);
               setIndex(0);
               setNotice(null);
+              setPreview(null);
             }}
           >
             {laneLabels[value]}
@@ -453,6 +496,7 @@ export function MovementReviewWorkspace({
           <button
             type="button"
             className="secondary-button"
+            disabled={applying}
             onClick={() => void undoArchive()}
           >
             Undo archive
@@ -541,13 +585,15 @@ export function MovementReviewWorkspace({
                   <button
                     type="button"
                     className="primary-button"
-                    onClick={() => void apply(preview.action)}
+                    disabled={applying}
+                    onClick={() => void apply(preview.action, preview.target)}
                   >
                     Confirm {preview.action}
                   </button>
                   <button
                     type="button"
                     className="secondary-button"
+                    disabled={applying}
                     onClick={() => setPreview(null)}
                   >
                     Cancel
@@ -555,18 +601,22 @@ export function MovementReviewWorkspace({
                 </>
               ) : (
                 <>
-                  {lane === "pending" && (
+                  {showConversions && (
                     <>
+                      {lane === "pending" && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={applying}
+                          onClick={() => void apply("defer")}
+                        >
+                          Defer
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="secondary-button"
-                        onClick={() => void apply("defer")}
-                      >
-                        Defer
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary-button"
+                        disabled={applying}
                         onClick={() => void prepare("note")}
                       >
                         Note
@@ -574,6 +624,7 @@ export function MovementReviewWorkspace({
                       <button
                         type="button"
                         className="secondary-button"
+                        disabled={applying}
                         onClick={() => void prepare("task")}
                       >
                         Task
@@ -581,6 +632,7 @@ export function MovementReviewWorkspace({
                       <button
                         type="button"
                         className="secondary-button"
+                        disabled={applying}
                         onClick={() => void prepare("project")}
                       >
                         Project
@@ -591,6 +643,7 @@ export function MovementReviewWorkspace({
                     <button
                       type="button"
                       className="quiet-button"
+                      disabled={applying}
                       onClick={() => void apply("archive")}
                     >
                       Delete
@@ -600,6 +653,7 @@ export function MovementReviewWorkspace({
                     <button
                       type="button"
                       className="primary-button"
+                      disabled={applying}
                       onClick={() => void apply("restore")}
                     >
                       Restore
@@ -610,6 +664,7 @@ export function MovementReviewWorkspace({
                       type="button"
                       className="link-button"
                       aria-label="Undo archive"
+                      disabled={applying}
                       onClick={() => void undoArchive()}
                     >
                       Undo
@@ -635,7 +690,7 @@ export function MovementReviewWorkspace({
                   type="button"
                   className="link-button"
                   onClick={() => goTo(index - 1)}
-                  disabled={pendingCount < 2 || index === 0}
+                  disabled={applying || pendingCount < 2 || index === 0}
                 >
                   ← Previous
                 </button>
@@ -643,7 +698,9 @@ export function MovementReviewWorkspace({
                   type="button"
                   className="link-button"
                   onClick={() => goTo(index + 1)}
-                  disabled={pendingCount < 2 || index === pendingCount - 1}
+                  disabled={
+                    applying || pendingCount < 2 || index === pendingCount - 1
+                  }
                 >
                   Next →
                 </button>

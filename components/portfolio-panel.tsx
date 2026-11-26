@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { requestId } from "./camp";
 import { SuccessToast, useSuccessToast } from "./success-toast";
 import {
@@ -33,15 +33,11 @@ type Conflict = {
 const PORTFOLIO_RETRY_MESSAGE =
   "Could not reach the workspace. Your draft is still here. Retry Save selected; the same request will be replayed safely.";
 
-export function PortfolioPanel({
-  initialPortfolio,
-}: {
-  initialPortfolio: PortfolioView | null;
-}) {
-  const [portfolio, setPortfolio] = useState(initialPortfolio);
-  const [order, setOrder] = useState<PortfolioOrder>(
-    initialPortfolio?.order ?? "priority",
-  );
+export function PortfolioPanel() {
+  const [portfolio, setPortfolio] = useState<PortfolioView | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [failedAttempt, setFailedAttempt] = useState<number>();
+  const [order, setOrder] = useState<PortfolioOrder>("priority");
   const [drafts, setDrafts] = useState<PortfolioDrafts>({});
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
@@ -50,6 +46,24 @@ export function PortfolioPanel({
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const batchRequestId = useRef<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.resolve()
+      .then(async () => {
+        if (controller.signal.aborted) return;
+        const response = await fetch("/api/portfolio", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("Portfolio unavailable.");
+        const view = (await response.json()) as PortfolioView;
+        if (!controller.signal.aborted) setPortfolio(view);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailedAttempt(loadAttempt);
+      });
+    return () => controller.abort();
+  }, [loadAttempt]);
 
   if (!portfolio)
     return (
@@ -59,9 +73,19 @@ export function PortfolioPanel({
       >
         <h2 id="portfolio-title">Portfolio planning</h2>
         <p className="workspace-notice" role="status">
-          Portfolio planning is unavailable. Your project and quest details are
-          still available.
+          {failedAttempt === loadAttempt
+            ? "Portfolio planning is unavailable. Your project and quest details are still available."
+            : "Loading Portfolio…"}
         </p>
+        {failedAttempt === loadAttempt && (
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+          >
+            Retry
+          </button>
+        )}
       </section>
     );
 

@@ -201,12 +201,10 @@ export default function LibraryItemEditor({
   const [recovered, setRecovered] = useState(false);
   const [tagInput, setTagInput] = useState("");
   const [tagMessage, setTagMessage] = useState<string | null>(null);
-  const backFallback =
-    initialItem.status === "archived" ? "/library?status=archived" : "/library";
-  const backHref = useSyncExternalStore(
+  const savedLibraryReturn = useSyncExternalStore(
     libraryReturnSubscribe,
-    () => readLibraryReturn(backFallback),
-    () => backFallback,
+    () => readLibraryReturn("/library"),
+    () => "/library",
   );
   const draftRef = useRef<Draft | null>(null);
   const writing = useRef(false);
@@ -217,6 +215,7 @@ export default function LibraryItemEditor({
   const review = item.kind === "Review";
   const note = item.kind !== "Link";
   const archived = item.status === "archived";
+  const backHref = archived ? "/library?status=archived" : savedLibraryReturn;
   const editing = draft !== null && !archived;
   const dirty = draft !== null && !sameFields(draft.fields, draft.base);
   const invalidTitle = editing && !draft.fields.title.trim();

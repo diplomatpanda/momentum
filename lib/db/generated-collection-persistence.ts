@@ -12,6 +12,7 @@ import {
 import { getDb } from "./client";
 import {
   hasGeneratedCollectionSchema,
+  MOVEMENT_REVIEW_COLLECTION_REQUEST_ID,
   readCollection,
 } from "./review-collections";
 import {
@@ -204,6 +205,16 @@ export async function refreshGeneratedCollectionInTransaction(
   const { collectionVersion } = input;
   const collectionId = input.collectionId.toLowerCase();
   const requestId = input.requestId.toLowerCase();
+  const [identity] = await tx`
+    SELECT request_id
+    FROM review_collections
+    WHERE owner_key=${OWNER} AND id=${collectionId}
+  `;
+  if (!identity) throw new WorkspaceError("Collection not found.", 404);
+  if (String(identity.request_id) === MOVEMENT_REVIEW_COLLECTION_REQUEST_ID)
+    conflict(
+      "Movement Review is managed by its dedicated workflow. Open Movement Review to change it.",
+    );
   if (!(await hasGeneratedCollectionSchema(tx)))
     conflict("Generated collections are unavailable on this schema.");
   const reviewed = input.useSavedRule ? null : reviewedRule(input);

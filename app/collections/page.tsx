@@ -3,6 +3,7 @@ import { ReviewCollectionsIndex } from "../../components/review-collections-inde
 import { listReviewCollections } from "../../lib/db/review-collections";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Collections" };
 
 export default async function CollectionsPage() {
   let collections: Awaited<ReturnType<typeof listReviewCollections>>;

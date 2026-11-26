@@ -10,7 +10,7 @@ import type { CaptureKind, LibraryContentKind } from "./library-kinds";
  * network interruption cannot lose the user's exact draft.
  */
 
-export type CaptureOutboxStatus = "pending" | "conflict";
+export type CaptureOutboxStatus = "pending" | "conflict" | "rejected";
 
 export type CaptureOutboxRecord = {
   requestId: string;
@@ -43,6 +43,7 @@ type CaptureResponse =
 export type CaptureOutboxSyncResult = {
   acknowledged: { record: CaptureOutboxRecord; item: CaptureLibraryItem }[];
   conflicts: number;
+  rejected: string[];
   deferred: string[];
   storageUnavailable: boolean;
 };
@@ -169,6 +170,21 @@ export async function enqueueCapture(record: CaptureRequest) {
   });
 }
 
+async function getCaptureOutboxRecord(requestId: string) {
+  const database = await openDatabase();
+  try {
+    return (
+      (await transaction<CaptureOutboxRecord | undefined>(
+        database,
+        "readonly",
+        (store) => store.get(requestId),
+      )) ?? undefined
+    );
+  } finally {
+    database.close();
+  }
+}
+
 export async function retryCaptureFromOutbox(requestId: string) {
   await changeRecord(requestId, (record) =>
     record?.status === "conflict"
@@ -177,7 +193,7 @@ export async function retryCaptureFromOutbox(requestId: string) {
   );
 }
 
-async function removeCaptureFromOutbox(requestId: string) {
+export async function discardCaptureFromOutbox(requestId: string) {
   const database = await openDatabase();
   try {
     await transaction(database, "readwrite", (store) =>
@@ -196,6 +212,12 @@ async function markCaptureConflict(requestId: string) {
   );
 }
 
+async function markCaptureRejected(requestId: string, message: string) {
+  await changeRecord(requestId, (record) =>
+    record ? { ...record, status: "rejected", lastError: message } : undefined,
+  );
+}
+
 export async function listCaptureOutbox() {
   const database = await openDatabase();
   try {
@@ -203,7 +225,17 @@ export async function listCaptureOutbox() {
       (await transaction<CaptureOutboxRecord[]>(database, "readonly", (store) =>
         store.getAll(),
       )) ?? [];
-    return records.sort((left, right) => left.createdAt - right.createdAt);
+    return records
+      .map((record): CaptureOutboxRecord => ({
+        ...record,
+        // Records written by the original M10 client had no rejected state.
+        // Treat absent/unknown values as pending so they remain recoverable.
+        status:
+          record.status === "conflict" || record.status === "rejected"
+            ? record.status
+            : ("pending" as const),
+      }))
+      .sort((left, right) => left.createdAt - right.createdAt);
   } finally {
     database.close();
   }
@@ -261,6 +293,20 @@ async function sendCapture(record: CaptureRequest): Promise<CaptureResponse> {
 export async function submitCapture(record: CaptureRequest) {
   let durable = false;
   try {
+    const existing = await getCaptureOutboxRecord(record.requestId);
+    if (
+      existing?.status === "rejected" &&
+      existing.text === record.text &&
+      existing.context === record.context &&
+      existing.kind === record.kind
+    )
+      return {
+        status: "rejected" as const,
+        message:
+          existing.lastError ??
+          "The Library rejected this capture. Edit the draft and try again.",
+        durable: true,
+      };
     await enqueueCapture(record);
     durable = true;
   } catch (error) {
@@ -268,9 +314,13 @@ export async function submitCapture(record: CaptureRequest) {
   }
   const response = await sendCapture(record);
   if (durable && response.status === "saved") {
-    await removeCaptureFromOutbox(record.requestId).catch(() => undefined);
+    await discardCaptureFromOutbox(record.requestId).catch(() => undefined);
   } else if (durable && response.status === "conflict") {
     await markCaptureConflict(record.requestId).catch(() => undefined);
+  } else if (durable && response.status === "rejected") {
+    await markCaptureRejected(record.requestId, response.message).catch(
+      () => undefined,
+    );
   }
   return { ...response, durable };
 }
@@ -281,6 +331,7 @@ export function syncCaptureOutbox(): Promise<CaptureOutboxSyncResult> {
     const result: CaptureOutboxSyncResult = {
       acknowledged: [],
       conflicts: 0,
+      rejected: [],
       deferred: [],
       storageUnavailable: false,
     };
@@ -296,10 +347,13 @@ export function syncCaptureOutbox(): Promise<CaptureOutboxSyncResult> {
       try {
         if (response.status === "saved") {
           result.acknowledged.push({ record, item: response.item });
-          await removeCaptureFromOutbox(record.requestId);
+          await discardCaptureFromOutbox(record.requestId);
         } else if (response.status === "conflict") {
           await markCaptureConflict(record.requestId);
           result.conflicts += 1;
+        } else if (response.status === "rejected") {
+          await markCaptureRejected(record.requestId, response.message);
+          result.rejected.push(record.requestId);
         } else {
           result.deferred.push(record.requestId);
         }

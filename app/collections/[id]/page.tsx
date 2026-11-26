@@ -12,6 +12,7 @@ import {
 import { isItemId } from "../../../lib/db/http";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Momentum · Collection" };
 
 export default async function CollectionPage({
   params,
