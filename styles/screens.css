@@ -820,6 +820,10 @@
 .library-card-body {
   padding: 14px;
 }
+.library-load-more {
+  display: block;
+  margin: 18px auto 0;
+}
 .library-card h2 {
   margin: 5px 0;
 }

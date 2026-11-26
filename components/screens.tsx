@@ -10,6 +10,7 @@ import { useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import Link from "next/link";
 import { readableLibraryExcerpt } from "../lib/library-text";
+import type { LibraryCard } from "../lib/library-cards";
 
 function Status({ value }: { value: string }) {
   return (
@@ -527,11 +528,19 @@ type LibraryTab =
 
 export function LibraryScreen({
   onOpenItem,
+  onOpenLibraryCard,
   onCapture,
   captures = [],
+  cards = [],
   capturesLoading = false,
   capturesError = null,
   onRetry,
+  cardsLoading = false,
+  cardsError = null,
+  cardsLoadingMore = false,
+  cardsLoadMoreError = null,
+  cardsHasMore = false,
+  onLoadMore,
   archived = [],
   savedTab,
   onTabChange,
@@ -541,8 +550,10 @@ export function LibraryScreen({
   peopleContent,
 }: {
   onOpenItem?: (item: LibraryItem) => void;
+  onOpenLibraryCard?: (item: LibraryCard) => void;
   onCapture?: () => void;
   captures?: Capture[];
+  cards?: LibraryCard[];
   archived?: Capture[];
   savedTab?: LibraryTab;
   onTabChange?: (value: LibraryTab) => void;
@@ -552,6 +563,12 @@ export function LibraryScreen({
   capturesLoading?: boolean;
   capturesError?: string | null;
   onRetry?: () => void;
+  cardsLoading?: boolean;
+  cardsError?: string | null;
+  cardsLoadingMore?: boolean;
+  cardsLoadMoreError?: string | null;
+  cardsHasMore?: boolean;
+  onLoadMore?: () => void;
   realOnly?: boolean;
 }) {
   const data = useFixtureData();
@@ -610,6 +627,7 @@ export function LibraryScreen({
           : tab === "Archived"
             ? archived
             : [];
+  const showingCards = realOnly && tab !== "People" && tab !== "Discover";
   const tabList = (
     <div className="library-tabs" role="tablist" aria-label="Library views">
       {tabs.map((value) => (
@@ -653,15 +671,15 @@ export function LibraryScreen({
           </nav>
         </details>
       )}
-      {capturesLoading && (
+      {(capturesLoading || cardsLoading) && (
         <p className="form-note" role="status">
           Loading your Library…
         </p>
       )}
-      {capturesError && !capturesLoading && (
+      {(capturesError || cardsError) && !capturesLoading && !cardsLoading && (
         <div className="demo-callout" role="alert">
           <strong>Your Library is unavailable.</strong>
-          <span>{capturesError}</span>
+          <span>{cardsError ?? capturesError}</span>
           {onRetry && (
             <button className="secondary-button" onClick={onRetry}>
               Retry Library load
@@ -824,12 +842,65 @@ export function LibraryScreen({
               </button>
             );
           })}
+          {showingCards &&
+            cards.map((card) => (
+              <Link
+                className="library-card"
+                href={`/library/${encodeURIComponent(card.id)}`}
+                key={card.id}
+                data-library-card-id={card.id}
+                onClick={() => onOpenLibraryCard?.(card)}
+              >
+                <div
+                  className={`library-art library-art-${card.kind.toLowerCase()}`}
+                >
+                  <CampIcon name={card.kind === "Note" ? "library" : "spark"} />
+                </div>
+                <div className="library-card-body">
+                  <span className="item-kind">
+                    {card.kind === "Review"
+                      ? "Review item"
+                      : `Saved ${card.kind.toLowerCase()}`}
+                    {card.source ? ` · ${card.source}` : ""}
+                  </span>
+                  <h2>{card.title}</h2>
+                  <p>{readableLibraryExcerpt(card.excerpt, 360)}</p>
+                  {card.tags.length ? (
+                    <span className="item-project">
+                      {card.tags.map((tag) => `#${tag}`).join(" ")}
+                    </span>
+                  ) : null}
+                </div>
+              </Link>
+            ))}
         </div>
+      )}
+      {showingCards && cardsLoadMoreError && (
+        <div className="demo-callout" role="alert">
+          <span>{cardsLoadMoreError}</span>
+          {onLoadMore && (
+            <button className="secondary-button" onClick={onLoadMore}>
+              Retry loading more
+            </button>
+          )}
+        </div>
+      )}
+      {showingCards && cardsHasMore && !cardsLoadMoreError && onLoadMore && (
+        <button
+          type="button"
+          className="secondary-button library-load-more"
+          onClick={onLoadMore}
+          disabled={cardsLoadingMore}
+        >
+          {cardsLoadingMore ? "Loading more…" : "Load more"}
+        </button>
       )}
       {!capturesLoading &&
         !capturesError &&
+        !cardsLoading &&
+        !cardsError &&
         tab !== "People" &&
-        (!realOnly || !sessionCaptures.length) && (
+        (!realOnly || (!sessionCaptures.length && !cards.length)) && (
           <div className="empty-note">
             <strong>
               {fixtureItems.length || sessionCaptures.length

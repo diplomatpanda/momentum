@@ -45,6 +45,7 @@ import {
 } from "../lib/capture-outbox";
 import { captureSizeError } from "../lib/capture-contract";
 import { useCaptureSync } from "./use-capture-sync";
+import { notifyLibraryCardsChanged } from "../lib/library-cards";
 
 class CaptureRejectedError extends Error {}
 
@@ -141,8 +142,6 @@ export async function readLibrary(
 type CampContextValue = {
   captures: Capture[];
   gallery: boolean;
-  capturesLoading: boolean;
-  capturesError: string | null;
   refreshCaptures: () => Promise<Capture[]>;
   captureSyncResult: CaptureOutboxSyncResult | null;
   syncQueuedCaptures: () => Promise<CaptureOutboxSyncResult>;
@@ -158,7 +157,6 @@ type CampContextValue = {
   openWorkshop: () => void;
   openCompanionWorkshop: (agentId: string, agentName: string) => void;
   undoCapture: (id: string) => Promise<void>;
-  archiveRevision: number;
   offlineReconnected: boolean;
   reconnectOffline: () => void;
 };
@@ -225,8 +223,6 @@ export function CampProvider({
   const pathname = usePathname();
   const galleryRoute = pathname.startsWith("/fixtures");
   const [captures, setCaptures] = useState<Capture[]>([]);
-  const [capturesLoading, setCapturesLoading] = useState(!galleryRoute);
-  const [capturesError, setCapturesError] = useState<string | null>(null);
   const [offlineReconnected, setOfflineReconnected] = useState(!offlineDemo);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
@@ -246,41 +242,10 @@ export function CampProvider({
     window.addEventListener("popstate", restoreSearch);
     return () => window.removeEventListener("popstate", restoreSearch);
   }, [galleryRoute]);
-  const refreshSequence = useRef(0);
-  const [archiveRevision, setArchiveRevision] = useState(0);
   const refreshCaptures = useCallback(async () => {
-    if (galleryRoute) return [];
-    const sequence = ++refreshSequence.current;
-    setCapturesLoading(true);
-    setCapturesError(null);
-    try {
-      const next = await readLibrary();
-      if (sequence === refreshSequence.current) setCaptures(next);
-      return next;
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Library could not be loaded.";
-      if (sequence === refreshSequence.current) setCapturesError(message);
-      throw error;
-    } finally {
-      if (sequence === refreshSequence.current) setCapturesLoading(false);
-    }
+    if (!galleryRoute) notifyLibraryCardsChanged();
+    return [];
   }, [galleryRoute]);
-  useEffect(() => {
-    if (pathname === "/library") {
-      void Promise.resolve().then(() =>
-        refreshCaptures().catch(() => undefined),
-      );
-    }
-  }, [galleryRoute, pathname, refreshCaptures]);
-  useEffect(() => {
-    if (pathname !== "/library") return;
-    const refresh = () => {
-      void refreshCaptures().catch(() => undefined);
-    };
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [pathname, refreshCaptures]);
   const { result: captureSyncResult, sync: syncQueuedCaptures } =
     useCaptureSync(!galleryRoute, refreshCaptures);
   const openOverlay = useCallback(
@@ -300,12 +265,9 @@ export function CampProvider({
     () => ({
       captures,
       gallery: galleryRoute,
-      capturesLoading,
-      capturesError,
       refreshCaptures,
       captureSyncResult,
       syncQueuedCaptures,
-      archiveRevision,
       persistCapture: async (text, context, idempotencyKey, kind) => {
         if (galleryRoute) {
           const capture = { id: `capture-${Date.now()}`, text, context };
@@ -329,15 +291,12 @@ export function CampProvider({
           throw new Error(outcome.message + detail);
         }
         const capture = toCapture(outcome.item);
-        refreshSequence.current += 1;
-        setCaptures((items) => [
-          capture,
-          ...items.filter((item) => item.id !== capture.id),
-        ]);
-        setCapturesError(null);
-        setCapturesLoading(false);
-        if (pathname === "/library")
-          void refreshCaptures().catch(() => undefined);
+        setCaptures((items) =>
+          galleryRoute
+            ? [capture, ...items.filter((item) => item.id !== capture.id)]
+            : [capture],
+        );
+        notifyLibraryCardsChanged();
         return capture;
       },
       openCapture: () => openOverlay({ type: "capture" }),
@@ -362,24 +321,17 @@ export function CampProvider({
             if (current?.status !== "archived")
               throw new Error("Capture could not be undone.");
           }
-          setArchiveRevision((value) => value + 1);
         }
-        refreshSequence.current += 1;
         setCaptures((items) => items.filter((item) => item.id !== id));
-        if (pathname === "/library")
-          void refreshCaptures().catch(() => undefined);
+        notifyLibraryCardsChanged();
       },
       offlineReconnected,
       reconnectOffline: () => setOfflineReconnected(true),
     }),
     [
-      archiveRevision,
       captureSyncResult,
       syncQueuedCaptures,
-      pathname,
       captures,
-      capturesError,
-      capturesLoading,
       galleryRoute,
       offlineReconnected,
       openOverlay,
