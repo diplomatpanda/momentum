@@ -1,19 +1,28 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { readShareDraft, removeShareDraft } from "../lib/share-draft";
 import {
+  CaptureDeliveryError,
   CaptureOutboxConflictError,
+  CaptureOutboxRejectedError,
   createCaptureRequestId,
   type CaptureOutboxRecord,
-  enqueueCapture,
   listCaptureOutbox,
-  markCaptureConflict,
-  removeCaptureFromOutbox,
   retryCaptureFromOutbox,
+  saveCaptureToLibrary,
   syncCaptureOutbox,
 } from "../lib/capture-outbox";
+
+function isShareDraftId(value: string | null): value is string {
+  return Boolean(
+    value &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    ),
+  );
+}
 
 export function StandaloneCapture({
   sharedFromAndroid = false,
@@ -33,6 +42,7 @@ export function StandaloneCapture({
     id: string;
     version: number;
   } | null>(null);
+  const userEdited = useRef(false);
 
   const refreshOutbox = useCallback(async () => {
     const records = await listCaptureOutbox();
@@ -41,41 +51,52 @@ export function StandaloneCapture({
   }, []);
 
   useEffect(() => {
-    if (!sharedFromAndroid) return;
-    const draftId = new URLSearchParams(window.location.search).get("draft");
-    if (!draftId) return;
-    void readShareDraft(draftId)
-      .then((draft) => {
-        if (!draft) return;
-        setShareDraftId(draftId);
-        const values = [draft.text, draft.url].filter(Boolean) as string[];
-        if (draft.url && draft.text?.includes(draft.url))
-          values.splice(values.indexOf(draft.url), 1);
+    let cancelled = false;
+    const queryId = new URLSearchParams(window.location.search).get("draft");
+    const shareId =
+      sharedFromAndroid && isShareDraftId(queryId) ? queryId : undefined;
+    void Promise.all([
+      listCaptureOutbox().catch(() => []),
+      shareId ? readShareDraft(shareId).catch(() => undefined) : undefined,
+    ]).then(([records, draft]) => {
+      if (cancelled) return;
+      setOutbox(records);
+      if (userEdited.current) return;
+      const record = sharedFromAndroid
+        ? shareId &&
+          records.find(
+            (item) =>
+              item.requestId === shareId || item.originRequestId === shareId,
+          )
+        : records[0];
+      if (shareId && (draft || record)) setShareDraftId(shareId);
+      if (record) {
+        setText(record.text);
+        setContext(record.context ?? "");
+        setRequestKey(record.requestId);
+        if (record.status === "rejected") {
+          setError(
+            record.lastError ?? "Edit this capture before trying again.",
+          );
+        } else {
+          setStatus(
+            record.status === "conflict"
+              ? "This capture needs a manual retry."
+              : "A queued draft is ready to retry.",
+          );
+        }
+      } else if (draft && shareId) {
+        const values = [
+          draft.text,
+          draft.url && !draft.text?.includes(draft.url) ? draft.url : undefined,
+        ].filter(Boolean);
         setText(values.join("\n") || draft.title || "");
-      })
-      .catch(() => undefined);
-  }, [sharedFromAndroid]);
-
-  useEffect(() => {
-    if (sharedFromAndroid) return;
-    void listCaptureOutbox()
-      .then((records) => {
-        setOutbox(records);
-        const pending = records.find(
-          (record) =>
-            record.status === "pending" || record.status === "conflict",
-        );
-        if (!pending) return;
-        setText(pending.text);
-        setContext(pending.context ?? "");
-        setRequestKey(pending.requestId);
-        setStatus(
-          pending.status === "conflict"
-            ? "This capture needs a manual retry."
-            : "A queued draft is ready to retry.",
-        );
-      })
-      .catch(() => undefined);
+        setRequestKey(shareId);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [sharedFromAndroid]);
 
   useEffect(() => {
@@ -87,7 +108,21 @@ export function StandaloneCapture({
         if (result.conflicts > 0) {
           setStatus("A queued capture needs a manual retry.");
         }
-        void refreshOutbox().catch(() => undefined);
+        void refreshOutbox()
+          .then((records) => {
+            const rejected = records.find(
+              (record) => record.status === "rejected",
+            );
+            if (rejected) {
+              setStatus(
+                rejected.lastError
+                  ? `This capture needs correction: ${rejected.lastError}`
+                  : "This capture needs correction before it can be retried.",
+              );
+              setError(rejected.lastError ?? null);
+            }
+          })
+          .catch(() => undefined);
       });
     };
     window.addEventListener("online", drain);
@@ -121,76 +156,49 @@ export function StandaloneCapture({
     setSaving(true);
     setStatus(null);
     setError(null);
-    let durable = false;
+    setSavedCapture(null);
     try {
-      try {
-        await enqueueCapture({
-          requestId: id,
-          text,
-          context: context || undefined,
-        });
-        durable = true;
-      } catch (error) {
-        if (error instanceof CaptureOutboxConflictError) throw error;
-      }
-      const response = await fetch("/api/library", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text,
-          context: context || undefined,
-          requestId: id,
-        }),
+      const delivery = await saveCaptureToLibrary({
+        requestId: id,
+        originRequestId: shareDraftId,
+        text,
+        context: context || undefined,
       });
-      if (!response.ok) {
-        if (response.status === 409 && durable) {
-          await markCaptureConflict(
-            id,
-            "The server already has a different capture for this request.",
-          );
-          setStatus(
-            "The server reports a request conflict. Retry sync after checking the draft.",
-          );
-        } else if (
-          durable &&
-          (response.status >= 500 ||
-            response.status === 408 ||
-            response.status === 429)
-        ) {
-          throw new Error("Queued on this device. Will save when connected.");
-        } else if (durable) {
-          await removeCaptureFromOutbox(id);
-        }
-        throw new Error("Capture could not be saved.");
-      }
-      const payload = (await response.json().catch(() => ({}))) as {
-        item?: { id?: string; version?: number };
-      };
-      if (!payload.item?.id)
-        throw new Error("Library did not confirm this capture. Try again.");
-      if (durable) await removeCaptureFromOutbox(id).catch(() => undefined);
       setSavedCapture({
-        id: payload.item.id,
-        version: payload.item.version ?? 1,
+        id: delivery.item.id,
+        version: delivery.item.version,
       });
       if (shareDraftId)
         await removeShareDraft(shareDraftId).catch(() => undefined);
+      setShareDraftId(undefined);
       setStatus("Saved to Library.");
       setRequestKey(null);
       setText("");
       setContext("");
       await refreshOutbox().catch(() => undefined);
     } catch (caught) {
-      if (
-        durable &&
-        (caught instanceof TypeError ||
-          !navigator.onLine ||
-          (caught instanceof Error &&
-            caught.message.startsWith("Queued on this device")))
-      ) {
-        if (shareDraftId && durable)
-          await removeShareDraft(shareDraftId).catch(() => undefined);
-        setStatus("Queued on this device. Will save when connected.");
+      if (caught instanceof CaptureDeliveryError) {
+        if (caught.requestId) setRequestKey(caught.requestId);
+        if (caught.kind === "conflict") {
+          setStatus(
+            "The server reports a request conflict. Retry sync after checking the draft.",
+          );
+        } else if (
+          caught.queued &&
+          (caught.kind === "network" || caught.kind === "temporary")
+        ) {
+          if (shareDraftId)
+            await removeShareDraft(shareDraftId).catch(() => undefined);
+          setStatus("Queued on this device. Will save when connected.");
+          await refreshOutbox().catch(() => undefined);
+        } else {
+          setError(caught.message);
+        }
+        await refreshOutbox().catch(() => undefined);
+      } else if (caught instanceof CaptureOutboxRejectedError) {
+        if (caught.requestId) setRequestKey(caught.requestId);
+        setError(caught.message);
+        setStatus("This capture needs correction before it can be retried.");
         await refreshOutbox().catch(() => undefined);
       } else if (caught instanceof CaptureOutboxConflictError) {
         setRequestKey(null);
@@ -265,7 +273,10 @@ export function StandaloneCapture({
           <textarea
             id="standalone-capture-input"
             value={text}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              userEdited.current = true;
+              setText(event.target.value);
+            }}
             placeholder="A thought, link, task, or something to remember…"
             required
           />
@@ -285,7 +296,10 @@ export function StandaloneCapture({
               <input
                 id="standalone-capture-context"
                 value={context}
-                onChange={(event) => setContext(event.target.value)}
+                onChange={(event) => {
+                  userEdited.current = true;
+                  setContext(event.target.value);
+                }}
                 placeholder="A note for future you…"
               />
             </>

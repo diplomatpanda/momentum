@@ -157,3 +157,51 @@ test("retry after a lost save response keeps one item and preserves the draft", 
   expect(result.items).toHaveLength(1);
   await page.getByRole("button", { name: "Undo" }).click();
 });
+
+test("foreground save and reconnect replay converge on one request ID", async ({
+  page,
+  request,
+}) => {
+  const text = "Foreground replay race " + randomUUID();
+  const requests: string[] = [];
+  let firstRequestStartedResolve!: () => void;
+  const firstRequestStarted = new Promise<void>((resolve) => {
+    firstRequestStartedResolve = resolve;
+  });
+  let releaseFirstResponse!: () => void;
+  const firstResponseReleased = new Promise<void>((resolve) => {
+    releaseFirstResponse = resolve;
+  });
+  await page.route("**/api/library", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const requestId = route.request().postDataJSON().requestId as string;
+    requests.push(requestId);
+    const response = await route.fetch();
+    if (requests.length === 1) {
+      firstRequestStartedResolve();
+      await firstResponseReleased;
+    }
+    return route.fulfill({ response });
+  });
+  await page.goto("/capture");
+  await page.getByLabel("What did you find?").fill(text);
+  const save = page.getByRole("button", { name: "Save to Library" });
+  await save.click();
+  await firstRequestStarted;
+  const replayStarted = page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/library",
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await replayStarted;
+  releaseFirstResponse();
+  await expect(page.getByRole("status")).toContainText("Saved");
+  expect(requests.length).toBeGreaterThanOrEqual(1);
+  expect(new Set(requests).size).toBe(1);
+  const result = await (
+    await request.get("/api/library", { params: { q: text } })
+  ).json();
+  expect(result.items).toHaveLength(1);
+  await page.getByRole("button", { name: "Undo" }).click();
+});

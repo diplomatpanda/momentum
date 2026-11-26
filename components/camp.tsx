@@ -32,11 +32,10 @@ import {
 import { RecordContent, WorkshopContent } from "./screens";
 import { LiveWorkshopContent } from "./live-workshop";
 import {
-  CaptureOutboxConflictError,
+  CaptureDeliveryError,
+  CaptureOutboxRejectedError,
   createCaptureRequestId,
-  enqueueCapture,
-  markCaptureConflict,
-  removeCaptureFromOutbox,
+  saveCaptureToLibrary,
   syncCaptureOutbox,
 } from "../lib/capture-outbox";
 
@@ -282,68 +281,38 @@ export function CampProvider({
           return capture;
         }
         const requestKey = idempotencyKey ?? createCaptureRequestId();
-        let durable = false;
         try {
-          await enqueueCapture({
+          const delivery = await saveCaptureToLibrary({
             requestId: requestKey,
             text,
             context,
           });
-          durable = true;
+          const capture = toCapture(delivery.item);
+          refreshSequence.current += 1;
+          setCaptures((items) => [
+            capture,
+            ...items.filter((item) => item.id !== capture.id),
+          ]);
+          setCapturesError(null);
+          setCapturesLoading(false);
+          if (pathname === "/library")
+            void refreshCaptures().catch(() => undefined);
+          return capture;
         } catch (error) {
-          if (error instanceof CaptureOutboxConflictError) throw error;
-          // Browsers without IndexedDB retain the existing online HTTP fallback.
-        }
-        let response: Response;
-        try {
-          response = await fetch("/api/library", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text, context, requestId: requestKey }),
-          });
-        } catch (error) {
-          if (durable) {
-            throw new Error("Queued on this device. Will save when connected.");
+          if (error instanceof CaptureDeliveryError) {
+            if (error.kind === "rejected")
+              throw new CaptureOutboxRejectedError(error.message, requestKey);
+            if (
+              error.queued &&
+              (error.kind === "network" || error.kind === "temporary")
+            ) {
+              error.message =
+                "Queued on this device. Will save when connected.";
+            }
+            throw error;
           }
           throw error;
         }
-        if (!response.ok) {
-          const payload = await response.json().catch(() => ({}));
-          if (durable && response.status === 409) {
-            await markCaptureConflict(
-              requestKey,
-              "The server already has a different capture for this request.",
-            ).catch(() => undefined);
-          } else if (
-            durable &&
-            (response.status >= 500 ||
-              response.status === 408 ||
-              response.status === 429)
-          ) {
-            throw new Error("Queued on this device. Will save when connected.");
-          } else if (durable) {
-            await removeCaptureFromOutbox(requestKey).catch(() => undefined);
-          }
-          throw new Error(
-            payload && typeof payload.error === "string"
-              ? payload.error
-              : "Capture could not be saved.",
-          );
-        }
-        const { item } = (await response.json()) as { item: LibraryRow };
-        if (durable)
-          await removeCaptureFromOutbox(requestKey).catch(() => undefined);
-        const capture = toCapture(item);
-        refreshSequence.current += 1;
-        setCaptures((items) => [
-          capture,
-          ...items.filter((item) => item.id !== capture.id),
-        ]);
-        setCapturesError(null);
-        setCapturesLoading(false);
-        if (pathname === "/library")
-          void refreshCaptures().catch(() => undefined);
-        return capture;
       },
       openCapture: () => openOverlay({ type: "capture" }),
       openSearch: () => openOverlay({ type: "search" }),
@@ -666,7 +635,15 @@ function CaptureDialog({
             await onSave(text, context || undefined, idempotencyKey.current);
             failedDraft.current = null;
           } catch (error) {
-            failedDraft.current = draftKey;
+            if (error instanceof CaptureDeliveryError)
+              idempotencyKey.current =
+                error.requestId ?? idempotencyKey.current;
+            if (error instanceof CaptureOutboxRejectedError)
+              idempotencyKey.current =
+                error.requestId ?? idempotencyKey.current;
+            if (error instanceof CaptureOutboxRejectedError)
+              failedDraft.current = null;
+            else failedDraft.current = draftKey;
             setSaveError(
               error instanceof Error
                 ? error.message

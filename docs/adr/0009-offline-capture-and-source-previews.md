@@ -8,6 +8,19 @@ the capture shell and static assets. The workspace and API stay network-only.
 Android shares enter as drafts and follow the same confirmation and outbox
 path as typed captures.
 
+All capture entry points use one delivery path. A request leaves the outbox
+only after a 2xx response contains a usable item ID, positive version, and
+the Library row fields required by the UI. Network failures, malformed
+success responses, timeouts, rate limits, and server failures leave the
+original request pending. A request conflict remains visible for manual
+review; other client rejections remain visible as rejected records and are
+never replayed automatically. Editing a rejected draft atomically replaces it
+with a new request ID while preserving every other queued record.
+Android share drafts use their opaque draft UUID as the initial request ID so
+an interrupted handoff can reload and replay without creating a duplicate.
+Corrected share records retain that origin UUID while their delivery request
+ID rotates.
+
 The managed Unraid release terminates HTTPS with its own persistent CA on
 the private LAN. The HTTP listener continues to serve online use. The
 worker, PostgreSQL, and provider gateway keep their existing network
