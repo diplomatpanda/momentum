@@ -112,6 +112,8 @@ type Outcome =
   | { status: "completed"; body: string }
   | { status: Stop; reason: string; cleanupPending?: boolean };
 
+const RECOVERY_READ_LIMIT = 3;
+
 async function validate(
   tx: Sql,
   { run, quest, project, item }: Context,
@@ -424,23 +426,109 @@ export async function executeClaim(
 ): Promise<WorkerResult> {
   const { id, key, adapter } = claim;
   if (claim.kind === "recover") {
+    const ownership = await sql.begin(async (tx) => {
+      const context = await lockRun(tx, id);
+      return Boolean(
+        context?.run.execution_key === key &&
+        (context.run.status === "running" || context.run.cleanup_pending),
+      );
+    });
+    if (!ownership) return { processed: false, status: "idle" };
     const cleared = await cancelSession(adapter, claim.session);
-    const draft =
-      cleared && adapter?.recoverDraft
-        ? await adapter.recoverDraft(claim.session).catch(() => null)
-        : null;
+    if (!cleared) {
+      return sql.begin(async (tx): Promise<WorkerResult> => {
+        const context = await lockRun(tx, id);
+        if (context?.run.execution_key !== key)
+          return { processed: false, status: "idle" };
+        if (context.run.status !== "running")
+          return { processed: true, status: "idle" };
+        return settle(tx, context, {
+          status: "blocked",
+          reason: "Runner interruption could not be confirmed.",
+          cleanupPending: true,
+        });
+      });
+    }
+
+    const reservation = await sql.begin(async (tx) => {
+      const context = await lockRun(tx, id);
+      if (context?.run.execution_key !== key) return { kind: "stale" as const };
+      if (context.run.status !== "running") {
+        await tx`UPDATE agent_runs SET cleanup_pending=false WHERE id=${id}`;
+        await appendEvent(tx, id, "harness_cleanup_confirmed", {});
+        return {
+          kind: "settled" as const,
+          result: { processed: true, status: "idle" as const },
+        };
+      }
+      if (context.run.cancellation_requested_at)
+        return {
+          kind: "settled" as const,
+          result: await settle(tx, context, {
+            status: "cancelled",
+            reason: "Execution cancelled after the worker restarted.",
+          }),
+        };
+      const [countRow] = await tx<{ count: number }[]>`
+        SELECT count(*)::int AS count FROM run_events
+        WHERE run_id=${id} AND type='harness_recovery_read'
+      `;
+      const reads = Number(countRow?.count ?? 0);
+      if (reads >= RECOVERY_READ_LIMIT)
+        return {
+          kind: "settled" as const,
+          result: await settle(tx, context, {
+            status: "failed",
+            reason:
+              "The saved draft could not be read after three recovery attempts.",
+          }),
+        };
+      const attempt = reads + 1;
+      await appendEvent(tx, id, "harness_recovery_read", {
+        attempt,
+        maxAttempts: RECOVERY_READ_LIMIT,
+      });
+      await tx`
+        UPDATE agent_runs
+        SET cleanup_pending=false, next_step_at=now()+interval '15 seconds',
+            updated_at=now()
+        WHERE id=${id} AND execution_key=${key} AND status='running'
+      `;
+      return { kind: "read" as const, attempt };
+    });
+
+    if (reservation.kind === "stale")
+      return { processed: false, status: "idle" };
+    if (reservation.kind === "settled") {
+      if (reservation.result.processed)
+        await releaseSession(adapter, claim.session);
+      return reservation.result;
+    }
+
+    let draft: { body: string } | null = null;
+    let readFailed = false;
+    if (adapter?.recoverDraft) {
+      try {
+        draft = await adapter.recoverDraft(claim.session);
+      } catch {
+        // Provider details are intentionally not persisted. The durable event
+        // below records only a bounded, sanitized read attempt.
+        readFailed = true;
+      }
+    }
     const result = await sql.begin(async (tx): Promise<WorkerResult> => {
       const context = await lockRun(tx, id);
-      if (context?.run.execution_key !== key)
+      if (
+        context?.run.execution_key !== key ||
+        context.run.status !== "running"
+      )
         return { processed: false, status: "idle" };
-      if (context.run.status !== "running") {
-        if (cleared) {
-          await tx`UPDATE agent_runs SET cleanup_pending=false WHERE id=${id}`;
-          await appendEvent(tx, id, "harness_cleanup_confirmed", {});
-        }
-        return { processed: true, status: "idle" };
-      }
-      if (draft && adapter && !context.run.cancellation_requested_at) {
+      if (context.run.cancellation_requested_at)
+        return settle(tx, context, {
+          status: "cancelled",
+          reason: "Execution cancelled after the worker restarted.",
+        });
+      if (draft && adapter) {
         try {
           await validate(tx, context, adapter);
           await appendEvent(tx, id, "harness_result_recovered", {
@@ -455,28 +543,31 @@ export async function executeClaim(
           });
         }
       }
-      return settle(
-        tx,
-        context,
-        cleared
-          ? context.run.cancellation_requested_at
-            ? {
-                status: "cancelled",
-                reason: "Execution cancelled after the worker restarted.",
-              }
-            : {
-                status: "failed",
-                reason:
-                  "The worker stopped during execution. Retry creates a new attempt.",
-              }
-          : {
-              status: "blocked",
-              reason: "Runner interruption could not be confirmed.",
-              cleanupPending: true,
-            },
-      );
+      if (!readFailed)
+        return settle(tx, context, {
+          status: "failed",
+          reason:
+            "The worker stopped during execution. Retry creates a new attempt.",
+        });
+      await appendEvent(tx, id, "harness_recovery_read_failed", {
+        attempt: reservation.attempt,
+        maxAttempts: RECOVERY_READ_LIMIT,
+      });
+      if (reservation.attempt < RECOVERY_READ_LIMIT) {
+        await tx`
+          UPDATE agent_runs SET next_step_at=now()+interval '15 seconds',
+            cleanup_pending=false, updated_at=now()
+          WHERE id=${id} AND execution_key=${key} AND status='running'
+        `;
+        return { processed: true, runId: id, status: "running" };
+      }
+      return settle(tx, context, {
+        status: "failed",
+        reason:
+          "The saved draft could not be read after three recovery attempts.",
+      });
     });
-    if (cleared && result.processed)
+    if (result.processed && result.status !== "running")
       await releaseSession(adapter, claim.session);
     return result;
   }

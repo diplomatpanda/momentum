@@ -10,7 +10,13 @@ import { createWorker } from "../worker-dist/worker/engine.js";
 const execute = promisify(execFile);
 
 function adapter(id, body) {
-  const state = { starts: 0, executes: 0, cancels: 0 };
+  const state = {
+    starts: 0,
+    executes: 0,
+    cancels: 0,
+    recoveries: 0,
+    releases: 0,
+  };
   const descriptor = {
     id,
     name: `Fixture ${id}`,
@@ -47,6 +53,9 @@ function adapter(id, body) {
     },
     cancel: async () => {
       state.cancels += 1;
+    },
+    release: async () => {
+      state.releases += 1;
     },
   };
 }
@@ -446,6 +455,362 @@ test(
       await sql.end({ timeout: 5 });
       if (created) await admin.unsafe(`DROP DATABASE ${name} WITH (FORCE)`);
       await admin.end({ timeout: 5 });
+    }
+  },
+);
+
+test(
+  "recovery read failures remain fenced and exhaust after three reads across retries",
+  { timeout: 45_000 },
+  async () => {
+    const db = await openHarnessDatabase("momentum_recovery_reads");
+    const fixture = adapter("fixture-recovery-reads", "unused");
+    fixture.recoverDraft = async () => {
+      fixture.state.recoveries += 1;
+      throw new Error("provider detail must not be persisted");
+    };
+    const workers = [];
+    try {
+      const run = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "recovery-reads",
+        "running",
+        {
+          nativeSessionId: "ses-recovery-reads",
+          executionKey: randomUUID(),
+          cleanupPending: true,
+        },
+      );
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
+        const worker = createWorker(
+          db.database.href,
+          new HarnessRegistry([fixture]),
+        );
+        workers.push(worker);
+        const result = await worker.runOnce();
+        if (attempt < 3) {
+          assert.equal(result.status, "running");
+          assert.equal(fixture.state.releases, 0);
+          await db.sql`UPDATE agent_runs SET next_step_at=now() WHERE id=${run.runId}`;
+          await worker.sql.end({ timeout: 5 });
+          workers.pop();
+        } else {
+          assert.equal(result.status, "failed");
+          assert.equal(fixture.state.releases, 1);
+        }
+      }
+      const failed = await waitFor(
+        db.sql,
+        run.runId,
+        (row) => row.status === "failed",
+      );
+      assert.match(failed.error_message, /could not be read after three/i);
+      assert.equal(fixture.state.recoveries, 3);
+      assert.equal(
+        (
+          await db.sql`SELECT count(*) FROM run_events WHERE run_id=${run.runId} AND type='harness_recovery_read'`
+        )[0].count,
+        "3",
+      );
+      const failures =
+        await db.sql`SELECT payload FROM run_events WHERE run_id=${run.runId} AND type='harness_recovery_read_failed'`;
+      assert.equal(failures.length, 3);
+      assert.equal(JSON.stringify(failures).includes("provider detail"), false);
+      assert.equal(fixture.state.starts, 0);
+      assert.equal(fixture.state.executes, 0);
+      const next = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "recovery-next-job",
+        "queued",
+      );
+      const nextWorker = createWorker(
+        db.database.href,
+        new HarnessRegistry([fixture]),
+      );
+      workers.push(nextWorker);
+      await nextWorker.runOnce();
+      const nextCompleted = await waitFor(
+        db.sql,
+        next.runId,
+        (row) => row.status === "completed",
+      );
+      assert.equal(nextCompleted.review_state, "pending");
+      assert.equal(fixture.state.starts, 1);
+      assert.equal(fixture.state.executes, 1);
+    } finally {
+      for (const worker of workers) await worker.sql.end({ timeout: 5 });
+      await closeHarnessDatabase({ ...db });
+    }
+  },
+);
+
+test(
+  "a recovery read can resume on a new worker without redispatch",
+  { timeout: 45_000 },
+  async () => {
+    const db = await openHarnessDatabase("momentum_recovery_resume");
+    const fixture = adapter("fixture-recovery-resume", "Recovered draft body");
+    fixture.recoverDraft = async () => {
+      fixture.state.recoveries += 1;
+      if (fixture.state.recoveries === 1)
+        throw new Error("temporary provider read failure");
+      return { body: "Recovered draft body" };
+    };
+    const workers = [];
+    try {
+      const run = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "recovery-resume",
+        "running",
+        { nativeSessionId: "ses-recovery-resume", cleanupPending: true },
+      );
+      const firstWorker = createWorker(
+        db.database.href,
+        new HarnessRegistry([fixture]),
+      );
+      workers.push(firstWorker);
+      const first = await firstWorker.runOnce();
+      assert.equal(first.status, "running");
+      assert.equal(fixture.state.starts, 0);
+      assert.equal(fixture.state.executes, 0);
+      assert.equal(fixture.state.releases, 0);
+      await db.sql`UPDATE agent_runs SET next_step_at=now() WHERE id=${run.runId}`;
+      await firstWorker.sql.end({ timeout: 5 });
+      workers.pop();
+
+      const secondWorker = createWorker(
+        db.database.href,
+        new HarnessRegistry([fixture]),
+      );
+      workers.push(secondWorker);
+      const second = await secondWorker.runOnce();
+      assert.equal(second.status, "completed");
+      const completed = await waitFor(
+        db.sql,
+        run.runId,
+        (row) => row.status === "completed",
+      );
+      assert.equal(completed.review_state, "pending");
+      assert.equal(fixture.state.recoveries, 2);
+      assert.equal(fixture.state.starts, 0);
+      assert.equal(fixture.state.executes, 0);
+      assert.equal(fixture.state.releases, 1);
+      const [artifact] =
+        await db.sql`SELECT body FROM run_artifacts WHERE run_id=${run.runId}`;
+      assert.equal(artifact.body, "Recovered draft body");
+      const events = await db.sql`
+        SELECT type,payload FROM run_events WHERE run_id=${run.runId}
+        ORDER BY sequence
+      `;
+      for (const event of events) {
+        const serialized = JSON.stringify(event.payload);
+        assert.equal(serialized.includes("Recovered draft body"), false);
+        assert.equal(serialized.includes("ses-recovery-resume"), false);
+      }
+    } finally {
+      for (const worker of workers) await worker.sql.end({ timeout: 5 });
+      await closeHarnessDatabase({ ...db });
+    }
+  },
+);
+
+test(
+  "a confirmed interruption with no recoverable draft fails once",
+  { timeout: 45_000 },
+  async () => {
+    const db = await openHarnessDatabase("momentum_recovery_null");
+    const fixture = adapter("fixture-recovery-null", "unused");
+    fixture.recoverDraft = async () => {
+      fixture.state.recoveries += 1;
+      return null;
+    };
+    const worker = createWorker(
+      db.database.href,
+      new HarnessRegistry([fixture]),
+    );
+    try {
+      const run = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "recovery-null",
+        "running",
+        { nativeSessionId: "ses-recovery-null", cleanupPending: true },
+      );
+      const result = await worker.runOnce();
+      assert.equal(result.status, "failed");
+      const failed = await waitFor(
+        db.sql,
+        run.runId,
+        (row) => row.status === "failed",
+      );
+      assert.match(failed.error_message, /worker stopped during execution/i);
+      assert.equal(fixture.state.recoveries, 1);
+      assert.equal(fixture.state.starts, 0);
+      assert.equal(fixture.state.executes, 0);
+      assert.equal(fixture.state.releases, 1);
+      assert.equal(
+        (
+          await db.sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`
+        )[0].count,
+        "0",
+      );
+    } finally {
+      await closeHarnessDatabase({ ...db, worker });
+    }
+  },
+);
+
+test(
+  "a stale execution key cannot publish a draft after recovery",
+  { timeout: 45_000 },
+  async () => {
+    const db = await openHarnessDatabase("momentum_recovery_stale");
+    const fixture = adapter("fixture-recovery-stale", "unused");
+    const readStarted = Promise.withResolvers();
+    const releaseRead = Promise.withResolvers();
+    fixture.recoverDraft = async () => {
+      fixture.state.recoveries += 1;
+      readStarted.resolve();
+      await releaseRead.promise;
+      return { body: "stale draft must not publish" };
+    };
+    const worker = createWorker(
+      db.database.href,
+      new HarnessRegistry([fixture]),
+    );
+    try {
+      const run = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "recovery-stale",
+        "running",
+        { nativeSessionId: "ses-recovery-stale", cleanupPending: true },
+      );
+      const pending = worker.runOnce();
+      await readStarted.promise;
+      await db.sql`UPDATE agent_runs SET execution_key=${randomUUID()} WHERE id=${run.runId}`;
+      releaseRead.resolve();
+      const result = await pending;
+      assert.equal(result.status, "idle");
+      assert.equal(fixture.state.recoveries, 1);
+      assert.equal(fixture.state.releases, 0);
+      assert.equal(
+        (
+          await db.sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`
+        )[0].count,
+        "0",
+      );
+    } finally {
+      await closeHarnessDatabase({ ...db, worker });
+    }
+  },
+);
+
+test(
+  "cancellation during a recovery read cannot publish a draft",
+  { timeout: 45_000 },
+  async () => {
+    const db = await openHarnessDatabase("momentum_recovery_cancel");
+    const fixture = adapter("fixture-recovery-cancel", "unused");
+    const readStarted = Promise.withResolvers();
+    const releaseRead = Promise.withResolvers();
+    fixture.recoverDraft = async () => {
+      fixture.state.recoveries += 1;
+      readStarted.resolve();
+      await releaseRead.promise;
+      return { body: "cancelled draft must not publish" };
+    };
+    const worker = createWorker(
+      db.database.href,
+      new HarnessRegistry([fixture]),
+    );
+    try {
+      const run = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "recovery-cancel",
+        "running",
+        { nativeSessionId: "ses-recovery-cancel", cleanupPending: true },
+      );
+      const pending = worker.runOnce();
+      await readStarted.promise;
+      await db.sql`UPDATE agent_runs SET cancellation_requested_at=now() WHERE id=${run.runId}`;
+      releaseRead.resolve();
+      const result = await pending;
+      assert.equal(result.status, "cancelled");
+      const cancelled = await waitFor(
+        db.sql,
+        run.runId,
+        (row) => row.status === "cancelled",
+      );
+      assert.equal(cancelled.review_state, null);
+      assert.equal(fixture.state.releases, 1);
+      assert.equal(
+        (
+          await db.sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`
+        )[0].count,
+        "0",
+      );
+    } finally {
+      await closeHarnessDatabase({ ...db, worker });
+    }
+  },
+);
+
+test(
+  "an unconfirmed interruption never reads a recovery draft",
+  { timeout: 45_000 },
+  async () => {
+    const db = await openHarnessDatabase("momentum_recovery_uncleared");
+    const fixture = adapter("fixture-recovery-uncleared", "must not publish");
+    fixture.recoverDraft = async () => {
+      fixture.state.recoveries += 1;
+      return { body: "must not be read" };
+    };
+    fixture.cancel = async () => {
+      fixture.state.cancels += 1;
+      throw new Error("runner still active");
+    };
+    const worker = createWorker(
+      db.database.href,
+      new HarnessRegistry([fixture]),
+    );
+    try {
+      const run = await seed(
+        db.sql,
+        db.agentId,
+        fixture.descriptor.id,
+        "recovery-uncleared",
+        "running",
+        { nativeSessionId: "ses-recovery-uncleared", cleanupPending: true },
+      );
+      const result = await worker.runOnce();
+      assert.equal(result.status, "blocked");
+      const blocked = await waitFor(
+        db.sql,
+        run.runId,
+        (row) => row.status === "blocked",
+      );
+      assert.equal(blocked.cleanup_pending, true);
+      assert.equal(fixture.state.recoveries, 0);
+      assert.equal(fixture.state.releases, 0);
+      assert.equal(
+        (
+          await db.sql`SELECT count(*) FROM run_artifacts WHERE run_id=${run.runId}`
+        )[0].count,
+        "0",
+      );
+    } finally {
+      await closeHarnessDatabase({ ...db, worker });
     }
   },
 );
