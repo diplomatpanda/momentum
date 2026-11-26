@@ -87,6 +87,7 @@ export function QuestsWorkspace({
   const section =
     questSections.find(({ id }) => id === params.get("view")) ??
     questSections[0];
+  // Keep visited views mounted so switching views preserves unsaved drafts.
   const [visited, setVisited] = useState(() => new Set([section.id]));
   if (!visited.has(section.id)) setVisited(new Set([...visited, section.id]));
   const query = params.toString();

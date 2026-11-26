@@ -751,6 +751,15 @@ test.describe("M22 weekly shortlist contract", () => {
         .first();
       await firstMove.focus();
       await firstMove.press("Enter");
+      await page
+        .getByRole("navigation", { name: "Quests views" })
+        .getByRole("link", { name: "Board" })
+        .click();
+      await expect(firstWeek).toBeHidden();
+      await page.goBack();
+      await expect(
+        firstWeek.locator(".weekly-shortlist-list").getByRole("link").first(),
+      ).toHaveText("UI Beta");
       await firstWeek.getByRole("button", { name: "Save list" }).click();
       await expect(firstWeek.getByText("Weekly list saved.")).toHaveAttribute(
         "role",
