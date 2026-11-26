@@ -153,25 +153,6 @@ export function workspaceLabel(value: string) {
   return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
 }
 
-export function nextActionableQuest(quests: readonly Quest[]) {
-  const laneOrder = { in_progress: 0, ready: 1 } as const;
-  const actionable = quests.filter(
-    (quest): quest is Quest & { status: keyof typeof laneOrder } =>
-      !quest.blockedReason &&
-      !quest.prerequisiteBlocked &&
-      !quest.activeRunId &&
-      (quest.status === "in_progress" || quest.status === "ready"),
-  );
-  return (
-    actionable.sort(
-      (a, b) =>
-        laneOrder[a.status] - laneOrder[b.status] ||
-        Date.parse(b.updatedAt) - Date.parse(a.updatedAt) ||
-        a.id.localeCompare(b.id),
-    )[0] ?? null
-  );
-}
-
 export class WorkspaceError extends Error {
   constructor(
     message: string,

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import postgres, { type Sql } from "postgres";
+import { HarnessFailure } from "./adapters/contract";
 import type { HarnessAdapter } from "./adapters/contract";
 import { configuredHarnesses, type HarnessRegistry } from "./adapters/registry";
 import { appendEvent, heartbeat } from "./journal";
@@ -57,12 +58,16 @@ async function settleSimulationFailure(
   run: RunRow,
   quest: SimulatedQuest,
   closedProject: boolean,
-  reason = SIMULATION_FAILURE,
+  failure: HarnessFailure | string = SIMULATION_FAILURE,
 ): Promise<WorkerResult> {
+  const status =
+    failure instanceof HarnessFailure ? failure.status : ("failed" as const);
+  const reason = failure instanceof HarnessFailure ? failure.message : failure;
   await tx`
     UPDATE agent_runs
-    SET status = 'failed', error_message = ${reason}, finished_at = now(), updated_at = now(), version = version + 1
-    WHERE id = ${run.id} AND status = ${run.status} AND version = ${run.version}
+    SET status = ${status}, error_message = ${reason}, review_state = NULL,
+        finished_at = now(), next_step_at = now(), updated_at = now(), version = version + 1
+    WHERE id = ${run.id} AND status IN ('queued','running') AND version = ${run.version}
   `;
   if (!closedProject)
     await tx`
@@ -74,16 +79,16 @@ async function settleSimulationFailure(
     SET status = 'cancelled', decided_at = now()
     WHERE run_id = ${run.id} AND status = 'pending'
   `;
-  await appendEvent(tx, run.id, "simulation_failed", { reason });
+  await appendEvent(tx, run.id, `simulation_${status}`, { reason });
   if (quest.project_id) {
     await tx`INSERT INTO project_events (id, project_id, event_type, payload, created_at)
-      VALUES (${crypto.randomUUID()}, ${quest.project_id}, 'simulation_failed',
+        VALUES (${crypto.randomUUID()}, ${quest.project_id}, ${`simulation_${status}`},
       ${JSON.stringify({ title: quest.title, questId: run.quest_id, runId: run.id })}::text::jsonb, now())`;
   }
   return {
     processed: true,
     runId: run.id,
-    status: "failed",
+    status,
     nextStep: run.next_step,
   };
 }
@@ -334,8 +339,14 @@ async function processCandidate(
       authorize: async () => {},
       emit: async () => {},
     });
-  } catch {
-    return settleSimulationFailure(tx, run, quest, closedProject);
+  } catch (error) {
+    return settleSimulationFailure(
+      tx,
+      run,
+      quest,
+      closedProject,
+      error instanceof HarnessFailure ? error : SIMULATION_FAILURE,
+    );
   }
   const checksum = crypto
     .createHash("sha256")

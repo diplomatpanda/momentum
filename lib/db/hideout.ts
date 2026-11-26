@@ -2,6 +2,7 @@ import { getDb } from "./client";
 import { selectDiscoverItem } from "./discover";
 import { loadRelevanceSuggestion } from "./relevance";
 import { loadNext, mapHideoutQuest } from "./hideout-selection";
+import { selectNextQuest } from "./next-quest";
 import type {
   HideoutBriefing,
   HideoutQuest,
@@ -104,34 +105,8 @@ async function loadProjectContinuity(tx: HideoutTransaction) {
   `;
   if (!projects[0]) return null;
   const project = projects[0];
-  const [nextQuests, reviews] = await Promise.all([
-    tx`
-      SELECT q.id,q.title,q.status
-      FROM quests q
-      WHERE q.owner_key='local' AND q.project_id=${project.id}
-        AND ${project.state} = 'active'
-        AND q.status IN ('in_progress','ready')
-        AND NOT COALESCE(q.blocked_reason ~ '[^[:space:]]', FALSE)
-        AND NOT EXISTS (
-          SELECT 1 FROM quest_prerequisites qp
-          JOIN quests prerequisite ON prerequisite.id=qp.prerequisite_quest_id
-          WHERE qp.quest_id=q.id AND qp.owner_key='local' AND qp.removed_at IS NULL
-            AND prerequisite.owner_key='local' AND prerequisite.status <> 'done'
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM agent_runs r WHERE r.owner_key='local' AND r.quest_id=q.id
-            AND r.status IN ('queued','running','awaiting_approval')
-        )
-        AND COALESCE((
-          SELECT r_latest.status FROM agent_runs r_latest
-          WHERE r_latest.owner_key='local' AND r_latest.quest_id=q.id
-          ORDER BY r_latest.created_at DESC,r_latest.id DESC
-          LIMIT 1
-        ),'') <> 'blocked'
-      ORDER BY CASE q.status WHEN 'in_progress' THEN 0 ELSE 1 END,
-               q.updated_at DESC,q.id
-      LIMIT 1
-    `,
+  const [nextQuestRow, reviews] = await Promise.all([
+    selectNextQuest(tx, String(project.id)),
     tx`
       SELECT q.id AS quest_id,q.title AS quest_title,r.id AS run_id,
              r.status AS run_status,r.review_state
@@ -189,13 +164,14 @@ async function loadProjectContinuity(tx: HideoutTransaction) {
     latestActivityAt: project.latest_activity_at
       ? date(project.latest_activity_at)
       : null,
-    nextQuest: nextQuests[0]
-      ? {
-          id: String(nextQuests[0].id),
-          title: String(nextQuests[0].title),
-          status: String(nextQuests[0].status) as HideoutQuest["status"],
-        }
-      : null,
+    nextQuest:
+      project.state === "active" && nextQuestRow
+        ? {
+            id: String(nextQuestRow.id),
+            title: String(nextQuestRow.title),
+            status: String(nextQuestRow.status) as HideoutQuest["status"],
+          }
+        : null,
     review,
   };
 }

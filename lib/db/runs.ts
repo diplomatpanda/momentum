@@ -6,14 +6,7 @@ import {
   CAPABILITIES,
   type CapabilityId,
 } from "../agent-policy";
-import {
-  CODEX_HARNESS,
-  CURSOR_HARNESS,
-  MOCK_HARNESS,
-  OPENCODE_GO_HARNESS,
-  OPENCODE_HARNESS,
-  type HarnessOption,
-} from "../harness";
+import { getHarnessName, MOCK_HARNESS, type HarnessOption } from "../harness";
 import { readRunCommand, type PreflightRequest } from "../run-input";
 import type {
   Assignment,
@@ -84,13 +77,6 @@ const confirmedExecutionEvents = new Set([
 function summary(row: Row): RunSummary {
   const scope = row.scope as RunScope;
   const harnessId = String(row.adapter_id);
-  const harness = [
-    MOCK_HARNESS,
-    OPENCODE_HARNESS,
-    OPENCODE_GO_HARNESS,
-    CODEX_HARNESS,
-    CURSOR_HARNESS,
-  ].find(({ id }) => id === harnessId);
   return {
     id: String(row.id),
     questId: String(row.quest_id),
@@ -99,7 +85,7 @@ function summary(row: Row): RunSummary {
     questTitle: scope.questTitle,
     previousRunId: row.previous_run_id ? String(row.previous_run_id) : null,
     harnessId,
-    harnessName: harness?.name ?? harnessId,
+    harnessName: getHarnessName(harnessId),
     simulated: harnessId === MOCK_HARNESS.id,
     model: optionalString(row.model),
     harnessVersion: optionalString(row.harness_version),

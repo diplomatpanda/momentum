@@ -1,10 +1,4 @@
-import {
-  CODEX_HARNESS,
-  CURSOR_HARNESS,
-  MOCK_HARNESS,
-  OPENCODE_GO_HARNESS,
-  OPENCODE_HARNESS,
-} from "../harness";
+import { getHarnessName } from "../harness";
 import type { RunReviewState, RunScope } from "../runs";
 import {
   deriveRunProvenance,
@@ -15,22 +9,10 @@ import type { getDb } from "./client";
 
 type Sql = ReturnType<typeof getDb>["sql"];
 
-const harnesses = [
-  MOCK_HARNESS,
-  OPENCODE_HARNESS,
-  OPENCODE_GO_HARNESS,
-  CODEX_HARNESS,
-  CURSOR_HARNESS,
-];
-
 const date = (value: unknown) =>
   value instanceof Date ? value.toISOString() : String(value);
 const nullableString = (value: unknown) =>
   value == null ? null : String(value);
-
-function harnessName(id: string) {
-  return harnesses.find((harness) => harness.id === id)?.name ?? id;
-}
 
 function decision(
   state: unknown,
@@ -130,7 +112,7 @@ export async function readRunComparison(
         previousRunId: nullableString(row.prior_previous_run_id),
         companionName: companionName(row.prior_scope),
         harnessId: priorHarnessId,
-        harnessName: harnessName(priorHarnessId),
+        harnessName: getHarnessName(priorHarnessId),
         model: nullableString(row.prior_model),
         harnessVersion: nullableString(row.prior_harness_version),
         createdAt: date(row.prior_created_at),

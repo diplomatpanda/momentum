@@ -458,6 +458,122 @@ test.describe("M3 simulation workflow", () => {
     }
   });
 
+  test("removes stale review controls when refresh fails after a competing decision", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createFixture(request);
+    try {
+      const options = await assignmentOptions(request, fixture.quest.id);
+      const confirmed = await confirmPreflight(
+        request,
+        fixture.quest.id,
+        assignment(options, chooseAgent(options)),
+      );
+      const created = await postAssignment(
+        request,
+        fixture.quest.id,
+        confirmed,
+      );
+      const runId = created.body.run.id;
+      const completed = await waitForRun(
+        request,
+        runId,
+        ({ run }) => run.reviewState === "pending",
+        "pending simulated review",
+      );
+
+      await page.goto(`/runs/${runId}`);
+      const accept = page.getByRole("button", { name: "Accept result" });
+      await expect(accept).toBeVisible();
+      const decision = await request.post(`/api/runs/${runId}/commands`, {
+        data: {
+          action: "accept",
+          requestId: crypto.randomUUID(),
+          version: completed.run.version,
+        },
+      });
+      expect(decision.status()).toBe(200);
+
+      await page.route(
+        `**/api/runs/${runId}`,
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: "Fixture detail unavailable." },
+          }),
+        { times: 1 },
+      );
+      const conflict = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`/api/runs/${runId}/commands`) &&
+          response.status() === 409,
+      );
+      await accept.click();
+      await conflict;
+      await expect(
+        page
+          .getByRole("alert")
+          .filter({ hasText: "Fixture detail unavailable." }),
+      ).toBeVisible();
+      await expect(accept).toHaveCount(0);
+      await page.getByRole("button", { name: "Try again" }).click();
+      await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+      await expect(accept).toHaveCount(0);
+    } finally {
+      await archiveFixture(request, fixture.project);
+    }
+  });
+
+  test("closes a revision dialog when another reviewer has already accepted", async ({
+    page,
+    request,
+  }) => {
+    const fixture = await createFixture(request);
+    try {
+      const options = await assignmentOptions(request, fixture.quest.id);
+      const confirmed = await confirmPreflight(
+        request,
+        fixture.quest.id,
+        assignment(options, chooseAgent(options)),
+      );
+      const created = await postAssignment(
+        request,
+        fixture.quest.id,
+        confirmed,
+      );
+      const runId = created.body.run.id;
+      const completed = await waitForRun(
+        request,
+        runId,
+        ({ run }) => run.reviewState === "pending",
+        "pending simulated review",
+      );
+
+      await page.goto(`/runs/${runId}`);
+      await page.getByRole("button", { name: "Request changes" }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByLabel("Required feedback").fill("Shorten this draft.");
+      const decision = await request.post(`/api/runs/${runId}/commands`, {
+        data: {
+          action: "accept",
+          requestId: crypto.randomUUID(),
+          version: completed.run.version,
+        },
+      });
+      expect(decision.status()).toBe(200);
+
+      await dialog.getByRole("button", { name: "Review assignment" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Request changes" }),
+      ).toHaveCount(0);
+    } finally {
+      await archiveFixture(request, fixture.project);
+    }
+  });
+
   test("keeps review authoritative, preserves immutable artifacts, and creates revision history", async ({
     request,
   }) => {

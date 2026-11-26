@@ -9,6 +9,7 @@ async function outboxRecords(page: Page) {
       new Promise<
         Array<{
           requestId: string;
+          originRequestId?: string;
           text: string;
           context?: string;
           status: string;
@@ -65,7 +66,10 @@ test.describe("M10 capture recovery", () => {
       requestIds.push(route.request().postDataJSON().requestId);
       if (response === "lost") return route.abort();
       if (response === "invalid")
-        return route.fulfill({ status: 200, json: {} });
+        return route.fulfill({
+          status: 200,
+          json: { item: { id: "only-an-id" } },
+        });
       return successfulLibraryResponse(route);
     });
 
@@ -174,6 +178,95 @@ test.describe("M10 capture recovery", () => {
     expect(await outboxCount(page)).toBe(0);
   });
 
+  test("atomically replaces a rejected share before offline replay", async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/capture");
+    const shareId = crypto.randomUUID();
+    await page.evaluate(
+      (id) =>
+        new Promise<void>((resolve, reject) => {
+          const request = indexedDB.open("momentum-share-drafts", 1);
+          request.onupgradeneeded = () => {
+            if (!request.result.objectStoreNames.contains("drafts"))
+              request.result.createObjectStore("drafts", { keyPath: "id" });
+          };
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const database = request.result;
+            const transaction = database.transaction("drafts", "readwrite");
+            transaction.objectStore("drafts").put({
+              id,
+              draft: { title: "Rejected share", text: "Original share" },
+            });
+            transaction.oncomplete = () => {
+              database.close();
+              resolve();
+            };
+            transaction.onerror = () => reject(transaction.error);
+          };
+        }),
+      shareId,
+    );
+
+    let posts = 0;
+    const requestIds: string[] = [];
+    await page.route("**/api/library**", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      posts += 1;
+      requestIds.push(route.request().postDataJSON().requestId);
+      if (posts === 1)
+        return route.fulfill({
+          status: 413,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Capture text exceeds the limit." }),
+        });
+      if (posts === 2) return route.abort();
+      return successfulLibraryResponse(route, "Corrected share");
+    });
+
+    await page.goto(`/share?draft=${shareId}`);
+    await expect(page.getByLabel("What did you find?")).toHaveValue(
+      "Original share",
+    );
+    await page.getByRole("button", { name: "Save to Library" }).click();
+    await expect(page.getByRole("status")).toContainText(
+      "Capture was rejected",
+    );
+    await page.getByLabel("What did you find?").fill("Corrected share");
+    await page.getByRole("button", { name: "Retry save" }).click();
+    await expect(page.getByRole("status")).toContainText(
+      "Queued on this device",
+    );
+    expect(new Set(requestIds).size).toBe(2);
+    expect(await outboxRecords(page)).toMatchObject([
+      {
+        requestId: requestIds[1],
+        originRequestId: shareId,
+        text: "Corrected share",
+      },
+    ]);
+    expect(new URL(page.url()).searchParams.get("draft")).toBe(shareId);
+
+    await context.setOffline(true);
+    try {
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(page.getByLabel("What did you find?")).toHaveValue(
+        "Corrected share",
+      );
+      expect(await outboxCount(page)).toBe(1);
+    } finally {
+      await context.setOffline(false);
+    }
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(page.getByRole("status")).toContainText(
+      "Saved queued captures to Library",
+    );
+    expect(await outboxCount(page)).toBe(0);
+    expect(requestIds[2]).toBe(requestIds[1]);
+  });
+
   test("Quick Capture keeps an editable rejection and replaces it on save", async ({
     page,
   }) => {
@@ -187,6 +280,7 @@ test.describe("M10 capture recovery", () => {
           status: 413,
           json: { error: "Capture too large." },
         });
+      if (writes.length === 2) return route.abort();
       return successfulLibraryResponse(route, body.text);
     });
 
@@ -208,9 +302,16 @@ test.describe("M10 capture recovery", () => {
     expect(writes).toHaveLength(1);
     await input.fill("Edited draft");
     await save.click();
-    await expect(dialog).toHaveCount(0);
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Queued on this device",
+    );
+    expect(await outboxRecords(page)).toMatchObject([
+      { requestId: writes[1], text: "Edited draft", status: "pending" },
+    ]);
+    expect(writes[0]).not.toBe(writes[1]);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect.poll(() => outboxCount(page)).toBe(0);
-    expect(new Set(writes).size).toBe(2);
+    expect(writes[2]).toBe(writes[1]);
   });
 
   test("preserves a newer complete draft while replay clears the old key", async ({

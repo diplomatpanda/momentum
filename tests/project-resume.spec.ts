@@ -1,23 +1,6 @@
 import { isLocalTestTarget } from "./local-test-target";
 import { expect, test } from "@playwright/test";
 import type { Project, ProjectView, Quest } from "../lib/workspace";
-import { nextActionableQuest } from "../lib/workspace";
-
-test("ranks PostgreSQL timestamps with and without fractional seconds", () => {
-  const earlier = {
-    id: "earlier",
-    status: "in_progress",
-    updatedAt: "2026-11-24 16:25:52+00",
-  } as const;
-  const current = {
-    ...earlier,
-    id: "current",
-    updatedAt: "2026-11-24 16:25:52.07+00",
-  };
-  expect(nextActionableQuest([earlier as Quest, current as Quest])?.id).toBe(
-    current.id,
-  );
-});
 
 test("recovers an exact checkpoint and ranks actionable quests after a pause", async ({
   page,

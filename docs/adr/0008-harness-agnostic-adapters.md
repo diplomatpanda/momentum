@@ -38,3 +38,14 @@ changing identity or history. Provider-specific features remain explicit in the
 registry and unavailable in the UI until the adapter proves they are supported.
 Crash recovery can fail a live attempt after confirmed abort without reissuing
 an unknown side effect. A manual retry creates a new linked attempt.
+
+## Bounded recovery after interruption
+
+After a worker restart confirms that the native session has stopped, the
+worker uses the adapter's read-only recovery operation up to three times. Each read is reserved under the current
+execution fence and recorded as a sanitized `harness_recovery_read` event, so
+the bound survives another worker restart. A returned draft is settled through
+the normal validation and artifact path. A confirmed `null` means the draft is absent
+and fails the run immediately. A read exception keeps the run active with the
+existing native session and lease fence. The worker schedules another read
+until the third attempt, when it fails the run with a specific read error. Cancellation and stale fences always win over recovery results.
