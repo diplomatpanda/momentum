@@ -12,6 +12,7 @@ import {
 import { normalizeTags } from "../lib/tags";
 import type { LibraryDestinations } from "../lib/workspace-library";
 import { LibraryItemLinks } from "./workspace-library";
+import { notifyLibraryCardsChanged } from "../lib/library-cards";
 
 export type LibraryEditorItem = {
   id: string;
@@ -421,6 +422,7 @@ export default function LibraryItemEditor({
         );
         setRecovered(false);
         setFeedback({ state: stillCurrent ? "saved" : "idle" });
+        notifyLibraryCardsChanged();
         if (finish && stillCurrent)
           window.requestAnimationFrame(() => heading.current?.focus());
       } catch (error) {
@@ -529,6 +531,7 @@ export default function LibraryItemEditor({
         text:
           status === "archived" ? "Moved to Archived." : "Restored to Library.",
       });
+      notifyLibraryCardsChanged();
       window.requestAnimationFrame(() => heading.current?.focus());
     } catch (error) {
       if (!mounted.current) return;

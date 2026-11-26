@@ -18,6 +18,10 @@ Open Search with the button or Ctrl/Cmd+K. Library results open the saved item. 
 
 On a saved item, select **Edit**, enter a tag, and press Enter or use **Add tag**. Tags save with your other edits. Browse shows active items and Archived shows items you can restore.
 
+Browse, Notes, Review items, and Archived load 25 cards at a time. Select
+**Load more** to reach older items. Returning from a saved item restores the
+card you opened and your position in the list.
+
 Use **Fetch preview** on approved Library links to save a bounded text excerpt alongside the original. **Discover** shows one saved item at a time with a reason. Use Keep or Skip to move on, or turn the item into a quest.
 
 Use **Suggest tags and projects** to review the information sent to DeepSeek through OpenCode Go. Choose which suggestions to apply once the draft is ready.
