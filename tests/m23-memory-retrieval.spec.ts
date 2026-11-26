@@ -488,14 +488,11 @@ test("rejects foreign endpoints and keeps canonical source links through the res
 }) => {
   test.setTimeout(120_000);
   const marker = randomUUID().replaceAll("-", "").slice(0, 12);
+  const originalContext = "Original memory context " + marker;
   const scopeTag = `m23-browser-${marker}`;
   const memory = await tag(
     request,
-    await capture(
-      request,
-      `Canonical memory ${randomUUID()}`,
-      "Original memory context",
-    ),
+    await capture(request, `Canonical memory ${randomUUID()}`, originalContext),
     ["memory", scopeTag, "memory/date/2028-02-29"],
   );
   const source = await capture(request, `Source note [[${memory.title}]]`);
@@ -571,6 +568,7 @@ test("rejects foreign endpoints and keeps canonical source links through the res
     );
     await page.setViewportSize({ width: 393, height: 844 });
     await page.goto("/library");
+    await page.getByText("More in Library", { exact: true }).press("Enter");
     await page.getByRole("link", { name: "Memories", exact: true }).focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/library\/memories$/);
@@ -592,7 +590,7 @@ test("rejects foreign endpoints and keeps canonical source links through the res
       page.getByRole("link", { name: memory.title, exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByText("Original context: Original memory context", {
+      page.getByText("Original context: " + originalContext, {
         exact: true,
       }),
     ).toBeVisible();
@@ -601,7 +599,7 @@ test("rejects foreign endpoints and keeps canonical source links through the res
       .click();
     await expect(page).toHaveURL(`/library/${memory.id}`);
     await expect(
-      page.getByText("Original memory context", { exact: true }),
+      page.getByText(originalContext, { exact: true }),
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: source.title, exact: true }),

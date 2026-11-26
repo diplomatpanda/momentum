@@ -424,9 +424,10 @@ test("Movement guide supports keyboard preview without randomUUID", async ({
   await expect(
     page.getByRole("button", { name: "Review scope" }),
   ).toBeEnabled();
+  await page.getByText("Advanced source IDs", { exact: true }).press("Enter");
   await page.keyboard.press("Tab");
   await expect(
-    page.getByLabel("Selected Library IDs (optional)"),
+    page.getByLabel("Paste IDs when a saved record is not listed"),
   ).toBeFocused();
   const request = page.waitForRequest((pending) =>
     pending.url().endsWith("/api/movement/guide/preflight"),
