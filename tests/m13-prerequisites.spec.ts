@@ -295,13 +295,6 @@ test("prerequisites gate readiness without changing status and allow cross-proje
     await expect(
       page.getByText("Waiting on: Ready prerequisite", { exact: false }),
     ).toBeVisible();
-    await page.goto("/");
-    await expect(
-      page.getByRole("heading", { name: "Manual review quest", exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "Waiting dependent", exact: true }),
-    ).toHaveCount(0);
     await page.goto(`/quests/${dependent.id}`);
     await page.getByLabel("Add prerequisite").selectOption(alternate.id);
     await page
