@@ -2,6 +2,7 @@
 
 import type { CaptureKind, LibraryContentKind } from "./library-kinds";
 import { createBrowserRequestId } from "./browser-request-id";
+import { CAPTURES_STORE_NAME, openCaptureDatabase } from "./capture-storage";
 
 /**
  * A very small, browser-only outbox for capture requests.
@@ -92,46 +93,11 @@ export class CaptureArchiveConflictError extends Error {
   }
 }
 
-const DATABASE_NAME = "momentum-capture-outbox";
-const DATABASE_VERSION = 1;
-const STORE_NAME = "captures";
+const STORE_NAME = CAPTURES_STORE_NAME;
 
 let syncInFlight: Promise<CaptureOutboxSyncResult> | null = null;
 
-function databaseAvailable() {
-  return typeof window !== "undefined" && "indexedDB" in window;
-}
-
-function openDatabase(): Promise<IDBDatabase> {
-  if (!databaseAvailable()) {
-    return Promise.reject(
-      new Error("This browser does not support durable offline capture."),
-    );
-  }
-  return new Promise((resolve, reject) => {
-    const request = window.indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-    request.onupgradeneeded = () => {
-      const database = request.result;
-      if (!database.objectStoreNames.contains(STORE_NAME)) {
-        const store = database.createObjectStore(STORE_NAME, {
-          keyPath: "requestId",
-        });
-        store.createIndex("status", "status", { unique: false });
-        store.createIndex("createdAt", "createdAt", { unique: false });
-      }
-    };
-    request.onsuccess = () => {
-      request.result.onversionchange = () => request.result.close();
-      resolve(request.result);
-    };
-    request.onerror = () =>
-      reject(request.error ?? new Error("Could not open capture outbox."));
-    request.onblocked = () => {
-      request.onsuccess = () => request.result.close();
-      reject(new Error("Capture storage is blocked."));
-    };
-  });
-}
+const openDatabase = openCaptureDatabase;
 
 function transaction<T>(
   database: IDBDatabase,

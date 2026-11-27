@@ -976,6 +976,19 @@ function CaptureDialog({
           </button>
         )}
         <div className="dialog-actions capture-dialog-actions">
+          {!gallery && (
+            <Link
+              className="button button-ghost"
+              href="/capture?type=task"
+              onNavigate={(event) => {
+                // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Load the cached Task shell as a document.
+                event.preventDefault();
+                window.location.assign("/capture?type=task");
+              }}
+            >
+              New task
+            </Link>
+          )}
           <button
             className="button button-primary"
             type="submit"

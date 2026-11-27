@@ -15,6 +15,14 @@ import {
   submitCapture,
 } from "../lib/capture-outbox";
 import {
+  listTaskOutbox,
+  retryTaskFromOutbox,
+  submitTaskCapture,
+  syncTaskOutbox,
+  type TaskOutboxRecord,
+  type TaskReceipt,
+} from "../lib/task-outbox";
+import {
   captureAcknowledgement,
   captureSyncDisposition,
   interpretCaptureSubmission,
@@ -79,9 +87,11 @@ function rememberUndoTarget(target: CaptureUndoTarget | null) {
 export function StandaloneCapture({
   sharedFromAndroid = false,
   initialReview = false,
+  initialTask = false,
 }: {
   sharedFromAndroid?: boolean;
   initialReview?: boolean;
+  initialTask?: boolean;
 }) {
   const [draft, setDraft] = useState<typeof emptyDraft>({
     ...emptyDraft,
@@ -104,12 +114,17 @@ export function StandaloneCapture({
   const [savedCapture, setSavedCapture] = useState<CaptureUndoTarget | null>(
     null,
   );
+  const [savedTask, setSavedTask] = useState<TaskReceipt | null>(null);
+  const [taskConflict, setTaskConflict] = useState<TaskOutboxRecord | null>(
+    null,
+  );
   const [rejectedDraft, setRejectedDraft] =
     useState<CaptureOutboxRecord | null>(null);
   const { captureSyncResult, syncQueuedCaptures } = useCamp();
   const offlineShell = useOfflineShellReady();
 
-  const ordinary = !sharedFromAndroid && !initialReview;
+  const ordinary = !sharedFromAndroid && !initialReview && !initialTask;
+  const taskMode = initialTask;
   function persistContent(next: {
     text: string;
     context: string;
@@ -167,11 +182,39 @@ export function StandaloneCapture({
       : null;
     void Promise.all([
       listCaptureOutbox().catch(() => []),
+      listTaskOutbox().catch(() => []),
       shareId ? readShareDraft(shareId).catch(() => undefined) : undefined,
-    ]).then(([records, sharedDraft]) => {
+    ]).then(([records, taskRecords, sharedDraft]) => {
       if (!active) return;
       setOutbox(records);
       if (edited.current) return;
+      if (taskMode) {
+        const queuedTask = taskRecords.find(
+          (record) =>
+            record.status === "pending" ||
+            record.status === "conflict" ||
+            record.status === "rejected",
+        );
+        if (queuedTask) {
+          lastSubmittedRequest.current = queuedTask.requestId;
+          setDraft({
+            text: queuedTask.title,
+            context: queuedTask.notes ?? "",
+            requestKey: queuedTask.requestId,
+            kind: undefined,
+          });
+          setShowContext(Boolean(queuedTask.notes));
+          setTaskConflict(queuedTask.status === "conflict" ? queuedTask : null);
+          setStatus(
+            queuedTask.status === "conflict"
+              ? "This task needs a manual retry."
+              : queuedTask.status === "rejected"
+                ? "Task was rejected. Edit it and save again."
+                : "A queued task is ready to retry.",
+          );
+        }
+        return;
+      }
       const savedOrdinary =
         !sharedFromAndroid && !initialReview ? readQuickCaptureDraft() : null;
       const candidates = sharedFromAndroid
@@ -257,7 +300,29 @@ export function StandaloneCapture({
     return () => {
       active = false;
     };
-  }, [initialReview, sharedFromAndroid]);
+  }, [initialReview, initialTask, sharedFromAndroid, taskMode]);
+
+  useEffect(() => {
+    if (!taskMode) return;
+    let active = true;
+    const drain = () => {
+      if (!navigator.onLine) return;
+      void syncTaskOutbox().then(async (result) => {
+        if (!active) return;
+        const acknowledgement = result.acknowledged.at(-1);
+        if (acknowledgement) {
+          setSavedTask(acknowledgement.task);
+          setStatus("Queued task saved.");
+        }
+      });
+    };
+    drain();
+    window.addEventListener("online", drain);
+    return () => {
+      active = false;
+      window.removeEventListener("online", drain);
+    };
+  }, [taskMode]);
   useEffect(() => {
     if (
       edited.current ||
@@ -419,6 +484,40 @@ export function StandaloneCapture({
     }
   }
 
+  async function retryQueuedTask() {
+    if (!taskConflict || saving) return;
+    setSaving(true);
+    setError(null);
+    setStatus("Retrying queued task…");
+    try {
+      await retryTaskFromOutbox(taskConflict.requestId);
+      const result = await syncTaskOutbox();
+      const records = await listTaskOutbox();
+      const current = records.find(
+        (record) => record.requestId === taskConflict.requestId,
+      );
+      const acknowledgement = result.acknowledged.find(
+        ({ record }) => record.requestId === taskConflict.requestId,
+      );
+      if (current?.status === "conflict") {
+        setStatus(
+          "The server still reports a conflict. The task is unchanged.",
+        );
+      } else if (acknowledgement) {
+        setTaskConflict(null);
+        setSavedTask(acknowledgement.task);
+        setStatus("Task saved.");
+      } else {
+        setStatus("This task stays queued. Try again when Tasks is reachable.");
+      }
+    } catch {
+      setStatus(null);
+      setError("Could not access the task queue. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function handOffShare(id: string) {
     if (!shareDraftId) return;
     if (shareDraftId !== id) return;
@@ -428,6 +527,48 @@ export function StandaloneCapture({
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!text.trim() || saving) return;
+    if (taskMode) {
+      const id = requestKey ?? createCaptureRequestId();
+      setSaving(true);
+      setStatus(null);
+      setError(null);
+      setSavedTask(null);
+      setTaskConflict(null);
+      try {
+        const outcome = await submitTaskCapture({
+          requestId: id,
+          title: text.trim(),
+          notes: context.trim() ? context : undefined,
+        });
+        setDraft((current) => ({ ...current, requestKey: outcome.requestId }));
+        if (outcome.status === "saved") {
+          setSavedTask(outcome.task);
+          setDraft({ ...emptyDraft });
+          setStatus("Task saved.");
+        } else {
+          const records = await listTaskOutbox();
+          setTaskConflict(
+            outcome.status === "conflict"
+              ? (records.find(
+                  (record) => record.requestId === outcome.requestId,
+                ) ?? null)
+              : null,
+          );
+          setStatus(
+            outcome.status === "deferred"
+              ? "Queued on this device. Will save when connected."
+              : outcome.message,
+          );
+        }
+      } catch (caught) {
+        setError(
+          caught instanceof Error ? caught.message : "Task could not be saved.",
+        );
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     if (
       rejectedDraft &&
       rejectedDraft.text === text &&
@@ -548,13 +689,18 @@ export function StandaloneCapture({
         <span className="eyebrow">
           {sharedFromAndroid ? "Shared to Momentum" : "Quick capture"}
         </span>
-        <h1 id="standalone-capture-title">Save something for later</h1>
+        <h1 id="standalone-capture-title">
+          {taskMode ? "Add a task" : "Save something for later"}
+        </h1>
         <p className="muted">
-          Keep the exact text or link now. Organize it from Library when you are
-          ready.
+          {taskMode
+            ? "Capture one actionable task. Add it to a quest or project after saving."
+            : "Keep the exact text or link now. Organize it from Library when you are ready."}
         </p>
         <form className="capture-form" onSubmit={save}>
-          <label htmlFor="standalone-capture-input">What did you find?</label>
+          <label htmlFor="standalone-capture-input">
+            {taskMode ? "Task title" : "What did you find?"}
+          </label>
           <textarea
             id="standalone-capture-input"
             ref={inputRef}
@@ -587,7 +733,11 @@ export function StandaloneCapture({
                   ),
                 );
             }}
-            placeholder="A thought, link, task, or something to remember…"
+            placeholder={
+              taskMode
+                ? "What needs to be done?"
+                : "A thought, link, task, or something to remember…"
+            }
             required
             aria-describedby={
               captureNearLimit ? "standalone-capture-limit" : undefined
@@ -612,24 +762,30 @@ export function StandaloneCapture({
           </button>
           {showContext && (
             <>
-              <label>
-                Save as
-                <select
-                  disabled={saving && !ordinary}
-                  value={kind ?? ""}
-                  onChange={(event) => {
-                    edited.current = true;
-                    const nextKind =
-                      event.target.value === "Review" ? "Review" : undefined;
-                    persistContent({ text, context, kind: nextKind });
-                  }}
-                >
-                  <option value="">Note or link</option>
-                  <option value="Review">Review</option>
-                </select>
-              </label>
+              {!taskMode && (
+                <>
+                  <label>
+                    Save as
+                    <select
+                      disabled={saving && !ordinary}
+                      value={kind ?? ""}
+                      onChange={(event) => {
+                        edited.current = true;
+                        const nextKind =
+                          event.target.value === "Review"
+                            ? "Review"
+                            : undefined;
+                        persistContent({ text, context, kind: nextKind });
+                      }}
+                    >
+                      <option value="">Note or link</option>
+                      <option value="Review">Review</option>
+                    </select>
+                  </label>
+                </>
+              )}
               <label htmlFor="standalone-capture-context" className="muted">
-                Why it matters
+                {taskMode ? "Notes (optional)" : "Why it matters"}
               </label>
               <input
                 id="standalone-capture-context"
@@ -640,7 +796,11 @@ export function StandaloneCapture({
                   const value = event.target.value;
                   persistContent({ text, context: value, kind });
                 }}
-                placeholder="A note for future you…"
+                placeholder={
+                  taskMode
+                    ? "Add context or a definition of done…"
+                    : "A note for future you…"
+                }
                 aria-describedby={
                   captureNearLimit ? "standalone-capture-limit" : undefined
                 }
@@ -676,11 +836,15 @@ export function StandaloneCapture({
                 ? "Saving…"
                 : outbox.some((record) => record.requestId === requestKey)
                   ? "Retry save"
-                  : "Save to Library"}
+                  : taskMode
+                    ? "Save task"
+                    : "Save to Library"}
             </button>
-            <Link className="button button-ghost" href="/library">
-              Open Library
-            </Link>
+            {!taskMode && (
+              <Link className="button button-ghost" href="/library">
+                Open Library
+              </Link>
+            )}
             {offlineShell === "ready" && (
               // A document navigation lets the service worker serve this offline.
               <a className="button button-ghost" href="/offline">
@@ -709,7 +873,7 @@ export function StandaloneCapture({
                     >
                       {savedCapture.kind === "Review"
                         ? "Open Review"
-                        : "Make quest"}
+                        : "Make task"}
                     </Link>
                     <button
                       type="button"
@@ -719,6 +883,24 @@ export function StandaloneCapture({
                       Undo
                     </button>
                   </>
+                )}
+                {savedTask && (
+                  <Link
+                    className="button button-primary"
+                    href={`/tasks/${encodeURIComponent(savedTask.id)}`}
+                  >
+                    Open task
+                  </Link>
+                )}
+                {taskConflict && (
+                  <button
+                    type="button"
+                    className="button button-ghost"
+                    onClick={() => void retryQueuedTask()}
+                    disabled={saving}
+                  >
+                    Retry sync
+                  </button>
                 )}
                 {conflict && (
                   <button

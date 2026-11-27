@@ -9,5 +9,10 @@ export default async function CapturePage({
   searchParams: Promise<{ type?: string | string[] }>;
 }) {
   const { type } = await searchParams;
-  return <StandaloneCapture initialReview={type === "review"} />;
+  return (
+    <StandaloneCapture
+      initialReview={type === "review"}
+      initialTask={type === "task"}
+    />
+  );
 }

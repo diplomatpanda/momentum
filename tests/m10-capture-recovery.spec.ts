@@ -285,11 +285,7 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Search", exact: true }).waitFor();
-    await page
-      .locator(".top-actions")
-      .getByRole("button", { name: "Capture", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Capture", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
     const input = dialog.getByLabel("What did you find?");
     const save = dialog.getByRole("button", { name: "Save", exact: true });
