@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useCamp } from "./camp";
-import { CampNavigation } from "./camp-navigation";
 import { Avatar, CampIcon } from "./art";
 import { ScreenHeading } from "./screens";
 import type { HideoutQuest, HideoutView } from "../lib/hideout";
@@ -19,12 +18,10 @@ export function HideoutHome({
   view: HideoutView | null;
   crew: AgentProfile[] | null;
 }) {
-  const { openCapture, openWorkshop } = useCamp();
+  const { openCapture } = useCamp();
   return (
     <>
       <ScreenHeading title="Hideout" />
-      <CampNavigation onOpenWorkshop={openWorkshop} />
-      <QuickActions />
       {!view ? (
         <section
           className="section-block"
@@ -58,25 +55,6 @@ export function HideoutHome({
         </div>
       )}
     </>
-  );
-}
-
-function QuickActions() {
-  return (
-    <details className="hideout-quick-actions">
-      <summary>Quick actions</summary>
-      <div className="hideout-quick-actions-list">
-        <Link className="secondary-button" href="/movement/review">
-          Start reviewing
-        </Link>
-        <Link className="secondary-button" href="/capture?type=review">
-          Capture for review
-        </Link>
-        <Link className="secondary-button" href="/movement">
-          Open guide
-        </Link>
-      </div>
-    </details>
   );
 }
 

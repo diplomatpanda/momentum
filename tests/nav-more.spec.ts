@@ -1,0 +1,89 @@
+import { expect, test } from "@playwright/test";
+
+async function visibleMoreButton(page: import("@playwright/test").Page) {
+  return page
+    .locator("button[aria-expanded]:visible")
+    .filter({ hasText: "More" });
+}
+
+test.describe("production More navigation", () => {
+  test("opens Review, Search, and Workshop from More", async ({ page }) => {
+    await page.goto("/");
+    const more = await visibleMoreButton(page);
+    await expect(more).toHaveCount(1);
+    await more.click();
+
+    const panel = page.locator(".more-panel:visible");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole("link", { name: "Review" })).toHaveAttribute(
+      "href",
+      "/movement/review",
+    );
+    await expect(panel.getByRole("button", { name: "Search" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Workshop" })).toBeVisible();
+
+    await panel.getByRole("button", { name: "Search" }).click();
+    await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await more.click();
+    await panel.getByRole("button", { name: "Workshop" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+  });
+
+  test("supports keyboard open, close, and focus on More", async ({ page }) => {
+    await page.goto("/");
+    const more = await visibleMoreButton(page);
+    await more.focus();
+    await expect(more).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".more-panel:visible")).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(
+      page.locator('.more-panel:visible a[href="/movement/review"]'),
+    ).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(".more-panel:visible")).toHaveCount(0);
+    await expect(more).toBeFocused();
+  });
+
+  test("returns focus to More after closing Search", async ({ page }) => {
+    await page.goto("/");
+    const more = await visibleMoreButton(page);
+    await more.click();
+    await page
+      .locator(".more-panel:visible")
+      .getByRole("button", { name: "Search" })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Search" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await expect(more).toBeFocused();
+  });
+
+  for (const width of [320, 393, 768, 1440]) {
+    test(`keeps the compact screen header and home actions clear at ${width}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: width < 700 ? 844 : 900 });
+      await page.goto("/");
+
+      const headerHeight = await page
+        .locator("header.topbar")
+        .evaluate((element) => element.getBoundingClientRect().height);
+      expect(headerHeight).toBeLessThanOrEqual(width < 700 ? 36 : 40);
+      await expect(page.locator('[aria-label="Camp navigation"]')).toHaveCount(
+        0,
+      );
+      await expect(
+        page.getByText("Quick actions", { exact: true }),
+      ).toHaveCount(0);
+      await expect(page.locator("header.topbar .top-actions")).toHaveCount(0);
+    });
+  }
+});

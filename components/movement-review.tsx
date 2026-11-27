@@ -438,6 +438,9 @@ export function MovementReviewWorkspace({
           </button>
         ))}
       </nav>
+      <p className="movement-review-guide-link">
+        <Link href="/movement">Review guide</Link>
+      </p>
       {loading && (
         <p className="empty-note" role="status">
           Loading review list…
