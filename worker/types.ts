@@ -42,6 +42,7 @@ export type RunScope = {
   items: RunScopeItem[];
   capabilityIds: string[];
   revisionNote?: string;
+  priorArtifact?: { runId: string; checksum: string; body: string };
   companion?: CompanionInstructions;
   guideSources?: {
     kind: "project_checkpoint" | "library" | "project" | "quest" | "run";

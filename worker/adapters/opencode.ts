@@ -250,6 +250,13 @@ export class OpenCodeAdapter implements HarnessAdapter {
           }
         : undefined,
       revisionFeedback: scope.revisionNote,
+      priorDraft: scope.priorArtifact
+        ? {
+            runId: scope.priorArtifact.runId,
+            checksum: scope.priorArtifact.checksum,
+            body: scope.priorArtifact.body,
+          }
+        : undefined,
       movement: scope.movement,
     });
     const coordinator = scope.kind === "assistant_coordinator";

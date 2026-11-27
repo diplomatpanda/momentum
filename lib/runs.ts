@@ -31,6 +31,11 @@ export type ScopeItem = {
   title: string;
   body: string;
 };
+export type PriorArtifact = {
+  runId: string;
+  checksum: string;
+  body: string;
+};
 export type RunScope = {
   kind?: "quest" | "library_enrichment" | "assistant_guide";
   contentItemId?: string;
@@ -54,6 +59,7 @@ export type RunScope = {
   /** Explicitly selected, redacted People context for Movement Guide only. */
   peopleContext?: GuidePeopleContext;
   acceptedPreflight?: AcceptedPreflight;
+  priorArtifact?: PriorArtifact;
 };
 
 export type GuideSource = {

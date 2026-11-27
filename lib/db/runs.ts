@@ -374,6 +374,7 @@ async function validateScope(
   allowedLane: "ready" | "review",
   revisionNote?: string,
   lockAgent = true,
+  priorRunId: string | null = null,
 ): Promise<{
   scope: RunScope;
   harness: HarnessOption;
@@ -447,6 +448,20 @@ async function validateScope(
       );
     return item;
   });
+  let priorArtifact: RunScope["priorArtifact"];
+  if (priorRunId) {
+    const [artifact] = await tx`
+      SELECT a.body,a.checksum FROM run_artifacts a
+      JOIN agent_runs r ON r.id=a.run_id
+      WHERE a.run_id=${priorRunId} AND r.quest_id=${String(quest.id)}
+        AND r.owner_key='local' AND r.status='completed'
+    `;
+    if (!artifact) conflict("The previous draft is no longer available.");
+    const body = String(artifact.body);
+    if (Buffer.byteLength(body, "utf8") > 16_384)
+      conflict("The previous draft is too large to include in a revision.");
+    priorArtifact = { runId: priorRunId, checksum: String(artifact.checksum), body };
+  }
   const scope = {
     goal: assignment.goal,
     questTitle: String(quest.title),
@@ -460,6 +475,7 @@ async function validateScope(
       specialties: agent.specialties as string[],
     },
     ...(revisionNote ? { revisionNote } : {}),
+    ...(priorArtifact ? { priorArtifact } : {}),
   };
   if (Buffer.byteLength(JSON.stringify(scope), "utf8") > 32768)
     throw new WorkspaceError(
@@ -684,6 +700,7 @@ export async function getRunPreflight(
       action.action === "revise" ? "review" : "ready",
       action.note,
       false,
+      action.action === "revise" ? action.runId! : null,
     );
     return buildPreflight(locked, request.assignment, action, evaluated);
   });
@@ -864,6 +881,8 @@ export async function commandSimulation(id: string, input: Command) {
         assignment,
         revision ? "review" : "ready",
         input.note,
+        true,
+        revision ? id : null,
       );
       const preflight = buildPreflight(
         locked,

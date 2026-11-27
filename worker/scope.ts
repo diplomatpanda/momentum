@@ -256,6 +256,25 @@ export function parseScope(value: unknown): RunScope | null {
       peopleContext)
   )
     return null;
+  const priorArtifact =
+    record.priorArtifact && typeof record.priorArtifact === "object"
+      ? (record.priorArtifact as Record<string, unknown>)
+      : null;
+  if (
+    priorArtifact &&
+    (typeof priorArtifact.runId !== "string" ||
+      !UUID_V4.test(priorArtifact.runId) ||
+      typeof priorArtifact.checksum !== "string" ||
+      !SHA256.test(priorArtifact.checksum) ||
+      typeof priorArtifact.body !== "string" ||
+      Buffer.byteLength(priorArtifact.body, "utf8") > 65_536)
+  )
+    return null;
+  if (
+    priorArtifact &&
+    digest(String(priorArtifact.body)) !== String(priorArtifact.checksum).toLowerCase()
+  )
+    return null;
   const movement =
     record.movement && typeof record.movement === "object"
       ? (record.movement as Record<string, unknown>)
@@ -317,6 +336,15 @@ export function parseScope(value: unknown): RunScope | null {
     companion: companion(record.companion),
     ...(guideSources ? { guideSources } : {}),
     ...(peopleContext ? { peopleContext } : {}),
+    ...(priorArtifact
+      ? {
+          priorArtifact: {
+            runId: String(priorArtifact.runId).toLowerCase(),
+            checksum: String(priorArtifact.checksum),
+            body: String(priorArtifact.body),
+          },
+        }
+      : {}),
     ...(isMovementLiveRunKind(kind) && movement
       ? {
           movement: {

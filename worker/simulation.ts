@@ -64,6 +64,8 @@ export function simulatedArtifact(scope: RunScope) {
   }
   if (scope.revisionNote)
     lines.push("", `Revision note: ${scope.revisionNote}`);
+  if (scope.priorArtifact)
+    lines.push("", "## Previous draft", "", scope.priorArtifact.body);
 
   const body = `${lines.join("\n")}\n`;
   return { body, checksum: createHash("sha256").update(body).digest("hex") };
