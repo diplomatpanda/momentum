@@ -17,8 +17,17 @@ test.describe("Runs history", () => {
     await expect(
       views.getByRole("link", { name: "Needs review" }),
     ).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("combobox", { name: "Status" })).toHaveCount(0);
+    await page.goto("/runs?lane=review&status=completed");
+    await expect(page).toHaveURL(/\/runs\?lane=review&status=completed$/);
+    await expect(page.getByRole("combobox", { name: "Status" })).toHaveCount(0);
+    await expect(
+      page
+        .getByRole("navigation", { name: "Run views" })
+        .getByRole("link", { name: "History" }),
+    ).toHaveAttribute("href", "/runs?lane=history&status=completed");
     await views.getByRole("link", { name: "History" }).click();
-    await expect(page).toHaveURL(/\/runs\?lane=history$/);
+    await expect(page).toHaveURL(/\/runs\?lane=history&status=completed$/);
     await expect(views.getByRole("link", { name: "History" })).toHaveAttribute(
       "aria-current",
       "page",
@@ -119,6 +128,88 @@ test("opens canonical Library review and the preserved earlier attempt", async (
     expect((await request.get("/api/runs/" + previous)).ok()).toBeTruthy();
   } finally {
     await sql`DELETE FROM content_items WHERE id=${itemId}`;
+    await sql.end();
+  }
+});
+
+test("keeps review results and pagination stable across the legacy status query", async ({
+  page,
+  baseURL,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "desktop" ||
+      !baseURL ||
+      new URL(baseURL).hostname !== "127.0.0.1" ||
+      !process.env.TEST_DATABASE_URL ||
+      process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
+    "Use a disposable local database.",
+  );
+  const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 1 });
+  const agentId = crypto.randomUUID();
+  const templateId = `review-pagination-${agentId}`;
+  const itemIds: string[] = [];
+  const runIds: string[] = [];
+  try {
+    await sql`INSERT INTO agents(id,template_id,name,role,purpose,enabled)
+      VALUES(${agentId},${templateId},${`Review pagination ${agentId.slice(0, 6)}`},'Test companion','Synthetic pagination fixture',false)`;
+    for (let index = 0; index < 26; index += 1) {
+      const itemId = crypto.randomUUID();
+      const runId = crypto.randomUUID();
+      itemIds.push(itemId);
+      runIds.push(runId);
+      await sql`INSERT INTO content_items(id,request_id,kind,title,body,captured_at,created_at,updated_at)
+        VALUES(${itemId},${crypto.randomUUID()},'Note',${`Review page ${index + 1}`},'Synthetic review item',now(),now(),now())`;
+      await sql`INSERT INTO agent_runs(id,agent_id,request_id,scenario,status,scope,adapter_id,
+        model,run_kind,content_item_id,review_state,finished_at)
+        VALUES(${runId},${agentId},${crypto.randomUUID()},'draft','completed','{}','opencode-go',
+        'opencode-go/deepseek-v4.1-flash','library_enrichment',${itemId},'pending',now())`;
+    }
+    const agentFilter = `agentId=${agentId}`;
+    const cleanPath = `/runs?lane=review&${agentFilter}&harnessId=opencode-go`;
+    const legacyPath = `/runs?lane=review&status=completed&${agentFilter}&harnessId=opencode-go`;
+    await page.goto(cleanPath);
+    await expect(page.locator(".runs-count")).toHaveText("26 runs");
+    const firstPage = await page.getByRole("listitem").allTextContents();
+    await expect(
+      page.getByRole("link", { name: "Older runs" }),
+    ).toHaveAttribute(
+      "href",
+      `/runs?lane=review&${agentFilter}&harnessId=opencode-go&page=2`,
+    );
+    await page.getByRole("link", { name: "Older runs" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(
+        `/runs\\?lane=review&${agentFilter}&harnessId=opencode-go&page=2$`,
+      ),
+    );
+    await expect(page.locator(".runs-count")).toHaveText("26 runs · Page 2");
+    const cleanSecondPage = await page.getByRole("listitem").allTextContents();
+    await page.goto(legacyPath);
+    await expect(page.locator(".runs-count")).toHaveText("26 runs");
+    expect(await page.getByRole("listitem").allTextContents()).toEqual(
+      firstPage,
+    );
+    await expect(
+      page.getByRole("link", { name: "Older runs" }),
+    ).toHaveAttribute(
+      "href",
+      `/runs?lane=review&${agentFilter}&harnessId=opencode-go&page=2`,
+    );
+    await page.getByRole("link", { name: "Older runs" }).click();
+    await expect(page).toHaveURL(
+      new RegExp(
+        `/runs\\?lane=review&${agentFilter}&harnessId=opencode-go&page=2$`,
+      ),
+    );
+    await expect(page.locator(".runs-count")).toHaveText("26 runs · Page 2");
+    expect(await page.getByRole("listitem").allTextContents()).toEqual(
+      cleanSecondPage,
+    );
+    await expect(page.getByRole("combobox", { name: "Status" })).toHaveCount(0);
+  } finally {
+    await sql`DELETE FROM agent_runs WHERE id IN ${sql(runIds)}`;
+    await sql`DELETE FROM content_items WHERE id IN ${sql(itemIds)}`;
+    await sql`DELETE FROM agents WHERE id=${agentId}`;
     await sql.end();
   }
 });
