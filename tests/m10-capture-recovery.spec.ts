@@ -35,6 +35,11 @@ async function outboxCount(page: Page) {
   return (await outboxRecords(page)).length;
 }
 
+async function openCapture(page: Page) {
+  await page.getByRole("button", { name: "Capture", exact: true }).click();
+  return page.getByRole("dialog", { name: "Quick capture" });
+}
+
 async function successfulLibraryResponse(
   route: import("@playwright/test").Route,
   body = "capture draft",
@@ -73,36 +78,36 @@ test.describe("M10 capture recovery", () => {
       return successfulLibraryResponse(route);
     });
 
-    await page.goto("/capture");
-    const liveStatus = page.getByRole("status");
-    const initialStatus = await liveStatus.elementHandle();
+    await page.goto("/?capture=1");
     await page
       .getByLabel("What did you find?")
       .fill("draft with an invalid ack");
-    await page.getByRole("button", { name: "Save to Library" }).click();
+    await page.getByRole("button", { name: "Note", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
     );
 
     response = "invalid";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await expect(page.getByRole("status")).toContainText(
-      "Library has not confirmed the save",
-    );
-    expect(await outboxCount(page)).toBe(1);
-    await expect(page.getByLabel("What did you find?")).toHaveValue(
-      "draft with an invalid ack",
-    );
+    await expect.poll(() => requestIds.length).toBe(2);
+    expect(await outboxRecords(page)).toMatchObject([
+      { text: "draft with an invalid ack", status: "pending" },
+    ]);
+    await expect(
+      page.getByRole("link", { name: "Open saved item" }),
+    ).toHaveCount(0);
 
     response = "valid";
-    await page.getByRole("button", { name: "Retry save" }).click();
-    await expect(page.getByRole("status")).toContainText("Saved to Library");
-    expect(
-      await liveStatus.evaluate(
-        (node, initial) => node === initial,
-        initialStatus,
-      ),
-    ).toBe(true);
+    const dialog = await openCapture(page);
+    await dialog.getByText("Queued captures (1)", { exact: true }).click();
+    await dialog.getByRole("button", { name: "Retry sync" }).click();
+    await expect(
+      dialog.getByText("Queued captures", { exact: false }),
+    ).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(
+      page.getByRole("link", { name: "Open saved item" }),
+    ).toBeVisible();
     expect(await outboxCount(page)).toBe(0);
     expect(requestIds).toHaveLength(3);
     expect(new Set(requestIds).size).toBe(1);
@@ -121,12 +126,12 @@ test.describe("M10 capture recovery", () => {
         });
       });
 
-      await page.goto("/capture");
+      await page.goto("/?capture=1");
       await page.getByLabel("What did you find?").fill(`retained ${status}`);
-      await page.getByRole("button", { name: "Save to Library" }).click();
+      await page.getByRole("button", { name: "Note", exact: true }).click();
       await expect(
-        page.locator(".standalone-capture").getByRole("alert"),
-      ).toContainText("The draft is still on this device");
+        page.getByRole("dialog", { name: "Quick capture" }).getByRole("alert"),
+      ).toContainText(`fixture ${status}`);
       expect(await outboxCount(page)).toBe(1);
       await expect(page.getByLabel("What did you find?")).toHaveValue(
         `retained ${status}`,
@@ -150,29 +155,28 @@ test.describe("M10 capture recovery", () => {
       return successfulLibraryResponse(route, "edited after rejection");
     });
 
-    await page.goto("/capture");
+    await page.goto("/?capture=1");
     await page.getByLabel("What did you find?").fill("rejected draft");
-    await page.getByRole("button", { name: "Save to Library" }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Capture was rejected",
-    );
+    await page.getByRole("button", { name: "Note", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Quick capture" });
+    await expect(dialog.getByRole("alert")).toContainText("Edit the draft");
     expect(await outboxRecords(page)).toMatchObject([
       { status: "rejected", text: "rejected draft" },
     ]);
 
     await page.reload();
-    await expect(page.getByRole("status")).toContainText(
-      "Edit the draft and save again",
+    await expect(dialog.getByLabel("What did you find?")).toHaveValue(
+      "rejected draft",
     );
     expect(posts).toBe(1);
-    await page.getByRole("button", { name: "Save to Library" }).click();
+    await page.getByRole("button", { name: "Note", exact: true }).click();
     await expect(
-      page.locator(".standalone-capture").getByRole("alert"),
-    ).toContainText("Edit the rejected draft");
+      page.getByRole("dialog", { name: "Quick capture" }).getByRole("alert"),
+    ).toContainText("Edit the draft");
     expect(posts).toBe(1);
 
     await page.getByLabel("What did you find?").fill("edited after rejection");
-    await page.getByRole("button", { name: "Save to Library" }).click();
+    await page.getByRole("button", { name: "Note", exact: true }).click();
     await expect(page.getByRole("status")).toContainText("Saved to Library");
     expect(posts).toBe(2);
     expect(await outboxCount(page)).toBe(0);
@@ -182,7 +186,11 @@ test.describe("M10 capture recovery", () => {
     page,
     context,
   }) => {
-    await page.goto("/capture");
+    await page.goto("/");
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await expect
+      .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller))
+      .toBe(true);
     const shareId = crypto.randomUUID();
     await page.evaluate(
       (id) =>
@@ -335,9 +343,9 @@ test.describe("M10 capture recovery", () => {
       return successfulLibraryResponse(route, payload.text);
     });
 
-    await page.goto("/capture");
+    await page.goto("/?capture=1");
     await page.getByLabel("What did you find?").fill("old queued draft");
-    await page.getByRole("button", { name: "Save to Library" }).click();
+    await page.getByRole("button", { name: "Note", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
     );
@@ -345,25 +353,25 @@ test.describe("M10 capture recovery", () => {
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     try {
       await started;
+      await openCapture(page);
       await page.getByLabel("What did you find?").fill("newer complete draft");
-      await page.getByRole("button", { name: "Details", exact: true }).click();
-      await page.getByLabel("Why it matters").fill("new context");
+      await page.getByLabel("Context (optional)").fill("new context");
     } finally {
       releaseReplay();
     }
-    await expect(page.getByRole("status")).toContainText(
-      "Saved queued captures to Library",
-    );
+    await expect.poll(() => outboxCount(page)).toBe(0);
     await expect(page.getByLabel("What did you find?")).toHaveValue(
       "newer complete draft",
     );
-    await expect(page.getByLabel("Why it matters")).toHaveValue("new context");
+    await expect(page.getByLabel("Context (optional)")).toHaveValue(
+      "new context",
+    );
     await expect(
-      page.getByRole("button", { name: "Save to Library" }),
+      page.getByRole("button", { name: "Note", exact: true }),
     ).toBeEnabled();
     expect(await outboxCount(page)).toBe(0);
 
-    await page.getByRole("button", { name: "Save to Library" }).click();
+    await page.getByRole("button", { name: "Note", exact: true }).click();
     await expect(page.getByRole("status")).toContainText("Saved to Library");
     expect(requestIds).toHaveLength(3);
     expect(requestIds[0]).toBe(requestIds[1]);
@@ -414,7 +422,7 @@ test.describe("M10 capture recovery", () => {
   test("loads an opaque share draft, queues it offline, and restores it after reload", async ({
     page,
   }) => {
-    await page.goto("/capture");
+    await page.goto("/?capture=1");
     await page.evaluate(() => navigator.serviceWorker.ready);
     await expect
       .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller))
@@ -507,9 +515,9 @@ test.describe("M10 capture recovery", () => {
       return route.fulfill({ response });
     });
 
-    await page.goto("/capture");
+    await page.goto("/?capture=1");
     await page.getByLabel("What did you find?").fill(draft);
-    await page.getByRole("button", { name: "Save to Library" }).click();
+    await page.getByRole("button", { name: "Note", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
     );
@@ -517,9 +525,9 @@ test.describe("M10 capture recovery", () => {
     expect(await outboxCount(page)).toBe(1);
 
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await expect(page.getByRole("status")).toContainText(
-      "Saved queued captures to Library",
-    );
+    await expect(
+      page.getByRole("link", { name: "Open saved item" }),
+    ).toBeVisible();
     expect(await outboxCount(page)).toBe(0);
     expect(committed).toEqual([201, 200]);
     expect(requestIds[0]).toBe(requestIds[1]);
@@ -527,7 +535,9 @@ test.describe("M10 capture recovery", () => {
     expect((await active.json()).items).toMatchObject([{ body: draft }]);
 
     await page.getByRole("button", { name: "Undo" }).click();
-    await expect(page.getByRole("status")).toContainText("Capture archived");
+    await expect(
+      page.getByRole("link", { name: "Open saved item" }),
+    ).toHaveCount(0);
     const archived = await request.get("/api/library", {
       params: { q: draft, status: "archived" },
     });

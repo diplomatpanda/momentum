@@ -4,9 +4,11 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Momentum",
     short_name: "Momentum",
+    // Keep the installed app identity stable while the dashboard becomes the launch screen.
+    id: "/capture",
     description:
       "A calm private workspace for saved things, projects, and quests.",
-    start_url: "/capture",
+    start_url: "/",
     scope: "/",
     display: "standalone",
     background_color: "#0c0f20",

@@ -68,28 +68,31 @@ test.describe("quick capture draft recovery", () => {
     ).toHaveValue("");
   });
 
-  test("keeps ordinary standalone drafts separate from share drafts", async ({
+  test("keeps Quick Capture drafts separate from share drafts", async ({
     page,
   }) => {
     await page.goto("/capture");
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("button", { name: "Capture", exact: true }).click();
     const input = page.getByLabel("What did you find?");
-    await input.fill("ordinary standalone draft");
+    await input.fill("ordinary Quick Capture draft");
     await page.reload();
     await expect(page.getByLabel("What did you find?")).toHaveValue(
-      "ordinary standalone draft",
+      "ordinary Quick Capture draft",
     );
     await page.goto(
       "/share?title=Shared&text=Shared%20draft&url=https%3A%2F%2Fexample.test%2Fshared",
     );
     await expect(page.getByLabel("What did you find?")).toHaveValue("");
-    await page.goto("/capture");
+    await page.goto("/?capture=1");
     await expect(page.getByLabel("What did you find?")).toHaveValue(
-      "ordinary standalone draft",
+      "ordinary Quick Capture draft",
     );
   });
 });
 
-test("a late save acknowledgement protects a newer draft across both capture surfaces", async ({
+test("a late save acknowledgement protects a newer draft in another tab", async ({
   context,
   page,
 }) => {
@@ -121,8 +124,10 @@ test("a late save acknowledgement protects a newer draft across both capture sur
       },
     });
   });
-  const standalone = await context.newPage();
-  await standalone.goto("/capture");
+  const secondTab = await context.newPage();
+  await secondTab.goto("/?capture=1");
+  const newerInput = secondTab.getByLabel("What did you find?");
+  await expect(newerInput).toBeVisible();
   await page.goto("/");
   await page
     .getByRole("button", { name: "Capture", exact: true })
@@ -132,19 +137,17 @@ test("a late save acknowledgement protects a newer draft across both capture sur
   await input.fill("First note");
   await page.getByRole("button", { name: "Note", exact: true }).click();
   await pending;
-  const newerInput = standalone.getByLabel("What did you find?");
   await newerInput.fill("Second unfinished note");
   finish();
   await expect(
     page.getByRole("link", { name: "Open saved item" }),
   ).toBeVisible();
   await expect(newerInput).toHaveValue("Second unfinished note");
-  await page.goto("/capture");
+  await page.goto("/?capture=1");
   await expect(page.getByLabel("What did you find?")).toHaveValue(
     "Second unfinished note",
   );
-  await page.getByRole("button", { name: "Details", exact: true }).click();
-  await page.getByRole("button", { name: "Discard draft" }).click();
+  await input.clear();
   await page.reload();
   await expect(input).toHaveValue("");
   expect(posts).toBe(1);

@@ -2,6 +2,8 @@ import { captureSizeError } from "./capture-contract";
 import {
   discardRejectedCapture,
   listCaptureOutbox,
+  queuedCaptureNotice,
+  retryCaptureFromOutbox,
   submitCapture,
   type CaptureLibraryItem,
 } from "./capture-outbox";
@@ -13,6 +15,7 @@ import type {
 import {
   discardRejectedTask,
   listTaskOutbox,
+  retryTaskFromOutbox,
   submitTaskCapture,
 } from "./task-outbox";
 import {
@@ -27,11 +30,11 @@ export type QuickCaptureReceipt = {
   libraryVersion?: number;
 };
 
-export type FailedQuickCapture = RejectedQuickCapture & {
+export type QueuedQuickCapture = RejectedQuickCapture & {
   text: string;
   context: string;
   message: string;
-  status: "rejected" | "conflict";
+  status: "pending" | "rejected" | "conflict";
 };
 
 export function libraryCaptureReceipt(
@@ -74,53 +77,65 @@ export function quickCapturePayload(
   return { title, notes };
 }
 
-export async function listFailedQuickCaptures(): Promise<FailedQuickCapture[]> {
+export async function listQueuedQuickCaptures(): Promise<QueuedQuickCapture[]> {
   const [library, tasks, workspace] = await Promise.allSettled([
     listCaptureOutbox(),
     listTaskOutbox(),
     listWorkspaceCaptureOutbox(),
   ]);
-  const failures: FailedQuickCapture[] = [];
+  const records: QueuedQuickCapture[] = [];
   if (library.status === "fulfilled") {
     for (const item of library.value) {
-      if (item.quickCapture && item.status !== "pending")
-        failures.push({
-          type: item.kind === "Review" ? "review" : "note",
-          requestId: item.requestId,
-          text: item.text,
-          context: item.context ?? "",
-          status: item.status,
-          message: item.lastError ?? "Could not sync this capture.",
-        });
+      records.push({
+        type: item.kind === "Review" ? "review" : "note",
+        requestId: item.requestId,
+        text: item.text,
+        context: item.context ?? "",
+        status: item.status,
+        message:
+          item.status === "pending"
+            ? queuedCaptureNotice
+            : (item.lastError ?? "Could not sync this capture."),
+      });
     }
   }
   if (tasks.status === "fulfilled") {
     for (const item of tasks.value) {
-      if (item.quickCapture && item.status !== "pending")
-        failures.push({
-          type: "task",
-          requestId: item.requestId,
-          text: item.title,
-          context: item.notes ?? "",
-          status: item.status,
-          message: item.lastError ?? "Could not sync this task.",
-        });
+      records.push({
+        type: "task",
+        requestId: item.requestId,
+        text: item.title,
+        context: item.notes ?? "",
+        status: item.status,
+        message:
+          item.status === "pending"
+            ? queuedCaptureNotice
+            : (item.lastError ?? "Could not sync this task."),
+      });
     }
   }
   if (workspace.status === "fulfilled") {
     for (const item of workspace.value) {
-      if (item.status !== "pending")
-        failures.push({
-          type: item.type,
-          requestId: item.requestId,
-          text: item.title,
-          context: item.notes ?? "",
-          status: item.status,
-          message: item.lastError ?? "Could not sync this capture.",
-        });
+      records.push({
+        type: item.type,
+        requestId: item.requestId,
+        text: item.title,
+        context: item.notes ?? "",
+        status: item.status,
+        message:
+          item.status === "pending"
+            ? queuedCaptureNotice
+            : (item.lastError ?? "Could not sync this capture."),
+      });
     }
   }
-  return failures;
+  return records;
+}
+
+export async function resetQuickCaptureConflict(item: QueuedQuickCapture) {
+  if (item.status !== "conflict") return;
+  if (libraryType(item.type)) await retryCaptureFromOutbox(item.requestId);
+  if (item.type === "task") await retryTaskFromOutbox(item.requestId);
 }
 
 export async function saveQuickCapture(

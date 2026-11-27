@@ -1,14 +1,8 @@
 /* Only the stateless offline documents and their assets belong in this cache.
  * Android's POST share target stores an opaque draft in IndexedDB. */
 const CACHE_PREFIX = "momentum-capture-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v6`;
-const TASK_CAPTURE_DOCUMENT = "/capture?type=task";
-const SHELL_DOCUMENTS = [
-  "/capture",
-  TASK_CAPTURE_DOCUMENT,
-  "/share",
-  "/offline",
-];
+const CACHE_NAME = `${CACHE_PREFIX}v7`;
+const SHELL_DOCUMENTS = ["/share", "/offline"];
 const SHELL_ASSETS = [
   "/manifest.webmanifest",
   "/icons/momentum-192.png",
@@ -204,34 +198,52 @@ self.addEventListener("fetch", (event) => {
     request.method === "GET" &&
     request.mode === "navigate" &&
     url.origin === self.location.origin &&
-    SHELL_DOCUMENTS.includes(url.pathname)
+    ["/", "/capture", ...SHELL_DOCUMENTS].includes(url.pathname)
   ) {
     const network = fetch(request);
-    const cachePath =
-      url.pathname === "/capture" && url.searchParams.get("type") === "task"
-        ? TASK_CAPTURE_DOCUMENT
-        : url.pathname;
-    if (!url.search || url.pathname + url.search === TASK_CAPTURE_DOCUMENT) {
+    if (SHELL_DOCUMENTS.includes(url.pathname) && !url.search) {
       // Keep the last usable document if an app build changes static assets
       // without changing worker code. Use this cache handle through activation.
       const copy = network.then((response) => response.clone());
       event.waitUntil(
         Promise.all([caches.open(CACHE_NAME), copy])
           .then(([cache, response]) =>
-            refreshDocument(cache, cachePath, response),
+            refreshDocument(cache, url.pathname, response),
           )
           .catch(() => undefined),
       );
     }
     event.respondWith(
-      network.catch(
-        async () =>
-          (await caches.match(cachePath, { cacheName: CACHE_NAME })) ??
-          new Response(
-            "Open Momentum while connected once before using it offline.",
-            { status: 503 },
-          ),
-      ),
+      network.catch(async () => {
+        if (SHELL_DOCUMENTS.includes(url.pathname))
+          return (
+            (await caches.match(url.pathname, {
+              cacheName: CACHE_NAME,
+              ignoreSearch: true,
+            })) ??
+            new Response(
+              "Open Momentum while connected once before using it offline.",
+              {
+                status: 503,
+              },
+            )
+          );
+        const legacyType =
+          url.pathname === "/capture" ? url.searchParams.get("type") : null;
+        const capture =
+          url.searchParams.get("capture") ??
+          (legacyType === "task" || legacyType === "review"
+            ? legacyType
+            : null);
+        const query =
+          capture === "1" || capture === "task" || capture === "review"
+            ? `?capture=${capture}`
+            : "";
+        return Response.redirect(
+          new URL(`/offline${query}`, self.location.origin),
+          307,
+        );
+      }),
     );
     return;
   }

@@ -28,8 +28,10 @@ async function clearOutbox(page: Page) {
 }
 
 async function openTaskCapture(page: Page) {
-  await page.goto(fixture.url("/capture?type=task"));
-  await expect(page.getByLabel("Task title")).toBeVisible();
+  await page.goto(fixture.url("/?capture=task"));
+  await expect(
+    page.getByRole("dialog", { name: "Quick capture" }),
+  ).toBeVisible();
 }
 
 async function taskRows(page: Page) {
@@ -141,12 +143,12 @@ test("saves a task and exposes its receipt", async ({ page }) => {
     await route.fulfill({ status: 201, json: { task: taskResponse } });
   });
   await openTaskCapture(page);
-  await page.getByLabel("Task title").fill(taskResponse.title);
-  await expect(page.getByRole("button", { name: "Save task" })).toBeEnabled();
-  await page.getByRole("button", { name: "Details" }).click();
-  await page.getByLabel("Notes (optional)").fill(taskResponse.notes);
-  await page.getByRole("button", { name: "Save task" }).click();
-  await expect(page.getByRole("status")).toContainText("Task saved.");
+  await page.getByLabel("What did you find?").fill(taskResponse.title);
+  await expect(
+    page.getByRole("button", { name: "Task", exact: true }),
+  ).toBeEnabled();
+  await page.getByLabel("Context (optional)").fill(taskResponse.notes);
+  await page.getByRole("button", { name: "Task", exact: true }).click();
   await expect(page.getByRole("link", { name: "Open task" })).toHaveAttribute(
     "href",
     `/tasks/${taskResponse.id}`,
@@ -168,14 +170,14 @@ test("keeps a task queued when a successful response is malformed", async ({
     await route.fulfill({ status: 201, json: { task: taskResponse } });
   });
   await openTaskCapture(page);
-  await page.getByLabel("Task title").fill(taskResponse.title);
-  await page.getByRole("button", { name: "Save task" }).click();
+  await page.getByLabel("What did you find?").fill(taskResponse.title);
+  await page.getByRole("button", { name: "Task", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Queued on this device");
   expect(await taskRows(page)).toMatchObject([
     { title: taskResponse.title, status: "pending" },
   ]);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await expect(page.getByRole("status")).toContainText("Queued task saved.");
+  await expect(page.getByRole("link", { name: "Open task" })).toBeVisible();
   expect(await taskRows(page)).toEqual([]);
 });
 
@@ -196,19 +198,21 @@ test("reopens a rejected task draft and replaces it after editing", async ({
     await route.fulfill({ status: 201, json: { task: taskResponse } });
   });
   await openTaskCapture(page);
-  await page.getByLabel("Task title").fill("Rejected task draft");
-  await page.getByRole("button", { name: "Save task" }).click();
-  await expect(page.getByRole("status")).toContainText("Title needs revision.");
+  await page.getByLabel("What did you find?").fill("Rejected task draft");
+  await page.getByRole("button", { name: "Task", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Quick capture" }).getByRole("alert"),
+  ).toContainText("Title needs revision.");
   expect(await taskRows(page)).toMatchObject([
     { title: "Rejected task draft", status: "rejected" },
   ]);
   await page.reload({ waitUntil: "domcontentloaded" });
-  await expect(page.getByLabel("Task title")).toHaveValue(
+  await expect(page.getByLabel("What did you find?")).toHaveValue(
     "Rejected task draft",
   );
-  await page.getByLabel("Task title").fill(taskResponse.title);
-  await page.getByRole("button", { name: "Save task" }).click();
-  await expect(page.getByRole("status")).toContainText("Task saved.");
+  await page.getByLabel("What did you find?").fill(taskResponse.title);
+  await page.getByRole("button", { name: "Task", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Open task" })).toBeVisible();
   expect(await taskRows(page)).toEqual([]);
 });
 
@@ -233,9 +237,12 @@ test("replays a task after a lost response and survives an offline reload", asyn
     });
     await navigator.serviceWorker.ready;
   });
+  await expect
+    .poll(() => page.evaluate(() => !!navigator.serviceWorker.controller))
+    .toBe(true);
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByLabel("Task title").fill(taskResponse.title);
-  await page.getByRole("button", { name: "Save task" }).click();
+  await page.getByLabel("What did you find?").fill(taskResponse.title);
+  await page.getByRole("button", { name: "Task", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Queued on this device");
   expect(await taskRows(page)).toMatchObject([
     { title: taskResponse.title, status: "pending" },
@@ -244,15 +251,21 @@ test("replays a task after a lost response and survives an offline reload", asyn
   await context.setOffline(true);
   try {
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.getByLabel("Task title")).toHaveValue(taskResponse.title);
+    await expect(
+      page.getByRole("heading", { name: "Offline copies", level: 1 }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Capture", exact: true }).click();
+    await page.getByText("Queued captures (1)", { exact: true }).click();
+    await expect(page.getByText("Task · " + taskResponse.title)).toBeVisible();
     expect(await taskRows(page)).toMatchObject([
       { title: taskResponse.title, status: "pending" },
     ]);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
   } finally {
     await context.setOffline(false);
   }
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await expect(page.getByRole("status")).toContainText("Queued task saved.");
+  await expect(page.getByRole("link", { name: "Open task" })).toBeVisible();
   expect(await taskRows(page)).toEqual([]);
   expect(attempts).toBeGreaterThanOrEqual(2);
 });
@@ -269,8 +282,8 @@ test("syncs a queued task after moving to another screen", async ({ page }) => {
     await route.fulfill({ status: 201, json: { task: taskResponse } });
   });
   await openTaskCapture(page);
-  await page.getByLabel("Task title").fill(taskResponse.title);
-  await page.getByRole("button", { name: "Save task" }).click();
+  await page.getByLabel("What did you find?").fill(taskResponse.title);
+  await page.getByRole("button", { name: "Task", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Queued on this device");
   expect(await taskRows(page)).toMatchObject([
     { title: taskResponse.title, status: "pending" },
@@ -309,9 +322,9 @@ test("keeps pre-existing Library outbox rows on the Library path", async ({
     await route.fulfill({ status: 201, json: { task: taskResponse } });
   });
   await openTaskCapture(page);
-  await page.getByLabel("Task title").fill(taskResponse.title);
-  await page.getByRole("button", { name: "Save task" }).click();
-  await expect(page.getByRole("status")).toContainText("Task saved.");
+  await page.getByLabel("What did you find?").fill(taskResponse.title);
+  await page.getByRole("button", { name: "Task", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Open task" })).toBeVisible();
   await expect.poll(() => libraryRequests.length).toBe(1);
   expect(libraryRequests[0]).toMatchObject({
     requestId: "88888888-8888-4888-8888-888888888888",
@@ -335,8 +348,8 @@ test("upgrades a legacy v1 Library row while adding a durable Task row", async (
     await route.abort("internetdisconnected");
   });
   await openTaskCapture(page);
-  await page.getByLabel("Task title").fill(taskResponse.title);
-  await page.getByRole("button", { name: "Save task" }).click();
+  await page.getByLabel("What did you find?").fill(taskResponse.title);
+  await page.getByRole("button", { name: "Task", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("Queued on this device");
   const records = await page.evaluate(
     () =>

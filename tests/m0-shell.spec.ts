@@ -22,7 +22,6 @@ const workspaceRoutes = [
   "/movement/review",
   "/crew",
   "/runs",
-  "/capture",
   "/offline",
   "/share",
 ];

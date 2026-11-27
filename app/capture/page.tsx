@@ -1,7 +1,4 @@
-import { StandaloneCapture } from "../../components/standalone-capture";
-
-export const dynamic = "force-dynamic";
-export const metadata = { title: "Momentum · Capture" };
+import { redirect } from "next/navigation";
 
 export default async function CapturePage({
   searchParams,
@@ -9,10 +6,5 @@ export default async function CapturePage({
   searchParams: Promise<{ type?: string | string[] }>;
 }) {
   const { type } = await searchParams;
-  return (
-    <StandaloneCapture
-      initialReview={type === "review"}
-      initialTask={type === "task"}
-    />
-  );
+  redirect(type === "task" || type === "review" ? `/?capture=${type}` : "/");
 }

@@ -19,12 +19,33 @@ async function outboxCount(page: import("@playwright/test").Page) {
   );
 }
 
+async function outboxRecords(page: import("@playwright/test").Page) {
+  return page.evaluate(
+    () =>
+      new Promise<unknown[]>((resolve, reject) => {
+        const request = indexedDB.open("momentum-capture-outbox");
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const database = request.result;
+          const transaction = database.transaction("captures", "readonly");
+          const read = transaction.objectStore("captures").getAll();
+          read.onerror = () => reject(read.error);
+          read.onsuccess = () => {
+            resolve(read.result);
+            database.close();
+          };
+        };
+      }),
+  );
+}
+
 test.describe("M5 durable capture shell", () => {
   test("manifest exposes an Android POST share target", async ({ request }) => {
     const response = await request.get("/manifest.webmanifest");
     expect(response.ok()).toBeTruthy();
     const manifest = await response.json();
-    expect(manifest.start_url).toBe("/capture");
+    expect(manifest.start_url).toBe("/");
+    expect(manifest.id).toBe("/capture");
     expect(manifest.share_target).toMatchObject({
       action: "/share",
       method: "POST",
@@ -38,35 +59,41 @@ test.describe("M5 durable capture shell", () => {
     const worker = await (await request.get("/service-worker.js")).text();
     expect(worker).toContain('indexedDB.open("momentum-share-drafts"');
     expect(worker).toContain("/share?draft=");
+    expect(worker).toContain('const SHELL_DOCUMENTS = ["/share", "/offline"]');
+    expect(worker).not.toContain("const TASK_CAPTURE_DOCUMENT");
     expect(worker).not.toContain('params.set("text"');
   });
 
   test("keeps an exact draft in IndexedDB when the API is unavailable", async ({
     page,
   }) => {
-    await page.goto("/capture");
+    await page.goto("/?capture=1");
     await page.route("**/api/library", (route) => route.abort());
     const draft =
       "https://example.test/a?one=1&two=2\nremember this exact line";
     await page.getByLabel("What did you find?").fill(draft);
-    await page.getByRole("button", { name: "Save to Library" }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Queued on this device",
-    );
+    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await expect(
+      page.getByText("Queued on this device", { exact: false }).first(),
+    ).toBeVisible();
     expect(await outboxCount(page)).toBe(1);
     await page.reload();
-    expect(await outboxCount(page)).toBe(1);
-    await expect(page.getByLabel("What did you find?")).toHaveValue(draft);
+    expect(await outboxRecords(page)).toMatchObject([
+      { text: draft, status: "pending" },
+    ]);
   });
 
   test("removes a queued request only after the Library acknowledges it", async ({
     page,
   }) => {
-    await page.goto("/capture");
+    await page.goto("/");
+    let attempts = 0;
     await page.route("**/api/library**", (route) => {
       if (route.request().method() === "PATCH") {
         return route.fulfill({ status: 200, body: "{}" });
       }
+      attempts += 1;
+      if (attempts === 1) return route.abort();
       return route.fulfill({
         status: 201,
         contentType: "application/json",
@@ -82,12 +109,25 @@ test.describe("M5 durable capture shell", () => {
         }),
       });
     });
+    await page
+      .getByRole("button", { name: "Capture", exact: true })
+      .first()
+      .click();
     await page.getByLabel("What did you find?").fill("a queued draft");
-    await page.getByRole("button", { name: "Save to Library" }).click();
-    await expect(page.getByRole("status")).toContainText("Saved to Library");
+    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await expect(
+      page.getByText("Queued on this device", { exact: false }).first(),
+    ).toBeVisible();
+    expect(await outboxRecords(page)).toMatchObject([
+      { text: "a queued draft", status: "pending" },
+    ]);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(
+      page.getByText("Saved to Library", { exact: true }).first(),
+    ).toBeVisible();
     expect(await outboxCount(page)).toBe(0);
     await page.getByRole("button", { name: "Undo" }).click();
-    await expect(page.getByRole("status")).toContainText("Capture archived");
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
   });
 
   test("prefills a share draft without saving it", async ({ page }) => {
@@ -108,7 +148,7 @@ test.describe("M5 durable capture shell", () => {
   test("browser share protocol stores the body behind an opaque draft id", async ({
     page,
   }) => {
-    await page.goto("/capture");
+    await page.goto("/");
     await page.evaluate(() => navigator.serviceWorker?.ready);
     await page.reload();
     const redirect = await page.evaluate(async () => {
@@ -152,13 +192,12 @@ test.describe("M5 durable capture shell", () => {
       { width: 1440, height: 900 },
     ]) {
       await page.setViewportSize(viewport);
-      await page.goto("/capture");
-      await expect(page.locator(".crumb strong")).toHaveText("Capture");
+      await page.goto("/");
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBeLessThanOrEqual(viewport.width);
       await expect(
-        page.getByRole("button", { name: "Save to Library" }),
+        page.getByRole("button", { name: "Capture", exact: true }).first(),
       ).toBeVisible();
     }
   });
@@ -166,24 +205,62 @@ test.describe("M5 durable capture shell", () => {
   test("offline reload keeps the capture form interactive", async ({
     page,
   }) => {
-    await page.goto("/capture");
+    await page.goto("/");
+    await page
+      .getByRole("button", { name: "Capture", exact: true })
+      .first()
+      .click();
     await page.getByLabel("What did you find?").fill("warmup");
     await expect(
-      page.getByRole("button", { name: "Save to Library" }),
+      page.getByRole("button", { name: "Note", exact: true }),
     ).toBeEnabled();
     await page.evaluate(() => navigator.serviceWorker?.ready);
     await page.context().setOffline(true);
     await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(
+      page.getByRole("heading", { name: "Offline copies", level: 1 }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Capture", exact: true }).click();
     await expect(page.getByLabel("What did you find?")).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Save to Library" }),
+      page.getByRole("button", { name: "Note", exact: true }),
     ).toBeVisible();
     await page.getByLabel("What did you find?").fill("typed while offline");
-    await page.getByRole("button", { name: "Save to Library" }).click();
+    await page.getByRole("button", { name: "Note", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
     );
     expect(await outboxCount(page)).toBe(1);
     await page.context().setOffline(false);
+  });
+
+  test("offline legacy capture launch falls back to the cached dashboard shell", async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/");
+    await page.evaluate(() => navigator.serviceWorker?.ready);
+    await context.setOffline(true);
+    try {
+      const response = await page.goto("/capture?type=task", {
+        waitUntil: "domcontentloaded",
+      });
+      expect(response?.ok()).toBe(true);
+      expect(response?.fromServiceWorker()).toBe(true);
+      await expect(page).toHaveURL(/\/offline$/);
+      await expect(
+        page.getByRole("dialog", { name: "Quick capture" }),
+      ).toBeVisible();
+      await expect(
+        page
+          .getByRole("dialog", { name: "Quick capture" })
+          .getByRole("button", {
+            name: "Task",
+            exact: true,
+          }),
+      ).toBeVisible();
+    } finally {
+      await context.setOffline(false);
+    }
   });
 });

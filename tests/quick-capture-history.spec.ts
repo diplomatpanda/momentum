@@ -1,5 +1,37 @@
 import { expect, test } from "@playwright/test";
 
+test("legacy capture links land on Hideout and typed links open one dialog entry", async ({
+  page,
+}) => {
+  await page.goto("/capture");
+  await expect(page).toHaveURL(/\/$/);
+  await expect(
+    page.getByRole("heading", { name: "Hideout", exact: true }),
+  ).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Quick capture" });
+  await expect(dialog).toHaveCount(0);
+
+  for (const [type, label] of [
+    ["task", "Task"],
+    ["review", "Review"],
+  ]) {
+    await page.goto(`/capture?type=${type}`);
+    await expect(dialog.getByLabel("What did you find?")).toBeFocused();
+    await expect(
+      dialog.getByRole("button", { name: label, exact: true }),
+    ).toHaveClass("primary-button");
+    await expect(page).toHaveURL(/\/$/);
+    await page.goBack();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(/\/$/);
+    await page.goForward();
+    await expect(dialog).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(/\/$/);
+  }
+});
+
 test("Capture is one history entry across reload, Back, Forward and dismissal", async ({
   page,
 }) => {
