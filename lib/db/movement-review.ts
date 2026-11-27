@@ -147,6 +147,27 @@ function mapContentItem(row: Row): ContentItem {
   };
 }
 
+async function resolveConversionSource(
+  tx: Sql,
+  current: MovementReviewItem,
+  now: string,
+) {
+  let sourceContentItemId = current.canonicalSourceItemId;
+  if (!sourceContentItemId) {
+    sourceContentItemId = crypto.randomUUID();
+    await tx`INSERT INTO content_items (id,owner_key,request_id,kind,title,body,status,captured_at,created_at,updated_at,version)
+      VALUES (${sourceContentItemId},${OWNER},${crypto.randomUUID()},'Note',${current.title},${current.body},'active',${now},${now},${now},1)`;
+  }
+  const sourceKind =
+    await tx`SELECT kind FROM content_items WHERE owner_key=${OWNER} AND id=${sourceContentItemId} FOR UPDATE`;
+  if (!sourceKind[0] || asText(sourceKind[0].kind) === "Review")
+    throw new WorkspaceError(
+      "A conversion source must be a non-Review Library item.",
+      409,
+    );
+  return sourceContentItemId;
+}
+
 const itemSelect = (tx: Sql) => tx`
   SELECT r.id,r.content_item_id,r.canonical_source_item_id,r.source_id,r.source_checksum,r.source_version,r.occurrence_key,
          COALESCE(m.position,r.position) AS position,r.position AS source_position,
@@ -502,19 +523,11 @@ export async function dispatchMovementReviewAction(input: {
         await tx`INSERT INTO movement_review_conversions (id,owner_key,review_item_id,target_kind,target_id,source_content_item_id) VALUES (${crypto.randomUUID()},${OWNER},${current.id},'note',${id},${id})`;
         target = { kind: "note", id };
       } else if (targetKind === "project") {
-        let sourceContentItemId = current.canonicalSourceItemId;
-        if (!sourceContentItemId) {
-          sourceContentItemId = crypto.randomUUID();
-          await tx`INSERT INTO content_items (id,owner_key,request_id,kind,title,body,status,captured_at,created_at,updated_at,version)
-            VALUES (${sourceContentItemId},${OWNER},${crypto.randomUUID()},'Note',${current.title},${current.body},'active',${now},${now},${now},1)`;
-        }
-        const sourceKind =
-          await tx`SELECT kind FROM content_items WHERE owner_key=${OWNER} AND id=${sourceContentItemId} FOR UPDATE`;
-        if (!sourceKind[0] || asText(sourceKind[0].kind) === "Review")
-          throw new WorkspaceError(
-            "A conversion source must be a non-Review Library item.",
-            409,
-          );
+        const sourceContentItemId = await resolveConversionSource(
+          tx,
+          current,
+          now,
+        );
         const created = await insertProjectTx(tx as WorkspaceTx, {
           requestId: crypto.randomUUID(),
           name: input.title?.trim() || current.title,
@@ -529,19 +542,11 @@ export async function dispatchMovementReviewAction(input: {
           linked: true,
         });
       } else {
-        let sourceContentItemId = current.canonicalSourceItemId;
-        if (!sourceContentItemId) {
-          sourceContentItemId = crypto.randomUUID();
-          await tx`INSERT INTO content_items (id,owner_key,request_id,kind,title,body,status,captured_at,created_at,updated_at,version)
-            VALUES (${sourceContentItemId},${OWNER},${crypto.randomUUID()},'Note',${current.title},${current.body},'active',${now},${now},${now},1)`;
-        }
-        const sourceKind =
-          await tx`SELECT kind FROM content_items WHERE owner_key=${OWNER} AND id=${sourceContentItemId} FOR UPDATE`;
-        if (!sourceKind[0] || asText(sourceKind[0].kind) === "Review")
-          throw new WorkspaceError(
-            "A conversion source must be a non-Review Library item.",
-            409,
-          );
+        const sourceContentItemId = await resolveConversionSource(
+          tx,
+          current,
+          now,
+        );
         const created = await insertQuestTx(tx as WorkspaceTx, {
           requestId: crypto.randomUUID(),
           title: input.title?.trim() || current.title,

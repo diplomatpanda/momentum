@@ -22,7 +22,9 @@ test("Review commands replay, fence stale decisions, and preserve canonical outp
   expect(original.kind).toBe("Note");
 
   const libraryIds = [original.id];
-  let questId: string | undefined;
+  const questIds: string[] = [];
+  const projectIds: string[] = [];
+  let capturedReviewTitle: string | undefined;
   try {
     const send = await request.post(`/api/library/${original.id}/review`, {
       data: { requestId: randomUUID() },
@@ -118,9 +120,69 @@ test("Review commands replay, fence stale decisions, and preserve canonical outp
     const created = await request.post(commandPath, { data: convert });
     expect(created.ok()).toBe(true);
     const receipt = await created.json();
-    questId = receipt.target.id;
+    questIds.push(receipt.target.id);
     const replay = await request.post(commandPath, { data: convert });
     expect(await replay.json()).toEqual(receipt);
+
+    const projectTitle = `Project made from ${title}`;
+    const projectConvert = {
+      requestId: randomUUID(),
+      itemId: reviewId,
+      itemVersion: (await item()).version,
+      action: "convert",
+      targetKind: "project",
+      title: projectTitle,
+    };
+    const projectCreated = await request.post(commandPath, {
+      data: projectConvert,
+    });
+    expect(projectCreated.ok()).toBe(true);
+    const projectReceipt = await projectCreated.json();
+    expect(projectReceipt.target.kind).toBe("project");
+    projectIds.push(projectReceipt.target.id);
+    const projectReplay = await request.post(commandPath, {
+      data: projectConvert,
+    });
+    expect(await projectReplay.json()).toEqual(projectReceipt);
+
+    capturedReviewTitle = `Captured Review ${randomUUID()}`;
+    const capturedResponse = await request.post("/api/library", {
+      data: {
+        requestId: randomUUID(),
+        text: capturedReviewTitle,
+        kind: "Review",
+      },
+    });
+    expect(capturedResponse.status()).toBe(201);
+    const captured = (await capturedResponse.json()).item;
+    libraryIds.push(captured.id);
+    const capturedReviewResponse = await request.get(
+      "/api/movement/review?item=" + encodeURIComponent(captured.id),
+    );
+    expect(capturedReviewResponse.ok()).toBe(true);
+    const capturedReview = (await capturedReviewResponse.json()).items[0];
+    expect(capturedReview.canonicalSourceItemId).toBeNull();
+    const capturedDetailPath = `/api/movement/review/${capturedReview.id}`;
+    const capturedCommandPath = capturedDetailPath + "/actions";
+    const missingSourceConvert = {
+      requestId: randomUUID(),
+      itemId: capturedReview.id,
+      itemVersion: capturedReview.version,
+      action: "convert",
+      targetKind: "quest",
+      title: `Task made from ${capturedReviewTitle}`,
+    };
+    const missingSourceCreated = await request.post(capturedCommandPath, {
+      data: missingSourceConvert,
+    });
+    expect(missingSourceCreated.ok()).toBe(true);
+    const missingSourceReceipt = await missingSourceCreated.json();
+    expect(missingSourceReceipt.target.kind).toBe("quest");
+    questIds.push(missingSourceReceipt.target.id);
+    const missingSourceReplay = await request.post(capturedCommandPath, {
+      data: missingSourceConvert,
+    });
+    expect(await missingSourceReplay.json()).toEqual(missingSourceReceipt);
 
     const archive = await request.post(commandPath, {
       data: {
@@ -171,14 +233,47 @@ test("Review commands replay, fence stale decisions, and preserve canonical outp
       });
       expect(archived.ok()).toBe(true);
     }
-    if (questId) {
+    for (const questId of questIds) {
       const path = `/api/quests/${questId}`;
       const current = await request.get(path);
+      if (!current.ok()) continue;
       const { quest } = await current.json();
+      if (quest.status === "done") continue;
       const finished = await request.patch(path, {
         data: { version: quest.version, status: "done", blockedReason: null },
       });
       expect(finished.ok()).toBe(true);
+    }
+    for (const projectId of projectIds) {
+      const path = `/api/projects/${projectId}`;
+      const current = await request.get(path);
+      if (!current.ok()) continue;
+      const { project } = await current.json();
+      if (project.state === "archived") continue;
+      const archived = await request.patch(path, {
+        data: { version: project.version, state: "archived" },
+      });
+      expect(archived.ok()).toBe(true);
+    }
+    if (capturedReviewTitle) {
+      const notes = await request.get(
+        "/api/search?" +
+          new URLSearchParams({ q: capturedReviewTitle, type: "note" }),
+      );
+      if (notes.ok()) {
+        const { library: noteResults } = await notes.json();
+        for (const note of noteResults) {
+          if (note.status !== "active") continue;
+          const path = `/api/library/${note.id}`;
+          const current = await request.get(path);
+          expect(current.ok()).toBe(true);
+          const { item: saved } = await current.json();
+          const archived = await request.patch(path, {
+            data: { version: saved.version, status: "archived" },
+          });
+          expect(archived.ok()).toBe(true);
+        }
+      }
     }
   }
 });
