@@ -24,7 +24,7 @@ function reference(row: Row): LibraryReference {
 
 async function lockLibraryItem(tx: Tx, itemId: string) {
   const item =
-    await tx`SELECT id,title,status,kind FROM content_items WHERE id=${itemId} FOR UPDATE`;
+    await tx`SELECT id,title,status,kind,version FROM content_items WHERE id=${itemId} FOR UPDATE`;
   if (!item[0]) throw new WorkspaceError("Library item not found.", 404);
   return item[0];
 }
