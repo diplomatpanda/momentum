@@ -80,7 +80,7 @@ Open **Quests** to switch between the Task board, quest groups, projects, and Po
 
 Use **Capture → New task** to record a task with optional notes. If you are offline, the task stays queued on this device until Momentum can confirm it was saved. Use **Make task** on a Library item to create a task with a source link.
 
-Use the **Weekly list** on Hideout to add and reorder tasks and quests. Save the list explicitly. You can carry forward earlier selections without changing the prior week.
+Use **Edit week** on Hideout to add, reorder, and carry forward tasks and quests, then save the list. On Hideout, select **Done** on a task or expand a quest to work through its member tasks. Expand a companion card to review its proposal or result.
 
 From a project, use **Save checkpoint** to keep your last decision and next action. Resume shows those notes, recent project events, and a ready or in-progress task. Use **Resume project** to return a paused project to Active.
 
@@ -102,8 +102,7 @@ The [OpenCode runner guide](ops/opencode/README.md) covers local inference and t
 
 Open **More → Review**, then choose **Open guide**. In Guide, choose the saved records that should
 support an answer. In Briefing, review the facts that should be summarized.
-Hideout's **Local briefing** refresh still reads only the workspace. In
-Coordinator, describe the goal and choose where proposed work would go.
+In Coordinator, describe the goal and choose where proposed work would go.
 
 Review the exact selected text and OpenCode destination before sending.
 Accepted briefings remain in Movement history and show when a source has

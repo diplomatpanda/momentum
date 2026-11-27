@@ -611,17 +611,18 @@ async function resume(
       data: { version: activeAgain.version, state: "active" },
     });
     expect(activeResponse.ok()).toBeTruthy();
-    await page.goto("/");
-    await expect(
-      page.getByRole("link", { name: "Resume", exact: true }),
-    ).toBeVisible();
+    await page.goto(`/quests/projects/${project.id}`);
+    const nextTask = page
+      .getByRole("region", { name: "Resume", exact: true })
+      .getByRole("link", { name: candidate.title, exact: true });
+    await expect(nextTask).toBeVisible();
     await beginMeasurement(page);
-    const hideoutStarted = performance.now();
-    await page.getByRole("link", { name: "Resume", exact: true }).click();
+    const activeResumeStarted = performance.now();
+    await nextTask.click();
     await expect(page).toHaveURL(new RegExp(`/tasks/${candidate.id}$`));
-    const hideoutMetric = await readMeasurement(
+    const activeResumeMetric = await readMeasurement(
       page,
-      performance.now() - hideoutStarted,
+      performance.now() - activeResumeStarted,
     );
     await request.patch(`/api/projects/${project.id}`, {
       data: {
@@ -632,7 +633,6 @@ async function resume(
         state: "paused",
       },
     });
-    const currentSegments = hideoutMetric;
     await page.goto(`/quests/projects/${project.id}`);
     const resumeRegion = page.getByRole("region", {
       name: "Resume",
@@ -701,7 +701,7 @@ async function resume(
     );
     metric.conflictRecoveries = 1;
     metric.segments.staleCheckpointRecovery = conflictMetric;
-    metric.segments.hideoutToLastQuest = currentSegments;
+    metric.segments.activeProjectToTask = activeResumeMetric;
     return metric;
   } finally {
     await archiveProject(request, project.id);

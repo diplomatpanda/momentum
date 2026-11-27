@@ -1,10 +1,5 @@
-import { AxeBuilder } from "@axe-core/playwright";
-import {
-  expect,
-  test,
-  type APIRequestContext,
-  type Page,
-} from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { createJiti } from "jiti";
 import { isLocalTestTarget } from "./local-test-target";
 
 type LibraryItem = {
@@ -75,20 +70,49 @@ type DecisionPayload = {
   decision: "kept" | "snoozed" | "dismissed";
 };
 
-async function captureDecisionPayload(page: Page): Promise<DecisionPayload> {
-  let payload: DecisionPayload | null = null;
-  await page.route("**/api/hideout/relevance", async (route) => {
-    payload = route.request().postDataJSON() as DecisionPayload;
-    await route.abort();
+function loadRelevanceDal() {
+  const jiti = createJiti(__filename, {
+    alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
   });
-  await page.goto("/");
-  const card = page.getByRole("region", { name: "A saved source may help" });
-  await expect(card).toBeVisible();
-  await card.getByRole("button", { name: "Dismiss", exact: true }).click();
-  await expect.poll(() => payload).not.toBeNull();
-  await page.unroute("**/api/hideout/relevance");
-  if (!payload) throw new Error("Decision request was not captured.");
-  return payload;
+  return Promise.all([
+    jiti.import<typeof import("../lib/db/client")>("../lib/db/client.ts"),
+    jiti.import<typeof import("../lib/db/hideout-selection")>(
+      "../lib/db/hideout-selection.ts",
+    ),
+    jiti.import<typeof import("../lib/db/discover")>("../lib/db/discover.ts"),
+    jiti.import<typeof import("../lib/db/relevance")>("../lib/db/relevance.ts"),
+  ]);
+}
+
+async function captureDecisionPayload(): Promise<DecisionPayload> {
+  const [
+    { getDb },
+    { loadNext },
+    { selectDiscoverItem },
+    { loadRelevanceSuggestion },
+  ] = await loadRelevanceDal();
+  const { sql } = getDb();
+  const suggestion = await sql.begin(
+    "isolation level repeatable read read only",
+    async (tx) => {
+      const next = await loadNext(tx);
+      const currentDiscover = await selectDiscoverItem(
+        tx,
+        next?.projectId ?? null,
+      );
+      return loadRelevanceSuggestion(tx, currentDiscover?.id ?? null);
+    },
+  );
+  expect(suggestion).not.toBeNull();
+  if (!suggestion) throw new Error("No current relevance signal was found.");
+  return {
+    signalId: suggestion.id,
+    evidenceFingerprint: suggestion.evidenceFingerprint,
+    sourceItemId: suggestion.sourceItemId,
+    sourceItemVersion: suggestion.sourceItemVersion,
+    requestId: crypto.randomUUID(),
+    decision: "dismissed",
+  };
 }
 
 async function createSignalFixture(request: APIRequestContext) {
@@ -197,33 +221,6 @@ async function finishQuest(request: APIRequestContext, quest: Quest) {
   });
 }
 
-async function expectConnectionSurface(
-  page: Page,
-  source: LibraryItem,
-  projectId: string,
-) {
-  const card = page.getByRole("region", { name: "A saved source may help" });
-  await expect(card).toBeVisible();
-  await expect(
-    page.locator(".connection-suggestion, .library-suggestion"),
-  ).toHaveCount(1);
-  await expect(card.locator(".connection-evidence a")).toHaveCount(2);
-  await expect(
-    card.getByRole("link", { name: "Open", exact: true }),
-  ).toHaveAttribute("href", `/library/${source.id}`);
-  const evidenceLinks = card.locator(".connection-evidence a");
-  await expect(evidenceLinks.filter({ hasText: source.title })).toHaveAttribute(
-    "href",
-    `/library/${source.id}`,
-  );
-  await expect(
-    evidenceLinks.filter({ hasText: "Project activity" }),
-  ).toHaveAttribute("href", `/quests/projects/${projectId}#activity`);
-  for (const name of ["Keep", "Snooze", "Dismiss"])
-    await expect(card.getByRole("button", { name, exact: true })).toBeVisible();
-  return card;
-}
-
 test.describe("M19-02 Hideout timely connection", () => {
   test.beforeEach(async ({ baseURL }) => {
     test.skip(
@@ -237,172 +234,12 @@ test.describe("M19-02 Hideout timely connection", () => {
     );
   });
 
-  test("keeps one evidence-linked slot quiet after keyboard or touch decisions", async ({
-    page,
-    request,
-  }, testInfo) => {
-    let first = await capture(request, "M19 linked source one");
-    let second = await capture(request, "M19 linked source two");
-    const firstProject = await createActiveProject(request);
-    const secondProject = await createActiveProject(request);
-    const unrelated = await capture(request, "M19 unrelated Library fallback");
-    const createdNext = await request.post("/api/quests", {
-      data: {
-        title: "M19 standalone next quest",
-        requestId: crypto.randomUUID(),
-      },
-    });
-    expect(createdNext.status()).toBe(201);
-    const nextQuest = (await createdNext.json()).quest as Quest;
-    let nextVersion = nextQuest.version;
-    try {
-      await link(request, first.id, firstProject.id);
-      await link(request, second.id, secondProject.id);
-      const startedNext = await request.patch(`/api/quests/${nextQuest.id}`, {
-        data: { version: nextVersion, status: "in_progress" },
-      });
-      expect(startedNext.status()).toBe(200);
-      nextVersion = ((await startedNext.json()).quest as Quest).version;
-      await page.addInitScript(() => {
-        Object.defineProperty(globalThis.crypto, "randomUUID", {
-          value: undefined,
-          configurable: true,
-        });
-      });
-      await page.emulateMedia({ reducedMotion: "reduce" });
-
-      await page.goto("/");
-      let card = page.getByRole("region", { name: "A saved source may help" });
-      await expect(card).toBeVisible();
-      const selectedHref = await card
-        .locator('.connection-evidence a[href^="/library/"]')
-        .getAttribute("href");
-      const selected = [first, second].find(
-        (item) => `/library/${item.id}` === selectedHref,
-      );
-      expect(selected).toBeTruthy();
-      const other = selected?.id === first.id ? second : first;
-      const selectedProject =
-        selected?.id === first.id ? firstProject : secondProject;
-      const otherProject =
-        selected?.id === first.id ? secondProject : firstProject;
-      card = await expectConnectionSurface(page, selected!, selectedProject.id);
-      await test.step("Keep the suggestion usable at narrow widths with reduced motion", async () => {
-        const viewport = await page.evaluate(() => ({
-          width: innerWidth,
-          height: innerHeight,
-        }));
-        for (const width of [320, 393, 768, 1024, 1440]) {
-          await page.setViewportSize({ width, height: viewport.height });
-          await expect(card).toBeVisible();
-          await expect
-            .poll(() =>
-              page.evaluate(() => document.documentElement.scrollWidth),
-            )
-            .toBeLessThanOrEqual(width);
-        }
-        await page.setViewportSize({ width: 320, height: viewport.height });
-        await card.getByRole("link", { name: "Open", exact: true }).focus();
-        await page.keyboard.press("Tab");
-        const keep = card.getByRole("button", { name: "Keep", exact: true });
-        await expect(keep).toBeFocused();
-        await expect(keep).toHaveCSS("outline-style", "solid");
-        await expect(keep).not.toHaveCSS("outline-width", "0px");
-        expect(
-          await keep.evaluate((button) => {
-            const style = getComputedStyle(button);
-            return (
-              matchMedia("(prefers-reduced-motion: reduce)").matches &&
-              [style.transitionDuration, style.animationDuration].every(
-                (durations) =>
-                  durations.split(",").every((value) => {
-                    const duration = Number.parseFloat(value);
-                    return value.trim().endsWith("ms")
-                      ? duration <= 1
-                      : duration <= 0.001;
-                  }),
-              )
-            );
-          }),
-        ).toBe(true);
-        const { violations } = await new AxeBuilder({ page })
-          .include(".connection-suggestion")
-          .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-          .analyze();
-        expect(violations.map(({ id }) => id)).toEqual([]);
-        await page.setViewportSize(viewport);
-      });
-      const expectUnrelatedFallback = async () => {
-        await expect(page.locator(".connection-suggestion")).toHaveCount(0);
-        const fallback = page.locator(".library-suggestion");
-        await expect(fallback).toHaveCount(1);
-        await expect(fallback.locator("a")).toHaveAttribute(
-          "href",
-          `/library/${unrelated.id}`,
-        );
-        await expect(fallback.locator("a")).toContainText(unrelated.title);
-      };
-
-      const useTouch = testInfo.project.name === "phone";
-      const applyDecision = async (name: "Dismiss" | "Snooze") => {
-        const button = card.getByRole("button", { name, exact: true });
-        await button.focus();
-        await expect(button).toBeFocused();
-        const submitted = page.waitForResponse(
-          (response) =>
-            response.url().endsWith("/api/hideout/relevance") &&
-            response.request().method() === "POST",
-        );
-        if (useTouch) await button.tap();
-        else await page.keyboard.press("Enter");
-        expect((await submitted).status()).toBe(200);
-      };
-      await applyDecision("Dismiss");
-      card = await expectConnectionSurface(page, other, otherProject.id);
-      await expect(
-        card.locator(`.connection-evidence a[href="/library/${selected!.id}"]`),
-      ).toHaveCount(0);
-      await expect(
-        card.getByRole("button", { name: "Snooze", exact: true }),
-      ).toBeEnabled();
-
-      await applyDecision("Dismiss");
-      await expect(page.locator(".connection-suggestion")).toHaveCount(0);
-      await page.reload();
-      await expectUnrelatedFallback();
-
-      const current = (
-        await (await request.get(`/api/library/${selected!.id}`)).json()
-      ).item as LibraryItem;
-      const revised = await touchSource(request, current);
-      if (selected!.id === first.id) first = revised;
-      else second = revised;
-      await page.reload();
-      card = await expectConnectionSurface(page, revised, selectedProject.id);
-      await applyDecision("Snooze");
-      await expect(page.locator(".connection-suggestion")).toHaveCount(0);
-      await page.reload();
-      await expectUnrelatedFallback();
-    } finally {
-      const finishedNext = await request.patch(`/api/quests/${nextQuest.id}`, {
-        data: { version: nextVersion, status: "done" },
-      });
-      expect(finishedNext.status()).toBe(200);
-      await archiveItem(request, first);
-      await archiveItem(request, second);
-      await archiveItem(request, unrelated);
-      await archiveProject(request, firstProject);
-      await archiveProject(request, secondProject);
-    }
-  });
-
   test("accepts the exact canonical signal and replays only the exact receipt", async ({
-    page,
     request,
   }) => {
     const fixture = await createSignalFixture(request);
     try {
-      const payload = await captureDecisionPayload(page);
+      const payload = await captureDecisionPayload();
       const success = await request.post("/api/hideout/relevance", {
         data: payload,
       });
@@ -433,12 +270,11 @@ test.describe("M19-02 Hideout timely connection", () => {
   });
 
   test("rejects half-matching and stale-related-evidence decisions", async ({
-    page,
     request,
   }) => {
     const fixture = await createSignalFixture(request);
     try {
-      const halfMatching = await captureDecisionPayload(page);
+      const halfMatching = await captureDecisionPayload();
       expect(halfMatching.signalId).toBe(
         [
           "signal",
@@ -490,12 +326,11 @@ test.describe("M19-02 Hideout timely connection", () => {
   });
 
   test("binds quest version changes into stale related evidence", async ({
-    page,
     request,
   }) => {
     const fixture = await createQuestSignalFixture(request);
     try {
-      const payload = await captureDecisionPayload(page);
+      const payload = await captureDecisionPayload();
       expect(payload.sourceItemId).toBe(fixture.first.id);
       const changed = await request.patch(`/api/quests/${fixture.quest.id}`, {
         data: {
@@ -517,12 +352,11 @@ test.describe("M19-02 Hideout timely connection", () => {
   });
 
   test("binds project version changes into stale related evidence", async ({
-    page,
     request,
   }) => {
     const fixture = await createCheckpointSignalFixture(request);
     try {
-      const payload = await captureDecisionPayload(page);
+      const payload = await captureDecisionPayload();
       expect(payload.sourceItemId).toBe(fixture.first.id);
       const changed = await request.patch(
         `/api/projects/${fixture.project.id}`,
@@ -541,105 +375,6 @@ test.describe("M19-02 Hideout timely connection", () => {
         data: payload,
       });
       expect(stale.status()).toBe(409);
-    } finally {
-      await archiveItem(request, fixture.first);
-      await archiveItem(request, fixture.second);
-      await archiveItem(request, fixture.discover);
-      await archiveProject(request, fixture.project);
-    }
-  });
-
-  test("re-evaluates a saved decision after related quest evidence changes", async ({
-    page,
-    request,
-  }) => {
-    const fixture = await createQuestSignalFixture(request);
-    try {
-      const payload = await captureDecisionPayload(page);
-      expect(payload.sourceItemId).toBe(fixture.first.id);
-      expect(payload.sourceItemVersion).toBe(fixture.first.version);
-      const saved = await request.post("/api/hideout/relevance", {
-        data: payload,
-      });
-      expect(saved.status()).toBe(200);
-      await page.reload();
-      await expect(page.locator(".connection-suggestion")).toHaveCount(0);
-
-      const changed = await request.patch(`/api/quests/${fixture.quest.id}`, {
-        data: {
-          version: fixture.quest.version,
-          notes: "Changed related evidence without changing the source.",
-        },
-      });
-      expect(changed.status()).toBe(200);
-      const source = (
-        await (await request.get(`/api/library/${fixture.first.id}`)).json()
-      ).item as LibraryItem;
-      expect(source.version).toBe(payload.sourceItemVersion);
-
-      await page.reload();
-      const card = page.getByRole("region", {
-        name: "A saved source may help",
-      });
-      await expect(card).toBeVisible();
-      await expect(
-        card.locator(
-          `.connection-evidence a[href="/library/${fixture.first.id}"]`,
-        ),
-      ).toHaveCount(1);
-    } finally {
-      await finishQuest(request, fixture.quest);
-      await archiveItem(request, fixture.first);
-      await archiveItem(request, fixture.second);
-      await archiveItem(request, fixture.discover);
-    }
-  });
-
-  test("re-evaluates a saved decision after related project evidence changes", async ({
-    page,
-    request,
-  }) => {
-    const fixture = await createCheckpointSignalFixture(request);
-    try {
-      const payload = await captureDecisionPayload(page);
-      expect(payload.sourceItemId).toBe(fixture.first.id);
-      expect(payload.sourceItemVersion).toBe(fixture.first.version);
-      const saved = await request.post("/api/hideout/relevance", {
-        data: payload,
-      });
-      expect(saved.status()).toBe(200);
-      await page.reload();
-      await expect(page.locator(".connection-suggestion")).toHaveCount(0);
-
-      const changed = await request.patch(
-        `/api/projects/${fixture.project.id}`,
-        {
-          data: {
-            version: fixture.project.version,
-            checkpoint: {
-              lastDecision:
-                "Changed related evidence without changing the source.",
-              nextAction: "Review related source.",
-            },
-          },
-        },
-      );
-      expect(changed.status()).toBe(200);
-      const source = (
-        await (await request.get(`/api/library/${fixture.first.id}`)).json()
-      ).item as LibraryItem;
-      expect(source.version).toBe(payload.sourceItemVersion);
-
-      await page.reload();
-      const card = page.getByRole("region", {
-        name: "A saved source may help",
-      });
-      await expect(card).toBeVisible();
-      await expect(
-        card.locator(
-          `.connection-evidence a[href="/library/${fixture.first.id}"]`,
-        ),
-      ).toHaveCount(1);
     } finally {
       await archiveItem(request, fixture.first);
       await archiveItem(request, fixture.second);

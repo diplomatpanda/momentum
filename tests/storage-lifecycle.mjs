@@ -485,6 +485,20 @@ test(
         400,
       );
 
+      const weeklyDate = "2040-05-07";
+      const savedWeek = await fetch(
+        base + "/api/weekly-shortlist?date=" + weeklyDate,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Origin: base },
+          body: JSON.stringify({
+            expectedVersion: 0,
+            items: [{ kind: "task", id: quest.id }],
+          }),
+        },
+      );
+      assert.equal(savedWeek.status, 200);
+
       await stopWeb();
       await startWeb(url.href);
       const reopened = await (
@@ -522,144 +536,19 @@ test(
         false,
       );
 
-      async function patch(path, fields) {
-        const response = await fetch(base + path, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json", Origin: base },
-          body: JSON.stringify(fields),
-        });
-        assert.equal(response.status, 200);
-        return response.json();
-      }
-      async function homeSection(label) {
-        const response = await fetch(base);
-        assert.ok(response.ok);
-        const html = await response.text();
-        const section = html
-          .split(`aria-labelledby="${label}"`)[1]
-          ?.split("</section>")[0];
-        assert.ok(section, `Hideout must show ${label}`);
-        return section;
-      }
-      await patch(`/api/quests/${quest.id}`, {
-        version: quest.version,
-        status: "in_progress",
-      });
-      const { quest: review } = await create("/api/quests", {
-        title: "A quest in review",
-        projectId: project.id,
-      });
-      await patch(`/api/quests/${review.id}`, {
-        version: review.version,
-        status: "review",
-      });
-      const { quest: blocked } = await create("/api/quests", {
-        title: "A blocked quest",
-        projectId: project.id,
-        blockedReason: "Waiting for a source",
-      });
-      const [{ id: blockedAgentId }] =
-        await control`SELECT id FROM agents WHERE template_id='scout'`;
-      const blockedOlderRun = randomUUID();
-      const blockedLatestRun = randomUUID();
-      await control`INSERT INTO agent_runs
-        (id, quest_id, agent_id, request_id, scenario, status, scope, error_message, created_at, updated_at)
-        VALUES
-        (${blockedOlderRun}, ${blocked.id}, ${blockedAgentId}, ${randomUUID()}, 'draft', 'blocked', '{}'::jsonb,
-          'Older runner interruption', now() - interval '2 minutes', now() - interval '2 minutes'),
-        (${blockedLatestRun}, ${blocked.id}, ${blockedAgentId}, ${randomUUID()}, 'draft', 'blocked', '{}'::jsonb,
-          'Latest runner interruption', now() - interval '1 minute', now() - interval '1 minute')`;
-      const { quest: ready } = await create("/api/quests", {
-        title: "Another ready quest",
-        projectId: project.id,
-      });
-      const { quest: standalone } = await create("/api/quests", {
-        title: "Standalone ready quest",
-      });
-      const { quest: finalReady } = await create("/api/quests", {
-        title: "Final ready quest",
-        projectId: project.id,
-      });
-      await control`UPDATE quests SET updated_at = '2001-01-01T00:00:00Z' WHERE id = ${ready.id}`;
-      const { project: other } = await create("/api/projects", {
-        name: "Archived workspace",
-      });
-      const { quest: hidden } = await create("/api/quests", {
-        title: "Archived workspace quest",
-        projectId: other.id,
-      });
-      await patch(`/api/quests/${hidden.id}`, {
-        version: hidden.version,
-        status: "in_progress",
-      });
-      await patch(`/api/projects/${other.id}`, {
-        version: other.version,
-        state: "archived",
-      });
-      const { quest: converted } = await create(
-        `/api/library/${item.id}/quest`,
-        { title: "Converted Library source", projectId: project.id },
+      const hideout = await fetch(
+        base + "/api/hideout/work?date=" + weeklyDate,
       );
-      await patch(`/api/quests/${converted.id}`, {
-        version: converted.version,
-        status: "done",
-      });
-      const { item: recent } = await create("/api/library", {
-        text: "A newer unlinked item",
-      });
-
-      const next = await homeSection("next-quest-title");
-      assert.ok(next.includes(`/tasks/${quest.id}`));
-      const attention = await homeSection("at-camp-title");
-      assert.equal((attention.match(/class="activity-card"/g) ?? []).length, 3);
-      assert.ok(
-        attention.indexOf(`/tasks/${review.id}`) <
-          attention.indexOf(`/runs/${blockedLatestRun}`),
+      assert.equal(hideout.status, 200);
+      assert.equal(hideout.headers.get("cache-control"), "no-store");
+      const work = await hideout.json();
+      assert.equal(work.weekVersion, 1);
+      assert.deepEqual(
+        work.items.map(({ kind, id }) => ({ kind, id })),
+        [{ kind: "task", id: quest.id }],
       );
-      assert.ok(
-        attention.includes(`/tasks/${review.id}`) &&
-          attention.includes(`/runs/${blockedLatestRun}`) &&
-          !attention.includes(`/runs/${blockedOlderRun}`) &&
-          attention.includes("Latest runner interruption") &&
-          !attention.includes("Older runner interruption"),
-      );
-      assert.ok(attention.includes(`/tasks/${finalReady.id}`));
-      assert.ok(
-        !attention.includes(`/tasks/${quest.id}`) &&
-          !attention.includes(`/tasks/${ready.id}`),
-      );
-      const hideout = await (await fetch(base)).text();
-      assert.ok(hideout.includes("Linked to this project"));
-      assert.ok(hideout.includes(`/library/${item.id}`));
-      assert.ok(
-        hideout.includes('class="journey-count"') &&
-          hideout.includes("All milestones complete"),
-      );
-
-      await control`INSERT INTO agent_runs
-        (id, quest_id, agent_id, request_id, scenario, status, scope)
-        VALUES (${randomUUID()}, ${blocked.id}, ${blockedAgentId}, ${randomUUID()},
-          'draft', 'cancelled', '{}'::jsonb)`;
-      const afterRetry = await homeSection("at-camp-title");
-      assert.ok(afterRetry.includes(`/tasks/${blocked.id}`));
-      assert.ok(!afterRetry.includes(`/runs/${blockedLatestRun}`));
-
-      await patch(`/api/projects/${project.id}`, {
-        version: projectView.project.version,
-        state: "paused",
-      });
-      assert.ok(
-        (await homeSection("next-quest-title")).includes(
-          `/tasks/${standalone.id}`,
-        ),
-      );
-      // Weekly planning can still expose the paused task as a manual choice.
-      assert.ok(
-        !(await homeSection("at-camp-title")).includes(`/tasks/${quest.id}`),
-      );
-      const pausedHideout = await (await fetch(base)).text();
-      assert.ok(pausedHideout.includes("Recently captured"));
-      assert.ok(pausedHideout.includes(`/library/${recent.id}`));
+      assert.equal(work.items[0].project.id, project.id);
+      assert.deepEqual(work.agents, []);
 
       await stopWeb();
       const unavailable = new URL(url);
@@ -667,6 +556,10 @@ test(
       await startWeb(unavailable.href);
       assert.equal((await fetch(base + "/ready")).status, 503);
       assert.equal((await fetch(base + "/api/library")).status, 503);
+      assert.equal(
+        (await fetch(base + "/api/hideout/work?date=" + weeklyDate)).status,
+        503,
+      );
       const offline = await fetch(base + "/api/search?q=home%20lab");
       assert.equal(offline.status, 200);
       const results = await offline.json();

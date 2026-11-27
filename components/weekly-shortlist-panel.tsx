@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Workspace } from "../lib/workspace";
+import type { Task } from "../lib/workspace";
 import { SuccessToast, useSuccessToast } from "./success-toast";
 import {
   localCivilDate,
@@ -26,16 +26,20 @@ function sameRefs(left: WorkRef[], right: WorkRef[]) {
 }
 
 function itemHref(item: WeeklyWorkItem | WorkRef) {
-  return item.kind === "task"
-    ? `/quests/${item.id}`
-    : `/quests?group=${encodeURIComponent(item.id)}`;
+  return item.kind === "task" ? `/tasks/${item.id}` : `/quests/${item.id}`;
 }
 
 function itemLabel(item: WeeklyWorkItem) {
   return item.kind === "task" ? "Task" : "Quest";
 }
 
-export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
+export function WeeklyShortlistPanel({
+  tasks,
+  onSaved,
+}: {
+  tasks: Pick<Task, "id" | "title" | "status">[];
+  onSaved: () => void;
+}) {
   const [week, setWeek] = useState<WeeklyWeek | null>(null);
   const [previousWeek, setPreviousWeek] = useState<WeeklyWeek | null>(null);
   const [suggestions, setSuggestions] = useState<WeeklyWorkSuggestion[]>([]);
@@ -145,7 +149,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
     return () => window.clearTimeout(timer);
   }, [load]);
 
-  const addable = workspace.quests.filter(
+  const addable = tasks.filter(
     (task) =>
       !draft.some((item) => item.kind === "task" && item.id === task.id),
   );
@@ -174,11 +178,8 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
           kind: "task",
           id: ref.id,
           title:
-            workspace.quests.find((task) => task.id === ref.id)?.title ??
-            "Unknown task",
-          status:
-            workspace.quests.find((task) => task.id === ref.id)?.status ??
-            "ready",
+            tasks.find((task) => task.id === ref.id)?.title ?? "Unknown task",
+          status: tasks.find((task) => task.id === ref.id)?.status ?? "ready",
           project: null,
           source: null,
           followThrough: "remaining",
@@ -250,6 +251,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
       setPreviousWeek(body.previousWeek ?? previousWeek);
       applySaved(body.week, body.suggestions ?? []);
       showSuccess("Weekly list saved.");
+      onSaved();
     } catch (error) {
       setNotice(
         error instanceof Error
@@ -270,7 +272,6 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
 
   return (
     <section
-      id="weekly-shortlist"
       className="workspace-panel weekly-shortlist"
       aria-labelledby="weekly-shortlist-heading"
     >

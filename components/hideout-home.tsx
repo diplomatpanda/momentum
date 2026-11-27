@@ -1,306 +1,215 @@
 "use client";
 
-import Link from "next/link";
-import { useCamp } from "./camp";
-import { Avatar, CampIcon } from "./art";
+import { ChevronDown } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { HideoutWork, HideoutWorkItem } from "../lib/hideout-work";
+import { localCivilDate } from "../lib/weekly-shortlist";
+import type { Task } from "../lib/workspace";
+import { HideoutAgentCard, HideoutWorkCard } from "./hideout-work-card";
 import { ScreenHeading } from "./screens";
-import type { HideoutQuest, HideoutView } from "../lib/hideout";
-import type { AgentProfile } from "../lib/crew";
-import type { Workspace } from "../lib/workspace";
-import { runStatusLabel } from "../lib/runs";
-import { workspaceLabel } from "../lib/workspace";
-import { LocalBriefing } from "./local-briefing";
-import { ConnectionSuggestion } from "./connection-suggestion";
 import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
 
+const dateRange = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+function formatWeek(weekStart: string) {
+  const start = new Date(`${weekStart}T00:00:00Z`);
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 6);
+  return dateRange.formatRange(start, end);
+}
+
+function isComplete(item: HideoutWorkItem) {
+  return item.kind === "task"
+    ? item.status === "done" && item.agents.length === 0
+    : item.progress.total > 0 &&
+        item.progress.completed === item.progress.total &&
+        item.agentCount === 0;
+}
+
 export function HideoutHome({
-  view,
-  crew,
-  workspace,
+  taskChoices,
 }: {
-  view: HideoutView | null;
-  crew: AgentProfile[] | null;
-  workspace: Workspace | null;
+  taskChoices: Pick<Task, "id" | "title" | "status">[] | null;
 }) {
-  const { openCapture } = useCamp();
+  const router = useRouter();
+  const [work, setWork] = useState<HideoutWork | null>(null);
+  const [error, setError] = useState("");
+  const [editor, setEditor] = useState<"open" | "closed" | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const weekHeading = useRef<HTMLHeadingElement>(null);
+  const focusedCardControl = useRef<HTMLElement | null>(null);
+
+  const refresh = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      const response = await fetch(
+        `/api/hideout/work?date=${encodeURIComponent(localCivilDate())}`,
+        { cache: "no-store", signal: controller.signal },
+      );
+      if (!response.ok) throw new Error("This week could not be loaded.");
+      const next = (await response.json()) as HideoutWork;
+      if (controller.signal.aborted) return;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && list.current?.contains(active))
+        focusedCardControl.current = active;
+      setWork(next);
+      setError("");
+    } catch {
+      if (!controller.signal.aborted)
+        setError("This week could not be loaded. Try again.");
+    }
+  }, []);
+
+  useEffect(() => {
+    const refreshVisible = () => {
+      if (!document.hidden) void refresh();
+    };
+    const initial = window.setTimeout(refreshVisible, 0);
+    const interval = window.setInterval(refreshVisible, 15_000);
+    window.addEventListener("focus", refreshVisible);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      request.current?.abort();
+      window.clearTimeout(initial);
+      window.clearInterval(interval);
+      window.removeEventListener("focus", refreshVisible);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    const openWeeklyLink = () => {
+      if (window.location.hash === "#weekly-shortlist") setEditor("open");
+    };
+    const timer = window.setTimeout(openWeeklyLink, 0);
+    window.addEventListener("hashchange", openWeeklyLink);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("hashchange", openWeeklyLink);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const previous = focusedCardControl.current;
+    if (
+      previous &&
+      !previous.isConnected &&
+      document.activeElement === document.body
+    )
+      weekHeading.current?.focus();
+    focusedCardControl.current = null;
+  }, [work]);
+
+  const weeklyItems = work?.items ?? [];
+  const completed = weeklyItems.filter(isComplete);
+  const remaining = weeklyItems.filter((item) => !isComplete(item));
+  const unmatched = work?.agents ?? [];
+
   return (
     <>
       <ScreenHeading title="Hideout" />
-      {!view ? (
-        <section
-          className="section-block"
-          aria-labelledby="hideout-unavailable"
-        >
-          <div className="empty-note" role="status">
-            <strong id="hideout-unavailable">Workspace unavailable</strong>
-            <span>Reload to try again.</span>
-          </div>
-        </section>
-      ) : (
-        <div className="home-grid">
-          <div className="home-main">
-            {workspace && <WeeklyShortlistPanel workspace={workspace} />}
-            <NextQuest quest={view.next} onCapture={openCapture} />
-            <AttentionItems items={view.attention} />
-            <LocalBriefing briefing={view.briefing} />
-            {view.connectionSuggestion && (
-              <ConnectionSuggestion
-                key={view.connectionSuggestion.id}
-                suggestion={view.connectionSuggestion}
-              />
-            )}
-            {!view.connectionSuggestion && view.suggestion && (
-              <LibrarySuggestion suggestion={view.suggestion} />
-            )}
-          </div>
-          <aside className="home-rail">
-            <CrewSummary crew={crew} />
-            {view.trail && <MilestoneTrail trail={view.trail} />}
-          </aside>
-        </div>
-      )}
-    </>
-  );
-}
-
-function NextQuest({
-  quest,
-  onCapture,
-}: {
-  quest: HideoutQuest | null;
-  onCapture: () => void;
-}) {
-  return (
-    <section className="section-block" aria-labelledby="next-quest-title">
-      <div className="section-title">
-        <h2 id="next-quest-title">
-          <CampIcon name="flag" /> Next task
-        </h2>
-        <Link href="/quests">
-          All tasks <span aria-hidden="true">›</span>
-        </Link>
-      </div>
-      {quest ? (
-        <article className="next-quest-card">
+      <section className="hideout-work" aria-labelledby="this-week-heading">
+        <div className="hideout-week-heading">
           <div>
-            <div className="eyebrow">
-              {quest.projectName ?? "Standalone task"}
-            </div>
-            <h3>{quest.title}</h3>
-            <p>
-              {quest.estimateMinutes
-                ? quest.estimateMinutes + " minutes · "
-                : ""}
-              {workspaceLabel(quest.status)}
-            </p>
-            <p>
-              {quest.status === "in_progress"
-                ? "Most recently updated actionable task in progress."
-                : "Most recently updated ready task."}
-            </p>
+            <h2 ref={weekHeading} id="this-week-heading" tabIndex={-1}>
+              This week
+            </h2>
+            {work && <p>{formatWeek(work.weekStart)}</p>}
           </div>
-          <Link className="primary-button" href={"/tasks/" + quest.id}>
-            Resume
-          </Link>
-        </article>
-      ) : (
-        <article className="next-quest-card empty-state">
-          <div>
-            <h3>No task to resume</h3>
-            <p>Capture an idea or create a project to begin.</p>
-          </div>
-          <div className="dialog-actions">
-            <button
-              className="primary-button"
-              type="button"
-              onClick={onCapture}
-            >
-              Capture an idea
-            </button>
-            <Link className="secondary-button" href="/quests?new=project">
-              Create project
-            </Link>
-          </div>
-        </article>
-      )}
-    </section>
-  );
-}
-
-function AttentionItems({ items }: { items: HideoutQuest[] }) {
-  return (
-    <section className="section-block" aria-labelledby="at-camp-title">
-      <div className="section-title">
-        <h2 id="at-camp-title">
-          <CampIcon name="spark" /> At camp
-        </h2>
-        <div className="section-title-actions">
-          <span className="attention-pill">
-            {items.length > 0
-              ? `${items.length} ${items.length === 1 ? "item" : "items"}`
-              : "All clear"}
-          </span>
-          <Link href="/runs">
-            Runs <span aria-hidden="true">›</span>
-          </Link>
+          <button
+            type="button"
+            className="secondary-button"
+            aria-expanded={editor === "open"}
+            aria-controls="weekly-shortlist"
+            onClick={() => setEditor(editor === "open" ? "closed" : "open")}
+          >
+            {editor === "open" ? "Close editor" : "Edit week"}
+          </button>
         </div>
-      </div>
-      {items.length ? (
-        <div className="activity-grid">
-          {items.map((item) => (
-            <Link
-              className="activity-card"
-              href={
-                item.attentionRun
-                  ? "/runs/" + item.attentionRun.id
-                  : "/tasks/" + item.id
-              }
-              key={item.id}
-            >
-              <div className="activity-top">
-                <div>
-                  <h3>{item.title}</h3>
-                  <p>
-                    {item.attentionRun?.reason ??
-                      item.blockedReason ??
-                      item.projectName ??
-                      "Standalone task"}
-                  </p>
+        <div id="weekly-shortlist">
+          {editor && (
+            <div hidden={editor !== "open"}>
+              {taskChoices ? (
+                <WeeklyShortlistPanel tasks={taskChoices} onSaved={refresh} />
+              ) : (
+                <div className="hideout-work-message">
+                  <p role="alert">The list editor could not be loaded.</p>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => router.refresh()}
+                  >
+                    Try editor again
+                  </button>
                 </div>
-              </div>
-              <span className="status-pill">
-                {item.attentionRun?.kind === "approval"
-                  ? "Demo approval"
-                  : item.attentionRun?.kind === "review"
-                    ? "Review run"
-                    : item.attentionRun?.kind === "blocked"
-                      ? "Blocked run"
-                      : item.status === "review"
-                        ? "Review"
-                        : item.blockedReason
-                          ? "Blocked"
-                          : workspaceLabel(item.status)}
-              </span>
-            </Link>
-          ))}
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
-function CrewSummary({ crew }: { crew: AgentProfile[] | null }) {
-  return (
-    <section className="panel crew-summary">
-      <div className="section-title">
-        <h2>
-          <CampIcon name="crew" /> Crew
-        </h2>
-        <Link href="/crew">
-          Visit <span aria-hidden="true">›</span>
-        </Link>
-      </div>
-      {!crew && <p>Crew unavailable.</p>}
-      {crew && !crew.some((agent) => agent.enabled) && (
-        <p>No companions enabled.</p>
-      )}
-      {crew
-        ?.filter((agent) => agent.enabled)
-        .map(({ id, templateId, name, role, currentRun, connectionStatus }) => (
-          <div className="crew-row" key={id}>
-            <Avatar agent={templateId} size="sm" />
-            <div>
-              <strong>
-                <Link href={`/crew/${id}`}>{name}</Link>
-              </strong>
-              <span>{role}</span>
+              )}
             </div>
-            {currentRun ? (
-              <Link className="status-pill" href={`/runs/${currentRun.id}`}>
-                {runStatusLabel(currentRun.status)}
-              </Link>
-            ) : (
-              <span className="status-pill">
-                {connectionStatus === "available"
-                  ? "Runner available"
-                  : "Disconnected"}
-              </span>
-            )}
-          </div>
-        ))}
-    </section>
-  );
-}
-
-function MilestoneTrail({
-  trail,
-}: {
-  trail: NonNullable<HideoutView["trail"]>;
-}) {
-  const completed = trail.milestones.filter(
-    (milestone) => milestone.completed,
-  ).length;
-  const next = trail.milestones.find((milestone) => !milestone.completed);
-  return (
-    <section className="panel journey-card">
-      <div className="journey-heading">
-        <h2>
-          <CampIcon name="journey" /> Milestones
-        </h2>
-        <span className="journey-count">
-          {completed} of {trail.milestones.length} complete
-        </span>
-      </div>
-      <Link
-        className="journey-project"
-        href={`/quests/projects/${trail.projectId}`}
-      >
-        {trail.projectName}
-      </Link>
-      {trail.milestones.length > 0 && (
-        <div className="journey-bars hideout-progress" aria-hidden="true">
-          {trail.milestones.map((milestone) => (
-            <span
-              data-completed={milestone.completed ? "true" : undefined}
-              data-next={milestone.id === next?.id ? "true" : undefined}
-              key={milestone.id}
-            />
-          ))}
+          )}
         </div>
-      )}
-      <p>
-        {next
-          ? `Next: ${next.title}`
-          : trail.milestones.length
-            ? "All milestones complete"
-            : "No milestones yet"}
-      </p>
-    </section>
-  );
-}
-
-function LibrarySuggestion({
-  suggestion,
-}: {
-  suggestion: NonNullable<HideoutView["suggestion"]>;
-}) {
-  return (
-    <details className="library-suggestion">
-      <summary>
-        <CampIcon name="library" />
-        <strong>From the Library</strong>
-        <span className="suggestion-count">
-          {suggestion.reason === "linked"
-            ? "Linked to this project"
-            : "Recently captured"}
-        </span>
-      </summary>
-      <Link className="suggestion-detail" href={"/library/" + suggestion.id}>
-        {suggestion.title}
-        <span>
-          Open <span aria-hidden="true">›</span>
-        </span>
-      </Link>
-    </details>
+        {error && (
+          <div className="hideout-work-message">
+            <p role="alert">{error}</p>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => void refresh()}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {!work && !error && <p role="status">Loading this week…</p>}
+        <div className="hideout-work-items" ref={list}>
+          {(unmatched.length > 0 || remaining.length > 0) && (
+            <ol className="hideout-card-list">
+              {unmatched.map((agent) => (
+                <li key={agent.runId}>
+                  <HideoutAgentCard agent={agent} onChange={refresh} />
+                </li>
+              ))}
+              {remaining.map((item) => (
+                <li key={`${item.kind}:${item.id}`}>
+                  <HideoutWorkCard item={item} refresh={refresh} />
+                </li>
+              ))}
+            </ol>
+          )}
+          {work && weeklyItems.length === 0 && (
+            <p className="hideout-work-message">
+              No tasks or quests planned this week.
+            </p>
+          )}
+          {completed.length > 0 && (
+            <details className="hideout-completed">
+              <summary>
+                Completed ({completed.length})
+                <ChevronDown size={16} aria-hidden="true" />
+              </summary>
+              <ul className="hideout-card-list">
+                {completed.map((item) => (
+                  <li key={`${item.kind}:${item.id}`}>
+                    <HideoutWorkCard item={item} refresh={refresh} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      </section>
+    </>
   );
 }

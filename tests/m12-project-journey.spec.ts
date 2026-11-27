@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { Project, Quest } from "../lib/workspace";
 import { isLocalTestTarget } from "./local-test-target";
 
-test("opens the factual overview from Quests and Hideout at phone and desktop widths", async ({
+test("opens the factual project overview at phone and desktop widths", async ({
   baseURL,
   page,
   request,
@@ -76,19 +76,7 @@ test("opens the factual overview from Quests and Hideout at phone and desktop wi
 
     for (const width of [393, 1366]) {
       await page.setViewportSize({ width, height: width === 393 ? 844 : 900 });
-      await page.goto("/");
-      const milestonesRail = page.getByRole("complementary").filter({
-        has: page.getByRole("heading", {
-          name: "Milestones",
-          exact: true,
-        }),
-      });
-      const fromHideout = milestonesRail.getByRole("link", {
-        name: project.name,
-        exact: true,
-      });
-      await fromHideout.focus();
-      await fromHideout.press("Enter");
+      await page.goto(path);
       await expect(page).toHaveURL(new RegExp(`${path}$`));
       await expect(page.getByRole("region", { name: "Goal" })).toContainText(
         goal,

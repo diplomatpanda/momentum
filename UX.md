@@ -27,10 +27,10 @@ and selection, including after a browser restart on the same device.
 
 ## Hideout
 
-1. A short heading followed by the editable Weekly list. Add and order tasks and quests together, then save explicitly. Previous weeks retain their order and support explicit carry-forward.
-2. Next task with Resume, followed by At camp attention items.
-3. Compact crew activity, a milestone trail when available, and an optional Library suggestion.
-4. The empty workspace offers Capture and Create project.
+1. Show one list in saved weekly order. **Edit week** opens the Weekly editor for adding, ordering, saving, and carrying forward work.
+2. A task card offers **Done** and expands into notes and dependencies. A quest expands into its member tasks and shows their completion count.
+3. Task runs awaiting a decision appear beside their tasks. Runs outside the week appear first. Expand to see the proposal or draft and make the existing review decision.
+4. Completed work goes into a collapsed section. An empty week offers the editor. Refreshes retain open cards and move focus to the week heading when a focused card leaves.
 
 ## Quests / Projects
 
@@ -97,7 +97,7 @@ archive Undo remains available in the action rail.
 
 ## Responsive states
 
-- Desktop ≥1100px: full sidebar, two-column Hideout, and a multi-lane task board.
+- Desktop ≥1100px: full sidebar, a single Hideout list, and a multi-lane task board.
 - Medium 700–1099px: bottom nav, with task boards that may stack.
 - Small <700px: bottom nav and one-column content. A drawer may use a full-height or bottom-sheet detail view.
 - 320px viewport: content fits the document client width, including with a classic scrollbar. Keep focus and the last control clear of fixed navigation.
