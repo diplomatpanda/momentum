@@ -177,6 +177,8 @@ async function assignmentOptions(
     items,
     harnesses,
     workerAvailable,
+    priorDraftAvailable:
+      process.env.MOMENTUM_ENABLE_PRIOR_DRAFT_REVISION === "1",
     ...(eligibility?.disabled_reason
       ? { disabledReason: String(eligibility.disabled_reason) }
       : !workerAvailable
@@ -449,28 +451,39 @@ async function validateScope(
     return item;
   });
   let priorArtifact: RunScope["priorArtifact"];
-  if (priorRunId) {
+  const mode = assignment.priorArtifactMode;
+  if (mode && mode !== "omit") {
+    if (!priorRunId || process.env.MOMENTUM_ENABLE_PRIOR_DRAFT_REVISION !== "1")
+      conflict("Previous draft input is unavailable. Refresh the assignment.");
     const [artifact] = await tx`
-      SELECT a.body,a.checksum FROM run_artifacts a
+      SELECT a.body,a.checksum,r.scope FROM run_artifacts a
       JOIN agent_runs r ON r.id=a.run_id
-      WHERE a.run_id=${priorRunId} AND r.quest_id=${String(quest.id)}
+      WHERE a.run_id=${priorRunId!} AND r.quest_id=${String(quest.id)}
         AND r.owner_key='local' AND r.status='completed'
     `;
     if (!artifact) conflict("The previous draft is no longer available.");
+    const previousItems = (artifact.scope as RunScope).items;
+    if (
+      !Array.isArray(previousItems) ||
+      previousItems.some(({ id }) => !items.some((item) => item.id === id))
+    )
+      conflict(
+        "Select the previous draft’s Library sources or omit the draft.",
+      );
     const fullBody = String(artifact.body);
-    if (assignment.priorArtifactMode === "omit") return { scope: {
-      goal: assignment.goal, questTitle: String(quest.title),
-      questNotes: assignment.includeQuestNotes ? String(quest.notes) : null,
-      items, capabilityIds: selected,
-      companion: { name: String(agent.name), role: String(agent.role), instructions: String(agent.instructions), specialties: agent.specialties as string[] },
-      ...(revisionNote ? { revisionNote } : {}),
-    }, harness, agent: { id: String(agent.id), version: Number(agent.version), name: String(agent.name), role: String(agent.role), instructions: String(agent.instructions), specialties: agent.specialties as string[] }, granted: grants as CapabilityId[] };
-    const body = assignment.priorArtifactMode === "excerpt"
-      ? fullBody.slice(0, 4_000)
-      : fullBody;
-    if (Buffer.byteLength(body, "utf8") > 16_384)
-      conflict("The previous draft is too large to include in a revision.");
-    priorArtifact = { runId: priorRunId, checksum: String(artifact.checksum), body };
+    const checksum = createHash("sha256").update(fullBody).digest("hex");
+    if (checksum !== artifact.checksum)
+      conflict("The previous draft could not be verified.");
+    const body =
+      mode === "excerpt"
+        ? Array.from(fullBody).slice(0, 4_000).join("")
+        : fullBody;
+    priorArtifact = {
+      runId: priorRunId!,
+      checksum,
+      body,
+      end: mode === "excerpt" ? body.length : null,
+    };
   }
   const scope = {
     goal: assignment.goal,

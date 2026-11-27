@@ -41,7 +41,7 @@ const secretKeys = new Set([
 ]);
 const emptyFacilityKeys = new Set(["mounts", "sockets", "secrets"]);
 const runScopeFields = new Set(
-  "kind contentItemId projectCandidates sourcePreviewIds sourcePreviewChecksums sourcePreview goal questTitle questNotes items capabilityIds revisionNote companion guideSources movement sourceRefs proposalVersion immutableArtifactChecksum selectionFingerprint fixtureRevision destination unresolvedSources".split(
+  "kind contentItemId projectCandidates sourcePreviewIds sourcePreviewChecksums sourcePreview goal questTitle questNotes items capabilityIds revisionNote priorArtifact companion guideSources movement sourceRefs proposalVersion immutableArtifactChecksum selectionFingerprint fixtureRevision destination unresolvedSources".split(
     " ",
   ),
 );

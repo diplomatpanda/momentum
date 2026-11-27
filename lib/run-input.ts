@@ -80,7 +80,10 @@ export function readAssignment(value: unknown): Assignment {
       ? { preflightFingerprint: input.preflightFingerprint }
       : {}),
     ...(input.priorArtifactMode
-      ? { priorArtifactMode: input.priorArtifactMode as Assignment["priorArtifactMode"] }
+      ? {
+          priorArtifactMode:
+            input.priorArtifactMode as Assignment["priorArtifactMode"],
+        }
       : {}),
   };
 }

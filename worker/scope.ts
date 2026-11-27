@@ -261,18 +261,17 @@ export function parseScope(value: unknown): RunScope | null {
       ? (record.priorArtifact as Record<string, unknown>)
       : null;
   if (
-    priorArtifact &&
-    (typeof priorArtifact.runId !== "string" ||
+    record.priorArtifact !== undefined &&
+    (!priorArtifact ||
+      typeof priorArtifact.runId !== "string" ||
       !UUID_V4.test(priorArtifact.runId) ||
       typeof priorArtifact.checksum !== "string" ||
       !SHA256.test(priorArtifact.checksum) ||
       typeof priorArtifact.body !== "string" ||
-      Buffer.byteLength(priorArtifact.body, "utf8") > 65_536)
-  )
-    return null;
-  if (
-    priorArtifact &&
-    digest(String(priorArtifact.body)) !== String(priorArtifact.checksum).toLowerCase()
+      Buffer.byteLength(priorArtifact.body, "utf8") > 32768 ||
+      (priorArtifact.end !== null &&
+        (priorArtifact.end !== priorArtifact.body.length ||
+          Array.from(priorArtifact.body).length > 4_000)))
   )
     return null;
   const movement =
@@ -342,6 +341,7 @@ export function parseScope(value: unknown): RunScope | null {
             runId: String(priorArtifact.runId).toLowerCase(),
             checksum: String(priorArtifact.checksum),
             body: String(priorArtifact.body),
+            end: priorArtifact.end === null ? null : Number(priorArtifact.end),
           },
         }
       : {}),
@@ -614,6 +614,31 @@ export async function scopedPermissions(
       (!run.content_item_id || scope.contentItemId !== run.content_item_id))
   )
     return "A required capability is not granted for the current scope and runner.";
+  if (scope.priorArtifact) {
+    const previous = scope.priorArtifact;
+    const [source] = await tx`
+      SELECT a.body,a.checksum,p.scope FROM agent_runs r
+      JOIN agent_runs p ON p.id=r.previous_run_id AND p.quest_id=r.quest_id
+      JOIN run_artifacts a ON a.run_id=p.id
+      WHERE r.id=${run.id} AND p.id=${previous.runId}
+        AND p.owner_key='local' AND p.run_kind='quest'
+        AND p.status='completed' AND p.review_state='changes_requested'
+    `;
+    const fullBody = source?.body;
+    const previousItems = (source?.scope as RunScope | undefined)?.items;
+    if (
+      typeof fullBody !== "string" ||
+      source.checksum !== previous.checksum ||
+      digest(fullBody) !== previous.checksum ||
+      (previous.end === null ? fullBody : fullBody.slice(0, previous.end)) !==
+        previous.body ||
+      !Array.isArray(previousItems) ||
+      previousItems.some(
+        ({ id }) => !scope.items.some((item) => item.id === id),
+      )
+    )
+      return "The approved previous draft or its sources are unavailable.";
+  }
   if (scope.items.length && enrichment) {
     if (!run.content_item_id)
       return "The enrichment scope is missing its Library item.";

@@ -35,6 +35,7 @@ export type PriorArtifact = {
   runId: string;
   checksum: string;
   body: string;
+  end: number | null;
 };
 export type RunScope = {
   kind?: "quest" | "library_enrichment" | "assistant_guide";
@@ -156,6 +157,7 @@ export type AssignmentOptions = {
   }[];
   items: ScopeItem[];
   harnesses: HarnessOption[];
+  priorDraftAvailable?: boolean;
   workerAvailable: boolean;
   /** Server-derived reason when this quest cannot accept an assignment. */
   disabledReason?: string;

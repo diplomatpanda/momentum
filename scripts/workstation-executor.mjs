@@ -31,6 +31,9 @@ export function buildDraftPrompt(input) {
     typeof input.goal !== "string" ||
     !input.goal.trim() ||
     typeof input.companion?.instructions !== "string" ||
+    (input.priorDraft !== undefined &&
+      (typeof input.priorDraft?.body !== "string" ||
+        Buffer.byteLength(input.priorDraft.body, "utf8") > 32_768)) ||
     !Array.isArray(input.sources) ||
     input.sources.some(
       ({ title, body } = {}) =>
@@ -52,6 +55,7 @@ export function buildDraftPrompt(input) {
         body,
       })),
       revisionFeedback: input.revisionFeedback,
+      priorDraft: input.priorDraft?.body,
     }),
   ].join("\n\n");
 }

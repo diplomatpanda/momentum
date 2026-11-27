@@ -31,7 +31,13 @@ type AgentOption = AssignmentOptions["agents"][number];
 type CapabilityId = Assignment["capabilityIds"][number];
 type AssignmentValues = Pick<
   Assignment,
-  "agentId" | "goal" | "includeQuestNotes" | "items" | "scenario" | "harnessId" | "priorArtifactMode"
+  | "agentId"
+  | "goal"
+  | "includeQuestNotes"
+  | "items"
+  | "scenario"
+  | "harnessId"
+  | "priorArtifactMode"
 >;
 
 export type QuestSimulationAssignmentProps = {
@@ -179,7 +185,9 @@ function AssignmentPreflightDetails({
         )}
         {scope.priorArtifact && (
           <div>
-            <strong>Previous draft context · {scope.priorArtifact.runId}</strong>
+            <strong>
+              Previous draft context · {scope.priorArtifact.runId}
+            </strong>
             <pre>{scope.priorArtifact.body}</pre>
           </div>
         )}
@@ -250,8 +258,11 @@ function AssignmentDialog({
     initialAssignment?.harnessId ?? "mock",
   );
   const [feedback, setFeedback] = useState("");
-  const [priorArtifactMode, setPriorArtifactMode] = useState<"full" | "excerpt" | "omit">(
-    initialAssignment?.priorArtifactMode ?? (requiredFeedback ? "full" : "omit"),
+  const [priorArtifactMode, setPriorArtifactMode] = useState<
+    "full" | "excerpt" | "omit"
+  >(
+    initialAssignment?.priorArtifactMode ??
+      (requiredFeedback ? "full" : "omit"),
   );
   const [loadingOptions, setLoadingOptions] = useState(false);
   const [pending, setPending] = useState(false);
@@ -399,7 +410,9 @@ function AssignmentDialog({
       scenario: effectiveScenario,
       capabilityIds,
       harnessId,
-      ...(requiredFeedback ? { priorArtifactMode } : {}),
+      ...(requiredFeedback && options.priorDraftAvailable
+        ? { priorArtifactMode }
+        : {}),
     };
     const signature = JSON.stringify({
       path: commandRunId
@@ -648,19 +661,39 @@ function AssignmentDialog({
                 />
               </label>
             )}
-            {requiredFeedback && (
+            {requiredFeedback && options?.priorDraftAvailable && (
               <fieldset className="simulation-fieldset">
                 <legend>Previous draft context</legend>
                 <label className="simulation-check">
-                  <input type="radio" name="prior-artifact" checked={priorArtifactMode === "full"} onChange={() => setPriorArtifactMode("full")} /> Full previous draft
+                  <input
+                    type="radio"
+                    name="prior-artifact"
+                    checked={priorArtifactMode === "full"}
+                    onChange={() => setPriorArtifactMode("full")}
+                  />{" "}
+                  Full previous draft
                 </label>
                 <label className="simulation-check">
-                  <input type="radio" name="prior-artifact" checked={priorArtifactMode === "excerpt"} onChange={() => setPriorArtifactMode("excerpt")} /> First 4,000 characters
+                  <input
+                    type="radio"
+                    name="prior-artifact"
+                    checked={priorArtifactMode === "excerpt"}
+                    onChange={() => setPriorArtifactMode("excerpt")}
+                  />{" "}
+                  First 4,000 characters
                 </label>
                 <label className="simulation-check">
-                  <input type="radio" name="prior-artifact" checked={priorArtifactMode === "omit"} onChange={() => setPriorArtifactMode("omit")} /> Omit previous draft
+                  <input
+                    type="radio"
+                    name="prior-artifact"
+                    checked={priorArtifactMode === "omit"}
+                    onChange={() => setPriorArtifactMode("omit")}
+                  />{" "}
+                  Omit previous draft
                 </label>
-                <p className="simulation-muted">The previous draft remains available in the earlier attempt.</p>
+                <p className="simulation-muted">
+                  The previous draft remains available in the earlier attempt.
+                </p>
               </fieldset>
             )}
             <label className="simulation-check">
