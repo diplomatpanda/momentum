@@ -241,10 +241,15 @@ export async function assertRecoveryMigrations(tx) {
 export async function supportsBundleMigrations(source) {
   const expected = await expectedMigrations();
   if (canonicalJson(source) === canonicalJson(expected)) return true;
-  const movementStart = expected.indexOf(MOVEMENT_REVIEW_MIGRATIONS[0]);
+  const compatible =
+    expected.at(-1) === "0044_project_resume_intent"
+      ? expected.slice(0, -1)
+      : expected;
+  if (canonicalJson(source) === canonicalJson(compatible)) return true;
+  const movementStart = compatible.indexOf(MOVEMENT_REVIEW_MIGRATIONS[0]);
   const preMovement =
     movementStart !== -1 &&
-    expected
+    compatible
       .slice(movementStart)
       .every((id, index) => id === MOVEMENT_REVIEW_MIGRATIONS[index])
       ? expected.slice(0, movementStart)
@@ -548,6 +553,19 @@ export async function exportSelectedBundle({
           registry,
           selection,
         ));
+      }
+      const selectedProjects = records
+        .filter(({ type }) => type === "projects")
+        .map(({ data }) => data.id);
+      if (selectedProjects.length) {
+        const [hasIntent] = await tx`
+          SELECT id FROM projects p
+          WHERE id=ANY(${selectedProjects}::uuid[]) AND to_jsonb(p)->>'resume_quest_id' IS NOT NULL LIMIT 1
+        `;
+        if (hasIntent)
+          throw new Error(
+            "This recovery profile cannot preserve the intended quest. Use the owner-selected project export.",
+          );
       }
       assertMovementReviewSelection(records, selection);
       await assertLegacyPeopleRecoveryScope(tx, records, sourceMigrations);

@@ -242,6 +242,22 @@ const REVIEW_FIELDS = ["type", "at", "note", "resultRunId"];
 const ATTACHMENT_REF_FIELDS = ["type", "id", "field"];
 const EVENT_PAYLOAD_FIELDS = {
   project_created: ["name"],
+  project_state_changed: [
+    "from",
+    "to",
+    "name",
+    "descriptionChanged",
+    "priority",
+    "targetWindow",
+  ],
+  project_resumed: [
+    "from",
+    "to",
+    "name",
+    "descriptionChanged",
+    "priority",
+    "targetWindow",
+  ],
   checkpoint_saved: [],
   milestone_updated: ["milestoneId", "title", "completed"],
   simulation_accepted: ["title", "questId", "runId"],
@@ -675,6 +691,15 @@ function validateProjectEventPayload(eventType, payload) {
 function validateRunEventPayload(type, payload) {
   if (!RUN_EVENT_PAYLOAD_FIELDS[type])
     throw new Error(`unsupported run event type ${type}`);
+  if (Object.hasOwn(payload, "requestFingerprint")) {
+    const { requestFingerprint, ...legacyPayload } = payload;
+    if (
+      typeof requestFingerprint !== "string" ||
+      !/^[a-f0-9]{64}$/.test(requestFingerprint)
+    )
+      throw new Error("invalid run request fingerprint");
+    payload = legacyPayload;
+  }
   const commandTypes = {
     accepted: "accept",
     discarded: "discard",
@@ -1983,7 +2008,13 @@ function validateRecord(record, recordOrder) {
     (record.type !== "quest" || !validateQuestGroupingRecord(record.record)) &&
     record.type !== "note_relation"
   )
-    assertExactKeys(record.record, RECORD_FIELDS[record.type], record.type);
+    assertExactKeys(
+      record.record,
+      record.type === "project" && Object.hasOwn(record.record, "resumeQuestId")
+        ? [...RECORD_FIELDS.project, "resumeQuestId"]
+        : RECORD_FIELDS[record.type],
+      record.type,
+    );
   if (Object.hasOwn(record.record, "id") && record.id !== record.record.id)
     throw new Error(`${record.type} envelope ID does not match record ID`);
   if (
@@ -2318,6 +2349,13 @@ function validateReferences(rows) {
   }
   for (const row of rows) {
     const record = row.record;
+    if (row.type === "project" && Object.hasOwn(record, "resumeQuestId")) {
+      assertUuid(record.resumeQuestId, "project.resumeQuestId");
+      if (
+        byType.get(`quest:${record.resumeQuestId}`)?.record.projectId !== row.id
+      )
+        throw new Error("saved quest must be included in the selected project");
+    }
     if (row.type === "milestone" && !has("project", record.projectId))
       throw new Error("milestone project reference is broken");
     if (

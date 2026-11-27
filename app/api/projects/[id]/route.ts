@@ -1,4 +1,5 @@
 import {
+  getProjectActivity,
   getProjectOverview,
   updateProject,
 } from "../../../../lib/db/workspace";
@@ -15,13 +16,31 @@ import { PROJECT_STATES } from "../../../../lib/workspace";
 import { isPriority, isTargetWindow } from "../../../../lib/portfolio";
 export const dynamic = "force-dynamic";
 export async function GET(
-  _: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const { id } = await context.params;
   if (!isItemId(id))
     return Response.json({ error: "Project not found." }, { status: 404 });
   try {
+    const params = new URL(request.url).searchParams;
+    if (params.has("activityAt") || params.has("activityId")) {
+      const at = params.get("activityAt");
+      const cursorId = params.get("activityId");
+      if (
+        !at ||
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(at) ||
+        !Number.isFinite(Date.parse(at)) ||
+        !isItemId(cursorId)
+      )
+        return Response.json(
+          { error: "Provide a valid activity cursor." },
+          { status: 400 },
+        );
+      return Response.json(await getProjectActivity(id, { at, id: cursorId }), {
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
     const view = await getProjectOverview(id);
     return view
       ? Response.json(view, { headers: { "Cache-Control": "no-store" } })
@@ -66,10 +85,13 @@ export async function PATCH(
     (payload.priority !== undefined && !isPriority(payload.priority)) ||
     (payload.targetWindow !== undefined &&
       !isTargetWindow(payload.targetWindow)) ||
+    (payload.resumeQuestId !== undefined &&
+      payload.resumeQuestId !== null &&
+      !isItemId(payload.resumeQuestId)) ||
     (payload.checkpoint !== undefined &&
       (!validCheckpoint(payload.checkpoint) ||
         payload.action !== undefined ||
-        payload.state !== undefined ||
+        (payload.state !== undefined && payload.state !== "paused") ||
         payload.name !== undefined ||
         payload.description !== undefined))
   )

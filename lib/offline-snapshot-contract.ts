@@ -22,6 +22,8 @@ export type OfflineProjectOverview = {
     nextAction: string;
     savedAt: string;
   } | null;
+  /** The owner's intended return quest, when one was selected while pausing. */
+  resumeQuestId?: string | null;
   updatedAt: string;
   version: number;
 };

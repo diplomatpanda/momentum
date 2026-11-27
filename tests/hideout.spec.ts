@@ -27,6 +27,16 @@ test.describe("M2-04 live Hideout", () => {
       ).toBeVisible();
     }
 
+    const guide = page.getByRole("link", { name: "Open guide" });
+    await expect(guide).toBeHidden();
+    const quickActions = page.getByText("Quick actions", { exact: true });
+    await quickActions.focus();
+    await page.keyboard.press("Enter");
+    for (const name of ["Open guide", "Start reviewing", "Capture for review"])
+      await expect(page.getByRole("link", { name })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(guide).toBeHidden();
+
     const workshop = camp.getByRole("button", { name: /^Workshop/ });
     await workshop.focus();
     await page.keyboard.press("Enter");

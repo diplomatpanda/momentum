@@ -113,6 +113,41 @@ async function fakeServer({
 
 const input = m18ExecutionInput(getM18Fixture("research"), "run-1");
 
+test("OpenCode sends the approved prior draft alongside revision feedback", async () => {
+  const fake = await fakeServer();
+  const priorDraft = "Unique prior text approved for the revision.";
+  try {
+    const testInput = {
+      ...input,
+      scope: {
+        ...input.scope,
+        revisionNote: "Preserve the opening sentence",
+        priorArtifact: {
+          runId: "run-prior",
+          checksum: "fixture",
+          body: priorDraft,
+          end: null,
+        },
+      },
+    };
+    const adapter = new OpenCodeAdapter("momentum/draft", fake.url);
+    const signal = new AbortController().signal;
+    const session = await adapter.start(testInput, signal);
+    await adapter.execute(session, testInput, {
+      signal,
+      authorize: async () => {},
+      emit: async () => {},
+    });
+    const payload = fake.requests.find(({ path }) => path.endsWith("/message"));
+    assert.ok(JSON.stringify(payload.body).includes(priorDraft));
+    assert.ok(
+      JSON.stringify(payload.body).includes("Preserve the opening sentence"),
+    );
+  } finally {
+    fake.server.close();
+  }
+});
+
 test("Hosted OpenCode is separately identified and rejects a local runner configuration", async () => {
   const hosted = await fakeServer({ hosted: true });
   const local = await fakeServer();

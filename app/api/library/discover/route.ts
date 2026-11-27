@@ -6,15 +6,25 @@ import {
   rejectCrossOriginWrite,
   workspaceMutationError,
 } from "../../../../lib/db/http";
-import { archiveContentItem, getContentItem } from "../../../../lib/db/library";
-import { convertLibraryItemToQuest } from "../../../../lib/db/workspace-library";
+import {
+  getContentItem,
+  setContentItemStatus,
+} from "../../../../lib/db/library";
+import {
+  convertLibraryItemToQuest,
+  getLibraryProjectOptions,
+} from "../../../../lib/db/workspace-library";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
+    const [item, projects] = await Promise.all([
+      getCurrentDiscoverItem(),
+      getLibraryProjectOptions(),
+    ]);
     return Response.json(
-      { item: await getCurrentDiscoverItem() },
+      { item, projects },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {
@@ -34,7 +44,12 @@ export async function POST(request: Request) {
       { status: 415 },
     );
   const payload = await request.json().catch(() => null);
-  if (!payload || !isItemId(payload.itemId))
+  if (
+    !payload ||
+    !isItemId(payload.itemId) ||
+    (payload.version !== undefined &&
+      (!Number.isSafeInteger(payload.version) || payload.version < 1))
+  )
     return Response.json(
       { error: "Provide an item ID and Discover action." },
       { status: 400 },
@@ -48,19 +63,53 @@ export async function POST(request: Request) {
         { status: 404 },
       );
     if (action === "kept" || action === "skipped") {
+      if (
+        payload.version !== undefined &&
+        Number(current.version) !== payload.version
+      )
+        return Response.json(
+          {
+            error: "This Library item changed. Reload Discover before acting.",
+          },
+          { status: 409 },
+        );
       await decideDiscoverItem(payload.itemId, action);
       return Response.json({ item: await getCurrentDiscoverItem() });
     }
     if (action === "archive") {
-      await archiveContentItem(payload.itemId);
+      if (payload.version === undefined)
+        return Response.json(
+          { error: "Reload Discover before archiving this item." },
+          { status: 409 },
+        );
+      const archived = await setContentItemStatus(
+        payload.itemId,
+        payload.version,
+        "archived",
+      );
+      if (!archived)
+        return Response.json(
+          { error: "Library item not found" },
+          { status: 404 },
+        );
+      if (archived.conflict)
+        return Response.json(
+          {
+            error: archived.reason ?? "This Library item changed.",
+            item: archived.item,
+          },
+          { status: 409 },
+        );
       return Response.json({ item: await getCurrentDiscoverItem() });
     }
     if (action === "quest") {
       const { quest, created } = await convertLibraryItemToQuest({
         itemId: payload.itemId,
         title: current.title.slice(0, 200),
+        expectedVersion:
+          payload.version === undefined ? undefined : payload.version,
+        markDiscoverKept: true,
       });
-      await decideDiscoverItem(payload.itemId, "kept");
       return Response.json(
         { quest, item: await getCurrentDiscoverItem() },
         { status: created ? 201 : 200 },

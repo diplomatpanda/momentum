@@ -59,6 +59,12 @@ export type HideoutProjectContinuity = {
   } | null;
   latestActivityAt: string | null;
   nextQuest: Pick<HideoutQuest, "id" | "title" | "status"> | null;
+  activeRun: {
+    questId: string;
+    questTitle: string;
+    runId: string;
+    status: "queued" | "running";
+  } | null;
   review: {
     questId: string;
     questTitle: string;

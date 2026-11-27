@@ -23,7 +23,7 @@
     "test:movement": "node --experimental-strip-types --test tests/m17-live-movement.test.mjs tests/m17-coordinator-codec.test.mjs tests/m17-coordinator-persistence.test.mjs tests/m17-coordinator-preflight.test.mjs tests/m17-coordinator-http.test.mjs tests/m17-coordinator-http-db.test.mjs tests/m17-coordinator-admission-db.test.mjs tests/m17-coordinator-acceptance-db.test.mjs tests/m17-coordinator-apply-db.test.mjs tests/m17-coordinator-apply-proof.test.mjs tests/m17-coordinator-read-db.test.mjs tests/m17-coordinator-apply-receipt-db.test.mjs",
     "test:m18-candidates": "npm run worker:build && node --test tests/m18-candidate-probe.mjs",
     "m18:candidates": "npm run worker:build && node scripts/m18-candidate-probe.mjs",
-    "test:adapters": "npm run worker:build && node --test tests/opencode-adapter.mjs tests/opencode-go-gateway.mjs",
+    "test:adapters": "npm run worker:build && node --test tests/opencode-adapter.mjs tests/opencode-go-gateway.mjs tests/prior-artifact-scope.test.mjs",
     "test:relay": "node --test tests/workstation-relay.mjs tests/workstation-executor.mjs tests/workstation-native-events.mjs tests/workstation-boundary.mjs tests/workstation-proxy.mjs tests/cursor-sandbox-check.mjs",
     "test:assets": "node --experimental-strip-types --test tests/m24-asset-storage.test.mjs",
     "test:previews": "node --test tests/source-preview.mjs tests/web-research.test.mjs",

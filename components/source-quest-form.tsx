@@ -16,6 +16,7 @@ export function SourceQuestForm({
   sourceItem,
   projects,
   defaultProjectId,
+  discoverVersion,
   opener,
   onClose,
   onDismiss,
@@ -24,6 +25,7 @@ export function SourceQuestForm({
   sourceItem: SourceQuestItem;
   projects: SourceQuestProject[];
   defaultProjectId?: string;
+  discoverVersion?: number;
   opener: HTMLElement | null;
   onClose: () => void;
   onDismiss?: () => void;
@@ -44,6 +46,9 @@ export function SourceQuestForm({
           {
             title: field(values, "title"),
             projectId: field(values, "projectId") || null,
+            ...(discoverVersion === undefined
+              ? {}
+              : { fromDiscover: true, version: discoverVersion }),
           },
         );
         router.push(`/quests/${quest.id}`);

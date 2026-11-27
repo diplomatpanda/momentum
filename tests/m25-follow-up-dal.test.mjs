@@ -20,10 +20,11 @@ test(
           migration,
           "the disposable database applies the People follow-up migration",
         );
-        const [dates] = await sql`SELECT CURRENT_DATE::text AS today,
-        (CURRENT_DATE + 1)::text AS tomorrow,
-        (CURRENT_DATE + 6)::text AS snooze_date,
-        (CURRENT_DATE + 7)::text AS another_snooze_date`;
+        const [dates] =
+          await sql`SELECT m25_follow_up_date(transaction_timestamp(), 'UTC')::text AS today,
+        (m25_follow_up_date(transaction_timestamp(), 'UTC') + 1)::text AS tomorrow,
+        (m25_follow_up_date(transaction_timestamp(), 'UTC') + 6)::text AS snooze_date,
+        (m25_follow_up_date(transaction_timestamp(), 'UTC') + 7)::text AS another_snooze_date`;
         const {
           today,
           tomorrow,
@@ -155,7 +156,7 @@ test(
                ${randomUUID()}, 'snooze', 2, ${today}, 3, 'pending',
                'snoozed', ${today}, ${today}, ${snoozeDate},
                ${snoozeDate}, ${"e".repeat(64)}, ${"f".repeat(64)},
-               now(), now(), CURRENT_DATE, now())
+               now(), now(), m25_follow_up_date(transaction_timestamp(), 'UTC'), now())
           `,
           /current projection version does not match expected version/i,
         );

@@ -763,7 +763,8 @@
   color: var(--muted);
 }
 
-.portfolio-conflicts {
+.portfolio-conflicts,
+.portfolio-batch-saved {
   padding: 10px 12px;
   color: #f3ce90;
   background: #321f2b;
@@ -771,11 +772,19 @@
   border-radius: 8px;
 }
 
-.portfolio-conflicts ul {
+.portfolio-batch-saved {
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.portfolio-conflicts ul,
+.portfolio-batch-saved ul {
   display: grid;
   gap: 5px;
   margin: 6px 0 0;
   padding-left: 20px;
+  overflow-wrap: anywhere;
 }
 
 .portfolio-conflicts a {

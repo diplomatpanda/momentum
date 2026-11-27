@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
 
 test("preflight returns a stable server-owned assignment read model", async ({
@@ -135,11 +136,15 @@ test("preflight returns a stable server-owned assignment read model", async ({
     const after = await request.get(`/api/quests/${quest.id}/runs`);
     expect((await after.json()).runs).toEqual([]);
 
-    const committed = await request.post(`/api/quests/${quest.id}/runs`, {
-      data: confirmedBody,
-    });
-    expect(committed.status()).toBe(201);
+    const [committed, duplicate] = await Promise.all([
+      request.post(`/api/quests/${quest.id}/runs`, {
+        data: confirmedBody,
+      }),
+      request.post(`/api/quests/${quest.id}/runs`, { data: confirmedBody }),
+    ]);
+    expect([committed.status(), duplicate.status()].sort()).toEqual([200, 201]);
     const { run } = await committed.json();
+    expect((await duplicate.json()).run.id).toBe(run.id);
     const detail = await request.get(`/api/runs/${run.id}`);
     expect((await detail.json()).run.scope).toMatchObject({
       goal: body.goal,
@@ -150,10 +155,24 @@ test("preflight returns a stable server-owned assignment read model", async ({
       },
     });
     const reloaded = await request.post(`/api/quests/${quest.id}/runs`, {
-      data: body,
+      data: confirmedBody,
     });
     expect(reloaded.status()).toBe(200);
     expect((await reloaded.json()).run.id).toBe(run.id);
+    for (const change of [
+      { goal: "A different goal after assignment" },
+      { includeQuestNotes: true },
+      { questVersion: body.questVersion + 1 },
+      { preflightFingerprint: undefined },
+    ]) {
+      const changedReplay = await request.post(`/api/quests/${quest.id}/runs`, {
+        data: { ...confirmedBody, ...change },
+      });
+      expect(changedReplay.status()).toBe(409);
+    }
+    expect(
+      (await (await request.get(`/api/quests/${quest.id}/runs`)).json()).runs,
+    ).toHaveLength(1);
   } finally {
     const latest = await request.get(`/api/projects/${project.id}`);
     if (latest.ok()) {
@@ -166,5 +185,55 @@ test("preflight returns a stable server-owned assignment read model", async ({
           data: { version: current.version, state: "archived" },
         });
     }
+  }
+});
+
+test("quest decisions replay the exact command after the run advances", async ({
+  baseURL,
+  request,
+}, testInfo) => {
+  const url = process.env.TEST_DATABASE_URL;
+  test.skip(
+    testInfo.project.name !== "desktop" ||
+      !isLocalTestTarget(baseURL) ||
+      !url ||
+      url !== process.env.DATABASE_URL,
+    "Use an isolated local database.",
+  );
+  const sql = postgres(url!, { max: 1 });
+  const questId = crypto.randomUUID();
+  const runId = crypto.randomUUID();
+  const command = {
+    action: "discard",
+    requestId: crypto.randomUUID(),
+    version: 1,
+    note: "Discard this fixture draft.",
+  };
+  try {
+    const [agent] = await sql`SELECT id FROM agents WHERE template_id='scout'`;
+    await sql`INSERT INTO quests (id,request_id,title,status,created_at,updated_at)
+      VALUES (${questId},${crypto.randomUUID()},'Replay fixture','review',now(),now())`;
+    await sql`INSERT INTO agent_runs (id,request_id,quest_id,agent_id,scenario,status,review_state)
+      VALUES (${runId},${crypto.randomUUID()},${questId},${agent.id},'draft','completed','pending')`;
+    const endpoint = `/api/runs/${runId}/commands`;
+    const responses = await Promise.all([
+      request.post(endpoint, { data: command }),
+      request.post(endpoint, { data: command }),
+    ]);
+    for (const response of responses) {
+      expect(response.status()).toBe(200);
+      expect((await response.json()).run.id).toBe(runId);
+    }
+    const changed = await request.post(endpoint, {
+      data: { ...command, note: "Keep this different instruction." },
+    });
+    expect(changed.status()).toBe(409);
+    const receipts =
+      await sql`SELECT payload FROM run_events WHERE request_id=${command.requestId}`;
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0].payload.requestFingerprint).toMatch(/^[a-f0-9]{64}$/);
+  } finally {
+    await sql`DELETE FROM quests WHERE id=${questId}`;
+    await sql.end();
   }
 });

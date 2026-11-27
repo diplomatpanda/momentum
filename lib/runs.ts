@@ -31,6 +31,12 @@ export type ScopeItem = {
   title: string;
   body: string;
 };
+export type PriorArtifact = {
+  runId: string;
+  checksum: string;
+  body: string;
+  end: number | null;
+};
 export type RunScope = {
   kind?: "quest" | "library_enrichment" | "assistant_guide";
   contentItemId?: string;
@@ -54,6 +60,7 @@ export type RunScope = {
   /** Explicitly selected, redacted People context for Movement Guide only. */
   peopleContext?: GuidePeopleContext;
   acceptedPreflight?: AcceptedPreflight;
+  priorArtifact?: PriorArtifact;
 };
 
 export type GuideSource = {
@@ -150,6 +157,7 @@ export type AssignmentOptions = {
   }[];
   items: ScopeItem[];
   harnesses: HarnessOption[];
+  priorDraftAvailable?: boolean;
   workerAvailable: boolean;
   /** Server-derived reason when this quest cannot accept an assignment. */
   disabledReason?: string;
@@ -171,6 +179,7 @@ export type Assignment = {
   scenario: RunScenario;
   /** Set after the owner confirms the server-generated preflight. */
   preflightFingerprint?: string;
+  priorArtifactMode?: "full" | "excerpt" | "omit";
 };
 
 export type PreflightAction = {

@@ -45,7 +45,8 @@ async function removeMovementCoordinatorSchema(sql) {
   await sql`DROP FUNCTION IF EXISTS guard_movement_review_membership() CASCADE`;
   await sql`DROP FUNCTION IF EXISTS guard_movement_review_inbox() CASCADE`;
   await sql`DELETE FROM schema_migrations
-    WHERE id IN ('0042_movement_review','0043_movement_review_assistant')`;
+    WHERE id IN ('0042_movement_review','0043_movement_review_assistant','0044_project_resume_intent')`;
+  await sql`ALTER TABLE projects DROP COLUMN IF EXISTS resume_quest_id`;
   await sql`ALTER TABLE content_items DROP CONSTRAINT IF EXISTS content_items_kind_check`;
   await sql`ALTER TABLE content_items ADD CONSTRAINT content_items_kind_check
     CHECK (kind IN ('Note', 'Link'))`;
@@ -2703,6 +2704,58 @@ test(
       );
     } finally {
       await database.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "restores and replays a saved quest from an upgraded project bundle",
+  {
+    skip: !process.env.TEST_DATABASE_URL,
+    timeout: 120_000,
+  },
+  async () => {
+    const { withDisposableDatabase } =
+      await import("./disposable-database.mjs");
+    const root = await tempDirectory();
+    try {
+      const bundle = join(root, "intent");
+      await exportSyntheticFixture(bundle);
+      const rows = (await readFile(join(bundle, "records.jsonl"), "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      const project = rows.find(({ type }) => type === "project");
+      const quest = rows.find(
+        ({ type, record }) =>
+          type === "quest" && record.projectId === project.id,
+      );
+      project.record.resumeQuestId = quest.id;
+      project.recordSha256 = digest(
+        canonicalJson({
+          type: project.type,
+          id: project.id,
+          record: project.record,
+        }),
+      );
+      await rewriteRecords(bundle, rows);
+      await withDisposableDatabase(
+        "momentum_m20_saved_quest",
+        async ({ sql, restoreSandbox }) => {
+          const input = {
+            sandbox: restoreSandbox,
+            bundleDirectory: bundle,
+            disposable: true,
+          };
+          assert.equal((await restoreToDisposable(input)).mode, "restored");
+          const [saved] =
+            await sql`SELECT resume_quest_id FROM projects WHERE id=${project.id}`;
+          assert.equal(saved.resume_quest_id, quest.id);
+          assert.equal((await restoreToDisposable(input)).mode, "replay");
+        },
+      );
+    } finally {
       await rm(root, { recursive: true, force: true });
     }
   },

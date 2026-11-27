@@ -95,6 +95,13 @@ export class WorkstationAdapter implements HarnessAdapter {
       notes: scope.questNotes,
       sources: scope.items.map(({ title, body }) => ({ title, body })),
       revisionFeedback: scope.revisionNote,
+      priorDraft: scope.priorArtifact
+        ? {
+            runId: scope.priorArtifact.runId,
+            checksum: scope.priorArtifact.checksum,
+            body: scope.priorArtifact.body,
+          }
+        : undefined,
     };
     if (Buffer.byteLength(JSON.stringify(snapshot)) > 48_000) {
       throw new HarnessFailure(

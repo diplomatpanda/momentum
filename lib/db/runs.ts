@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { canonicalJson } from "../../scripts/m20-canonical-json.mjs";
 import {
   allowsHarnessCapability,
   capabilityDefinition,
@@ -176,6 +177,8 @@ async function assignmentOptions(
     items,
     harnesses,
     workerAvailable,
+    priorDraftAvailable:
+      process.env.MOMENTUM_ENABLE_PRIOR_DRAFT_REVISION === "1",
     ...(eligibility?.disabled_reason
       ? { disabledReason: String(eligibility.disabled_reason) }
       : !workerAvailable
@@ -373,6 +376,7 @@ async function validateScope(
   allowedLane: "ready" | "review",
   revisionNote?: string,
   lockAgent = true,
+  priorRunId: string | null = null,
 ): Promise<{
   scope: RunScope;
   harness: HarnessOption;
@@ -446,6 +450,41 @@ async function validateScope(
       );
     return item;
   });
+  let priorArtifact: RunScope["priorArtifact"];
+  const mode = assignment.priorArtifactMode;
+  if (mode && mode !== "omit") {
+    if (!priorRunId || process.env.MOMENTUM_ENABLE_PRIOR_DRAFT_REVISION !== "1")
+      conflict("Previous draft input is unavailable. Refresh the assignment.");
+    const [artifact] = await tx`
+      SELECT a.body,a.checksum,r.scope FROM run_artifacts a
+      JOIN agent_runs r ON r.id=a.run_id
+      WHERE a.run_id=${priorRunId!} AND r.quest_id=${String(quest.id)}
+        AND r.owner_key='local' AND r.status='completed'
+    `;
+    if (!artifact) conflict("The previous draft is no longer available.");
+    const previousItems = (artifact.scope as RunScope).items;
+    if (
+      !Array.isArray(previousItems) ||
+      previousItems.some(({ id }) => !items.some((item) => item.id === id))
+    )
+      conflict(
+        "Select the previous draft’s Library sources or omit the draft.",
+      );
+    const fullBody = String(artifact.body);
+    const checksum = createHash("sha256").update(fullBody).digest("hex");
+    if (checksum !== artifact.checksum)
+      conflict("The previous draft could not be verified.");
+    const body =
+      mode === "excerpt"
+        ? Array.from(fullBody).slice(0, 4_000).join("")
+        : fullBody;
+    priorArtifact = {
+      runId: priorRunId!,
+      checksum,
+      body,
+      end: mode === "excerpt" ? body.length : null,
+    };
+  }
   const scope = {
     goal: assignment.goal,
     questTitle: String(quest.title),
@@ -459,6 +498,7 @@ async function validateScope(
       specialties: agent.specialties as string[],
     },
     ...(revisionNote ? { revisionNote } : {}),
+    ...(priorArtifact ? { priorArtifact } : {}),
   };
   if (Buffer.byteLength(JSON.stringify(scope), "utf8") > 32768)
     throw new WorkspaceError(
@@ -683,9 +723,22 @@ export async function getRunPreflight(
       action.action === "revise" ? "review" : "ready",
       action.note,
       false,
+      action.action === "revise" ? action.runId! : null,
     );
     return buildPreflight(locked, request.assignment, action, evaluated);
   });
+}
+
+function assignmentReplayInput(assignment: Assignment) {
+  const { requestId, capabilityIds, ...inputs } = assignment;
+  return { ...inputs, requestId, capabilityIds: [...capabilityIds].sort() };
+}
+
+function replayFingerprint(input: object) {
+  return createHash("sha256")
+    .update("momentum:quest-run-request:v1\0")
+    .update(canonicalJson(input))
+    .digest("hex");
 }
 
 async function enqueue(
@@ -695,6 +748,7 @@ async function enqueue(
   evaluated: ScopeEvaluation,
   previous: string | null,
   preflight: RunPreflight,
+  requestFingerprint?: string,
 ) {
   await requireRunQueueSlot(tx);
   const id = crypto.randomUUID();
@@ -709,6 +763,7 @@ async function enqueue(
   await recordEvent(tx, id, "queued", {
     previousRunId: previous,
     harnessId: harness.id,
+    ...(requestFingerprint ? { requestFingerprint } : {}),
   });
   await changeLane(
     tx,
@@ -724,17 +779,28 @@ export async function assignSimulation(
   questId: string,
   assignment: Assignment,
 ) {
+  const requestFingerprint = replayFingerprint({
+    action: "assign",
+    questId,
+    assignment: assignmentReplayInput(assignment),
+  });
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${assignment.requestId},131))`;
-    const [replay] =
-      await tx`SELECT id,quest_id,agent_id,previous_run_id,adapter_id FROM agent_runs WHERE request_id=${assignment.requestId} AND owner_key='local'`;
+    const [replay] = await tx`
+      SELECT r.id, r.quest_id, r.agent_id, r.previous_run_id, r.adapter_id,
+        e.payload->>'requestFingerprint' AS request_fingerprint
+      FROM agent_runs r LEFT JOIN run_events e
+        ON e.run_id=r.id AND e.sequence=1 AND e.type='queued'
+      WHERE r.request_id=${assignment.requestId} AND r.owner_key='local'`;
     if (replay) {
       if (
         replay.quest_id !== questId ||
         replay.agent_id !== assignment.agentId ||
         replay.adapter_id !== assignment.harnessId ||
-        replay.previous_run_id
+        replay.previous_run_id ||
+        (replay.request_fingerprint &&
+          replay.request_fingerprint !== requestFingerprint)
       )
         conflict("This request ID belongs to another assignment.");
       return { run: { id: String(replay.id) }, created: false };
@@ -753,7 +819,15 @@ export async function assignSimulation(
     );
     requireFreshPreflight(assignment, preflight);
     return {
-      run: await enqueue(tx, locked, assignment, evaluated, null, preflight),
+      run: await enqueue(
+        tx,
+        locked,
+        assignment,
+        evaluated,
+        null,
+        preflight,
+        requestFingerprint,
+      ),
       created: true,
     };
   });
@@ -762,6 +836,14 @@ export async function assignSimulation(
 type Command = ReturnType<typeof readRunCommand>;
 
 export async function commandSimulation(id: string, input: Command) {
+  const { assignment, approvalId, note, ...command } = input;
+  const requestFingerprint = replayFingerprint({
+    id,
+    ...command,
+    approvalId: approvalId ?? null,
+    note: note ?? null,
+    assignment: assignment ? assignmentReplayInput(assignment) : null,
+  });
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${input.requestId},131))`;
@@ -771,8 +853,14 @@ export async function commandSimulation(id: string, input: Command) {
       const payload = replay.payload as {
         command?: string;
         resultRunId?: string;
+        requestFingerprint?: string;
       };
-      if (replay.run_id !== id || payload.command !== input.action)
+      if (
+        replay.run_id !== id ||
+        payload.command !== input.action ||
+        (payload.requestFingerprint &&
+          payload.requestFingerprint !== requestFingerprint)
+      )
         conflict("This request ID belongs to a different decision.");
       return { id: payload.resultRunId ?? id };
     }
@@ -793,6 +881,7 @@ export async function commandSimulation(id: string, input: Command) {
     const prefix = run.adapter_id === MOCK_HARNESS.id ? "simulation" : "run";
     const data = {
       command: input.action,
+      requestFingerprint,
       ...(input.note ? { note: input.note } : {}),
     };
 
@@ -815,6 +904,8 @@ export async function commandSimulation(id: string, input: Command) {
         assignment,
         revision ? "review" : "ready",
         input.note,
+        true,
+        revision ? id : null,
       );
       const preflight = buildPreflight(
         locked,

@@ -33,6 +33,7 @@ function project(row: Row): OfflineProjectOverview {
           savedAt: date(row.checkpoint_at),
         }
       : null,
+    resumeQuestId: row.resume_quest_id ? String(row.resume_quest_id) : null,
     updatedAt: date(row.updated_at),
     version: Number(row.version),
   };
@@ -105,7 +106,7 @@ export async function getOfflineSnapshot(
       "isolation level repeatable read read only",
       async (tx) => {
         const [projects, milestones, quests] = await Promise.all([
-          tx`SELECT id, name, description, state, checkpoint_at, last_decision, next_action, updated_at, version FROM projects WHERE id=${id}`,
+          tx`SELECT id, name, description, state, checkpoint_at, last_decision, next_action, resume_quest_id, updated_at, version FROM projects WHERE id=${id}`,
           tx`SELECT id, project_id, title, position, completed_at, version FROM project_milestones WHERE project_id=${id} ORDER BY position, id LIMIT 101`,
           tx`SELECT id, project_id, title, status, estimate_minutes, blocked_reason, updated_at, version FROM quests WHERE project_id=${id} ORDER BY updated_at DESC, id LIMIT 101`,
         ]);

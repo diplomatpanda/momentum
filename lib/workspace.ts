@@ -31,6 +31,7 @@ export type Project = {
   state: ProjectState;
   archivedFromState: Exclude<ProjectState, "archived"> | null;
   checkpoint: ProjectCheckpoint | null;
+  resumeQuestId: string | null;
   priority: 0 | 1 | 2 | 3 | 4;
   targetStartDate: string | null;
   targetEndDate: string | null;
@@ -110,7 +111,17 @@ export type ProjectView = {
 export type ProjectOverview = ProjectView & {
   milestoneProgress: { completed: number; total: number };
   nextQuest: Pick<Quest, "id" | "title" | "status"> | null;
+  resumeQuest:
+    (Pick<Quest, "id" | "title" | "status"> & { reason: string | null }) | null;
+  eventsSinceCheckpoint: ProjectEvent[];
+  activityCursor: { at: string; id: string } | null;
   linkedSources: LibraryReference[] | null;
+  activeRun: {
+    runId: string;
+    questId: string;
+    questTitle: string;
+    status: "queued" | "running";
+  } | null;
   pendingReview: {
     runId: string;
     questId: string;

@@ -1,3 +1,4 @@
+import { decideDiscoverItem } from "./discover";
 import { getDb } from "./client";
 import { WorkspaceError } from "../workspace";
 import { recordProjectEvent } from "./project-events";
@@ -23,7 +24,7 @@ function reference(row: Row): LibraryReference {
 
 async function lockLibraryItem(tx: Tx, itemId: string) {
   const item =
-    await tx`SELECT id,title,status,kind FROM content_items WHERE id=${itemId} FOR UPDATE`;
+    await tx`SELECT id,title,status,kind,version FROM content_items WHERE id=${itemId} FOR UPDATE`;
   if (!item[0]) throw new WorkspaceError("Library item not found.", 404);
   return item[0];
 }
@@ -184,14 +185,26 @@ export async function convertLibraryItemToQuest(input: {
   itemId: string;
   title: string;
   projectId?: string | null;
+  expectedVersion?: number;
+  markDiscoverKept?: boolean;
 }) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     const item = await lockLibraryItem(tx, input.itemId);
     if (item.kind === "Review")
       throw new WorkspaceError("Make this task from Movement Review.", 409);
+    if (
+      input.expectedVersion !== undefined &&
+      Number(item.version) !== input.expectedVersion
+    )
+      throw new WorkspaceError(
+        "This Library item changed. Reload Discover before acting.",
+        409,
+      );
     const existing =
       await tx`SELECT * FROM quests WHERE source_item_id=${input.itemId} FOR UPDATE`;
+    if (input.markDiscoverKept && item.status === "active")
+      await decideDiscoverItem(input.itemId, "kept", tx);
     if (existing[0]) return { quest: mapQuestRow(existing[0]), created: false };
     if (item.status === "archived")
       throw new WorkspaceError(

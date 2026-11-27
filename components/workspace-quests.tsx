@@ -521,13 +521,13 @@ function ProjectFields({ project }: { project?: Project }) {
         <label>
           Project state
           <select name="state" defaultValue={project.state}>
-            {PROJECT_STATES.filter((state) => state !== "archived").map(
-              (state) => (
-                <option key={state} value={state}>
-                  {workspaceLabel(state)}
-                </option>
-              ),
-            )}
+            {PROJECT_STATES.filter(
+              (state) => state !== "archived" && state !== "paused",
+            ).map((state) => (
+              <option key={state} value={state}>
+                {workspaceLabel(state)}
+              </option>
+            ))}
           </select>
         </label>
       )}

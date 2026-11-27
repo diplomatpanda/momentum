@@ -134,7 +134,14 @@ test.describe("Cursor runner availability", () => {
       await expect(dialog.getByRole("option", { name: /Cursor/ })).toHaveCount(
         0,
       );
+      await expect(dialog.getByText(/sandbox check failed/i)).toBeHidden();
+      const diagnostics = dialog.getByText("Runner diagnostics", {
+        exact: true,
+      });
+      await diagnostics.focus();
+      await page.keyboard.press("Enter");
       await expect(dialog.getByText(/sandbox check failed/i)).toBeVisible();
+      await page.keyboard.press("Enter");
       expect(
         (
           await new AxeBuilder({ page })

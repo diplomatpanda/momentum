@@ -94,6 +94,7 @@ function projectRecord(row) {
     lastDecision: row.last_decision,
     nextAction: row.next_action,
     checkpointAt: iso(row.checkpoint_at),
+    ...(row.resume_quest_id ? { resumeQuestId: row.resume_quest_id } : {}),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
     version: row.version,
@@ -674,7 +675,7 @@ async function readSnapshot(tx, projectId, ownerKey) {
   const revision = await sourceRevision(tx);
   const projects = await tx`
     SELECT id, owner_key, request_id, name, description, state, archived_from_state,
-           last_decision, next_action,
+           last_decision, next_action, to_jsonb(projects)->>'resume_quest_id' AS resume_quest_id,
            to_char(checkpoint_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS checkpoint_at,
            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
@@ -703,6 +704,10 @@ async function readSnapshot(tx, projectId, ownerKey) {
     WHERE project_id = ${projectId} AND owner_key = ${ownerKey} ORDER BY id
   `;
   const questIds = idList(quests);
+  if (project.resume_quest_id && !questIds.includes(project.resume_quest_id))
+    throw new UnsupportedReachableStateError("project_resume_intent", [
+      projectId,
+    ]);
   if (revision >= 27)
     await assertPortfolioSourceBoundary(tx, projectId, questIds);
   if (revision >= 23) {
@@ -1048,7 +1053,14 @@ async function readSnapshot(tx, projectId, ownerKey) {
     noteRelations,
   });
   for (const row of projectEvents)
-    if (!["project_created", "checkpoint_saved"].includes(row.event_type))
+    if (
+      ![
+        "project_created",
+        "checkpoint_saved",
+        "project_state_changed",
+        "project_resumed",
+      ].includes(row.event_type)
+    )
       throw new UnsupportedReachableStateError("project_event", [row.id]);
   for (const row of runEvents)
     if (!["changes_requested", "accepted"].includes(row.type))

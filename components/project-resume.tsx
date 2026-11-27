@@ -159,11 +159,24 @@ function CompanionGreeting() {
 }
 
 export function ProjectResume({ view }: { view: ProjectOverview }) {
-  const { project, events, nextQuest, pendingReview, linkedSources } = view;
+  const {
+    project,
+    quests,
+    events,
+    eventsSinceCheckpoint,
+    activityCursor,
+    nextQuest,
+    resumeQuest,
+    activeRun,
+    pendingReview,
+    linkedSources,
+  } = view;
   const [edit, setEdit] = useState<{
     opener: HTMLElement;
     project: Project;
   } | null>(null);
+  const [pauseOpener, setPauseOpener] = useState<HTMLElement | null>(null);
+  const [pauseConflict, setPauseConflict] = useState<Project | null>(null);
   const [conflict, setConflict] = useState<Project | null>(null);
   const [resumedVersion, setResumedVersion] = useState<number | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -174,6 +187,10 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
     if (opener && !opener.isConnected)
       requestAnimationFrame(() => heading.current?.focus());
   }, [opener]);
+  const closePause = useCallback(() => {
+    setPauseOpener(null);
+    setPauseConflict(null);
+  }, []);
   const router = useRouter();
   const mutation = useWorkspaceWrite();
   const checkpoint = project.checkpoint;
@@ -231,6 +248,15 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
                 Resume project
               </button>
             )}
+            {project.state !== "paused" && project.state !== "done" && (
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={(event) => setPauseOpener(event.currentTarget)}
+              >
+                Pause project
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -268,6 +294,17 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
       )}
       {project.state !== "archived" && (
         <div className="resume-next">
+          {resumeQuest && (
+            <>
+              <h3>Intended quest</h3>
+              <Link href={`/quests/${resumeQuest.id}`}>
+                {resumeQuest.title}
+              </Link>
+              <span className="workspace-state">
+                {resumeQuest.reason ?? workspaceLabel(resumeQuest.status)}
+              </span>
+            </>
+          )}
           <h3>Suggested from the quest queue</h3>
           {nextQuest ? (
             <>
@@ -340,6 +377,107 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           </Link>
         </section>
       )}
+      {project.state === "paused" && activeRun && (
+        <section
+          className="workspace-review-shortcut"
+          aria-labelledby="project-active-run-heading"
+        >
+          <div>
+            <h3 id="project-active-run-heading">Run still active</h3>
+            <p>
+              {activeRun.questTitle} · {activeRun.status}
+            </p>
+          </div>
+          <Link className="secondary-button" href={`/runs/${activeRun.runId}`}>
+            Monitor run
+          </Link>
+        </section>
+      )}
+      {pauseOpener && (
+        <WorkspaceForm
+          title="Pause project"
+          opener={pauseOpener}
+          onClose={closePause}
+          submitLabel={pauseConflict ? "Pause latest version" : "Pause project"}
+          submitDisabled={pauseConflict?.state === "archived"}
+          onSubmit={async (values) => {
+            const selected = field(values, "resumeQuestId");
+            const lastDecision = field(values, "lastDecision");
+            const nextAction = field(values, "nextAction");
+            try {
+              await workspaceWrite(endpoint, "PATCH", {
+                version: pauseConflict?.version ?? project.version,
+                state: "paused",
+                resumeQuestId: selected || null,
+                ...(lastDecision.trim() || nextAction.trim()
+                  ? { checkpoint: { lastDecision, nextAction } }
+                  : {}),
+              });
+            } catch (error) {
+              if (
+                error instanceof WorkspaceWriteError &&
+                error.status === 409
+              ) {
+                const current = (error.body as { project?: Project } | null)
+                  ?.project;
+                if (current?.id === project.id) setPauseConflict(current);
+              }
+              throw error;
+            }
+            router.refresh();
+          }}
+        >
+          {activeRun && (
+            <p>
+              {activeRun.questTitle} can continue while this project is paused.{" "}
+              <Link href={`/runs/${activeRun.runId}`}>Monitor run</Link>
+            </p>
+          )}
+          {pauseConflict && (
+            <div className="workspace-notice">
+              <p>Latest project state: {workspaceLabel(pauseConflict.state)}</p>
+              <p>
+                Saved decision:{" "}
+                {pauseConflict.checkpoint?.lastDecision || "None"}
+              </p>
+              <p>
+                Saved next action:{" "}
+                {pauseConflict.checkpoint?.nextAction || "None"}
+              </p>
+            </div>
+          )}
+          <IntendedQuestField
+            quests={quests}
+            selected={project.resumeQuestId}
+          />
+          <label>
+            Last decision
+            <textarea
+              name="lastDecision"
+              defaultValue={checkpoint?.lastDecision}
+              rows={3}
+              maxLength={10000}
+            />
+          </label>
+          <label>
+            Next action
+            <textarea
+              name="nextAction"
+              defaultValue={checkpoint?.nextAction}
+              rows={3}
+              maxLength={10000}
+            />
+          </label>
+        </WorkspaceForm>
+      )}
+      {eventsSinceCheckpoint.length > 0 && (
+        <ProjectActivity
+          key={eventsSinceCheckpoint.map(({ id }) => id).join(",")}
+          projectId={project.id}
+          initialEvents={eventsSinceCheckpoint}
+          initialCursor={activityCursor}
+        />
+      )}
       {edit && (
         <WorkspaceForm
           title="Project checkpoint"
@@ -350,12 +488,23 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           onSubmit={async (values) => {
             const lastDecision = field(values, "lastDecision");
             const nextAction = field(values, "nextAction");
-            if (!lastDecision.trim() && !nextAction.trim())
-              throw new Error("Enter a last decision or a next action.");
+            const resumeQuestId = field(values, "resumeQuestId") || null;
+            if (
+              !lastDecision.trim() &&
+              !nextAction.trim() &&
+              !resumeQuestId &&
+              !project.resumeQuestId
+            )
+              throw new Error(
+                "Enter a decision, a next action, or choose a quest.",
+              );
             try {
               await workspaceWrite(endpoint, "PATCH", {
                 version: latest?.version ?? edit.project.version,
-                checkpoint: { lastDecision, nextAction },
+                resumeQuestId,
+                ...(lastDecision.trim() || nextAction.trim()
+                  ? { checkpoint: { lastDecision, nextAction } }
+                  : {}),
               });
             } catch (error) {
               if (
@@ -388,6 +537,10 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
               maxLength={10000}
             />
           </label>
+          <IntendedQuestField
+            quests={quests}
+            selected={edit.project.resumeQuestId}
+          />
           {latest && (
             <section aria-labelledby="latest-checkpoint-heading">
               <h3 id="latest-checkpoint-heading">Latest saved checkpoint</h3>
@@ -425,5 +578,94 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
         </WorkspaceForm>
       )}
     </section>
+  );
+}
+
+function IntendedQuestField({
+  quests,
+  selected,
+}: {
+  quests: ProjectOverview["quests"];
+  selected: string | null;
+}) {
+  return (
+    <label>
+      Intended quest
+      <select name="resumeQuestId" defaultValue={selected ?? ""}>
+        <option value="">No intended quest</option>
+        {selected && !quests.some((quest) => quest.id === selected) && (
+          <option value={selected}>Keep the previously selected quest</option>
+        )}
+        {quests
+          .filter((quest) => quest.status !== "done" || quest.id === selected)
+          .map((quest) => (
+            <option key={quest.id} value={quest.id}>
+              {quest.title}
+            </option>
+          ))}
+      </select>
+    </label>
+  );
+}
+
+function ProjectActivity({
+  projectId,
+  initialEvents,
+  initialCursor,
+}: {
+  projectId: string;
+  initialEvents: ProjectEvent[];
+  initialCursor: ProjectOverview["activityCursor"];
+}) {
+  const [events, setEvents] = useState(initialEvents);
+  const [cursor, setCursor] = useState(initialCursor);
+  const mutation = useWorkspaceWrite();
+  return (
+    <>
+      <h3>Since you left off</h3>
+      <ol className="resume-events">
+        {events.map((event) => (
+          <li key={event.id}>
+            <span>{eventText(event)}</span>
+            <time dateTime={event.createdAt}>
+              {eventDate.format(new Date(event.createdAt))}
+            </time>
+          </li>
+        ))}
+      </ol>
+      {cursor && (
+        <button
+          className="secondary-button"
+          type="button"
+          disabled={mutation.pending}
+          onClick={() =>
+            void mutation.save(async () => {
+              const params = new URLSearchParams({
+                activityAt: cursor.at,
+                activityId: cursor.id,
+              });
+              const response = await fetch(
+                `/api/projects/${projectId}?${params}`,
+                { cache: "no-store" },
+              );
+              if (!response.ok)
+                throw new Error("Project activity is unavailable.");
+              const next = (await response.json()) as Pick<
+                ProjectOverview,
+                "eventsSinceCheckpoint" | "activityCursor"
+              >;
+              setEvents((current) => [
+                ...current,
+                ...next.eventsSinceCheckpoint,
+              ]);
+              setCursor(next.activityCursor);
+            })
+          }
+        >
+          More activity
+        </button>
+      )}
+      {mutation.error && <p role="alert">{mutation.error}</p>}
+    </>
   );
 }
