@@ -29,6 +29,7 @@ import { readRunOutput } from "./run-output";
 import { readRunComparison } from "./run-comparison";
 import { hasIncompletePrerequisites } from "./quest-prerequisites";
 import { openRunPredicate } from "./run-state";
+import { questAssignmentDisabledReason } from "./quest-eligibility";
 
 type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
@@ -144,18 +145,21 @@ async function assignmentOptions(
   sql: Tx,
   quest: Row,
 ): Promise<AssignmentOptions> {
-  const [agents, items, { workerAvailable, harnesses }] = await Promise.all([
-    sql`SELECT a.id,a.name,a.version,
+  const [agents, items, { workerAvailable, harnesses }, [eligibility]] =
+    await Promise.all([
+      sql`SELECT a.id,a.name,a.version,
       ARRAY(SELECT g.capability_id FROM agent_grants g WHERE g.agent_id=a.id AND g.enabled
         AND g.capability_id IN ('read_library','write_draft') ORDER BY g.capability_id) AS capabilities
       FROM agents a WHERE a.owner_key='local' AND a.template_id <> 'movement' AND a.enabled ORDER BY a.name,a.id`,
-    scopeItems(
-      sql,
-      String(quest.id),
-      quest.project_id ? String(quest.project_id) : null,
-    ),
-    getHarnessAvailability(sql),
-  ]);
+      scopeItems(
+        sql,
+        String(quest.id),
+        quest.project_id ? String(quest.project_id) : null,
+      ),
+      getHarnessAvailability(sql),
+      sql`SELECT (${questAssignmentDisabledReason(sql, "q")}) AS disabled_reason
+          FROM quests q WHERE q.id=${String(quest.id)} AND q.owner_key='local'`,
+    ]);
   return {
     quest: {
       id: String(quest.id),
@@ -172,6 +176,11 @@ async function assignmentOptions(
     items,
     harnesses,
     workerAvailable,
+    ...(eligibility?.disabled_reason
+      ? { disabledReason: String(eligibility.disabled_reason) }
+      : !workerAvailable
+        ? { disabledReason: "The simulation worker is unavailable." }
+        : {}),
     ...(!workerAvailable
       ? { unavailableReason: "The simulation worker is unavailable." }
       : {}),
@@ -285,18 +294,11 @@ export async function getCompanionRuns(agentId: string) {
 
 export async function getAssignmentQuests() {
   const { sql } = getDb();
-  const rows =
-    await sql`SELECT q.id,q.title,q.version FROM quests q LEFT JOIN projects p ON p.id=q.project_id
-    WHERE q.owner_key='local' AND q.status='ready'
-      AND NOT COALESCE(q.blocked_reason ~ '[^[:space:]]', FALSE)
-      AND NOT EXISTS (
-        SELECT 1 FROM quest_prerequisites qp
-        JOIN quests prerequisite ON prerequisite.id=qp.prerequisite_quest_id
-        WHERE qp.quest_id=q.id AND qp.owner_key='local' AND qp.removed_at IS NULL
-          AND prerequisite.status <> 'done'
-      )
-      AND (q.project_id IS NULL OR p.state IN ('idea','exploring','active'))
-      AND NOT EXISTS(SELECT 1 FROM agent_runs WHERE quest_id=q.id AND ${openRun(sql)})
+  const { workerAvailable } = await getHarnessAvailability(sql);
+  if (!workerAvailable) return [];
+  const disabledReason = questAssignmentDisabledReason(sql, "q");
+  const rows = await sql`SELECT q.id,q.title,q.version FROM quests q
+    WHERE (${disabledReason}) IS NULL
     ORDER BY q.title,q.id`;
   return rows.map((row) => ({
     id: String(row.id),
