@@ -4,7 +4,7 @@ import {
   MovementWorkspace,
   type MovementMode,
 } from "../../components/movement-workspace";
-import { getAssistantRequestHistory } from "../../lib/db/assistant";
+import { getMovementHistory } from "../../lib/db/movement-live";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Movement" };
@@ -24,11 +24,12 @@ export default async function MovementPage({
   const previousRunId = Array.isArray(previousRunValue)
     ? previousRunValue[0]
     : previousRunValue;
-  let requests: Awaited<ReturnType<typeof getAssistantRequestHistory>> = [];
+  let requests: Awaited<ReturnType<typeof getMovementHistory>> = [];
+  let historyUnavailable = false;
   try {
-    requests = await getAssistantRequestHistory();
+    requests = await getMovementHistory(mode);
   } catch {
-    /* client shows unavailable state */
+    historyUnavailable = true;
   }
   return (
     <section className="movement-page" aria-labelledby="movement-title">
@@ -48,6 +49,7 @@ export default async function MovementPage({
       />
       <MovementWorkspace
         initialRequests={requests}
+        initialHistoryUnavailable={historyUnavailable}
         initialMode={mode}
         previousRunId={previousRunId}
       />

@@ -46,11 +46,16 @@
 }
 
 .project-continuity-card h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.project-continuity-card h4 {
   margin: 5px 0 8px;
   font-size: 18px;
 }
 
-.project-continuity-card h3 a,
+.project-continuity-card h4 a,
 .project-continuity-card p a {
   color: var(--plum);
   font-weight: 700;
@@ -96,6 +101,22 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.local-briefing-details {
+  margin-top: 12px;
+}
+
+.local-briefing-details summary {
+  min-height: 44px;
+  padding: 10px 0;
+  cursor: pointer;
+  color: var(--plum);
+  font-weight: 700;
+}
+
+.project-continuity-heading {
+  align-items: center;
 }
 
 .local-briefing-facts {

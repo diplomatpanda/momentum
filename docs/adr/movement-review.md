@@ -69,6 +69,12 @@ hash/version does not match.
 
 - Review order and decisions are restored as data, not reconstructed from
   current Library sort order.
+- Archive and restore use one transactional transition for the Review content
+  version/status/timestamp, review state and `archived_from_state`, and the
+  managed collection membership snapshot. Movement actions keep their request
+  receipt, item/content version, lock, and retention checks at the entrypoint;
+  the Library route keeps its conflict response and legacy member-decision
+  fallback. Restoring never rewrites conversion or canonical-source links.
 - Review assistant turns remain linked to their canonical request and run;
   credentials and provider runtime fields stay outside the allowlist.
 - Legacy bundles are not widened to include newly created review data. Export a

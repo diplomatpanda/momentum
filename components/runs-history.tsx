@@ -71,25 +71,21 @@ export function RunsHistory({ data }: { data: RunHistoryResult }) {
             ))}
           </select>
         </label>
-        <label>
-          Status
-          <select name="status" defaultValue={data.filters.status ?? ""}>
-            <option value="">All statuses</option>
-            {data.lane === "review" ? (
-              <option value="completed">Pending review</option>
-            ) : (
-              <>
-                <option value="queued">Queued</option>
-                <option value="running">Running</option>
-                <option value="awaiting_approval">Awaiting approval</option>
-                <option value="completed">Completed awaiting review</option>
-                <option value="blocked">Blocked</option>
-                <option value="failed">Failed</option>
-                <option value="cancelled">Cancelled</option>
-              </>
-            )}
-          </select>
-        </label>
+        {data.lane === "history" && (
+          <label>
+            Status
+            <select name="status" defaultValue={data.filters.status ?? ""}>
+              <option value="">All statuses</option>
+              <option value="queued">Queued</option>
+              <option value="running">Running</option>
+              <option value="awaiting_approval">Awaiting approval</option>
+              <option value="completed">Completed awaiting review</option>
+              <option value="blocked">Blocked</option>
+              <option value="failed">Failed</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </label>
+        )}
         <button type="submit" className="secondary-button">
           Apply filters
         </button>

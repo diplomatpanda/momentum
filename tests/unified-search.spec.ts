@@ -4,6 +4,7 @@ import {
   expect,
   test,
   type APIRequestContext,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import { randomUUID } from "node:crypto";
@@ -59,6 +60,14 @@ async function openSearch(page: Page) {
   return page.getByRole("dialog", { name: "Search" });
 }
 
+async function openSearchFilters(dialog: Locator) {
+  const disclosure = dialog.locator("details.search-filters-disclosure");
+  if ((await disclosure.getAttribute("open")) === null) {
+    await disclosure.locator("summary").click();
+  }
+  return disclosure;
+}
+
 test("restores Library search context after opening a saved item", async ({
   page,
   request,
@@ -75,7 +84,7 @@ test("restores Library search context after opening a saved item", async ({
 
     await page.goBack();
     await expect(page).toHaveURL(/\/library$/);
-    const reopened = await openSearch(page);
+    const reopened = page.getByRole("dialog", { name: "Search" });
     await expect(reopened.locator("#search-input")).toHaveValue(title);
     await expect(reopened.getByRole("link", { name: title })).toHaveAttribute(
       "aria-current",
@@ -99,6 +108,10 @@ test("restores filtered search after Hideout-origin item navigation", async ({
   try {
     await page.goto("/");
     const search = await openSearch(page);
+    const filters = await openSearchFilters(search);
+    await expect(filters.locator("summary")).toContainText(
+      "No filters applied",
+    );
     await search.getByLabel("Type", { exact: true }).selectOption("link");
     await search.locator("#search-input").fill(title);
     await search.getByRole("link", { name: title }).click();
@@ -244,6 +257,7 @@ test("unified search opens saved Library, project and quest results and combines
     ).toBeVisible();
 
     await openSearch(page);
+    await openSearchFilters(search);
     await box.fill(projectName);
     const type = search.getByLabel("Type", { exact: true });
     await type.selectOption("quest");
@@ -254,6 +268,7 @@ test("unified search opens saved Library, project and quest results and combines
     ).toBeVisible();
 
     await openSearch(page);
+    await openSearchFilters(search);
     await type.selectOption("note");
     const tagFilter = search.getByLabel("Tag", { exact: true });
     await tagFilter.fill(tag.toUpperCase());
@@ -271,11 +286,15 @@ test("unified search opens saved Library, project and quest results and combines
       page.getByRole("button", { name: "Restore", exact: true }),
     ).toBeVisible();
     await openSearch(page);
+    await openSearchFilters(search);
     await tagFilter.fill(tag);
     await expect(
       search.getByText("Nothing matched.", { exact: true }),
     ).toBeVisible();
     await search.getByRole("checkbox", { name: "Include archived" }).check();
+    await expect(
+      search.locator("details.search-filters-disclosure summary"),
+    ).toContainText("2 active");
     const result = search.locator('a[href="' + path + '"]');
     await expect(result).toContainText(/Archived/i);
     await result.click();
@@ -285,6 +304,37 @@ test("unified search opens saved Library, project and quest results and combines
   } finally {
     await archiveProject(request, project);
     await request.delete("/api/library/" + item.id);
+  }
+});
+
+test("search can find a tagged item without a query", async ({
+  page,
+  request,
+}) => {
+  const key = "tag-only-" + randomUUID().slice(0, 8);
+  const item = await createItem(request, `Tag-only result ${key}`);
+  const patched = await request.patch(`/api/library/${item.id}`, {
+    data: {
+      title: item.title,
+      body: item.body,
+      context: null,
+      tags: [key],
+      version: item.version,
+    },
+  });
+  expect(patched.ok()).toBeTruthy();
+  try {
+    await page.goto("/");
+    const search = await openSearch(page);
+    await openSearchFilters(search);
+    await search.getByLabel("Tag", { exact: true }).fill(key);
+    await expect(search.locator("#search-input")).toHaveValue("");
+    await expect(search.getByRole("link", { name: item.title })).toBeVisible();
+    await expect(
+      search.locator("details.search-filters-disclosure summary"),
+    ).toContainText("1 active");
+  } finally {
+    await archiveItem(request, item);
   }
 });
 

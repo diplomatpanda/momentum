@@ -89,6 +89,12 @@ application were still in development.
 
 ### Live Movement closeout
 
+The Movement page now receives the selected mode's request history with its
+server-rendered workspace. It refreshes that mode's history after switching
+modes or submitting a request, while the unqualified requests endpoint keeps
+its legacy Guide reader for compatibility with older callers and requests
+that have no run yet.
+
 **Complete.** The managed Unraid release on 2026-11-24 UTC runs Momentum
 `63e8601f2b3221e23e7d77cc3315d688b074affe`, pinned by the operations
 merge `63217f448e4125ed57be29908dd65272ac47d211`. Movement live sends are

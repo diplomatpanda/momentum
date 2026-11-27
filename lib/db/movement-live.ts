@@ -855,6 +855,7 @@ export async function getMovementHistory(mode: MovementMode) {
     runId: String(row.run_id),
     status: String(row.status),
     reviewState: row.review_state == null ? null : String(row.review_state),
+    mode,
     ...(row.previous_run_id
       ? { previousRunId: String(row.previous_run_id) }
       : {}),

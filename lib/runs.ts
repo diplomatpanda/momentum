@@ -151,6 +151,8 @@ export type AssignmentOptions = {
   items: ScopeItem[];
   harnesses: HarnessOption[];
   workerAvailable: boolean;
+  /** Server-derived reason when this quest cannot accept an assignment. */
+  disabledReason?: string;
   unavailableReason?: string;
 };
 

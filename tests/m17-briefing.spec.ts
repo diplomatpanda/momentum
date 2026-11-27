@@ -151,22 +151,32 @@ test.describe("M17-02 local factual briefing", () => {
         await page.goto("/");
         const briefing = page.getByRole("region", { name: "Local briefing" });
         await expect(briefing).toBeVisible();
+        const details = briefing.locator("details.local-briefing-details");
+        await expect(details).not.toHaveAttribute("open", "");
+        const summary = details.locator("summary");
+        await summary.focus();
+        await expect(summary).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(details).toHaveAttribute("open", "");
         await expect(
-          briefing.getByRole("heading", { name: "Local briefing" }),
+          briefing.getByRole("heading", {
+            name: "Local briefing",
+            exact: true,
+          }),
         ).toBeVisible();
         await expect(briefing).toContainText("Factual workspace records only");
         await expect(
           briefing.getByRole("link", { name: project.name, exact: true }),
         ).toHaveAttribute("href", `/quests/projects/${project.id}`);
         await expect(
-          briefing.getByRole("link", { name: "Keep the saved garden map." }),
-        ).toHaveAttribute("href", `/quests/projects/${project.id}`);
+          briefing.getByText("Keep the saved garden map.", { exact: true }),
+        ).toBeVisible();
         await expect(
           briefing.getByRole("link", { name: blocker.title, exact: true }),
         ).toHaveAttribute("href", `/quests/${blocker.id}`);
         await expect(
-          briefing.getByRole("link", { name: nextAction, exact: true }),
-        ).toHaveAttribute("href", `/quests/projects/${project.id}`);
+          briefing.getByText(nextAction, { exact: true }),
+        ).toBeVisible();
         await expect(
           briefing.getByText("Pending review", { exact: true }),
         ).toHaveCount(0);
@@ -208,10 +218,10 @@ test.describe("M17-02 local factual briefing", () => {
         page.on("request", onRequest);
         await briefing.getByRole("button", { name: "Refresh" }).click();
         await expect(
-          briefing.getByRole("link", { name: nextAction, exact: true }),
+          briefing.getByText(nextAction, { exact: true }),
         ).toBeVisible();
         await expect(
-          briefing.getByRole("link", { name: previousAction, exact: true }),
+          briefing.getByText(previousAction, { exact: true }),
         ).toHaveCount(0);
         page.off("request", onRequest);
         expect(writes).toBe(0);
@@ -225,7 +235,12 @@ test.describe("M17-02 local factual briefing", () => {
             exact: true,
           }),
         ).toBeVisible();
-        await expect(briefing.getByRole("link")).toHaveCount(0);
+        await expect(
+          briefing.getByRole("link", { name: project.name, exact: true }),
+        ).toBeVisible();
+        await expect(
+          briefing.getByRole("link", { name: blocker.title, exact: true }),
+        ).toHaveCount(0);
         await briefing.getByRole("button", { name: "Show briefing" }).click();
         await expect(
           briefing.getByRole("link", { name: blocker.title }),
@@ -273,6 +288,12 @@ test.describe("M17-02 local factual briefing", () => {
       await expect(
         briefing.getByRole("link", { name: quest.title }),
       ).toHaveCount(0);
+      await expect(
+        briefing.getByText(/Most recently updated active or paused project/),
+      ).toBeVisible();
+      await expect(
+        briefing.getByRole("link", { name: project.name, exact: true }),
+      ).toHaveCount(1);
 
       const paused = await request.patch(`/api/projects/${project.id}`, {
         data: { version: saved.version, state: "paused" },
@@ -316,6 +337,7 @@ test.describe("M17-02 local factual briefing", () => {
         briefing.getByRole("link", { name: project.name }),
       ).toBeVisible();
       await archiveProject(request, project);
+      await briefing.getByText("Briefing details", { exact: true }).click();
       await briefing.getByRole("button", { name: "Refresh" }).click();
       await expect(briefing.getByRole("status")).toContainText(
         "No local briefing yet",

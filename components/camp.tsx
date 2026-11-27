@@ -36,13 +36,18 @@ import {
 import { RecordContent, WorkshopContent } from "./screens";
 import { LiveWorkshopContent } from "./live-workshop";
 import {
+  archiveCapture,
   createCaptureRequestId,
   discardCaptureFromOutbox,
-  queuedCaptureNotice,
   submitCapture,
   type CaptureLibraryItem,
   type CaptureOutboxSyncResult,
 } from "../lib/capture-outbox";
+import {
+  captureAcknowledgement,
+  captureSyncDisposition,
+  interpretCaptureSubmission,
+} from "../lib/capture-transition";
 import { captureSizeError } from "../lib/capture-contract";
 import { useCaptureSync } from "./use-capture-sync";
 import { notifyLibraryCardsChanged } from "../lib/library-cards";
@@ -172,7 +177,7 @@ type CampContextValue = {
   showRecord: (kind: RecordKind, id: string) => void;
   openWorkshop: () => void;
   openCompanionWorkshop: (agentId: string, agentName: string) => void;
-  undoCapture: (id: string) => Promise<void>;
+  undoCapture: (capture: Pick<Capture, "id" | "version">) => Promise<void>;
   offlineReconnected: boolean;
   reconnectOffline: () => void;
 };
@@ -206,6 +211,7 @@ type Overlay =
   | { type: "record"; kind: RecordKind; id: string };
 
 type SearchReturn = {
+  sourcePath?: string;
   query: string;
   filter: SearchType;
   tag: string;
@@ -274,12 +280,27 @@ export function CampProvider({
         );
         return;
       }
-      const restore = event?.state?.[searchReturnKey] as SearchReturn | null;
+      let restore = (event?.state ?? state)?.[
+        searchReturnKey
+      ] as SearchReturn | null;
+      if (!restore && event) {
+        try {
+          const saved = window.sessionStorage.getItem(searchReturnKey);
+          restore = saved ? (JSON.parse(saved) as SearchReturn) : null;
+        } catch {
+          restore = null;
+        }
+      }
+      const returnedToSource =
+        restore &&
+        window.location.pathname === (restore.sourcePath ?? "/library")
+          ? restore
+          : null;
       setOverlay(
         (current) =>
           next ??
-          (restore
-            ? { type: "search", restore }
+          (returnedToSource
+            ? { type: "search", restore: returnedToSource }
             : current?.type === "capture" ||
                 (event && current?.type === "search")
               ? null
@@ -363,19 +384,21 @@ export function CampProvider({
           context,
           kind,
         });
-        if (outcome.status !== "saved") {
-          const detail = outcome.durable
-            ? " Your draft is still on this device."
-            : " The draft could not be kept on this device.";
+        const transition = interpretCaptureSubmission(outcome);
+        if (transition.kind !== "saved") {
+          const detail =
+            transition.kind === "queued"
+              ? ""
+              : transition.durable
+                ? " Your draft is still on this device."
+                : " The draft could not be kept on this device.";
           throw new CaptureSaveError(
-            outcome.durable && outcome.status === "deferred"
-              ? queuedCaptureNotice
-              : outcome.message + detail,
-            outcome.requestId ?? captureRequestId,
+            transition.message + detail,
+            transition.requestId || captureRequestId,
             outcome.status === "rejected",
           );
         }
-        const capture = toCapture(outcome.item);
+        const capture = toCapture(transition.item);
         setCaptures((items) =>
           galleryRoute
             ? [capture, ...items.filter((item) => item.id !== capture.id)]
@@ -390,24 +413,11 @@ export function CampProvider({
       openWorkshop: () => openOverlay({ type: "workshop" }),
       openCompanionWorkshop: (agentId, agentName) =>
         openOverlay({ type: "workshop", agentId, agentName }),
-      undoCapture: async (id) => {
+      undoCapture: async (capture) => {
         if (!galleryRoute) {
-          const response = await fetch(
-            `/api/library/${encodeURIComponent(id)}`,
-            {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ version: 1, status: "archived" }),
-            },
-          );
-          if (!response.ok) {
-            const current =
-              response.status === 409 ? (await response.json()).item : null;
-            if (current?.status !== "archived")
-              throw new Error("Capture could not be undone.");
-          }
+          await archiveCapture(capture.id, capture.version ?? 1);
         }
-        setCaptures((items) => items.filter((item) => item.id !== id));
+        setCaptures((items) => items.filter((item) => item.id !== capture.id));
         notifyLibraryCardsChanged();
       },
       offlineReconnected,
@@ -463,10 +473,9 @@ function OverlayLayer({
   } = useCamp();
   const router = useRouter();
   const [undoError, setUndoError] = useState(false);
-  const [toast, setToast] = useState(false);
   const [captureSuccess, showCaptureSuccess] = useSuccessToast();
-  const [lastCapture, setLastCapture] = useState<Capture | null>(null);
-  if (!overlay && !toast && !captureSuccess) return null;
+  const [captureReceipt, setCaptureReceipt] = useState<Capture | null>(null);
+  if (!overlay && !captureReceipt && !captureSuccess) return null;
   return (
     <>
       {overlay?.type === "capture" && (
@@ -491,8 +500,7 @@ function OverlayLayer({
               originRequestId,
             );
             setUndoError(false);
-            setLastCapture(capture);
-            setToast(true);
+            setCaptureReceipt(capture);
             if (!gallery)
               showCaptureSuccess(
                 capture.kind === "Review"
@@ -539,10 +547,8 @@ function OverlayLayer({
           )}
         </Dialog>
       )}
-      {!gallery && (toast || captureSuccess) && (
-        <SuccessToast message={captureSuccess} />
-      )}
-      {toast && lastCapture && (
+      {!gallery && captureSuccess && <SuccessToast message={captureSuccess} />}
+      {captureReceipt && (
         <div className="toast" role={gallery ? "status" : undefined}>
           {undoError && <span role="alert">Could not undo. Try again.</span>}
           {gallery && !undoError && (
@@ -552,25 +558,26 @@ function OverlayLayer({
             <Link
               className="toast-undo"
               href={
-                lastCapture.kind === "Review"
-                  ? `/movement/review?item=${encodeURIComponent(lastCapture.id)}`
-                  : `/library/${encodeURIComponent(lastCapture.id)}`
+                captureReceipt.kind === "Review"
+                  ? `/movement/review?item=${encodeURIComponent(captureReceipt.id)}`
+                  : `/library/${encodeURIComponent(captureReceipt.id)}`
               }
             >
-              {lastCapture.kind === "Review"
+              {captureReceipt.kind === "Review"
                 ? "Open review item"
                 : "Open saved item"}
             </Link>
           )}
-          {(gallery || lastCapture.version === 1) && (
+          {(gallery || captureReceipt.version === 1) && (
             <button
               type="button"
               className="toast-undo"
               onClick={() => {
-                void undoCapture(lastCapture.id)
+                void undoCapture(captureReceipt)
                   .then(() => {
-                    setToast(false);
-                    showCaptureSuccess(null);
+                    setCaptureReceipt((current) =>
+                      current?.id === captureReceipt.id ? null : current,
+                    );
                     if (!gallery) router.refresh();
                   })
                   .catch(() => setUndoError(true));
@@ -583,7 +590,7 @@ function OverlayLayer({
             type="button"
             className="icon-button"
             aria-label="Dismiss notification"
-            onClick={() => setToast(false)}
+            onClick={() => setCaptureReceipt(null)}
           >
             <X size={15} />
           </button>
@@ -801,21 +808,17 @@ function CaptureDialog({
   }
   useEffect(() => {
     if (gallery || saving || !captureSyncResult) return;
+    const id = current.current.requestId;
     void Promise.resolve().then(() => {
-      const id = current.current.requestId;
-      if (captureSyncResult.rejected.includes(id)) {
+      if (current.current.requestId !== id) return;
+      if (captureSyncDisposition(captureSyncResult, id) === "rejected") {
         rejectedRequestId.current = id;
         setSaveError(
           "The Library rejected this draft. Edit the draft before saving again.",
         );
         return;
       }
-      if (
-        !captureSyncResult.acknowledged.some(
-          ({ record }) => record.requestId === id,
-        )
-      )
-        return;
+      if (!captureAcknowledgement(captureSyncResult, id)) return;
       current.current = emptyCaptureDraft();
       setDraft(current.current);
       setSaveError(null);
@@ -1299,6 +1302,12 @@ function SearchDialog({
   const [includeArchived, setIncludeArchived] = useState(
     restore?.includeArchived ?? false,
   );
+  const restoredWithFilters = Boolean(
+    (restore?.filter && restore.filter !== "all") ||
+    restore?.tag?.trim() ||
+    restore?.includeArchived,
+  );
+  const [filtersOpen, setFiltersOpen] = useState(restoredWithFilters);
   const [resultPage, setResultPage] = useState<{
     key: string;
     results: SearchResult[];
@@ -1328,6 +1337,21 @@ function SearchDialog({
   const term = query.trim();
   const tagFilter = tag.trim();
   const workspaceOnly = filter === "project" || filter === "quest";
+  const activeFilterLabels = [
+    filter !== "all"
+      ? `Type: ${
+          {
+            note: "Notes",
+            link: "Links",
+            review: "Review items",
+            project: "Projects",
+            quest: "Quests",
+          }[filter]
+        }`
+      : null,
+    tagFilter ? `Tag: ${tagFilter}` : null,
+    includeArchived ? "Include archived" : null,
+  ].filter((label): label is string => Boolean(label));
   const hasCriteria = Boolean(
     term || tagFilter || (!gallery && filter === "review"),
   );
@@ -1515,6 +1539,7 @@ function SearchDialog({
   const openResult = (row: string, element: HTMLAnchorElement) => {
     const context = {
       query,
+      sourcePath: window.location.pathname,
       filter,
       tag,
       includeArchived,
@@ -1875,58 +1900,74 @@ function SearchDialog({
                 >
                   Search Obsidian originals
                 </Link>
-                <div
-                  className="search-filters"
-                  role="group"
-                  aria-label="Search filters"
+                <details
+                  className="search-filters-disclosure"
+                  open={filtersOpen}
+                  onToggle={(event) => setFiltersOpen(event.currentTarget.open)}
                 >
-                  <div className="search-type-filter">
-                    <label htmlFor="search-type">Type</label>
-                    <select
-                      id="search-type"
-                      value={filter}
-                      onChange={(event) => {
-                        const next = event.target.value as SearchType;
-                        resetWorkspaceResults();
-                        setFilter(next);
-                        if (next === "project" || next === "quest") {
-                          setTag("");
-                        }
-                      }}
-                    >
-                      <option value="all">All</option>
-                      <option value="note">Notes</option>
-                      <option value="link">Links</option>
-                      {!gallery && <option value="review">Review items</option>}
-                      <option value="project">Projects</option>
-                      <option value="quest">Quests</option>
-                    </select>
-                  </div>
-                  <label>
-                    Tag
-                    <input
-                      value={tag}
-                      disabled={workspaceOnly}
-                      placeholder="Any tag"
-                      onChange={(event) => {
-                        if (event.target.value.trim() !== tagFilter)
+                  <summary>
+                    Filters{" "}
+                    <span aria-live="polite">
+                      {activeFilterLabels.length
+                        ? `${activeFilterLabels.length} active: ${activeFilterLabels.join(", ")}`
+                        : "No filters applied"}
+                    </span>
+                  </summary>
+                  <div
+                    className="search-filters"
+                    role="group"
+                    aria-label="Search filters"
+                  >
+                    <div className="search-type-filter">
+                      <label htmlFor="search-type">Type</label>
+                      <select
+                        id="search-type"
+                        value={filter}
+                        onChange={(event) => {
+                          const next = event.target.value as SearchType;
                           resetWorkspaceResults();
-                        setTag(event.target.value);
-                      }}
-                    />
-                  </label>
-                  <label className="search-check">
-                    <input
-                      type="checkbox"
-                      checked={includeArchived}
-                      onChange={(event) => {
-                        resetWorkspaceResults();
-                        setIncludeArchived(event.target.checked);
-                      }}
-                    />{" "}
-                    Include archived
-                  </label>
-                </div>
+                          setFilter(next);
+                          if (next === "project" || next === "quest") {
+                            setTag("");
+                          }
+                        }}
+                      >
+                        <option value="all">All</option>
+                        <option value="note">Notes</option>
+                        <option value="link">Links</option>
+                        {!gallery && (
+                          <option value="review">Review items</option>
+                        )}
+                        <option value="project">Projects</option>
+                        <option value="quest">Quests</option>
+                      </select>
+                    </div>
+                    <label>
+                      Tag
+                      <input
+                        value={tag}
+                        disabled={workspaceOnly}
+                        placeholder="Any tag"
+                        onChange={(event) => {
+                          if (event.target.value.trim() !== tagFilter)
+                            resetWorkspaceResults();
+                          setTag(event.target.value);
+                        }}
+                      />
+                    </label>
+                    <label className="search-check">
+                      <input
+                        type="checkbox"
+                        checked={includeArchived}
+                        onChange={(event) => {
+                          resetWorkspaceResults();
+                          setIncludeArchived(event.target.checked);
+                        }}
+                      />{" "}
+                      Include archived
+                    </label>
+                  </div>
+                </details>
                 <div className="search-results" aria-live="polite">
                   {isSearching ? (
                     <p className="muted search-empty">Searching…</p>

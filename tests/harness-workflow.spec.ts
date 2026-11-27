@@ -148,6 +148,7 @@ test("OpenCode drafts from selected sources, preserves revisions, and waits for 
     await expect(
       dialog.getByRole("option", { name: /simulated approval/i }),
     ).toHaveCount(0);
+    await expect(dialog.getByLabel("Scenario")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Review assignment" }).click();
     await expect(
       dialog.getByRole("heading", { name: "Review assignment" }),

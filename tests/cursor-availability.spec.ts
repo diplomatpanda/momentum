@@ -163,9 +163,12 @@ test.describe("Cursor runner availability", () => {
         name: /Cursor.*grok-4\.7/,
       });
       await expect(recoveredOption).toBeEnabled();
+      const scenario = recovered.getByRole("combobox", { name: "Scenario" });
+      await scenario.selectOption("approval");
       await recovered
         .getByRole("combobox", { name: "Execution harness" })
         .selectOption("cursor");
+      await expect(scenario).toHaveCount(0);
       await expect(
         recovered.getByText(/uses its hosted service through the PC runner/i),
       ).toBeVisible();
@@ -176,6 +179,10 @@ test.describe("Cursor runner availability", () => {
         path: `output/playwright/cursor-ui-test/${test.info().project.name}-cursor-available.png`,
         fullPage: true,
       });
+      await recovered
+        .getByRole("combobox", { name: "Execution harness" })
+        .selectOption("mock");
+      await expect(scenario).toHaveValue("draft");
     } finally {
       await archiveFixture(request, fixture.project);
     }

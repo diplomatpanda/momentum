@@ -1,0 +1,80 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { field, WorkspaceForm, workspaceWrite } from "./workspace-form";
+
+export type SourceQuestItem = { id: string; title: string };
+export type SourceQuestProject = { id: string; title: string };
+
+/**
+ * The one source-linked quest form used by Library details and capture
+ * follow-up. The source endpoint remains the authority for idempotent replay
+ * and source/project validation.
+ */
+export function SourceQuestForm({
+  sourceItem,
+  projects,
+  defaultProjectId,
+  opener,
+  onClose,
+  onDismiss,
+  dialogTitle = "Make quest",
+}: {
+  sourceItem: SourceQuestItem;
+  projects: SourceQuestProject[];
+  defaultProjectId?: string;
+  opener: HTMLElement | null;
+  onClose: () => void;
+  onDismiss?: () => void;
+  dialogTitle?: string;
+}) {
+  const router = useRouter();
+  return (
+    <WorkspaceForm
+      title={dialogTitle}
+      opener={opener}
+      onClose={onClose}
+      onDismiss={onDismiss}
+      submitLabel="Create quest"
+      onSubmit={async (values) => {
+        const { quest } = await workspaceWrite(
+          `/api/library/${encodeURIComponent(sourceItem.id)}/quest`,
+          "POST",
+          {
+            title: field(values, "title"),
+            projectId: field(values, "projectId") || null,
+          },
+        );
+        router.push(`/quests/${quest.id}`);
+      }}
+    >
+      <label>
+        Title
+        <input
+          name="title"
+          defaultValue={sourceItem.title}
+          required
+          maxLength={200}
+        />
+      </label>
+      <label>
+        Project
+        <select name="projectId" defaultValue={defaultProjectId ?? ""}>
+          <option value="">No project</option>
+          {projects.map((project) => (
+            <option key={project.id} value={project.id}>
+              {project.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="workspace-form-note">
+        Source attached:{" "}
+        <Link href={`/library/${encodeURIComponent(sourceItem.id)}`}>
+          {sourceItem.title}
+        </Link>
+      </p>
+    </WorkspaceForm>
+  );
+}

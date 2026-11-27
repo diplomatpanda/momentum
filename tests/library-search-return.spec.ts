@@ -69,6 +69,7 @@ test("finds an older link after returning to a capped search", async ({
       .first()
       .click();
     const dialog = page.getByRole("dialog", { name: "Search" });
+    await dialog.locator("details.search-filters-disclosure summary").click();
     const field = dialog.getByRole("textbox", {
       name: "Search your Library, projects, and quests",
     });
@@ -91,6 +92,12 @@ test("finds an older link after returning to a capped search", async ({
     );
     await expect(dialog.getByLabel("Tag", { exact: true })).toHaveValue(key);
     await expect(dialog.getByLabel("Include archived")).toBeChecked();
+    await expect(
+      dialog.locator("details.search-filters-disclosure"),
+    ).toHaveAttribute("open", "");
+    await expect(
+      dialog.locator("details.search-filters-disclosure summary"),
+    ).toContainText("3 active");
     await expect(group.locator(`a[href="${wrong}"]`)).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(group.getByRole("link").nth(1)).toBeFocused();
@@ -144,7 +151,18 @@ test("finds an older link after returning to a capped search", async ({
     });
     await target.click();
     await page.getByRole("button", { name: "Make quest" }).click();
-    const conversion = page.getByRole("dialog", { name: "Make quest" });
+    let conversion = page.getByRole("dialog", { name: "Make quest" });
+    await conversion.getByRole("button", { name: "Cancel" }).click();
+    await expect(conversion).toBeHidden();
+    await expect(
+      page.getByRole("button", { name: "Make quest" }),
+    ).toBeFocused();
+    await page.getByRole("button", { name: "Make quest" }).click();
+    conversion = page.getByRole("dialog", { name: "Make quest" });
+    await expect(
+      conversion.getByRole("combobox", { name: "Project", exact: true }),
+    ).toHaveValue("");
+    await expect(conversion.locator(`a[href="/library/${old}"]`)).toBeVisible();
     await conversion
       .getByLabel("Title")
       .fill(`Compare mounting options ${key}`);
@@ -159,6 +177,9 @@ test("finds an older link after returning to a capped search", async ({
     await expect(
       page.getByRole("link", { name: "Open original URL" }),
     ).toHaveAttribute("href", url);
+    await expect(
+      page.getByRole("heading", { name: `${key} lantern index`, level: 1 }),
+    ).toBeVisible();
     await expect(link).toHaveAttribute("href", questPath);
     const quests = (await (await request.get("/api/quests")).json()).quests as {
       sourceItemId: string;

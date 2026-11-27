@@ -68,29 +68,12 @@ export type HideoutProjectContinuity = {
 };
 
 export type HideoutBriefing = {
-  project: {
-    id: string;
-    name: string;
-    state: "active" | "paused";
-  } | null;
-  checkpoint: {
-    projectId: string;
-    lastDecision: string;
-    nextAction: string;
-    savedAt: string;
-  } | null;
+  continuity: HideoutProjectContinuity | null;
   blocker: {
     id: string;
     title: string;
-    projectId: string | null;
     reason: string;
   } | null;
-  nextAction: {
-    href: string;
-    label: string;
-    source: "checkpoint" | "quest";
-  } | null;
-  review: NonNullable<HideoutProjectContinuity["review"]> | null;
 };
 
 export type HideoutView = {
@@ -99,6 +82,5 @@ export type HideoutView = {
   trail: HideoutTrail | null;
   suggestion: HideoutSuggestion | null;
   connectionSuggestion: HideoutConnectionSuggestion | null;
-  continuity: HideoutProjectContinuity | null;
   briefing: HideoutBriefing;
 };

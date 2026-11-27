@@ -176,9 +176,7 @@ test.describe("M16-03 return to work", () => {
       });
       expect(paused.status()).toBe(200);
       await page.reload();
-      const continuation = page.getByRole("region", {
-        name: "Continue a project",
-      });
+      const continuation = page.locator(".project-continuity-card");
       await expect(
         continuation.getByText("Paused", { exact: true }),
       ).toBeVisible();

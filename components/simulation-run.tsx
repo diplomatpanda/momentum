@@ -335,8 +335,12 @@ function AssignmentDialog({
   const hasWriteDraft = capabilityIds.includes("write_draft");
   const hasLibraryAccess =
     !selectedItems.length || capabilityIds.includes("read_library");
+  const effectiveScenario = selectedHarness?.features.simulatedApproval
+    ? scenario
+    : "draft";
   const supportsScenario =
-    scenario !== "approval" || selectedHarness?.features.simulatedApproval;
+    effectiveScenario !== "approval" ||
+    selectedHarness?.features.simulatedApproval;
   const canSubmit = Boolean(
     !loadingOptions &&
     options?.workerAvailable &&
@@ -383,7 +387,7 @@ function AssignmentDialog({
       goal: goal.trim(),
       includeQuestNotes,
       items: selectedItemVersions,
-      scenario,
+      scenario: effectiveScenario,
       capabilityIds,
       harnessId,
     };
@@ -713,21 +717,21 @@ function AssignmentDialog({
                 )}
               </fieldset>
             )}
-            <label className="simulation-field">
-              Scenario
-              <select
-                aria-label="Scenario"
-                value={scenario}
-                onChange={(event) =>
-                  setScenario(event.target.value as "draft" | "approval")
-                }
-              >
-                <option value="draft">Draft only</option>
-                {selectedHarness?.features.simulatedApproval && (
+            {selectedHarness?.features.simulatedApproval && (
+              <label className="simulation-field">
+                Scenario
+                <select
+                  aria-label="Scenario"
+                  value={scenario}
+                  onChange={(event) =>
+                    setScenario(event.target.value as "draft" | "approval")
+                  }
+                >
+                  <option value="draft">Draft only</option>
                   <option value="approval">Draft + simulated approval</option>
-                )}
-              </select>
-            </label>
+                </select>
+              </label>
+            )}
             {!hasWriteDraft && (
               <p className="simulation-notice" role="status">
                 This companion cannot start a run because Draft writing is not

@@ -9,7 +9,11 @@ const source = {
   href: "/quests/projects/11111111-1111-4111-8111-111111111111",
 };
 
-async function mockMovementApis(page: import("@playwright/test").Page) {
+async function mockMovementApis(
+  page: import("@playwright/test").Page,
+  onHistoryRequest?: (url: string) => void,
+  historyRows: Record<string, unknown>[] = [],
+) {
   await page.route("**/api/movement/sources**", async (route) =>
     route.fulfill({
       status: 200,
@@ -20,16 +24,79 @@ async function mockMovementApis(page: import("@playwright/test").Page) {
       }),
     }),
   );
-  await page.route("**/api/movement/requests**", async (route) =>
-    route.fulfill({
+  await page.route("**/api/movement/requests**", async (route) => {
+    onHistoryRequest?.(route.request().url());
+    return route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ requests: [] }),
-    }),
-  );
+      body: JSON.stringify({ requests: historyRows }),
+    });
+  });
 }
 
 test.describe("M17 Movement responsive workspace", () => {
+  test("uses server-seeded history on first load and refreshes after a mode switch", async ({
+    page,
+  }) => {
+    const historyRequests: string[] = [];
+    await mockMovementApis(page, (url) => historyRequests.push(url));
+    await page.goto("/movement");
+    await expect.poll(() => historyRequests.length).toBe(0);
+
+    await page.getByRole("button", { name: "Briefing", exact: true }).click();
+    await expect.poll(() => historyRequests.length).toBe(1);
+    expect(historyRequests[0]).toContain(
+      "/api/movement/requests?mode=briefing",
+    );
+  });
+
+  test("keeps legacy requests while filtering history to the selected mode", async ({
+    page,
+  }) => {
+    await mockMovementApis(page, undefined, [
+      {
+        id: "legacy-request",
+        requestId: "legacy-request",
+        question: "Legacy request",
+        createdAt: "2026-11-26T12:00:00.000Z",
+        runId: null,
+        status: "Saved",
+        reviewState: null,
+      },
+      {
+        id: "guide-request",
+        requestId: "guide-request",
+        question: "Guide request",
+        createdAt: "2026-11-26T11:00:00.000Z",
+        runId: null,
+        status: "Saved",
+        reviewState: null,
+        mode: "guide",
+      },
+      {
+        id: "briefing-request",
+        requestId: "briefing-request",
+        question: "Briefing request",
+        createdAt: "2026-11-26T10:00:00.000Z",
+        runId: null,
+        status: "Saved",
+        reviewState: null,
+        mode: "briefing",
+      },
+    ]);
+    await page.goto("/movement");
+    await page.getByRole("button", { name: "Briefing", exact: true }).click();
+    await expect(
+      page.getByRole("link", { name: "Legacy request", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Briefing request", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Guide request", exact: true }),
+    ).toHaveCount(0);
+  });
+
   test("keeps mode controls and evidence preview usable at phone width", async ({
     page,
   }) => {

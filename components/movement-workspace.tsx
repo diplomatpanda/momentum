@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createBrowserRequestId } from "../lib/browser-request-id";
 
 export type MovementMode = "guide" | "briefing" | "coordinator";
@@ -158,9 +158,12 @@ type CoordinatorApplyResult = {
 
 type WorkspaceProps = {
   initialRequests: RequestRow[];
+  initialHistoryUnavailable?: boolean;
   initialMode?: MovementMode;
   previousRunId?: string;
 };
+
+type HistoryLoadState = "ready" | "loading" | "unavailable";
 
 type MovementDraft = {
   question: string;
@@ -239,6 +242,7 @@ function sourceLabel(kind: string) {
 
 export function MovementWorkspace({
   initialRequests,
+  initialHistoryUnavailable = false,
   initialMode = "guide",
   previousRunId,
 }: WorkspaceProps) {
@@ -283,6 +287,12 @@ export function MovementWorkspace({
     string | null
   >(null);
   const [requests, setRequests] = useState(initialRequests);
+  const historyRequest = useRef(0);
+  const initialHistoryMode = useRef(initialMode);
+  const currentModeRef = useRef(initialMode);
+  const [historyLoadState, setHistoryLoadState] = useState<HistoryLoadState>(
+    initialHistoryUnavailable ? "unavailable" : "ready",
+  );
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState(false);
@@ -352,6 +362,34 @@ export function MovementWorkspace({
     draftFingerprintRef.current = draftFingerprint;
   }, [draftFingerprint]);
 
+  const refreshHistory = useCallback(async (nextMode: MovementMode) => {
+    const sequence = ++historyRequest.current;
+    if (currentModeRef.current === nextMode) {
+      setHistoryLoadState("loading");
+    }
+    try {
+      const response = await fetch(`/api/movement/requests?mode=${nextMode}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Movement history unavailable.");
+      const body = (await response.json()) as { requests?: RequestRow[] };
+      if (
+        sequence === historyRequest.current &&
+        currentModeRef.current === nextMode
+      ) {
+        setRequests(body.requests ?? []);
+        setHistoryLoadState("ready");
+      }
+    } catch {
+      if (
+        sequence === historyRequest.current &&
+        currentModeRef.current === nextMode
+      ) {
+        setHistoryLoadState("unavailable");
+      }
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     void fetch(`/api/movement/sources?mode=${mode}`, { cache: "no-store" })
@@ -370,15 +408,8 @@ export function MovementWorkspace({
       .catch(() => {
         if (active) setSourceOptions([]);
       });
-    void fetch(`/api/movement/requests?mode=${mode}`, { cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Movement history unavailable.");
-        return (await response.json()) as { requests?: RequestRow[] };
-      })
-      .then((body) => {
-        if (active && body.requests) setRequests(body.requests);
-      })
-      .catch(() => undefined);
+    if (initialHistoryMode.current !== mode) void refreshHistory(mode);
+    initialHistoryMode.current = mode;
     if (mode === "guide") {
       void fetch("/api/movement/guide/people-access", { cache: "no-store" })
         .then(async (response) => {
@@ -421,7 +452,7 @@ export function MovementWorkspace({
     return () => {
       active = false;
     };
-  }, [mode]);
+  }, [mode, refreshHistory]);
 
   useEffect(() => {
     if (mode !== "guide" || !selectedPersonId) return;
@@ -548,7 +579,10 @@ export function MovementWorkspace({
       revisionNote: "",
       legacyGuide: false,
     };
+    currentModeRef.current = next;
     setMode(next);
+    setRequests([]);
+    setHistoryLoadState("loading");
     setPreflight(null);
     setNotice(null);
     setCoordinatorRunId(null);
@@ -796,20 +830,23 @@ export function MovementWorkspace({
       };
       if (!response.ok || !body.run)
         throw new Error(body.error ?? "Movement could not start.");
-      setRequests((current) => [
-        {
-          id: body.request?.id ?? requestId,
-          requestId,
-          question: preflight.question || question || "Workspace briefing",
-          createdAt: new Date().toISOString(),
-          runId: body.run!.id,
-          status: "queued",
-          reviewState: mode === "coordinator" ? "pending" : null,
-          previousRunId: activePreviousRunId ?? null,
-          mode,
-        },
-        ...current,
-      ]);
+      if (currentModeRef.current === mode) {
+        setRequests((current) => [
+          {
+            id: body.request?.id ?? requestId,
+            requestId,
+            question: preflight.question || question || "Workspace briefing",
+            createdAt: new Date().toISOString(),
+            runId: body.run!.id,
+            status: "queued",
+            reviewState: mode === "coordinator" ? "pending" : null,
+            previousRunId: activePreviousRunId ?? null,
+            mode,
+          },
+          ...current,
+        ]);
+        void refreshHistory(mode);
+      }
       if (mode === "coordinator") {
         setCoordinatorRun(null);
         setCoordinatorRunId(body.run.id);
@@ -826,6 +863,10 @@ export function MovementWorkspace({
       setBusy(false);
     }
   }
+
+  const visibleRequests = requests.filter(
+    (entry) => !entry.mode || entry.mode === mode,
+  );
 
   return (
     <div className="movement-workspace">
@@ -1123,30 +1164,41 @@ export function MovementWorkspace({
                 All runs <span aria-hidden="true">›</span>
               </Link>
             </div>
-            {requests.filter((entry) => !entry.mode || entry.mode === mode)
-              .length ? (
+            {historyLoadState === "unavailable" && (
+              <div className="empty-note" role="alert">
+                <span>Request history is unavailable.</span>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => void refreshHistory(mode)}
+                >
+                  Retry history
+                </button>
+              </div>
+            )}
+            {historyLoadState === "loading" ? (
+              <p className="empty-note">Loading request history…</p>
+            ) : visibleRequests.length ? (
               <ul>
-                {requests
-                  .filter((entry) => !entry.mode || entry.mode === mode)
-                  .map((entry) => (
-                    <li key={entry.id}>
-                      <Link
-                        href={
-                          entry.runId
-                            ? entry.mode === "coordinator" ||
-                              mode === "coordinator"
-                              ? `/movement?mode=coordinator&runId=${entry.runId}`
-                              : `/runs/${entry.runId}`
-                            : `/movement?mode=${mode}`
-                        }
-                      >
-                        {entry.question || "Workspace briefing"}
-                      </Link>
-                      <span>{entry.status ?? "Saved"}</span>
-                    </li>
-                  ))}
+                {visibleRequests.map((entry) => (
+                  <li key={entry.runId ?? entry.requestId}>
+                    <Link
+                      href={
+                        entry.runId
+                          ? entry.mode === "coordinator" ||
+                            mode === "coordinator"
+                            ? `/movement?mode=coordinator&runId=${entry.runId}`
+                            : `/runs/${entry.runId}`
+                          : `/movement?mode=${mode}`
+                      }
+                    >
+                      {entry.question || "Workspace briefing"}
+                    </Link>
+                    <span>{entry.status ?? "Saved"}</span>
+                  </li>
+                ))}
               </ul>
-            ) : (
+            ) : historyLoadState === "unavailable" ? null : (
               <p>No Movement requests yet.</p>
             )}
           </aside>

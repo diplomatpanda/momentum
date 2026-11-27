@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { createJiti } from "jiti";
+import { withDisposableDatabase } from "./disposable-database.mjs";
+
+const canUseDatabase = Boolean(process.env.TEST_DATABASE_URL);
+
+async function importDal(databaseUrl) {
+  const previous = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = databaseUrl;
+  const jiti = createJiti(fileURLToPath(import.meta.url), {
+    interopDefault: true,
+    moduleCache: false,
+    alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
+  });
+  try {
+    return {
+      runs: await jiti.import("../lib/db/runs.ts"),
+      restore() {
+        if (previous === undefined) delete process.env.DATABASE_URL;
+        else process.env.DATABASE_URL = previous;
+      },
+    };
+  } catch (error) {
+    if (previous === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previous;
+    throw error;
+  }
+}
+
+test(
+  "quest and Crew assignment eligibility share terminal cleanup, prerequisite, and project rules",
+  { skip: !canUseDatabase, timeout: 90_000 },
+  async () => {
+    await withDisposableDatabase(
+      "momentum_assign_elig",
+      async ({ sql, url }) => {
+        const loaded = await importDal(url);
+        const { getAssignmentQuests, getQuestRuns } = loaded.runs;
+        const now = new Date("2026-11-26T12:00:00Z");
+        const projectId = randomUUID();
+        const questId = randomUUID();
+        const prerequisiteId = randomUUID();
+        const agentId = randomUUID();
+        const runId = randomUUID();
+
+        try {
+          await sql`
+          INSERT INTO worker_heartbeat (id, checked_at, harnesses)
+          VALUES (1, now(), '[]'::jsonb)
+          ON CONFLICT (id) DO UPDATE SET checked_at=EXCLUDED.checked_at,
+            harnesses=EXCLUDED.harnesses
+        `;
+          await sql`
+          INSERT INTO agents
+            (id, owner_key, template_id, name, role, purpose, enabled, version,
+             instructions, specialties)
+          VALUES
+            (${agentId}, 'local', ${`eligibility-${agentId.slice(0, 8)}`}, 'Eligibility Scout', 'Scout',
+             'Eligibility fixture', true, 1, 'Use fixture evidence.', '{}')
+        `;
+          await sql`
+          INSERT INTO projects
+            (id, request_id, owner_key, name, state, created_at, updated_at)
+          VALUES
+            (${projectId}, ${randomUUID()}, 'local', 'Eligibility project',
+             'active', ${now}, ${now})
+        `;
+          await sql`
+          INSERT INTO quests
+            (id, request_id, owner_key, project_id, title, status, created_at, updated_at)
+          VALUES
+            (${questId}, ${randomUUID()}, 'local', ${projectId},
+             'Eligibility quest', 'ready', ${now}, ${now})
+        `;
+
+          const readOptions = async () => (await getQuestRuns(questId)).options;
+          const assignmentIds = async () =>
+            (await getAssignmentQuests()).map(({ id }) => id);
+
+          assert.equal((await readOptions()).disabledReason, undefined);
+          assert.ok((await assignmentIds()).includes(questId));
+
+          await sql`
+          INSERT INTO agent_runs
+            (id, quest_id, agent_id, request_id, scenario, status, scope,
+             native_session_id, cleanup_pending)
+          VALUES
+            (${runId}, ${questId}, ${agentId}, ${randomUUID()}, 'draft',
+             'failed', '{}'::jsonb, 'native-eligibility', true)
+        `;
+          assert.equal(
+            (await readOptions()).disabledReason,
+            "Resolve the current run first.",
+          );
+          assert.equal((await assignmentIds()).includes(questId), false);
+
+          await sql`UPDATE agent_runs SET cleanup_pending=false WHERE id=${runId}`;
+          assert.equal((await readOptions()).disabledReason, undefined);
+          assert.ok((await assignmentIds()).includes(questId));
+
+          await sql`
+          INSERT INTO quests
+            (id, request_id, owner_key, project_id, title, status, created_at, updated_at)
+          VALUES
+            (${prerequisiteId}, ${randomUUID()}, 'local', ${projectId},
+             'Incomplete prerequisite', 'ready', ${now}, ${now})
+        `;
+          await sql`
+          INSERT INTO quest_prerequisites
+            (id, request_id, owner_key, project_id, quest_id,
+             prerequisite_quest_id, created_at)
+          VALUES
+            (${randomUUID()}, ${randomUUID()}, 'local', ${projectId}, ${questId},
+             ${prerequisiteId}, ${now})
+        `;
+          assert.equal(
+            (await readOptions()).disabledReason,
+            "Complete the quest’s prerequisites before assigning a simulation.",
+          );
+          assert.equal((await assignmentIds()).includes(questId), false);
+
+          await sql`UPDATE quests SET status='done' WHERE id=${prerequisiteId}`;
+          assert.equal((await readOptions()).disabledReason, undefined);
+          assert.ok((await assignmentIds()).includes(questId));
+
+          await sql`UPDATE projects SET state='paused' WHERE id=${projectId}`;
+          assert.equal(
+            (await readOptions()).disabledReason,
+            "Resume the project before assigning a simulation.",
+          );
+          assert.equal((await assignmentIds()).includes(questId), false);
+
+          await sql`UPDATE projects SET state='active' WHERE id=${projectId}`;
+          assert.equal((await readOptions()).disabledReason, undefined);
+          assert.ok((await assignmentIds()).includes(questId));
+
+          await sql`
+          UPDATE worker_heartbeat
+          SET checked_at=now()-interval '13 seconds'
+          WHERE id=1
+        `;
+          assert.equal(
+            (await readOptions()).disabledReason,
+            "The simulation worker is unavailable.",
+          );
+          assert.equal((await assignmentIds()).includes(questId), false);
+
+          await sql`UPDATE worker_heartbeat SET checked_at=now() WHERE id=1`;
+          assert.equal((await readOptions()).disabledReason, undefined);
+          assert.ok((await assignmentIds()).includes(questId));
+
+          const foreignQuestId = randomUUID();
+          await sql`
+          INSERT INTO quests
+            (id, request_id, owner_key, project_id, title, status, created_at, updated_at)
+          VALUES
+            (${foreignQuestId}, ${randomUUID()}, 'foreign', NULL,
+             'Foreign quest', 'ready', ${now}, ${now})
+        `;
+          assert.equal((await assignmentIds()).includes(foreignQuestId), false);
+        } finally {
+          loaded.restore();
+        }
+      },
+    );
+  },
+);

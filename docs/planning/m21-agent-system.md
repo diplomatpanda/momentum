@@ -35,6 +35,15 @@ with `npx playwright test tests/revision-review.spec.ts`.
 
 M21-01 depends on the existing registry and policy data. M21-02 can proceed with MockAdapter and should precede new harness adapters. M21-03 feeds M17 assistant review and M18 harness comparison. The first PR is the preflight read model and fixture tests. M21 exits when an owner can inspect an assignment, recover a deliberately interrupted run, compare attempts, trace sources, and accept or revise without hidden side effects.
 
+### Assignment scenario disclosure
+
+The assignment form shows a Scenario choice only when the selected harness
+supports the simulated approval checkpoint. Harnesses that support draft work
+only submit the existing `draft` value automatically. Switching away from a
+harness with simulated approval derives `draft` before preflight, while the
+server still validates the submitted scenario and stores it in the accepted
+scope. Existing attempts retain their recorded scenario for review and retry.
+
 ## Verified release
 
 M21 is complete on the private Unraid deployment at
