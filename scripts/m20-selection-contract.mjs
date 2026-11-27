@@ -46,7 +46,7 @@ const runScopeFields = new Set(
   ),
 );
 const runEventFields = new Set(
-  "action acceptedRunVersion approvalFingerprint approvalId approvalRequestId assistantRequestId baseArtifactChecksum baseProposalVersion command destination expectedRunVersion finish firstEventMs harness harnessId immutableArtifactChecksum inputTokens kind nextRunId nextStep note outputTokens phase previousRunId proposalVersion queueWaitMs questId reason replace requestId resultRunId runId scenario selectedItemIds selectionFingerprint simulated target title version".split(
+  "action acceptedRunVersion approvalFingerprint approvalId approvalRequestId assistantRequestId baseArtifactChecksum baseProposalVersion command destination expectedRunVersion finish firstEventMs harness harnessId immutableArtifactChecksum inputTokens kind nextRunId nextStep note outputTokens phase previousRunId proposalVersion queueWaitMs questId reason replace requestFingerprint requestId resultRunId runId scenario selectedItemIds selectionFingerprint simulated target title version".split(
     " ",
   ),
 );
@@ -231,6 +231,13 @@ function validateRow(profile, data) {
       Object.keys(runShape[0]).some((key) => !runShape[1].has(key)))
   )
     throw new Error("unsupported portable run metadata");
+  if (
+    profile.table === "run_events" &&
+    Object.hasOwn(data.payload, "requestFingerprint") &&
+    (typeof data.payload.requestFingerprint !== "string" ||
+      !/^[a-f0-9]{64}$/.test(data.payload.requestFingerprint))
+  )
+    throw new Error("invalid portable run request fingerprint");
   if (profile.validate?.(data) === false)
     throw new Error("unsupported recovery record state: " + profile.table);
 }

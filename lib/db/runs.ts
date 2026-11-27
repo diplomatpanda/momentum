@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { canonicalJson } from "../../scripts/m20-canonical-json.mjs";
 import {
   allowsHarnessCapability,
   capabilityDefinition,
@@ -688,6 +689,18 @@ export async function getRunPreflight(
   });
 }
 
+function assignmentReplayInput(assignment: Assignment) {
+  const { requestId, capabilityIds, ...inputs } = assignment;
+  return { ...inputs, requestId, capabilityIds: [...capabilityIds].sort() };
+}
+
+function replayFingerprint(input: object) {
+  return createHash("sha256")
+    .update("momentum:quest-run-request:v1\0")
+    .update(canonicalJson(input))
+    .digest("hex");
+}
+
 async function enqueue(
   tx: Tx,
   locked: Awaited<ReturnType<typeof lockQuest>>,
@@ -695,6 +708,7 @@ async function enqueue(
   evaluated: ScopeEvaluation,
   previous: string | null,
   preflight: RunPreflight,
+  requestFingerprint?: string,
 ) {
   await requireRunQueueSlot(tx);
   const id = crypto.randomUUID();
@@ -709,6 +723,7 @@ async function enqueue(
   await recordEvent(tx, id, "queued", {
     previousRunId: previous,
     harnessId: harness.id,
+    ...(requestFingerprint ? { requestFingerprint } : {}),
   });
   await changeLane(
     tx,
@@ -724,17 +739,28 @@ export async function assignSimulation(
   questId: string,
   assignment: Assignment,
 ) {
+  const requestFingerprint = replayFingerprint({
+    action: "assign",
+    questId,
+    assignment: assignmentReplayInput(assignment),
+  });
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${assignment.requestId},131))`;
-    const [replay] =
-      await tx`SELECT id,quest_id,agent_id,previous_run_id,adapter_id FROM agent_runs WHERE request_id=${assignment.requestId} AND owner_key='local'`;
+    const [replay] = await tx`
+      SELECT r.id, r.quest_id, r.agent_id, r.previous_run_id, r.adapter_id,
+        e.payload->>'requestFingerprint' AS request_fingerprint
+      FROM agent_runs r LEFT JOIN run_events e
+        ON e.run_id=r.id AND e.sequence=1 AND e.type='queued'
+      WHERE r.request_id=${assignment.requestId} AND r.owner_key='local'`;
     if (replay) {
       if (
         replay.quest_id !== questId ||
         replay.agent_id !== assignment.agentId ||
         replay.adapter_id !== assignment.harnessId ||
-        replay.previous_run_id
+        replay.previous_run_id ||
+        (replay.request_fingerprint &&
+          replay.request_fingerprint !== requestFingerprint)
       )
         conflict("This request ID belongs to another assignment.");
       return { run: { id: String(replay.id) }, created: false };
@@ -753,7 +779,15 @@ export async function assignSimulation(
     );
     requireFreshPreflight(assignment, preflight);
     return {
-      run: await enqueue(tx, locked, assignment, evaluated, null, preflight),
+      run: await enqueue(
+        tx,
+        locked,
+        assignment,
+        evaluated,
+        null,
+        preflight,
+        requestFingerprint,
+      ),
       created: true,
     };
   });
@@ -762,6 +796,14 @@ export async function assignSimulation(
 type Command = ReturnType<typeof readRunCommand>;
 
 export async function commandSimulation(id: string, input: Command) {
+  const { assignment, approvalId, note, ...command } = input;
+  const requestFingerprint = replayFingerprint({
+    id,
+    ...command,
+    approvalId: approvalId ?? null,
+    note: note ?? null,
+    assignment: assignment ? assignmentReplayInput(assignment) : null,
+  });
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${input.requestId},131))`;
@@ -771,8 +813,14 @@ export async function commandSimulation(id: string, input: Command) {
       const payload = replay.payload as {
         command?: string;
         resultRunId?: string;
+        requestFingerprint?: string;
       };
-      if (replay.run_id !== id || payload.command !== input.action)
+      if (
+        replay.run_id !== id ||
+        payload.command !== input.action ||
+        (payload.requestFingerprint &&
+          payload.requestFingerprint !== requestFingerprint)
+      )
         conflict("This request ID belongs to a different decision.");
       return { id: payload.resultRunId ?? id };
     }
@@ -793,6 +841,7 @@ export async function commandSimulation(id: string, input: Command) {
     const prefix = run.adapter_id === MOCK_HARNESS.id ? "simulation" : "run";
     const data = {
       command: input.action,
+      requestFingerprint,
       ...(input.note ? { note: input.note } : {}),
     };
 

@@ -675,6 +675,15 @@ function validateProjectEventPayload(eventType, payload) {
 function validateRunEventPayload(type, payload) {
   if (!RUN_EVENT_PAYLOAD_FIELDS[type])
     throw new Error(`unsupported run event type ${type}`);
+  if (Object.hasOwn(payload, "requestFingerprint")) {
+    const { requestFingerprint, ...legacyPayload } = payload;
+    if (
+      typeof requestFingerprint !== "string" ||
+      !/^[a-f0-9]{64}$/.test(requestFingerprint)
+    )
+      throw new Error("invalid run request fingerprint");
+    payload = legacyPayload;
+  }
   const commandTypes = {
     accepted: "accept",
     discarded: "discard",
