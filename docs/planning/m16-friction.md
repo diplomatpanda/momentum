@@ -171,22 +171,23 @@ fixtures.
 
 ### M16-03 implementation note
 
-Hideout now adds one quiet **Continue a project** entry when its selected
-project differs from the primary next quest's project (including when the
-primary quest is standalone or absent). The entry is read-only and uses the
-canonical M12 project facts: the most recently updated active or paused project
-with a saved checkpoint, meaningful activity, or an actionable quest; its
-stored decision and next action; and a project-scoped unresolved review when
-one exists. The selection rule is shown in the entry, archived projects are
-excluded, and an empty candidate set leaves Hideout unchanged. The focused
-disposable journey is `tests/m16-return-to-work.spec.ts`; it checks the
-project link, factual checkpoint text, phone/desktop overflow, and that the
-existing one-action next-quest path remains available. For a paused project,
-the entry keeps its checkpoint and project link and withholds the actionable
-quest until the owner resumes the project. If the project’s
-quest or run is already present in **At camp**, the continuity entry omits
-that repeated description/link so At camp retains the priority and approval
-controls.
+Hideout now uses one quiet **Local briefing** surface for the selected project
+continuity and its briefing facts. The persistent **Continue a project** block
+is read-only and uses the canonical M12 project facts: the most recently
+updated active or paused project with a saved checkpoint, meaningful activity,
+or an actionable quest; its stored decision and next action; and a
+project-scoped unresolved review when one exists. The selection rule is shown
+in the block, archived projects are excluded, and an empty candidate set leaves
+Hideout unchanged. Briefing-only facts and Draft/Refresh/Dismiss controls are
+collapsed under **Briefing details** so the resume link, checkpoint, queue
+suggestion, and review remain the stable path. The focused disposable journey
+is `tests/m16-return-to-work.spec.ts`; it checks the project link, factual
+checkpoint text, phone/desktop overflow, and that the existing one-action
+next-quest path remains available. For a paused project, the block keeps its
+checkpoint and project link and withholds the actionable quest until the owner
+resumes the project. If the project's quest or run is already present in **At
+camp**, the continuity block omits that repeated description/link so At camp
+retains the priority and approval controls.
 
 The continuity entry labels the checkpoint value as **Your saved next action**
 and the read-only quest recommendation as **Suggested from the quest queue**.

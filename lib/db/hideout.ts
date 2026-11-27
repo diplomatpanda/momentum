@@ -3,12 +3,7 @@ import { selectDiscoverItem } from "./discover";
 import { loadRelevanceSuggestion } from "./relevance";
 import { loadNext, mapHideoutQuest } from "./hideout-selection";
 import { selectNextQuest } from "./next-quest";
-import type {
-  HideoutBriefing,
-  HideoutQuest,
-  HideoutTrail,
-  HideoutView,
-} from "../hideout";
+import type { HideoutQuest, HideoutTrail, HideoutView } from "../hideout";
 
 type HideoutTransaction = ReturnType<typeof getDb>["sql"];
 
@@ -176,59 +171,6 @@ async function loadProjectContinuity(tx: HideoutTransaction) {
   };
 }
 
-function buildBriefing(
-  continuity: Awaited<ReturnType<typeof loadProjectContinuity>>,
-  attention: HideoutQuest[],
-): HideoutBriefing {
-  const blocker = attention.find(
-    (item) => item.blockedReason || item.attentionRun?.kind === "blocked",
-  );
-  const checkpoint = continuity?.checkpoint
-    ? {
-        projectId: continuity.projectId,
-        ...continuity.checkpoint,
-      }
-    : null;
-  const nextAction = continuity
-    ? continuity.checkpoint?.nextAction.trim()
-      ? {
-          href: `/quests/projects/${continuity.projectId}`,
-          label: continuity.checkpoint.nextAction.trim(),
-          source: "checkpoint" as const,
-        }
-      : continuity.nextQuest
-        ? {
-            href: `/quests/${continuity.nextQuest.id}`,
-            label: continuity.nextQuest.title,
-            source: "quest" as const,
-          }
-        : null
-    : null;
-  return {
-    project: continuity
-      ? {
-          id: continuity.projectId,
-          name: continuity.projectName,
-          state: continuity.projectState,
-        }
-      : null,
-    checkpoint,
-    blocker: blocker
-      ? {
-          id: blocker.id,
-          title: blocker.title,
-          projectId: blocker.projectId,
-          reason:
-            blocker.blockedReason ??
-            blocker.attentionRun?.reason ??
-            "This quest is blocked.",
-        }
-      : null,
-    nextAction,
-    review: continuity?.review ?? null,
-  };
-}
-
 export async function getHideoutView(): Promise<HideoutView> {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
@@ -270,6 +212,9 @@ export async function getHideoutView(): Promise<HideoutView> {
               : null,
         }
       : null;
+    const blocker = attention.find(
+      (item) => item.blockedReason || item.attentionRun?.kind === "blocked",
+    );
     return {
       next,
       attention,
@@ -282,11 +227,19 @@ export async function getHideoutView(): Promise<HideoutView> {
           }
         : null,
       connectionSuggestion,
-      continuity:
-        next?.projectId === dedupedContinuity?.projectId
-          ? null
-          : dedupedContinuity,
-      briefing: buildBriefing(dedupedContinuity, attention),
+      briefing: {
+        continuity: dedupedContinuity,
+        blocker: blocker
+          ? {
+              id: blocker.id,
+              title: blocker.title,
+              reason:
+                blocker.blockedReason ??
+                blocker.attentionRun?.reason ??
+                "This quest is blocked.",
+            }
+          : null,
+      },
     };
   });
 }

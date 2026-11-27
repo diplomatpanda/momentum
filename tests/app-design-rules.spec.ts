@@ -150,8 +150,12 @@ test("Hideout leads with the next quest and attention", async ({
   const sections = page.locator(".home-main > section");
   await expect(sections.nth(0)).toHaveAccessibleName("Next quest");
   await expect(sections.nth(1)).toHaveAccessibleName("At camp");
-  await expect(page.getByRole("link", { name: "Draft briefing" })).toHaveCount(
-    1,
+  const draftBriefing = page.getByRole("link", { name: "Draft briefing" });
+  await expect(draftBriefing).toHaveCount(0);
+  await page.getByText("Briefing details", { exact: true }).click();
+  await expect(draftBriefing).toHaveAttribute(
+    "href",
+    "/movement?mode=briefing",
   );
   await expect(page.getByRole("link", { name: "Weekly list" })).toHaveAttribute(
     "href",

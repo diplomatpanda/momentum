@@ -6,133 +6,95 @@ import { useState } from "react";
 import type { HideoutBriefing } from "../lib/hideout";
 import { workspaceLabel } from "../lib/workspace";
 
+const continuityDate = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeZone: "UTC",
+});
+
 export function LocalBriefing({ briefing }: { briefing: HideoutBriefing }) {
   const router = useRouter();
   const [dismissed, setDismissed] = useState(false);
-
-  if (dismissed) {
-    return (
-      <section
-        className="section-block local-briefing local-briefing-dismissed"
-        aria-label="Local briefing"
-      >
-        <div className="local-briefing-dismissed-row">
-          <p role="status">Local briefing dismissed for this visit.</p>
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => setDismissed(false)}
-          >
-            Show briefing
-          </button>
-        </div>
-      </section>
-    );
-  }
-
-  const hasFacts = Boolean(
-    briefing.project ||
-    briefing.checkpoint ||
-    briefing.blocker ||
-    briefing.nextAction ||
-    briefing.review,
-  );
+  const { continuity, blocker } = briefing;
 
   return (
     <section
       className="section-block local-briefing"
       aria-labelledby="local-briefing-title"
     >
-      <div className="section-title">
+      <div className="section-title local-briefing-heading">
         <div>
           <h2 id="local-briefing-title">Local briefing</h2>
           <p className="tiny-note">Factual workspace records only</p>
         </div>
-        <div className="local-briefing-actions">
-          <Link className="secondary-button" href="/movement?mode=briefing">
-            Draft briefing
-          </Link>
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => router.refresh()}
-          >
-            Refresh
-          </button>
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => setDismissed(true)}
-          >
-            Dismiss
-          </button>
-        </div>
       </div>
-      {hasFacts ? (
-        <dl className="panel local-briefing-facts">
-          {briefing.project && (
-            <div className="local-briefing-fact">
-              <dt>Project</dt>
-              <dd>
-                <Link href={`/quests/projects/${briefing.project.id}`}>
-                  {briefing.project.name}
-                </Link>
-                <span>{workspaceLabel(briefing.project.state)}</span>
-              </dd>
-            </div>
+      {continuity && (
+        <article className="panel project-continuity-card">
+          <div className="section-title project-continuity-heading">
+            <h3>Continue a project</h3>
+            <span className="project-state">
+              {workspaceLabel(continuity.projectState)}
+            </span>
+          </div>
+          <h4>
+            <Link href={"/quests/projects/" + continuity.projectId}>
+              {continuity.projectName}
+            </Link>
+          </h4>
+          {continuity.selectionReason && (
+            <p className="tiny-note">{continuity.selectionReason}</p>
           )}
-          {briefing.checkpoint?.lastDecision && (
-            <div className="local-briefing-fact">
-              <dt>Last decision</dt>
-              <dd>
-                <Link
-                  href={`/quests/projects/${briefing.checkpoint.projectId}`}
-                >
-                  {briefing.checkpoint.lastDecision}
-                </Link>
-              </dd>
-            </div>
+          {continuity.latestActivityAt && (
+            <p className="tiny-note">
+              Last recorded activity:{" "}
+              {continuityDate.format(new Date(continuity.latestActivityAt))}
+            </p>
           )}
-          {briefing.blocker && (
-            <div className="local-briefing-fact">
-              <dt>Blocked quest</dt>
-              <dd>
-                <Link href={`/quests/${briefing.blocker.id}`}>
-                  {briefing.blocker.title}
-                </Link>
-                <span>{briefing.blocker.reason}</span>
-              </dd>
-            </div>
+          {continuity.checkpoint ? (
+            <dl className="project-continuity-facts">
+              {continuity.checkpoint.lastDecision && (
+                <div>
+                  <dt>Last decision</dt>
+                  <dd>{continuity.checkpoint.lastDecision}</dd>
+                </div>
+              )}
+              {continuity.checkpoint.nextAction && (
+                <div>
+                  <dt>Your saved next action</dt>
+                  <dd>{continuity.checkpoint.nextAction}</dd>
+                </div>
+              )}
+            </dl>
+          ) : (
+            <p className="tiny-note">No checkpoint saved.</p>
           )}
-          {briefing.review && (
-            <div className="local-briefing-fact">
-              <dt>Pending review</dt>
-              <dd>
-                <Link
-                  href={
-                    briefing.review.runId
-                      ? `/runs/${briefing.review.runId}`
-                      : `/quests/${briefing.review.questId}`
-                  }
-                >
-                  {briefing.review.questTitle}
-                </Link>
-                <span>{briefing.review.label}</span>
-              </dd>
-            </div>
+          {continuity.nextQuest && (
+            <p>
+              <strong>Suggested from the quest queue</strong>{" "}
+              <Link href={"/quests/" + continuity.nextQuest.id}>
+                {continuity.nextQuest.title}
+              </Link>{" "}
+              <span className="workspace-state">
+                {workspaceLabel(continuity.nextQuest.status)}
+              </span>
+            </p>
           )}
-          {briefing.nextAction && (
-            <div className="local-briefing-fact">
-              <dt>Next action</dt>
-              <dd>
-                <Link href={briefing.nextAction.href}>
-                  {briefing.nextAction.label}
-                </Link>
-              </dd>
-            </div>
+          {continuity.review && (
+            <p>
+              {continuity.review.label}:{" "}
+              <Link
+                href={
+                  continuity.review.runId
+                    ? `/runs/${continuity.review.runId}`
+                    : `/quests/${continuity.review.questId}`
+                }
+              >
+                {continuity.review.questTitle}
+              </Link>
+            </p>
           )}
-        </dl>
-      ) : (
+        </article>
+      )}
+      {!continuity && !blocker && (
         <div className="panel local-briefing-empty" role="status">
           <strong>No local briefing yet</strong>
           <span>
@@ -141,6 +103,54 @@ export function LocalBriefing({ briefing }: { briefing: HideoutBriefing }) {
           </span>
         </div>
       )}
+      <details className="local-briefing-details">
+        <summary>Briefing details</summary>
+        {dismissed ? (
+          <div className="local-briefing-dismissed-row">
+            <p role="status">Local briefing dismissed for this visit.</p>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => setDismissed(false)}
+            >
+              Show briefing
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="local-briefing-actions">
+              <Link className="secondary-button" href="/movement?mode=briefing">
+                Draft briefing
+              </Link>
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={() => router.refresh()}
+              >
+                Refresh
+              </button>
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={() => setDismissed(true)}
+              >
+                Dismiss
+              </button>
+            </div>
+            {blocker && (
+              <dl className="panel local-briefing-facts">
+                <div className="local-briefing-fact">
+                  <dt>Blocked quest</dt>
+                  <dd>
+                    <Link href={`/quests/${blocker.id}`}>{blocker.title}</Link>
+                    <span>{blocker.reason}</span>
+                  </dd>
+                </div>
+              </dl>
+            )}
+          </>
+        )}
+      </details>
     </section>
   );
 }
