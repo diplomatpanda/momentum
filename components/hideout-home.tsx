@@ -40,7 +40,6 @@ export function HideoutHome({
           <div className="home-main">
             <NextQuest quest={view.next} onCapture={openCapture} />
             <AttentionItems items={view.attention} />
-            <MovementEntry />
             <LocalBriefing briefing={view.briefing} />
             {view.connectionSuggestion && (
               <ConnectionSuggestion
@@ -73,32 +72,11 @@ function QuickActions() {
         <Link className="secondary-button" href="/capture?type=review">
           Capture for review
         </Link>
+        <Link className="secondary-button" href="/movement">
+          Open guide
+        </Link>
       </div>
     </details>
-  );
-}
-
-function MovementEntry() {
-  return (
-    <section
-      className="section-block movement-entry"
-      aria-labelledby="movement-entry-title"
-    >
-      <div className="section-title">
-        <h2 id="movement-entry-title">
-          <CampIcon name="spark" /> Movement
-        </h2>
-        <div className="movement-entry-actions">
-          <Link href="/movement">
-            Open guide <span aria-hidden="true">›</span>
-          </Link>
-        </div>
-      </div>
-      <p>
-        Ask a grounded question from selected project checkpoints or Library
-        facts.
-      </p>
-    </section>
   );
 }
 
@@ -134,6 +112,11 @@ function NextQuest({
                 ? quest.estimateMinutes + " minutes · "
                 : ""}
               {workspaceLabel(quest.status)}
+            </p>
+            <p>
+              {quest.status === "in_progress"
+                ? "Most recently updated actionable quest in progress."
+                : "Most recently updated ready quest."}
             </p>
           </div>
           <Link className="primary-button" href={"/quests/" + quest.id}>

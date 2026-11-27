@@ -207,7 +207,7 @@ export function WeeklyShortlistPanel({ workspace }: { workspace: Workspace }) {
           <p className="eyebrow">This week</p>
           <h2 id="weekly-shortlist-heading">Weekly quests</h2>
           <p className="workspace-subtitle">
-            A small ordered list for the week of {week?.weekStart ?? "…"}.
+            Your chosen order for the week of {week?.weekStart ?? "…"}.
           </p>
         </div>
       </div>

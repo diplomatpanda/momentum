@@ -619,9 +619,10 @@ function AssignmentDialog({
                 )}
             </label>
             {cursorStatus?.reason && (
-              <p className="simulation-muted" role="status">
-                {cursorStatus.reason}
-              </p>
+              <details className="simulation-muted">
+                <summary>Runner diagnostics</summary>
+                <p>{cursorStatus.reason}</p>
+              </details>
             )}
             <label className="simulation-field">
               Goal

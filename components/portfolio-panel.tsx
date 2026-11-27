@@ -24,11 +24,17 @@ import type { PortfolioBatchResult } from "../lib/db/portfolio-batch";
 import type { Project, QuestStatus } from "../lib/workspace";
 
 type PortfolioRow = Project | PortfolioQuest;
-type Conflict = {
-  reason: string;
+type BatchRow = {
   kind: "project" | "quest";
   id: string;
+  title: string;
 };
+
+type Conflict = BatchRow & { reason: string };
+
+function batchRowHref({ kind, id }: BatchRow) {
+  return kind === "project" ? "/quests/projects/" + id : "/quests/" + id;
+}
 
 const PORTFOLIO_RETRY_MESSAGE =
   "Could not reach the workspace. Your draft is still here. Retry Save selected; the same request will be replayed safely.";
@@ -41,6 +47,7 @@ export function PortfolioPanel() {
   const [drafts, setDrafts] = useState<PortfolioDrafts>({});
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [appliedRows, setAppliedRows] = useState<BatchRow[]>([]);
   const [message, setMessage] = useState("");
   const [success, showSuccess] = useSuccessToast();
   const [error, setError] = useState("");
@@ -157,6 +164,27 @@ export function PortfolioPanel() {
   async function saveSelected() {
     if (!portfolio || !operationCount || hasInvalidWindow || pending) return;
     const currentPortfolio = portfolio;
+    const titles = new Map(
+      currentPortfolio.projects.flatMap((project) => [
+        [portfolioKey("project", project.id), project.name] as const,
+        ...project.quests.map(
+          (quest) => [portfolioKey("quest", quest.id), quest.title] as const,
+        ),
+      ]),
+    );
+    for (const quest of currentPortfolio.standaloneQuests) {
+      titles.set(portfolioKey("quest", quest.id), quest.title);
+    }
+    function identify(row: Omit<BatchRow, "title">): BatchRow {
+      const { kind, id } = row;
+      return {
+        kind,
+        id,
+        title:
+          titles.get(portfolioKey(kind, id)) ??
+          (kind === "project" ? "Project" : "Quest"),
+      };
+    }
     setPending(true);
     setError("");
     setMessage("");
@@ -193,9 +221,11 @@ export function PortfolioPanel() {
       setConflicts(
         body.conflicts.map((item) => ({
           reason: item.reason,
-          kind: item.kind,
-          id: item.id,
+          ...identify(item),
         })),
+      );
+      setAppliedRows(
+        body.outcome === "partial" ? body.applied.map(identify) : [],
       );
       const saved = `${body.applied.length} change${body.applied.length === 1 ? "" : "s"} saved.`;
       if (body.outcome === "partial")
@@ -234,8 +264,8 @@ export function PortfolioPanel() {
           <p className="eyebrow">Cross-project planning</p>
           <h2 id="portfolio-title">Portfolio planning</h2>
           <p className="workspace-subtitle">
-            Review priorities and target windows across active projects without
-            leaving Quests.
+            Compare priorities and target dates across projects. Choose your
+            weekly order in Weekly.
           </p>
         </div>
         <label className="portfolio-order">
@@ -290,6 +320,21 @@ export function PortfolioPanel() {
               {error}
             </p>
           )}
+          {appliedRows.length > 0 && (
+            <div
+              className="portfolio-batch-saved"
+              aria-label="Saved in this batch"
+            >
+              <strong>Saved in this batch</strong>
+              <ul>
+                {appliedRows.map((row) => (
+                  <li key={portfolioKey(row.kind, row.id)}>
+                    <Link href={batchRowHref(row)}>{row.title}</Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {conflicts.length > 0 && (
             <div
               className="portfolio-conflicts"
@@ -300,15 +345,7 @@ export function PortfolioPanel() {
               <ul>
                 {conflicts.map((conflict) => (
                   <li key={portfolioKey(conflict.kind, conflict.id)}>
-                    <Link
-                      href={
-                        conflict.kind === "project"
-                          ? `/quests/projects/${conflict.id}`
-                          : `/quests/${conflict.id}`
-                      }
-                    >
-                      {conflict.kind === "project" ? "Project" : "Quest"} detail
-                    </Link>{" "}
+                    <Link href={batchRowHref(conflict)}>{conflict.title}</Link>{" "}
                     {conflict.reason.replaceAll("_", " ")}.
                   </li>
                 ))}

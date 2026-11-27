@@ -188,7 +188,14 @@ test.describe("M13 portfolio UI", () => {
       ).toHaveValue("3");
       await expect(portfolio.getByText("Needs review").first()).toBeVisible();
       await expect(
-        portfolio.getByRole("link", { name: "Quest detail" }).first(),
+        portfolio
+          .getByRole("link", { name: second.title, exact: true })
+          .first(),
+      ).toBeVisible();
+      await expect(
+        portfolio
+          .getByLabel("Saved in this batch")
+          .getByRole("link", { name: first.title }),
       ).toBeVisible();
       await expect(portfolio.getByText("· v2").last()).toBeVisible();
     } finally {

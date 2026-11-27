@@ -98,7 +98,7 @@ The [OpenCode runner guide](ops/opencode/README.md) covers local inference and t
 
 ## Review a Movement request
 
-Open **Movement** from Hideout. In Guide, choose the saved records that should
+Open **Quick actions → Open guide** from Hideout. In Guide, choose the saved records that should
 support an answer. In Briefing, review the facts that should be summarized.
 Hideout's **Local briefing** refresh still reads only the workspace. In
 Coordinator, describe the goal and choose where proposed work would go.
