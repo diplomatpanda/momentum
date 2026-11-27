@@ -110,7 +110,14 @@ export type ProjectView = {
 export type ProjectOverview = ProjectView & {
   milestoneProgress: { completed: number; total: number };
   nextQuest: Pick<Quest, "id" | "title" | "status"> | null;
+  eventsSinceCheckpoint: ProjectEvent[];
   linkedSources: LibraryReference[] | null;
+  activeRun: {
+    runId: string;
+    questId: string;
+    questTitle: string;
+    status: "queued" | "running";
+  } | null;
   pendingReview: {
     runId: string;
     questId: string;

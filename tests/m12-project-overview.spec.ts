@@ -43,7 +43,50 @@ test("returns the empty project overview contract", async ({ request }) => {
       milestoneProgress: { completed: 0, total: 0 },
       nextQuest: null,
       linkedSources: [],
+      eventsSinceCheckpoint: [],
+      activeRun: null,
     });
+  } finally {
+    await archiveProject(request, project);
+  }
+});
+
+test("returns project activity recorded after the saved checkpoint", async ({
+  request,
+}) => {
+  const project = await createProject(
+    request,
+    `M12 checkpoint activity ${crypto.randomUUID()}`,
+  );
+  try {
+    const saved = await request.patch(`/api/projects/${project.id}`, {
+      data: {
+        version: project.version,
+        checkpoint: {
+          lastDecision: "Keep the first draft.",
+          nextAction: "Review the next source.",
+        },
+      },
+    });
+    expect(saved.ok()).toBeTruthy();
+    const current = (await saved.json()).project as Project;
+    const quest = await request.post("/api/quests", {
+      data: {
+        requestId: crypto.randomUUID(),
+        projectId: project.id,
+        title: "Source review after checkpoint",
+      },
+    });
+    expect(quest.status()).toBe(201);
+    const overview = (await (
+      await request.get(`/api/projects/${project.id}`)
+    ).json()) as ProjectOverview;
+    expect(overview.eventsSinceCheckpoint).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "quest_created" }),
+      ]),
+    );
+    expect(overview.project.version).toBeGreaterThan(current.version);
   } finally {
     await archiveProject(request, project);
   }
