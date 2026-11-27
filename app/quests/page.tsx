@@ -1,3 +1,4 @@
+import { listQuestGroups } from "../../lib/db/quest-groups";
 import {
   QuestsWorkspace,
   WorkspaceUnavailable,
@@ -17,9 +18,10 @@ export default async function QuestsPage({
     sourceItemId?: string | string[];
   }>;
 }) {
-  const [workspace, params] = await Promise.all([
+  const params = await searchParams;
+  const [workspace, groups] = await Promise.all([
     getWorkspace().catch(() => null),
-    searchParams,
+    listQuestGroups().catch(() => null),
   ]);
   if (!workspace) return <WorkspaceUnavailable />;
   const initialNewProject = params.new === "project";
@@ -48,6 +50,7 @@ export default async function QuestsPage({
     <QuestsWorkspace
       key={`${initialNewProject}:${sourceItem?.id ?? sourceItemId ?? ""}:${sourceIssue ?? ""}`}
       workspace={workspace}
+      groups={groups}
       initialNewProject={initialNewProject}
       initialSourceItem={sourceReference}
       initialSourceIssue={sourceIssue}

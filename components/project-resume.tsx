@@ -297,9 +297,7 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           {resumeQuest && (
             <>
               <h3>Intended quest</h3>
-              <Link href={`/quests/${resumeQuest.id}`}>
-                {resumeQuest.title}
-              </Link>
+              <Link href={`/tasks/${resumeQuest.id}`}>{resumeQuest.title}</Link>
               <span className="workspace-state">
                 {resumeQuest.reason ?? workspaceLabel(resumeQuest.status)}
               </span>
@@ -308,7 +306,7 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           <h3>Suggested from the quest queue</h3>
           {nextQuest ? (
             <>
-              <Link href={`/quests/${nextQuest.id}`}>{nextQuest.title}</Link>
+              <Link href={`/tasks/${nextQuest.id}`}>{nextQuest.title}</Link>
               <span className="workspace-state">
                 {workspaceLabel(nextQuest.status)}
               </span>

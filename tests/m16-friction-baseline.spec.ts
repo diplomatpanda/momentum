@@ -505,11 +505,11 @@ async function capture(
     if (afterOptIn) {
       await beginMeasurement(page);
       const directStarted = performance.now();
-      await page.getByRole("link", { name: "Make quest" }).click();
+      await page.getByRole("link", { name: "Make task" }).click();
       await expect(page).toHaveURL(
         new RegExp(`/quests\\?new=quest&sourceItemId=${item!.id}$`),
       );
-      const dialog = page.getByRole("dialog", { name: "New quest" });
+      const dialog = page.getByRole("dialog", { name: "New task" });
       await expect(dialog).toBeVisible();
       const directMetric = await readMeasurement(
         page,
@@ -537,11 +537,11 @@ async function capture(
     await expect(
       page.getByRole("heading", { name: item!.title, level: 1 }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Make quest" }).click();
-    const dialog = page.getByRole("dialog", { name: "Make quest" });
+    await page.getByRole("button", { name: "Make task" }).click();
+    const dialog = page.getByRole("dialog", { name: "Make task" });
     await dialog.getByLabel("Title").fill("M16 synthetic source quest");
-    await dialog.getByRole("button", { name: "Create quest" }).click();
-    await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/);
+    await dialog.getByRole("button", { name: "Create task" }).click();
+    await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/);
     const createdQuestId = new URL(page.url()).pathname.slice(
       "/quests/".length,
     );
@@ -618,7 +618,7 @@ async function resume(
     await beginMeasurement(page);
     const hideoutStarted = performance.now();
     await page.getByRole("link", { name: "Resume", exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/quests/${candidate.id}$`));
+    await expect(page).toHaveURL(new RegExp(`/tasks/${candidate.id}$`));
     const hideoutMetric = await readMeasurement(
       page,
       performance.now() - hideoutStarted,
@@ -648,7 +648,7 @@ async function resume(
     await resumeRegion
       .getByRole("link", { name: candidate.title, exact: true })
       .click();
-    await expect(page).toHaveURL(new RegExp(`/quests/${candidate.id}$`));
+    await expect(page).toHaveURL(new RegExp(`/tasks/${candidate.id}$`));
     const metric = await readMeasurement(page, performance.now() - started);
     await page.goto(`/quests/projects/${project.id}`);
     await expect(
@@ -723,7 +723,7 @@ async function questBlocker(
   try {
     await page.goto("/quests");
     await expect(
-      page.getByRole("heading", { name: "Quest board" }),
+      page.getByRole("heading", { name: "Task board" }),
     ).toBeVisible();
     await beginMeasurement(page);
     const started = performance.now();
@@ -761,7 +761,7 @@ async function libraryProvenance(
     await beginMeasurement(page);
     const started = performance.now();
     await page.getByRole("link", { name: quest.title, exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/quests/${quest.id}$`));
+    await expect(page).toHaveURL(new RegExp(`/tasks/${quest.id}$`));
     await expect(
       page.getByRole("link", { name: item.title, exact: true }),
     ).toBeVisible();

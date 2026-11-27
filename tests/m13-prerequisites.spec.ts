@@ -169,7 +169,7 @@ test("prerequisites are idempotent, reversible, and preserve replacement links",
   }
 });
 
-test("same-project links reject cycles, including a concurrent disjoint cycle", async ({
+test("task links reject cycles, including a concurrent disjoint cycle", async ({
   request,
 }) => {
   const project = await createProject(
@@ -201,7 +201,7 @@ test("same-project links reject cycles, including a concurrent disjoint cycle", 
   }
 });
 
-test("prerequisites gate readiness without changing status and reject cross-project moves", async ({
+test("prerequisites gate readiness without changing status and allow cross-project links", async ({
   request,
   page,
 }, testInfo) => {
@@ -334,7 +334,7 @@ test("prerequisites gate readiness without changing status and reject cross-proj
         },
       },
     );
-    expect(cross.status()).toBe(409);
+    expect(cross.status()).toBe(201);
 
     const completed = await request.patch(`/api/quests/${prerequisite.id}`, {
       data: { version: prerequisite.version, status: "done" },

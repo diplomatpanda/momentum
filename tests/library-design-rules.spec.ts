@@ -141,7 +141,7 @@ test("Discover groups secondary actions while keeping the primary actions visibl
     await expect(more).toBeVisible();
     await more.click();
     await expect(
-      page.getByRole("button", { name: "Create quest" }),
+      page.getByRole("button", { name: "Create task" }),
     ).toBeVisible();
   } finally {
     const current = await request.get(`/api/library/${item.id}`);

@@ -446,7 +446,7 @@ test("template preview journey stays keyboard-safe across desktop and phone", as
     await reopened
       .getByRole("button", { name: "Apply reviewed template", exact: true })
       .click();
-    await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
+    await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/i);
     expect(applyRequests).toHaveLength(3);
     expect(applyRequests[1]).toEqual(applyRequests[0]);
     expect(applyRequests[2].requestId).not.toBe(applyRequests[0].requestId);
@@ -583,7 +583,7 @@ test("stale template preview offers refresh before any saved apply", async ({
       .getByRole("button", { name: "Apply reviewed template", exact: true })
       .click();
     expect((await refreshedApply).status()).toBe(200);
-    await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
+    await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/i);
     const afterApply = await (await request.get("/api/quests")).json();
     expect(
       afterApply.quests.filter(

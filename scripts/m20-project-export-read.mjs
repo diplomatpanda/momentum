@@ -395,7 +395,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
 ]);
 
 async function sourceRevision(tx) {
-  const { base: applied } = splitReviewedImportMigrations(
+  const { base: applied, taskPlanning } = splitReviewedImportMigrations(
     (await tx`SELECT id FROM schema_migrations ORDER BY id`).map(
       ({ id }) => id,
     ),
@@ -427,7 +427,7 @@ async function sourceRevision(tx) {
       "source schema cannot be exported by this profile",
     );
   await hasGalleryOccurrenceSchema(tx);
-  return Number(latest.slice(0, 4));
+  return { revision: Number(latest.slice(0, 4)), taskPlanning };
 }
 
 function portfolioReceiptTouchesSelection(
@@ -672,7 +672,7 @@ async function assertLaterSourceBoundary(
 }
 
 async function readSnapshot(tx, projectId, ownerKey) {
-  const revision = await sourceRevision(tx);
+  const { revision, taskPlanning } = await sourceRevision(tx);
   const projects = await tx`
     SELECT id, owner_key, request_id, name, description, state, archived_from_state,
            last_decision, next_action, to_jsonb(projects)->>'resume_quest_id' AS resume_quest_id,
@@ -704,6 +704,45 @@ async function readSnapshot(tx, projectId, ownerKey) {
     WHERE project_id = ${projectId} AND owner_key = ${ownerKey} ORDER BY id
   `;
   const questIds = idList(quests);
+  if (taskPlanning) {
+    // The selected-project bundle cannot represent mixed weekly entries or
+    // relationships outside the selected set. The full database export can.
+    const groups = await tx`
+      SELECT id FROM quest_groups
+      WHERE owner_key = ${ownerKey} AND project_id = ${projectId}
+      UNION
+      SELECT quest_group_id AS id FROM quests
+      WHERE owner_key = ${ownerKey} AND id = ANY(${questIds}::uuid[])
+        AND quest_group_id IS NOT NULL
+    `;
+    if (groups.length)
+      throw new UnsupportedReachableStateError(
+        "quest_collections",
+        idList(groups),
+      );
+    const crossProject = await tx`
+      SELECT id FROM quest_prerequisites
+      WHERE owner_key = ${ownerKey}
+        AND (quest_id = ANY(${questIds}::uuid[]) OR prerequisite_quest_id = ANY(${questIds}::uuid[]))
+        AND (project_id IS DISTINCT FROM ${projectId}::uuid
+          OR NOT quest_id = ANY(${questIds}::uuid[])
+          OR NOT prerequisite_quest_id = ANY(${questIds}::uuid[]))
+    `;
+    if (crossProject.length)
+      throw new UnsupportedReachableStateError(
+        "cross_project_task_prerequisites",
+        idList(crossProject),
+      );
+    const externalParents = quests.filter(
+      (task) =>
+        task.parent_quest_id && !questIds.includes(task.parent_quest_id),
+    );
+    if (externalParents.length)
+      throw new UnsupportedReachableStateError(
+        "external_task_parent_history",
+        idList(externalParents),
+      );
+  }
   if (project.resume_quest_id && !questIds.includes(project.resume_quest_id))
     throw new UnsupportedReachableStateError("project_resume_intent", [
       projectId,

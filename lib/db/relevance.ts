@@ -61,7 +61,7 @@ function mapEvidence(
     return {
       ...evidence,
       label: quests.get(evidence.id) ?? "Quest",
-      href: `/quests/${encodeURIComponent(evidence.id)}`,
+      href: `/tasks/${encodeURIComponent(evidence.id)}`,
     };
   }
   const projectId = events.get(evidence.id);

@@ -69,10 +69,10 @@ function NextQuest({
     <section className="section-block" aria-labelledby="next-quest-title">
       <div className="section-title">
         <h2 id="next-quest-title">
-          <CampIcon name="flag" /> Next quest
+          <CampIcon name="flag" /> Next task
         </h2>
         <Link href="/quests">
-          All quests <span aria-hidden="true">›</span>
+          All tasks <span aria-hidden="true">›</span>
         </Link>
         <Link href="/quests?view=weekly">
           Weekly list <span aria-hidden="true">›</span>
@@ -82,7 +82,7 @@ function NextQuest({
         <article className="next-quest-card">
           <div>
             <div className="eyebrow">
-              {quest.projectName ?? "Standalone quest"}
+              {quest.projectName ?? "Standalone task"}
             </div>
             <h3>{quest.title}</h3>
             <p>
@@ -93,18 +93,18 @@ function NextQuest({
             </p>
             <p>
               {quest.status === "in_progress"
-                ? "Most recently updated actionable quest in progress."
-                : "Most recently updated ready quest."}
+                ? "Most recently updated actionable task in progress."
+                : "Most recently updated ready task."}
             </p>
           </div>
-          <Link className="primary-button" href={"/quests/" + quest.id}>
+          <Link className="primary-button" href={"/tasks/" + quest.id}>
             Resume
           </Link>
         </article>
       ) : (
         <article className="next-quest-card empty-state">
           <div>
-            <h3>No quest to resume</h3>
+            <h3>No task to resume</h3>
             <p>Capture an idea or create a project to begin.</p>
           </div>
           <div className="dialog-actions">
@@ -151,7 +151,7 @@ function AttentionItems({ items }: { items: HideoutQuest[] }) {
               href={
                 item.attentionRun
                   ? "/runs/" + item.attentionRun.id
-                  : "/quests/" + item.id
+                  : "/tasks/" + item.id
               }
               key={item.id}
             >
@@ -162,7 +162,7 @@ function AttentionItems({ items }: { items: HideoutQuest[] }) {
                     {item.attentionRun?.reason ??
                       item.blockedReason ??
                       item.projectName ??
-                      "Standalone quest"}
+                      "Standalone task"}
                   </p>
                 </div>
               </div>

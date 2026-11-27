@@ -84,7 +84,7 @@ function linkAction(page: Page) {
 }
 
 function makeQuestAction(page: Page) {
-  return page.getByRole("button", { name: /Make quest/i });
+  return page.getByRole("button", { name: /Make task/i });
 }
 
 test.describe("M2 Library links and quest conversion", () => {
@@ -182,9 +182,9 @@ test.describe("M2 Library links and quest conversion", () => {
         .getByRole("combobox", { name: "Project", exact: true })
         .selectOption(sourceProject.id);
       await dialog
-        .getByRole("button", { name: /Create quest|Make quest/i })
+        .getByRole("button", { name: /Create task|Make task/i })
         .click();
-      await expect(page).toHaveURL(/\/quests\//);
+      await expect(page).toHaveURL(/\/tasks\//);
       const questId = new URL(page.url()).pathname.split("/").pop();
       quest = (await (await request.get(`/api/quests/${questId}`)).json())
         .quest as Quest;
@@ -205,9 +205,7 @@ test.describe("M2 Library links and quest conversion", () => {
       await expect(
         page.getByRole("link", { name: "Open original URL" }),
       ).toHaveAttribute("href", item.originalUrl!);
-      await expect(page.locator(`a[href="/quests/${quest.id}"]`)).toHaveCount(
-        1,
-      );
+      await expect(page.locator(`a[href="/tasks/${quest.id}"]`)).toHaveCount(1);
       await expect(makeQuestAction(page)).toHaveCount(0);
 
       const moved = await request.patch(`/api/quests/${quest.id}`, {
@@ -224,7 +222,7 @@ test.describe("M2 Library links and quest conversion", () => {
         name: "Used in",
         exact: true,
       });
-      const existingQuest = usedIn.locator(`a[href="/quests/${quest.id}"]`);
+      const existingQuest = usedIn.locator(`a[href="/tasks/${quest.id}"]`);
       await expect(existingQuest).toHaveCount(1);
       await expect(page.locator(".capture-raw")).toHaveText(item.body);
       const repeat = await request.post(`/api/library/${item.id}/quest`, {

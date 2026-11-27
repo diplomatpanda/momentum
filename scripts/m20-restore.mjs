@@ -989,6 +989,7 @@ export async function assertDisposableDestination(
     base: migrationIds,
     reviewed: hasReviewedImportSchema,
     movementReview: hasMovementReviewSchema,
+    taskPlanning: hasTaskPlanningSchema,
   } = splitReviewedImportMigrations(migrations.map((row) => String(row.id)));
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
@@ -1185,6 +1186,7 @@ export async function assertDisposableDestination(
     ...(hasFollowUpSchema ? FOLLOW_UP_PUBLIC_TABLES : []),
     ...(hasReviewedImportSchema ? REVIEWED_IMPORT_TABLES : []),
     ...(hasMovementReviewSchema ? MOVEMENT_REVIEW_PUBLIC_TABLES : []),
+    ...(hasTaskPlanningSchema ? ["quest_groups"] : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -1496,6 +1498,11 @@ export async function assertDisposableDestination(
     EMPTY_OPERATIONAL_TABLES.some((table) => Number(operational[table]) !== 0)
   )
     throw new Error("destination contains noncanonical operational rows");
+  if (hasTaskPlanningSchema) {
+    const [groups] = await tx`SELECT count(*) AS count FROM quest_groups`;
+    if (Number(groups.count) !== 0)
+      throw new Error("destination contains quest collections");
+  }
   return {
     hasMovementSchema,
     hasGroupingSchema,

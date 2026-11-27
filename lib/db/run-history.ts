@@ -75,7 +75,7 @@ function rowToRecord(row: Row): RunHistoryRecord {
     targetTitle: String(row.target_title ?? "Untitled run"),
     targetHref:
       runKind === "quest"
-        ? `/quests/${targetId}`
+        ? `/tasks/${targetId}`
         : runKind === "library_enrichment"
           ? `/library/${targetId}`
           : `/movement?request=${targetId}`,

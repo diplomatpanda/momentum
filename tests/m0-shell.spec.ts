@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
 const routes = [
-  ["Quests", "/quests", "Quest board"],
+  ["Quests", "/quests", "Task board"],
   ["Crew", "/crew", "Crew camp"],
   ["Library", "/library", "Library"],
 ] as const;
@@ -42,19 +42,36 @@ async function expectFits(page: Page) {
   expect(bounds).toEqual({ documentFits: true, dialogFits: true });
 }
 
-test("camp navigation, history and disconnected Workshop", async ({ page }) => {
+async function openMore(page: Page) {
+  const more = page
+    .locator("button[aria-expanded]:visible")
+    .filter({ hasText: "More" });
+  await expect(more).toHaveCount(1);
+  await more.click();
+  return page.locator(".more-panel:visible");
+}
+
+test("primary navigation, More destinations and disconnected Workshop", async ({
+  page,
+}) => {
   await page.goto("/");
-  const hub = page.getByRole("region", { name: "Camp navigation" });
-  await expect(hub.getByRole("button")).toHaveCount(4);
+  await expect(
+    page.getByRole("region", { name: "Camp navigation" }),
+  ).toHaveCount(0);
   for (const [name, path, title] of routes) {
-    await hub.getByRole("button", { name: new RegExp("^" + name) }).click();
+    await page.locator("a:visible").filter({ hasText: name }).first().click();
     await expect(page).toHaveURL(new RegExp(path + "$"));
     await expect(
       page.getByRole("heading", { name: title, level: 1 }),
     ).toBeVisible();
     await page.goBack();
   }
-  await hub.getByRole("button", { name: /Workshop/ }).click();
+  const panel = await openMore(page);
+  await expect(panel.getByRole("link", { name: "Review" })).toHaveAttribute(
+    "href",
+    "/movement/review",
+  );
+  await panel.getByRole("button", { name: "Workshop" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: /Scout/ }).click();
   await expect(
@@ -150,7 +167,16 @@ for (const width of widths) {
         /^Search$/,
         ...(route === "/" ? [/^Workshop/] : []),
       ]) {
-        await page.getByRole("button", { name: control }).first().click();
+        if (control.test("Search") || control.test("Workshop")) {
+          const panel = await openMore(page);
+          await panel.getByRole("button", { name: control }).click();
+        } else {
+          await page
+            .locator("button:visible")
+            .filter({ hasText: /^(Capture|Quick capture)$/ })
+            .first()
+            .click();
+        }
         await expect(page.getByRole("dialog")).toBeVisible();
         await expectFits(page);
         await page.keyboard.press("Escape");

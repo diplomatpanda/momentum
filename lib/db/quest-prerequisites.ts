@@ -97,35 +97,33 @@ export async function lockQuestEndpoints(tx: Tx, ids: string[]) {
   return locked;
 }
 
-async function lockProject(tx: Tx, projectId: string) {
-  const [project] = await tx`
-    SELECT id,state FROM projects WHERE id=${projectId} AND owner_key='local' FOR UPDATE
-  `;
-  if (!project) throw new WorkspaceError("Project not found.", 404);
-  if (project.state === "archived")
-    throw new WorkspaceError(
-      "Restore the project before editing prerequisite links.",
-      409,
-    );
-  return project;
+async function lockProjects(tx: Tx, projectIds: string[]) {
+  const projects = new Map<string, Row>();
+  for (const projectId of [...new Set(projectIds)].sort()) {
+    const [project] = await tx`
+      SELECT id,state FROM projects
+      WHERE id=${projectId} AND owner_key='local'
+      FOR UPDATE
+    `;
+    if (!project) throw new WorkspaceError("Project not found.", 404);
+    if (project.state === "archived")
+      throw new WorkspaceError(
+        "Restore the project before editing prerequisite links.",
+        409,
+      );
+    projects.set(projectId, project);
+  }
+  return projects;
 }
 
-/** Serialize all quest graph writes for each involved project. */
-export async function lockQuestGraph(tx: Tx, projectIds: string[]) {
-  for (const projectId of [...new Set(projectIds)].sort())
-    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${projectId},913))`;
+/** Serialize the owner's full task graph so cross-project cycles are safe. */
+export async function lockQuestGraph(tx: Tx) {
+  await tx`SELECT pg_advisory_xact_lock(hashtextextended('local:task-prerequisites',913))`;
 }
 
-function projectForEndpoints(locked: Map<string, Row>, ids: string[]) {
-  const projectIds = ids.map((id) =>
-    locked.get(id)?.project_id ? String(locked.get(id)?.project_id) : null,
-  );
-  if (projectIds.some((id) => !id) || new Set(projectIds).size !== 1)
-    throw new WorkspaceError(
-      "Prerequisites must link quests in the same project.",
-      409,
-    );
-  return projectIds[0] as string;
+function projectForEndpoint(locked: Map<string, Row>, id: string) {
+  const projectId = locked.get(id)?.project_id;
+  return projectId ? String(projectId) : null;
 }
 
 async function existingRequest(tx: Tx, requestId: string) {
@@ -165,29 +163,20 @@ export async function addQuestPrerequisiteTx(
         2950,
       )}::uuid[]) AND owner_key='local'
     `;
-  const endpointProjects = endpoints.map((row) =>
-    row.project_id ? String(row.project_id) : null,
-  );
   if (endpoints.length !== 2) throw new WorkspaceError("Quest not found.", 404);
-  if (
-    endpointProjects.some((value) => !value) ||
-    new Set(endpointProjects).size !== 1
-  )
-    throw new WorkspaceError(
-      "Prerequisites must link quests in the same project.",
-      409,
-    );
-  await lockQuestGraph(tx, [endpointProjects[0] as string]);
+  await lockQuestGraph(tx);
 
   const locked = await lockQuestEndpoints(tx, [
     input.questId,
     input.prerequisiteQuestId,
   ]);
-  const projectId = projectForEndpoints(locked, [
-    input.questId,
-    input.prerequisiteQuestId,
-  ]);
-  await lockProject(tx, projectId);
+  const projectIds = [input.questId, input.prerequisiteQuestId]
+    .map((id) => projectForEndpoint(locked, id))
+    .filter((id): id is string => Boolean(id));
+  await lockProjects(tx, projectIds);
+  // Keep the dependent task's project as audit metadata. Standalone tasks
+  // retain a null value while cross-project links remain valid.
+  const projectId = projectForEndpoint(locked, input.questId);
 
   // Recheck after the project lock so a concurrent request ID or pair
   // replay observes the same serialized project state.
@@ -216,8 +205,7 @@ export async function addQuestPrerequisiteTx(
         SELECT qp.prerequisite_quest_id
         FROM quest_prerequisites qp
         JOIN reachable r ON r.id=qp.quest_id
-        WHERE qp.owner_key='local' AND qp.project_id=${projectId}
-          AND qp.removed_at IS NULL
+        WHERE qp.owner_key='local' AND qp.removed_at IS NULL
       )
       SELECT 1 FROM reachable WHERE id=${input.questId}::uuid LIMIT 1
     `;
@@ -234,13 +222,14 @@ export async function addQuestPrerequisiteTx(
     `;
   const [created] = await tx`${edgeSelect(tx)}
       WHERE qp.id=${inserted[0].id}`;
-  await recordProjectEvent(tx, projectId, "quest_prerequisite_added", {
-    edgeId: inserted[0].id,
-    questId: input.questId,
-    prerequisiteQuestId: input.prerequisiteQuestId,
-    title: locked.get(input.questId)?.title,
-    prerequisiteTitle: locked.get(input.prerequisiteQuestId)?.title,
-  });
+  if (projectId)
+    await recordProjectEvent(tx, projectId, "quest_prerequisite_added", {
+      edgeId: inserted[0].id,
+      questId: input.questId,
+      prerequisiteQuestId: input.prerequisiteQuestId,
+      title: locked.get(input.questId)?.title,
+      prerequisiteTitle: locked.get(input.prerequisiteQuestId)?.title,
+    });
   return { edge: edge(created), created: true as const };
 }
 
@@ -294,24 +283,15 @@ export async function removeQuestPrerequisiteTx(
     return { edge: edge(candidate), removed: false as const };
   }
 
-  const projectId = candidate.project_id ? String(candidate.project_id) : null;
-  if (!projectId)
-    throw new WorkspaceError("Prerequisite project not found.", 409);
-  await lockQuestGraph(tx, [projectId]);
+  await lockQuestGraph(tx);
   const locked = await lockQuestEndpoints(tx, [
     String(candidate.quest_id),
     String(candidate.prerequisite_quest_id),
   ]);
-  const lockedProjectId = projectForEndpoints(locked, [
-    String(candidate.quest_id),
-    String(candidate.prerequisite_quest_id),
-  ]);
-  if (lockedProjectId !== projectId)
-    throw new WorkspaceError(
-      "Prerequisite project changed. Refresh and retry.",
-      409,
-    );
-  await lockProject(tx, lockedProjectId);
+  // The stored project is creation metadata. Removal belongs to the
+  // dependent task's current project, even if its prerequisite was archived.
+  const lockedProjectId = projectForEndpoint(locked, input.questId);
+  if (lockedProjectId) await lockProjects(tx, [lockedProjectId]);
   const [current] = await tx`${edgeSelect(tx)}
       WHERE qp.id=${input.edgeId} AND qp.owner_key='local' FOR UPDATE`;
   if (!current) throw new WorkspaceError("Prerequisite link not found.", 404);
@@ -334,13 +314,20 @@ export async function removeQuestPrerequisiteTx(
       409,
     );
   const [result] = await tx`${edgeSelect(tx)} WHERE qp.id=${input.edgeId}`;
-  await recordProjectEvent(tx, lockedProjectId, "quest_prerequisite_removed", {
-    edgeId: input.edgeId,
-    questId: input.questId,
-    prerequisiteQuestId: current.prerequisite_quest_id,
-    title: locked.get(input.questId)?.title,
-    prerequisiteTitle: locked.get(String(current.prerequisite_quest_id))?.title,
-  });
+  if (lockedProjectId)
+    await recordProjectEvent(
+      tx,
+      lockedProjectId,
+      "quest_prerequisite_removed",
+      {
+        edgeId: input.edgeId,
+        questId: input.questId,
+        prerequisiteQuestId: current.prerequisite_quest_id,
+        title: locked.get(input.questId)?.title,
+        prerequisiteTitle: locked.get(String(current.prerequisite_quest_id))
+          ?.title,
+      },
+    );
   return { edge: edge(result), removed: true as const };
 }
 

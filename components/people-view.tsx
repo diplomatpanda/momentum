@@ -1067,7 +1067,7 @@ function PersonDetailPanel({
 function relationshipHref(kind: "library" | "projects" | "quests", id: string) {
   if (kind === "library") return `/library/${id}`;
   if (kind === "projects") return `/quests/projects/${id}`;
-  return `/quests/${id}`;
+  return `/tasks/${id}`;
 }
 
 const followUpViews = ["overdue", "today", "upcoming", "completed"] as const;

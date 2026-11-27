@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
 
-test("Discover decisions replay safely and Make quest keeps the canonical source", async ({
+test("Discover decisions replay safely and Make task keeps the canonical source", async ({
   baseURL,
   request,
 }) => {
@@ -68,7 +68,7 @@ test("Discover archive rejects a stale item version", async ({ request }) => {
   }
 });
 
-test("Discover draft cancels without writes and saves the source quest and decision together", async ({
+test("Discover draft cancels without writes and saves the source task and decision together", async ({
   baseURL,
   page,
   request,
@@ -104,11 +104,11 @@ test("Discover draft cancels without writes and saves the source quest and decis
     await page.goto("/library?view=discover");
     await page.getByText("More actions", { exact: true }).click();
     const open = page.getByRole("button", {
-      name: "Create quest",
+      name: "Create task",
       exact: true,
     });
     await open.click();
-    const dialog = page.getByRole("dialog", { name: "Make quest" });
+    const dialog = page.getByRole("dialog", { name: "Make task" });
     await expect(dialog.getByLabel("Title")).toHaveValue("Discover fixture");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
@@ -126,8 +126,8 @@ test("Discover draft cancels without writes and saves the source quest and decis
       await sql`SELECT 1 FROM library_discover_decisions WHERE item_id=${itemId}`,
     ).toHaveLength(0);
     await open.click();
-    await dialog.getByRole("button", { name: "Create quest" }).click();
-    await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/);
+    await dialog.getByRole("button", { name: "Create task" }).click();
+    await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/);
     const [saved] =
       await sql`SELECT id FROM quests WHERE source_item_id=${itemId}`;
     const replay = await request.post(endpoint, { data: body });

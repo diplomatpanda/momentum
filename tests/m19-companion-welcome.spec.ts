@@ -75,7 +75,7 @@ test("recaps recorded work and remembers muted companion language", async ({
     await expect(resume.getByText("Saved a checkpoint.")).toBeVisible();
     await expect(
       resume.getByRole("link", { name: quest.title }),
-    ).toHaveAttribute("href", `/quests/${quest.id}`);
+    ).toHaveAttribute("href", `/tasks/${quest.id}`);
     const sourceLink = resume.getByRole("link", { name: source.title });
     await expect(sourceLink).toHaveAttribute("href", `/library/${source.id}`);
     expect(

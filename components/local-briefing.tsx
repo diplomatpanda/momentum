@@ -70,7 +70,7 @@ export function LocalBriefing({ briefing }: { briefing: HideoutBriefing }) {
           {continuity.nextQuest && (
             <p>
               <strong>Suggested from the quest queue</strong>{" "}
-              <Link href={"/quests/" + continuity.nextQuest.id}>
+              <Link href={"/tasks/" + continuity.nextQuest.id}>
                 {continuity.nextQuest.title}
               </Link>{" "}
               <span className="workspace-state">
@@ -85,7 +85,7 @@ export function LocalBriefing({ briefing }: { briefing: HideoutBriefing }) {
                 href={
                   continuity.review.runId
                     ? `/runs/${continuity.review.runId}`
-                    : `/quests/${continuity.review.questId}`
+                    : `/tasks/${continuity.review.questId}`
                 }
               >
                 {continuity.review.questTitle}
@@ -153,7 +153,7 @@ export function LocalBriefing({ briefing }: { briefing: HideoutBriefing }) {
                 <div className="local-briefing-fact">
                   <dt>Blocked quest</dt>
                   <dd>
-                    <Link href={`/quests/${blocker.id}`}>{blocker.title}</Link>
+                    <Link href={`/tasks/${blocker.id}`}>{blocker.title}</Link>
                     <span>{blocker.reason}</span>
                   </dd>
                 </div>

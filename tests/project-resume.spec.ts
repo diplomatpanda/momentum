@@ -107,18 +107,22 @@ test("recovers an exact checkpoint and ranks actionable quests after a pause", a
       lastDecision,
       nextAction,
     ]);
-    await expect(recap.locator("ol li")).toHaveCount(5);
-    await expect(recap.locator("ol li").first()).toContainText("Paused");
+    const recentActivity = recap
+      .locator("ol.resume-events")
+      .first()
+      .locator(":scope > li");
+    await expect(recentActivity).toHaveCount(5);
+    await expect(recentActivity.first()).toContainText("Paused");
     const next = recap.getByRole("link", {
       name: candidate.title,
       exact: true,
     });
-    await expect(next).toHaveAttribute("href", `/quests/${candidate.id}`);
+    await expect(next).toHaveAttribute("href", `/tasks/${candidate.id}`);
     await expect(recap.getByText("In progress", { exact: true })).toBeVisible();
     await recap
       .getByRole("button", { name: "Resume project", exact: true })
       .click();
-    await expect(recap.getByText("Resumed the project.")).toBeVisible();
+    await expect(recentActivity.first()).toContainText("Resumed the project.");
     await expect(recap.getByRole("status")).toHaveText(
       "Project is now active.",
     );
@@ -132,7 +136,7 @@ test("recovers an exact checkpoint and ranks actionable quests after a pause", a
       resumed.events.filter(({ type }) => type === "project_resumed"),
     ).toHaveLength(1);
     await next.click();
-    await expect(other).toHaveURL(new RegExp(`/quests/${candidate.id}$`));
+    await expect(other).toHaveURL(new RegExp(`/tasks/${candidate.id}$`));
   } finally {
     await returning.close();
     const { project: current } = (await (

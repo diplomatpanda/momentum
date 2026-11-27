@@ -53,9 +53,14 @@ async function archiveProject(
 }
 
 async function openSearch(page: Page) {
+  const more = page
+    .locator("button[aria-expanded]:visible")
+    .filter({ hasText: "More" });
+  await expect(more).toHaveCount(1);
+  await more.click();
   await page
+    .locator(".more-panel:visible")
     .getByRole("button", { name: "Search", exact: true })
-    .first()
     .click();
   return page.getByRole("dialog", { name: "Search" });
 }
@@ -214,7 +219,7 @@ test("restores the Library card after Back and reload", async ({
   }
 });
 
-test("unified search opens saved Library, project and quest results and combines filters", async ({
+test("unified search opens saved Library, project, task, and quest results and combines filters", async ({
   page,
   request,
 }) => {
@@ -223,8 +228,14 @@ test("unified search opens saved Library, project and quest results and combines
   const projectName = title;
   const project = await createProject(request, projectName);
   const projectPath = "/quests/projects/" + project.id;
-  const questTitle = "Video tool comparison " + key;
-  const quest = await request.post("/api/quests", {
+  const taskTitle = "Video tool comparison " + key;
+  const task = await request.post("/api/tasks", {
+    data: { title: taskTitle, projectId: project.id, requestId: randomUUID() },
+  });
+  expect(task.status()).toBe(201);
+  const taskPath = "/tasks/" + (await task.json()).task.id;
+  const questTitle = "Video research quest " + key;
+  const quest = await request.post("/api/quest-groups", {
     data: { title: questTitle, projectId: project.id, requestId: randomUUID() },
   });
   expect(quest.status()).toBe(201);
@@ -249,6 +260,7 @@ test("unified search opens saved Library, project and quest results and combines
     await expect(box).toBeFocused();
     await box.fill(projectName);
     await expect(search.locator('a[href="' + path + '"]')).toBeVisible();
+    await expect(search.locator('a[href="' + taskPath + '"]')).toBeVisible();
     await expect(search.locator('a[href="' + questPath + '"]')).toBeVisible();
     await search.locator('a[href="' + projectPath + '"]').click();
     await expect(page).toHaveURL(new RegExp(projectPath + "$"));
@@ -260,6 +272,17 @@ test("unified search opens saved Library, project and quest results and combines
     await openSearchFilters(search);
     await box.fill(projectName);
     const type = search.getByLabel("Type", { exact: true });
+    await type.selectOption("task");
+    await expect(search.locator('a[href="' + taskPath + '"]')).toBeVisible();
+    await search.locator('a[href="' + taskPath + '"]').click();
+    await expect(page).toHaveURL(new RegExp(taskPath + "$"));
+    await expect(
+      page.getByRole("heading", { name: taskTitle, level: 1 }),
+    ).toBeVisible();
+
+    await openSearch(page);
+    await openSearchFilters(search);
+    await box.fill(projectName);
     await type.selectOption("quest");
     await search.locator('a[href="' + questPath + '"]').click();
     await expect(page).toHaveURL(new RegExp(questPath + "$"));
@@ -356,9 +379,7 @@ test("search keeps project results on a Library failure and retries", async ({
       });
     });
     await page.goto("/");
-    const opener = page
-      .getByRole("button", { name: "Search", exact: true })
-      .first();
+    const opener = page.getByRole("button", { name: "More", exact: true });
     const search = await openSearch(page);
     await search.locator("#search-input").fill(title);
     await expect(search.getByRole("alert")).toContainText(

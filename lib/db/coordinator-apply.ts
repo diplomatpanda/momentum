@@ -232,7 +232,7 @@ async function lockSourcesAndGraph(
     `;
     if (!row) fail("stale", `Library source ${id} is missing.`);
   }
-  await lockQuestGraph(tx, checked.lockOrder.projects);
+  await lockQuestGraph(tx);
   await lockQuestEndpoints(tx, checked.lockOrder.quests);
   for (const id of checked.lockOrder.milestones) {
     const [row] = await tx`

@@ -8,6 +8,12 @@ export const MOVEMENT_REVIEW_MIGRATIONS = Object.freeze([
   "0042_movement_review",
   "0043_movement_review_assistant",
 ]);
+const PROJECT_RESUME_MIGRATION = "0044_project_resume_intent";
+const TASK_MIGRATIONS = Object.freeze([
+  "0045_task_prerequisites",
+  "0046_quest_groups",
+  "0047_weekly_work_items",
+]);
 export const MOVEMENT_REVIEW_TABLES = Object.freeze([
   "movement_review_action_receipts",
   "movement_review_assistant_turns",
@@ -28,11 +34,22 @@ export const REVIEWED_IMPORT_TABLES = Object.freeze([
 export function splitReviewedImportMigrations(migrations) {
   const first = migrations.findIndex((id) => /^004[0-3]_/u.test(id));
   if (first === -1) return { base: migrations, reviewed: false };
-  const hasProjectResumeIntent =
-    migrations.at(-1) === "0044_project_resume_intent";
+  const projectResumeIndex = migrations.indexOf(PROJECT_RESUME_MIGRATION);
+  const hasProjectResumeIntent = projectResumeIndex !== -1;
+  const taskSuffix = hasProjectResumeIntent
+    ? migrations.slice(projectResumeIndex + 1)
+    : [];
+  if (
+    hasProjectResumeIntent &&
+    taskSuffix.length > 0 &&
+    canonicalJson(taskSuffix) !== canonicalJson(TASK_MIGRATIONS)
+  )
+    throw new Error(
+      "reviewed import migration ledger is incomplete or unavailable",
+    );
   const suffix = migrations.slice(
     first,
-    hasProjectResumeIntent ? -1 : undefined,
+    hasProjectResumeIntent ? projectResumeIndex : undefined,
   );
   const reviewedWithMovement = [
     ...REVIEWED_IMPORT_MIGRATIONS,
@@ -54,5 +71,6 @@ export function splitReviewedImportMigrations(migrations) {
     base: migrations.slice(0, first),
     reviewed: true,
     movementReview: movementReviewed,
+    ...(taskSuffix.length && { taskPlanning: true }),
   };
 }

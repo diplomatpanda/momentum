@@ -1115,13 +1115,19 @@ function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
     label: row.title,
     meta: `Project · ${workspaceStatus(row.status)}`,
   }));
+  const tasks = (payload.tasks ?? []).map((row) => ({
+    id: row.id,
+    kind: "task" as const,
+    label: row.title,
+    meta: `Task · ${workspaceStatus(row.status)}`,
+  }));
   const quests = payload.quests.map((row) => ({
     id: row.id,
     kind: "quest" as const,
     label: row.title,
     meta: `Quest · ${workspaceStatus(row.status)}`,
   }));
-  return [...library, ...projects, ...quests];
+  return [...library, ...projects, ...tasks, ...quests];
 }
 
 function SearchResultRow({
@@ -1157,7 +1163,9 @@ function SearchResultRow({
       ? "/quests/projects"
       : result.kind === "quest"
         ? "/quests"
-        : "/library";
+        : result.kind === "task"
+          ? "/tasks"
+          : "/library";
   return (
     <Link
       href={`${prefix}/${encodeURIComponent(result.id)}`}
@@ -1336,7 +1344,8 @@ function SearchDialog({
   const scopeInput = useRef<HTMLInputElement>(null);
   const term = query.trim();
   const tagFilter = tag.trim();
-  const workspaceOnly = filter === "project" || filter === "quest";
+  const workspaceOnly =
+    filter === "project" || filter === "quest" || filter === "task";
   const activeFilterLabels = [
     filter !== "all"
       ? `Type: ${
@@ -1346,6 +1355,7 @@ function SearchDialog({
             review: "Review items",
             project: "Projects",
             quest: "Quests",
+            task: "Tasks",
           }[filter]
         }`
       : null,
@@ -1564,13 +1574,21 @@ function SearchDialog({
       results:
         cards?.rows ??
         normalResults.filter(
-          (result) => result.kind !== "project" && result.kind !== "quest",
+          (result) =>
+            result.kind !== "project" &&
+            result.kind !== "quest" &&
+            result.kind !== "task",
         ),
     },
     {
       kind: "project",
       label: "Projects",
       results: normalResults.filter((result) => result.kind === "project"),
+    },
+    {
+      kind: "task",
+      label: "Tasks",
+      results: normalResults.filter((result) => result.kind === "task"),
     },
     {
       kind: "quest",
@@ -1585,7 +1603,7 @@ function SearchDialog({
       : page?.libraryUnavailable
         ? "Library search is temporarily unavailable."
         : page?.workspaceUnavailable
-          ? "Project and quest search is temporarily unavailable."
+          ? "Workspace search is temporarily unavailable."
           : null);
   const retrySearch = () => setRetry((value) => value + 1);
   const clearPeopleResult = () => {
@@ -1880,7 +1898,7 @@ function SearchDialog({
                     id="search-input"
                     autoComplete="off"
                     ref={scopeInput}
-                    placeholder="Search Library, projects, quests…"
+                    placeholder="Search Library, tasks, projects, quests…"
                     value={query}
                     onChange={(event) => {
                       if (event.target.value.trim() !== term)
@@ -1927,7 +1945,11 @@ function SearchDialog({
                           const next = event.target.value as SearchType;
                           resetWorkspaceResults();
                           setFilter(next);
-                          if (next === "project" || next === "quest") {
+                          if (
+                            next === "project" ||
+                            next === "quest" ||
+                            next === "task"
+                          ) {
                             setTag("");
                           }
                         }}
@@ -1940,6 +1962,7 @@ function SearchDialog({
                         )}
                         <option value="project">Projects</option>
                         <option value="quest">Quests</option>
+                        {!gallery && <option value="task">Tasks</option>}
                       </select>
                     </div>
                     <label>

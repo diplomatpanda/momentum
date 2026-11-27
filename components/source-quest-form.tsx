@@ -8,7 +8,7 @@ export type SourceQuestItem = { id: string; title: string };
 export type SourceQuestProject = { id: string; title: string };
 
 /**
- * The one source-linked quest form used by Library details and capture
+ * The one source-linked task form used by Library details and capture
  * follow-up. The source endpoint remains the authority for idempotent replay
  * and source/project validation.
  */
@@ -20,7 +20,7 @@ export function SourceQuestForm({
   opener,
   onClose,
   onDismiss,
-  dialogTitle = "Make quest",
+  dialogTitle = "Make task",
 }: {
   sourceItem: SourceQuestItem;
   projects: SourceQuestProject[];
@@ -38,7 +38,7 @@ export function SourceQuestForm({
       opener={opener}
       onClose={onClose}
       onDismiss={onDismiss}
-      submitLabel="Create quest"
+      submitLabel="Create task"
       onSubmit={async (values) => {
         const { quest } = await workspaceWrite(
           `/api/library/${encodeURIComponent(sourceItem.id)}/quest`,
@@ -51,7 +51,7 @@ export function SourceQuestForm({
               : { fromDiscover: true, version: discoverVersion }),
           },
         );
-        router.push(`/quests/${quest.id}`);
+        router.push(`/tasks/${quest.id}`);
       }}
     >
       <label>
