@@ -11,21 +11,23 @@ test("a queued Review capture keeps its type, opens in Review, and can be undone
   request,
 }) => {
   const title = `Review capture ${randomUUID()}`;
-  await page.goto("/capture?type=review");
-  await page.getByRole("button", { name: "Details", exact: true }).click();
-  await expect(page.getByLabel("Save as")).toHaveValue("Review");
+  await page.goto("/?capture=review");
+  const dialog = page.getByRole("dialog", { name: "Quick capture" });
+  await expect(dialog).toBeVisible();
   await page.getByLabel("What did you find?").fill(title);
   const blockSave = "**/api/library";
   await page.route(blockSave, (route) =>
     route.request().method() === "POST" ? route.abort() : route.continue(),
   );
-  await page.getByRole("button", { name: "Save to Library" }).click();
+  await dialog.getByRole("button", { name: "Review", exact: true }).click();
   await expect(
     page.getByRole("status").filter({ hasText: /Queued on this device/ }),
   ).toBeVisible();
   await page.unroute(blockSave);
-  await page.getByRole("button", { name: "Retry save" }).click();
-  await expect(page.getByRole("link", { name: "Open Review" })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(
+    page.getByRole("link", { name: "Open review item" }),
+  ).toBeVisible();
   const response = await request.get(
     "/api/search?" + new URLSearchParams({ q: title, type: "review" }),
   );
@@ -35,8 +37,8 @@ test("a queued Review capture keeps its type, opens in Review, and can be undone
   expect(library[0].kind).toBe("Review");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(
-    page.getByRole("status").filter({ hasText: "Undo complete." }),
-  ).toBeVisible();
+    page.getByRole("link", { name: "Open review item" }),
+  ).toHaveCount(0);
   const item = await request.get("/api/library/" + library[0].id);
   expect((await item.json()).item.status).toBe("archived");
 

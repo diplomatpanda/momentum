@@ -478,20 +478,31 @@ async function capture(
     await route.abort("internetdisconnected");
   });
   try {
-    await page.goto("/capture");
-    await expect(
-      page.getByRole("heading", { name: "Save something for later" }),
-    ).toBeVisible();
+    await page.goto("/?capture=1");
+    const captureDialog = page.getByRole("dialog", { name: "Quick capture" });
+    await expect(captureDialog).toBeVisible();
     await beginMeasurement(page);
     const started = performance.now();
     await page.getByLabel("What did you find?").fill(sourceUrl);
-    await page.getByRole("button", { name: "Save to Library" }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Queued on this device",
-    );
+    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Queued on this device" }),
+    ).toBeVisible();
     disconnected = false;
-    await page.getByRole("button", { name: "Retry save" }).click();
-    await expect(page.getByRole("status")).toContainText("Saved to Library");
+    await page.getByRole("button", { name: "Capture", exact: true }).click();
+    await captureDialog
+      .getByText("Queued captures (1)", { exact: true })
+      .click();
+    await captureDialog.getByRole("button", { name: "Retry sync" }).click();
+    await expect(
+      captureDialog.getByText("Queued captures", { exact: false }),
+    ).toHaveCount(0);
+    await captureDialog
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click();
+    await expect(
+      page.getByRole("link", { name: "Open saved item" }),
+    ).toBeVisible();
     const metric = await readMeasurement(page, performance.now() - started);
     metric.offlineRecoveries = 1;
     const listed = await request.get("/api/library?q=m16-capture");
@@ -517,10 +528,8 @@ async function capture(
       );
       metric.segments.captureToQuestDraft = directMetric;
       await dialog.getByRole("button", { name: "Cancel" }).click();
-      await page.goto("/capture");
-      await expect(
-        page.getByRole("heading", { name: "Save something for later" }),
-      ).toBeVisible();
+      await page.goto("/?capture=1");
+      await expect(captureDialog).toBeVisible();
       await request.patch(`/api/library/${item!.id}`, {
         data: { version: item!.version, status: "archived" },
       });
@@ -528,7 +537,7 @@ async function capture(
     }
     await beginMeasurement(page);
     const followupStarted = performance.now();
-    await page.getByRole("link", { name: "Open Library" }).click();
+    await page.getByRole("link", { name: "Library", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Library", exact: true }),
     ).toBeVisible();
@@ -542,9 +551,7 @@ async function capture(
     await dialog.getByLabel("Title").fill("M16 synthetic source quest");
     await dialog.getByRole("button", { name: "Create task" }).click();
     await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/);
-    const createdQuestId = new URL(page.url()).pathname.slice(
-      "/quests/".length,
-    );
+    const createdQuestId = new URL(page.url()).pathname.slice("/tasks/".length);
     const createdQuest = await request.get(`/api/quests/${createdQuestId}`);
     expect(createdQuest.ok()).toBeTruthy();
     expect(
@@ -554,10 +561,8 @@ async function capture(
       page,
       performance.now() - followupStarted,
     );
-    await page.goto("/capture");
-    await expect(
-      page.getByRole("heading", { name: "Save something for later" }),
-    ).toBeVisible();
+    await page.goto("/?capture=1");
+    await expect(captureDialog).toBeVisible();
     await request.patch(`/api/library/${item!.id}`, {
       data: { version: item!.version, status: "archived" },
     });
@@ -1011,7 +1016,7 @@ test.describe("M16-01 friction baseline", () => {
       samples.runReview.push(await runReview(page, request));
     }
     const starts: Record<M16Journey, string> = {
-      capture: "/capture",
+      capture: "/",
       resume: "/quests/projects/<synthetic-id>",
       questBlocker: "/quests",
       libraryProvenance: "/library/<synthetic-id>",

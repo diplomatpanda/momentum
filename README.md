@@ -10,7 +10,7 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 ## Try a saved capture
 
-Open Capture, enter text or a URL, and add optional context. Choose **Task**, **Note**, **Review**, **Project**, or **Quest** to save. A standalone URL saved with **Note** becomes a Library link. Each action queues on this device when offline and syncs when Momentum reconnects. The confirmation links to the saved record. Undo for a new Library capture archives it. Open an item in Library to edit or archive it.
+Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture** from navigation, enter text or a URL, and add optional context. Choose **Task**, **Note**, **Review**, **Project**, or **Quest** to save. A standalone URL saved with **Note** becomes a Library link. Each action queues on this device when offline and syncs when Momentum reconnects. The confirmation links to the saved record. Undo for a new Library capture archives it. Open an item in Library to edit or archive it.
 
 ## Search and tag saved items
 
@@ -72,7 +72,7 @@ Use the private HTTPS address from the Unraid runbook and trust the verified pub
 
 ## Read selected work offline
 
-On the private HTTPS address, open a project or task and choose **Pin for offline**. Open **Offline work** from Capture to read the copy on that browser after disconnecting. The reader shows when each copy was last checked. Reconnect and choose **Refresh copy** on the selected record for the latest data. If refresh fails, the existing copy is still readable. **Remove copy** and **Clear pinned copies** free local storage without changing workspace records or queued captures.
+On the private HTTPS address, open a project or task and choose **Pin for offline**. Choose **More → Offline work** to read the copy on that browser. A disconnected launch opens **Offline copies**, where **Capture** opens the same Quick Capture dialog. The reader shows when each copy was last checked. Reconnect and choose **Refresh copy** on the selected record for the latest data. If refresh fails, the existing copy is still readable. **Remove copy** and **Clear pinned copies** free local storage without changing workspace records or queued captures.
 
 ## Work on tasks, quests, and projects
 

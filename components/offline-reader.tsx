@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   clearOfflineSnapshots,
@@ -11,6 +12,7 @@ import {
 import type { StoredOfflineSnapshot } from "../lib/offline-snapshot-contract";
 import { workspaceLabel } from "../lib/workspace";
 import { SuccessToast, useSuccessToast } from "./success-toast";
+import { useCamp } from "./camp";
 
 const dateFormat = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
@@ -22,15 +24,14 @@ function isStale(record: StoredOfflineSnapshot, online: boolean) {
 }
 
 export function OfflineReader() {
+  const { openCapture } = useCamp();
   const [records, setRecords] = useState<StoredOfflineSnapshot[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, showSuccess] = useSuccessToast();
   const [refreshing, setRefreshing] = useState(false);
-  const [online, setOnline] = useState(() =>
-    typeof navigator === "undefined" ? true : navigator.onLine !== false,
-  );
+  const [online, setOnline] = useState(true);
 
   async function load() {
     setLoading(true);
@@ -58,8 +59,11 @@ export function OfflineReader() {
   }
 
   useEffect(() => {
-    const task = window.setTimeout(() => void load(), 0);
     const update = () => setOnline(navigator.onLine !== false);
+    const task = window.setTimeout(() => {
+      update();
+      void load();
+    }, 0);
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
     return () => {
@@ -147,9 +151,18 @@ export function OfflineReader() {
           </p>
         </div>
         <div className="workspace-actions">
-          <a className="secondary-button" href="/capture">
+          {online && (
+            <Link className="secondary-button" href="/" prefetch={false}>
+              Hideout
+            </Link>
+          )}
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={openCapture}
+          >
             Capture
-          </a>
+          </button>
           <button
             className="secondary-button"
             type="button"
@@ -165,7 +178,7 @@ export function OfflineReader() {
           {error}
         </p>
       )}
-      <SuccessToast message={successMessage} />
+      {successMessage && <SuccessToast message={successMessage} />}
       {loading ? (
         <div className="workspace-empty">
           <p>Reading this device…</p>

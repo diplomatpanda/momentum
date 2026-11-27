@@ -174,8 +174,16 @@ export function useSearchShortcut(openSearch: () => void, enabled = true) {
   }, [enabled, openSearch]);
 }
 
+type CapturePreference = "task" | "review";
+
+type CaptureOverlay = {
+  type: "capture";
+  historyId?: string;
+  preferredType?: CapturePreference;
+};
+
 type Overlay =
-  | { type: "capture"; historyId?: string }
+  | CaptureOverlay
   | { type: "search"; restore?: SearchReturn }
   | { type: "workshop"; agentId?: string; agentName?: string }
   | { type: "record"; kind: RecordKind; id: string };
@@ -193,6 +201,15 @@ type SearchReturn = {
 };
 
 const searchReturnKey = "momentumSearchReturn";
+
+function pushCaptureOverlay(preferredType?: CapturePreference): CaptureOverlay {
+  const historyId = createCaptureRequestId();
+  window.history.pushState(
+    { momentumCapture: historyId, momentumCaptureType: preferredType },
+    "",
+  );
+  return { type: "capture", historyId, preferredType };
+}
 
 function saveSearchReturn(value: SearchReturn | null) {
   window.history.replaceState(
@@ -242,11 +259,27 @@ export function CampProvider({
       const next = nextOverlayAfterBack.current;
       nextOverlayAfterBack.current = null;
       captureBackPending.current = false;
+      const url = new URL(window.location.href);
+      if (url.pathname === "/" || url.pathname === "/offline") {
+        const capture = url.searchParams.get("capture");
+        if (capture === "1" || capture === "task" || capture === "review") {
+          url.searchParams.delete("capture");
+          window.history.replaceState(state, "", url);
+          setOverlay(pushCaptureOverlay(capture === "1" ? undefined : capture));
+          return;
+        }
+      }
       if (typeof id === "string") {
+        const type: unknown = state.momentumCaptureType;
         setOverlay((current) =>
           current?.type === "capture" && current.historyId === id
             ? current
-            : { type: "capture", historyId: id },
+            : {
+                type: "capture",
+                historyId: id,
+                preferredType:
+                  type === "task" || type === "review" ? type : undefined,
+              },
         );
         return;
       }
@@ -289,7 +322,8 @@ export function CampProvider({
     result: captureSyncResult,
     sync: syncQueuedCaptures,
     replay,
-  } = useCaptureSync(!galleryRoute, refreshCaptures);
+    drain,
+  } = useCaptureSync(!galleryRoute, refreshCaptures, pathname !== "/share");
   const openOverlay = useCallback(
     (next: Overlay) => {
       if (overlay?.type === "capture" && overlay.historyId) {
@@ -320,9 +354,7 @@ export function CampProvider({
             : null,
         );
       if (next.type === "capture" && !galleryRoute) {
-        const historyId = createCaptureRequestId();
-        window.history.pushState({ momentumCapture: historyId }, "");
-        setOverlay({ type: "capture", historyId });
+        setOverlay(pushCaptureOverlay());
         return;
       }
       setOverlay(next);
@@ -371,10 +403,14 @@ export function CampProvider({
       {!galleryRoute && (
         <QuickCapture
           open={overlay?.type === "capture"}
+          preferredType={
+            overlay?.type === "capture" ? overlay.preferredType : undefined
+          }
           opener={opener}
           onClose={closeOverlay}
           replay={replay}
           librarySync={captureSyncResult}
+          syncQueued={drain}
         />
       )}
       {!(workspaceOnly && galleryRoute) && (
@@ -1680,7 +1716,6 @@ const navItems = [
 ];
 
 const utilitySections = new Map([
-  ["/capture", "Capture"],
   ["/share", "Capture"],
   ["/runs", "Runs"],
   ["/movement", "Movement"],
@@ -1918,6 +1953,9 @@ function MoreMenu({
       >
         Workshop
       </button>
+      <a href="/offline" onClick={onClose}>
+        Offline work
+      </a>
     </div>
   );
 }

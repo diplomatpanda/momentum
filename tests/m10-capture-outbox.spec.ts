@@ -301,7 +301,7 @@ test.describe("M10 capture outbox contract", () => {
     page,
     context,
   }) => {
-    await page.goto(fixture.url("/capture"));
+    await page.goto(fixture.url("/"));
     await page.evaluate(async () => {
       await navigator.serviceWorker.register("/service-worker.js", {
         scope: "/",
@@ -309,7 +309,10 @@ test.describe("M10 capture outbox contract", () => {
       await navigator.serviceWorker.ready;
     });
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.locator(".standalone-capture")).toBeVisible();
+    await page
+      .getByRole("button", { name: "Capture", exact: true })
+      .first()
+      .click();
     await page.evaluate(
       (databaseName) =>
         new Promise<void>((resolve, reject) => {
@@ -322,9 +325,12 @@ test.describe("M10 capture outbox contract", () => {
     await context.setOffline(true);
     try {
       await page.reload({ waitUntil: "domcontentloaded" });
-      await expect(page.getByLabel("What did you find?")).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Offline copies", level: 1 }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Capture", exact: true }).click();
       await page.getByLabel("What did you find?").fill("true offline reload");
-      await page.getByRole("button", { name: "Save to Library" }).click();
+      await page.getByRole("button", { name: "Note", exact: true }).click();
       await expect(page.getByRole("status")).toContainText(
         "Queued on this device",
       );
@@ -374,11 +380,13 @@ test("service-worker updates preserve the outbox and exclude private API data fr
   expect(privateResponse.status).toBe(200);
   expect(privateResponse.body).toContain("private fixture");
   const beforeUpdate = await page.evaluate(async () => ({
-    capture: Boolean(await caches.match("/capture")),
+    offline: Boolean(await caches.match("/offline")),
     api: Boolean(await caches.match("/api/library?private=1")),
     quests: Boolean(await caches.match("/quests")),
   }));
-  expect(beforeUpdate.capture).toBeTruthy();
+  expect(beforeUpdate.offline).toBeTruthy();
+  expect(await page.evaluate(() => caches.match("/"))).toBeFalsy();
+  expect(await page.evaluate(() => caches.match("/capture"))).toBeFalsy();
   expect(beforeUpdate.api).toBeFalsy();
   expect(beforeUpdate.quests).toBeFalsy();
 
@@ -404,7 +412,7 @@ test("service-worker updates preserve the outbox and exclude private API data fr
   await page.waitForFunction(
     async () =>
       navigator.serviceWorker.controller?.state === "activated" &&
-      !!(await caches.match("/capture", {
+      !!(await caches.match("/offline", {
         cacheName: "momentum-capture-shell-v3",
       })),
   );
@@ -428,13 +436,17 @@ test("service-worker updates preserve the outbox and exclude private API data fr
     });
     expect(offline?.ok()).toBe(true);
     expect(offline?.fromServiceWorker()).toBe(true);
-    await expect(page.getByLabel("What did you find?")).toHaveValue(
-      "survive service worker update",
-    );
+    await expect(
+      page.getByRole("heading", { name: "Offline copies", level: 1 }),
+    ).toBeVisible();
   } finally {
     await context.setOffline(false);
   }
-  await expect(page.getByRole("status")).toContainText(
-    "Saved queued captures to Library",
+  await expect(
+    page.getByRole("link", { name: "Open saved item" }),
+  ).toHaveAttribute(
+    "href",
+    "/library/fixture-77777777-7777-4777-8777-777777777777",
   );
+  expect(await countOutbox(page)).toBe(0);
 });

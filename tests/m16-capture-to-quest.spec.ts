@@ -43,10 +43,12 @@ test.describe("M16-02 capture to task", () => {
     const sourceUrl = `https://example.test/m16-direct-${crypto.randomUUID()}`;
     let item: Item | undefined;
     try {
-      await page.goto("/capture");
+      await page.goto("/?capture=1");
       await page.getByLabel("What did you find?").fill(sourceUrl);
-      await page.getByRole("button", { name: "Save to Library" }).click();
-      await expect(page.getByRole("status")).toContainText("Saved to Library");
+      await page.getByRole("button", { name: "Note", exact: true }).click();
+      await expect(
+        page.getByRole("link", { name: "Open saved item" }),
+      ).toBeVisible();
       const listed = await request.get(
         `/api/library?q=${encodeURIComponent(sourceUrl)}`,
       );
@@ -71,7 +73,7 @@ test.describe("M16-02 capture to task", () => {
       ).toHaveValue("");
       await expect(dialog.getByText("Source attached:")).toBeVisible();
       await expect(
-        page.locator(`a[href="/library/${item!.id}"]`),
+        dialog.locator(`a[href="/library/${item!.id}"]`),
       ).toBeVisible();
       const beforeSave = (await (await request.get("/api/quests")).json()) as {
         quests: Quest[];
@@ -158,17 +160,17 @@ test.describe("M16-02 capture to task", () => {
       await route.continue();
     });
     try {
-      await page.goto("/capture");
+      await page.goto("/?capture=1");
       await page.getByLabel("What did you find?").fill(sourceUrl);
-      await page.getByRole("button", { name: "Save to Library" }).click();
-      await expect(page.getByRole("status")).toContainText(
-        "Queued on this device",
-      );
+      await page.getByRole("button", { name: "Note", exact: true }).click();
+      await expect(
+        page.getByText("Queued on this device", { exact: false }),
+      ).toBeVisible();
       await page.unroute("**/api/library**");
       await page.evaluate(() => window.dispatchEvent(new Event("online")));
-      await expect(page.getByRole("status")).toContainText(
-        "Saved queued captures to Library",
-      );
+      await expect(
+        page.getByRole("link", { name: "Open saved item" }),
+      ).toBeVisible();
       const listed = await request.get(
         `/api/library?q=${encodeURIComponent(sourceUrl)}`,
       );
@@ -193,9 +195,9 @@ test.describe("M16-02 capture to task", () => {
     const sourceText = `https://example.test/m16-undo-${crypto.randomUUID()}`;
     let item: Item | undefined;
     try {
-      await page.goto("/capture");
+      await page.goto("/?capture=1");
       await page.getByLabel("What did you find?").fill(sourceText);
-      await page.getByRole("button", { name: "Save to Library" }).click();
+      await page.getByRole("button", { name: "Note", exact: true }).click();
       await expect(page.getByRole("link", { name: "Make task" })).toBeVisible();
       const listed = await request.get(
         `/api/library?q=${encodeURIComponent(sourceText)}`,
@@ -217,7 +219,9 @@ test.describe("M16-02 capture to task", () => {
       await page.goBack();
       await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
       await page.getByRole("button", { name: "Undo" }).click();
-      await expect(page.getByRole("status")).toContainText("Capture archived");
+      await expect(
+        page.getByRole("link", { name: "Open saved item" }),
+      ).toHaveCount(0);
       const archived = await request.get(
         `/api/library?q=${encodeURIComponent(sourceText)}&status=archived`,
       );

@@ -401,6 +401,7 @@ test.describe("M15-01 journey evidence", () => {
     page,
   }, testInfo) => {
     const evidence = newEvidence("capture-offline", page);
+    const source = `https://example.test/m15-capture-${crypto.randomUUID()}`;
     let disconnected = true;
     await page.route("**/api/library**", async (route) => {
       if (route.request().method() !== "POST" || !disconnected) {
@@ -410,20 +411,17 @@ test.describe("M15-01 journey evidence", () => {
       await route.abort("internetdisconnected");
     });
     try {
+      const captureDialog = page.getByRole("dialog", { name: "Quick capture" });
       await browserStep(page, evidence, "Open quick capture", async () => {
-        await page.goto("/capture");
-        await expect(
-          page.getByRole("heading", { name: "Save something for later" }),
-        ).toBeVisible();
+        await page.goto("/?capture=1");
+        await expect(captureDialog).toBeVisible();
       });
       await browserStep(
         page,
         evidence,
         "Enter a synthetic source URL",
         async () => {
-          await page
-            .getByLabel("What did you find?")
-            .fill("https://example.test/m15-capture");
+          await page.getByLabel("What did you find?").fill(source);
         },
       );
       await browserStep(
@@ -431,10 +429,12 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Submit while the Library is offline",
         async () => {
-          await page.getByRole("button", { name: "Save to Library" }).click();
-          await expect(page.getByRole("status")).toContainText(
-            "Queued on this device",
-          );
+          await page.getByRole("button", { name: "Note", exact: true }).click();
+          await expect(
+            page
+              .getByRole("status")
+              .filter({ hasText: "Queued on this device" }),
+          ).toBeVisible();
           evidence.states.push("queued on this device");
         },
       );
@@ -445,10 +445,24 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Retry after reconnecting",
         async () => {
-          await page.getByRole("button", { name: "Retry save" }).click();
-          await expect(page.getByRole("status")).toContainText(
-            "Saved to Library",
-          );
+          await page
+            .getByRole("button", { name: "Capture", exact: true })
+            .click();
+          await captureDialog
+            .getByText("Queued captures (1)", { exact: true })
+            .click();
+          await captureDialog
+            .getByRole("button", { name: "Retry sync" })
+            .click();
+          await expect(
+            captureDialog.getByText("Queued captures", { exact: false }),
+          ).toHaveCount(0);
+          await captureDialog
+            .getByRole("button", { name: "Cancel", exact: true })
+            .click();
+          await expect(
+            page.getByRole("link", { name: "Open saved item" }),
+          ).toBeVisible();
           evidence.states.push("saved to Library");
         },
       );
@@ -458,10 +472,16 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Archive the synthetic capture with Undo",
         async () => {
+          const itemPath = await page
+            .getByRole("link", { name: "Open saved item" })
+            .getAttribute("href");
+          expect(itemPath).toMatch(/^\/library\/[a-z0-9-]+$/i);
           await page.getByRole("button", { name: "Undo" }).click();
-          await expect(page.getByRole("status")).toContainText(
-            "Capture archived",
-          );
+          await expect(
+            page.getByRole("link", { name: "Open saved item" }),
+          ).toHaveCount(0);
+          const archived = await page.request.get("/api" + itemPath);
+          expect((await archived.json()).item.status).toBe("archived");
           evidence.states.push("capture archived through Undo");
         },
       );
@@ -470,11 +490,9 @@ test.describe("M15-01 journey evidence", () => {
         await verifyResponsiveScreens(page, [
           {
             name: "capture",
-            path: "/capture",
+            path: "/?capture=1",
             ready: (current) =>
-              current.getByRole("heading", {
-                name: "Save something for later",
-              }),
+              current.getByRole("dialog", { name: "Quick capture" }),
           },
         ]);
       }

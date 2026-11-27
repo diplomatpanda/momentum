@@ -6,11 +6,9 @@ import { AppChrome, CampProvider } from "./camp";
 
 export function WorkspaceShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  if (pathname === "/offline") return children;
-
   return (
     <CampProvider workspaceOnly>
-      <AppChrome>{children}</AppChrome>
+      {pathname === "/offline" ? children : <AppChrome>{children}</AppChrome>}
     </CampProvider>
   );
 }

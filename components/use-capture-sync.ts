@@ -17,6 +17,7 @@ import { clearQuickCaptureDraft } from "../lib/quick-capture-draft";
 export function useCaptureSync(
   enabled: boolean,
   refreshLibrary: () => Promise<unknown>,
+  showSharedReceipts: boolean,
 ) {
   const [result, setResult] = useState<CaptureOutboxSyncResult | null>(null);
   const [replay, setReplay] = useState<{
@@ -39,7 +40,7 @@ export function useCaptureSync(
     const acknowledged: NonNullable<typeof replay>["acknowledged"] = [];
     if (library.status === "fulfilled") {
       for (const { record, item } of library.value.acknowledged) {
-        if (record.quickCapture)
+        if (record.quickCapture || showSharedReceipts)
           acknowledged.push({
             requestId: record.requestId,
             receipt: libraryCaptureReceipt(item),
@@ -48,13 +49,11 @@ export function useCaptureSync(
     }
     if (tasks.status === "fulfilled") {
       for (const { record, task } of tasks.value.acknowledged) {
-        if (record.quickCapture) {
-          clearQuickCaptureDraft(record.requestId);
-          acknowledged.push({
-            requestId: record.requestId,
-            receipt: { type: "task", id: task.id },
-          });
-        }
+        if (record.quickCapture) clearQuickCaptureDraft(record.requestId);
+        acknowledged.push({
+          requestId: record.requestId,
+          receipt: { type: "task", id: task.id },
+        });
       }
     }
     if (workspace.status === "fulfilled") {
@@ -67,7 +66,7 @@ export function useCaptureSync(
       }
     }
     setReplay({ acknowledged });
-  }, [sync]);
+  }, [showSharedReceipts, sync]);
 
   useEffect(() => {
     if (!enabled) return;

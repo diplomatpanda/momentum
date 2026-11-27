@@ -71,11 +71,7 @@ export class M10LoopbackFixture {
   private port = 0;
   private serviceWorkerRevision = 2;
   private serviceWorkerPreparationFailure = false;
-  private serviceWorkerPreparationPaths = new Set([
-    "/capture",
-    "/share",
-    "/offline",
-  ]);
+  private serviceWorkerPreparationPaths = new Set(["/share", "/offline"]);
   private serviceWorkerScriptSuffix = "";
   private readonly defaultLibraryHandler: LibraryFixtureHandler = ({
     method,
@@ -181,11 +177,7 @@ export class M10LoopbackFixture {
     this.libraryHandler = this.defaultLibraryHandler;
     this.serviceWorkerRevision = 2;
     this.serviceWorkerPreparationFailure = false;
-    this.serviceWorkerPreparationPaths = new Set([
-      "/capture",
-      "/share",
-      "/offline",
-    ]);
+    this.serviceWorkerPreparationPaths = new Set(["/share", "/offline"]);
     this.serviceWorkerScriptSuffix = "";
     this.requests.length = 0;
   }

@@ -4,9 +4,13 @@
 
 Use the existing idempotent Library capture API for synchronization. The
 HTTPS capture app keeps its outbox in IndexedDB. Its service worker caches
-the stateless Capture, Share, and Offline work documents and their static
-assets. The workspace and API stay network-only. An update precaches all
-three documents and their assets before taking control.
+the stateless Share and Offline work documents and their static assets.
+The workspace and API stay network-only. An update precaches both documents
+and their assets before taking control. Installed launches open Hideout while
+retaining the existing manifest identity. The old launch URL redirects to
+Hideout, and typed capture links open Quick Capture there. If the network is
+unreachable, the service worker routes launches to Offline work, which can
+open the same capture dialog without caching dashboard content.
 Android shares enter as drafts and follow the same confirmation and outbox
 path as typed captures.
 
@@ -21,9 +25,9 @@ one IndexedDB transaction; Android share handoff URLs remain stable through
 that replacement via the record's origin request ID.
 
 Keep an unfinished ordinary capture on the device across browser restarts.
-Quick capture and the Capture page recover the text, optional fields and
-editing position. Closing the sheet keeps the draft. Discard removes it.
-Only pressing Save hands a version of the draft to the idempotent outbox.
+Quick Capture recovers the text, optional context, and editing position.
+Closing the sheet keeps the draft. Choosing a capture type hands a version of
+the draft to the idempotent outbox.
 An acknowledgement clears the submitted version while preserving subsequent
 edits. The share target continues to use its own opaque draft identifier.
 
@@ -31,7 +35,7 @@ Use a separate versioned IndexedDB database to store read-only copies of work
 the owner explicitly pins. Return a bounded field projection from the online
 snapshot endpoint. A project copy contains the overview, checkpoint, milestones,
 and quest summaries. A quest copy contains one questâ€™s details. The reader
-loads only local copies, without mounting the workspace or replaying captures.
+loads only local copies and can retry captures through Quick Capture.
 Pin and Refresh are explicit online reads. Remove and Clear pinned copies affect
 only the snapshot store.
 

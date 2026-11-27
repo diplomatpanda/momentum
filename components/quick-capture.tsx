@@ -23,10 +23,11 @@ import {
   type QuickCaptureType,
 } from "../lib/quick-capture-draft";
 import {
-  listFailedQuickCaptures,
+  listQueuedQuickCaptures,
   quickCapturePayload,
+  resetQuickCaptureConflict,
   saveQuickCapture,
-  type FailedQuickCapture,
+  type QueuedQuickCapture,
   type QuickCaptureReceipt,
 } from "../lib/quick-capture";
 import type { useCaptureSync } from "./use-capture-sync";
@@ -76,19 +77,24 @@ function receiptLink({ type, id }: QuickCaptureReceipt) {
 }
 
 type Replay = ReturnType<typeof useCaptureSync>["replay"];
+type SyncQueued = ReturnType<typeof useCaptureSync>["drain"];
 
 export function QuickCapture({
   open,
+  preferredType,
   opener,
   onClose,
   replay,
   librarySync,
+  syncQueued,
 }: {
   open: boolean;
+  preferredType?: "task" | "review";
   opener: HTMLElement | null;
   onClose: () => void;
   replay: Replay;
   librarySync: CaptureOutboxSyncResult | null;
+  syncQueued: SyncQueued;
 }) {
   const router = useRouter();
   const [notice, showNotice] = useSuccessToast();
@@ -137,10 +143,12 @@ export function QuickCapture({
     <>
       {open && (
         <QuickCaptureDialog
+          preferredType={preferredType}
           opener={opener}
           onClose={onClose}
           replay={replay}
           librarySync={librarySync}
+          syncQueued={syncQueued}
           onQueued={() => setQueued(true)}
           onSaved={(receipt) => {
             setReceipts([receipt]);
@@ -169,6 +177,14 @@ export function QuickCapture({
                   <Link href={link.href} className="toast-undo">
                     {link.label}
                   </Link>
+                  {receipt.type === "note" && (
+                    <Link
+                      href={`/quests?new=quest&sourceItemId=${encodeURIComponent(receipt.id)}`}
+                      className="toast-undo"
+                    >
+                      Make task
+                    </Link>
+                  )}
                   {receipt.libraryVersion === 1 && (
                     <button
                       type="button"
@@ -201,19 +217,23 @@ export function QuickCapture({
 }
 
 function QuickCaptureDialog({
+  preferredType,
   opener,
   onClose,
   onSaved,
   onQueued,
   replay,
   librarySync,
+  syncQueued,
 }: {
+  preferredType?: "task" | "review";
   opener: HTMLElement | null;
   onClose: () => void;
   onSaved: (receipt: QuickCaptureReceipt) => void;
   onQueued: () => void;
   replay: Replay;
   librarySync: CaptureOutboxSyncResult | null;
+  syncQueued: SyncQueued;
 }) {
   const [draft, setDraft] = useState(
     () => readQuickCaptureDraft() ?? emptyDraft(),
@@ -221,7 +241,8 @@ function QuickCaptureDialog({
   const [saving, setSaving] = useState<QuickCaptureType | null>(null);
   const [error, setError] = useState("");
   const [storageError, setStorageError] = useState(false);
-  const [failures, setFailures] = useState<FailedQuickCapture[]>([]);
+  const [queue, setQueue] = useState<QueuedQuickCapture[]>([]);
+  const [retrying, setRetrying] = useState(false);
   const current = useRef(draft);
   const input = useRef<HTMLTextAreaElement>(null);
   const pending = useRef(false);
@@ -262,9 +283,9 @@ function QuickCaptureDialog({
 
   useEffect(() => {
     let live = true;
-    void listFailedQuickCaptures().then((records) => {
+    void listQueuedQuickCaptures().then((records) => {
       if (!live) return;
-      setFailures(records);
+      setQueue(records);
       const id = current.current.requestId;
       const acknowledged =
         replay?.acknowledged.some((item) => item.requestId === id) ||
@@ -301,7 +322,7 @@ function QuickCaptureDialog({
     setError("");
   }
 
-  function restore(failure: FailedQuickCapture) {
+  function restore(failure: QueuedQuickCapture) {
     write({
       ...emptyDraft(),
       text: failure.text,
@@ -310,6 +331,24 @@ function QuickCaptureDialog({
     });
     setError("");
     input.current?.focus();
+  }
+
+  async function retry(item: QueuedQuickCapture) {
+    if (retrying) return;
+    if (!navigator.onLine) {
+      setError("Reconnect to sync queued captures.");
+      return;
+    }
+    setError("");
+    setRetrying(true);
+    try {
+      await resetQuickCaptureConflict(item);
+      await syncQueued();
+    } catch {
+      setError("Could not retry this capture. Try again.");
+    } finally {
+      setRetrying(false);
+    }
   }
 
   async function save(type: QuickCaptureType) {
@@ -436,18 +475,23 @@ function QuickCaptureDialog({
             This browser could not keep the draft on this device.
           </p>
         )}
-        {failures.length > 0 && (
+        {queue.length > 0 && (
           <details className="compact-capture-recovery">
-            <summary>Captures that need attention ({failures.length})</summary>
+            <summary>
+              {queue.some((item) => item.status !== "pending")
+                ? "Captures that need attention"
+                : "Queued captures"}{" "}
+              ({queue.length})
+            </summary>
             <ul>
-              {failures.map((item) => (
+              {queue.map((item) => (
                 <li key={item.type + item.requestId}>
                   <strong>
                     {labels[item.type]} ·{" "}
                     {item.text.split(/\r?\n/)[0].slice(0, 96)}
                   </strong>
                   <p>{item.message}</p>
-                  {item.status === "rejected" && (
+                  {item.status === "rejected" ? (
                     <button
                       type="button"
                       className="secondary-button"
@@ -458,6 +502,20 @@ function QuickCaptureDialog({
                     >
                       Edit draft
                     </button>
+                  ) : (
+                    (item.status === "pending" ||
+                      item.type === "task" ||
+                      item.type === "note" ||
+                      item.type === "review") && (
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={retrying || Boolean(saving)}
+                        onClick={() => void retry(item)}
+                      >
+                        Retry sync
+                      </button>
+                    )
                   )}
                 </li>
               ))}
@@ -468,7 +526,9 @@ function QuickCaptureDialog({
           {quickCaptureTypes.map((type) => (
             <button
               type="button"
-              className="secondary-button"
+              className={
+                type === preferredType ? "primary-button" : "secondary-button"
+              }
               key={type}
               disabled={!draft.text.trim() || Boolean(saving)}
               onClick={() => void save(type)}

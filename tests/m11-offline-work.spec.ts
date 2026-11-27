@@ -705,13 +705,13 @@ test("preserves the active shell when a same-cache candidate install fails", asy
   });
   const before = await page.evaluate(async () => ({
     controller: navigator.serviceWorker.controller?.scriptURL,
-    capture: Boolean(
-      await caches.match("/capture", {
+    offline: Boolean(
+      await caches.match("/offline", {
         cacheName: "momentum-capture-shell-v2",
       }),
     ),
   }));
-  expect(before.capture).toBe(true);
+  expect(before.offline).toBe(true);
   fixture.setServiceWorkerRevision(2);
   fixture.setServiceWorkerScriptSuffix("/* same-cache candidate */");
   fixture.setServiceWorkerPreparationFailure(true, ["/offline"]);
@@ -719,21 +719,21 @@ test("preserves the active shell when a same-cache candidate install fails", asy
     expect(await waitForRedundantCandidate(page)).toBe("redundant");
     const after = await page.evaluate(async () => ({
       controller: navigator.serviceWorker.controller?.scriptURL,
-      capture: Boolean(
-        await caches.match("/capture", {
+      offline: Boolean(
+        await caches.match("/offline", {
           cacheName: "momentum-capture-shell-v2",
         }),
       ),
     }));
     expect(after.controller).toBe(before.controller);
-    expect(after.capture).toBe(true);
+    expect(after.offline).toBe(true);
     await context.setOffline(true);
     await page.goto(fixture.url("/capture"), {
       waitUntil: "domcontentloaded",
     });
-    await expect(page.getByLabel("What did you find?")).toHaveValue(
-      "same-cache candidate",
-    );
+    await expect(
+      page.getByRole("heading", { name: "Offline copies", level: 1 }),
+    ).toBeVisible();
     await page.goto(fixture.url("/offline"), {
       waitUntil: "domcontentloaded",
     });
@@ -758,16 +758,21 @@ test("keeps capture usable online while a first install cannot prepare offline w
 }) => {
   fixture.setServiceWorkerPreparationFailure(true, ["/offline"]);
   try {
-    await page.goto(fixture.url("/capture"));
-    await expect(page.getByLabel("What did you find?")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Offline work" })).toHaveCount(
-      0,
-    );
+    await page.goto(fixture.url("/"));
+    await page
+      .getByRole("button", { name: "Capture", exact: true })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "Quick capture" }),
+    ).toBeVisible();
     await page
       .getByLabel("What did you find?")
       .fill("online despite blocked offline");
-    await page.getByRole("button", { name: "Save to Library" }).click();
-    await expect(page.getByRole("status")).toContainText("Saved to Library");
+    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await expect(
+      page.getByText("Saved to Library", { exact: true }).first(),
+    ).toBeVisible();
   } finally {
     fixture.setServiceWorkerPreparationFailure(false);
   }
