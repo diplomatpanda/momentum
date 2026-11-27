@@ -161,9 +161,11 @@ function CompanionGreeting() {
 export function ProjectResume({ view }: { view: ProjectOverview }) {
   const {
     project,
+    quests,
     events,
     eventsSinceCheckpoint,
     nextQuest,
+    resumeQuest,
     activeRun,
     pendingReview,
     linkedSources,
@@ -172,6 +174,7 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
     opener: HTMLElement;
     project: Project;
   } | null>(null);
+  const [pauseOpener, setPauseOpener] = useState<HTMLElement | null>(null);
   const [conflict, setConflict] = useState<Project | null>(null);
   const [resumedVersion, setResumedVersion] = useState<number | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -182,6 +185,7 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
     if (opener && !opener.isConnected)
       requestAnimationFrame(() => heading.current?.focus());
   }, [opener]);
+  const closePause = useCallback(() => setPauseOpener(null), []);
   const router = useRouter();
   const mutation = useWorkspaceWrite();
   const checkpoint = project.checkpoint;
@@ -239,6 +243,15 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
                 Resume project
               </button>
             )}
+            {project.state !== "paused" && project.state !== "done" && (
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={(event) => setPauseOpener(event.currentTarget)}
+              >
+                Pause project
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -276,6 +289,17 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
       )}
       {project.state !== "archived" && (
         <div className="resume-next">
+          {resumeQuest && (
+            <>
+              <h3>Intended quest</h3>
+              <Link href={`/quests/${resumeQuest.id}`}>
+                {resumeQuest.title}
+              </Link>
+              <span className="workspace-state">
+                {workspaceLabel(resumeQuest.status)}
+              </span>
+            </>
+          )}
           <h3>Suggested from the quest queue</h3>
           {nextQuest ? (
             <>
@@ -363,6 +387,44 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
             Monitor run
           </Link>
         </section>
+      )}
+      {pauseOpener && (
+        <WorkspaceForm
+          title="Pause project"
+          opener={pauseOpener}
+          onClose={closePause}
+          submitLabel="Pause project"
+          onSubmit={async (values) => {
+            const selected = field(values, "resumeQuestId");
+            await workspaceWrite(endpoint, "PATCH", {
+              version: project.version,
+              state: "paused",
+              resumeQuestId: selected || null,
+            });
+            router.refresh();
+          }}
+        >
+          <p>
+            Choose the quest you intend to return to. Any run already in
+            progress may continue while the project is paused.
+          </p>
+          <label>
+            Intended quest
+            <select
+              name="resumeQuestId"
+              defaultValue={project.resumeQuestId ?? ""}
+            >
+              <option value="">No intended quest</option>
+              {quests
+                .filter((quest) => quest.status !== "done")
+                .map((quest) => (
+                  <option key={quest.id} value={quest.id}>
+                    {quest.title}
+                  </option>
+                ))}
+            </select>
+          </label>
+        </WorkspaceForm>
       )}
       {eventsSinceCheckpoint.length > 0 && (
         <>

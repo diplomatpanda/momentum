@@ -44,6 +44,7 @@ function mapProject(row: Row): Project {
           savedAt: date(row.checkpoint_at),
         }
       : null,
+    resumeQuestId: row.resume_quest_id ? String(row.resume_quest_id) : null,
     priority: priority(row.priority),
     targetStartDate: dateOnly(row.target_start_date),
     targetEndDate: dateOnly(row.target_end_date),

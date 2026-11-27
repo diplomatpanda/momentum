@@ -674,7 +674,7 @@ async function readSnapshot(tx, projectId, ownerKey) {
   const revision = await sourceRevision(tx);
   const projects = await tx`
     SELECT id, owner_key, request_id, name, description, state, archived_from_state,
-           last_decision, next_action,
+           last_decision, next_action, resume_quest_id,
            to_char(checkpoint_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS checkpoint_at,
            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
            to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,
@@ -686,6 +686,10 @@ async function readSnapshot(tx, projectId, ownerKey) {
       projectId,
     });
   const project = projects[0];
+  if (project.resume_quest_id !== null)
+    throw new UnsupportedReachableStateError("project_resume_intent", [
+      projectId,
+    ]);
   const milestones = await tx`
     SELECT id, owner_key, request_id, project_id, title, position,
            to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS completed_at,

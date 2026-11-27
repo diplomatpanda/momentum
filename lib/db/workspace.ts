@@ -79,6 +79,7 @@ function project(row: Row): Project {
           savedAt: date(row.checkpoint_at),
         }
       : null,
+    resumeQuestId: row.resume_quest_id ? String(row.resume_quest_id) : null,
     priority: priority(row.priority),
     targetStartDate: dateOnly(row.target_start_date),
     targetEndDate: dateOnly(row.target_end_date),
@@ -169,6 +170,7 @@ export async function getProjectOverview(
         activeRun,
         pendingReview,
         nextQuest,
+        resumeQuest,
       ] = await Promise.all([
         tx`SELECT * FROM projects WHERE id = ${id} AND owner_key='local'`,
         tx`SELECT * FROM project_milestones WHERE project_id = ${id} AND owner_key='local' ORDER BY position, id`,
@@ -223,6 +225,10 @@ export async function getProjectOverview(
                    q.updated_at DESC,q.id
           LIMIT 1`,
         selectNextQuest(tx, id),
+        tx`SELECT q.id,q.title,q.status
+           FROM projects p JOIN quests q ON q.id=p.resume_quest_id
+           WHERE p.id=${id} AND p.owner_key='local' AND q.owner_key='local'
+             AND q.project_id=${id}`,
       ]);
       if (!projects[0]) return null;
       const mapped = quests.map(mapQuestRow);
@@ -242,6 +248,13 @@ export async function getProjectOverview(
               questId: String(activeRun[0].quest_id),
               questTitle: String(activeRun[0].quest_title),
               status: String(activeRun[0].run_status) as "queued" | "running",
+            }
+          : null,
+        resumeQuest: resumeQuest[0]
+          ? {
+              id: String(resumeQuest[0].id),
+              title: String(resumeQuest[0].title),
+              status: String(resumeQuest[0].status) as QuestStatus,
             }
           : null,
         pendingReview: pendingReview[0]
@@ -284,6 +297,13 @@ export async function getProjectOverview(
           id: String(nextQuest.id),
           title: String(nextQuest.title),
           status: String(nextQuest.status) as QuestStatus,
+        }
+      : null,
+    resumeQuest: snapshot.resumeQuest
+      ? {
+          id: String(snapshot.resumeQuest.id),
+          title: String(snapshot.resumeQuest.title),
+          status: String(snapshot.resumeQuest.status) as QuestStatus,
         }
       : null,
     eventsSinceCheckpoint: snapshot.eventsSinceCheckpoint,
@@ -517,6 +537,7 @@ export type UpdateProjectInput = {
   checkpoint?: Omit<ProjectCheckpoint, "savedAt">;
   priority?: 0 | 1 | 2 | 3 | 4;
   targetWindow?: { start: string | null; end: string | null };
+  resumeQuestId?: string | null;
 };
 export async function updateProjectTx(
   tx: WorkspaceTx,
@@ -553,6 +574,24 @@ export async function updateProjectTx(
     input.targetWindow === undefined
       ? dateOnly(current[0].target_end_date)
       : input.targetWindow.end;
+  const resumeQuestId =
+    input.resumeQuestId === undefined
+      ? previous.resumeQuestId
+      : input.resumeQuestId;
+  if (
+    resumeQuestId &&
+    input.resumeQuestId !== undefined &&
+    resumeQuestId !== previous.resumeQuestId
+  ) {
+    const [target] = await tx`
+      SELECT id FROM quests
+      WHERE id=${resumeQuestId} AND owner_key='local' AND project_id=${id}`;
+    if (!target)
+      throw new WorkspaceError(
+        "The intended quest must belong to this project.",
+        409,
+      );
+  }
   const checkpointChanged =
     input.checkpoint !== undefined &&
     (input.checkpoint.lastDecision !==
@@ -565,6 +604,7 @@ export async function updateProjectTx(
     nextPriority === previous.priority &&
     nextTargetStart === previous.targetStartDate &&
     nextTargetEnd === previous.targetEndDate &&
+    resumeQuestId === previous.resumeQuestId &&
     !checkpointChanged
   )
     return { conflict: false as const, project: previous };
@@ -592,6 +632,7 @@ export async function updateProjectTx(
         checkpoint_at = ${checkpointChanged ? now : (previous.checkpoint?.savedAt ?? null)},
         priority = ${nextPriority}, target_start_date = ${nextTargetStart},
         target_end_date = ${nextTargetEnd},
+        resume_quest_id = ${resumeQuestId},
         updated_at = ${now}, version = version + 1
       WHERE id = ${id} AND owner_key='local' AND version = ${input.version} RETURNING *
     `;

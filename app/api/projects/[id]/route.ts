@@ -66,6 +66,9 @@ export async function PATCH(
     (payload.priority !== undefined && !isPriority(payload.priority)) ||
     (payload.targetWindow !== undefined &&
       !isTargetWindow(payload.targetWindow)) ||
+    (payload.resumeQuestId !== undefined &&
+      payload.resumeQuestId !== null &&
+      !isItemId(payload.resumeQuestId)) ||
     (payload.checkpoint !== undefined &&
       (!validCheckpoint(payload.checkpoint) ||
         payload.action !== undefined ||

@@ -16,3 +16,11 @@ does not change the offline snapshot contract. Pausing a project stops it from
 being selected as global next work, but queued or running work may continue.
 Active work is surfaced in the paused project's Resume panel and Hideout local
 briefing so the owner can monitor it without resuming the project.
+
+Pausing is an explicit dialog. The owner may choose a nullable intended quest,
+which is stored on the project and shown before the derived queue suggestion.
+The quest must belong to the project and is cleared automatically if deleted.
+The existing portable project profile does not carry this new field, so its
+reader refuses selected projects with a non-null intent instead of silently
+dropping it. Offline snapshots carry the nullable value as an optional field,
+keeping older stored snapshots valid.
