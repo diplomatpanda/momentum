@@ -116,9 +116,13 @@ export function LibraryDiscover() {
             <div className="discover-actions">
               <Link
                 className="secondary-button"
-                href={`/library/${encodeURIComponent(item.id)}`}
+                href={
+                  item.kind === "Review"
+                    ? `/movement/review?item=${encodeURIComponent(item.id)}`
+                    : `/library/${encodeURIComponent(item.id)}`
+                }
               >
-                Open item
+                {item.kind === "Review" ? "Open review item" : "Open item"}
               </Link>
               <button
                 className="secondary-button"
