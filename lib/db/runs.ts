@@ -457,7 +457,17 @@ async function validateScope(
         AND r.owner_key='local' AND r.status='completed'
     `;
     if (!artifact) conflict("The previous draft is no longer available.");
-    const body = String(artifact.body);
+    const fullBody = String(artifact.body);
+    if (assignment.priorArtifactMode === "omit") return { scope: {
+      goal: assignment.goal, questTitle: String(quest.title),
+      questNotes: assignment.includeQuestNotes ? String(quest.notes) : null,
+      items, capabilityIds: selected,
+      companion: { name: String(agent.name), role: String(agent.role), instructions: String(agent.instructions), specialties: agent.specialties as string[] },
+      ...(revisionNote ? { revisionNote } : {}),
+    }, harness, agent: { id: String(agent.id), version: Number(agent.version), name: String(agent.name), role: String(agent.role), instructions: String(agent.instructions), specialties: agent.specialties as string[] }, granted: grants as CapabilityId[] };
+    const body = assignment.priorArtifactMode === "excerpt"
+      ? fullBody.slice(0, 4_000)
+      : fullBody;
     if (Buffer.byteLength(body, "utf8") > 16_384)
       conflict("The previous draft is too large to include in a revision.");
     priorArtifact = { runId: priorRunId, checksum: String(artifact.checksum), body };

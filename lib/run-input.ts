@@ -50,7 +50,9 @@ export function readAssignment(value: unknown): Assignment {
     !input.capabilityIds.every(isCapabilityId) ||
     new Set(input.capabilityIds).size !== input.capabilityIds.length ||
     (input.preflightFingerprint !== undefined &&
-      !preflightFingerprint(input.preflightFingerprint))
+      !preflightFingerprint(input.preflightFingerprint)) ||
+    (input.priorArtifactMode !== undefined &&
+      !["full", "excerpt", "omit"].includes(String(input.priorArtifactMode)))
   )
     invalid(
       "Check the goal, selected inputs, and permissions, then try again.",
@@ -76,6 +78,9 @@ export function readAssignment(value: unknown): Assignment {
     scenario: input.scenario,
     ...(preflightFingerprint(input.preflightFingerprint)
       ? { preflightFingerprint: input.preflightFingerprint }
+      : {}),
+    ...(input.priorArtifactMode
+      ? { priorArtifactMode: input.priorArtifactMode as Assignment["priorArtifactMode"] }
       : {}),
   };
 }

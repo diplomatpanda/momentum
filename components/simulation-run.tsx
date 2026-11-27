@@ -31,7 +31,7 @@ type AgentOption = AssignmentOptions["agents"][number];
 type CapabilityId = Assignment["capabilityIds"][number];
 type AssignmentValues = Pick<
   Assignment,
-  "agentId" | "goal" | "includeQuestNotes" | "items" | "scenario" | "harnessId"
+  "agentId" | "goal" | "includeQuestNotes" | "items" | "scenario" | "harnessId" | "priorArtifactMode"
 >;
 
 export type QuestSimulationAssignmentProps = {
@@ -177,6 +177,12 @@ function AssignmentPreflightDetails({
             <pre>{scope.revisionNote}</pre>
           </div>
         )}
+        {scope.priorArtifact && (
+          <div>
+            <strong>Previous draft context · {scope.priorArtifact.runId}</strong>
+            <pre>{scope.priorArtifact.body}</pre>
+          </div>
+        )}
         {scope.questNotes !== null && (
           <div>
             <strong>Quest notes Â· v{preflight.quest.version}</strong>
@@ -244,6 +250,9 @@ function AssignmentDialog({
     initialAssignment?.harnessId ?? "mock",
   );
   const [feedback, setFeedback] = useState("");
+  const [priorArtifactMode, setPriorArtifactMode] = useState<"full" | "excerpt" | "omit">(
+    initialAssignment?.priorArtifactMode ?? (requiredFeedback ? "full" : "omit"),
+  );
   const [loadingOptions, setLoadingOptions] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -390,6 +399,7 @@ function AssignmentDialog({
       scenario: effectiveScenario,
       capabilityIds,
       harnessId,
+      ...(requiredFeedback ? { priorArtifactMode } : {}),
     };
     const signature = JSON.stringify({
       path: commandRunId
@@ -636,6 +646,21 @@ function AssignmentDialog({
                   placeholder="What should change in the next draft?"
                 />
               </label>
+            )}
+            {requiredFeedback && (
+              <fieldset className="simulation-fieldset">
+                <legend>Previous draft context</legend>
+                <label className="simulation-check">
+                  <input type="radio" name="prior-artifact" checked={priorArtifactMode === "full"} onChange={() => setPriorArtifactMode("full")} /> Full previous draft
+                </label>
+                <label className="simulation-check">
+                  <input type="radio" name="prior-artifact" checked={priorArtifactMode === "excerpt"} onChange={() => setPriorArtifactMode("excerpt")} /> First 4,000 characters
+                </label>
+                <label className="simulation-check">
+                  <input type="radio" name="prior-artifact" checked={priorArtifactMode === "omit"} onChange={() => setPriorArtifactMode("omit")} /> Omit previous draft
+                </label>
+                <p className="simulation-muted">The previous draft remains available in the earlier attempt.</p>
+              </fieldset>
             )}
             <label className="simulation-check">
               <input
@@ -1103,7 +1128,7 @@ export function SimulationRun({ runId }: { runId: string }) {
     }
   }, [load, pending, router]);
 
-  const assignment = useMemo(() => {
+  const assignment = useMemo<Partial<AssignmentValues> | undefined>(() => {
     const scope = payload?.run.scope;
     if (!scope) return undefined;
     return {
@@ -1113,6 +1138,7 @@ export function SimulationRun({ runId }: { runId: string }) {
       items: scope.items.map(({ id, version }) => ({ id, version })),
       scenario: payload.run.scenario,
       harnessId: payload.run.harnessId,
+      priorArtifactMode: "full" as const,
     };
   }, [payload]);
 

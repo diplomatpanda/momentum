@@ -177,6 +177,7 @@ export type Assignment = {
   scenario: RunScenario;
   /** Set after the owner confirms the server-generated preflight. */
   preflightFingerprint?: string;
+  priorArtifactMode?: "full" | "excerpt" | "omit";
 };
 
 export type PreflightAction = {
