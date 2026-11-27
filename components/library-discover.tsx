@@ -8,6 +8,7 @@ import { SuccessToast, useSuccessToast } from "./success-toast";
 
 type DiscoverItem = {
   id: string;
+  version: number;
   title: string;
   kind: string;
   body: string;
@@ -55,7 +56,11 @@ export function LibraryDiscover() {
       const response = await fetch("/api/library/discover", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ itemId: item.id, action: name }),
+        body: JSON.stringify({
+          itemId: item.id,
+          version: item.version,
+          action: name,
+        }),
       });
       const result = (await response.json()) as {
         item: DiscoverItem | null;

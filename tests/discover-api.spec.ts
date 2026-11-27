@@ -33,6 +33,35 @@ test("Discover decisions replay safely and Make quest keeps the canonical source
     expect(replay.status()).toBe(200);
     expect((await replay.json()).quest.id).toBe(quest.id);
   } finally {
-    expect((await act("archive")).status()).toBe(200);
+    expect((await request.delete(`/api/library/${item.id}`)).status()).toBe(
+      200,
+    );
+  }
+});
+
+test("Discover archive rejects a stale item version", async ({ request }) => {
+  const created = await request.post("/api/library", {
+    data: {
+      text: "Discover stale archive " + crypto.randomUUID(),
+      requestId: crypto.randomUUID(),
+    },
+  });
+  expect(created.status()).toBe(201);
+  const { item } = await created.json();
+  try {
+    const edited = await request.patch(`/api/library/${item.id}`, {
+      data: {
+        version: item.version,
+        title: item.title + " edited",
+        context: null,
+      },
+    });
+    expect(edited.status()).toBe(200);
+    const stale = await request.post("/api/library/discover", {
+      data: { itemId: item.id, version: item.version, action: "archive" },
+    });
+    expect(stale.status()).toBe(409);
+  } finally {
+    await request.delete(`/api/library/${item.id}`);
   }
 });

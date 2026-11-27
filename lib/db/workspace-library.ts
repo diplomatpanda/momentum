@@ -184,15 +184,32 @@ export async function convertLibraryItemToQuest(input: {
   itemId: string;
   title: string;
   projectId?: string | null;
+  expectedVersion?: number;
+  markDiscoverKept?: boolean;
 }) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     const item = await lockLibraryItem(tx, input.itemId);
     if (item.kind === "Review")
       throw new WorkspaceError("Make this task from Movement Review.", 409);
+    if (
+      input.expectedVersion !== undefined &&
+      Number(item.version) !== input.expectedVersion
+    )
+      throw new WorkspaceError(
+        "This Library item changed. Reload Discover before acting.",
+        409,
+      );
     const existing =
       await tx`SELECT * FROM quests WHERE source_item_id=${input.itemId} FOR UPDATE`;
-    if (existing[0]) return { quest: mapQuestRow(existing[0]), created: false };
+    if (existing[0]) {
+      if (input.markDiscoverKept) {
+        await tx`INSERT INTO library_discover_decisions (item_id, decision, skipped_until, updated_at)
+          VALUES (${input.itemId},'kept',NULL,now())
+          ON CONFLICT (item_id) DO UPDATE SET decision='kept', skipped_until=NULL, updated_at=now()`;
+      }
+      return { quest: mapQuestRow(existing[0]), created: false };
+    }
     if (item.status === "archived")
       throw new WorkspaceError(
         "Restore the Library item before making a quest.",
@@ -220,6 +237,11 @@ export async function convertLibraryItemToQuest(input: {
         title: input.title,
         projectId: null,
       });
+    }
+    if (input.markDiscoverKept) {
+      await tx`INSERT INTO library_discover_decisions (item_id, decision, skipped_until, updated_at)
+        VALUES (${input.itemId},'kept',NULL,now())
+        ON CONFLICT (item_id) DO UPDATE SET decision='kept', skipped_until=NULL, updated_at=now()`;
     }
     return { quest: mapQuestRow(rows[0]), created: true };
   });

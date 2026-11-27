@@ -3,6 +3,7 @@ import { getDb } from "./client";
 export type DiscoverReason = "linked" | "recent";
 export type DiscoverItem = {
   id: string;
+  version: number;
   title: string;
   kind: string;
   body: string;
@@ -20,6 +21,7 @@ function mapDiscover(
 ): DiscoverItem {
   return {
     id: String(row.id),
+    version: Number(row.version),
     title: String(row.title),
     kind: String(row.kind),
     body: String(row.body),
@@ -32,7 +34,7 @@ function mapDiscover(
 
 async function selectDiscoverItem(tx: SqlExecutor, projectId: string | null) {
   const linked = projectId
-    ? await tx`SELECT c.id, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
+    ? await tx`SELECT c.id, c.version, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
       FROM content_items c LEFT JOIN library_item_previews v ON v.item_id=c.id
       WHERE c.owner_key='local' AND c.status = 'active'
         AND (EXISTS (
@@ -57,7 +59,7 @@ async function selectDiscoverItem(tx: SqlExecutor, projectId: string | null) {
     : [];
   if (linked[0]) return mapDiscover(linked[0], "linked");
   const recent =
-    await tx`SELECT c.id, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
+    await tx`SELECT c.id, c.version, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
     FROM content_items c LEFT JOIN library_item_previews v ON v.item_id=c.id
     WHERE c.owner_key='local' AND c.status = 'active'
       AND NOT EXISTS (
