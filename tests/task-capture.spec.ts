@@ -142,6 +142,7 @@ test("saves a task and exposes its receipt", async ({ page }) => {
   });
   await openTaskCapture(page);
   await page.getByLabel("Task title").fill(taskResponse.title);
+  await expect(page.getByRole("button", { name: "Save task" })).toBeEnabled();
   await page.getByRole("button", { name: "Details" }).click();
   await page.getByLabel("Notes (optional)").fill(taskResponse.notes);
   await page.getByRole("button", { name: "Save task" }).click();

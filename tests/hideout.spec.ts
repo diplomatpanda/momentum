@@ -12,34 +12,30 @@ async function expectNoOverflow(page: Page) {
 }
 
 test.describe("M2-04 live Hideout", () => {
-  test("renders four camp buttons and opens Workshop with keyboard focus", async ({
+  test("starts with Weekly planning and opens Workshop from More with keyboard focus", async ({
     page,
   }) => {
     await page.goto("/");
     await expect(
       page.getByRole("heading", { name: "Hideout", exact: true }),
     ).toBeVisible();
-    const camp = page.getByRole("region", { name: "Camp navigation" });
-    await expect(camp.getByRole("button")).toHaveCount(4);
-    for (const name of ["Quests", "Crew", "Library", "Workshop"]) {
-      await expect(
-        camp.getByRole("button", { name: new RegExp(`^${name}`) }),
-      ).toBeVisible();
-    }
+    await expect(
+      page.getByRole("region", { name: "Camp navigation" }),
+    ).toHaveCount(0);
+    await expect(page.getByText("Quick actions", { exact: true })).toHaveCount(
+      0,
+    );
+    await expect(
+      page.getByRole("region", { name: "Weekly list" }),
+    ).toBeVisible();
 
-    const guide = page.getByRole("link", { name: "Open guide" });
-    await expect(guide).toBeHidden();
-    const quickActions = page.getByText("Quick actions", { exact: true });
-    await quickActions.focus();
-    await page.keyboard.press("Enter");
-    for (const name of ["Open guide", "Start reviewing", "Capture for review"])
-      await expect(page.getByRole("link", { name })).toBeVisible();
-    await page.keyboard.press("Enter");
-    await expect(guide).toBeHidden();
-
-    const workshop = camp.getByRole("button", { name: /^Workshop/ });
-    await workshop.focus();
-    await page.keyboard.press("Enter");
+    const more = page.getByRole("button", { name: "More", exact: true });
+    await more.press("Enter");
+    const destinations = page.getByRole("group", { name: "More destinations" });
+    await expect(
+      destinations.getByRole("link", { name: "Review" }),
+    ).toHaveAttribute("href", "/movement/review");
+    await destinations.getByRole("button", { name: "Workshop" }).press("Enter");
     const dialog = page.getByRole("dialog", { name: "Workshop" });
     await expect(dialog).toBeVisible();
     await expect(
@@ -47,7 +43,7 @@ test.describe("M2-04 live Hideout", () => {
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    await expect(workshop).toBeFocused();
+    await expect(more).toBeFocused();
   });
 
   test("fits every required viewport and keeps bottom navigation clear", async ({

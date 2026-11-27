@@ -100,7 +100,9 @@ test.describe("M13 portfolio UI", () => {
       const end = group.getByLabel(`${questTitle} target end`);
       const nav = page.getByRole("navigation", { name: "Main navigation" });
       await expect(
-        page.getByRole("link", { name: "Weekly", exact: true }),
+        page
+          .getByRole("navigation", { name: "Quests views" })
+          .getByRole("link", { name: "Quests", exact: true }),
       ).toBeVisible();
       for (const width of [320, 393, 768, 1024, 1366]) {
         await test.step(`${width}px`, async () => {
@@ -218,7 +220,7 @@ test.describe("M13 portfolio UI", () => {
       await page.route("**/api/portfolio/batch", async (route) => {
         await route.fetch();
         intercepted = true;
-        await route.abort("connectionreset");
+        await route.abort("blockedbyclient");
       });
       await portfolio
         .getByRole("button", { name: /Save selected \(1\)/ })

@@ -177,6 +177,130 @@ test.describe("M22 weekly shortlist contract", () => {
       },
     );
     expect(malformed.status()).toBe(400);
+    const malformedMixed = await request.put(
+      "/api/weekly-shortlist?date=2026-01-05",
+      {
+        data: {
+          expectedVersion: 0,
+          items: [{ kind: "unknown", id: crypto.randomUUID() }],
+        },
+      },
+    );
+    expect(malformedMixed.status()).toBe(400);
+  });
+
+  test("saves a mixed task and quest list while retaining the legacy task API", async ({
+    request,
+    baseURL,
+  }) => {
+    test.skip(
+      !isLocalTestTarget(baseURL),
+      "Run mixed Weekly checks on a disposable local database.",
+    );
+    const projectResponse = await request.post("/api/projects", {
+      data: {
+        requestId: crypto.randomUUID(),
+        name: "M22 mixed " + crypto.randomUUID(),
+      },
+    });
+    const project = (await projectResponse.json()).project;
+    const taskResponse = await request.post("/api/tasks", {
+      data: {
+        requestId: crypto.randomUUID(),
+        title: "Mixed task",
+        projectId: project.id,
+      },
+    });
+    expect(taskResponse.status()).toBe(201);
+    const task = (await taskResponse.json()).task;
+    const groupResponse = await request.post("/api/quest-groups", {
+      data: {
+        requestId: crypto.randomUUID(),
+        title: "Mixed quest",
+        projectId: project.id,
+      },
+    });
+    expect(groupResponse.status()).toBe(201);
+    const groupId = (await groupResponse.json()).quest.id;
+    const groupBefore = (
+      await (await request.get("/api/quest-groups/" + groupId)).json()
+    ).quest;
+    const membership = await request.patch("/api/quest-groups/" + groupId, {
+      data: {
+        version: groupBefore.version,
+        membership: { taskId: task.id, action: "add" },
+      },
+    });
+    expect(membership.ok()).toBeTruthy();
+    const date = uniquePastMonday();
+    const next = nextMonday(date);
+    try {
+      const mixed = await request.put("/api/weekly-shortlist?date=" + date, {
+        data: {
+          expectedVersion: 0,
+          items: [
+            { kind: "task", id: task.id },
+            { kind: "quest", id: groupId },
+          ],
+        },
+      });
+      expect(mixed.ok()).toBeTruthy();
+      const mixedBody = await mixed.json();
+      expect(
+        mixedBody.suggestions.every(
+          (item: { kind: string }) => item.kind === "task",
+        ),
+      ).toBeTruthy();
+      expect(
+        mixedBody.week.items.map((item: { kind: string; id: string }) => [
+          item.kind,
+          item.id,
+        ]),
+      ).toEqual([
+        ["task", task.id],
+        ["quest", groupId],
+      ]);
+      expect(mixedBody.week.items[1].progress).toEqual({
+        completed: 0,
+        total: 1,
+      });
+
+      const reordered = await request.put(
+        "/api/weekly-shortlist?date=" + date,
+        {
+          data: {
+            expectedVersion: mixedBody.week.version,
+            items: [
+              { kind: "quest", id: groupId },
+              { kind: "task", id: task.id },
+            ],
+          },
+        },
+      );
+      expect(reordered.ok()).toBeTruthy();
+      expect(
+        (await reordered.json()).week.items.map(
+          (item: { kind: string }) => item.kind,
+        ),
+      ).toEqual(["quest", "task"]);
+
+      const legacy = await request.put("/api/weekly-shortlist?date=" + next, {
+        data: { expectedVersion: 0, questIds: [task.id] },
+      });
+      expect(legacy.ok()).toBeTruthy();
+      expect((await legacy.json()).week.items[0]).toMatchObject({
+        kind: "task",
+        id: task.id,
+      });
+    } finally {
+      const latest = (
+        await (await request.get("/api/projects/" + project.id)).json()
+      ).project;
+      if (latest.state !== "archived")
+        await request.patch("/api/projects/" + project.id, {
+          data: { version: latest.version, state: "archived" },
+        });
+    }
   });
 
   test("returns at most three deterministic unblocked active-work suggestions", async ({
@@ -657,6 +781,7 @@ test.describe("M22 weekly shortlist contract", () => {
     const alpha = await create("UI Alpha");
     const gamma = await create("UI Gamma");
     const descriptor = (quest: typeof beta) => ({
+      kind: "task" as const,
       id: quest.id,
       title: quest.title,
       status: quest.status,
@@ -675,12 +800,14 @@ test.describe("M22 weekly shortlist contract", () => {
       ownerKey: "local" as const,
       weekStart: "2026-01-05",
       version: 1,
+      items: [descriptor(beta), descriptor(alpha)],
       quests: [descriptor(beta), descriptor(alpha)],
     };
     const previousRemote = {
       ownerKey: "local" as const,
       weekStart: "2025-12-29",
       version: 1,
+      items: [descriptor(gamma)],
       quests: [descriptor(gamma)],
     };
     let holdRefresh = false;
@@ -714,12 +841,13 @@ test.describe("M22 weekly shortlist contract", () => {
         remote = {
           ...remote,
           version: remote.version + 1,
-          quests: body.questIds.map((id: string) =>
+          items: body.items.map((item: { id: string }) =>
             [descriptor(beta), descriptor(alpha)].find(
-              (quest) => quest.id === id,
+              (quest) => quest.id === item.id,
             ),
           ),
         };
+        remote.quests = remote.items;
         await route.fulfill({
           json: {
             week: remote,
@@ -734,13 +862,14 @@ test.describe("M22 weekly shortlist contract", () => {
       viewport: page.viewportSize(),
     });
     const second = await secondContext.newPage();
-    const firstWeek = page.getByRole("region", { name: "Weekly quests" });
-    const secondWeek = second.getByRole("region", { name: "Weekly quests" });
+    const firstWeek = page.getByRole("region", { name: "Weekly list" });
+    const secondWeek = second.getByRole("region", { name: "Weekly list" });
     await installWeeklyMock(page);
     await installWeeklyMock(second);
     try {
-      await page.goto("/quests?view=weekly");
-      await second.goto("/quests?view=weekly");
+      await second.goto("/");
+      await expect(secondWeek).toBeVisible();
+      await page.goto("/");
       await expect(firstWeek).toBeVisible();
       await expect(secondWeek).toBeVisible();
       await expect(
@@ -751,12 +880,6 @@ test.describe("M22 weekly shortlist contract", () => {
         .first();
       await firstMove.focus();
       await firstMove.press("Enter");
-      await page
-        .getByRole("navigation", { name: "Quests views" })
-        .getByRole("link", { name: "Board" })
-        .click();
-      await expect(firstWeek).toBeHidden();
-      await page.goBack();
       await expect(
         firstWeek.locator(".weekly-shortlist-list").getByRole("link").first(),
       ).toHaveText("UI Alpha");
@@ -793,7 +916,7 @@ test.describe("M22 weekly shortlist contract", () => {
         "Your draft is preserved",
       );
 
-      remote = { ...remote, quests: [] };
+      remote = { ...remote, items: [], quests: [] };
       await second.reload();
       const carry = second.getByRole("button", {
         name: "Carry forward last week",

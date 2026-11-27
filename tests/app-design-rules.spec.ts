@@ -58,9 +58,9 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   });
   await page.goto("/quests?from=fixture");
   const views = page.getByRole("navigation", { name: "Quests views" });
-  const toggle = page.getByRole("group", { name: "Quest view", exact: true });
+  const toggle = page.getByRole("group", { name: "Task view", exact: true });
   const filter = page.getByRole("combobox", { name: "Project filter" });
-  await expect(views.getByRole("link", { name: "Board" })).toHaveAttribute(
+  await expect(views.getByRole("link", { name: "Tasks" })).toHaveAttribute(
     "aria-current",
     "page",
   );
@@ -132,13 +132,11 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   ]);
 
   await page.goto("/quests#weekly-shortlist");
-  await expect(page).toHaveURL(/view=weekly$/);
-  await expect(
-    page.getByRole("region", { name: "Weekly quests" }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(/\/#weekly-shortlist$/);
+  await expect(page.getByRole("region", { name: "Weekly list" })).toBeVisible();
 });
 
-test("Hideout leads with the next quest and attention", async ({
+test("Hideout leads with Weekly list, next task and attention", async ({
   baseURL,
   page,
 }) => {
@@ -148,17 +146,14 @@ test("Hideout leads with the next quest and attention", async ({
   );
   await page.goto("/");
   const sections = page.locator(".home-main > section");
-  await expect(sections.nth(0)).toHaveAccessibleName("Next quest");
-  await expect(sections.nth(1)).toHaveAccessibleName("At camp");
+  await expect(sections.nth(0)).toHaveAccessibleName("Weekly list");
+  await expect(sections.nth(1)).toHaveAccessibleName("Next task");
+  await expect(sections.nth(2)).toHaveAccessibleName("At camp");
   const draftBriefing = page.getByRole("link", { name: "Draft briefing" });
   await expect(draftBriefing).toHaveCount(0);
   await page.getByText("Briefing details", { exact: true }).click();
   await expect(draftBriefing).toHaveAttribute(
     "href",
     "/movement?mode=briefing",
-  );
-  await expect(page.getByRole("link", { name: "Weekly list" })).toHaveAttribute(
-    "href",
-    "/quests?view=weekly",
   );
 });

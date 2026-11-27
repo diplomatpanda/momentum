@@ -4,9 +4,9 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Desktop: sidebar with Hideout, Quests, Crew, Library; top search, quick capture. Tablet/mobile: bottom navigation; allow full feature access. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Use the desktop sidebar or the phone and tablet bottom bar for Hideout, Quests, Crew, Library, Capture, and More. More opens Review, Search, and Workshop. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
-`Ctrl/Cmd+K` → universal search; `Esc` closes dialogs; capture accessible from every screen. The only required capture field is text/URL; optional context and destination are collapsed. No required title or category. Successful capture saves immediately and provides unobtrusive feedback with an undo path for reversible actions.
+`Ctrl/Cmd+K` → universal search; `Esc` closes dialogs; capture accessible from every screen. Capture requires text or a URL, or a title when the Task type is selected. Notes and context are optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path for reversible actions.
 
 ## App-wide design rules
 
@@ -27,25 +27,18 @@ and selection, including after a browser restart on the same device.
 
 ## Hideout
 
-1. Short heading and no marketing introduction.
-2. Four **normal navigation buttons**, not an image or painted scenery:
-   - Quests — Projects & tasks
-   - Crew — Recruit & assign
-   - Library — Notes & saved links
-   - Workshop — Tools & permissions
-3. Collapsed **Quick actions** beneath the camp buttons includes **Start reviewing**.
-4. Primary "Next quest" card with Resume.
-5. "At camp": at most three outstanding items, ordered: approval needed, blocked runs, available task.
-6. Compact crew activity; one current milestone trail; optional collapsed Library suggestion.
-7. Empty state shows one capture affordance plus one create-project action. No task pressure.
+1. A short heading followed by the editable Weekly list. Add and order tasks and quests together, then save explicitly. Previous weeks retain their order and support explicit carry-forward.
+2. Next task with Resume, followed by At camp attention items.
+3. Compact crew activity, a milestone trail when available, and an optional Library suggestion.
+4. The empty workspace offers Capture and Create project.
 
 ## Quests / Projects
 
-- Quests opens on Board, with its project filter and Board/List controls above the tasks. Weekly, Projects and Portfolio have their own addressable views. Open Planning tools for Templates and Recurrence.
+- Quests opens on the Task board, with a project filter and Board/List controls. Quests, Projects, and Portfolio have their own addressable views. Open Planning tools for Templates and Recurrence.
 
 - Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button.
 - Task board: Ready, In progress, Review, Done; list view toggle. Keyboard and touch navigation supported; drag/drop is not necessary for first release.
-- Quest details: name, notes, estimate, links, dependencies, current owner/agent, approval state, activity, outputs.
+- Task details show notes, estimate, links, prerequisites, runs, and approval state. The quest detail shows member tasks and progress. A task may have its own project or no project independently of its quest.
 - Agent delegation always displays **actual** capabilities and the execution scope before start.
 - Resume must derive its recap from real project activity; if no evidence exists, say "No previous session yet".
 
@@ -54,7 +47,7 @@ and selection, including after a browser restart on the same device.
 - Distinct original character images, readable names and statuses. Status: Available, Queued, Working, Needs review, Blocked, Paused, Failed, Completed.
 - Recruitment enables a profile; it never implicitly provisions external provider access.
 - Character detail: role, purpose, active quest, prior runs, loadout, whether agent is connected and available.
-- Assign button from both quest detail and crew page.
+- Assign button from both task detail and crew page.
 
 ## Workshop
 
@@ -69,7 +62,7 @@ and selection, including after a browser restart on the same device.
 - Rich but compact cards with type, original link, user notes, optional preview.
 - Search + filters by tag/type/status, note edits with autosave, and project link picker.
 - Archive and Restore are reversible; deletion asks for confirmation and is not present in the basic review queue.
-- Discover shows one item, a relevance reason, and Keep / Explore / Make quest / Skip / Archive.
+- Discover shows one item, a relevance reason, and Keep / Explore / Make task / Skip / Archive.
 - Obsidian originals keeps the submitted search, family, and page when you open an original and return to the list.
 - Returning to a saved-item list restores its visible card within that view.
   Returning to a Library search restores its query, filters and last result.
@@ -104,9 +97,9 @@ archive Undo remains available in the action rail.
 
 ## Responsive states
 
-- Desktop ≥1100px: full sidebar, four camp buttons in a row, two-column Home, multi-lane project board.
-- Medium 700–1099px: bottom nav or collapsible sidebar, camp buttons 2×2, boards may stack.
-- Small <700px: bottom nav, camp buttons 2×2, one-column content; drawer becomes a full-height or bottom-sheet detail view.
+- Desktop ≥1100px: full sidebar, two-column Hideout, and a multi-lane task board.
+- Medium 700–1099px: bottom nav, with task boards that may stack.
+- Small <700px: bottom nav and one-column content. A drawer may use a full-height or bottom-sheet detail view.
 - 320px viewport: content fits the document client width, including with a classic scrollbar. Keep focus and the last control clear of fixed navigation.
 
 ## Non-happy states

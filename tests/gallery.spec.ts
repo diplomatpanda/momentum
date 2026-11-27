@@ -58,8 +58,7 @@ test.describe("M0-03 fixture gallery", () => {
   test("supports direct scenarios, browser history, reset, and return", async ({
     page,
   }) => {
-    await page.goto("/");
-    await page.locator('a[href="/fixtures"]').click();
+    await page.goto("/fixtures");
     await page.locator('a[href="/fixtures/empty"]').click();
     await expect(
       page.getByRole("heading", { name: "Empty camp", level: 1 }),
@@ -112,6 +111,7 @@ test.describe("M0-03 fixture gallery", () => {
     await expect(
       page.getByRole("link", { name: /back to hideout/i }),
     ).toHaveCount(0);
+    await page.getByRole("button", { name: "More", exact: true }).click();
     await page
       .getByRole("button", { name: "Search", exact: true })
       .first()

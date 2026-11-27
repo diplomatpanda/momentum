@@ -653,8 +653,11 @@ test(
           `/tasks/${standalone.id}`,
         ),
       );
+      // Weekly planning can still expose the paused task as a manual choice.
+      assert.ok(
+        !(await homeSection("at-camp-title")).includes(`/tasks/${quest.id}`),
+      );
       const pausedHideout = await (await fetch(base)).text();
-      assert.ok(!pausedHideout.includes(quest.title));
       assert.ok(pausedHideout.includes("Recently captured"));
       assert.ok(pausedHideout.includes(`/library/${recent.id}`));
 

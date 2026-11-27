@@ -59,7 +59,7 @@ test("primary navigation, More destinations and disconnected Workshop", async ({
     page.getByRole("region", { name: "Camp navigation" }),
   ).toHaveCount(0);
   for (const [name, path, title] of routes) {
-    await page.locator("a:visible").filter({ hasText: name }).first().click();
+    await page.getByRole("link", { name, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(path + "$"));
     await expect(
       page.getByRole("heading", { name: title, level: 1 }),

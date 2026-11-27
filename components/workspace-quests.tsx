@@ -33,7 +33,6 @@ import {
 import { ProjectResume } from "./project-resume";
 import { OfflineSnapshotControls } from "./offline-snapshot-controls";
 import { QuestGroupForm, QuestGroupList } from "./quest-groups";
-import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
 import { requestId } from "./camp";
 import { WorkspaceTemplates } from "./workspace-templates";
 import { PortfolioPanel } from "./portfolio-panel";
@@ -49,7 +48,6 @@ type SourceIssue = "archived" | "missing" | "unavailable";
 const questSections = [
   { id: "board", label: "Tasks" },
   { id: "quests", label: "Quests" },
-  { id: "weekly", label: "Weekly" },
   { id: "projects", label: "Projects" },
   { id: "portfolio", label: "Portfolio" },
 ] as const;
@@ -95,11 +93,8 @@ export function QuestsWorkspace({
   const query = params.toString();
   useEffect(() => {
     function followLegacyWeeklyLink() {
-      if (window.location.hash !== "#weekly-shortlist") return;
-      const next = new URLSearchParams(window.location.search);
-      if (next.has("view")) return;
-      next.set("view", "weekly");
-      router.replace(`/quests?${next}`);
+      if (window.location.hash === "#weekly-shortlist")
+        router.replace("/#weekly-shortlist");
     }
     followLegacyWeeklyLink();
     window.addEventListener("hashchange", followLegacyWeeklyLink);
@@ -238,11 +233,6 @@ export function QuestsWorkspace({
             <p role="status">Quests are unavailable.</p>
           )}
         </section>
-      )}
-      {visited.has("weekly") && (
-        <div className="quest-view-content" hidden={section.id !== "weekly"}>
-          <WeeklyShortlistPanel workspace={workspace} />
-        </div>
       )}
       {visited.has("portfolio") && (
         <div className="quest-view-content" hidden={section.id !== "portfolio"}>

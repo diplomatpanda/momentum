@@ -214,12 +214,12 @@ test("Review commands replay, fence stale decisions, and preserve canonical outp
       status: "active",
     });
     const results = await request.get(
-      "/api/search?" + new URLSearchParams({ q: taskTitle, type: "quest" }),
+      "/api/search?" + new URLSearchParams({ q: taskTitle, type: "task" }),
     );
-    const quests = (await results.json()).quests.filter(
+    const tasks = (await results.json()).tasks.filter(
       (result: { title: string }) => result.title === taskTitle,
     );
-    expect(quests).toHaveLength(1);
+    expect(tasks).toHaveLength(1);
   } finally {
     // Leave no eligible sources or open quests for later Hideout browser tests.
     for (const id of libraryIds) {

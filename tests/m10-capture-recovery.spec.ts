@@ -15,7 +15,7 @@ async function outboxRecords(page: Page) {
           status: string;
         }>
       >((resolve, reject) => {
-        const request = indexedDB.open("momentum-capture-outbox", 1);
+        const request = indexedDB.open("momentum-capture-outbox");
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
           const database = request.result;

@@ -6,17 +6,21 @@ import { Avatar, CampIcon } from "./art";
 import { ScreenHeading } from "./screens";
 import type { HideoutQuest, HideoutView } from "../lib/hideout";
 import type { AgentProfile } from "../lib/crew";
+import type { Workspace } from "../lib/workspace";
 import { runStatusLabel } from "../lib/runs";
 import { workspaceLabel } from "../lib/workspace";
 import { LocalBriefing } from "./local-briefing";
 import { ConnectionSuggestion } from "./connection-suggestion";
+import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
 
 export function HideoutHome({
   view,
   crew,
+  workspace,
 }: {
   view: HideoutView | null;
   crew: AgentProfile[] | null;
+  workspace: Workspace | null;
 }) {
   const { openCapture } = useCamp();
   return (
@@ -35,6 +39,7 @@ export function HideoutHome({
       ) : (
         <div className="home-grid">
           <div className="home-main">
+            {workspace && <WeeklyShortlistPanel workspace={workspace} />}
             <NextQuest quest={view.next} onCapture={openCapture} />
             <AttentionItems items={view.attention} />
             <LocalBriefing briefing={view.briefing} />
@@ -73,9 +78,6 @@ function NextQuest({
         </h2>
         <Link href="/quests">
           All tasks <span aria-hidden="true">›</span>
-        </Link>
-        <Link href="/quests?view=weekly">
-          Weekly list <span aria-hidden="true">›</span>
         </Link>
       </div>
       {quest ? (

@@ -79,9 +79,10 @@ test("global Workshop selects an enabled companion and retries stale grants", as
   });
 
   await page.goto("/");
+  await page.getByRole("button", { name: "More", exact: true }).click();
   await page
-    .getByRole("region", { name: "Camp navigation" })
-    .getByRole("button", { name: /^Workshop/ })
+    .getByRole("group", { name: "More destinations" })
+    .getByRole("button", { name: "Workshop" })
     .click();
   const dialog = page.getByRole("dialog", { name: "Workshop" });
   await expect(dialog.getByRole("button", { name: /Scout/ })).toBeVisible();
@@ -104,9 +105,10 @@ test("global Workshop selects an enabled companion and retries stale grants", as
   expect(scan.violations.map(({ id }) => id)).toEqual([]);
 
   await page.reload();
+  await page.getByRole("button", { name: "More", exact: true }).click();
   await page
-    .getByRole("region", { name: "Camp navigation" })
-    .getByRole("button", { name: /^Workshop/ })
+    .getByRole("group", { name: "More destinations" })
+    .getByRole("button", { name: "Workshop" })
     .click();
   const afterReload = page.getByRole("dialog", { name: "Workshop" });
   await afterReload.getByRole("button", { name: /Scout/ }).click();

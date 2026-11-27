@@ -42,6 +42,20 @@ export async function PUT(request: Request) {
   const weekStart = weekFromRequest(request);
   const payload = await readJsonBody(request);
   const questIds = payload?.questIds;
+  const rawItems = payload?.items;
+  const items =
+    Array.isArray(rawItems) &&
+    rawItems.length <= 25 &&
+    rawItems.every(
+      (item: unknown) =>
+        item &&
+        typeof item === "object" &&
+        ((item as Record<string, unknown>).kind === "task" ||
+          (item as Record<string, unknown>).kind === "quest") &&
+        isItemId((item as Record<string, unknown>).id),
+    )
+      ? (rawItems as { kind: "task" | "quest"; id: string }[])
+      : null;
   const validQuestIds =
     Array.isArray(questIds) &&
     questIds.length <= 25 &&
@@ -52,11 +66,12 @@ export async function PUT(request: Request) {
     !payload ||
     !Number.isInteger(payload.expectedVersion) ||
     payload.expectedVersion < 0 ||
-    !validQuestIds
+    (!validQuestIds && !items)
   )
     return Response.json(
       {
-        error: "Provide a civil date, version, and up to 25 unique quest IDs.",
+        error:
+          "Provide a civil date, version, and up to 25 unique weekly items.",
       },
       { status: 400 },
     );
@@ -64,7 +79,7 @@ export async function PUT(request: Request) {
     const result = await saveWeeklyShortlist({
       weekStart,
       expectedVersion: payload.expectedVersion,
-      questIds,
+      ...(items ? { items } : { questIds }),
     });
     return result.conflict
       ? Response.json(

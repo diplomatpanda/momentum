@@ -981,8 +981,8 @@ function CaptureDialog({
               className="button button-ghost"
               href="/capture?type=task"
               onNavigate={(event) => {
-                // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Load the cached Task shell as a document.
                 event.preventDefault();
+                // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Load the cached Task shell as a document.
                 window.location.assign("/capture?type=task");
               }}
             >

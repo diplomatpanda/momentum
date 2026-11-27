@@ -39,6 +39,7 @@ test.beforeEach(async ({ baseURL }) => {
 });
 
 test("links tasks across projects and keeps the dependent project as metadata", async ({
+  page,
   request,
 }) => {
   const dependentProject = await createProject(
@@ -57,9 +58,21 @@ test("links tasks across projects and keeps the dependent project as metadata", 
   const prerequisite = await createTask(
     request,
     prerequisiteProject.id,
-    "Prerequisite task",
+    "Prerequisite task " + "reference".repeat(18),
   );
   try {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto(`/tasks/${dependent.id}`);
+    await expect(
+      page.getByRole("combobox", { name: "Add prerequisite" }),
+    ).toBeVisible();
+    const documentFits = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth,
+    );
+    expect(documentFits).toBe(true);
+
     const response = await request.post(
       `/api/tasks/${dependent.id}/prerequisites`,
       {

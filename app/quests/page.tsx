@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { listQuestGroups } from "../../lib/db/quest-groups";
 import {
   QuestsWorkspace,
@@ -14,11 +15,13 @@ export default async function QuestsPage({
   searchParams,
 }: {
   searchParams: Promise<{
+    view?: string | string[];
     new?: string | string[];
     sourceItemId?: string | string[];
   }>;
 }) {
   const params = await searchParams;
+  if (params.view === "weekly") redirect("/#weekly-shortlist");
   const [workspace, groups] = await Promise.all([
     getWorkspace().catch(() => null),
     listQuestGroups().catch(() => null),
