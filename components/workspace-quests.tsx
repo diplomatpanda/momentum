@@ -35,9 +35,10 @@ import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
 import { requestId } from "./camp";
 import { WorkspaceTemplates } from "./workspace-templates";
 import { PortfolioPanel } from "./portfolio-panel";
+import { SourceQuestForm, type SourceQuestItem } from "./source-quest-form";
 
 type OpenForm = { kind: "project" | "quest"; opener: HTMLElement | null };
-type SourceItem = { id: string; title: string };
+type SourceItem = SourceQuestItem;
 type SourceIssue = "archived" | "missing" | "unavailable";
 
 const questSections = [
@@ -276,16 +277,28 @@ export function QuestsWorkspace({
           <ProjectFields />
         </WorkspaceForm>
       )}
-      {form?.kind === "quest" && (
-        <QuestForm
-          projects={active}
-          defaultProjectId={selectedProject?.id}
-          sourceItem={form.sourceItem}
-          opener={form.opener}
-          onClose={close}
-          onDismiss={form.sourceItem ? closeSourceDraft : undefined}
-        />
-      )}
+      {form?.kind === "quest" &&
+        (form.sourceItem ? (
+          <SourceQuestForm
+            sourceItem={form.sourceItem}
+            projects={active.map((project) => ({
+              id: project.id,
+              title: project.name,
+            }))}
+            defaultProjectId={selectedProject?.id}
+            opener={form.opener}
+            onClose={close}
+            onDismiss={closeSourceDraft}
+            dialogTitle="New quest"
+          />
+        ) : (
+          <QuestForm
+            projects={active}
+            defaultProjectId={selectedProject?.id}
+            opener={form.opener}
+            onClose={close}
+          />
+        ))}
     </div>
   );
 }
@@ -539,19 +552,15 @@ function changedFields(original: object, draft: object) {
 function QuestForm({
   quest,
   defaultProjectId,
-  sourceItem,
   projects,
   opener,
   onClose,
-  onDismiss,
 }: {
   quest?: Quest;
   defaultProjectId?: string;
-  sourceItem?: SourceItem;
   projects: Project[];
   opener: HTMLElement | null;
   onClose: () => void;
-  onDismiss?: () => void;
 }) {
   const router = useRouter();
   const [initial] = useState(quest);
@@ -560,7 +569,6 @@ function QuestForm({
       title={quest ? "Edit quest" : "New quest"}
       opener={opener}
       onClose={onClose}
-      onDismiss={onDismiss}
       submitLabel={quest ? "Save quest" : "Create quest"}
       onSubmit={async (values, requestId) => {
         const estimate = field(values, "estimateMinutes");
@@ -581,16 +589,11 @@ function QuestForm({
           });
           router.refresh();
         } else {
-          const { quest: created } = sourceItem
-            ? await workspaceWrite(
-                `/api/library/${encodeURIComponent(sourceItem.id)}/quest`,
-                "POST",
-                { title: fields.title, projectId: fields.projectId },
-              )
-            : await workspaceWrite("/api/quests", "POST", {
-                ...fields,
-                requestId,
-              });
+          const { quest: created } = await workspaceWrite(
+            "/api/quests",
+            "POST",
+            { ...fields, requestId },
+          );
           router.push(`/quests/${created.id}`);
         }
       }}
@@ -599,7 +602,7 @@ function QuestForm({
         Title
         <input
           name="title"
-          defaultValue={initial?.title ?? sourceItem?.title}
+          defaultValue={initial?.title}
           required
           maxLength={200}
         />
@@ -620,52 +623,40 @@ function QuestForm({
             ))}
         </select>
       </label>
-      {sourceItem && (
-        <p className="workspace-form-note">
-          Source attached:{" "}
-          <Link href={`/library/${encodeURIComponent(sourceItem.id)}`}>
-            {sourceItem.title}
-          </Link>
-        </p>
+      {quest && (
+        <label>
+          Status
+          <select name="status" defaultValue={initial?.status}>
+            {QUEST_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {workspaceLabel(status)}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
-      {!sourceItem && (
-        <>
-          {quest && (
-            <label>
-              Status
-              <select name="status" defaultValue={initial?.status}>
-                {QUEST_STATUSES.map((status) => (
-                  <option key={status} value={status}>
-                    {workspaceLabel(status)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label>
-            Notes
-            <textarea name="notes" defaultValue={initial?.notes} rows={4} />
-          </label>
-          <label>
-            Estimate (minutes)
-            <input
-              name="estimateMinutes"
-              type="number"
-              min="1"
-              max="2147483647"
-              step="1"
-              defaultValue={initial?.estimateMinutes ?? ""}
-            />
-          </label>
-          <label>
-            Blocker reason
-            <input
-              name="blockedReason"
-              defaultValue={initial?.blockedReason ?? ""}
-            />
-          </label>
-        </>
-      )}
+      <label>
+        Notes
+        <textarea name="notes" defaultValue={initial?.notes} rows={4} />
+      </label>
+      <label>
+        Estimate (minutes)
+        <input
+          name="estimateMinutes"
+          type="number"
+          min="1"
+          max="2147483647"
+          step="1"
+          defaultValue={initial?.estimateMinutes ?? ""}
+        />
+      </label>
+      <label>
+        Blocker reason
+        <input
+          name="blockedReason"
+          defaultValue={initial?.blockedReason ?? ""}
+        />
+      </label>
     </WorkspaceForm>
   );
 }

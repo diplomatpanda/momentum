@@ -14,10 +14,11 @@ import {
   WorkspaceForm,
   workspaceWrite,
 } from "./workspace-form";
+import { SourceQuestForm, type SourceQuestProject } from "./source-quest-form";
 
 const linksEndpoint = "/api/workspace-links";
 
-type ProjectOption = { id: string; title: string };
+type ProjectOption = SourceQuestProject;
 
 function ReferenceLink({ item }: { item: LibraryReference }) {
   return (
@@ -268,7 +269,6 @@ export function LibraryItemLinks({
 }) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setOpener(null), []);
-  const router = useRouter();
   const converted = destinations?.quests.find((quest) => quest.source);
   const hasUses = Boolean(
     destinations?.projects.length || destinations?.quests.length,
@@ -322,44 +322,12 @@ export function LibraryItemLinks({
         </ul>
       )}
       {opener && (
-        <WorkspaceForm
-          title="Make quest"
+        <SourceQuestForm
+          sourceItem={{ id: item.id, title: item.title }}
+          projects={projects}
           opener={opener}
           onClose={close}
-          submitLabel="Create quest"
-          onSubmit={async (values) => {
-            const { quest } = await workspaceWrite(
-              `/api/library/${item.id}/quest`,
-              "POST",
-              {
-                title: field(values, "title"),
-                projectId: field(values, "projectId") || null,
-              },
-            );
-            router.push(`/quests/${quest.id}`);
-          }}
-        >
-          <label>
-            Title
-            <input
-              name="title"
-              defaultValue={item.title}
-              required
-              maxLength={200}
-            />
-          </label>
-          <label>
-            Project
-            <select name="projectId" defaultValue="">
-              <option value="">No project</option>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.title}
-                </option>
-              ))}
-            </select>
-          </label>
-        </WorkspaceForm>
+        />
       )}
     </section>
   );

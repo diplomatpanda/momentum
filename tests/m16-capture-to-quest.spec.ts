@@ -7,7 +7,7 @@ import {
 import { isLocalTestTarget } from "./local-test-target";
 
 type Item = { id: string; title: string; status: string; version: number };
-type Quest = { id: string; sourceItemId: string | null };
+type Quest = { id: string; title: string; sourceItemId: string | null };
 
 async function archiveItem(request: APIRequestContext, item: Item) {
   const current = (await (await request.get(`/api/library/${item.id}`)).json())
@@ -68,6 +68,9 @@ test.describe("M16-02 capture to quest", () => {
       await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue(
         item!.title,
       );
+      await expect(
+        dialog.getByRole("combobox", { name: "Project", exact: true }),
+      ).toHaveValue("");
       await expect(dialog.getByText("Source attached:")).toBeVisible();
       await expect(
         page.locator(`a[href="/library/${item!.id}"]`),
@@ -89,6 +92,10 @@ test.describe("M16-02 capture to quest", () => {
       await page.goto(`/quests?new=quest&sourceItemId=${item!.id}`);
       await page
         .getByRole("dialog", { name: "New quest" })
+        .getByLabel("Title", { exact: true })
+        .fill("Custom source quest");
+      await page
+        .getByRole("dialog", { name: "New quest" })
         .getByRole("button", {
           name: "Create quest",
         })
@@ -101,7 +108,14 @@ test.describe("M16-02 capture to quest", () => {
           )
         ).json()
       ).quest as Quest;
-      expect(quest.sourceItemId).toBe(item!.id);
+      expect(quest).toMatchObject({
+        title: "Custom source quest",
+        sourceItemId: item!.id,
+      });
+      const retained = (
+        await (await request.get(`/api/library/${item!.id}`)).json()
+      ).item as Item;
+      expect(retained).toMatchObject({ id: item!.id, title: item!.title });
 
       const retry = await request.post(`/api/library/${item!.id}/quest`, {
         data: { title: "Retry should reuse the source quest", projectId: null },
