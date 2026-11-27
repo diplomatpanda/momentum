@@ -159,7 +159,15 @@ function CompanionGreeting() {
 }
 
 export function ProjectResume({ view }: { view: ProjectOverview }) {
-  const { project, events, nextQuest, pendingReview, linkedSources } = view;
+  const {
+    project,
+    events,
+    eventsSinceCheckpoint,
+    nextQuest,
+    activeRun,
+    pendingReview,
+    linkedSources,
+  } = view;
   const [edit, setEdit] = useState<{
     opener: HTMLElement;
     project: Project;
@@ -339,6 +347,37 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
             Open full review
           </Link>
         </section>
+      )}
+      {activeRun && (
+        <section
+          className="workspace-review-shortcut"
+          aria-labelledby="project-active-run-heading"
+        >
+          <div>
+            <h3 id="project-active-run-heading">Run still active</h3>
+            <p>
+              {activeRun.questTitle} · {activeRun.status}
+            </p>
+          </div>
+          <Link className="secondary-button" href={`/runs/${activeRun.runId}`}>
+            Monitor run
+          </Link>
+        </section>
+      )}
+      {eventsSinceCheckpoint.length > 0 && (
+        <>
+          <h3>Since your last checkpoint</h3>
+          <ol className="resume-events">
+            {eventsSinceCheckpoint.map((event) => (
+              <li key={event.id}>
+                <span>{eventText(event)}</span>
+                <time dateTime={event.createdAt}>
+                  {eventDate.format(new Date(event.createdAt))}
+                </time>
+              </li>
+            ))}
+          </ol>
+        </>
       )}
       {edit && (
         <WorkspaceForm

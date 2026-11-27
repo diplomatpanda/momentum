@@ -100,8 +100,22 @@ async function loadProjectContinuity(tx: HideoutTransaction) {
   `;
   if (!projects[0]) return null;
   const project = projects[0];
-  const [nextQuestRow, reviews] = await Promise.all([
+  const [nextQuestRow, activeRuns, reviews] = await Promise.all([
     selectNextQuest(tx, String(project.id)),
+    tx`
+      SELECT q.id AS quest_id,q.title AS quest_title,r.id AS run_id,r.status AS run_status
+      FROM quests q
+      JOIN LATERAL (
+        SELECT r_latest.id,r_latest.status
+        FROM agent_runs r_latest
+        WHERE r_latest.owner_key='local' AND r_latest.quest_id=q.id
+          AND r_latest.status IN ('queued','running')
+        ORDER BY r_latest.created_at DESC,r_latest.id DESC
+        LIMIT 1
+      ) r ON true
+      WHERE q.owner_key='local' AND q.project_id=${project.id}
+      ORDER BY q.updated_at DESC,q.id LIMIT 1
+    `,
     tx`
       SELECT q.id AS quest_id,q.title AS quest_title,r.id AS run_id,
              r.status AS run_status,r.review_state
@@ -165,6 +179,15 @@ async function loadProjectContinuity(tx: HideoutTransaction) {
             id: String(nextQuestRow.id),
             title: String(nextQuestRow.title),
             status: String(nextQuestRow.status) as HideoutQuest["status"],
+          }
+        : null,
+    activeRun:
+      project.state === "paused" && activeRuns[0]
+        ? {
+            questId: String(activeRuns[0].quest_id),
+            questTitle: String(activeRuns[0].quest_title),
+            runId: String(activeRuns[0].run_id),
+            status: String(activeRuns[0].run_status) as "queued" | "running",
           }
         : null,
     review,

@@ -92,6 +92,17 @@ export function LocalBriefing({ briefing }: { briefing: HideoutBriefing }) {
               </Link>
             </p>
           )}
+          {continuity.activeRun && (
+            <p>
+              Run still active while paused:{" "}
+              <Link href={`/runs/${continuity.activeRun.runId}`}>
+                {continuity.activeRun.questTitle}
+              </Link>{" "}
+              <span className="workspace-state">
+                {continuity.activeRun.status}
+              </span>
+            </p>
+          )}
         </article>
       )}
       {!continuity && !blocker && (
