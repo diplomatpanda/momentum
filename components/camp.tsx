@@ -211,6 +211,7 @@ type Overlay =
   | { type: "record"; kind: RecordKind; id: string };
 
 type SearchReturn = {
+  sourcePath?: string;
   query: string;
   filter: SearchType;
   tag: string;
@@ -279,12 +280,27 @@ export function CampProvider({
         );
         return;
       }
-      const restore = event?.state?.[searchReturnKey] as SearchReturn | null;
+      let restore = (event?.state ?? state)?.[
+        searchReturnKey
+      ] as SearchReturn | null;
+      if (!restore && event) {
+        try {
+          const saved = window.sessionStorage.getItem(searchReturnKey);
+          restore = saved ? (JSON.parse(saved) as SearchReturn) : null;
+        } catch {
+          restore = null;
+        }
+      }
+      const returnedToSource =
+        restore &&
+        window.location.pathname === (restore.sourcePath ?? "/library")
+          ? restore
+          : null;
       setOverlay(
         (current) =>
           next ??
-          (restore
-            ? { type: "search", restore }
+          (returnedToSource
+            ? { type: "search", restore: returnedToSource }
             : current?.type === "capture" ||
                 (event && current?.type === "search")
               ? null
@@ -1286,6 +1302,12 @@ function SearchDialog({
   const [includeArchived, setIncludeArchived] = useState(
     restore?.includeArchived ?? false,
   );
+  const restoredWithFilters = Boolean(
+    (restore?.filter && restore.filter !== "all") ||
+    restore?.tag?.trim() ||
+    restore?.includeArchived,
+  );
+  const [filtersOpen, setFiltersOpen] = useState(restoredWithFilters);
   const [resultPage, setResultPage] = useState<{
     key: string;
     results: SearchResult[];
@@ -1315,6 +1337,21 @@ function SearchDialog({
   const term = query.trim();
   const tagFilter = tag.trim();
   const workspaceOnly = filter === "project" || filter === "quest";
+  const activeFilterLabels = [
+    filter !== "all"
+      ? `Type: ${
+          {
+            note: "Notes",
+            link: "Links",
+            review: "Review items",
+            project: "Projects",
+            quest: "Quests",
+          }[filter]
+        }`
+      : null,
+    tagFilter ? `Tag: ${tagFilter}` : null,
+    includeArchived ? "Include archived" : null,
+  ].filter((label): label is string => Boolean(label));
   const hasCriteria = Boolean(
     term || tagFilter || (!gallery && filter === "review"),
   );
@@ -1502,6 +1539,7 @@ function SearchDialog({
   const openResult = (row: string, element: HTMLAnchorElement) => {
     const context = {
       query,
+      sourcePath: window.location.pathname,
       filter,
       tag,
       includeArchived,
@@ -1862,58 +1900,74 @@ function SearchDialog({
                 >
                   Search Obsidian originals
                 </Link>
-                <div
-                  className="search-filters"
-                  role="group"
-                  aria-label="Search filters"
+                <details
+                  className="search-filters-disclosure"
+                  open={filtersOpen}
+                  onToggle={(event) => setFiltersOpen(event.currentTarget.open)}
                 >
-                  <div className="search-type-filter">
-                    <label htmlFor="search-type">Type</label>
-                    <select
-                      id="search-type"
-                      value={filter}
-                      onChange={(event) => {
-                        const next = event.target.value as SearchType;
-                        resetWorkspaceResults();
-                        setFilter(next);
-                        if (next === "project" || next === "quest") {
-                          setTag("");
-                        }
-                      }}
-                    >
-                      <option value="all">All</option>
-                      <option value="note">Notes</option>
-                      <option value="link">Links</option>
-                      {!gallery && <option value="review">Review items</option>}
-                      <option value="project">Projects</option>
-                      <option value="quest">Quests</option>
-                    </select>
-                  </div>
-                  <label>
-                    Tag
-                    <input
-                      value={tag}
-                      disabled={workspaceOnly}
-                      placeholder="Any tag"
-                      onChange={(event) => {
-                        if (event.target.value.trim() !== tagFilter)
+                  <summary>
+                    Filters{" "}
+                    <span aria-live="polite">
+                      {activeFilterLabels.length
+                        ? `${activeFilterLabels.length} active: ${activeFilterLabels.join(", ")}`
+                        : "No filters applied"}
+                    </span>
+                  </summary>
+                  <div
+                    className="search-filters"
+                    role="group"
+                    aria-label="Search filters"
+                  >
+                    <div className="search-type-filter">
+                      <label htmlFor="search-type">Type</label>
+                      <select
+                        id="search-type"
+                        value={filter}
+                        onChange={(event) => {
+                          const next = event.target.value as SearchType;
                           resetWorkspaceResults();
-                        setTag(event.target.value);
-                      }}
-                    />
-                  </label>
-                  <label className="search-check">
-                    <input
-                      type="checkbox"
-                      checked={includeArchived}
-                      onChange={(event) => {
-                        resetWorkspaceResults();
-                        setIncludeArchived(event.target.checked);
-                      }}
-                    />{" "}
-                    Include archived
-                  </label>
-                </div>
+                          setFilter(next);
+                          if (next === "project" || next === "quest") {
+                            setTag("");
+                          }
+                        }}
+                      >
+                        <option value="all">All</option>
+                        <option value="note">Notes</option>
+                        <option value="link">Links</option>
+                        {!gallery && (
+                          <option value="review">Review items</option>
+                        )}
+                        <option value="project">Projects</option>
+                        <option value="quest">Quests</option>
+                      </select>
+                    </div>
+                    <label>
+                      Tag
+                      <input
+                        value={tag}
+                        disabled={workspaceOnly}
+                        placeholder="Any tag"
+                        onChange={(event) => {
+                          if (event.target.value.trim() !== tagFilter)
+                            resetWorkspaceResults();
+                          setTag(event.target.value);
+                        }}
+                      />
+                    </label>
+                    <label className="search-check">
+                      <input
+                        type="checkbox"
+                        checked={includeArchived}
+                        onChange={(event) => {
+                          resetWorkspaceResults();
+                          setIncludeArchived(event.target.checked);
+                        }}
+                      />{" "}
+                      Include archived
+                    </label>
+                  </div>
+                </details>
                 <div className="search-results" aria-live="polite">
                   {isSearching ? (
                     <p className="muted search-empty">Searching…</p>

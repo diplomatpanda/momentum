@@ -69,6 +69,7 @@ test("finds an older link after returning to a capped search", async ({
       .first()
       .click();
     const dialog = page.getByRole("dialog", { name: "Search" });
+    await dialog.locator("details.search-filters-disclosure summary").click();
     const field = dialog.getByRole("textbox", {
       name: "Search your Library, projects, and quests",
     });
@@ -91,6 +92,12 @@ test("finds an older link after returning to a capped search", async ({
     );
     await expect(dialog.getByLabel("Tag", { exact: true })).toHaveValue(key);
     await expect(dialog.getByLabel("Include archived")).toBeChecked();
+    await expect(
+      dialog.locator("details.search-filters-disclosure"),
+    ).toHaveAttribute("open", "");
+    await expect(
+      dialog.locator("details.search-filters-disclosure summary"),
+    ).toContainText("3 active");
     await expect(group.locator(`a[href="${wrong}"]`)).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(group.getByRole("link").nth(1)).toBeFocused();
