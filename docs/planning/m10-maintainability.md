@@ -83,6 +83,12 @@ context. It returns `201` for a new item and `200` for an exact replay of an
 active item. A `409` identifies incompatible content or an archived item. The
 capture shell and app data keep separate browser storage boundaries.
 
+Quick Capture and the standalone page interpret the same submission and
+reconnect results. Each applies acknowledgements only to the matching request
+and uses a version-checked archive for Undo. Expiry of the success message
+timer leaves the modal receipt available until the owner dismisses it or
+archives its item.
+
 ## M10-03 workflow comparison
 
 | Rank | Workflow | Evidence and selected action |

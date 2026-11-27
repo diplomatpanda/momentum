@@ -4,15 +4,21 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { readShareDraft, removeShareDraft } from "../lib/share-draft";
 import {
+  archiveCapture,
+  CaptureArchiveConflictError,
   CaptureOutboxConflictError,
   createCaptureRequestId,
   discardCaptureFromOutbox,
   type CaptureOutboxRecord,
   listCaptureOutbox,
-  queuedCaptureNotice,
   retryCaptureFromOutbox,
   submitCapture,
 } from "../lib/capture-outbox";
+import {
+  captureAcknowledgement,
+  captureSyncDisposition,
+  interpretCaptureSubmission,
+} from "../lib/capture-transition";
 import { useCamp } from "./camp";
 import { useOfflineShellReady } from "./use-offline-shell-ready";
 import type { CaptureKind } from "../lib/library-kinds";
@@ -306,28 +312,24 @@ export function StandaloneCapture({
       (sharedFromAndroid
         ? new URLSearchParams(window.location.search).get("draft")
         : null);
-    const acknowledgement = captureSyncResult.acknowledged.find(
-      ({ record }) =>
-        record.requestId === activeId ||
-        record.requestId === lastSubmittedRequest.current,
+    const acknowledgement = captureAcknowledgement(
+      captureSyncResult,
+      activeId,
+      lastSubmittedRequest.current,
     );
     void listCaptureOutbox()
       .then((records) => {
         if (!active) return;
         setOutbox(records);
-        if (
-          !acknowledgement &&
-          captureSyncResult.conflicts &&
-          records.some(
-            (record) =>
-              record.requestId === requestKey && record.status === "conflict",
-          )
-        ) {
+        if (acknowledgement || !requestKey) return;
+        const disposition = captureSyncDisposition(
+          captureSyncResult,
+          requestKey,
+          records,
+        );
+        if (disposition === "conflict") {
           setStatus("A queued capture needs a manual retry.");
-        } else if (
-          requestKey &&
-          captureSyncResult.rejected.includes(requestKey)
-        ) {
+        } else if (disposition === "rejected") {
           const rejected = records.find(
             (record) => record.requestId === requestKey,
           );
@@ -335,10 +337,7 @@ export function StandaloneCapture({
             setRejectedDraft(rejected);
             setStatus("Capture was rejected. Edit the draft and save again.");
           }
-        } else if (
-          requestKey &&
-          captureSyncResult.deferred.includes(requestKey)
-        ) {
+        } else if (disposition === "queued") {
           setStatus(
             "Capture remains queued. Library has not confirmed the save.",
           );
@@ -459,31 +458,32 @@ export function StandaloneCapture({
     rememberUndoTarget(null);
     try {
       const outcome = await submitCapture(record);
-      if (outcome.requestId && outcome.requestId !== id) {
-        id = outcome.requestId;
+      const transition = interpretCaptureSubmission(outcome);
+      if (transition.requestId !== id) {
+        id = transition.requestId;
         record.requestId = id;
         setDraft((current) => ({ ...current, requestKey: id }));
       }
-      if (outcome.status === "saved") {
+      if (transition.kind === "saved") {
         if (previousRejectedId && previousRejectedId !== id)
           await discardCaptureFromOutbox(previousRejectedId).catch(
             () => undefined,
           );
-        acknowledge(record, outcome.item);
+        acknowledge(record, transition.item);
         setStatus(
           kind === "Review" ? "Added to Review inbox." : "Saved to Library.",
         );
         if (shareDraftId)
           await removeShareDraft(shareDraftId).catch(() => undefined);
       } else {
-        if (outcome.durable) await handOffShare(id).catch(() => undefined);
-        if (outcome.status === "deferred" && outcome.durable) {
-          setStatus(queuedCaptureNotice);
-        } else if (outcome.status === "conflict" && outcome.durable) {
+        if (transition.durable) await handOffShare(id).catch(() => undefined);
+        if (transition.kind === "queued") {
+          setStatus(transition.message);
+        } else if (transition.kind === "conflict") {
           setStatus(
             "The server reports a request conflict. Retry sync after checking the draft.",
           );
-        } else if (outcome.status === "rejected" && outcome.durable) {
+        } else if (transition.kind === "rejected" && transition.durable) {
           const rejected = {
             requestId: id,
             text,
@@ -491,16 +491,16 @@ export function StandaloneCapture({
             kind,
             createdAt: Date.now(),
             status: "rejected" as const,
-            lastError: outcome.message,
+            lastError: transition.message,
           };
           setRejectedDraft(rejected);
           setStatus("Capture was rejected. Edit the draft and save again.");
-          setError(outcome.message + " The draft is still on this device.");
+          setError(transition.message + " The draft is still on this device.");
         } else {
-          const detail = outcome.durable
+          const detail = transition.durable
             ? " The draft is still on this device."
             : " The draft could not be kept on this device.";
-          setError(outcome.message + detail);
+          setError(transition.message + detail);
         }
       }
       await refreshOutbox().catch(() => undefined);
@@ -525,34 +525,13 @@ export function StandaloneCapture({
   async function undoSavedCapture() {
     if (!savedCapture) return;
     try {
-      const response = await fetch(
-        `/api/library/${encodeURIComponent(savedCapture.id)}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            version: savedCapture.version,
-            status: "archived",
-          }),
-        },
+      await archiveCapture(savedCapture.id, savedCapture.version);
+    } catch (caught) {
+      setError(
+        caught instanceof CaptureArchiveConflictError
+          ? "This capture changed elsewhere. Refresh Library before undoing."
+          : "Could not undo this capture. Try again.",
       );
-      if (!response.ok && response.status !== 409) {
-        setError("Could not undo this capture. Try again.");
-        return;
-      }
-      if (response.status === 409) {
-        const payload = (await response.json().catch(() => ({}))) as {
-          item?: { status?: string };
-        };
-        if (payload.item?.status !== "archived") {
-          setError(
-            "This capture changed elsewhere. Refresh Library before undoing.",
-          );
-          return;
-        }
-      }
-    } catch {
-      setError("Could not undo this capture. Try again.");
       return;
     }
     setSavedCapture(null);

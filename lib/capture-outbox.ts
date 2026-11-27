@@ -42,6 +42,11 @@ type CaptureResponse =
   | { status: "saved"; item: CaptureLibraryItem }
   | { status: "conflict" | "deferred" | "rejected"; message: string };
 
+export type CaptureSubmitResult = CaptureResponse & {
+  durable: boolean;
+  requestId: string;
+};
+
 function isLibraryCaptureAcknowledgement(
   value: unknown,
 ): value is CaptureLibraryItem {
@@ -77,6 +82,13 @@ export class CaptureOutboxConflictError extends Error {
   constructor() {
     super("This capture draft already has a different queued payload.");
     this.name = "CaptureOutboxConflictError";
+  }
+}
+
+export class CaptureArchiveConflictError extends Error {
+  constructor() {
+    super("This capture changed elsewhere.");
+    this.name = "CaptureArchiveConflictError";
   }
 }
 
@@ -361,7 +373,9 @@ async function sendCapture(record: CaptureRequest): Promise<CaptureResponse> {
   return { status: retryable ? "deferred" : "rejected", message };
 }
 
-export async function submitCapture(record: CaptureRequest) {
+export async function submitCapture(
+  record: CaptureRequest,
+): Promise<CaptureSubmitResult> {
   let request = record;
   let durable = false;
   try {
@@ -490,4 +504,26 @@ export function syncCaptureOutbox(): Promise<CaptureOutboxSyncResult> {
     syncInFlight = null;
   });
   return syncInFlight;
+}
+
+/**
+ * Archive a saved capture using its current version. A concurrent archive is
+ * considered success when the server confirms that the item is already
+ * archived; every other failed response remains an Undo failure for the UI.
+ */
+export async function archiveCapture(id: string, version = 1): Promise<void> {
+  const response = await fetch(`/api/library/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ version, status: "archived" }),
+  });
+  if (response.ok) return;
+  if (response.status === 409) {
+    const payload = (await response.json().catch(() => ({}))) as {
+      item?: { status?: string };
+    };
+    if (payload.item?.status === "archived") return;
+    throw new CaptureArchiveConflictError();
+  }
+  throw new Error("Capture could not be undone.");
 }
