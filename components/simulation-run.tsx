@@ -1529,7 +1529,7 @@ export function SimulationRun({ runId }: { runId: string }) {
             : "Draft only"}
         </p>
         <p className="simulation-muted">
-          Capabilities Â·{" "}
+          Capabilities ·{" "}
           {Array.isArray(scope.capabilityIds)
             ? scope.capabilityIds.map(capabilityLabel).join(", ") || "None"
             : "Not recorded"}
@@ -1592,6 +1592,12 @@ export function SimulationRun({ runId }: { runId: string }) {
             <strong>Quest notes</strong>
             <pre>{scope.questNotes}</pre>
           </div>
+        )}
+        {scope.priorArtifact && (
+          <details className="simulation-context-preview">
+            <summary>Previous draft supplied</summary>
+            <pre>{scope.priorArtifact.body}</pre>
+          </details>
         )}
         {scope.items.length > 0 && !provenance?.sources.length && (
           <div className="simulation-context-preview">
