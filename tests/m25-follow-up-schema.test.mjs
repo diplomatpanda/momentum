@@ -203,7 +203,7 @@ test(
                '2026-12-01', 'completed', NULL,
                '2026-11-23T12:00:00.000Z', NULL, NULL
              ), '2026-11-23T12:00:00.000Z',
-             '2026-11-23T12:00:00.000Z', CURRENT_DATE, '2026-11-23T12:00:00.000Z')
+             '2026-11-23T12:00:00.000Z', m25_follow_up_date(transaction_timestamp(), 'UTC'), '2026-11-23T12:00:00.000Z')
         `;
         await tx`
           UPDATE person_interactions
@@ -249,7 +249,7 @@ test(
               (${randomUUID()}, 'local', ${otherPersonId},
                ${created.interaction.id}, ${randomUUID()}, 'complete', 3, 4,
                'pending', 'completed', ${"c".repeat(64)}, ${"d".repeat(64)},
-               now(), now(), CURRENT_DATE, now())
+               now(), now(), m25_follow_up_date(transaction_timestamp(), 'UTC'), now())
           `,
         (error) => {
           assert.equal(error.code, "23503");
