@@ -61,12 +61,56 @@ test("Review commands replay, fence stale decisions, and preserve canonical outp
     });
     expect(await repeat.json()).toEqual(await decisions[success].json());
 
-    const reviewed = await item();
+    async function roundTripThroughLibrary(expectedState: "kept" | "deferred") {
+      const before = await item();
+      if (before.state !== expectedState) {
+        const decision = await request.post(commandPath, {
+          data: {
+            requestId: randomUUID(),
+            itemId: reviewId,
+            itemVersion: before.version,
+            action: expectedState === "kept" ? "keep" : "defer",
+          },
+        });
+        expect(decision.ok()).toBe(true);
+      }
+      const decided = await item();
+      expect(decided.state).toBe(expectedState);
+      const libraryPath = `/api/library/${decided.contentItemId}`;
+      const archivedResponse = await request.patch(libraryPath, {
+        data: { version: decided.itemVersion, status: "archived" },
+      });
+      expect(archivedResponse.ok()).toBe(true);
+      const archived = await item();
+      expect(archived).toMatchObject({
+        state: "deleted",
+        itemStatus: "archived",
+        archivedFromState: expectedState,
+      });
+      const staleRestore = await request.patch(libraryPath, {
+        data: { version: decided.itemVersion, status: "active" },
+      });
+      expect(staleRestore.status()).toBe(409);
+      const restoredResponse = await request.patch(libraryPath, {
+        data: { version: archived.itemVersion, status: "active" },
+      });
+      expect(restoredResponse.ok()).toBe(true);
+      expect(await item()).toMatchObject({
+        state: expectedState,
+        itemStatus: "active",
+        archivedFromState: null,
+      });
+    }
+
+    await roundTripThroughLibrary("deferred");
+    await roundTripThroughLibrary("kept");
+
+    const replayedReviewed = await item();
     const taskTitle = `Task made from ${title}`;
     const convert = {
       requestId: randomUUID(),
       itemId: reviewId,
-      itemVersion: reviewed.version,
+      itemVersion: replayedReviewed.version,
       action: "convert",
       targetKind: "quest",
       title: taskTitle,

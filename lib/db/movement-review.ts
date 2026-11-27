@@ -213,6 +213,66 @@ async function ensureReviewCollection(tx: Sql) {
   return id;
 }
 
+type MovementReviewState = "pending" | "kept" | "deferred";
+
+function stateFromMemberDecision(value: unknown): MovementReviewState {
+  return value === "accepted"
+    ? "kept"
+    : value === "deferred"
+      ? "deferred"
+      : "pending";
+}
+
+async function transitionMovementReviewArchiveInTransaction(
+  tx: Sql,
+  input: {
+    contentItemId: string;
+    contentVersion: number;
+    status: "active" | "archived";
+    useLegacyMemberDecision: boolean;
+    now: string;
+  },
+) {
+  const { contentItemId, contentVersion, status, now } = input;
+  const archived = status === "archived";
+  const [content] = await tx`UPDATE content_items
+    SET status=${status},archived_at=${archived ? now : null},
+        updated_at=${now},version=version+1
+    WHERE owner_key=${OWNER} AND id=${contentItemId} AND version=${contentVersion}
+    RETURNING *`;
+  if (!content) return null;
+
+  const [review] = await tx`SELECT state,archived_from_state
+    FROM movement_review_items
+    WHERE owner_key=${OWNER} AND content_item_id=${contentItemId}
+    FOR UPDATE`;
+  const [member] = input.useLegacyMemberDecision
+    ? await tx`SELECT decision FROM review_collection_members
+      WHERE owner_key=${OWNER} AND item_id=${contentItemId}
+        AND collection_id=(SELECT id FROM review_collections
+          WHERE owner_key=${OWNER} AND request_id=${REVIEW_COLLECTION_REQUEST_ID}
+            AND status='active' LIMIT 1)
+      FOR UPDATE`
+    : [];
+  const restoredState =
+    review?.archived_from_state ?? stateFromMemberDecision(member?.decision);
+  const archivedFromState =
+    review && review.state !== "deleted" ? review.state : restoredState;
+  const state = archived ? "deleted" : restoredState;
+  await tx`UPDATE movement_review_items SET state=${state},
+    archived_from_state=${archived ? archivedFromState : null},archived_at=${archived ? now : null},
+    version=version+1,updated_at=${now}
+    WHERE owner_key=${OWNER} AND content_item_id=${contentItemId}`;
+  await tx`UPDATE review_collection_members SET member_status=${archived ? "removed" : "active"},
+    item_status=${status},item_version=${Number(content.version)},
+    decision=CASE WHEN ${archived} THEN
+      CASE WHEN ${input.useLegacyMemberDecision} THEN ${member?.decision ?? "pending"} ELSE decision END
+      ELSE ${state === "kept" ? "accepted" : state === "deferred" ? "deferred" : "pending"} END,
+    version=version+1,updated_at=${now}
+    WHERE owner_key=${OWNER} AND item_id=${contentItemId}`;
+  return { item: mapContentItem(content), reviewState: state };
+}
+
 export type MovementReviewImportInput = {
   requestId: string;
   sourceId: string;
@@ -498,33 +558,36 @@ export async function dispatchMovementReviewAction(input: {
         });
       }
     }
-    const nextState =
-      input.action === "delete"
-        ? "deleted"
-        : input.action === "restore"
-          ? current.state === "deleted"
-            ? (current.archivedFromState ?? "pending")
-            : current.state
-          : input.action === "keep"
-            ? "kept"
-            : input.action === "defer"
-              ? "deferred"
-              : input.action === "convert"
-                ? "kept"
-                : current.state;
-    const archivedAt =
-      input.action === "delete"
-        ? now
-        : input.action === "restore"
-          ? null
-          : undefined;
-    await tx`UPDATE movement_review_items SET state=${nextState}, archived_from_state=CASE WHEN ${input.action}='restore' THEN NULL WHEN ${input.action}='delete' THEN state ELSE archived_from_state END, archived_at=${archivedAt === undefined ? (current.state === "deleted" ? now : null) : archivedAt}, version=version+1, updated_at=${now} WHERE id=${current.id} AND owner_key=${OWNER}`;
-    if (input.action === "delete")
-      await tx`UPDATE content_items SET status='archived',archived_at=${now},updated_at=${now},version=version+1 WHERE id=${current.contentItemId} AND owner_key=${OWNER}`;
-    if (input.action === "restore")
-      await tx`UPDATE content_items SET status='active',archived_at=NULL,updated_at=${now},version=version+1 WHERE id=${current.contentItemId} AND owner_key=${OWNER}`;
-    await tx`UPDATE review_collection_members SET member_status=${input.action === "delete" ? "removed" : "active"},item_status=${input.action === "delete" ? "archived" : "active"},item_version=CASE WHEN ${input.action} IN ('delete','restore') THEN ${current.itemVersion + 1} ELSE item_version END,decision=CASE WHEN ${input.action}='delete' THEN decision
-      ELSE ${nextState === "kept" ? "accepted" : nextState === "deferred" ? "deferred" : "pending"} END,decision_at=CASE WHEN ${input.action} IN ('keep','defer','convert') THEN ${now} ELSE decision_at END,version=version+1,updated_at=${now} WHERE owner_key=${OWNER} AND item_id=${current.contentItemId}`;
+    let nextState: "pending" | "kept" | "deferred" | "deleted";
+    if (input.action === "delete" || input.action === "restore") {
+      const transition = await transitionMovementReviewArchiveInTransaction(
+        tx,
+        {
+          contentItemId: current.contentItemId,
+          contentVersion: current.itemVersion,
+          useLegacyMemberDecision: false,
+          status: input.action === "delete" ? "archived" : "active",
+          now,
+        },
+      );
+      if (!transition)
+        throw new WorkspaceError(
+          "This review item changed. Reload before acting.",
+          409,
+        );
+      nextState = transition.reviewState;
+    } else {
+      nextState =
+        input.action === "keep"
+          ? "kept"
+          : input.action === "defer"
+            ? "deferred"
+            : input.action === "convert"
+              ? "kept"
+              : current.state;
+      await tx`UPDATE movement_review_items SET state=${nextState}, archived_from_state=archived_from_state, archived_at=${current.state === "deleted" ? now : null}, version=version+1, updated_at=${now} WHERE id=${current.id} AND owner_key=${OWNER}`;
+      await tx`UPDATE review_collection_members SET member_status='active',item_status='active',item_version=CASE WHEN ${input.action} IN ('delete','restore') THEN ${current.itemVersion + 1} ELSE item_version END,decision=${nextState === "kept" ? "accepted" : nextState === "deferred" ? "deferred" : "pending"},decision_at=CASE WHEN ${input.action} IN ('keep','defer','convert') THEN ${now} ELSE decision_at END,version=version+1,updated_at=${now} WHERE owner_key=${OWNER} AND item_id=${current.contentItemId}`;
+    }
     const result = {
       itemId: current.id,
       action: input.action,
@@ -756,34 +819,30 @@ export async function setMovementReviewLibraryStatus(
         reason: "This Review item is beyond its restoration window.",
       };
     const now = new Date().toISOString();
-    const updated =
-      await tx`UPDATE content_items SET status=${status}, archived_at=${status === "archived" ? now : null}, updated_at=${now}, version=version+1 WHERE owner_key=${OWNER} AND id=${contentItemId} AND version=${contentVersion} RETURNING *`;
-    if (!updated[0])
+    if (String(current.kind) !== "Review") {
+      const updated =
+        await tx`UPDATE content_items SET status=${status}, archived_at=${status === "archived" ? now : null}, updated_at=${now}, version=version+1 WHERE owner_key=${OWNER} AND id=${contentItemId} AND version=${contentVersion} RETURNING *`;
+      if (!updated[0])
+        return {
+          item: mapContentItem(current),
+          conflict: true as const,
+          reason: "This library item changed. Review the current version.",
+        };
+      return { item: mapContentItem(updated[0]), conflict: false as const };
+    }
+    const transition = await transitionMovementReviewArchiveInTransaction(tx, {
+      contentItemId,
+      contentVersion,
+      status,
+      useLegacyMemberDecision: true,
+      now,
+    });
+    if (!transition)
       return {
         item: mapContentItem(current),
         conflict: true as const,
         reason: "This library item changed. Review the current version.",
       };
-    if (String(current.kind) === "Review") {
-      const review =
-        await tx`SELECT state,archived_from_state FROM movement_review_items WHERE owner_key=${OWNER} AND content_item_id=${contentItemId} FOR UPDATE`;
-      const member =
-        await tx`SELECT decision FROM review_collection_members WHERE owner_key=${OWNER} AND item_id=${contentItemId} AND collection_id=(SELECT id FROM review_collections WHERE owner_key=${OWNER} AND request_id=${REVIEW_COLLECTION_REQUEST_ID} AND status='active' LIMIT 1) FOR UPDATE`;
-      const restoredState =
-        review[0]?.archived_from_state ??
-        (member[0]?.decision === "accepted"
-          ? "kept"
-          : member[0]?.decision === "deferred"
-            ? "deferred"
-            : "pending");
-      const archiveFromState = ["pending", "kept", "deferred"].includes(
-        asText(review[0]?.state),
-      )
-        ? asText(review[0]?.state)
-        : restoredState;
-      await tx`UPDATE movement_review_items SET state=${status === "archived" ? "deleted" : restoredState},archived_from_state=${status === "archived" ? archiveFromState : null},archived_at=${status === "archived" ? now : null},version=version+1,updated_at=${now} WHERE owner_key=${OWNER} AND content_item_id=${contentItemId}`;
-      await tx`UPDATE review_collection_members SET member_status=${status === "archived" ? "removed" : "active"},item_status=${status},decision=${status === "active" ? (restoredState === "kept" ? "accepted" : restoredState === "deferred" ? "deferred" : "pending") : (member[0]?.decision ?? "pending")},item_version=${Number(current.version) + 1},updated_at=${now},version=version+1 WHERE owner_key=${OWNER} AND item_id=${contentItemId}`;
-    }
-    return { item: mapContentItem(updated[0]), conflict: false as const };
+    return { item: transition.item, conflict: false as const };
   });
 }
