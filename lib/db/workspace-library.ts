@@ -1,3 +1,4 @@
+import { decideDiscoverItem } from "./discover";
 import { getDb } from "./client";
 import { WorkspaceError } from "../workspace";
 import { recordProjectEvent } from "./project-events";
@@ -202,14 +203,9 @@ export async function convertLibraryItemToQuest(input: {
       );
     const existing =
       await tx`SELECT * FROM quests WHERE source_item_id=${input.itemId} FOR UPDATE`;
-    if (existing[0]) {
-      if (input.markDiscoverKept) {
-        await tx`INSERT INTO library_discover_decisions (item_id, decision, skipped_until, updated_at)
-          VALUES (${input.itemId},'kept',NULL,now())
-          ON CONFLICT (item_id) DO UPDATE SET decision='kept', skipped_until=NULL, updated_at=now()`;
-      }
-      return { quest: mapQuestRow(existing[0]), created: false };
-    }
+    if (input.markDiscoverKept && item.status === "active")
+      await decideDiscoverItem(input.itemId, "kept", tx);
+    if (existing[0]) return { quest: mapQuestRow(existing[0]), created: false };
     if (item.status === "archived")
       throw new WorkspaceError(
         "Restore the Library item before making a quest.",
@@ -237,11 +233,6 @@ export async function convertLibraryItemToQuest(input: {
         title: input.title,
         projectId: null,
       });
-    }
-    if (input.markDiscoverKept) {
-      await tx`INSERT INTO library_discover_decisions (item_id, decision, skipped_until, updated_at)
-        VALUES (${input.itemId},'kept',NULL,now())
-        ON CONFLICT (item_id) DO UPDATE SET decision='kept', skipped_until=NULL, updated_at=now()`;
     }
     return { quest: mapQuestRow(rows[0]), created: true };
   });

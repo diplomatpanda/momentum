@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { readableLibraryExcerpt } from "../lib/library-text";
+import { SourceQuestForm, type SourceQuestProject } from "./source-quest-form";
 import { SuccessToast, useSuccessToast } from "./success-toast";
 
 type DiscoverItem = {
@@ -21,6 +22,9 @@ type DiscoverItem = {
 export function LibraryDiscover() {
   const router = useRouter();
   const [item, setItem] = useState<DiscoverItem | null>(null);
+  const [projects, setProjects] = useState<SourceQuestProject[]>([]);
+  const [questOpener, setQuestOpener] = useState<HTMLElement | null>(null);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -34,7 +38,13 @@ export function LibraryDiscover() {
         cache: "no-store",
       });
       if (!response.ok) throw new Error();
-      setItem(((await response.json()) as { item: DiscoverItem | null }).item);
+      const result = (await response.json()) as {
+        item: DiscoverItem | null;
+        projects?: SourceQuestProject[];
+      };
+      setItem(result.item);
+      setProjects(result.projects ?? []);
+      setNeedsRefresh(false);
     } catch {
       setMessage("Discover is unavailable. Try again in a moment.");
     } finally {
@@ -47,7 +57,7 @@ export function LibraryDiscover() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  async function action(name: "archive" | "quest" | "kept" | "skipped") {
+  async function action(name: "archive" | "kept" | "skipped") {
     if (!item || pending) return;
     setPending(true);
     setMessage(null);
@@ -64,24 +74,21 @@ export function LibraryDiscover() {
       });
       const result = (await response.json()) as {
         item: DiscoverItem | null;
-        quest?: { id: string };
         error?: string;
       };
-      if (!response.ok)
+      if (!response.ok) {
+        if (response.status === 409) setNeedsRefresh(true);
         throw new Error(result.error ?? "That action could not be saved.");
-      setItem(result.item);
-      if (result.quest)
-        router.push(`/quests/${encodeURIComponent(result.quest.id)}`);
-      else {
-        showSuccess(
-          name === "archive"
-            ? "Archived."
-            : name === "kept"
-              ? "Kept."
-              : "Skipped.",
-        );
-        router.refresh();
       }
+      setItem(result.item);
+      showSuccess(
+        name === "archive"
+          ? "Archived."
+          : name === "kept"
+            ? "Kept."
+            : "Skipped.",
+      );
+      router.refresh();
     } catch (error) {
       setMessage(
         error instanceof Error
@@ -128,7 +135,7 @@ export function LibraryDiscover() {
                 className="secondary-button"
                 type="button"
                 onClick={() => void action("kept")}
-                disabled={pending}
+                disabled={pending || needsRefresh}
               >
                 Keep
               </button>
@@ -136,31 +143,33 @@ export function LibraryDiscover() {
                 className="secondary-button"
                 type="button"
                 onClick={() => void action("skipped")}
-                disabled={pending}
+                disabled={pending || needsRefresh}
               >
                 Skip 7 days
               </button>
-              <details className="discover-more-actions">
-                <summary>More actions</summary>
-                <div>
-                  <button
-                    className="secondary-button"
-                    type="button"
-                    onClick={() => void action("archive")}
-                    disabled={pending}
-                  >
-                    Archive
-                  </button>
-                  <button
-                    className="secondary-button"
-                    type="button"
-                    onClick={() => void action("quest")}
-                    disabled={pending}
-                  >
-                    Create quest
-                  </button>
-                </div>
-              </details>
+              {item.kind !== "Review" && (
+                <details className="discover-more-actions">
+                  <summary>More actions</summary>
+                  <div>
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      onClick={() => void action("archive")}
+                      disabled={pending || needsRefresh}
+                    >
+                      Archive
+                    </button>
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      onClick={(event) => setQuestOpener(event.currentTarget)}
+                      disabled={pending || needsRefresh}
+                    >
+                      Create quest
+                    </button>
+                  </div>
+                </details>
+              )}
             </div>
           </>
         ) : (
@@ -168,6 +177,24 @@ export function LibraryDiscover() {
             No suggestions yet. Capture a note or link to give Discover a
             thread.
           </p>
+        )}
+        {item && questOpener && (
+          <SourceQuestForm
+            sourceItem={item}
+            projects={projects}
+            discoverVersion={item.version}
+            opener={questOpener}
+            onClose={() => setQuestOpener(null)}
+          />
+        )}
+        {needsRefresh && (
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => void load()}
+          >
+            Refresh suggestion
+          </button>
         )}
         {message && (
           <p role="alert" className="form-note">

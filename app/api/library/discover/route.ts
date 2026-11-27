@@ -10,14 +10,21 @@ import {
   getContentItem,
   setContentItemStatus,
 } from "../../../../lib/db/library";
-import { convertLibraryItemToQuest } from "../../../../lib/db/workspace-library";
+import {
+  convertLibraryItemToQuest,
+  getLibraryProjectOptions,
+} from "../../../../lib/db/workspace-library";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
+    const [item, projects] = await Promise.all([
+      getCurrentDiscoverItem(),
+      getLibraryProjectOptions(),
+    ]);
     return Response.json(
-      { item: await getCurrentDiscoverItem() },
+      { item, projects },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {
@@ -72,7 +79,7 @@ export async function POST(request: Request) {
     if (action === "archive") {
       if (payload.version === undefined)
         return Response.json(
-          { error: "Provide the current Library item version." },
+          { error: "Reload Discover before archiving this item." },
           { status: 409 },
         );
       const archived = await setContentItemStatus(

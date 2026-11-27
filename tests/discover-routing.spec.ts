@@ -23,6 +23,9 @@ test("Discover routes Review captures to Movement Review", async ({ page }) => {
   });
 
   await page.goto("/library?view=discover");
+  await expect(page.getByRole("button", { name: "Create quest" })).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole("link", { name: "Open review item" }),
   ).toHaveAttribute(

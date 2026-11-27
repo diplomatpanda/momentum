@@ -20,6 +20,10 @@ export async function POST(
     typeof payload.title !== "string" ||
     !payload.title.trim() ||
     payload.title.length > 200 ||
+    (payload.fromDiscover !== undefined &&
+      typeof payload.fromDiscover !== "boolean") ||
+    (payload.fromDiscover === true &&
+      (!Number.isSafeInteger(payload.version) || payload.version < 1)) ||
     (payload.projectId !== undefined &&
       payload.projectId !== null &&
       !isItemId(payload.projectId))
@@ -33,6 +37,9 @@ export async function POST(
       itemId: id,
       title: payload.title.trim(),
       projectId: payload.projectId ?? null,
+      ...(payload.fromDiscover === true
+        ? { expectedVersion: payload.version, markDiscoverKept: true }
+        : {}),
     });
     return Response.json(
       { quest: result.quest },

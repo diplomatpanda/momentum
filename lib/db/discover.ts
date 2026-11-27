@@ -84,8 +84,8 @@ async function selectDiscoverItem(tx: SqlExecutor, projectId: string | null) {
 export async function decideDiscoverItem(
   itemId: string,
   decision: "kept" | "skipped",
+  sql: SqlExecutor = getDb().sql,
 ) {
-  const { sql } = getDb();
   await sql`INSERT INTO library_discover_decisions (item_id, decision, skipped_until, updated_at)
     SELECT id,${decision},CASE WHEN ${decision}='skipped' THEN now()+interval '7 days' END,now()
     FROM content_items WHERE id=${itemId} AND status='active'
