@@ -6,6 +6,11 @@ import {
   type CaptureOutboxSyncResult,
 } from "../lib/capture-outbox";
 import { syncTaskOutbox } from "../lib/task-outbox";
+import { syncWorkspaceCaptureOutbox } from "../lib/workspace-capture-outbox";
+import {
+  libraryCaptureReceipt,
+  type QuickCaptureReceipt,
+} from "../lib/quick-capture";
 
 import { clearQuickCaptureDraft } from "../lib/quick-capture-draft";
 
@@ -14,6 +19,9 @@ export function useCaptureSync(
   refreshLibrary: () => Promise<unknown>,
 ) {
   const [result, setResult] = useState<CaptureOutboxSyncResult | null>(null);
+  const [replay, setReplay] = useState<{
+    acknowledged: { requestId: string; receipt: QuickCaptureReceipt }[];
+  } | null>(null);
   const sync = useCallback(async () => {
     const next = await syncCaptureOutbox();
     for (const { record } of next.acknowledged)
@@ -22,18 +30,57 @@ export function useCaptureSync(
     return next;
   }, []);
 
+  const drain = useCallback(async () => {
+    const [library, tasks, workspace] = await Promise.allSettled([
+      sync(),
+      syncTaskOutbox(),
+      syncWorkspaceCaptureOutbox(),
+    ]);
+    const acknowledged: NonNullable<typeof replay>["acknowledged"] = [];
+    if (library.status === "fulfilled") {
+      for (const { record, item } of library.value.acknowledged) {
+        if (record.quickCapture)
+          acknowledged.push({
+            requestId: record.requestId,
+            receipt: libraryCaptureReceipt(item),
+          });
+      }
+    }
+    if (tasks.status === "fulfilled") {
+      for (const { record, task } of tasks.value.acknowledged) {
+        if (record.quickCapture) {
+          clearQuickCaptureDraft(record.requestId);
+          acknowledged.push({
+            requestId: record.requestId,
+            receipt: { type: "task", id: task.id },
+          });
+        }
+      }
+    }
+    if (workspace.status === "fulfilled") {
+      for (const { record, entity } of workspace.value.acknowledged) {
+        clearQuickCaptureDraft(record.requestId);
+        acknowledged.push({
+          requestId: record.requestId,
+          receipt: { type: record.type, id: entity.id },
+        });
+      }
+    }
+    setReplay({ acknowledged });
+  }, [sync]);
+
   useEffect(() => {
     if (!enabled) return;
-    const drain = () => {
-      if (navigator.onLine)
-        void sync()
-          .then(() => syncTaskOutbox())
-          .catch(() => undefined);
+    const whenOnline = () => {
+      if (navigator.onLine) void drain();
     };
-    drain();
-    window.addEventListener("online", drain);
-    return () => window.removeEventListener("online", drain);
-  }, [enabled, sync]);
+    const initial = window.setTimeout(whenOnline, 0);
+    window.addEventListener("online", whenOnline);
+    return () => {
+      window.clearTimeout(initial);
+      window.removeEventListener("online", whenOnline);
+    };
+  }, [enabled, drain]);
 
   useEffect(() => {
     if (enabled && result?.acknowledged.length) {
@@ -41,5 +88,5 @@ export function useCaptureSync(
     }
   }, [enabled, result, refreshLibrary]);
 
-  return { result, sync };
+  return { result, sync, replay, drain };
 }

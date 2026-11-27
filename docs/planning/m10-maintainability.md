@@ -1,5 +1,9 @@
 # M10 — Maintainable capture and workspace code
 
+Quick Capture accepts Task, Note, Review, Project, and Quest. The action fixes
+the type and payload before the request is sent. Reconnect tests verify that
+each capture is saved once and that an acknowledgement leaves newer drafts intact.
+
 ## Outcome
 
 The highest-risk maintenance work is chosen from repository evidence and

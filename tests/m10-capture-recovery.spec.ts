@@ -288,7 +288,7 @@ test.describe("M10 capture recovery", () => {
     await page.getByRole("button", { name: "Capture", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
     const input = dialog.getByLabel("What did you find?");
-    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    const save = dialog.getByRole("button", { name: "Note", exact: true });
     await input.fill("Original draft");
     await save.click();
     await expect(dialog.getByRole("alert")).toContainText("Edit the draft");
@@ -298,7 +298,8 @@ test.describe("M10 capture recovery", () => {
     expect(writes).toHaveLength(1);
     await input.fill("Edited draft");
     await save.click();
-    await expect(dialog.getByRole("alert")).toContainText(
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
     );
     expect(await outboxRecords(page)).toMatchObject([
@@ -387,18 +388,26 @@ test.describe("M10 capture recovery", () => {
       .click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
     const input = dialog.getByLabel("What did you find?");
-    const save = dialog.getByRole("button", { name: "Save", exact: true });
+    const save = dialog.getByRole("button", { name: "Note", exact: true });
     await input.fill("Quick Capture draft");
     await save.click();
-    await expect(dialog.getByRole("alert")).toContainText(
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
     );
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await expect(dialog.getByRole("status")).toContainText(
-      "Saved queued capture to Library",
-    );
-    await expect(input).toHaveValue("");
-    await expect(save).toBeDisabled();
+    await expect(
+      page.getByRole("link", { name: "Open saved item" }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Capture", exact: true })
+      .first()
+      .click();
+    const freshDialog = page.getByRole("dialog", { name: "Quick capture" });
+    await expect(freshDialog.getByLabel("What did you find?")).toHaveValue("");
+    await expect(
+      freshDialog.getByRole("button", { name: "Note", exact: true }),
+    ).toBeDisabled();
     expect(posts).toBe(2);
   });
 

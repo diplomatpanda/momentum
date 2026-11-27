@@ -10,7 +10,7 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 ## Try a saved capture
 
-Open Capture, enter raw text or a URL, and optionally add context. After the save confirmation, open Library or Search from a second browser on the LAN. Opening the item gives it a shareable local detail URL. Undo on the saving page archives that capture and removes it from active results. Open a saved item to edit its title, note text, or context. Edits save as you type. Use **Archive** to move the item to the **Archived** tab, where you can reopen and restore it.
+Open Capture, enter text or a URL, and add optional context. Choose **Task**, **Note**, **Review**, **Project**, or **Quest** to save. A standalone URL saved with **Note** becomes a Library link. Each action queues on this device when offline and syncs when Momentum reconnects. The confirmation links to the saved record. Undo for a new Library capture archives it. Open an item in Library to edit or archive it.
 
 ## Search and tag saved items
 
@@ -78,7 +78,7 @@ On the private HTTPS address, open a project or task and choose **Pin for offlin
 
 Open **Quests** to switch between the Task board, quest groups, projects, and Portfolio. Each task and quest can link to its own project. Open a quest to add or remove tasks and see how many are done. Add prerequisites on a task to see what needs to finish first.
 
-Use **Capture → New task** to record a task with optional notes. If you are offline, the task stays queued on this device until Momentum can confirm it was saved. Use **Make task** on a Library item to create a task with a source link.
+Use **Capture → Task** to record a task. The first line supplies the title, and extra lines and optional context become notes. Use **Make task** on a Library item to create a task with a source link.
 
 Use **Edit week** on Hideout to add, reorder, and carry forward tasks and quests, then save the list. On Hideout, select **Done** on a task or expand a quest to work through its member tasks. Expand a companion card to review its proposal or result.
 

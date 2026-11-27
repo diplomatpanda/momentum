@@ -14,13 +14,12 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { SuccessToast, useSuccessToast } from "./success-toast";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useFixtureData } from "./fixture-data";
 import type { FixtureData } from "../lib/gallery-data";
 import type { UnifiedSearchResponse, SearchType } from "../lib/search";
 import type { LibraryCardPage } from "../lib/library-cards";
-import type { CaptureKind, LibraryContentKind } from "../lib/library-kinds";
+import type { LibraryContentKind } from "../lib/library-kinds";
 import {
   createContext,
   FormEvent,
@@ -35,39 +34,15 @@ import {
 } from "react";
 import { RecordContent, WorkshopContent } from "./screens";
 import { LiveWorkshopContent } from "./live-workshop";
+import { Dialog } from "./camp-dialog";
+import { QuickCapture } from "./quick-capture";
 import {
-  archiveCapture,
   createCaptureRequestId,
-  discardCaptureFromOutbox,
-  submitCapture,
   type CaptureLibraryItem,
   type CaptureOutboxSyncResult,
 } from "../lib/capture-outbox";
-import {
-  captureAcknowledgement,
-  captureSyncDisposition,
-  interpretCaptureSubmission,
-} from "../lib/capture-transition";
-import { captureSizeError } from "../lib/capture-contract";
 import { useCaptureSync } from "./use-capture-sync";
 import { notifyLibraryCardsChanged } from "../lib/library-cards";
-
-class CaptureSaveError extends Error {
-  constructor(
-    message: string,
-    readonly requestId: string,
-    readonly rejected: boolean,
-  ) {
-    super(message);
-  }
-}
-
-import {
-  clearQuickCaptureDraft,
-  readQuickCaptureDraft,
-  writeQuickCaptureDraft,
-  type QuickCaptureDraft,
-} from "../lib/quick-capture-draft";
 
 export type Capture = {
   id: string;
@@ -88,6 +63,7 @@ function toCapture(row: CaptureLibraryItem): Capture {
     version: row.version,
   };
 }
+
 export type RecordKind = "quest" | "agent" | "item" | "project";
 
 export type SearchFixture = {
@@ -165,13 +141,7 @@ type CampContextValue = {
   refreshCaptures: () => Promise<Capture[]>;
   captureSyncResult: CaptureOutboxSyncResult | null;
   syncQueuedCaptures: () => Promise<CaptureOutboxSyncResult>;
-  persistCapture: (
-    text: string,
-    context?: string,
-    requestId?: string,
-    kind?: CaptureKind,
-    originRequestId?: string,
-  ) => Promise<Capture>;
+  persistCapture: (text: string, context?: string) => Capture;
   openCapture: () => void;
   openSearch: () => void;
   showRecord: (kind: RecordKind, id: string) => void;
@@ -315,8 +285,11 @@ export function CampProvider({
     if (!galleryRoute) notifyLibraryCardsChanged();
     return [];
   }, [galleryRoute]);
-  const { result: captureSyncResult, sync: syncQueuedCaptures } =
-    useCaptureSync(!galleryRoute, refreshCaptures);
+  const {
+    result: captureSyncResult,
+    sync: syncQueuedCaptures,
+    replay,
+  } = useCaptureSync(!galleryRoute, refreshCaptures);
   const openOverlay = useCallback(
     (next: Overlay) => {
       if (overlay?.type === "capture" && overlay.historyId) {
@@ -364,47 +337,9 @@ export function CampProvider({
       refreshCaptures,
       captureSyncResult,
       syncQueuedCaptures,
-      persistCapture: async (
-        text,
-        context,
-        idempotencyKey,
-        kind,
-        originRequestId,
-      ) => {
-        if (galleryRoute) {
-          const capture = { id: `capture-${Date.now()}`, text, context };
-          setCaptures((items) => [capture, ...items]);
-          return capture;
-        }
-        const captureRequestId = idempotencyKey ?? createCaptureRequestId();
-        const outcome = await submitCapture({
-          requestId: captureRequestId,
-          originRequestId,
-          text,
-          context,
-          kind,
-        });
-        const transition = interpretCaptureSubmission(outcome);
-        if (transition.kind !== "saved") {
-          const detail =
-            transition.kind === "queued"
-              ? ""
-              : transition.durable
-                ? " Your draft is still on this device."
-                : " The draft could not be kept on this device.";
-          throw new CaptureSaveError(
-            transition.message + detail,
-            transition.requestId || captureRequestId,
-            outcome.status === "rejected",
-          );
-        }
-        const capture = toCapture(transition.item);
-        setCaptures((items) =>
-          galleryRoute
-            ? [capture, ...items.filter((item) => item.id !== capture.id)]
-            : [capture],
-        );
-        notifyLibraryCardsChanged();
+      persistCapture: (text, context) => {
+        const capture = { id: `capture-${Date.now()}`, text, context };
+        setCaptures((items) => [capture, ...items]);
         return capture;
       },
       openCapture: () => openOverlay({ type: "capture" }),
@@ -414,11 +349,7 @@ export function CampProvider({
       openCompanionWorkshop: (agentId, agentName) =>
         openOverlay({ type: "workshop", agentId, agentName }),
       undoCapture: async (capture) => {
-        if (!galleryRoute) {
-          await archiveCapture(capture.id, capture.version ?? 1);
-        }
         setCaptures((items) => items.filter((item) => item.id !== capture.id));
-        notifyLibraryCardsChanged();
       },
       offlineReconnected,
       reconnectOffline: () => setOfflineReconnected(true),
@@ -437,6 +368,15 @@ export function CampProvider({
   return (
     <CampContext.Provider value={value}>
       {children}
+      {!galleryRoute && (
+        <QuickCapture
+          open={overlay?.type === "capture"}
+          opener={opener}
+          onClose={closeOverlay}
+          replay={replay}
+          librarySync={captureSyncResult}
+        />
+      )}
       {!(workspaceOnly && galleryRoute) && (
         <OverlayLayer
           overlay={overlay}
@@ -471,42 +411,21 @@ function OverlayLayer({
     offlineReconnected,
     reconnectOffline,
   } = useCamp();
-  const router = useRouter();
   const [undoError, setUndoError] = useState(false);
-  const [captureSuccess, showCaptureSuccess] = useSuccessToast();
   const [captureReceipt, setCaptureReceipt] = useState<Capture | null>(null);
-  if (!overlay && !captureReceipt && !captureSuccess) return null;
+  if (!overlay && !captureReceipt) return null;
   return (
     <>
-      {overlay?.type === "capture" && (
-        <CaptureDialog
+      {gallery && overlay?.type === "capture" && (
+        <DemoCaptureDialog
           opener={opener}
           onClose={onClose}
           offlineDemo={offlineDemo}
           reconnected={offlineReconnected}
           onReconnect={reconnectOffline}
-          onSave={async (
-            text,
-            context,
-            idempotencyKey,
-            kind,
-            originRequestId,
-          ) => {
-            const capture = await persistCapture(
-              text,
-              context,
-              idempotencyKey,
-              kind,
-              originRequestId,
-            );
+          onSave={(text, context) => {
             setUndoError(false);
-            setCaptureReceipt(capture);
-            if (!gallery)
-              showCaptureSuccess(
-                capture.kind === "Review"
-                  ? "Added to Review inbox"
-                  : "Saved to Library",
-              );
+            setCaptureReceipt(persistCapture(text, context));
           }}
         />
       )}
@@ -547,45 +466,28 @@ function OverlayLayer({
           )}
         </Dialog>
       )}
-      {!gallery && captureSuccess && <SuccessToast message={captureSuccess} />}
       {captureReceipt && (
-        <div className="toast" role={gallery ? "status" : undefined}>
-          {undoError && <span role="alert">Could not undo. Try again.</span>}
-          {gallery && !undoError && (
+        <div className="toast" role="status">
+          {undoError ? (
+            <span role="alert">Could not undo. Try again.</span>
+          ) : (
             <span>Added to demo Library. Clears on reload.</span>
           )}
-          {!gallery && (
-            <Link
-              className="toast-undo"
-              href={
-                captureReceipt.kind === "Review"
-                  ? `/movement/review?item=${encodeURIComponent(captureReceipt.id)}`
-                  : `/library/${encodeURIComponent(captureReceipt.id)}`
-              }
-            >
-              {captureReceipt.kind === "Review"
-                ? "Open review item"
-                : "Open saved item"}
-            </Link>
-          )}
-          {(gallery || captureReceipt.version === 1) && (
-            <button
-              type="button"
-              className="toast-undo"
-              onClick={() => {
-                void undoCapture(captureReceipt)
-                  .then(() => {
-                    setCaptureReceipt((current) =>
-                      current?.id === captureReceipt.id ? null : current,
-                    );
-                    if (!gallery) router.refresh();
-                  })
-                  .catch(() => setUndoError(true));
-              }}
-            >
-              Undo
-            </button>
-          )}
+          <button
+            type="button"
+            className="toast-undo"
+            onClick={() => {
+              void undoCapture(captureReceipt)
+                .then(() =>
+                  setCaptureReceipt((current) =>
+                    current?.id === captureReceipt.id ? null : current,
+                  ),
+                )
+                .catch(() => setUndoError(true));
+            }}
+          >
+            Undo
+          </button>
           <button
             type="button"
             className="icon-button"
@@ -600,231 +502,27 @@ function OverlayLayer({
   );
 }
 
-function useDialogFocus(
-  onClose: () => void,
-  opener: HTMLElement | null,
-  initialFocus?: string,
-) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    if (!dialog.open) dialog.showModal();
-    const first = initialFocus
-      ? dialog.querySelector<HTMLElement>(initialFocus)
-      : dialog.querySelector<HTMLElement>(
-          'button, input, textarea, [tabindex="0"]',
-        );
-    first?.focus();
-    let composing = false;
-    const startComposition = () => {
-      composing = true;
-    };
-    const endComposition = () => {
-      composing = false;
-    };
-    const onCancel = (event: Event) => {
-      event.preventDefault();
-      if (!composing) onClose();
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key === "Escape" &&
-        !event.isComposing &&
-        !composing &&
-        !event.defaultPrevented
-      ) {
-        // A populated native search input clears itself on Escape before the
-        // dialog gets a cancel event. Honor the dialog's close shortcut.
-        event.preventDefault();
-        onClose();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const controls = [
-        ...dialog.querySelectorAll<HTMLElement>(
-          'button, input, textarea, select, a[href], [tabindex="0"]',
-        ),
-      ].filter(
-        (element) =>
-          !element.hasAttribute("disabled") &&
-          element.getClientRects().length > 0,
-      );
-      if (!controls.length) return;
-      const firstControl = controls[0];
-      const lastControl = controls[controls.length - 1];
-      if (event.shiftKey && document.activeElement === firstControl) {
-        event.preventDefault();
-        lastControl.focus();
-      } else if (!event.shiftKey && document.activeElement === lastControl) {
-        event.preventDefault();
-        firstControl.focus();
-      }
-    };
-    dialog.addEventListener("cancel", onCancel);
-    dialog.addEventListener("keydown", onKeyDown);
-    dialog.addEventListener("compositionstart", startComposition);
-    dialog.addEventListener("compositionend", endComposition);
-    return () => {
-      dialog.removeEventListener("cancel", onCancel);
-      dialog.removeEventListener("keydown", onKeyDown);
-      dialog.removeEventListener("compositionstart", startComposition);
-      dialog.removeEventListener("compositionend", endComposition);
-      if (dialog.open) dialog.close();
-      opener?.focus({ preventScroll: true });
-    };
-  }, [initialFocus, onClose, opener]);
-  return ref;
-}
+export { Dialog } from "./camp-dialog";
 
-export function Dialog({
-  title,
-  children,
-  onClose,
-  opener,
-  wide = false,
-  initialFocus,
-}: {
-  title: string;
-  children: ReactNode;
-  onClose: () => void;
-  opener: HTMLElement | null;
-  wide?: boolean;
-  initialFocus?: string;
-}) {
-  const ref = useDialogFocus(onClose, opener, initialFocus);
-  return (
-    <dialog
-      className={`dialog ${wide ? "dialog-wide" : ""}`}
-      aria-labelledby="dialog-title"
-      ref={ref}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <div className="dialog-header">
-        <h2 id="dialog-title">{title}</h2>
-        <button
-          type="button"
-          className="icon-button"
-          onClick={onClose}
-          aria-label="Close dialog"
-        >
-          <X size={18} />
-        </button>
-      </div>
-      {children}
-    </dialog>
-  );
-}
-
-function emptyCaptureDraft(): QuickCaptureDraft {
-  return {
-    text: "",
-    context: "",
-    more: false,
-    selectionStart: 0,
-    selectionEnd: 0,
-    requestId: createCaptureRequestId(),
-  };
-}
-
-function CaptureDialog({
+function DemoCaptureDialog({
   onClose,
   onSave,
   opener,
-  offlineDemo = false,
-  reconnected = true,
+  offlineDemo,
+  reconnected,
   onReconnect,
 }: {
   onClose: () => void;
-  onSave: (
-    text: string,
-    context?: string,
-    requestId?: string,
-    kind?: CaptureKind,
-    originRequestId?: string,
-  ) => Promise<void>;
+  onSave: (text: string, context?: string) => void;
   opener: HTMLElement | null;
-  offlineDemo?: boolean;
-  reconnected?: boolean;
-  onReconnect?: () => void;
+  offlineDemo: boolean;
+  reconnected: boolean;
+  onReconnect: () => void;
 }) {
-  const { gallery, captureSyncResult } = useCamp();
-  const [draft, setDraft] = useState<QuickCaptureDraft>(
-    () => (!gallery && readQuickCaptureDraft()) || emptyCaptureDraft(),
-  );
-  const { text, context, kind, more } = draft;
-  const current = useRef(draft);
-  const rejectedRequestId = useRef<string | null>(null);
-  const captureInput = useRef<HTMLTextAreaElement>(null);
+  const [text, setText] = useState("");
+  const [context, setContext] = useState("");
+  const [more, setMore] = useState(false);
   const [offlineError, setOfflineError] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [replayNotice, setReplayNotice] = useState(false);
-  const [draftStorageError, setDraftStorageError] = useState(false);
-  useEffect(() => {
-    const { selectionStart, selectionEnd } = current.current;
-    const field = captureInput.current;
-    if (!field) return;
-    field.setSelectionRange(selectionStart, selectionEnd);
-    const rememberSelection = () => {
-      const draft = current.current;
-      if (gallery || draft.text !== field.value) return;
-      const next = {
-        ...draft,
-        selectionStart: field.selectionStart,
-        selectionEnd: field.selectionEnd,
-      };
-      current.current = next;
-      if (next.text || next.context) writeQuickCaptureDraft(next, true);
-    };
-    field.addEventListener("select", rememberSelection);
-    window.addEventListener("pagehide", rememberSelection);
-    return () => {
-      field.removeEventListener("select", rememberSelection);
-      window.removeEventListener("pagehide", rememberSelection);
-    };
-  }, [gallery]);
-  function update(patch: Partial<QuickCaptureDraft>, content = false) {
-    const previous = current.current;
-    const next = { ...previous, ...patch };
-    if (
-      Object.entries(patch).every(
-        ([key, value]) => previous[key as keyof QuickCaptureDraft] === value,
-      )
-    )
-      return;
-    if (content) next.requestId = createCaptureRequestId();
-    current.current = next;
-    setDraft(next);
-    if (!gallery) {
-      const ok =
-        next.text || next.context
-          ? writeQuickCaptureDraft(next, !content)
-          : clearQuickCaptureDraft(previous.requestId);
-      setDraftStorageError(!ok);
-    }
-  }
-  useEffect(() => {
-    if (gallery || saving || !captureSyncResult) return;
-    const id = current.current.requestId;
-    void Promise.resolve().then(() => {
-      if (current.current.requestId !== id) return;
-      if (captureSyncDisposition(captureSyncResult, id) === "rejected") {
-        rejectedRequestId.current = id;
-        setSaveError(
-          "The Library rejected this draft. Edit the draft before saving again.",
-        );
-        return;
-      }
-      if (!captureAcknowledgement(captureSyncResult, id)) return;
-      current.current = emptyCaptureDraft();
-      setDraft(current.current);
-      setSaveError(null);
-      setReplayNotice(true);
-    });
-  }, [captureSyncResult, gallery, saving]);
   return (
     <Dialog
       title="Quick capture"
@@ -834,82 +532,22 @@ function CaptureDialog({
     >
       <form
         className="capture-form"
-        onSubmit={async (event: FormEvent) => {
+        onSubmit={(event) => {
           event.preventDefault();
-          if (!text.trim() || saving) return;
+          if (!text.trim()) return;
           if (offlineDemo && !reconnected) {
             setOfflineError(true);
             return;
           }
-          const sizeError = gallery ? null : captureSizeError(text, context);
-          if (sizeError) {
-            setSaveError(sizeError);
-            return;
-          }
-          const submitted = current.current;
-          const rejectedId = rejectedRequestId.current;
-          if (rejectedId === submitted.requestId) {
-            setSaveError(
-              "The Library rejected this draft. Edit the draft before saving again.",
-            );
-            return;
-          }
-          setSaving(true);
-          setSaveError(null);
-          setReplayNotice(false);
-          try {
-            await onSave(
-              submitted.text,
-              submitted.context || undefined,
-              submitted.requestId,
-              submitted.kind,
-              rejectedId ?? undefined,
-            );
-            if (rejectedId)
-              await discardCaptureFromOutbox(rejectedId).catch(() => undefined);
-            if (!gallery) clearQuickCaptureDraft(submitted.requestId);
-            if (current.current.requestId === submitted.requestId) onClose();
-          } catch (error) {
-            if (
-              error instanceof CaptureSaveError &&
-              current.current.requestId === submitted.requestId
-            ) {
-              if (error.requestId !== submitted.requestId) {
-                const draft = {
-                  ...current.current,
-                  requestId: error.requestId,
-                };
-                current.current = draft;
-                setDraft(draft);
-                if (!gallery)
-                  setDraftStorageError(!writeQuickCaptureDraft(draft));
-              }
-              if (error.rejected) rejectedRequestId.current = error.requestId;
-            }
-            setSaveError(
-              error instanceof CaptureSaveError && error.rejected
-                ? error.message + " Edit the draft before saving again."
-                : error instanceof Error
-                  ? error.message
-                  : "Capture could not be saved.",
-            );
-          } finally {
-            setSaving(false);
-          }
+          onSave(text, context || undefined);
+          onClose();
         }}
       >
         <label htmlFor="capture-input">What did you find?</label>
         <textarea
           id="capture-input"
-          ref={captureInput}
           value={text}
-          onChange={(event) => {
-            const { value, selectionStart, selectionEnd } = event.target;
-            update({ text: value, selectionStart, selectionEnd }, true);
-          }}
-          onSelect={({ currentTarget: { selectionStart, selectionEnd } }) =>
-            update({ selectionStart, selectionEnd })
-          }
+          onChange={(event) => setText(event.target.value)}
           placeholder="A thought, link, task, or something to remember…"
           required
         />
@@ -917,89 +555,43 @@ function CaptureDialog({
           type="button"
           className="optional-toggle"
           aria-expanded={more}
-          onClick={() => update({ more: !more })}
+          onClick={() => setMore(!more)}
         >
           <Sparkles size={15} /> {more ? "Hide Details" : "Details"}
         </button>
         {more && (
           <>
-            {!gallery && (
-              <label>
-                Save as
-                <select
-                  value={kind ?? ""}
-                  onChange={(event) =>
-                    update(
-                      {
-                        kind:
-                          event.target.value === "Review"
-                            ? "Review"
-                            : undefined,
-                      },
-                      true,
-                    )
-                  }
-                >
-                  <option value="">Note or link</option>
-                  <option value="Review">Review</option>
-                </select>
-              </label>
-            )}
             <label htmlFor="capture-context" className="muted">
               Why it matters
             </label>
             <input
               id="capture-context"
               value={context}
-              onChange={(event) =>
-                update({ context: event.target.value }, true)
-              }
+              onChange={(event) => setContext(event.target.value)}
               placeholder="A note for future you…"
             />
+            {(text || context) && (
+              <button
+                type="button"
+                className="button button-ghost"
+                onClick={() => {
+                  setText("");
+                  setContext("");
+                }}
+              >
+                Discard draft
+              </button>
+            )}
           </>
         )}
-        {more && (text || context) && (
-          <button
-            type="button"
-            className="button button-ghost"
-            onClick={() => {
-              if (!gallery)
-                setDraftStorageError(
-                  !clearQuickCaptureDraft(current.current.requestId),
-                );
-              current.current = emptyCaptureDraft();
-              setDraft(current.current);
-              setSaveError(null);
-            }}
-          >
-            Discard draft
-          </button>
-        )}
         <div className="dialog-actions capture-dialog-actions">
-          {!gallery && (
-            <Link
-              className="button button-ghost"
-              href="/capture?type=task"
-              onNavigate={(event) => {
-                event.preventDefault();
-                // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Load the cached Task shell as a document.
-                window.location.assign("/capture?type=task");
-              }}
-            >
-              New task
-            </Link>
-          )}
           <button
             className="button button-primary"
             type="submit"
-            disabled={!text.trim() || saving}
+            disabled={!text.trim()}
           >
             <Check size={16} />{" "}
-            {saving
-              ? "Saving…"
-              : offlineError && reconnected
-                ? "Retry save"
-                : "Save"}
+            {offlineError && reconnected ? "Retry save" : "Save"}
           </button>
           <button
             className="button button-ghost"
@@ -1033,25 +625,8 @@ function CaptureDialog({
             Connection restored. Retry save to finish this capture.
           </p>
         )}
-        {replayNotice && (
-          <p className="form-note" role="status">
-            Saved queued capture to Library.
-          </p>
-        )}
-        {saveError && (
-          <p className="form-note" role="alert">
-            {saveError}
-          </p>
-        )}
-        {draftStorageError && (
-          <p className="form-note" role="alert">
-            This browser could not keep the draft on this device.
-          </p>
-        )}
         <p className="form-note">
-          {gallery
-            ? "Demo capture · changes are local to this walkthrough."
-            : "No category required. Saved to your private Library on this network."}
+          Demo capture · changes are local to this walkthrough.
         </p>
       </form>
     </Dialog>

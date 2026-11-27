@@ -30,14 +30,13 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
     .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("What did you find?").fill(text);
-  await dialog.getByRole("button", { name: "Details", exact: true }).click();
-  await dialog.getByLabel("Why it matters").fill(context);
+  await dialog.getByLabel("Context (optional)").fill(context);
   const saved = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
       new URL(response.url()).pathname === "/api/library",
   );
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog.getByRole("button", { name: "Note", exact: true }).click();
   const { item } = await (await saved).json();
   await expect(
     page.getByRole("button", { name: "Undo", exact: true }),
@@ -118,7 +117,7 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
   }
 });
 
-test("retry after a lost save response keeps one item and preserves the draft", async ({
+test("replay after a lost Quick Capture response saves one item", async ({
   page,
   request,
 }) => {
@@ -141,13 +140,11 @@ test("retry after a lost save response keeps one item and preserves the draft", 
     .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("What did you find?").fill(text);
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
-  await expect(dialog.getByLabel("What did you find?")).toHaveValue(text);
+  await dialog.getByRole("button", { name: "Note", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("status")).toContainText("Queued on this device");
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
-  await dialog
-    .getByRole("button", { name: /^(retry save|save|retry)$/i })
-    .click();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
   expect(requests).toHaveLength(2);
   expect(requests[0]).toBeTruthy();

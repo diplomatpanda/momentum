@@ -49,7 +49,7 @@ test.describe("quick capture draft recovery", () => {
     await page
       .getByRole("dialog", { name: "Quick capture" })
       .getByRole("button", {
-        name: "Save",
+        name: "Note",
         exact: true,
       })
       .click();
@@ -90,6 +90,7 @@ test.describe("quick capture draft recovery", () => {
 });
 
 test("a late save acknowledgement protects a newer draft across both capture surfaces", async ({
+  context,
   page,
 }) => {
   let received!: () => void;
@@ -120,6 +121,8 @@ test("a late save acknowledgement protects a newer draft across both capture sur
       },
     });
   });
+  const standalone = await context.newPage();
+  await standalone.goto("/capture");
   await page.goto("/");
   await page
     .getByRole("button", { name: "Capture", exact: true })
@@ -127,14 +130,15 @@ test("a late save acknowledgement protects a newer draft across both capture sur
     .click();
   const input = page.getByLabel("What did you find?");
   await input.fill("First note");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Note", exact: true }).click();
   await pending;
-  await input.fill("Second unfinished note");
+  const newerInput = standalone.getByLabel("What did you find?");
+  await newerInput.fill("Second unfinished note");
   finish();
   await expect(
-    page.getByRole("button", { name: "Save", exact: true }),
-  ).toBeEnabled();
-  await expect(input).toHaveValue("Second unfinished note");
+    page.getByRole("link", { name: "Open saved item" }),
+  ).toBeVisible();
+  await expect(newerInput).toHaveValue("Second unfinished note");
   await page.goto("/capture");
   await expect(page.getByLabel("What did you find?")).toHaveValue(
     "Second unfinished note",
@@ -151,7 +155,7 @@ for (const [width, height, shortHeight] of [
   [393, 844, 480],
 ]) {
   test(
-    "quick capture Save stays reachable at doubled text on a " +
+    "quick capture actions stay reachable at doubled text on a " +
       width +
       "px phone",
     async ({ page }, testInfo) => {
@@ -175,8 +179,11 @@ for (const [width, height, shortHeight] of [
         for (const [element, size] of sizes)
           element.style.fontSize = size * 2 + "px";
       });
-      await expect(editor.getByLabel("Save as")).toHaveCount(0);
-      const save = editor.getByRole("button", { name: "Save", exact: true });
+      await expect(editor.getByLabel("Context (optional)")).toBeVisible();
+      await expect(
+        editor.getByRole("button", { name: "Details", exact: true }),
+      ).toHaveCount(0);
+      const save = editor.getByRole("button", { name: "Note", exact: true });
       await expect
         .poll(() =>
           save.evaluate((node) => {

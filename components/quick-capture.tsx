@@ -1,0 +1,496 @@
+"use client";
+
+import { X } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Dialog } from "./camp-dialog";
+import { SuccessToast, useSuccessToast } from "./success-toast";
+import {
+  archiveCapture,
+  createCaptureRequestId,
+  listCaptureOutbox,
+  queuedCaptureNotice,
+  type CaptureOutboxSyncResult,
+} from "../lib/capture-outbox";
+import { notifyLibraryCardsChanged } from "../lib/library-cards";
+import {
+  clearQuickCaptureDraft,
+  quickCaptureTypes,
+  readQuickCaptureDraft,
+  writeQuickCaptureDraft,
+  type QuickCaptureDraft,
+  type QuickCaptureType,
+} from "../lib/quick-capture-draft";
+import {
+  listFailedQuickCaptures,
+  quickCapturePayload,
+  saveQuickCapture,
+  type FailedQuickCapture,
+  type QuickCaptureReceipt,
+} from "../lib/quick-capture";
+import type { useCaptureSync } from "./use-capture-sync";
+
+const labels: Record<QuickCaptureType, string> = {
+  task: "Task",
+  note: "Note",
+  review: "Review",
+  project: "Project",
+  quest: "Quest",
+};
+
+function emptyDraft(): QuickCaptureDraft {
+  return {
+    text: "",
+    context: "",
+    more: false,
+    selectionStart: 0,
+    selectionEnd: 0,
+    requestId: createCaptureRequestId(),
+  };
+}
+
+function receiptMessage(receipt: QuickCaptureReceipt) {
+  if (receipt.type === "note") return "Saved to Library";
+  if (receipt.type === "review") return "Added to Review inbox";
+  return `Saved ${receipt.type}`;
+}
+
+function receiptLink({ type, id }: QuickCaptureReceipt) {
+  const key = encodeURIComponent(id);
+  switch (type) {
+    case "note":
+      return { href: `/library/${key}`, label: "Open saved item" };
+    case "review":
+      return {
+        href: `/movement/review?item=${key}`,
+        label: "Open review item",
+      };
+    case "task":
+      return { href: `/tasks/${key}`, label: "Open task" };
+    case "project":
+      return { href: `/quests/projects/${key}`, label: "Open project" };
+    case "quest":
+      return { href: `/quests/${key}`, label: "Open quest" };
+  }
+}
+
+type Replay = ReturnType<typeof useCaptureSync>["replay"];
+
+export function QuickCapture({
+  open,
+  opener,
+  onClose,
+  replay,
+  librarySync,
+}: {
+  open: boolean;
+  opener: HTMLElement | null;
+  onClose: () => void;
+  replay: Replay;
+  librarySync: CaptureOutboxSyncResult | null;
+}) {
+  const router = useRouter();
+  const [notice, showNotice] = useSuccessToast();
+  const [receipts, setReceipts] = useState<QuickCaptureReceipt[]>([]);
+  const [queued, setQueued] = useState(false);
+  const [undoError, setUndoError] = useState(false);
+  const undoing = useRef(false);
+
+  useEffect(() => {
+    if (!replay?.acknowledged.length) return;
+    const next = replay.acknowledged.map(({ receipt }) => receipt);
+    const timer = window.setTimeout(() => {
+      setReceipts((current) => [
+        ...current.filter(
+          (item) =>
+            !next.some(({ id, type }) => id === item.id && type === item.type),
+        ),
+        ...next,
+      ]);
+      setQueued(false);
+      if (next.some(({ libraryVersion }) => libraryVersion === undefined))
+        router.refresh();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [replay, router]);
+
+  async function undo(receipt: QuickCaptureReceipt) {
+    if (undoing.current) return;
+    undoing.current = true;
+    setUndoError(false);
+    try {
+      await archiveCapture(receipt.id, receipt.libraryVersion);
+      setReceipts((current) =>
+        current.filter((item) => item.id !== receipt.id),
+      );
+      notifyLibraryCardsChanged();
+      router.refresh();
+    } catch {
+      setUndoError(true);
+    } finally {
+      undoing.current = false;
+    }
+  }
+
+  return (
+    <>
+      {open && (
+        <QuickCaptureDialog
+          opener={opener}
+          onClose={onClose}
+          replay={replay}
+          librarySync={librarySync}
+          onQueued={() => setQueued(true)}
+          onSaved={(receipt) => {
+            setReceipts([receipt]);
+            setUndoError(false);
+            setQueued(false);
+            showNotice(receiptMessage(receipt));
+            if (receipt.libraryVersion === undefined) router.refresh();
+            else notifyLibraryCardsChanged();
+          }}
+        />
+      )}
+      {notice && <SuccessToast message={notice} />}
+      {(queued || receipts.length > 0) && (
+        <div className="toast quick-capture-receipts">
+          <div aria-live="polite">
+            {queued && <p role="status">{queuedCaptureNotice}</p>}
+            {undoError && <p role="alert">Could not undo. Try again.</p>}
+            {receipts.map((receipt) => {
+              const link = receiptLink(receipt);
+              return (
+                <div
+                  className="quick-capture-receipt"
+                  key={receipt.type + receipt.id}
+                >
+                  <span>{receiptMessage(receipt)}</span>
+                  <Link href={link.href} className="toast-undo">
+                    {link.label}
+                  </Link>
+                  {receipt.libraryVersion === 1 && (
+                    <button
+                      type="button"
+                      className="toast-undo"
+                      onClick={() => void undo(receipt)}
+                    >
+                      Undo
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Dismiss notification"
+            onClick={() => {
+              setReceipts([]);
+              setQueued(false);
+              setUndoError(false);
+            }}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function QuickCaptureDialog({
+  opener,
+  onClose,
+  onSaved,
+  onQueued,
+  replay,
+  librarySync,
+}: {
+  opener: HTMLElement | null;
+  onClose: () => void;
+  onSaved: (receipt: QuickCaptureReceipt) => void;
+  onQueued: () => void;
+  replay: Replay;
+  librarySync: CaptureOutboxSyncResult | null;
+}) {
+  const [draft, setDraft] = useState(
+    () => readQuickCaptureDraft() ?? emptyDraft(),
+  );
+  const [saving, setSaving] = useState<QuickCaptureType | null>(null);
+  const [error, setError] = useState("");
+  const [storageError, setStorageError] = useState(false);
+  const [failures, setFailures] = useState<FailedQuickCapture[]>([]);
+  const current = useRef(draft);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const pending = useRef(false);
+
+  const close = useCallback(() => {
+    if (!pending.current) onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    field.setSelectionRange(
+      current.current.selectionStart,
+      current.current.selectionEnd,
+    );
+    const rememberSelection = () => {
+      const previous = current.current;
+      if (
+        previous.text !== field.value ||
+        (!previous.text && !previous.context)
+      )
+        return;
+      const next = {
+        ...previous,
+        selectionStart: field.selectionStart,
+        selectionEnd: field.selectionEnd,
+      };
+      current.current = next;
+      writeQuickCaptureDraft(next, true);
+    };
+    field.addEventListener("select", rememberSelection);
+    window.addEventListener("pagehide", rememberSelection);
+    return () => {
+      field.removeEventListener("select", rememberSelection);
+      window.removeEventListener("pagehide", rememberSelection);
+    };
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    void listFailedQuickCaptures().then((records) => {
+      if (!live) return;
+      setFailures(records);
+      const id = current.current.requestId;
+      const acknowledged =
+        replay?.acknowledged.some((item) => item.requestId === id) ||
+        librarySync?.acknowledged.some(({ record }) => record.requestId === id);
+      if (!pending.current && acknowledged) {
+        current.current = emptyDraft();
+        setDraft(current.current);
+        setError("");
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [replay, librarySync, saving]);
+
+  function write(next: QuickCaptureDraft, expectedRequestId?: string) {
+    const previous = current.current;
+    current.current = next;
+    setDraft(next);
+    setStorageError(
+      !(next.text || next.context
+        ? writeQuickCaptureDraft(next, false, expectedRequestId)
+        : clearQuickCaptureDraft(previous.requestId)),
+    );
+  }
+
+  function edit(patch: Partial<QuickCaptureDraft>) {
+    write({
+      ...current.current,
+      ...patch,
+      requestId: createCaptureRequestId(),
+      submissionType: undefined,
+    });
+    setError("");
+  }
+
+  function restore(failure: FailedQuickCapture) {
+    write({
+      ...emptyDraft(),
+      text: failure.text,
+      context: failure.context,
+      rejected: { requestId: failure.requestId, type: failure.type },
+    });
+    setError("");
+    input.current?.focus();
+  }
+
+  async function save(type: QuickCaptureType) {
+    if (pending.current || !current.current.text.trim()) return;
+    pending.current = true;
+    setSaving(type);
+    setError("");
+    try {
+      const previous = current.current;
+      const payload = quickCapturePayload(previous, type);
+      // Drafts saved before the type buttons shipped may still be in the Library queue.
+      const legacy = previous.submissionType
+        ? undefined
+        : (await listCaptureOutbox().catch(() => [])).find(
+            (record) => record.requestId === previous.requestId,
+          );
+      const legacyType = legacy?.kind === "Review" ? "review" : "note";
+      if (legacy && legacy.status !== "rejected" && type !== legacyType)
+        throw new Error(
+          "This draft is already queued. Let it sync before saving a different type.",
+        );
+      const submitted = {
+        ...previous,
+        requestId:
+          previous.submissionType && previous.submissionType !== type
+            ? createCaptureRequestId()
+            : previous.requestId,
+        submissionType: type,
+        kind: type === "review" ? ("Review" as const) : undefined,
+        rejected:
+          previous.rejected ??
+          (legacy?.status === "rejected"
+            ? {
+                type: legacyType as QuickCaptureType,
+                requestId: legacy.requestId,
+              }
+            : undefined),
+      };
+      write(submitted, previous.requestId);
+      const { result, receipt } = await saveQuickCapture(
+        submitted,
+        type,
+        payload,
+      );
+      if (receipt || (result.status === "deferred" && result.durable)) {
+        clearQuickCaptureDraft(submitted.requestId);
+        if (receipt) onSaved(receipt);
+        else onQueued();
+        onClose();
+      } else if (result.status !== "saved") {
+        if (result.status === "rejected" && result.durable)
+          write(
+            {
+              ...submitted,
+              rejected: { type, requestId: result.requestId },
+            },
+            submitted.requestId,
+          );
+        setError(
+          result.message +
+            (result.status === "rejected"
+              ? " Edit the draft before saving again."
+              : ""),
+        );
+      }
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "Could not save this capture.",
+      );
+    } finally {
+      pending.current = false;
+      setSaving(null);
+    }
+  }
+
+  return (
+    <Dialog
+      title="Quick capture"
+      opener={opener}
+      onClose={close}
+      initialFocus="#capture-input"
+      compactCapture
+    >
+      <form
+        className="capture-form compact-capture-form"
+        onSubmit={(event) => event.preventDefault()}
+      >
+        <div className="compact-capture-field">
+          <label htmlFor="capture-input">What did you find?</label>
+          <textarea
+            id="capture-input"
+            ref={input}
+            rows={3}
+            value={draft.text}
+            disabled={Boolean(saving)}
+            onChange={(event) =>
+              edit({
+                text: event.target.value,
+                selectionStart: event.target.selectionStart,
+                selectionEnd: event.target.selectionEnd,
+              })
+            }
+          />
+        </div>
+        <div className="compact-capture-field">
+          <label htmlFor="capture-context">Context (optional)</label>
+          <textarea
+            id="capture-context"
+            rows={2}
+            value={draft.context}
+            disabled={Boolean(saving)}
+            onChange={(event) => edit({ context: event.target.value })}
+          />
+        </div>
+        {error && (
+          <p role="alert" className="form-note">
+            {error}
+          </p>
+        )}
+        {storageError && (
+          <p role="alert" className="form-note">
+            This browser could not keep the draft on this device.
+          </p>
+        )}
+        {failures.length > 0 && (
+          <details className="compact-capture-recovery">
+            <summary>Captures that need attention ({failures.length})</summary>
+            <ul>
+              {failures.map((item) => (
+                <li key={item.type + item.requestId}>
+                  <strong>
+                    {labels[item.type]} ·{" "}
+                    {item.text.split(/\r?\n/)[0].slice(0, 96)}
+                  </strong>
+                  <p>{item.message}</p>
+                  {item.status === "rejected" && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={
+                        Boolean(saving) || Boolean(draft.text || draft.context)
+                      }
+                      onClick={() => restore(item)}
+                    >
+                      Edit draft
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        <div className="compact-capture-actions">
+          {quickCaptureTypes.map((type) => (
+            <button
+              type="button"
+              className="secondary-button"
+              key={type}
+              disabled={!draft.text.trim() || Boolean(saving)}
+              onClick={() => void save(type)}
+            >
+              {labels[type]}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={Boolean(saving)}
+            onClick={close}
+          >
+            Cancel
+          </button>
+        </div>
+        {saving && (
+          <p className="sr-only" role="status">
+            Saving {labels[saving].toLowerCase()}…
+          </p>
+        )}
+      </form>
+    </Dialog>
+  );
+}
