@@ -133,27 +133,41 @@ test("Quests opens on the task controls and keeps each view addressable", async 
 
   await page.goto("/quests#weekly-shortlist");
   await expect(page).toHaveURL(/\/#weekly-shortlist$/);
-  await expect(page.getByRole("region", { name: "Weekly list" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Weekly list", exact: true }),
+  ).toBeVisible();
 });
 
-test("Hideout leads with Weekly list, next task and attention", async ({
-  baseURL,
-  page,
-}) => {
+test("Hideout leads with actionable weekly work", async ({ baseURL, page }) => {
   test.skip(
     !isLocalTestTarget(baseURL) || !process.env.TEST_DATABASE_URL,
     "Use a disposable workspace.",
   );
   await page.goto("/");
-  const sections = page.locator(".home-main > section");
-  await expect(sections.nth(0)).toHaveAccessibleName("Weekly list");
-  await expect(sections.nth(1)).toHaveAccessibleName("Next task");
-  await expect(sections.nth(2)).toHaveAccessibleName("At camp");
-  const draftBriefing = page.getByRole("link", { name: "Draft briefing" });
-  await expect(draftBriefing).toHaveCount(0);
-  await page.getByText("Briefing details", { exact: true }).click();
-  await expect(draftBriefing).toHaveAttribute(
-    "href",
-    "/movement?mode=briefing",
+  await expect(
+    page.getByRole("heading", { name: "This week", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Edit week", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Next task" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "At camp" })).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Local briefing" }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Milestones" })).toHaveCount(
+    0,
   );
+  await expect(page.getByRole("heading", { name: "Crew" })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Edit week", exact: true }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Edit week", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Weekly list" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Edit week", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Save list", exact: true }),
+  ).toBeVisible();
 });

@@ -12,7 +12,7 @@ async function expectNoOverflow(page: Page) {
 }
 
 test.describe("M2-04 live Hideout", () => {
-  test("starts with Weekly planning and opens Workshop from More with keyboard focus", async ({
+  test("starts with actionable work and opens Workshop from More with keyboard focus", async ({
     page,
   }) => {
     await page.goto("/");
@@ -26,8 +26,15 @@ test.describe("M2-04 live Hideout", () => {
       0,
     );
     await expect(
-      page.getByRole("region", { name: "Weekly list" }),
+      page.getByRole("heading", { name: "This week", exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Edit week", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Next task" })).toHaveCount(
+      0,
+    );
+    await expect(page.getByRole("heading", { name: "At camp" })).toHaveCount(0);
 
     const more = page.getByRole("button", { name: "More", exact: true });
     await more.press("Enter");

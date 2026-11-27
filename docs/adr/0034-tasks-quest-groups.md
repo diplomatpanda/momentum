@@ -25,3 +25,8 @@ after mixed writes requires a build that understands the new weekly schema.
 Task capture uses a versioned IndexedDB capture store with a task-specific
 server receipt. The original capture store remains readable for queued Library
 work. A request digest binds a Task creation ID to its payload.
+
+Hideout reads the week, quest members, and pending task-run summaries as one
+read-only projection. It uses the existing versioned Task and Run commands for
+completion and review, including the same approval and revision controls as
+the run page. The dashboard needs no separate completion or acknowledgement state.

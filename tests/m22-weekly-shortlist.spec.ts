@@ -868,8 +868,14 @@ test.describe("M22 weekly shortlist contract", () => {
     await installWeeklyMock(second);
     try {
       await second.goto("/");
+      await second
+        .getByRole("button", { name: "Edit week", exact: true })
+        .click();
       await expect(secondWeek).toBeVisible();
       await page.goto("/");
+      await page
+        .getByRole("button", { name: "Edit week", exact: true })
+        .click();
       await expect(firstWeek).toBeVisible();
       await expect(secondWeek).toBeVisible();
       await expect(
@@ -918,6 +924,9 @@ test.describe("M22 weekly shortlist contract", () => {
 
       remote = { ...remote, items: [], quests: [] };
       await second.reload();
+      await second
+        .getByRole("button", { name: "Edit week", exact: true })
+        .click();
       const carry = second.getByRole("button", {
         name: "Carry forward last week",
       });

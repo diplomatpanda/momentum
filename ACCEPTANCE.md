@@ -27,7 +27,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 - **A12i — Run history:** Open pending quest and Library reviews from Runs. Filter and page through attempts, follow earlier revisions, and inspect their preserved artifacts.
 - **A12j — Queue capacity:** Eight waiting runs fit alongside the active run. A new assignment receives a clear busy response at capacity. Replays and cancellation still work.
 - **A12k — Selected work offline:** After pinning a project and a quest, reopen the installed app offline on Android Chrome and desktop Chromium and read both copies. An unpinned record is absent. Refresh replaces only the selected copy when connected. Removing a copy affects only the device. An app update preserves both compatible copies and a queued capture, which syncs once.
-- **A12l — Movement Guide and Briefing.** Review the selected facts and OpenCode destination before sending. Earlier guide answers and accepted written briefings reopen from history. A changed source marks the saved briefing stale. Opening or refreshing the factual Hideout panel sends no provider request.
+- **A12l — Movement Guide and Briefing.** Review the selected facts and OpenCode destination before sending. Earlier guide answers and accepted written briefings reopen from history. A changed source marks the saved briefing stale.
 - **A12m — Review web summary.** Selecting a Review item automatically loads a bounded preview from its linked public HTTPS URL when no current preview exists. With Field Glass enabled, the worker searches the public web using only the item title, stores bounded results and their checksum in run history, and cites web results with links. OpenCode tools remain denied; without the grant, no web query is made.
 - **A12m — Coordinator.** Review a generated plan, edit its draft, select an explicit subset, accept it and apply it once. Existing text edits and new work use workspace validation. Stale data leaves the previous artifact and workspace intact. Companion and equipment suggestions require a separate assignment review.
 
@@ -35,8 +35,8 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 
 - **Focused workspace views.** Open Quests on Board with its filters and layout switch visible at phone and desktop widths. Navigate Weekly, Projects and Portfolio with Back and Forward. Follow a legacy weekly link, save an ordered weekly list, and keep conflict recovery visible. Check that actions remain reachable past sticky controls and routine success toasts expire independently of follow-up actions.
 
-- **A13:** Four clickable **standard buttons** on Hideout (Quests, Crew, Library, Workshop), no illustrated navigation map.
-- **A14:** Home displays at most three attention items before expansion.
+- **A13:** Open core workspaces from the sidebar or bottom navigation and reach Review, Search, and Workshop through More.
+- **A14:** Hideout follows the saved weekly order, groups a quest's tasks once, and persists inline task completion and run review. Verify off-week runs, prerequisite blocks, stale decisions, and focus after a card leaves the list.
 - **A15:** Keyboard can operate menus, dialogs, board/list, assign, review, and capture. `Esc` closes overlays, `Ctrl/Cmd+K` opens search.
 - **A16.** At 320, 393, 768, 1024, 1366 and 1440px, content fits the document client width with classic and overlay scrollbars. Include a populated Portfolio and verify the last control clears bottom navigation.
 - **A17:** Reduced-motion support, visible focus, descriptive statuses without relying on color alone.

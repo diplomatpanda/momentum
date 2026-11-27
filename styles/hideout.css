@@ -301,3 +301,212 @@
 .next-quest-card h3 {
   overflow-wrap: anywhere;
 }
+
+.hideout-work {
+  max-width: 780px;
+}
+
+.hideout-week-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.hideout-week-heading h2 {
+  margin: 0;
+  font: 700 24px/1.2 var(--serif);
+}
+
+.hideout-week-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.hideout-week-heading button {
+  flex-shrink: 0;
+}
+
+.hideout-work #weekly-shortlist {
+  scroll-margin-block-start: 12px;
+}
+
+.hideout-work #weekly-shortlist > div:not([hidden]) {
+  margin-block-end: 16px;
+}
+
+.hideout-work-items,
+.hideout-card-list,
+.hideout-card-list > li {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.hideout-card-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.hideout-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+
+.hideout-card-agent {
+  border-inline-start: 3px solid var(--gold);
+  background: var(--surface);
+}
+
+.hideout-card-quest > .hideout-card-details {
+  background: var(--surface);
+  border-radius: 0 0 12px 12px;
+}
+
+.hideout-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 4px;
+}
+
+.hideout-card-disclosure {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 52px;
+  gap: 8px;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.hideout-card-disclosure:hover {
+  background: var(--surface-3);
+}
+
+.hideout-card-disclosure svg,
+.hideout-done {
+  flex-shrink: 0;
+}
+
+.hideout-card-disclosure[aria-expanded="true"] > svg:last-child,
+.hideout-completed[open] > summary > svg {
+  transform: rotate(180deg);
+}
+
+.hideout-card-title {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+}
+
+.hideout-card-title strong {
+  font-size: 15px;
+  line-height: 1.25;
+}
+
+.hideout-card-title small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.hideout-card-agent .hideout-card-disclosure > svg:first-child {
+  color: var(--gold);
+}
+
+.hideout-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hideout-done:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+span.hideout-done {
+  padding-inline: 8px;
+  color: var(--green);
+}
+
+.hideout-card-details {
+  padding: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.hideout-card-details > :first-child {
+  margin-block-start: 0;
+}
+
+.hideout-card-list .hideout-card-list {
+  margin-block: 8px;
+}
+
+.hideout-card-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.hideout-run-review .simulation-run-actions {
+  margin-block: 12px 0;
+}
+
+.hideout-card-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.hideout-work-notes {
+  white-space: pre-wrap;
+}
+
+.hideout-work-message,
+.hideout-card-error {
+  color: var(--muted);
+}
+
+.hideout-completed summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding-inline: 8px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.hideout-completed summary::-webkit-details-marker {
+  display: none;
+}
+
+.hideout-completed .hideout-card-list {
+  margin-block-start: 4px;
+}
+
+@media (max-width: 420px) {
+  .hideout-card-details {
+    padding: 8px;
+  }
+
+  .hideout-card-heading {
+    gap: 4px;
+  }
+}
