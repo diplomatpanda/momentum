@@ -8,6 +8,7 @@ export type WeeklyProjectReference = {
 };
 
 export type WeeklyQuest = {
+  kind: "task";
   id: string;
   title: string;
   status: QuestStatus;
@@ -17,14 +18,32 @@ export type WeeklyQuest = {
   blocker: string | null;
 };
 
+export type WeeklyQuestGroup = {
+  kind: "quest";
+  id: string;
+  title: string;
+  status: QuestStatus;
+  project: WeeklyProjectReference | null;
+  source: null;
+  followThrough: "remaining" | "newly_blocked" | "completed";
+  blocker: string | null;
+  progress: { completed: number; total: number };
+};
+
+export type WeeklyWorkItem = WeeklyQuest | WeeklyQuestGroup;
+
 export type WeeklySuggestion = WeeklyQuest & {
   reason: string;
 };
+
+export type WeeklyWorkSuggestion = WeeklyWorkItem & { reason: string };
 
 export type WeeklyWeek = {
   ownerKey: "local";
   weekStart: string;
   version: number;
+  items: WeeklyWorkItem[];
+  /** Legacy alias retained for clients that only understand tasks. */
   quests: WeeklyQuest[];
 };
 

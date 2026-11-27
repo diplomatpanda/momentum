@@ -152,21 +152,21 @@ test.describe("M16-03 return to work", () => {
           "Most recently updated active or paused project",
         );
         await expect(
-          continuity.locator(`a[href="/quests/${projectQuest.id}"]`),
+          continuity.locator(`a[href="/tasks/${projectQuest.id}"]`),
         ).toHaveCount(1);
         await expectNoOverflow(page);
 
         const nextQuestRegion = page.getByRole("region", {
-          name: "Next quest",
+          name: "Next task",
         });
         await expect(
           nextQuestRegion.getByRole("heading", { name: nextQuest.title }),
         ).toBeVisible();
         await expect(
           nextQuestRegion.getByRole("link", { name: "Resume", exact: true }),
-        ).toHaveAttribute("href", `/quests/${nextQuest.id}`);
+        ).toHaveAttribute("href", `/tasks/${nextQuest.id}`);
         await expect(
-          page.locator(`a[href="/quests/${projectQuest.id}"]`),
+          page.locator(`a[href="/tasks/${projectQuest.id}"]`),
         ).toHaveCount(1);
       }
 
@@ -185,7 +185,7 @@ test.describe("M16-03 return to work", () => {
         continuation.getByText("Your saved next action", { exact: true }),
       ).toBeVisible();
       await expect(
-        page.locator(`a[href="/quests/${projectQuest.id}"]`),
+        page.locator(`a[href="/tasks/${projectQuest.id}"]`),
       ).toHaveCount(0);
 
       await continuation

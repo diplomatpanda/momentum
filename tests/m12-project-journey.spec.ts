@@ -97,7 +97,7 @@ test("opens the factual overview from Quests and Hideout at phone and desktop wi
       await expect(resume.getByText("Use two samples")).toBeVisible();
       await expect(
         resume.getByRole("link", { name: quest.title }),
-      ).toHaveAttribute("href", `/quests/${quest.id}`);
+      ).toHaveAttribute("href", `/tasks/${quest.id}`);
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
         .toBe(width);

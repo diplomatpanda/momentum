@@ -1,8 +1,14 @@
 /* Only the stateless offline documents and their assets belong in this cache.
  * Android's POST share target stores an opaque draft in IndexedDB. */
 const CACHE_PREFIX = "momentum-capture-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v5`;
-const SHELL_DOCUMENTS = ["/capture", "/share", "/offline"];
+const CACHE_NAME = `${CACHE_PREFIX}v6`;
+const TASK_CAPTURE_DOCUMENT = "/capture?type=task";
+const SHELL_DOCUMENTS = [
+  "/capture",
+  TASK_CAPTURE_DOCUMENT,
+  "/share",
+  "/offline",
+];
 const SHELL_ASSETS = [
   "/manifest.webmanifest",
   "/icons/momentum-192.png",
@@ -201,14 +207,18 @@ self.addEventListener("fetch", (event) => {
     SHELL_DOCUMENTS.includes(url.pathname)
   ) {
     const network = fetch(request);
-    if (!url.search) {
+    const cachePath =
+      url.pathname === "/capture" && url.searchParams.get("type") === "task"
+        ? TASK_CAPTURE_DOCUMENT
+        : url.pathname;
+    if (!url.search || url.pathname + url.search === TASK_CAPTURE_DOCUMENT) {
       // Keep the last usable document if an app build changes static assets
       // without changing worker code. Use this cache handle through activation.
       const copy = network.then((response) => response.clone());
       event.waitUntil(
         Promise.all([caches.open(CACHE_NAME), copy])
           .then(([cache, response]) =>
-            refreshDocument(cache, url.pathname, response),
+            refreshDocument(cache, cachePath, response),
           )
           .catch(() => undefined),
       );
@@ -216,7 +226,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       network.catch(
         async () =>
-          (await caches.match(url.pathname, { cacheName: CACHE_NAME })) ??
+          (await caches.match(cachePath, { cacheName: CACHE_NAME })) ??
           new Response(
             "Open Momentum while connected once before using it offline.",
             { status: 503 },

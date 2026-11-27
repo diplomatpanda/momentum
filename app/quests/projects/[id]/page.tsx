@@ -1,3 +1,4 @@
+import { listQuestGroups } from "../../../../lib/db/quest-groups";
 import { notFound } from "next/navigation";
 import {
   ProjectPage,
@@ -36,8 +37,9 @@ export default async function ProjectRoute({
       ),
     ),
   );
+  const groups = await listQuestGroups(id).catch(() => null);
   return (
-    <ProjectPage key={id} view={{ ...view, completionTrails }}>
+    <ProjectPage key={id} view={{ ...view, completionTrails }} groups={groups}>
       <WorkspaceLibraryLinks
         kind="project"
         destinationId={id}

@@ -1184,7 +1184,7 @@ export function RecurrenceWorkspace({
                           </Link>
                         )}
                         {row.instanceQuestId && (
-                          <Link href={`/quests/${row.instanceQuestId}`}>
+                          <Link href={`/tasks/${row.instanceQuestId}`}>
                             Open quest
                           </Link>
                         )}

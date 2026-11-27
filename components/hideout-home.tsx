@@ -2,29 +2,30 @@
 
 import Link from "next/link";
 import { useCamp } from "./camp";
-import { CampNavigation } from "./camp-navigation";
 import { Avatar, CampIcon } from "./art";
 import { ScreenHeading } from "./screens";
 import type { HideoutQuest, HideoutView } from "../lib/hideout";
 import type { AgentProfile } from "../lib/crew";
+import type { Workspace } from "../lib/workspace";
 import { runStatusLabel } from "../lib/runs";
 import { workspaceLabel } from "../lib/workspace";
 import { LocalBriefing } from "./local-briefing";
 import { ConnectionSuggestion } from "./connection-suggestion";
+import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
 
 export function HideoutHome({
   view,
   crew,
+  workspace,
 }: {
   view: HideoutView | null;
   crew: AgentProfile[] | null;
+  workspace: Workspace | null;
 }) {
-  const { openCapture, openWorkshop } = useCamp();
+  const { openCapture } = useCamp();
   return (
     <>
       <ScreenHeading title="Hideout" />
-      <CampNavigation onOpenWorkshop={openWorkshop} />
-      <QuickActions />
       {!view ? (
         <section
           className="section-block"
@@ -38,6 +39,7 @@ export function HideoutHome({
       ) : (
         <div className="home-grid">
           <div className="home-main">
+            {workspace && <WeeklyShortlistPanel workspace={workspace} />}
             <NextQuest quest={view.next} onCapture={openCapture} />
             <AttentionItems items={view.attention} />
             <LocalBriefing briefing={view.briefing} />
@@ -61,25 +63,6 @@ export function HideoutHome({
   );
 }
 
-function QuickActions() {
-  return (
-    <details className="hideout-quick-actions">
-      <summary>Quick actions</summary>
-      <div className="hideout-quick-actions-list">
-        <Link className="secondary-button" href="/movement/review">
-          Start reviewing
-        </Link>
-        <Link className="secondary-button" href="/capture?type=review">
-          Capture for review
-        </Link>
-        <Link className="secondary-button" href="/movement">
-          Open guide
-        </Link>
-      </div>
-    </details>
-  );
-}
-
 function NextQuest({
   quest,
   onCapture,
@@ -91,20 +74,17 @@ function NextQuest({
     <section className="section-block" aria-labelledby="next-quest-title">
       <div className="section-title">
         <h2 id="next-quest-title">
-          <CampIcon name="flag" /> Next quest
+          <CampIcon name="flag" /> Next task
         </h2>
         <Link href="/quests">
-          All quests <span aria-hidden="true">›</span>
-        </Link>
-        <Link href="/quests?view=weekly">
-          Weekly list <span aria-hidden="true">›</span>
+          All tasks <span aria-hidden="true">›</span>
         </Link>
       </div>
       {quest ? (
         <article className="next-quest-card">
           <div>
             <div className="eyebrow">
-              {quest.projectName ?? "Standalone quest"}
+              {quest.projectName ?? "Standalone task"}
             </div>
             <h3>{quest.title}</h3>
             <p>
@@ -115,18 +95,18 @@ function NextQuest({
             </p>
             <p>
               {quest.status === "in_progress"
-                ? "Most recently updated actionable quest in progress."
-                : "Most recently updated ready quest."}
+                ? "Most recently updated actionable task in progress."
+                : "Most recently updated ready task."}
             </p>
           </div>
-          <Link className="primary-button" href={"/quests/" + quest.id}>
+          <Link className="primary-button" href={"/tasks/" + quest.id}>
             Resume
           </Link>
         </article>
       ) : (
         <article className="next-quest-card empty-state">
           <div>
-            <h3>No quest to resume</h3>
+            <h3>No task to resume</h3>
             <p>Capture an idea or create a project to begin.</p>
           </div>
           <div className="dialog-actions">
@@ -173,7 +153,7 @@ function AttentionItems({ items }: { items: HideoutQuest[] }) {
               href={
                 item.attentionRun
                   ? "/runs/" + item.attentionRun.id
-                  : "/quests/" + item.id
+                  : "/tasks/" + item.id
               }
               key={item.id}
             >
@@ -184,7 +164,7 @@ function AttentionItems({ items }: { items: HideoutQuest[] }) {
                     {item.attentionRun?.reason ??
                       item.blockedReason ??
                       item.projectName ??
-                      "Standalone quest"}
+                      "Standalone task"}
                   </p>
                 </div>
               </div>

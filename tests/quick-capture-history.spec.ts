@@ -8,9 +8,7 @@ test("Capture is one history entry across reload, Back, Forward and dismissal", 
     .getByRole("button", { name: "Capture", exact: true })
     .first();
   const sheet = page.getByRole("dialog", { name: "Quick capture" });
-  await page
-    .getByRole("button", { name: "Library Notes & saved links" })
-    .click();
+  await page.getByRole("link", { name: "Library", exact: true }).click();
   await expect(page).toHaveURL(/\/library$/);
 
   await opener.click();

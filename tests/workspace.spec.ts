@@ -104,19 +104,19 @@ test.describe("M2 persisted workspace", () => {
       await (await request.get(`/api/projects/${projectId}`)).json()
     ).project as Project;
     await page
-      .getByRole("button", { name: "New quest", exact: true })
+      .getByRole("button", { name: "New task", exact: true })
       .last()
       .click();
-    const questDialog = page.getByRole("dialog", { name: "New quest" });
+    const questDialog = page.getByRole("dialog", { name: "New task" });
     const questTitle = `M2 UI quest ${crypto.randomUUID()}`;
     await questDialog.getByLabel("Title", { exact: true }).fill(questTitle);
     await questDialog
       .getByLabel("Estimate (minutes)", { exact: true })
       .fill("25");
     await questDialog
-      .getByRole("button", { name: "Create quest", exact: true })
+      .getByRole("button", { name: "Create task", exact: true })
       .click();
-    await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/i);
+    await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/i);
     const questId = new URL(page.url()).pathname.split("/").pop();
     const quest = (await (await request.get(`/api/quests/${questId}`)).json())
       .quest as Quest;
@@ -125,7 +125,7 @@ test.describe("M2 persisted workspace", () => {
       await expect(
         page.getByRole("heading", { name: project.name }),
       ).toBeVisible();
-      const quests = page.getByRole("region", { name: "Quests", exact: true });
+      const quests = page.getByRole("region", { name: "Tasks", exact: true });
       const card = quests.getByText(quest.title, { exact: true });
       await expect(card).toBeVisible();
 
@@ -236,7 +236,7 @@ test.describe("M2 persisted workspace", () => {
         .getByRole("button", { name: "Restore project", exact: true })
         .click();
       await expect(page.getByText("Idea", { exact: true })).toBeVisible();
-      await page.goto(`/quests/${quest.id}`);
+      await page.goto(`/tasks/${quest.id}`);
       await expect(page.getByText(quest.title, { exact: true })).toBeVisible();
     } finally {
       const latest = await (
@@ -304,7 +304,7 @@ test.describe("M2 persisted workspace", () => {
       await page.setViewportSize({ width, height: width < 700 ? 844 : 900 });
       await page.goto("/quests");
       await expect(
-        page.getByRole("heading", { name: "Quest board", level: 1 }),
+        page.getByRole("heading", { name: "Task board", level: 1 }),
       ).toBeVisible();
       await expect(page.getByText("Home lab", { exact: true })).toHaveCount(0);
       await expectNoOverflow(page);

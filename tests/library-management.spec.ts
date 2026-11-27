@@ -57,6 +57,7 @@ test("autosaved title and context survive archive and restore on the original UR
   try {
     const desktop = await other.newPage();
     await desktop.goto("/library");
+    await desktop.getByRole("button", { name: "More", exact: true }).click();
     await desktop
       .getByRole("button", { name: "Search", exact: true })
       .first()
@@ -82,6 +83,7 @@ test("autosaved title and context survive archive and restore on the original UR
     );
     await page.getByRole("tab", { name: "Browse" }).click();
     await expect(page.locator('main a[href="' + path + '"]')).toHaveCount(0);
+    await page.getByRole("button", { name: "More", exact: true }).click();
     await page
       .getByRole("button", { name: "Search", exact: true })
       .first()

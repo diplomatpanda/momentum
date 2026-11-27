@@ -6,7 +6,7 @@ import {
   ChevronRight,
   Home,
   Library as LibraryIcon,
-  Moon,
+  MoreHorizontal,
   Plus,
   Search,
   Sparkles,
@@ -976,6 +976,19 @@ function CaptureDialog({
           </button>
         )}
         <div className="dialog-actions capture-dialog-actions">
+          {!gallery && (
+            <Link
+              className="button button-ghost"
+              href="/capture?type=task"
+              onNavigate={(event) => {
+                event.preventDefault();
+                // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- Load the cached Task shell as a document.
+                window.location.assign("/capture?type=task");
+              }}
+            >
+              New task
+            </Link>
+          )}
           <button
             className="button button-primary"
             type="submit"
@@ -1115,13 +1128,19 @@ function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
     label: row.title,
     meta: `Project · ${workspaceStatus(row.status)}`,
   }));
+  const tasks = (payload.tasks ?? []).map((row) => ({
+    id: row.id,
+    kind: "task" as const,
+    label: row.title,
+    meta: `Task · ${workspaceStatus(row.status)}`,
+  }));
   const quests = payload.quests.map((row) => ({
     id: row.id,
     kind: "quest" as const,
     label: row.title,
     meta: `Quest · ${workspaceStatus(row.status)}`,
   }));
-  return [...library, ...projects, ...quests];
+  return [...library, ...projects, ...tasks, ...quests];
 }
 
 function SearchResultRow({
@@ -1157,7 +1176,9 @@ function SearchResultRow({
       ? "/quests/projects"
       : result.kind === "quest"
         ? "/quests"
-        : "/library";
+        : result.kind === "task"
+          ? "/tasks"
+          : "/library";
   return (
     <Link
       href={`${prefix}/${encodeURIComponent(result.id)}`}
@@ -1336,7 +1357,8 @@ function SearchDialog({
   const scopeInput = useRef<HTMLInputElement>(null);
   const term = query.trim();
   const tagFilter = tag.trim();
-  const workspaceOnly = filter === "project" || filter === "quest";
+  const workspaceOnly =
+    filter === "project" || filter === "quest" || filter === "task";
   const activeFilterLabels = [
     filter !== "all"
       ? `Type: ${
@@ -1346,6 +1368,7 @@ function SearchDialog({
             review: "Review items",
             project: "Projects",
             quest: "Quests",
+            task: "Tasks",
           }[filter]
         }`
       : null,
@@ -1564,13 +1587,21 @@ function SearchDialog({
       results:
         cards?.rows ??
         normalResults.filter(
-          (result) => result.kind !== "project" && result.kind !== "quest",
+          (result) =>
+            result.kind !== "project" &&
+            result.kind !== "quest" &&
+            result.kind !== "task",
         ),
     },
     {
       kind: "project",
       label: "Projects",
       results: normalResults.filter((result) => result.kind === "project"),
+    },
+    {
+      kind: "task",
+      label: "Tasks",
+      results: normalResults.filter((result) => result.kind === "task"),
     },
     {
       kind: "quest",
@@ -1585,7 +1616,7 @@ function SearchDialog({
       : page?.libraryUnavailable
         ? "Library search is temporarily unavailable."
         : page?.workspaceUnavailable
-          ? "Project and quest search is temporarily unavailable."
+          ? "Workspace search is temporarily unavailable."
           : null);
   const retrySearch = () => setRetry((value) => value + 1);
   const clearPeopleResult = () => {
@@ -1880,7 +1911,7 @@ function SearchDialog({
                     id="search-input"
                     autoComplete="off"
                     ref={scopeInput}
-                    placeholder="Search Library, projects, quests…"
+                    placeholder="Search Library, tasks, projects, quests…"
                     value={query}
                     onChange={(event) => {
                       if (event.target.value.trim() !== term)
@@ -1927,7 +1958,11 @@ function SearchDialog({
                           const next = event.target.value as SearchType;
                           resetWorkspaceResults();
                           setFilter(next);
-                          if (next === "project" || next === "quest") {
+                          if (
+                            next === "project" ||
+                            next === "quest" ||
+                            next === "task"
+                          ) {
                             setTag("");
                           }
                         }}
@@ -1940,6 +1975,7 @@ function SearchDialog({
                         )}
                         <option value="project">Projects</option>
                         <option value="quest">Quests</option>
+                        {!gallery && <option value="task">Tasks</option>}
                       </select>
                     </div>
                     <label>
@@ -2084,7 +2120,8 @@ const utilitySections = new Map([
 const detailSections = [
   ["/collections/", "Collections / Collection"],
   ["/runs/", "Runs / Run detail"],
-  ["/quests/projects/", "Quests / Project"],
+  ["/quests/projects/", "Project"],
+  ["/tasks/", "Task"],
   ["/quests/", "Quests / Quest"],
   ["/library/vault/", "Library / Original detail"],
   ["/library/relations/", "Library / Note relation"],
@@ -2099,10 +2136,18 @@ function LibraryBreadcrumb() {
 
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { openCapture, openSearch } = useCamp();
-  const section = navItems.find(
-    ({ href }) =>
-      href !== "/" && (pathname === href || pathname.startsWith(href + "/")),
+  const { openCapture, openSearch, openWorkshop } = useCamp();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
+  const closeMore = useCallback(() => {
+    setMoreOpen(false);
+    moreTrigger.current?.focus();
+  }, []);
+  const activePath = pathname.startsWith("/tasks/") ? "/quests" : pathname;
+  const section = navItems.find(({ href }) =>
+    href === "/"
+      ? pathname === "/"
+      : activePath === href || activePath.startsWith(href + "/"),
   );
   const breadcrumb =
     utilitySections.get(pathname) ??
@@ -2111,6 +2156,28 @@ export function AppChrome({ children }: { children: ReactNode }) {
     "Hideout";
   const galleryRoute = pathname.startsWith("/fixtures");
   useSearchShortcut(openSearch, !galleryRoute);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeMore();
+    };
+    const closeOutside = (event: PointerEvent) => {
+      if (
+        event.target instanceof Element &&
+        !event.target.closest("[data-more-nav]")
+      )
+        setMoreOpen(false);
+    };
+    const closeForHistory = () => setMoreOpen(false);
+    window.addEventListener("keydown", closeOnEscape);
+    window.addEventListener("pointerdown", closeOutside);
+    window.addEventListener("popstate", closeForHistory);
+    return () => {
+      window.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("pointerdown", closeOutside);
+      window.removeEventListener("popstate", closeForHistory);
+    };
+  }, [closeMore, moreOpen]);
   if (galleryRoute) return <>{children}</>;
   return (
     <div className="app-shell">
@@ -2123,10 +2190,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
         </Link>
         <nav className="sidebar-nav">
           {navItems.map((item) => {
-            const active =
-              item.href === "/"
-                ? pathname === "/"
-                : pathname.startsWith(item.href);
+            const active = section === item;
             return (
               <Link
                 key={item.href}
@@ -2141,21 +2205,40 @@ export function AppChrome({ children }: { children: ReactNode }) {
           })}
         </nav>
         <div className="sidebar-bottom">
+          <div className="more-desktop" data-more-nav>
+            <button
+              type="button"
+              className="nav-link more-button"
+              aria-expanded={moreOpen}
+              aria-controls={moreOpen ? "more-desktop-destinations" : undefined}
+              onClick={(event) => {
+                moreTrigger.current = event.currentTarget;
+                setMoreOpen((current) => !current);
+              }}
+            >
+              <MoreHorizontal size={18} aria-hidden="true" />
+              <span>More</span>
+            </button>
+            <MoreMenu
+              id="more-desktop-destinations"
+              open={moreOpen}
+              onClose={closeMore}
+              onSearch={openSearch}
+              onWorkshop={openWorkshop}
+            />
+          </div>
           <button
             type="button"
             className="capture-button"
             onClick={openCapture}
           >
             <Plus size={17} />
-            Quick capture
+            Capture
           </button>
         </div>
       </aside>
       <header className="topbar">
         <div className="crumb">
-          <Moon size={16} aria-hidden="true" />
-          <span>Your camp</span>
-          <b>/</b>
           <strong>
             {pathname === "/library" ? (
               <Suspense fallback="Library">
@@ -2166,36 +2249,11 @@ export function AppChrome({ children }: { children: ReactNode }) {
             )}
           </strong>
         </div>
-        <div className="top-actions">
-          <Link className="demo-chip" href="/fixtures">
-            Examples
-          </Link>
-          <button
-            className="top-icon"
-            type="button"
-            onClick={openSearch}
-            aria-label="Search"
-          >
-            <Search size={19} />
-          </button>
-          <button
-            className="button button-primary top-capture"
-            type="button"
-            onClick={openCapture}
-            aria-label="Capture"
-          >
-            <Plus size={17} />
-            <span className="capture-label">Capture</span>
-          </button>
-        </div>
       </header>
       <main className="main-content">{children}</main>
       <nav className="bottom-nav" aria-label="Main navigation">
         {navItems.map((item) => {
-          const active =
-            item.href === "/"
-              ? pathname === "/"
-              : pathname.startsWith(item.href);
+          const active = section === item;
           return (
             <Link
               key={item.href}
@@ -2216,7 +2274,75 @@ export function AppChrome({ children }: { children: ReactNode }) {
           <Plus size={18} />
           <span>Capture</span>
         </button>
+        <div className="more-mobile" data-more-nav>
+          <button
+            type="button"
+            className="bottom-link"
+            aria-expanded={moreOpen}
+            aria-controls={moreOpen ? "more-mobile-destinations" : undefined}
+            onClick={(event) => {
+              moreTrigger.current = event.currentTarget;
+              setMoreOpen((current) => !current);
+            }}
+          >
+            <MoreHorizontal size={18} aria-hidden="true" />
+            <span>More</span>
+          </button>
+          <MoreMenu
+            id="more-mobile-destinations"
+            open={moreOpen}
+            onClose={closeMore}
+            onSearch={openSearch}
+            onWorkshop={openWorkshop}
+          />
+        </div>
       </nav>
+    </div>
+  );
+}
+
+function MoreMenu({
+  id,
+  open,
+  onClose,
+  onSearch,
+  onWorkshop,
+}: {
+  id: string;
+  open: boolean;
+  onClose: () => void;
+  onSearch: () => void;
+  onWorkshop: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <div
+      id={id}
+      className="more-panel"
+      role="group"
+      aria-label="More destinations"
+    >
+      <Link href="/movement/review" onClick={onClose}>
+        Review
+      </Link>
+      <button
+        type="button"
+        onClick={() => {
+          onClose();
+          onSearch();
+        }}
+      >
+        Search
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          onClose();
+          onWorkshop();
+        }}
+      >
+        Workshop
+      </button>
     </div>
   );
 }

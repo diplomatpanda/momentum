@@ -15,6 +15,7 @@ const types = new Set<SearchType>([
   "review",
   "project",
   "quest",
+  "task",
 ]);
 
 export async function GET(request: Request) {
@@ -27,7 +28,7 @@ async function search(request: Request) {
   const type = (params.get("type") ?? "all").toLowerCase() as SearchType;
   if (!types.has(type))
     return Response.json(
-      { error: "Choose all, note, link, review, project, or quest." },
+      { error: "Choose all, note, link, review, project, task, or quest." },
       { status: 400 },
     );
   let tag: string | undefined;
@@ -46,14 +47,15 @@ async function search(request: Request) {
       );
   }
   const includeArchived = params.get("includeArchived") === "true";
-  const workspaceType = type === "project" || type === "quest";
+  const workspaceType =
+    type === "project" || type === "quest" || type === "task";
   const [library, workspace] = await Promise.allSettled([
     !workspaceType && (query || tag || type === "review")
       ? searchLibrary({ query, type, tag, includeArchived })
       : { library: [], limited: false },
     (workspaceType || type === "all") && query && !tag
       ? searchWorkspace({ query, type, includeArchived })
-      : { projects: [], quests: [] },
+      : { projects: [], quests: [], tasks: [] },
   ]);
   return Response.json(
     {
@@ -62,7 +64,7 @@ async function search(request: Request) {
         : { library: [], limited: false }),
       ...(workspace.status === "fulfilled"
         ? workspace.value
-        : { projects: [], quests: [] }),
+        : { projects: [], quests: [], tasks: [] }),
       libraryUnavailable: library.status === "rejected",
       workspaceUnavailable: workspace.status === "rejected",
     },

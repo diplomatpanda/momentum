@@ -512,7 +512,7 @@ function PortfolioRowView({
 }: PortfolioRowViewProps) {
   const quest = kind === "quest" ? row : null;
   const href =
-    kind === "project" ? `/quests/projects/${row.id}` : `/quests/${row.id}`;
+    kind === "project" ? `/quests/projects/${row.id}` : `/tasks/${row.id}`;
   const title = portfolioRowLabel(kind, row);
   const window = draft?.targetWindow ?? {
     start: row.targetStartDate,

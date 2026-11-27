@@ -272,7 +272,7 @@ test("renders factual evidence once and keeps archived history read-only", async
     ).toContainText("accepted");
     await expect(
       archivedTrail.getByRole("link", { name: acceptedQuest.id.slice(0, 8) }),
-    ).toHaveAttribute("href", `/quests/${acceptedQuest.id}`);
+    ).toHaveAttribute("href", `/tasks/${acceptedQuest.id}`);
     await expect(
       archivedTrail.getByRole("link", { name: "Open artifact in run" }),
     ).toHaveAttribute("href", `/runs/${runId}`);

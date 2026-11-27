@@ -1,8 +1,8 @@
 # Momentum v6 — Codex Build Handoff
 
-Momentum saves Library captures, projects, milestones, and quests in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same workspace.
+Momentum saves Library captures, projects, milestones, tasks, and quests in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same workspace.
 
-Crew saves companions and Workshop saves their permissions. A local worker runs deterministic simulations by default and can use a configured harness through the adapter registry. **Examples** opens the isolated fixture gallery.
+Crew saves companions and Workshop saves their permissions. A local worker runs deterministic simulations by default and can use a configured harness through the adapter registry. Open `/fixtures` for the isolated example gallery.
 
 ## Run locally
 
@@ -14,7 +14,7 @@ Open Capture, enter raw text or a URL, and optionally add context. After the sav
 
 ## Search and tag saved items
 
-Open Search with the button or Ctrl/Cmd+K. Library results open the saved item. Project and quest results open their saved details. Use filters for type and exact tag, or include archived items. You can search by tag with the main search field empty.
+Open **More → Search** or press Ctrl/Cmd+K. Library, task, project, and quest results open their saved records. Use filters for type and exact tag, or include archived items. You can search by tag with the main search field empty.
 
 On a saved item, select **Edit**, enter a tag, and press Enter or use **Add tag**. Tags save with your other edits. Browse shows active items and Archived shows items you can restore.
 
@@ -52,7 +52,7 @@ the filter and returns later.
 
 ## Work through a review list
 
-Open **Quick actions → Start reviewing** on Hideout or **Library → Review items
+Open **More → Review** or **Library → Review items
 → Start reviewing**. Capture a note or link as **Review** to add it to the
 queue. Review items also appear in Library and global Search.
 
@@ -72,15 +72,17 @@ Use the private HTTPS address from the Unraid runbook and trust the verified pub
 
 ## Read selected work offline
 
-On the private HTTPS address, open a project or quest and choose **Pin for offline**. Open **Offline work** from Capture to read the copy on that browser after disconnecting. The reader shows when each copy was last checked. Reconnect and choose **Refresh copy** on the selected record for the latest data. If refresh fails, the existing copy is still readable. **Remove copy** and **Clear pinned copies** free local storage without changing workspace records or queued captures.
+On the private HTTPS address, open a project or task and choose **Pin for offline**. Open **Offline work** from Capture to read the copy on that browser after disconnecting. The reader shows when each copy was last checked. Reconnect and choose **Refresh copy** on the selected record for the latest data. If refresh fails, the existing copy is still readable. **Remove copy** and **Clear pinned copies** free local storage without changing workspace records or queued captures.
 
-## Work on projects and quests
+## Work on tasks, quests, and projects
 
-Open **Quests** to create a project or a quest. Use **Board** for status lanes or the task list, **Weekly** for your ordered shortlist, **Projects** for project details, and **Portfolio** for planning across projects. A quest can also stand on its own. Set the project state and append milestones from the project detail. Move a quest through Ready, In progress, Review, and Done. Use a blocker reason to flag what is holding it up. Archive a project to hide it and its quests. The project detail can restore the previous state and all its quests.
+Open **Quests** to switch between the Task board, quest groups, projects, and Portfolio. Each task and quest can link to its own project. Open a quest to add or remove tasks and see how many are done. Add prerequisites on a task to see what needs to finish first.
 
-Open a project or quest to link active Library items. A saved item lists the records that use it. **Make quest** creates one quest with a permanent reference to that item. The source and quest stay linked when the quest changes projects. Ordinary references can be removed separately.
+Use **Capture → New task** to record a task with optional notes. If you are offline, the task stays queued on this device until Momentum can confirm it was saved. Use **Make task** on a Library item to create a task with a source link.
 
-Open the project from Quests or the milestone trail in Hideout to see its goal, state, progress, and linked Library items. Use **Save checkpoint** to keep your last decision and next action. The Resume section shows those notes, recent project events, and a ready or in-progress quest you can act on. Use **Resume project** to return a paused project to Active. If the project changed while you were editing a checkpoint, compare the latest saved text with your draft before choosing **Save my checkpoint**.
+Use the **Weekly list** on Hideout to add and reorder tasks and quests. Save the list explicitly. You can carry forward earlier selections without changing the prior week.
+
+From a project, use **Save checkpoint** to keep your last decision and next action. Resume shows those notes, recent project events, and a ready or in-progress task. Use **Resume project** to return a paused project to Active.
 
 Open **Quests → Planning tools → Recurrence** to preview dates from a project or quest template.
 Review and confirm one date to create its workspace records. Skip or reschedule
@@ -90,7 +92,7 @@ from the same page, and use its history to open the generated work.
 
 With the web app and database running, start the worker in a second shell with the same `DATABASE_URL`. Run `npm run worker:build` and `npm run worker`. Enable a companion in Crew and request **Draft writing** in Workshop. Request **Read selected Library items** if the companion needs linked context.
 
-Open a ready quest or a companion's profile to assign a run. Choose a harness, enter the goal, and select the context it may use. Select **Review assignment** to check the saved inputs, instructions, effective permissions, and runner limits. Confirm to queue the attempt. The server asks for a fresh preview if the inputs, permissions, or runner change before confirmation. The local simulation supports a demo approval checkpoint. A configured OpenCode harness supports read-only or draft work with tools denied. Review the finished artifact and accept it to finish the quest. Requesting changes creates a linked attempt. Hideout links directly to pending reviews.
+Open a ready task or a companion's profile to assign a run. Choose a harness, enter the goal, and select the context it may use. Select **Review assignment** to check the saved inputs, instructions, effective permissions, and runner limits. Confirm to queue the attempt. The server asks for a fresh preview if the inputs, permissions, or runner change before confirmation. The local simulation supports a demo approval checkpoint. A configured OpenCode harness supports read-only or draft work with tools denied. Review the finished artifact and accept it to finish the task. Requesting changes creates a linked attempt. Hideout links directly to pending reviews.
 
 ## Configure OpenCode
 
@@ -98,7 +100,7 @@ The [OpenCode runner guide](ops/opencode/README.md) covers local inference and t
 
 ## Review a Movement request
 
-Open **Quick actions → Open guide** from Hideout. In Guide, choose the saved records that should
+Open **More → Review**, then choose **Open guide**. In Guide, choose the saved records that should
 support an answer. In Briefing, review the facts that should be summarized.
 Hideout's **Local briefing** refresh still reads only the workspace. In
 Coordinator, describe the goal and choose where proposed work would go.
@@ -128,7 +130,7 @@ for the ownership and recovery contract.
 
 ## Review fixture states
 
-Select **Demo** or open `/fixtures`. Each example has its own link, screen picker, Search, Capture, and **Reset example**. Example changes are isolated from your saved Library. Reset, reload, or open another example to start again.
+Open `/fixtures`. Each example has its own link, screen picker, Search, Capture, and **Reset example**. Example changes are isolated from your saved Library. Reset, reload, or open another example to start again.
 
 Try **Offline capture** first. Enter text and context, attempt to save, reconnect using the example control, then retry. Open Library or Search to find the capture and choose Undo to remove it. In **Approval request**, inspect the proposed write and its target. **Output awaiting review** separately demonstrates accepting a finished draft. All of these interactions run in the browser.
 

@@ -241,18 +241,30 @@ export async function assertRecoveryMigrations(tx) {
 export async function supportsBundleMigrations(source) {
   const expected = await expectedMigrations();
   if (canonicalJson(source) === canonicalJson(expected)) return true;
+  // The task/quest migration suffix is additive to the portable recovery
+  // contract. A bundle written before it remains valid against a newer
+  // database after the destination has applied the suffix.
+  const taskMigration = expected.indexOf("0045_task_prerequisites");
   const compatible =
-    expected.at(-1) === "0044_project_resume_intent"
-      ? expected.slice(0, -1)
-      : expected;
+    taskMigration !== -1
+      ? expected.slice(0, taskMigration)
+      : expected.at(-1) === "0044_project_resume_intent"
+        ? expected.slice(0, -1)
+        : expected;
   if (canonicalJson(source) === canonicalJson(compatible)) return true;
-  const movementStart = compatible.indexOf(MOVEMENT_REVIEW_MIGRATIONS[0]);
+  const resumeIndex = compatible.indexOf("0044_project_resume_intent");
+  const reviewedCompatible =
+    resumeIndex === -1 ? compatible : compatible.slice(0, resumeIndex);
+  if (canonicalJson(source) === canonicalJson(reviewedCompatible)) return true;
+  const movementStart = reviewedCompatible.indexOf(
+    MOVEMENT_REVIEW_MIGRATIONS[0],
+  );
   const preMovement =
     movementStart !== -1 &&
-    compatible
+    reviewedCompatible
       .slice(movementStart)
       .every((id, index) => id === MOVEMENT_REVIEW_MIGRATIONS[index])
-      ? expected.slice(0, movementStart)
+      ? reviewedCompatible.slice(0, movementStart)
       : expected;
   if (canonicalJson(source) === canonicalJson(preMovement)) return true;
   // Explicitly recognize the pre-import ledgers. Both releases used the same

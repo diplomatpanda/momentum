@@ -28,7 +28,7 @@ html {
   color-scheme: dark;
 }
 html:has(.topbar) {
-  scroll-padding-top: 85px;
+  scroll-padding-top: 44px;
 }
 body {
   margin: 0;
@@ -577,10 +577,10 @@ textarea:focus-visible {
   top: 0;
   left: 222px;
   right: 0;
-  min-height: 69px;
+  min-height: 35px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 16px;
   padding: 0 31px 0 41px;
   border-bottom: 1px solid var(--line);
@@ -592,7 +592,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 9px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.02em;
@@ -650,11 +650,58 @@ textarea:focus-visible {
 .main-content {
   min-height: 100vh;
   margin-left: 222px;
-  padding: 103px 42px 52px;
+  padding: 67px 42px 52px;
 }
 
 .bottom-nav {
   display: none;
+}
+
+.more-button {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.more-desktop,
+.more-mobile {
+  position: relative;
+}
+.more-panel {
+  position: absolute;
+  z-index: 70;
+  display: grid;
+  gap: 4px;
+  min-width: 170px;
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #18182f;
+  box-shadow: 0 15px 40px #05050f99;
+}
+.sidebar .more-panel {
+  right: 0;
+  bottom: 48px;
+}
+.more-panel a,
+.more-panel button {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.more-panel a:hover,
+.more-panel a:focus-visible,
+.more-panel button:hover,
+.more-panel button:focus-visible {
+  background: var(--surface-2);
 }
 dialog.dialog {
   width: min(100%, 500px);
@@ -673,6 +720,7 @@ dialog.dialog:has(.capture-form) {
   flex-direction: column;
 }
 .capture-dialog-actions {
+  flex-wrap: wrap;
   position: sticky;
   bottom: 0;
   z-index: 1;
@@ -701,9 +749,6 @@ dialog.dialog:has(.capture-form) {
   dialog .capture-form textarea {
     min-height: 4rem;
     height: 4rem;
-  }
-  .capture-dialog-actions {
-    flex-wrap: wrap;
   }
 }
 dialog.dialog::backdrop {
@@ -1069,18 +1114,18 @@ dialog.dialog::backdrop {
 
 .sticky-decision-bar {
   position: sticky;
-  top: 85px;
+  top: 44px;
   z-index: 10;
   background: var(--surface-2);
 }
 
 html:has(.sticky-decision-bar:not([hidden] *)) {
-  scroll-padding-top: 175px;
+  scroll-padding-top: 134px;
 }
 
 @media (max-width: 640px) {
   .sticky-decision-bar {
-    top: 65px;
+    top: 39px;
   }
 }
 
@@ -1098,6 +1143,7 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
   }
   .main-content {
     margin-left: 0;
+    padding-top: 61px;
     padding-inline: 28px;
     padding-bottom: calc(105px + env(safe-area-inset-bottom));
   }
@@ -1108,7 +1154,7 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
     bottom: 0;
     left: 0;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     gap: 2px;
     padding: 8px 7px calc(8px + env(safe-area-inset-bottom));
     border-top: 1px solid #443b56;
@@ -1135,10 +1181,14 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
     border: 0;
     background: transparent;
   }
+  .more-mobile .more-panel {
+    right: 0;
+    bottom: 60px;
+  }
 }
 @media (max-width: 640px) {
   .topbar {
-    min-height: 63px;
+    min-height: 32px;
     padding: 0 12px;
   }
   .crumb {
@@ -1147,6 +1197,9 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
   .crumb span,
   .crumb b {
     display: none;
+  }
+  .main-content {
+    padding-top: 57px;
   }
   .starlight {
     display: inline;

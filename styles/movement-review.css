@@ -36,6 +36,16 @@
   border-bottom: 1px solid var(--line);
 }
 
+.movement-review-guide-link {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+
+.movement-review-guide-link a {
+  color: var(--plum);
+  font-weight: 700;
+}
+
 .movement-review-lanes button {
   flex: 1 1 0;
   min-width: 0;

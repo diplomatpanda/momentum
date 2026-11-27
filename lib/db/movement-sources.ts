@@ -122,7 +122,7 @@ async function readSource(
         milestoneId: row.milestone_id == null ? null : String(row.milestone_id),
       }),
     );
-    return source(ref, row, String(row.title), body, `/quests/${row.id}`);
+    return source(ref, row, String(row.title), body, `/tasks/${row.id}`);
   }
   if (ref.kind === "run") {
     const [row] = await tx`SELECT r.id,r.version,r.status,r.review_state,

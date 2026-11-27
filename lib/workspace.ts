@@ -16,7 +16,8 @@ export const QUEST_STATUSES = [
   "review",
   "done",
 ] as const;
-export type QuestStatus = (typeof QUEST_STATUSES)[number];
+export type TaskStatus = (typeof QUEST_STATUSES)[number];
+export type QuestStatus = TaskStatus;
 
 export type ProjectCheckpoint = {
   lastDecision: string;
@@ -45,7 +46,7 @@ export type Project = {
   } | null;
 };
 
-export type Quest = {
+export type Task = {
   id: string;
   projectId: string | null;
   sourceItemId: string | null;
@@ -72,6 +73,20 @@ export type Quest = {
   parentQuestTitle: string | null;
   milestoneId: string | null;
   milestoneTitle: string | null;
+};
+
+// Legacy storage and execution APIs still use the original name.
+export type Quest = Task;
+
+export type QuestGroup = {
+  id: string;
+  title: string;
+  notes: string;
+  projectId: string | null;
+  projectName: string | null;
+  archived: boolean;
+  version: number;
+  progress: { total: number; completed: number };
 };
 
 export type QuestPrerequisite = {

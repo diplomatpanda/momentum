@@ -5,6 +5,7 @@ import {
   syncCaptureOutbox,
   type CaptureOutboxSyncResult,
 } from "../lib/capture-outbox";
+import { syncTaskOutbox } from "../lib/task-outbox";
 
 import { clearQuickCaptureDraft } from "../lib/quick-capture-draft";
 
@@ -24,7 +25,10 @@ export function useCaptureSync(
   useEffect(() => {
     if (!enabled) return;
     const drain = () => {
-      if (navigator.onLine) void sync();
+      if (navigator.onLine)
+        void sync()
+          .then(() => syncTaskOutbox())
+          .catch(() => undefined);
     };
     drain();
     window.addEventListener("online", drain);

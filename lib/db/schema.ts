@@ -413,6 +413,19 @@ export const projects = pgTable("projects", {
   version: integer("version").notNull().default(1),
 });
 
+export const questGroups = pgTable("quest_groups", {
+  id: uuid("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("local"),
+  requestId: uuid("request_id").notNull().unique(),
+  projectId: uuid("project_id"),
+  title: text("title").notNull(),
+  notes: text("notes").notNull().default(""),
+  legacyRootTaskId: uuid("legacy_root_task_id").unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  version: integer("version").notNull().default(1),
+});
+
 export const quests = pgTable("quests", {
   id: uuid("id").primaryKey(),
   ownerKey: text("owner_key").notNull().default("local"),
@@ -428,6 +441,8 @@ export const quests = pgTable("quests", {
   version: integer("version").notNull().default(1),
   sourceItemId: uuid("source_item_id"),
   parentQuestId: uuid("parent_quest_id"),
+  questGroupId: uuid("quest_group_id"),
+  taskRequestDigest: text("task_request_digest"),
   milestoneId: uuid("milestone_id"),
   sourceTemplateId: uuid("source_template_id"),
   sourceTemplateKind: text("source_template_kind"),
@@ -862,14 +877,17 @@ export const weeklyQuestMemberships = pgTable(
   {
     ownerKey: text("owner_key").notNull().default("local"),
     weekStart: pgDate("week_start", { mode: "string" }).notNull(),
-    questId: uuid("quest_id")
-      .notNull()
-      .references(() => quests.id, { onDelete: "restrict" }),
+    questId: uuid("quest_id").references(() => quests.id, {
+      onDelete: "restrict",
+    }),
+    questGroupId: uuid("quest_group_id").references(() => questGroups.id, {
+      onDelete: "restrict",
+    }),
     position: integer("position").notNull(),
   },
   (table) => ({
     primary: primaryKey({
-      columns: [table.ownerKey, table.weekStart, table.questId],
+      columns: [table.ownerKey, table.weekStart, table.position],
     }),
     position: unique().on(table.ownerKey, table.weekStart, table.position),
   }),
@@ -879,7 +897,7 @@ export const questPrerequisites = pgTable("quest_prerequisites", {
   id: uuid("id").primaryKey(),
   ownerKey: text("owner_key").notNull().default("local"),
   requestId: uuid("request_id").notNull().unique(),
-  projectId: uuid("project_id").notNull(),
+  projectId: uuid("project_id"),
   questId: uuid("quest_id").notNull(),
   prerequisiteQuestId: uuid("prerequisite_quest_id").notNull(),
   version: integer("version").notNull().default(1),

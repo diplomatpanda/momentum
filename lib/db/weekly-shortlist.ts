@@ -3,7 +3,8 @@ import { WorkspaceError } from "../workspace";
 import type { LibraryReference } from "../workspace-library";
 import type {
   WeeklyQuest,
-  WeeklySuggestion,
+  WeeklyQuestGroup,
+  WeeklyWorkSuggestion,
   WeeklyWeek,
 } from "../weekly-shortlist";
 import { previousMondayForWeekStart } from "../weekly-shortlist";
@@ -20,7 +21,7 @@ function reference(row: Row): LibraryReference {
   };
 }
 
-function quest(row: Row): WeeklyQuest {
+function task(row: Row): WeeklyQuest {
   const completed = row.quest_status === "done";
   const manualBlocker = String(row.blocked_reason ?? "").trim();
   const projectState = String(row.project_state ?? "");
@@ -36,6 +37,7 @@ function quest(row: Row): WeeklyQuest {
         ? `Project is ${projectState}.`
         : null);
   return {
+    kind: "task",
     id: String(row.quest_id),
     title: String(row.quest_title),
     status: String(row.quest_status) as WeeklyQuest["status"],
@@ -56,9 +58,37 @@ function quest(row: Row): WeeklyQuest {
   };
 }
 
-function suggestion(row: Row): WeeklySuggestion {
+function group(row: Row): WeeklyQuestGroup {
+  const total = Number(row.group_total ?? 0);
+  const completed = Number(row.group_completed ?? 0);
+  const status = total > 0 && completed === total ? "done" : "ready";
+  const projectState = String(row.project_state ?? "");
+  const blocker = ["archived", "paused", "done"].includes(projectState)
+    ? `Project is ${projectState}.`
+    : null;
   return {
-    ...quest(row),
+    kind: "quest",
+    id: String(row.group_id),
+    title: String(row.group_title),
+    status,
+    project: row.project_id
+      ? {
+          id: String(row.project_id),
+          name: String(row.project_name),
+          state: projectState,
+        }
+      : null,
+    source: null,
+    followThrough:
+      status === "done" ? "completed" : blocker ? "newly_blocked" : "remaining",
+    blocker,
+    progress: { completed, total },
+  };
+}
+
+function suggestion(row: Row): WeeklyWorkSuggestion {
+  return {
+    ...task(row),
     reason: String(row.suggestion_reason),
   };
 }
@@ -70,6 +100,7 @@ async function readWeek(
   const rows = await tx`
     SELECT
       w.version,
+      m.position,
       q.id AS quest_id,
       q.title AS quest_title,
       q.status AS quest_status,
@@ -92,14 +123,27 @@ async function readWeek(
           AND qp.quest_id = q.id
           AND qp.removed_at IS NULL
           AND prerequisite.status <> 'done'
-      ) AS has_incomplete_prerequisite
+      ) AS has_incomplete_prerequisite,
+      g.id AS group_id,
+      g.title AS group_title,
+      COALESCE(group_progress.group_total, 0) AS group_total,
+      COALESCE(group_progress.group_completed, 0) AS group_completed,
+      g.project_id AS group_project_id
     FROM weekly_weeks w
     LEFT JOIN weekly_quest_memberships m
       ON m.owner_key = w.owner_key AND m.week_start = w.week_start
     LEFT JOIN quests q
       ON q.id = m.quest_id AND q.owner_key = w.owner_key
+    LEFT JOIN quest_groups g
+      ON g.id = m.quest_group_id AND g.owner_key = w.owner_key
+    LEFT JOIN LATERAL (
+      SELECT count(*)::int AS group_total,
+             count(*) FILTER (WHERE member.status = 'done')::int AS group_completed
+      FROM quests member
+      WHERE member.owner_key = g.owner_key AND member.quest_group_id = g.id
+    ) group_progress ON true
     LEFT JOIN projects p
-      ON p.id = q.project_id AND p.owner_key = w.owner_key
+      ON p.id = COALESCE(q.project_id, g.project_id) AND p.owner_key = w.owner_key
     LEFT JOIN content_items c
       ON c.id = q.source_item_id AND c.owner_key = w.owner_key
     LEFT JOIN LATERAL (
@@ -113,11 +157,15 @@ async function readWeek(
     ORDER BY m.position ASC
   `;
   const version = rows[0]?.version == null ? 0 : Number(rows[0].version);
+  const items = rows
+    .filter((row) => row.quest_id != null || row.group_id != null)
+    .map((row) => (row.group_id != null ? group(row) : task(row)));
   return {
     ownerKey: OWNER,
     weekStart,
     version,
-    quests: rows.filter((row) => row.quest_id != null).map(quest),
+    items,
+    quests: items.filter((item): item is WeeklyQuest => item.kind === "task"),
   } satisfies WeeklyWeek;
 }
 
@@ -228,10 +276,14 @@ export async function getWeeklyShortlist(weekStart: string) {
 export async function saveWeeklyShortlist(input: {
   weekStart: string;
   expectedVersion: number;
-  questIds: string[];
+  items?: { kind: "task" | "quest"; id: string }[];
+  questIds?: string[];
 }) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
+    const items =
+      input.items ??
+      (input.questIds ?? []).map((id) => ({ kind: "task" as const, id }));
     const current = await tx`
       SELECT version FROM weekly_weeks
       WHERE owner_key = ${OWNER} AND week_start = ${input.weekStart}
@@ -261,14 +313,34 @@ export async function saveWeeklyShortlist(input: {
       };
     }
 
-    const questRows = input.questIds.length
+    const taskIds = items
+      .filter((item) => item.kind === "task")
+      .map((item) => item.id);
+    const groupIds = items
+      .filter((item) => item.kind === "quest")
+      .map((item) => item.id);
+    const questRows = taskIds.length
       ? await tx`
           SELECT id FROM quests
-          WHERE owner_key = ${OWNER} AND id = ANY(${input.questIds}::uuid[])
+          WHERE owner_key = ${OWNER} AND id = ANY(${taskIds}::uuid[])
         `
       : [];
-    if (questRows.length !== input.questIds.length)
-      throw new WorkspaceError("One or more quests are not available.", 400);
+    const groupRows = groupIds.length
+      ? await tx`
+          SELECT id FROM quest_groups
+          WHERE owner_key = ${OWNER} AND id = ANY(${groupIds}::uuid[])
+        `
+      : [];
+    if (
+      questRows.length !== taskIds.length ||
+      groupRows.length !== groupIds.length ||
+      new Set(items.map((item) => item.kind + ":" + item.id)).size !==
+        items.length
+    )
+      throw new WorkspaceError(
+        "One or more weekly items are not available.",
+        400,
+      );
 
     if (!created) {
       const updated = await tx`
@@ -291,11 +363,17 @@ export async function saveWeeklyShortlist(input: {
       DELETE FROM weekly_quest_memberships
       WHERE owner_key = ${OWNER} AND week_start = ${input.weekStart}
     `;
-    for (const [position, questId] of input.questIds.entries()) {
+    for (const [position, item] of items.entries()) {
       await tx`
         INSERT INTO weekly_quest_memberships
-          (owner_key, week_start, quest_id, position)
-        VALUES (${OWNER}, ${input.weekStart}, ${questId}, ${position})
+          (owner_key, week_start, quest_id, quest_group_id, position)
+        VALUES (
+          ${OWNER},
+          ${input.weekStart},
+          ${item.kind === "task" ? item.id : null},
+          ${item.kind === "quest" ? item.id : null},
+          ${position}
+        )
       `;
     }
     return {

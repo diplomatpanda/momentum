@@ -3,7 +3,7 @@ import { getDb } from "./db/client";
 import type { LibraryContentKind } from "./library-kinds";
 
 export type SearchType =
-  "all" | Lowercase<LibraryContentKind> | "project" | "quest";
+  "all" | Lowercase<LibraryContentKind> | "project" | "quest" | "task";
 
 export type LibrarySearchResult = {
   id: string;
@@ -19,6 +19,7 @@ export type UnifiedSearchResponse = {
   library: LibrarySearchResult[];
   projects: WorkspaceSearchResult[];
   quests: WorkspaceSearchResult[];
+  tasks: WorkspaceSearchResult[];
   libraryUnavailable: boolean;
   workspaceUnavailable: boolean;
   limited: boolean;
@@ -38,11 +39,11 @@ export async function searchWorkspace({
   query: string;
   type: SearchType;
   includeArchived: boolean;
-}): Promise<Pick<UnifiedSearchResponse, "projects" | "quests">> {
+}): Promise<Pick<UnifiedSearchResponse, "projects" | "quests" | "tasks">> {
   const { sql } = getDb();
   const term = query.toLowerCase();
-  const [projects, quests] = await Promise.all([
-    type === "quest"
+  const [projects, tasks, quests] = await Promise.all([
+    type !== "all" && type !== "project"
       ? []
       : sql<WorkspaceSearchResult[]>`
       SELECT id, name AS title, state AS status
@@ -53,20 +54,38 @@ export async function searchWorkspace({
                     WHEN strpos(lower(name), ${term}) > 0 THEN 1 ELSE 2 END, id
       LIMIT 10
     `,
-    type === "project"
+    type !== "all" && type !== "task"
       ? []
       : sql<WorkspaceSearchResult[]>`
       SELECT q.id, q.title, CASE WHEN p.state = 'archived' THEN 'archived' ELSE q.status END AS status
       FROM quests q LEFT JOIN projects p ON p.id = q.project_id
-      WHERE (${includeArchived} OR p.state IS DISTINCT FROM 'archived')
+      WHERE q.owner_key = 'local' AND (${includeArchived} OR p.state IS DISTINCT FROM 'archived')
         AND (strpos(lower(q.title), ${term}) > 0 OR strpos(lower(q.notes), ${term}) > 0
              OR strpos(lower(p.name), ${term}) > 0)
       ORDER BY CASE WHEN lower(q.title) = ${term} THEN 0
                     WHEN strpos(lower(q.title), ${term}) > 0 THEN 1 ELSE 2 END, q.id
       LIMIT 10
     `,
+    type !== "all" && type !== "quest"
+      ? []
+      : sql<WorkspaceSearchResult[]>`
+      SELECT g.id, g.title, CASE
+        WHEN p.state = 'archived' THEN 'archived'
+        WHEN count(t.id) > 0 AND bool_and(t.status = 'done') THEN 'done'
+        ELSE 'open' END AS status
+      FROM quest_groups g
+      LEFT JOIN projects p ON p.owner_key = g.owner_key AND p.id = g.project_id
+      LEFT JOIN quests t ON t.owner_key = g.owner_key AND t.quest_group_id = g.id
+      WHERE g.owner_key = 'local' AND (${includeArchived} OR p.state IS DISTINCT FROM 'archived')
+        AND (strpos(lower(g.title), ${term}) > 0 OR strpos(lower(g.notes), ${term}) > 0
+             OR strpos(lower(p.name), ${term}) > 0)
+      GROUP BY g.id, p.id
+      ORDER BY CASE WHEN lower(g.title) = ${term} THEN 0
+                    WHEN strpos(lower(g.title), ${term}) > 0 THEN 1 ELSE 2 END, g.id
+      LIMIT 10
+    `,
   ]);
-  return { projects, quests };
+  return { projects, tasks, quests };
 }
 
 export async function searchLibrary(options: {

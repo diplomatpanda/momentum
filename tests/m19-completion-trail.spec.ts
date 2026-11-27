@@ -69,7 +69,7 @@ test("shows available trail links, then truthful unavailable history on phone an
     await expect(trail).toBeVisible();
     await expect(
       trail.getByRole("link", { name: quest.id.slice(0, 8) }),
-    ).toHaveAttribute("href", `/quests/${quest.id}`);
+    ).toHaveAttribute("href", `/tasks/${quest.id}`);
     await expect(page.locator("body")).toHaveJSProperty(
       "scrollWidth",
       await page.evaluate(() => window.innerWidth),

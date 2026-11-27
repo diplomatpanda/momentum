@@ -206,7 +206,7 @@ test("groups are nullable, optimistic, and independent of quest status", async (
   }
 });
 
-test("grouping rejects cross-project moves and preserves links across archive", async ({
+test("legacy parent validation preserves task links across project moves and archive", async ({
   request,
 }) => {
   const project = await createProject(
@@ -230,9 +230,10 @@ test("grouping rejects cross-project moves and preserves links across archive", 
     const moved = await request.patch(`/api/quests/${child.id}`, {
       data: { version: child.version, projectId: other.id },
     });
-    expect(moved.status()).toBe(409);
-    const archive = await request.patch(`/api/projects/${project.id}`, {
-      data: { version: project.version, state: "archived" },
+    expect(moved.ok()).toBeTruthy();
+    expect((await currentQuest(request, child.id)).projectId).toBe(other.id);
+    const archive = await request.patch(`/api/projects/${other.id}`, {
+      data: { version: other.version, state: "archived" },
     });
     expect(archive.ok()).toBeTruthy();
     const archivedChild = await currentQuest(request, child.id);
@@ -240,11 +241,10 @@ test("grouping rejects cross-project moves and preserves links across archive", 
       data: { version: archivedChild.version, parentQuestId: null },
     });
     expect(blockedEdit.status()).toBe(409);
-    const restored = await request.patch(`/api/projects/${project.id}`, {
+    const restored = await request.patch(`/api/projects/${other.id}`, {
       data: {
-        version: (
-          await (await request.get(`/api/projects/${project.id}`)).json()
-        ).project.version,
+        version: (await (await request.get(`/api/projects/${other.id}`)).json())
+          .project.version,
         action: "restore",
       },
     });
@@ -583,7 +583,7 @@ test("completion, reopen, and recompletion preserve distinct immutable snapshots
   }
 });
 
-test("quest detail exposes keyboard-operable grouping controls", async ({
+test("task detail exposes a keyboard-operable milestone selector", async ({
   request,
   page,
 }) => {
@@ -591,45 +591,36 @@ test("quest detail exposes keyboard-operable grouping controls", async ({
     request,
     `M13 grouping UI ${crypto.randomUUID()}`,
   );
-  const parent = await createQuest(request, project.id, "Parent");
-  await createQuest(request, project.id, "Parent");
+  const milestoneIds: string[] = [];
   for (let index = 0; index < 2; index++) {
     const milestone = await request.post(
       `/api/projects/${project.id}/milestones`,
       { data: { requestId: crypto.randomUUID(), title: "Release" } },
     );
     expect(milestone.status()).toBe(201);
+    milestoneIds.push((await milestone.json()).milestone.id);
   }
   const child = await createQuest(request, project.id, "Child");
   try {
-    await page.goto(`/quests/${child.id}`);
+    await page.goto(`/tasks/${child.id}`);
+    const milestone = page.getByRole("combobox", {
+      name: "Milestone",
+      exact: true,
+    });
     await expect
-      .poll(async () =>
-        page.getByLabel("Parent quest").locator("option").allTextContents(),
-      )
-      .toEqual(expect.arrayContaining([expect.stringContaining("Parent · ")]));
-    await expect
-      .poll(async () =>
-        page.getByLabel("Milestone").locator("option").allTextContents(),
-      )
+      .poll(() => milestone.locator("option").allTextContents())
       .toEqual(expect.arrayContaining([expect.stringContaining("Release · ")]));
-    await page.getByLabel("Parent quest").selectOption(parent.id);
-    await page.getByRole("button", { name: "Save grouping" }).press("Enter");
+    await milestone.selectOption(milestoneIds[0]);
+    await page.getByRole("button", { name: "Save milestone" }).press("Enter");
     await expect
-      .poll(async () => (await currentQuest(request, child.id)).parentQuestId)
-      .toBe(parent.id);
-    await page.goto("/quests");
-    await expect(
-      page
-        .locator(`a[href="/quests/${child.id}"]`)
-        .getByText(`Parent: Parent · ${parent.id.slice(0, 8)}`),
-    ).toBeVisible();
-    await page.goto(`/quests/${child.id}`);
-    await expect(page.getByLabel("Parent quest")).toHaveValue(parent.id);
-    await page.getByLabel("Parent quest").selectOption("");
-    await page.getByRole("button", { name: "Save grouping" }).click();
+      .poll(async () => (await currentQuest(request, child.id)).milestoneId)
+      .toBe(milestoneIds[0]);
+    await page.reload();
+    await expect(milestone).toHaveValue(milestoneIds[0]);
+    await milestone.selectOption("");
+    await page.getByRole("button", { name: "Save milestone" }).click();
     await expect
-      .poll(async () => (await currentQuest(request, child.id)).parentQuestId)
+      .poll(async () => (await currentQuest(request, child.id)).milestoneId)
       .toBeNull();
   } finally {
     await archiveProject(request, project);

@@ -28,7 +28,7 @@ async function expectNoOverflow(page: Page) {
     .toBe(true);
 }
 
-test.describe("M16-02 capture to quest", () => {
+test.describe("M16-02 capture to task", () => {
   test.beforeEach(async ({ baseURL }) => {
     test.skip(
       !isLocalTestTarget(baseURL),
@@ -36,7 +36,7 @@ test.describe("M16-02 capture to quest", () => {
     );
   });
 
-  test("opens a source-linked quest draft without writing until save", async ({
+  test("opens a source-linked task draft without writing until save", async ({
     page,
     request,
   }) => {
@@ -56,14 +56,12 @@ test.describe("M16-02 capture to quest", () => {
       );
       expect(item).toBeDefined();
 
-      await expect(
-        page.getByRole("link", { name: "Make quest" }),
-      ).toBeVisible();
-      await page.getByRole("link", { name: "Make quest" }).click();
+      await expect(page.getByRole("link", { name: "Make task" })).toBeVisible();
+      await page.getByRole("link", { name: "Make task" }).click();
       await expect(page).toHaveURL(
         new RegExp(`/quests\\?new=quest&sourceItemId=${item!.id}$`),
       );
-      const dialog = page.getByRole("dialog", { name: "New quest" });
+      const dialog = page.getByRole("dialog", { name: "New task" });
       await expect(dialog).toBeVisible();
       await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue(
         item!.title,
@@ -87,20 +85,20 @@ test.describe("M16-02 capture to quest", () => {
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await expect(dialog).toBeHidden();
       await expect(
-        page.getByRole("heading", { name: "Quest board" }),
+        page.getByRole("heading", { name: "Task board" }),
       ).toBeFocused();
       await page.goto(`/quests?new=quest&sourceItemId=${item!.id}`);
       await page
-        .getByRole("dialog", { name: "New quest" })
+        .getByRole("dialog", { name: "New task" })
         .getByLabel("Title", { exact: true })
-        .fill("Custom source quest");
+        .fill("Custom source task");
       await page
-        .getByRole("dialog", { name: "New quest" })
+        .getByRole("dialog", { name: "New task" })
         .getByRole("button", {
-          name: "Create quest",
+          name: "Create task",
         })
         .click();
-      await expect(page).toHaveURL(/\/quests\/[0-9a-f-]+$/);
+      await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]+$/);
       const quest = (
         await (
           await request.get(
@@ -109,7 +107,7 @@ test.describe("M16-02 capture to quest", () => {
         ).json()
       ).quest as Quest;
       expect(quest).toMatchObject({
-        title: "Custom source quest",
+        title: "Custom source task",
         sourceItemId: item!.id,
       });
       const retained = (
@@ -118,7 +116,7 @@ test.describe("M16-02 capture to quest", () => {
       expect(retained).toMatchObject({ id: item!.id, title: item!.title });
 
       const retry = await request.post(`/api/library/${item!.id}/quest`, {
-        data: { title: "Retry should reuse the source quest", projectId: null },
+        data: { title: "Retry should reuse the source task", projectId: null },
       });
       expect(retry.status()).toBe(200);
       expect((await retry.json()).quest.id).toBe(quest.id);
@@ -144,7 +142,7 @@ test.describe("M16-02 capture to quest", () => {
     }
   });
 
-  test("queued acknowledgment exposes the direct quest action", async ({
+  test("queued acknowledgment exposes the direct task action", async ({
     page,
     request,
   }) => {
@@ -178,12 +176,10 @@ test.describe("M16-02 capture to quest", () => {
         (candidate) => candidate.status === "active",
       );
       expect(item).toBeDefined();
+      await expect(page.getByRole("link", { name: "Make task" })).toBeVisible();
+      await page.getByRole("link", { name: "Make task" }).click();
       await expect(
-        page.getByRole("link", { name: "Make quest" }),
-      ).toBeVisible();
-      await page.getByRole("link", { name: "Make quest" }).click();
-      await expect(
-        page.getByRole("dialog", { name: "New quest" }),
+        page.getByRole("dialog", { name: "New task" }),
       ).toBeVisible();
     } finally {
       if (item) await archiveItem(request, item);
@@ -200,9 +196,7 @@ test.describe("M16-02 capture to quest", () => {
       await page.goto("/capture");
       await page.getByLabel("What did you find?").fill(sourceText);
       await page.getByRole("button", { name: "Save to Library" }).click();
-      await expect(
-        page.getByRole("link", { name: "Make quest" }),
-      ).toBeVisible();
+      await expect(page.getByRole("link", { name: "Make task" })).toBeVisible();
       const listed = await request.get(
         `/api/library?q=${encodeURIComponent(sourceText)}`,
       );
@@ -210,15 +204,15 @@ test.describe("M16-02 capture to quest", () => {
         (candidate) => candidate.status === "active",
       );
       expect(item).toBeDefined();
-      await page.getByRole("link", { name: "Make quest" }).click();
+      await page.getByRole("link", { name: "Make task" }).click();
       await page
-        .getByRole("dialog", { name: "New quest" })
+        .getByRole("dialog", { name: "New task" })
         .getByRole("button", {
           name: "Cancel",
         })
         .click();
       await expect(
-        page.getByRole("heading", { name: "Quest board" }),
+        page.getByRole("heading", { name: "Task board" }),
       ).toBeFocused();
       await page.goBack();
       await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();

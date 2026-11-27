@@ -29,11 +29,41 @@ async function tempDirectory() {
   return mkdtemp(join(tmpdir(), "momentum-m20-restore-"));
 }
 
+async function removeTaskPlanningSchema(sql) {
+  const [applied] =
+    await sql`SELECT id FROM schema_migrations WHERE id = '0047_weekly_work_items'`;
+  if (!applied) return;
+  await sql`ALTER TABLE weekly_quest_memberships
+    DROP CONSTRAINT weekly_quest_memberships_pkey,
+    DROP COLUMN quest_group_id,
+    ALTER COLUMN quest_id SET NOT NULL,
+    ADD PRIMARY KEY (owner_key, week_start, quest_id)`;
+  await sql`DROP INDEX weekly_quest_memberships_task_idx`;
+  await sql`ALTER TABLE quests
+    DROP CONSTRAINT quests_legacy_parent_owner_fk,
+    DROP CONSTRAINT quests_milestone_requires_project,
+    DROP COLUMN quest_group_id,
+    DROP COLUMN task_request_digest,
+    ADD CONSTRAINT quests_parent_same_project_fk
+      FOREIGN KEY (owner_key, project_id, parent_quest_id)
+      REFERENCES quests (owner_key, project_id, id) ON DELETE RESTRICT ON UPDATE RESTRICT,
+    ADD CONSTRAINT quests_group_requires_project CHECK (
+      project_id IS NOT NULL OR (parent_quest_id IS NULL AND milestone_id IS NULL)
+    )`;
+  await sql`DROP TABLE quest_groups`;
+  await sql`DROP INDEX quest_prerequisites_owner_graph_idx`;
+  await sql`ALTER TABLE quest_prerequisites ALTER COLUMN project_id SET NOT NULL`;
+  await sql`DELETE FROM schema_migrations WHERE id IN (
+    '0045_task_prerequisites', '0046_quest_groups', '0047_weekly_work_items'
+  )`;
+}
+
 // The disposable database starts at the current schema. Historical M20
 // profiles must remove the promoted M17 compatibility layer as well as its
 // later tables, otherwise exact migration/table inventory checks see a
 // reachable 0033/0034 schema in an intended pre-M17 target.
 async function removeMovementCoordinatorSchema(sql) {
+  await removeTaskPlanningSchema(sql);
   await sql`DROP TABLE IF EXISTS movement_review_assistant_turns CASCADE`;
   await sql`DROP TABLE IF EXISTS movement_review_tombstones CASCADE`;
   await sql`DROP TABLE IF EXISTS movement_review_conversions CASCADE`;

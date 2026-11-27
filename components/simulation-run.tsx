@@ -1301,10 +1301,7 @@ export function SimulationRun({ runId }: { runId: string }) {
       className="simulation-run-panel"
       aria-labelledby="simulation-run-title"
     >
-      <Link
-        href={`/quests/${run.questId}`}
-        className="simulation-previous-link"
-      >
+      <Link href={`/tasks/${run.questId}`} className="simulation-previous-link">
         Back to quest
       </Link>
       <div className="simulation-run-heading">

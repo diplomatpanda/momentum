@@ -584,7 +584,7 @@ test.describe("M15-01 journey evidence", () => {
           await resume
             .getByRole("link", { name: candidate.title, exact: true })
             .click();
-          await expect(page).toHaveURL(new RegExp(`/quests/${candidate.id}$`));
+          await expect(page).toHaveURL(new RegExp(`/tasks/${candidate.id}$`));
           evidence.states.push("project resumed");
         },
       );
@@ -626,7 +626,7 @@ test.describe("M15-01 journey evidence", () => {
         async () => {
           await page.goto("/quests");
           await expect(
-            page.getByRole("heading", { name: "Quest board" }),
+            page.getByRole("heading", { name: "Task board" }),
           ).toBeVisible();
           await page
             .getByRole("combobox", { name: "Project filter" })
@@ -663,11 +663,11 @@ test.describe("M15-01 journey evidence", () => {
             name: "quest board",
             path: "/quests",
             ready: (current) =>
-              current.getByRole("heading", { name: "Quest board" }),
+              current.getByRole("heading", { name: "Task board" }),
           },
           {
             name: "quest blocker",
-            path: `/quests/${quest.id}`,
+            path: `/tasks/${quest.id}`,
             ready: (current) =>
               current.getByRole("heading", { name: quest.title }),
           },
@@ -719,7 +719,7 @@ test.describe("M15-01 journey evidence", () => {
           await page
             .getByRole("link", { name: quest.title, exact: true })
             .click();
-          await expect(page).toHaveURL(new RegExp(`/quests/${quest.id}$`));
+          await expect(page).toHaveURL(new RegExp(`/tasks/${quest.id}$`));
           await expect(
             page.getByRole("heading", { name: "Library" }),
           ).toBeVisible();
@@ -740,7 +740,7 @@ test.describe("M15-01 journey evidence", () => {
           },
           {
             name: "linked quest",
-            path: `/quests/${quest.id}`,
+            path: `/tasks/${quest.id}`,
             ready: (current) =>
               current.getByRole("heading", { name: quest.title }),
           },

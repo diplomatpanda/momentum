@@ -64,9 +64,14 @@ test("finds an older link after returning to a capped search", async ({
     ).toBe(400);
 
     await page.goto("/library");
+    const navMore = page
+      .locator("button[aria-expanded]:visible")
+      .filter({ hasText: "More" });
+    await expect(navMore).toHaveCount(1);
+    await navMore.click();
     await page
+      .locator(".more-panel:visible")
       .getByRole("button", { name: "Search", exact: true })
-      .first()
       .click();
     const dialog = page.getByRole("dialog", { name: "Search" });
     await dialog.locator("details.search-filters-disclosure summary").click();
@@ -150,15 +155,13 @@ test("finds an older link after returning to a capped search", async ({
       path: testInfo.outputPath("library-search-return.png"),
     });
     await target.click();
-    await page.getByRole("button", { name: "Make quest" }).click();
-    let conversion = page.getByRole("dialog", { name: "Make quest" });
+    await page.getByRole("button", { name: "Make task" }).click();
+    let conversion = page.getByRole("dialog", { name: "Make task" });
     await conversion.getByRole("button", { name: "Cancel" }).click();
     await expect(conversion).toBeHidden();
-    await expect(
-      page.getByRole("button", { name: "Make quest" }),
-    ).toBeFocused();
-    await page.getByRole("button", { name: "Make quest" }).click();
-    conversion = page.getByRole("dialog", { name: "Make quest" });
+    await expect(page.getByRole("button", { name: "Make task" })).toBeFocused();
+    await page.getByRole("button", { name: "Make task" }).click();
+    conversion = page.getByRole("dialog", { name: "Make task" });
     await expect(
       conversion.getByRole("combobox", { name: "Project", exact: true }),
     ).toHaveValue("");
@@ -166,9 +169,9 @@ test("finds an older link after returning to a capped search", async ({
     await conversion
       .getByLabel("Title")
       .fill(`Compare mounting options ${key}`);
-    await conversion.getByRole("button", { name: "Create quest" }).click();
-    await expect(page).toHaveURL(/\/quests\/[a-f0-9-]+$/);
-    const questPath = new URL(page.url()).pathname;
+    await conversion.getByRole("button", { name: "Create task" }).click();
+    await expect(page).toHaveURL(/\/tasks\/[a-f0-9-]+$/);
+    const taskPath = new URL(page.url()).pathname;
     await page.goto(`/library/${old}`);
     const link = page.getByRole("link", {
       name: `Compare mounting options ${key}`,
@@ -180,12 +183,12 @@ test("finds an older link after returning to a capped search", async ({
     await expect(
       page.getByRole("heading", { name: `${key} lantern index`, level: 1 }),
     ).toBeVisible();
-    await expect(link).toHaveAttribute("href", questPath);
-    const quests = (await (await request.get("/api/quests")).json()).quests as {
+    await expect(link).toHaveAttribute("href", taskPath);
+    const tasks = (await (await request.get("/api/quests")).json()).quests as {
       sourceItemId: string;
       status: string;
     }[];
-    expect(quests.filter((quest) => quest.sourceItemId === old)).toMatchObject([
+    expect(tasks.filter((task) => task.sourceItemId === old)).toMatchObject([
       { status: "ready" },
     ]);
   } finally {

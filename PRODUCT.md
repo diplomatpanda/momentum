@@ -17,8 +17,8 @@ A private, single-user home for everything worth saving, doing, or delegating—
 
 1. Single-user first. Do not create teams, permissions matrices, invitations, or billing.
 2. Strong default progressive disclosure: one capture affordance; deeper options revealed on demand.
-3. Home is low-clutter: next quest, things needing attention, crew state, and optional saved suggestion.
-4. Use **four standard camp navigation buttons**: Quests, Crew, Library, Workshop. No illustrated map or hotspots.
+3. Hideout starts with the editable Weekly list. Next task, attention items, crew state, and a saved suggestion can appear below it.
+4. Use standard desktop and bottom navigation. More contains Review, Search, and Workshop. Keep the camp free of map UI.
 5. Keep cozy dark colors and character agents (Scout, Patch, Muse; Sage/Pip as later optional templates).
 6. Never force check-ins, streaks, daily quotas, or spendable currency. Starlight is cosmetic and awarded only for genuine milestones or completed tasks.
 7. Preserve original user text and source URLs. AI suggestions never silently overwrite user-authored content.
@@ -31,8 +31,9 @@ A private, single-user home for everything worth saving, doing, or delegating—
 | Visible label | Data / functional name |
 | --- | --- |
 | Hideout | Home |
-| Quest board | Projects and tasks |
-| Quest | Task |
+| Task board | Individual work across projects |
+| Task | An individual action, with an optional project and quest |
+| Quest | A collection of tasks, with an optional project |
 | Crew / companion | Agent configuration |
 | Recruit | Enable an agent profile |
 | Workshop | Capability management |
@@ -45,13 +46,13 @@ Keep plain-language subtitles available where needed; users must always understa
 
 ## Golden paths
 
-**Capture → use**: open quick capture → type or share text/URL → save immediately → item appears in Library → AI enrichment may asynchronously suggest a category or connection → user can link to project, annotate, archive/restore, or make a quest.
+**Capture → use**: open quick capture → type or share text/URL → save immediately → item appears in Library → AI enrichment may asynchronously suggest a category or connection → user can link to project, annotate, archive/restore, or make a task. Quick Capture can also save a Task directly.
 
 **Pause → resume**: open project → choose Resume → see last decision / important changes / next task → continue exact task with context. If no history exists, show a clear starter prompt rather than fictional recap.
 
-**Delegate → approve**: open ready quest → choose recruited agent → see purpose, available gear and explicit scope → Assign & start → see queued/running/blocked status and activity → review deliverable → Accept, Request changes, or cancel. Only accepting marks the quest done.
+**Delegate → approve**: open ready task → choose recruited agent → see purpose, available gear and explicit scope → Assign & start → see queued/running/blocked status and activity → review deliverable → Accept, Request changes, or cancel. Only accepting marks the task done.
 
-**Discover → act**: one saved item at a time → show why suggested → Explore, Skip, Archive, Keep, Make quest. No mandated clearing of the queue.
+**Discover → act**: one saved item at a time → show why suggested → Explore, Skip, Archive, Keep, Make task. No mandated clearing of the queue.
 
 ## Exclusions for the initial useful release
 

@@ -4,7 +4,7 @@ async function outboxCount(page: import("@playwright/test").Page) {
   return page.evaluate(
     () =>
       new Promise<number>((resolve, reject) => {
-        const request = indexedDB.open("momentum-capture-outbox", 1);
+        const request = indexedDB.open("momentum-capture-outbox");
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
           const transaction = request.result.transaction(

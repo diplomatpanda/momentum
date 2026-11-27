@@ -169,7 +169,7 @@ test("prerequisites are idempotent, reversible, and preserve replacement links",
   }
 });
 
-test("same-project links reject cycles, including a concurrent disjoint cycle", async ({
+test("task links reject cycles, including a concurrent disjoint cycle", async ({
   request,
 }) => {
   const project = await createProject(
@@ -201,7 +201,7 @@ test("same-project links reject cycles, including a concurrent disjoint cycle", 
   }
 });
 
-test("prerequisites gate readiness without changing status and reject cross-project moves", async ({
+test("prerequisites gate readiness without changing status and allow cross-project links", async ({
   request,
   page,
 }, testInfo) => {
@@ -322,30 +322,33 @@ test("prerequisites gate readiness without changing status and reject cross-proj
     const move = await request.patch(`/api/quests/${dependent.id}`, {
       data: { version: child.version, projectId: other.id },
     });
-    expect(move.status()).toBe(409);
+    expect(move.ok()).toBeTruthy();
+    const outside = await createQuest(request, other.id, "Other task");
     const cross = await request.post(
       `/api/quests/${dependent.id}/prerequisites`,
       {
         data: {
           requestId: crypto.randomUUID(),
-          prerequisiteQuestId: (
-            await createQuest(request, other.id, "Other quest")
-          ).id,
+          prerequisiteQuestId: outside.id,
         },
       },
     );
-    expect(cross.status()).toBe(409);
+    expect(cross.status()).toBe(201);
 
     const completed = await request.patch(`/api/quests/${prerequisite.id}`, {
       data: { version: prerequisite.version, status: "done" },
     });
     expect(completed.ok()).toBeTruthy();
+    const completedOutside = await request.patch(`/api/quests/${outside.id}`, {
+      data: { version: outside.version, status: "done" },
+    });
+    expect(completedOutside.ok()).toBeTruthy();
     const unblocked = (
       await (await request.get(`/api/quests/${dependent.id}`)).json()
     ).quest as Quest;
     expect(unblocked.prerequisiteBlocked).toBe(false);
     const resumedOverview = await (
-      await request.get(`/api/projects/${project.id}`)
+      await request.get(`/api/projects/${other.id}`)
     ).json();
     expect(resumedOverview.nextQuest.id).toBe(dependent.id);
   } finally {

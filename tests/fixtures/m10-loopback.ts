@@ -29,6 +29,7 @@ const OUTBOX_DATABASE = "momentum-capture-outbox";
 const browserModulePaths = {
   "/outbox-module.js": "lib/capture-outbox.ts",
   "/browser-request-id": "lib/browser-request-id.ts",
+  "/capture-storage": "lib/capture-storage.ts",
 } as const;
 
 function readRequestBody(request: IncomingMessage) {

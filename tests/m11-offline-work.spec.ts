@@ -188,7 +188,7 @@ async function outboxRecords(page: Page) {
   return page.evaluate(
     (databaseName) =>
       new Promise<unknown[]>((resolve, reject) => {
-        const request = indexedDB.open(databaseName, 1);
+        const request = indexedDB.open(databaseName);
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
           const database = request.result;

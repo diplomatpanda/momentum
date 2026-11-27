@@ -14,13 +14,21 @@ import { createDisposableDatabase } from "./disposable-database.mjs";
 
 const execute = promisify(execFile);
 
-test("quest grouping stays project-scoped when a previous writer edits project IDs", async () => {
+test("quest membership survives task project moves and enforces owner and milestone boundaries", async () => {
   const { sql, close } = await createDisposableDatabase(
     "momentum_grouping_fks",
   );
   try {
-    const [source, destination, parent, child, linked, standalone, milestone] =
-      Array.from({ length: 7 }, () => randomUUID());
+    const [
+      source,
+      destination,
+      parent,
+      child,
+      linked,
+      standalone,
+      milestone,
+      group,
+    ] = Array.from({ length: 8 }, () => randomUUID());
     await sql`INSERT INTO projects(id,request_id,name,state,created_at,updated_at)
       VALUES(${source},${randomUUID()},'Grouping source','active',now(),now()),
         (${destination},${randomUUID()},'Grouping destination','active',now(),now())`;
@@ -34,15 +42,16 @@ test("quest grouping stays project-scoped when a previous writer edits project I
     await sql`UPDATE quests SET parent_quest_id=${parent} WHERE id=${child}`;
     await sql`UPDATE quests SET milestone_id=${milestone} WHERE id=${linked}`;
 
+    await sql`INSERT INTO quest_groups(id, request_id, project_id, title, created_at, updated_at)
+      VALUES(${group}, ${randomUUID()}, ${source}, 'Shared quest', now(), now())`;
+    await sql`UPDATE quests SET quest_group_id=${group} WHERE id IN (${parent}, ${child})`;
     for (const id of [child, parent]) {
-      await assert.rejects(
-        sql`UPDATE quests SET project_id=${destination} WHERE id=${id}`,
-        { code: "23503", constraint_name: "quests_parent_same_project_fk" },
-      );
+      await sql`UPDATE quests SET project_id=${destination} WHERE id=${id}`;
     }
     await assert.rejects(
-      sql`UPDATE quests SET owner_key='synthetic-other' WHERE id=${child}`,
-      { code: "23503", constraint_name: "quests_parent_same_project_fk" },
+      sql`UPDATE quests SET owner_key='synthetic-other', quest_group_id=${group}
+        WHERE id=${standalone}`,
+      { code: "23503", constraint_name: "quests_group_owner_fk" },
     );
     await assert.rejects(
       sql`UPDATE quests SET project_id=${destination} WHERE id=${linked}`,
@@ -50,16 +59,20 @@ test("quest grouping stays project-scoped when a previous writer edits project I
     );
     await assert.rejects(
       sql`UPDATE quests SET project_id=NULL WHERE id=${linked}`,
-      { code: "23514", constraint_name: "quests_group_requires_project" },
+      { code: "23514", constraint_name: "quests_milestone_requires_project" },
     );
     const [moved] = await sql`UPDATE quests SET project_id=${destination}
       WHERE id=${standalone} RETURNING project_id`;
     assert.equal(moved.project_id, destination);
     const [unchanged] =
-      await sql`SELECT project_id,parent_quest_id FROM quests WHERE id=${child}`;
+      await sql`SELECT project_id,parent_quest_id,quest_group_id FROM quests WHERE id=${child}`;
     assert.deepEqual(
       { ...unchanged },
-      { project_id: source, parent_quest_id: parent },
+      {
+        project_id: destination,
+        parent_quest_id: parent,
+        quest_group_id: group,
+      },
     );
   } finally {
     await close();
@@ -372,6 +385,9 @@ test(
           "0042_movement_review",
           "0043_movement_review_assistant",
           "0044_project_resume_intent",
+          "0045_task_prerequisites",
+          "0046_quest_groups",
+          "0047_weekly_work_items",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);
@@ -593,24 +609,24 @@ test(
       });
 
       const next = await homeSection("next-quest-title");
-      assert.ok(next.includes(`/quests/${quest.id}`));
+      assert.ok(next.includes(`/tasks/${quest.id}`));
       const attention = await homeSection("at-camp-title");
       assert.equal((attention.match(/class="activity-card"/g) ?? []).length, 3);
       assert.ok(
-        attention.indexOf(`/quests/${review.id}`) <
+        attention.indexOf(`/tasks/${review.id}`) <
           attention.indexOf(`/runs/${blockedLatestRun}`),
       );
       assert.ok(
-        attention.includes(`/quests/${review.id}`) &&
+        attention.includes(`/tasks/${review.id}`) &&
           attention.includes(`/runs/${blockedLatestRun}`) &&
           !attention.includes(`/runs/${blockedOlderRun}`) &&
           attention.includes("Latest runner interruption") &&
           !attention.includes("Older runner interruption"),
       );
-      assert.ok(attention.includes(`/quests/${finalReady.id}`));
+      assert.ok(attention.includes(`/tasks/${finalReady.id}`));
       assert.ok(
-        !attention.includes(`/quests/${quest.id}`) &&
-          !attention.includes(`/quests/${ready.id}`),
+        !attention.includes(`/tasks/${quest.id}`) &&
+          !attention.includes(`/tasks/${ready.id}`),
       );
       const hideout = await (await fetch(base)).text();
       assert.ok(hideout.includes("Linked to this project"));
@@ -625,7 +641,7 @@ test(
         VALUES (${randomUUID()}, ${blocked.id}, ${blockedAgentId}, ${randomUUID()},
           'draft', 'cancelled', '{}'::jsonb)`;
       const afterRetry = await homeSection("at-camp-title");
-      assert.ok(afterRetry.includes(`/quests/${blocked.id}`));
+      assert.ok(afterRetry.includes(`/tasks/${blocked.id}`));
       assert.ok(!afterRetry.includes(`/runs/${blockedLatestRun}`));
 
       await patch(`/api/projects/${project.id}`, {
@@ -634,11 +650,14 @@ test(
       });
       assert.ok(
         (await homeSection("next-quest-title")).includes(
-          `/quests/${standalone.id}`,
+          `/tasks/${standalone.id}`,
         ),
       );
+      // Weekly planning can still expose the paused task as a manual choice.
+      assert.ok(
+        !(await homeSection("at-camp-title")).includes(`/tasks/${quest.id}`),
+      );
       const pausedHideout = await (await fetch(base)).text();
-      assert.ok(!pausedHideout.includes(quest.title));
       assert.ok(pausedHideout.includes("Recently captured"));
       assert.ok(pausedHideout.includes(`/library/${recent.id}`));
 

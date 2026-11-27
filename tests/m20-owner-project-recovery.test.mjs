@@ -485,18 +485,15 @@ test(
                   };
                   try {
                     const projectPath = `/quests/projects/${fixture.projects[0].id}`;
-                    const questPath = `/quests/${browserQuest.id}`;
+                    const taskPath = `/tasks/${browserQuest.id}`;
                     const itemPath = `/library/${browserQuest.source_item_id}`;
                     const runPath = `/runs/${browserRun.id}`;
                     await page.goto(base + projectPath);
                     await expect(
                       page.getByRole("heading", { level: 1 }),
                     ).toContainText(fixture.projects[0].name);
-                    await page
-                      .locator(`a[href="${questPath}"]`)
-                      .first()
-                      .click();
-                    await expect(page).toHaveURL(base + questPath);
+                    await page.locator(`a[href="${taskPath}"]`).first().click();
+                    await expect(page).toHaveURL(base + taskPath);
                     await expect(
                       page.getByRole("heading", { level: 1 }),
                     ).toContainText("Verify portable recovery");
@@ -525,7 +522,7 @@ test(
                     );
                     await file.delete();
 
-                    await page.goto(base + questPath);
+                    await page.goto(base + taskPath);
                     await page
                       .getByRole("list", { name: "Run history" })
                       .locator(`a[href="${runPath}"]`)

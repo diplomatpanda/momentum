@@ -1,9 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test.describe("workspace shell navigation", () => {
-  test("uses route-specific breadcrumbs and a private-safe Examples link", async ({
-    page,
-  }) => {
+  test("shows the current screen in the compact header", async ({ page }) => {
     const routes = [
       ["/movement", "Movement"],
       ["/movement/review", "Movement / Review"],
@@ -18,9 +16,12 @@ test.describe("workspace shell navigation", () => {
       await expect(page.locator("header.topbar .crumb strong")).toHaveText(
         breadcrumb,
       );
+      await expect(page.locator("header.topbar").getByRole("link")).toHaveCount(
+        0,
+      );
       await expect(
-        page.getByRole("link", { name: "Examples" }),
-      ).toHaveAttribute("href", "/fixtures");
+        page.locator("header.topbar").getByRole("button"),
+      ).toHaveCount(0);
       await expect(page).toHaveTitle(/^Momentum · (?!.*[0-9a-f]{8}-)/);
     }
   });
@@ -29,6 +30,7 @@ test.describe("workspace shell navigation", () => {
     page,
   }) => {
     await page.goto("/");
+    await page.getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("button", { name: "Search", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Search" });
     const search = dialog.getByRole("textbox", {
@@ -52,6 +54,7 @@ test.describe("workspace shell navigation", () => {
     page,
   }) => {
     await page.goto("/");
+    await page.getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("button", { name: "Search", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Search" });
     await dialog

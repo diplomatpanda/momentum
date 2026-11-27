@@ -1744,7 +1744,7 @@ function CoordinatorReviewPanel({
                         href={
                           edit.kind === "project"
                             ? `/quests/projects/${encodeURIComponent(edit.targetId)}`
-                            : `/quests/${encodeURIComponent(edit.targetId)}`
+                            : `/tasks/${encodeURIComponent(edit.targetId)}`
                         }
                       >
                         Open linked {edit.kind}
@@ -1868,7 +1868,7 @@ function CoordinatorReviewPanel({
                       Open project
                     </Link>
                   ) : item.kind === "quest" ? (
-                    <Link href={`/quests/${item.targetId}`}>Open quest</Link>
+                    <Link href={`/tasks/${item.targetId}`}>Open task</Link>
                   ) : (
                     <span>Prerequisite updated</span>
                   )}

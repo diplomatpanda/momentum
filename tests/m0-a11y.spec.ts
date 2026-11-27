@@ -13,6 +13,15 @@ async function checkAccessibility(page: Page) {
   ).toEqual([]);
 }
 
+async function openMore(page: Page) {
+  const more = page
+    .locator("button[aria-expanded]:visible")
+    .filter({ hasText: "More" });
+  await expect(more).toHaveCount(1);
+  await more.click();
+  return page.locator(".more-panel:visible");
+}
+
 test("pages and open dialogs pass automated accessibility checks", async ({
   page,
 }) => {
@@ -20,8 +29,13 @@ test("pages and open dialogs pass automated accessibility checks", async ({
     await page.goto(route);
     await checkAccessibility(page);
   }
-  for (const control of [/^Workshop/, /^Capture$/, /^Search$/]) {
-    await page.getByRole("button", { name: control }).first().click();
+  for (const control of [/^Capture$/, /^Search$/, /^Workshop/]) {
+    if (control.test("Search") || control.test("Workshop")) {
+      const panel = await openMore(page);
+      await panel.getByRole("button", { name: control }).click();
+    } else {
+      await page.getByRole("button", { name: control }).first().click();
+    }
     await expect(page.getByRole("dialog")).toBeVisible();
     await checkAccessibility(page);
     await page.keyboard.press("Escape");
@@ -31,7 +45,8 @@ test("pages and open dialogs pass automated accessibility checks", async ({
 test("keyboard users can operate and leave dialogs", async ({ page }) => {
   await page.goto("/");
   const opener = page
-    .getByRole("button", { name: "Capture", exact: true })
+    .locator("button:visible")
+    .filter({ hasText: /^(Capture|Quick capture)$/ })
     .first();
   await opener.focus();
   await page.keyboard.press("Enter");

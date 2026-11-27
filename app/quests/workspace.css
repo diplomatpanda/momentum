@@ -578,8 +578,16 @@
 
 .workspace-prerequisite-form label {
   display: grid;
+  flex: 0 1 300px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
-  min-width: min(100%, 300px);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.workspace-prerequisite-form select {
+  min-width: 0;
+  width: 100%;
 }
 
 .workspace-empty {

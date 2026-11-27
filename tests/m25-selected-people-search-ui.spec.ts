@@ -18,17 +18,19 @@ test("one Escape closes a populated search and returns focus", async ({
   page,
 }) => {
   await page.goto("/");
-  const opener = page.getByRole("button", { name: "Search", exact: true });
+  const opener = page.getByRole("button", { name: "More", exact: true });
   const dialog = page.getByRole("dialog", { name: "Search" });
   await opener.click();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   await dialog
-    .getByPlaceholder("Search Library, projects, quests…")
+    .getByPlaceholder("Search Library, tasks, projects, quests…")
     .fill("draft");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();
 
   await opener.click();
+  await page.getByRole("button", { name: "Search", exact: true }).click();
   await dialog.getByRole("button", { name: "People", exact: true }).click();
   const peopleInput = dialog.getByPlaceholder("Search selected People…");
   await peopleInput.fill("draft");
@@ -77,10 +79,11 @@ test("keeps People opt-in, bounded, stale-safe, and keyboard reachable", async (
       peopleSearchRequests.push(request.url());
   });
 
+  await page.getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Search" });
   await expect(
-    dialog.getByPlaceholder("Search Library, projects, quests…"),
+    dialog.getByPlaceholder("Search Library, tasks, projects, quests…"),
   ).toBeVisible();
   expect(optionsRequests).toHaveLength(0);
 
@@ -110,7 +113,7 @@ test("keeps People opt-in, bounded, stale-safe, and keyboard reachable", async (
     exact: true,
   });
   const workspaceInput = dialog.getByPlaceholder(
-    "Search Library, projects, quests…",
+    "Search Library, tasks, projects, quests…",
   );
   await workspaceScope.focus();
   await page.keyboard.press("Enter");

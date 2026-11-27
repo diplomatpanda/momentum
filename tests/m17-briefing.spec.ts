@@ -173,7 +173,7 @@ test.describe("M17-02 local factual briefing", () => {
         ).toBeVisible();
         await expect(
           briefing.getByRole("link", { name: blocker.title, exact: true }),
-        ).toHaveAttribute("href", `/quests/${blocker.id}`);
+        ).toHaveAttribute("href", `/tasks/${blocker.id}`);
         await expect(
           briefing.getByText(nextAction, { exact: true }),
         ).toBeVisible();
@@ -275,7 +275,7 @@ test.describe("M17-02 local factual briefing", () => {
       await page.reload();
       const briefing = page.getByRole("region", { name: "Local briefing" });
       const next = page.getByRole("region", {
-        name: "Next quest",
+        name: "Next task",
         exact: true,
       });
       await expect(
@@ -283,7 +283,7 @@ test.describe("M17-02 local factual briefing", () => {
       ).toBeVisible();
       await expect(next.getByRole("link", { name: "Resume" })).toHaveAttribute(
         "href",
-        `/quests/${quest.id}`,
+        `/tasks/${quest.id}`,
       );
       await expect(
         briefing.getByRole("link", { name: quest.title }),

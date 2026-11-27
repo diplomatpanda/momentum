@@ -1,4 +1,4 @@
-# DATA MODEL — Canonical content, quests, agents, and review
+# DATA MODEL — Canonical content, tasks, quests, agents, and review
 
 Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even if only one user), optimistic update/version column for editable records, and explicit foreign keys.
 
@@ -6,7 +6,10 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 |---|---|---|
 | `projects` | id, name, description, state, next_action, last_decision, paused_at | State ∈ idea/exploring/active/paused/done/archived; no invented AI recap |
 | `project_milestones` | id, project_id, title, rank, completed_at | Order fixed per project; completion tracked individually |
-| `quests` | id, project_id nullable, title, description, status, estimate_minutes, assigned_agent_id nullable, source_item_id nullable | Only accepted human or approved automation transitions to done |
+| Tasks (stored in `quests`) | id, project_id, quest_group_id, title, notes, status, estimate_minutes, source_item_id | Stable IDs preserve canonical source and run links. Project and quest links are independently optional. |
+| `quest_groups` | id, project_id, title, notes, version | Progress is derived from member tasks. A quest with zero tasks stays open. |
+| Task prerequisites (stored in `quest_prerequisites`) | owner, task IDs, optional project audit reference, version | An owner-scoped acyclic graph spans the workspace. |
+| Weekly membership | owner, civil Monday, position, task ID or quest group ID | One canonical target per entry and a versioned, ordered list per week. |
 | `content_items` | id, kind, title, original_url nullable, body, user_comment, status, tags, captured_at, normalized_url nullable, original_body nullable, original_user_comment nullable | Snapshot the submitted text and context on first edit. Preserve the source URL and record ID through archive and restore. |
 | `content_links` | item_id, target_type, target_id, relation | One item can appear in many projects; no duplicate source content |
 | `note_relations` | id, owner_key, caller_id, import_id, source_item_id/version/checksum, occurrence_locator, raw_target/fragment/label, relation_type, target_item_id nullable, target_status, anchor_status, target_candidate_ids | Additive owner-scoped note graph. Exact authored references and canonical IDs survive archive/rename; unresolved rows never guess a target or expose filesystem paths. |

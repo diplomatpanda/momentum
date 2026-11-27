@@ -143,7 +143,7 @@ async function lockForApply(
       .filter((source) => source.ref.kind === "library")
       .map((source) => source.ref.id),
   );
-  await lockQuestGraph(tx, checked.lockOrder.projects);
+  await lockQuestGraph(tx);
   await lockQuestEndpoints(tx, checked.lockOrder.quests);
   await lockMilestones(tx, checked.lockOrder.milestones);
   await lockProjects(tx, checked.lockOrder.projects);

@@ -1,0 +1,66 @@
+import { createTask } from "../../../lib/db/tasks";
+import {
+  isItemId,
+  readBoundedJson,
+  rejectCrossOriginWrite,
+  workspaceMutationError,
+} from "../../../lib/db/http";
+import {
+  CAPTURE_REQUEST_MAX_BYTES,
+  captureSizeError,
+} from "../../../lib/capture-contract";
+
+export const dynamic = "force-dynamic";
+
+export async function POST(request: Request) {
+  const denied = rejectCrossOriginWrite(request);
+  if (denied) return denied;
+  const { payload, tooLarge } = await readBoundedJson(
+    request,
+    CAPTURE_REQUEST_MAX_BYTES,
+  );
+  if (tooLarge)
+    return Response.json(
+      { error: "Task request is too large." },
+      { status: 413 },
+    );
+  const body = payload as Record<string, unknown> | null;
+  if (
+    !body ||
+    !isItemId(body.requestId) ||
+    typeof body.title !== "string" ||
+    !body.title.trim() ||
+    body.title.includes("\0") ||
+    (body.notes !== undefined &&
+      (typeof body.notes !== "string" || body.notes.includes("\0"))) ||
+    (body.projectId != null && !isItemId(body.projectId)) ||
+    (body.blockedReason != null &&
+      (typeof body.blockedReason !== "string" ||
+        body.blockedReason.includes("\0"))) ||
+    (body.estimateMinutes != null &&
+      (!Number.isInteger(body.estimateMinutes) ||
+        Number(body.estimateMinutes) < 1 ||
+        Number(body.estimateMinutes) > 2147483647))
+  ) {
+    return Response.json(
+      { error: "Provide a request ID, task title and valid optional fields." },
+      { status: 400 },
+    );
+  }
+  const notes = (body.notes ?? "") as string;
+  const sizeError = captureSizeError(body.title, notes);
+  if (sizeError) return Response.json({ error: sizeError }, { status: 413 });
+  try {
+    const { task, created } = await createTask({
+      requestId: body.requestId,
+      title: body.title.trim(),
+      notes,
+      projectId: (body.projectId ?? null) as string | null,
+      estimateMinutes: (body.estimateMinutes ?? null) as number | null,
+      blockedReason: (body.blockedReason ?? null) as string | null,
+    });
+    return Response.json({ task }, { status: created ? 201 : 200 });
+  } catch (error) {
+    return workspaceMutationError(error);
+  }
+}

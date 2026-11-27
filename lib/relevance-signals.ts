@@ -357,7 +357,6 @@ export function deriveRelevanceSignals(
             asOf,
             options.recentWindowMs,
           ) ||
-          prerequisiteQuest.projectId !== quest.projectId ||
           (prerequisiteQuest.projectId &&
             !projectIsCurrent(
               projects.get(prerequisiteQuest.projectId),

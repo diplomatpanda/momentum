@@ -24,6 +24,7 @@ import { getWorkspaceLibrary } from "./workspace-library";
 import { recordQuestEvent } from "./quest-events";
 import {
   lockQuestEndpoints,
+  hasIncompletePrerequisites,
   lockQuestGraph,
   readQuestPrerequisites,
 } from "./quest-prerequisites";
@@ -483,7 +484,7 @@ export async function insertQuestTx(
       409,
     );
   if (input.projectId) {
-    await lockQuestGraph(tx, [input.projectId]);
+    await lockQuestGraph(tx);
     if (input.parentQuestId) {
       const [parent] = await tx`
         SELECT project_id FROM quests
@@ -736,22 +737,12 @@ export async function updateQuestTx(
       WHERE q.id=${id} AND q.owner_key='local'
     `;
   if (!observed) return null;
-  const observedProjectId = observed.project_id
-    ? String(observed.project_id)
-    : null;
   const observedParentId = observed.parent_quest_id
     ? String(observed.parent_quest_id)
     : null;
   const requestedParentId =
     input.parentQuestId === undefined ? observedParentId : input.parentQuestId;
-  const requestedProjectId =
-    input.projectId === undefined ? observedProjectId : input.projectId;
-  await lockQuestGraph(
-    tx,
-    [observedProjectId, requestedProjectId].filter((value): value is string =>
-      Boolean(value),
-    ),
-  );
+  await lockQuestGraph(tx);
   await lockQuestEndpoints(
     tx,
     [id, requestedParentId].filter((value): value is string => Boolean(value)),
@@ -831,7 +822,11 @@ export async function updateQuestTx(
       "Restore the project before moving a quest there.",
       409,
     );
-  if (parent && (!nextProjectId || String(parent.project_id) !== nextProjectId))
+  if (
+    input.parentQuestId !== undefined &&
+    parent &&
+    (!nextProjectId || String(parent.project_id) !== nextProjectId)
+  )
     throw new WorkspaceError(
       "Parent quests must stay in the same project.",
       409,
@@ -841,30 +836,6 @@ export async function updateQuestTx(
     (!nextProjectId || String(targetMilestone.project_id) !== nextProjectId)
   )
     throw new WorkspaceError("Milestones must stay in the same project.", 409);
-  if (nextProjectId !== sourceProjectId) {
-    const [grouping] = await tx`
-        SELECT 1 FROM quests child
-        WHERE child.owner_key='local' AND (
-          (child.id=${id} AND (child.parent_quest_id IS NOT NULL OR child.milestone_id IS NOT NULL))
-          OR child.parent_quest_id=${id}
-        ) LIMIT 1
-      `;
-    if (grouping)
-      throw new WorkspaceError(
-        "Remove this quest’s parent, children, and milestone links before moving it.",
-        409,
-      );
-    const [incident] = await tx`
-        SELECT 1 FROM quest_prerequisites
-        WHERE owner_key='local' AND removed_at IS NULL
-          AND (quest_id=${id} OR prerequisite_quest_id=${id}) LIMIT 1
-      `;
-    if (incident)
-      throw new WorkspaceError(
-        "Remove this quest’s active prerequisite links before moving it.",
-        409,
-      );
-  }
   if (parentQuestId) {
     const cycle = await tx`
         WITH RECURSIVE ancestors(id) AS (
@@ -886,6 +857,15 @@ export async function updateQuestTx(
       ? current.estimate_minutes
       : input.estimateMinutes;
   const nextStatus = input.status ?? String(current.status);
+  if (
+    nextStatus !== current.status &&
+    nextStatus !== "ready" &&
+    (await hasIncompletePrerequisites(tx, id))
+  ) {
+    throw new WorkspaceError(
+      "Finish this task’s prerequisites before advancing it.",
+    );
+  }
   if (nextStatus !== current.status || nextProjectId !== sourceProjectId) {
     const [unresolved] = await tx`
         SELECT 1 FROM agent_runs
@@ -1068,7 +1048,7 @@ export async function updateMilestone(
       // Quest grouping writers serialize on this advisory lock before taking
       // quest/project/milestone row locks. Taking it before the candidate read
       // keeps completion and regrouping on one deadlock-free graph boundary.
-      await lockQuestGraph(tx, [projectId]);
+      await lockQuestGraph(tx);
       const initialCandidates = (
         await tx`
         SELECT id,version,status,project_id,milestone_id

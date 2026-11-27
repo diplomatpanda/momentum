@@ -165,7 +165,7 @@ export function LibraryDiscover() {
                       onClick={(event) => setQuestOpener(event.currentTarget)}
                       disabled={pending || needsRefresh}
                     >
-                      Create quest
+                      Create task
                     </button>
                   </div>
                 </details>

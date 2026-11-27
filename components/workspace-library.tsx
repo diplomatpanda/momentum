@@ -286,7 +286,7 @@ export function LibraryItemLinks({
             type="button"
             onClick={(event) => setOpener(event.currentTarget)}
           >
-            Make quest
+            Make task
           </button>
         )}
       </div>
@@ -312,7 +312,7 @@ export function LibraryItemLinks({
           ))}
           {destinations?.quests.map((quest) => (
             <li key={quest.id}>
-              <Link href={`/quests/${quest.id}`}>{quest.title}</Link>
+              <Link href={`/tasks/${quest.id}`}>{quest.title}</Link>
               <span className="workspace-archived-label">
                 {quest.source ? "Converted quest" : "Quest"}
                 {quest.archived ? " · Archived project" : ""}
