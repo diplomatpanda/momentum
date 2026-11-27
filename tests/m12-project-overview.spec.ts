@@ -341,3 +341,89 @@ test("shows milestone progress and canonical Library links on an archived projec
     await archiveProject(request, project);
   }
 });
+
+test("pauses with a checkpoint and retains the intended quest after the queue changes", async ({
+  page,
+  request,
+}) => {
+  const project = await createProject(
+    request,
+    "Delayed return " + crypto.randomUUID(),
+  );
+  const endpoint = `/api/projects/${project.id}`;
+  async function createQuest(title: string) {
+    const response = await request.post("/api/quests", {
+      data: { projectId: project.id, title, requestId: crypto.randomUUID() },
+    });
+    expect(response.status()).toBe(201);
+    return (await response.json()).quest as Quest;
+  }
+  try {
+    const saved = await createQuest("Compare the sources");
+    const paused = await request.patch(endpoint, {
+      data: {
+        version: project.version,
+        state: "paused",
+        resumeQuestId: saved.id,
+        checkpoint: {
+          lastDecision: "Use the source list",
+          nextAction: "Compare references",
+        },
+      },
+    });
+    expect(paused.status()).toBe(200);
+    const current = (await paused.json()).project as Project;
+    expect(current.resumeQuestId).toBe(saved.id);
+    expect(current.checkpoint?.lastDecision).toBe("Use the source list");
+    const stale = await request.patch(endpoint, {
+      data: {
+        version: project.version,
+        state: "paused",
+        resumeQuestId: null,
+      },
+    });
+    expect(stale.status()).toBe(409);
+    const { events } = (await (
+      await request.get(endpoint)
+    ).json()) as ProjectOverview;
+    expect(events.map(({ type }) => type)).toEqual(
+      expect.arrayContaining(["checkpoint_saved", "project_state_changed"]),
+    );
+    let suggested: Quest | undefined;
+    for (let i = 0; i < 6; i++)
+      suggested = await createQuest("New ready quest " + i);
+    const overview = (await (
+      await request.get(endpoint)
+    ).json()) as ProjectOverview;
+    expect(overview.resumeQuest?.id).toBe(saved.id);
+    expect(overview.nextQuest?.id).toBe(suggested!.id);
+    expect(overview.activityCursor).toBeTruthy();
+    await page.goto(`/quests/projects/${project.id}`);
+    await expect(
+      page.getByRole("link", { name: saved.title }).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: suggested!.title }).first(),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "More activity" }).click();
+    await expect(
+      page.getByRole("button", { name: "More activity" }),
+    ).toBeHidden();
+    const blocked = await request.patch(`/api/quests/${saved.id}`, {
+      data: {
+        version: saved.version,
+        blockedReason: "Waiting for the original",
+      },
+    });
+    expect(blocked.status()).toBe(200);
+    const latest = (await (
+      await request.get(endpoint)
+    ).json()) as ProjectOverview;
+    expect(latest.resumeQuest).toMatchObject({
+      id: saved.id,
+      reason: "Blocked",
+    });
+  } finally {
+    await archiveProject(request, project);
+  }
+});

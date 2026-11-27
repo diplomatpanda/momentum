@@ -20,7 +20,8 @@ briefing so the owner can monitor it without resuming the project.
 Pausing is an explicit dialog. The owner may choose a nullable intended quest,
 which is stored on the project and shown before the derived queue suggestion.
 The quest must belong to the project and is cleared automatically if deleted.
-The existing portable project profile does not carry this new field, so its
-reader refuses selected projects with a non-null intent instead of silently
-dropping it. Offline snapshots carry the nullable value as an optional field,
+The owner-selected project bundle carries the quest reference when the selected
+project contains that quest. Restore fills it after inserting both records.
+The generic selected recovery profiles and project selections that lack the
+referenced quest refuse publication if they cannot preserve the reference. Offline snapshots carry the nullable value as an optional field,
 keeping older stored snapshots valid.

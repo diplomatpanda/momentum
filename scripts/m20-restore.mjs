@@ -248,6 +248,9 @@ function mapDbRows(type, rows, { includeGrouping = false } = {}) {
               lastDecision: String(row.last_decision),
               nextAction: String(row.next_action),
               checkpointAt: iso(row.checkpoint_at),
+              ...(row.resume_quest_id
+                ? { resumeQuestId: String(row.resume_quest_id) }
+                : {}),
               createdAt: iso(row.created_at),
               updatedAt: iso(row.updated_at),
               version: number(row.version),
@@ -1583,7 +1586,7 @@ async function existingRows(
   rows.push(
     ...mapDbRows(
       "project",
-      await tx`SELECT id,request_id,name,description,state,archived_from_state,last_decision,next_action,to_char(checkpoint_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS checkpoint_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM projects WHERE owner_key='local'`,
+      await tx`SELECT id,request_id,name,description,state,archived_from_state,last_decision,next_action,to_jsonb(projects)->>'resume_quest_id' AS resume_quest_id,to_char(checkpoint_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS checkpoint_at,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at,version FROM projects WHERE owner_key='local'`,
     ),
   );
   rows.push(
@@ -1986,6 +1989,18 @@ export async function restoreToDisposable({
       throw new Error(
         "note relation bundle requires the 0020_note_relations migration",
       );
+    const savedQuests = plan.rows.filter(
+      ({ type, record }) => type === "project" && record.resumeQuestId,
+    );
+    if (savedQuests.length) {
+      const [schema] = await tx`
+        SELECT 1 FROM schema_migrations WHERE id='0044_project_resume_intent'
+      `;
+      if (!schema)
+        throw new Error(
+          "Saved quest restore requires migration 0044_project_resume_intent",
+        );
+    }
     await companionIdentity(tx, plan.rows);
     const counts = await destinationCounts(tx, {
       includeNoteRelations: destination.hasNoteRelationsSchema,
@@ -2055,6 +2070,8 @@ export async function restoreToDisposable({
       await insertRow(tx, row, {
         hasGroupingSchema: destination.hasGroupingSchema,
       });
+    for (const { id, record } of savedQuests)
+      await tx`UPDATE projects SET resume_quest_id=${record.resumeQuestId} WHERE id=${id} AND owner_key='local'`;
     for (const media of provisionedMedia) await insertMediaBlob(tx, media);
     for (const row of plan.mediaAttachments)
       await insertRow(tx, row, {

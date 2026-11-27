@@ -154,6 +154,43 @@ export async function getWorkspace(): Promise<Workspace> {
   });
 }
 
+type ActivityCursor = { at: string; id: string };
+
+async function readProjectActivity(
+  tx: WorkspaceTx,
+  id: string,
+  after?: ActivityCursor,
+) {
+  const continuation = after
+    ? tx`AND (e.created_at,e.id) > (${after.at}::text::timestamptz,${after.id}::uuid)`
+    : tx``;
+  const rows = await tx`
+    SELECT e.*, to_char(e.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+    FROM project_events e
+    JOIN projects p ON p.id=e.project_id AND p.owner_key='local'
+    WHERE e.project_id=${id} AND e.owner_key='local'
+      AND e.event_type NOT IN ('project_created','checkpoint_saved')
+      AND e.created_at >= GREATEST(p.checkpoint_at, (
+        SELECT max(paused.created_at) FROM project_events paused
+        WHERE paused.project_id=p.id AND paused.owner_key='local'
+          AND paused.event_type='project_state_changed' AND paused.payload->>'to'='paused'
+      ))
+      ${continuation}
+    ORDER BY e.created_at,e.id LIMIT 6
+  `;
+  return {
+    eventsSinceCheckpoint: rows.slice(0, 5).map(event),
+    activityCursor:
+      rows.length > 5
+        ? { at: String(rows[4].cursor_at), id: String(rows[4].id) }
+        : null,
+  };
+}
+
+export async function getProjectActivity(id: string, after: ActivityCursor) {
+  return readProjectActivity(getDb().sql, id, after);
+}
+
 export async function getProjectOverview(
   id: string,
 ): Promise<ProjectOverview | null> {
@@ -184,14 +221,7 @@ export async function getProjectOverview(
           )
           WHERE q.project_id = ${id} AND q.owner_key='local' ORDER BY q.updated_at DESC,q.id`,
         tx`SELECT * FROM project_events WHERE project_id = ${id} AND owner_key='local' AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
-        tx`SELECT e.*
-             FROM project_events e
-             JOIN projects p ON p.id=e.project_id AND p.owner_key='local'
-             WHERE e.project_id = ${id} AND e.owner_key='local'
-               AND e.event_type <> 'project_created'
-               AND p.checkpoint_at IS NOT NULL
-               AND e.created_at > p.checkpoint_at
-             ORDER BY e.created_at ASC, e.id ASC LIMIT 5`,
+        readProjectActivity(tx, id),
         tx`SELECT q.id AS quest_id,q.title AS quest_title,r.id AS run_id,
                     r.status AS run_status
              FROM quests q
@@ -225,10 +255,24 @@ export async function getProjectOverview(
                    q.updated_at DESC,q.id
           LIMIT 1`,
         selectNextQuest(tx, id),
-        tx`SELECT q.id,q.title,q.status
+        tx`SELECT q.id,q.title,q.status,
+                  CASE
+                    WHEN q.project_id IS DISTINCT FROM p.id THEN 'Moved out of this project'
+                    WHEN q.status='done' THEN 'Already done'
+                    WHEN q.status='review' THEN 'Ready for review'
+                    WHEN NULLIF(trim(q.blocked_reason), '') IS NOT NULL THEN 'Blocked'
+                    WHEN EXISTS (
+                      SELECT 1 FROM quest_prerequisites edge
+                      JOIN quests required ON required.id=edge.prerequisite_quest_id
+                      WHERE edge.quest_id=q.id AND edge.removed_at IS NULL AND required.status <> 'done'
+                    ) THEN 'Waiting for a prerequisite'
+                    WHEN EXISTS (
+                      SELECT 1 FROM agent_runs r WHERE r.quest_id=q.id AND ${openRunPredicate(tx, "r")}
+                    ) THEN 'Agent work is unresolved'
+                    ELSE NULL
+                  END AS reason
            FROM projects p JOIN quests q ON q.id=p.resume_quest_id
-           WHERE p.id=${id} AND p.owner_key='local' AND q.owner_key='local'
-             AND q.project_id=${id}`,
+           WHERE p.id=${id} AND p.owner_key='local' AND q.owner_key='local'`,
       ]);
       if (!projects[0]) return null;
       const mapped = quests.map(mapQuestRow);
@@ -241,7 +285,7 @@ export async function getProjectOverview(
         milestones: milestones.map(milestone),
         quests: addPrerequisites(mapped, edges),
         events: events.map(event),
-        eventsSinceCheckpoint: eventsSinceCheckpoint.map(event),
+        activity: eventsSinceCheckpoint,
         activeRun: activeRun[0]
           ? {
               runId: String(activeRun[0].run_id),
@@ -255,6 +299,9 @@ export async function getProjectOverview(
               id: String(resumeQuest[0].id),
               title: String(resumeQuest[0].title),
               status: String(resumeQuest[0].status) as QuestStatus,
+              reason: resumeQuest[0].reason
+                ? String(resumeQuest[0].reason)
+                : null,
             }
           : null,
         pendingReview: pendingReview[0]
@@ -299,16 +346,10 @@ export async function getProjectOverview(
           status: String(nextQuest.status) as QuestStatus,
         }
       : null,
-    resumeQuest: snapshot.resumeQuest
-      ? {
-          id: String(snapshot.resumeQuest.id),
-          title: String(snapshot.resumeQuest.title),
-          status: String(snapshot.resumeQuest.status) as QuestStatus,
-        }
-      : null,
-    eventsSinceCheckpoint: snapshot.eventsSinceCheckpoint,
+    resumeQuest: snapshot.resumeQuest,
+    ...snapshot.activity,
     linkedSources: linkedSources?.items ?? null,
-    activeRun: snapshot.project.state === "paused" ? snapshot.activeRun : null,
+    activeRun: snapshot.activeRun,
     pendingReview:
       snapshot.project.state === "archived" ? null : snapshot.pendingReview,
   };
@@ -629,16 +670,17 @@ export async function updateProjectTx(
         state = ${nextState}, archived_from_state = ${archivedFrom},
         last_decision = ${input.checkpoint?.lastDecision ?? previous.checkpoint?.lastDecision ?? ""},
         next_action = ${input.checkpoint?.nextAction ?? previous.checkpoint?.nextAction ?? ""},
-        checkpoint_at = ${checkpointChanged ? now : (previous.checkpoint?.savedAt ?? null)},
+        checkpoint_at = ${checkpointChanged || resumeQuestId !== previous.resumeQuestId ? now : (previous.checkpoint?.savedAt ?? null)},
         priority = ${nextPriority}, target_start_date = ${nextTargetStart},
         target_end_date = ${nextTargetEnd},
         resume_quest_id = ${resumeQuestId},
         updated_at = ${now}, version = version + 1
       WHERE id = ${id} AND owner_key='local' AND version = ${input.version} RETURNING *
     `;
-  if (checkpointChanged) {
+  const intentChanged = resumeQuestId !== previous.resumeQuestId;
+  if (checkpointChanged || intentChanged)
     await recordProjectEvent(tx, id, "checkpoint_saved", {});
-  } else {
+  if (nextState !== previous.state || (!checkpointChanged && !intentChanged)) {
     const type =
       input.action === "restore"
         ? "project_restored"

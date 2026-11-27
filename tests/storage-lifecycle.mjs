@@ -371,6 +371,7 @@ test(
           "0041_reviewed_vault_import",
           "0042_movement_review",
           "0043_movement_review_assistant",
+          "0044_project_resume_intent",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

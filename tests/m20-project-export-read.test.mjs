@@ -43,6 +43,26 @@ test("owner projection forces the existing v3 envelope without changing fixture 
   validateCanonicalRows(rows, manifest);
 });
 
+test("portable project records preserve the intended quest and require its relationship", () => {
+  const fixture = createSyntheticFixture();
+  fixture.projects[0].resumeQuestId = fixture.quests[0].id;
+  const verify = () => {
+    const rows = makeRecords(fixture, { schemaVersion: 3 });
+    const bytes = rows.map((row) => canonicalJson(row)).join("\n") + "\n";
+    const manifest = manifestFor(
+      fixture,
+      rows,
+      createHash("sha256").update(bytes).digest("hex"),
+      { schemaVersion: 3 },
+    );
+    validateCanonicalRows(rows, manifest);
+    return rows.find(({ type }) => type === "project").record.resumeQuestId;
+  };
+  assert.equal(verify(), fixture.quests[0].id);
+  fixture.projects[0].resumeQuestId = randomUUID();
+  assert.throws(verify, /saved quest must be included/);
+});
+
 test("projection boundary rejects non-local or nondeterministic selection inputs", async () => {
   await assert.rejects(
     () =>

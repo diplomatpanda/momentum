@@ -111,8 +111,10 @@ export type ProjectView = {
 export type ProjectOverview = ProjectView & {
   milestoneProgress: { completed: number; total: number };
   nextQuest: Pick<Quest, "id" | "title" | "status"> | null;
-  resumeQuest: Pick<Quest, "id" | "title" | "status"> | null;
+  resumeQuest:
+    (Pick<Quest, "id" | "title" | "status"> & { reason: string | null }) | null;
   eventsSinceCheckpoint: ProjectEvent[];
+  activityCursor: { at: string; id: string } | null;
   linkedSources: LibraryReference[] | null;
   activeRun: {
     runId: string;

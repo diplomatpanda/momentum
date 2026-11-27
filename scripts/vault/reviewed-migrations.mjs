@@ -28,7 +28,12 @@ export const REVIEWED_IMPORT_TABLES = Object.freeze([
 export function splitReviewedImportMigrations(migrations) {
   const first = migrations.findIndex((id) => /^004[0-3]_/u.test(id));
   if (first === -1) return { base: migrations, reviewed: false };
-  const suffix = migrations.slice(first);
+  const hasProjectResumeIntent =
+    migrations.at(-1) === "0044_project_resume_intent";
+  const suffix = migrations.slice(
+    first,
+    hasProjectResumeIntent ? -1 : undefined,
+  );
   const reviewedWithMovement = [
     ...REVIEWED_IMPORT_MIGRATIONS,
     ...MOVEMENT_REVIEW_MIGRATIONS,
@@ -39,7 +44,8 @@ export function splitReviewedImportMigrations(migrations) {
     canonicalJson(suffix) === canonicalJson(reviewedWithMovement);
   if (
     migrations[first - 1] !== "0039_people_followups_privacy" ||
-    (!reviewedOnly && !movementReviewed)
+    (!reviewedOnly && !movementReviewed) ||
+    (hasProjectResumeIntent && !movementReviewed)
   )
     throw new Error(
       "reviewed import migration ledger is incomplete or unavailable",
