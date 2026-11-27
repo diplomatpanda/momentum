@@ -140,13 +140,9 @@ test("replays a committed task capture after losing the response", async ({
   try {
     await page.goto("/");
     await page.getByRole("button", { name: "Capture", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Quick capture" })
-      .getByRole("link", { name: "New task" })
-      .click();
-    await expect(page).toHaveURL(/capture\?type=task$/);
-    await page.getByLabel("Task title").fill(title);
-    await page.getByRole("button", { name: "Save task" }).click();
+    const capture = page.getByRole("dialog", { name: "Quick capture" });
+    await capture.getByLabel("What did you find?").fill(title);
+    await capture.getByRole("button", { name: "Task", exact: true }).click();
     await expect(
       page.getByText("Queued on this device.", { exact: false }),
     ).toBeVisible();

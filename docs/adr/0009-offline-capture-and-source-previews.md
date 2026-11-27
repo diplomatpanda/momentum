@@ -57,6 +57,12 @@ request ID makes acknowledged and interrupted writes safe to replay.
 Clearing site data can also remove unfinished captures. When the browser
 cannot store a draft, keep the editor usable and disclose this beside it.
 
+Quick Capture reuses the Library and Task queues. Project and Quest captures
+use a separate IndexedDB database so existing clients can still open their
+queues. Each request freezes its type and payload before it posts to the
+existing create endpoint. Replay keeps the same request ID and clears only
+the matching draft after acknowledgement.
+
 Copies belong to one browser and origin. The reader shows the last successful
 check, and a disconnected or failed refresh can leave older data visible.
 Browser data clearing or eviction can remove the copies. Updates must preserve

@@ -20,6 +20,7 @@ export type CaptureOutboxRecord = {
   text: string;
   context?: string;
   kind?: CaptureKind;
+  quickCapture?: true;
   createdAt: number;
   status: CaptureOutboxStatus;
   lastError?: string;
@@ -27,7 +28,7 @@ export type CaptureOutboxRecord = {
 
 type CaptureRequest = Pick<
   CaptureOutboxRecord,
-  "requestId" | "originRequestId" | "text" | "context" | "kind"
+  "requestId" | "originRequestId" | "text" | "context" | "kind" | "quickCapture"
 >;
 
 export type CaptureLibraryItem = {
@@ -128,7 +129,7 @@ async function changeRecord(
   requestId: string,
   update: (
     current: CaptureOutboxRecord | undefined,
-  ) => CaptureOutboxRecord | undefined,
+  ) => CaptureOutboxRecord | null | undefined,
 ) {
   const database = await openDatabase();
   try {
@@ -140,6 +141,10 @@ async function changeRecord(
         const previous = request.result as CaptureOutboxRecord | undefined;
         try {
           const next = update(previous);
+          if (next === null) {
+            store.delete(requestId);
+            return;
+          }
           if (!next || next === previous) return;
           if (next.requestId === requestId) store.put(next);
           else {
@@ -252,6 +257,12 @@ export async function discardCaptureFromOutbox(requestId: string) {
   } finally {
     database.close();
   }
+}
+
+export async function discardRejectedCapture(requestId: string) {
+  await changeRecord(requestId, (record) =>
+    record?.status === "rejected" ? null : record,
+  );
 }
 
 async function markCaptureConflict(requestId: string) {
@@ -416,6 +427,14 @@ export async function submitCapture(
   } catch (error) {
     if (error instanceof CaptureOutboxConflictError) throw error;
   }
+  if (!durable && record.quickCapture)
+    return {
+      status: "deferred",
+      durable: false,
+      requestId: record.requestId,
+      message:
+        "This browser could not queue the capture. Your draft is still open.",
+    };
   const response = await sendCapture(request);
   if (durable && response.status === "saved") {
     await discardCaptureFromOutbox(request.requestId).catch(() => undefined);

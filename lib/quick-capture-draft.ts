@@ -1,5 +1,18 @@
 import type { CaptureKind } from "./library-kinds";
 
+export const quickCaptureTypes = [
+  "task",
+  "note",
+  "review",
+  "project",
+  "quest",
+] as const;
+export type QuickCaptureType = (typeof quickCaptureTypes)[number];
+export type RejectedQuickCapture = {
+  type: QuickCaptureType;
+  requestId: string;
+};
+
 export type QuickCaptureDraft = {
   text: string;
   context: string;
@@ -8,6 +21,8 @@ export type QuickCaptureDraft = {
   selectionStart: number;
   selectionEnd: number;
   requestId: string;
+  submissionType?: QuickCaptureType;
+  rejected?: RejectedQuickCapture;
 };
 
 const currentKey = "momentum:quick-capture-draft:v1";
@@ -34,6 +49,17 @@ export function readQuickCaptureDraft(): QuickCaptureDraft | null {
       more: draft.more === true,
       selectionStart: position(draft.selectionStart),
       selectionEnd: position(draft.selectionEnd),
+      submissionType: quickCaptureTypes.includes(
+        draft.submissionType as QuickCaptureType,
+      )
+        ? draft.submissionType
+        : undefined,
+      rejected:
+        draft.rejected &&
+        quickCaptureTypes.includes(draft.rejected.type) &&
+        typeof draft.rejected.requestId === "string"
+          ? draft.rejected
+          : undefined,
     };
   } catch {
     return null;
@@ -43,10 +69,12 @@ export function readQuickCaptureDraft(): QuickCaptureDraft | null {
 export function writeQuickCaptureDraft(
   draft: QuickCaptureDraft,
   selectionOnly = false,
+  expectedRequestId?: string,
 ): boolean {
   try {
     const storage = window.localStorage;
     const previous = storage.getItem(currentKey);
+    if (expectedRequestId && previous !== expectedRequestId) return false;
     const key = recordKey(draft.requestId);
     if (
       selectionOnly &&

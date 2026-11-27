@@ -1,0 +1,182 @@
+import { captureSizeError } from "./capture-contract";
+import {
+  discardRejectedCapture,
+  listCaptureOutbox,
+  submitCapture,
+  type CaptureLibraryItem,
+} from "./capture-outbox";
+import type {
+  QuickCaptureDraft,
+  QuickCaptureType,
+  RejectedQuickCapture,
+} from "./quick-capture-draft";
+import {
+  discardRejectedTask,
+  listTaskOutbox,
+  submitTaskCapture,
+} from "./task-outbox";
+import {
+  discardRejectedWorkspaceCapture,
+  listWorkspaceCaptureOutbox,
+  submitWorkspaceCapture,
+} from "./workspace-capture-outbox";
+
+export type QuickCaptureReceipt = {
+  type: QuickCaptureType;
+  id: string;
+  libraryVersion?: number;
+};
+
+export type FailedQuickCapture = RejectedQuickCapture & {
+  text: string;
+  context: string;
+  message: string;
+  status: "rejected" | "conflict";
+};
+
+export function libraryCaptureReceipt(
+  item: CaptureLibraryItem,
+): QuickCaptureReceipt {
+  return {
+    type: item.kind === "Review" ? "review" : "note",
+    id: item.id,
+    libraryVersion: item.version,
+  };
+}
+
+function libraryType(type: QuickCaptureType) {
+  return type === "note" || type === "review";
+}
+
+function workspaceType(type: QuickCaptureType) {
+  return type === "project" || type === "quest";
+}
+
+export function quickCapturePayload(
+  draft: QuickCaptureDraft,
+  type: QuickCaptureType,
+) {
+  const error = captureSizeError(draft.text, draft.context);
+  if (error) throw new Error(error);
+  if (draft.text.includes("\0") || draft.context.includes("\0"))
+    throw new Error("Remove unsupported characters from this capture.");
+  const [first, ...rest] = draft.text.trim().split(/\r\n?|\n/);
+  const title = first.trim();
+  const notes = [rest.join("\n").trim(), draft.context]
+    .filter((value) => value.trim())
+    .join("\n\n");
+  if (!libraryType(type)) {
+    if (workspaceType(type) && title.length > 200)
+      throw new Error("Use a title of 200 characters or fewer.");
+    const notesError = captureSizeError(title, notes);
+    if (notesError) throw new Error(notesError);
+  }
+  return { title, notes };
+}
+
+export async function listFailedQuickCaptures(): Promise<FailedQuickCapture[]> {
+  const [library, tasks, workspace] = await Promise.allSettled([
+    listCaptureOutbox(),
+    listTaskOutbox(),
+    listWorkspaceCaptureOutbox(),
+  ]);
+  const failures: FailedQuickCapture[] = [];
+  if (library.status === "fulfilled") {
+    for (const item of library.value) {
+      if (item.quickCapture && item.status !== "pending")
+        failures.push({
+          type: item.kind === "Review" ? "review" : "note",
+          requestId: item.requestId,
+          text: item.text,
+          context: item.context ?? "",
+          status: item.status,
+          message: item.lastError ?? "Could not sync this capture.",
+        });
+    }
+  }
+  if (tasks.status === "fulfilled") {
+    for (const item of tasks.value) {
+      if (item.quickCapture && item.status !== "pending")
+        failures.push({
+          type: "task",
+          requestId: item.requestId,
+          text: item.title,
+          context: item.notes ?? "",
+          status: item.status,
+          message: item.lastError ?? "Could not sync this task.",
+        });
+    }
+  }
+  if (workspace.status === "fulfilled") {
+    for (const item of workspace.value) {
+      if (item.status !== "pending")
+        failures.push({
+          type: item.type,
+          requestId: item.requestId,
+          text: item.title,
+          context: item.notes ?? "",
+          status: item.status,
+          message: item.lastError ?? "Could not sync this capture.",
+        });
+    }
+  }
+  return failures;
+}
+
+export async function saveQuickCapture(
+  draft: QuickCaptureDraft,
+  type: QuickCaptureType,
+  { title, notes }: ReturnType<typeof quickCapturePayload>,
+) {
+  const rejected = draft.rejected;
+  let receipt: QuickCaptureReceipt | undefined;
+  const identity = { requestId: draft.requestId };
+  let result;
+  if (type === "note" || type === "review") {
+    result = await submitCapture({
+      ...identity,
+      text: draft.text,
+      context: draft.context || undefined,
+      kind: type === "review" ? "Review" : undefined,
+      originRequestId:
+        rejected && libraryType(rejected.type) ? rejected.requestId : undefined,
+      quickCapture: true,
+    });
+    if (result.status === "saved") receipt = libraryCaptureReceipt(result.item);
+  } else if (type === "task") {
+    result = await submitTaskCapture({
+      ...identity,
+      title,
+      notes,
+      originRequestId:
+        rejected?.type === "task" ? rejected.requestId : undefined,
+      quickCapture: true,
+    });
+    if (result.status === "saved") receipt = { type, id: result.task.id };
+  } else {
+    result = await submitWorkspaceCapture({
+      ...identity,
+      type,
+      title,
+      notes,
+      originRequestId:
+        rejected && workspaceType(rejected.type)
+          ? rejected.requestId
+          : undefined,
+    });
+    if (result.status === "saved") receipt = { type, id: result.entity.id };
+  }
+  if (
+    rejected &&
+    (result.status === "saved" ||
+      (result.status === "deferred" && result.durable))
+  ) {
+    const discard = libraryType(rejected.type)
+      ? discardRejectedCapture
+      : rejected.type === "task"
+        ? discardRejectedTask
+        : discardRejectedWorkspaceCapture;
+    await discard(rejected.requestId).catch(() => undefined);
+  }
+  return { result, receipt };
+}

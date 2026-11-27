@@ -10,10 +10,11 @@ Use the desktop sidebar or the phone and tablet bottom bar for Hideout, Quests, 
 
 ## App-wide design rules
 
-Quick capture keeps the primary Save control within the visible sheet while
-typing. Details contains the optional capture type and context. Back closes
-the sheet to its opener. Opening Capture again restores the unfinished draft
-and selection, including after a browser restart on the same device.
+Quick Capture shows text and optional context together. Task, Note, Review,
+Project, and Quest save directly. Keep these actions and Cancel reachable
+while typing. Cancel, Escape, and Back preserve the unfinished draft. Opening
+Capture again restores its text and selection, including after a browser restart
+on the same device.
 
 1. Start with the task. Put the content or control people came for first.
 2. Give each screen a clear focus. Show one record at a time for a sequential decision and use status badges for meaningful states.

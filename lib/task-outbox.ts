@@ -10,6 +10,7 @@ export type TaskOutboxRecord = {
   originRequestId?: string;
   title: string;
   notes?: string;
+  quickCapture?: true;
   createdAt: number;
   status: TaskOutboxStatus;
   lastError?: string;
@@ -106,12 +107,18 @@ async function replaceRejected(
 ) {
   const database = await openDatabase();
   try {
-    await new Promise<void>((resolve, reject) => {
+    return await new Promise<boolean>((resolve, reject) => {
       const transaction = database.transaction(STORE_NAME, "readwrite");
       const store = transaction.objectStore(STORE_NAME);
-      store.put(record);
-      store.delete(previousRequestId);
-      transaction.oncomplete = () => resolve();
+      const request = store.get(previousRequestId);
+      let replaced = false;
+      request.onsuccess = () => {
+        if (request.result?.status !== "rejected") return;
+        store.add(record);
+        store.delete(previousRequestId);
+        replaced = true;
+      };
+      transaction.oncomplete = () => resolve(replaced);
       transaction.onerror = () => reject(transaction.error);
       transaction.onabort = () =>
         reject(
@@ -179,18 +186,69 @@ export async function listTaskOutbox() {
   return readAll();
 }
 
+export async function discardRejectedTask(requestId: string) {
+  const database = await openDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, "readwrite");
+      const store = transaction.objectStore(STORE_NAME);
+      const read = store.get(requestId);
+      read.onsuccess = () => {
+        if (read.result?.status === "rejected") store.delete(requestId);
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally {
+    database.close();
+  }
+}
+
 export async function submitTaskCapture(input: {
   requestId: string;
   originRequestId?: string;
   title: string;
   notes?: string;
+  quickCapture?: true;
 }): Promise<TaskSubmitResult> {
   let request = input;
   let replacedRequestId: string | null = null;
-  const existing = (await readAll()).find(
-    (item) => item.requestId === input.requestId,
-  );
-  if (
+  const records = await readAll();
+  const existing = records.find((item) => item.requestId === input.requestId);
+  const origin =
+    input.quickCapture && input.originRequestId
+      ? records.find((item) => item.requestId === input.originRequestId)
+      : undefined;
+  if (origin && origin.status !== "rejected" && !existing)
+    return {
+      status: "conflict",
+      message:
+        "This task capture changed in another tab. Reopen Capture to check it.",
+      durable: false,
+      requestId: input.requestId,
+    };
+  const rejected =
+    (existing ?? origin)?.status === "rejected"
+      ? (existing ?? origin)
+      : undefined;
+  if (rejected && input.quickCapture) {
+    if (rejected.title === input.title && rejected.notes === input.notes)
+      return {
+        status: "rejected",
+        message: rejected.lastError ?? "Task could not be saved.",
+        durable: true,
+        requestId: rejected.requestId,
+      };
+    request = {
+      ...input,
+      requestId:
+        input.requestId === rejected.requestId
+          ? createBrowserRequestId()
+          : input.requestId,
+      originRequestId: rejected.requestId,
+    };
+    replacedRequestId = rejected.requestId;
+  } else if (
     existing &&
     (existing.title !== input.title || existing.notes !== input.notes)
   ) {
@@ -215,8 +273,16 @@ export async function submitTaskCapture(input: {
     createdAt: existing?.createdAt ?? Date.now(),
     status: "pending",
   };
-  if (replacedRequestId) await replaceRejected(replacedRequestId, record);
-  else await put(record);
+  if (replacedRequestId) {
+    if (!(await replaceRejected(replacedRequestId, record)))
+      return {
+        status: "conflict",
+        message:
+          "This task capture changed in another tab. Reopen Capture to check it.",
+        durable: false,
+        requestId: replacedRequestId,
+      };
+  } else await put(record);
   const response = await send(record);
   if (response.status === "saved") {
     await remove(record.requestId).catch(() => undefined);
