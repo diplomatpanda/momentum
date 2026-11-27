@@ -1,4 +1,4 @@
-# ADR 0021 — Preserve the prior quest draft during revision
+# ADR 0033 — Preserve the prior quest draft during revision
 
 ## Decision
 

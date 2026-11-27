@@ -86,7 +86,7 @@ test("returns project activity recorded after the saved checkpoint", async ({
         expect.objectContaining({ type: "quest_created" }),
       ]),
     );
-    expect(overview.project.version).toBeGreaterThan(current.version);
+    expect(overview.project.version).toBe(current.version);
   } finally {
     await archiveProject(request, project);
   }

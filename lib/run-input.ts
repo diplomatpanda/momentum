@@ -52,7 +52,8 @@ export function readAssignment(value: unknown): Assignment {
     (input.preflightFingerprint !== undefined &&
       !preflightFingerprint(input.preflightFingerprint)) ||
     (input.priorArtifactMode !== undefined &&
-      !["full", "excerpt", "omit"].includes(String(input.priorArtifactMode)))
+      (typeof input.priorArtifactMode !== "string" ||
+        !["full", "excerpt", "omit"].includes(input.priorArtifactMode)))
   )
     invalid(
       "Check the goal, selected inputs, and permissions, then try again.",
