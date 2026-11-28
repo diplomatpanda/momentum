@@ -42,19 +42,50 @@ test("opens the factual project overview at phone and desktop widths", async ({
     const projectSearch = page.getByRole("searchbox", {
       name: "Search projects",
     });
-    const projectBranch = page
-      .locator("details.workspace-project-tree-disclosure")
-      .filter({ hasText: project.name });
-    await expect(projectBranch).not.toHaveAttribute("open", "");
+    const projectToggle = page.getByRole("button", {
+      name: new RegExp(`^(Expand|Collapse) ${project.name}$`),
+    });
+    const view = page.getByRole("group", { name: "Project view" });
+    const board = view.getByRole("button", { name: "Board" });
+    const list = view.getByRole("button", { name: "List" });
+    await expect(list).toHaveAttribute("aria-pressed", "true");
+    await expect(projectToggle).toHaveAttribute("aria-expanded", "false");
+    await projectToggle.press("Enter");
+    await expect(projectToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(projectToggle).toBeFocused();
+    await projectToggle.press("Enter");
     await projectSearch.fill(childProject.name);
-    await expect(projectBranch).toHaveAttribute("open", "");
+    await expect(projectToggle).toHaveAttribute("aria-expanded", "true");
     await expect(
       page.getByRole("link", { name: childProject.name, exact: true }),
     ).toBeVisible();
+    await board.press("Enter");
+    await expect(board).toHaveText("");
+    await expect(board).toHaveAttribute("aria-pressed", "true");
+    await expect(projectSearch).toHaveValue(childProject.name);
+    const projectCard = page
+      .getByRole("region", { name: "Idea", exact: true })
+      .getByRole("link", { name: new RegExp(childProject.name) });
+    await expect(projectCard).toHaveClass("workspace-quest-card");
+    await expect(projectCard).toHaveAttribute(
+      "href",
+      `/quests/projects/${childProject.id}`,
+    );
+    await expect(
+      (
+        await new AxeBuilder({ page })
+          .include(".workspace-board")
+          .withTags(["wcag2a", "wcag2aa"])
+          .analyze()
+      ).violations,
+    ).toEqual([]);
+    await list.press("Enter");
+    await expect(projectToggle).toHaveAttribute("aria-expanded", "true");
     await projectSearch.fill("");
     const projectLink = page
       .getByRole("region", { name: "Active projects", exact: true })
       .getByRole("link", { name: project.name, exact: true });
+    await expect(projectLink.locator("..")).toHaveClass(/task-tree-row/);
     await projectLink.focus();
     await projectLink.press("Enter");
     await expect(page).toHaveURL(new RegExp(`${path}$`));
