@@ -32,10 +32,11 @@ export function useCaptureSync(
   }, []);
 
   const drain = useCallback(async () => {
-    const [library, tasks, workspace] = await Promise.allSettled([
+    const [library, tasks, workspace, linked] = await Promise.allSettled([
       sync(),
       syncTaskOutbox(),
       syncWorkspaceCaptureOutbox(),
+      syncWorkspaceCaptureOutbox("linked"),
     ]);
     const acknowledged: NonNullable<typeof replay>["acknowledged"] = [];
     if (library.status === "fulfilled") {
@@ -56,8 +57,9 @@ export function useCaptureSync(
         });
       }
     }
-    if (workspace.status === "fulfilled") {
-      for (const { record, entity } of workspace.value.acknowledged) {
+    for (const queue of [workspace, linked]) {
+      if (queue.status !== "fulfilled") continue;
+      for (const { record, entity } of queue.value.acknowledged) {
         clearQuickCaptureDraft(record.requestId);
         acknowledged.push({
           requestId: record.requestId,

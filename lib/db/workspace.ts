@@ -244,6 +244,15 @@ function event(row: Row): ProjectEvent {
   };
 }
 
+export async function listCaptureProjects() {
+  const { sql } = getDb();
+  return sql<{ id: string; name: string; state: ProjectState }[]>`
+    SELECT id, name, state FROM projects
+    WHERE owner_key='local' AND state <> 'archived'
+    ORDER BY lower(name), id
+  `;
+}
+
 export async function getWorkspace(options?: {
   includeArchivedTasks?: boolean;
 }): Promise<Workspace> {

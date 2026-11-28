@@ -12,6 +12,7 @@ export type QuickCaptureType = (typeof quickCaptureTypes)[number];
 export type RejectedQuickCapture = {
   type: QuickCaptureType;
   requestId: string;
+  linked?: boolean;
 };
 
 export type QuickCaptureDraft = {
@@ -22,6 +23,9 @@ export type QuickCaptureDraft = {
   selectionStart: number;
   selectionEnd: number;
   requestId: string;
+  selectedType?: QuickCaptureType;
+  projectId?: string;
+  projectName?: string;
   submissionType?: QuickCaptureType;
   rejected?: RejectedQuickCapture;
 };
@@ -42,6 +46,17 @@ export function readQuickCaptureDraft(): QuickCaptureDraft | null {
       typeof value === "number" && Number.isSafeInteger(value)
         ? Math.min(draft.text!.length, Math.max(0, value))
         : 0;
+    const selectedType = quickCaptureTypes.includes(
+      draft.selectedType as QuickCaptureType,
+    )
+      ? draft.selectedType
+      : quickCaptureTypes.includes(draft.submissionType as QuickCaptureType)
+        ? draft.submissionType
+        : draft.kind === "Review"
+          ? "review"
+          : draft.kind === "Scratch"
+            ? "scratch"
+            : undefined;
     return {
       requestId: id,
       text: draft.text,
@@ -50,6 +65,15 @@ export function readQuickCaptureDraft(): QuickCaptureDraft | null {
       more: draft.more === true,
       selectionStart: position(draft.selectionStart),
       selectionEnd: position(draft.selectionEnd),
+      selectedType,
+      projectId:
+        typeof draft.projectId === "string" && draft.projectId
+          ? draft.projectId
+          : undefined,
+      projectName:
+        typeof draft.projectName === "string" && draft.projectName
+          ? draft.projectName
+          : undefined,
       submissionType: quickCaptureTypes.includes(
         draft.submissionType as QuickCaptureType,
       )
@@ -59,7 +83,11 @@ export function readQuickCaptureDraft(): QuickCaptureDraft | null {
         draft.rejected &&
         quickCaptureTypes.includes(draft.rejected.type) &&
         typeof draft.rejected.requestId === "string"
-          ? draft.rejected
+          ? {
+              type: draft.rejected.type,
+              requestId: draft.rejected.requestId,
+              linked: draft.rejected.linked === true,
+            }
           : undefined,
     };
   } catch {

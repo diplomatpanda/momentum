@@ -44,8 +44,9 @@ test.describe("M16-02 capture to task", () => {
     let item: Item | undefined;
     try {
       await page.goto("/?capture=1");
-      await page.getByLabel("What did you find?").fill(sourceUrl);
-      await page.getByRole("button", { name: "Note", exact: true }).click();
+      await page.getByLabel("Text or URL").fill(sourceUrl);
+      await page.getByLabel("Type").selectOption("note");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
         page.getByRole("link", { name: "Open saved item" }),
       ).toBeVisible();
@@ -161,8 +162,9 @@ test.describe("M16-02 capture to task", () => {
     });
     try {
       await page.goto("/?capture=1");
-      await page.getByLabel("What did you find?").fill(sourceUrl);
-      await page.getByRole("button", { name: "Note", exact: true }).click();
+      await page.getByLabel("Text or URL").fill(sourceUrl);
+      await page.getByLabel("Type").selectOption("note");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
         page.getByText("Queued on this device", { exact: false }),
       ).toBeVisible();
@@ -196,8 +198,9 @@ test.describe("M16-02 capture to task", () => {
     let item: Item | undefined;
     try {
       await page.goto("/?capture=1");
-      await page.getByLabel("What did you find?").fill(sourceText);
-      await page.getByRole("button", { name: "Note", exact: true }).click();
+      await page.getByLabel("Text or URL").fill(sourceText);
+      await page.getByLabel("Type").selectOption("note");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.getByRole("link", { name: "Make task" })).toBeVisible();
       const listed = await request.get(
         `/api/library?q=${encodeURIComponent(sourceText)}`,

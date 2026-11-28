@@ -66,8 +66,17 @@ async function mockCaptureWrites(
   writes: Array<{ action: Action; payload: Record<string, unknown> }>,
 ) {
   await page.route("**/api/**", async (route: Route) => {
+    const requestUrl = new URL(route.request().url());
+    if (
+      route.request().method() === "GET" &&
+      requestUrl.pathname === "/api/projects" &&
+      requestUrl.searchParams.get("view") === "choices"
+    ) {
+      await route.fulfill({ status: 200, json: { projects: [] } });
+      return;
+    }
     if (route.request().method() !== "POST") return route.continue();
-    const path = new URL(route.request().url()).pathname;
+    const path = requestUrl.pathname;
     const payload = route.request().postDataJSON() as Record<string, unknown>;
     const action =
       path === "/api/library"
@@ -99,24 +108,36 @@ test("Quick Capture is compact, explicit, and accessible at phone widths", async
   page,
 }) => {
   const dialog = await openQuickCapture(page);
-  await expect(dialog.getByLabel("What did you find?")).toBeFocused();
+  await expect(dialog.getByLabel("Type")).toHaveValue("scratch");
+  await expect(dialog.getByLabel("Text or URL")).toBeFocused();
   await expect(dialog.getByLabel("Context (optional)")).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Save", exact: true }),
+  ).toBeVisible();
   await expect(
     dialog.getByRole("button", { name: "Details", exact: true }),
   ).toHaveCount(0);
   await expect(
-    dialog.getByRole("button", { name: "Save", exact: true }),
-  ).toHaveCount(0);
-  await expect(
     dialog.getByRole("button", { name: "New task", exact: true }),
   ).toHaveCount(0);
-  for (const action of actions)
-    await expect(
-      dialog.getByRole("button", { name: action, exact: true }),
-    ).toBeVisible();
   await expect(
     dialog.getByRole("button", { name: "Cancel", exact: true }),
   ).toBeVisible();
+
+  await dialog.getByLabel("Type").selectOption("task");
+  await expect(dialog.getByLabel("Title")).toBeVisible();
+  await expect(dialog.getByLabel("Notes (optional)")).toBeVisible();
+  await expect(dialog.getByLabel("Project (optional)")).toBeVisible();
+  await expect(dialog.getByLabel("Text or URL")).toHaveCount(0);
+
+  await dialog.getByLabel("Type").selectOption("project");
+  await expect(dialog.getByLabel("Name")).toBeVisible();
+  await expect(dialog.getByLabel("Description (optional)")).toBeVisible();
+  await expect(dialog.getByLabel("Title")).toHaveCount(0);
+
+  await dialog.getByLabel("Type").selectOption("review");
+  await expect(dialog.getByLabel("Text or URL")).toBeVisible();
+  await expect(dialog.getByLabel("Context (optional)")).toBeVisible();
 
   for (const width of [320, 393, 768]) {
     await page.setViewportSize({ width, height: 480 });
@@ -142,7 +163,7 @@ test("Quick Capture is compact, explicit, and accessible at phone widths", async
       width: phone ? 320 : 1366,
       height: phone ? 568 : 900,
     });
-    await dialog.getByLabel("What did you find?").fill("Plan the next release");
+    await dialog.getByLabel("Text or URL").fill("Plan the next release");
     await dialog
       .getByLabel("Context (optional)")
       .fill("Check the draft on desktop and phone.");
@@ -156,14 +177,12 @@ test("Cancel and Escape preserve an unfinished Quick Capture draft", async ({
   page,
 }) => {
   let dialog = await openQuickCapture(page);
-  await dialog.getByLabel("What did you find?").fill("Keep this draft");
+  await dialog.getByLabel("Text or URL").fill("Keep this draft");
   await dialog.getByLabel("Context (optional)").fill("Keep this context");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 
   dialog = await openQuickCapture(page);
-  await expect(dialog.getByLabel("What did you find?")).toHaveValue(
-    "Keep this draft",
-  );
+  await expect(dialog.getByLabel("Text or URL")).toHaveValue("Keep this draft");
   await expect(dialog.getByLabel("Context (optional)")).toHaveValue(
     "Keep this context",
   );
@@ -171,9 +190,7 @@ test("Cancel and Escape preserve an unfinished Quick Capture draft", async ({
   await expect(dialog).toBeHidden();
 
   dialog = await openQuickCapture(page);
-  await expect(dialog.getByLabel("What did you find?")).toHaveValue(
-    "Keep this draft",
-  );
+  await expect(dialog.getByLabel("Text or URL")).toHaveValue("Keep this draft");
   await expect(dialog.getByLabel("Context (optional)")).toHaveValue(
     "Keep this context",
   );
@@ -190,16 +207,25 @@ test("each Quick Capture action freezes its type and payload", async ({
     const dialog = await openQuickCapture(page);
     const title = "Ship the compact capture";
     const body = `${title}\nKeep it small`;
-    await dialog.getByLabel("What did you find?").fill(body);
-    await dialog
-      .getByLabel("Context (optional)")
-      .fill("Context from the capture");
+    await dialog.getByLabel("Type").selectOption(action.toLowerCase());
+    if (action === "Task" || action === "Quest") {
+      await dialog.getByLabel("Title").fill(title);
+      await dialog.getByLabel("Notes (optional)").fill("Keep it small");
+    } else if (action === "Project") {
+      await dialog.getByLabel("Name").fill(title);
+      await dialog.getByLabel("Description (optional)").fill("Keep it small");
+    } else {
+      await dialog.getByLabel("Text or URL").fill(body);
+      await dialog
+        .getByLabel("Context (optional)")
+        .fill("Context from the capture");
+    }
     const request = page.waitForRequest(
       (candidate) =>
         candidate.method() === "POST" &&
         new URL(candidate.url()).pathname === endpoints[action],
     );
-    await dialog.getByRole("button", { name: action, exact: true }).click();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
     const captured = await request;
     const payload = captured.postDataJSON() as Record<string, unknown>;
     expect(payload.requestId).toMatch(/^[0-9a-f-]{36}$/i);
@@ -207,15 +233,12 @@ test("each Quick Capture action freezes its type and payload", async ({
     if (action === "Task") {
       expect(payload.title).toBe(title);
       expect(payload.notes).toContain("Keep it small");
-      expect(payload.notes).toContain("Context from the capture");
     } else if (action === "Project") {
       expect(payload.name).toBe(title);
       expect(payload.description).toContain("Keep it small");
-      expect(payload.description).toContain("Context from the capture");
     } else if (action === "Quest") {
       expect(payload.title).toBe(title);
       expect(payload.notes).toContain("Keep it small");
-      expect(payload.notes).toContain("Context from the capture");
     } else {
       expect(payload.text).toBe(body);
       expect(payload.context).toBe("Context from the capture");
@@ -230,4 +253,140 @@ test("each Quick Capture action freezes its type and payload", async ({
       writes.filter((write) => write.payload.requestId === payload.requestId),
     ).toEqual([{ action, payload }]);
   }
+});
+
+test("task and quest captures can link an optional project", async ({
+  page,
+}) => {
+  const writes: Array<{ action: Action; payload: Record<string, unknown> }> =
+    [];
+  await mockCaptureWrites(page, writes);
+  await page.route("**/api/projects**", async (route) => {
+    if (new URL(route.request().url()).searchParams.get("view") !== "choices") {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      json: { projects: [{ id: "project-1", name: "North star" }] },
+    });
+  });
+
+  for (const action of ["Task", "Quest"] as const) {
+    const dialog = await openQuickCapture(page);
+    await dialog.getByLabel("Type").selectOption(action.toLowerCase());
+    await dialog.getByLabel("Title").fill(`Linked ${action.toLowerCase()}`);
+    await dialog.getByLabel("Project (optional)").selectOption("project-1");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect
+      .poll(() => writes.some(({ action: kind }) => kind === action))
+      .toBe(true);
+    const write = writes.find(({ action: kind }) => kind === action);
+    expect(write?.payload.projectId).toBe("project-1");
+  }
+});
+
+test("legacy task and review capture preferences select their type", async ({
+  page,
+}) => {
+  await page.goto("/?capture=task");
+  await expect(
+    page.getByRole("dialog", { name: "Quick capture" }).getByLabel("Type"),
+  ).toHaveValue("task");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.goto("/?capture=review");
+  await expect(
+    page.getByRole("dialog", { name: "Quick capture" }).getByLabel("Type"),
+  ).toHaveValue("review");
+});
+
+test("linked capture recovery preserves the project and assigns a new request ID", async ({
+  page,
+}) => {
+  const requests: Array<Record<string, unknown>> = [];
+  let projectChoicesReads = 0;
+  await page.route("**/api/projects**", async (route) => {
+    if (new URL(route.request().url()).searchParams.get("view") !== "choices") {
+      await route.continue();
+      return;
+    }
+    projectChoicesReads += 1;
+    await route.fulfill({
+      status: 200,
+      json: {
+        projects:
+          projectChoicesReads === 1
+            ? [
+                {
+                  id: "archived-project",
+                  name: "Archived project",
+                  state: "active",
+                },
+              ]
+            : [],
+      },
+    });
+  });
+  await page.route("**/api/quest-groups", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const payload = route.request().postDataJSON() as Record<string, unknown>;
+    requests.push(payload);
+    if (requests.length === 1) {
+      await route.fulfill({
+        status: 409,
+        json: { error: "The selected project is unavailable." },
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 201,
+      json: { quest: { id: "quest-recovered" } },
+    });
+  });
+
+  const dialog = await openQuickCapture(page);
+  await dialog.getByLabel("Type").selectOption("quest");
+  await dialog.getByLabel("Title").fill("Recover this linked quest");
+  await dialog
+    .getByLabel("Project (optional)")
+    .selectOption("archived-project");
+  await dialog.getByLabel("Title").evaluate((element) => {
+    const input = element as HTMLInputElement;
+    input.setSelectionRange(2, 8);
+    input.dispatchEvent(new Event("select", { bubbles: true }));
+  });
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "The selected project is unavailable.",
+  );
+
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  const recovered = await openQuickCapture(page);
+  await expect(recovered.getByLabel("Type")).toHaveValue("quest");
+  await expect(recovered.getByLabel("Title")).toHaveValue(
+    "Recover this linked quest",
+  );
+  await expect(recovered.getByLabel("Project (optional)")).toHaveValue(
+    "archived-project",
+  );
+  await expect
+    .poll(() =>
+      recovered.getByLabel("Title").evaluate((element) => {
+        const input = element as HTMLInputElement;
+        return [input.selectionStart, input.selectionEnd];
+      }),
+    )
+    .toEqual([2, 8]);
+
+  await recovered.getByLabel("Project (optional)").selectOption("");
+  await recovered.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(recovered).toBeHidden();
+  await expect(page.getByRole("link", { name: "Open quest" })).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(requests[1].requestId).not.toBe(requests[0].requestId);
+  expect(requests[0].projectId).toBe("archived-project");
+  expect(requests[1].projectId).toBeUndefined();
 });

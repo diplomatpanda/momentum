@@ -12,8 +12,10 @@ export const WORKSPACE_CAPTURE_DATABASE_NAME =
   "momentum-workspace-capture-outbox";
 export const WORKSPACE_CAPTURE_DATABASE_VERSION = 1;
 export const WORKSPACE_CAPTURE_STORE_NAME = "captures";
+const LINKED_CAPTURE_DATABASE_NAME = "momentum-linked-capture-outbox";
 
-export type WorkspaceCaptureType = "project" | "quest";
+export type WorkspaceCaptureType = "project" | "quest" | "task";
+type WorkspaceCaptureQueue = "legacy" | "linked";
 export type WorkspaceCaptureStatus = "pending" | "conflict" | "rejected";
 
 export type WorkspaceCaptureRecord = {
@@ -22,6 +24,8 @@ export type WorkspaceCaptureRecord = {
   type: WorkspaceCaptureType;
   title: string;
   notes: string;
+  projectId?: string;
+  projectName?: string;
   createdAt: number;
   status: WorkspaceCaptureStatus;
   lastError?: string;
@@ -71,18 +75,26 @@ type EnqueueResult =
 
 const LEASE_MS = 15_000;
 const requestOwner = createBrowserRequestId();
-let syncInFlight: Promise<WorkspaceCaptureSyncResult> | null = null;
+const syncInFlight = new Map<
+  WorkspaceCaptureQueue,
+  Promise<WorkspaceCaptureSyncResult>
+>();
 
 function databaseUnavailable() {
   return new Error("This browser does not support durable workspace capture.");
 }
 
-export function openWorkspaceCaptureDatabase(): Promise<IDBDatabase> {
+export function openWorkspaceCaptureDatabase(
+  queue: WorkspaceCaptureQueue = "legacy",
+): Promise<IDBDatabase> {
   if (typeof window === "undefined" || !("indexedDB" in window))
     return Promise.reject(databaseUnavailable());
   return new Promise((resolve, reject) => {
     const request = window.indexedDB.open(
-      WORKSPACE_CAPTURE_DATABASE_NAME,
+      // Earlier app versions omit the project from the request body.
+      queue === "linked"
+        ? LINKED_CAPTURE_DATABASE_NAME
+        : WORKSPACE_CAPTURE_DATABASE_NAME,
       WORKSPACE_CAPTURE_DATABASE_VERSION,
     );
     request.onupgradeneeded = () => {
@@ -125,6 +137,8 @@ function withoutLease(
     type: record.type,
     title: record.title,
     notes: record.notes,
+    ...(record.projectId ? { projectId: record.projectId } : {}),
+    ...(record.projectName ? { projectName: record.projectName } : {}),
     createdAt: record.createdAt,
     status: record.status,
     ...(record.lastError ? { lastError: record.lastError } : {}),
@@ -132,18 +146,19 @@ function withoutLease(
 }
 
 function samePayload(
-  left: Pick<WorkspaceCaptureRecord, "type" | "title" | "notes">,
-  right: Pick<WorkspaceCaptureRecord, "type" | "title" | "notes">,
+  left: Pick<WorkspaceCaptureRecord, "type" | "title" | "notes" | "projectId">,
+  right: Pick<WorkspaceCaptureRecord, "type" | "title" | "notes" | "projectId">,
 ) {
   return (
     left.type === right.type &&
     left.title === right.title &&
-    left.notes === right.notes
+    left.notes === right.notes &&
+    left.projectId === right.projectId
   );
 }
 
-async function readRecord(requestId: string) {
-  const database = await openWorkspaceCaptureDatabase();
+async function readRecord(queue: WorkspaceCaptureQueue, requestId: string) {
+  const database = await openWorkspaceCaptureDatabase(queue);
   try {
     return await new Promise<StoredWorkspaceCaptureRecord | undefined>(
       (resolve, reject) => {
@@ -165,8 +180,8 @@ async function readRecord(requestId: string) {
   }
 }
 
-async function readAllRecords() {
-  const database = await openWorkspaceCaptureDatabase();
+async function readAllRecords(queue: WorkspaceCaptureQueue) {
+  const database = await openWorkspaceCaptureDatabase(queue);
   try {
     return await new Promise<StoredWorkspaceCaptureRecord[]>(
       (resolve, reject) => {
@@ -193,9 +208,10 @@ async function readAllRecords() {
 }
 
 async function enqueue(
+  queue: WorkspaceCaptureQueue,
   input: Omit<WorkspaceCaptureRecord, "createdAt" | "status">,
 ): Promise<EnqueueResult> {
-  const database = await openWorkspaceCaptureDatabase();
+  const database = await openWorkspaceCaptureDatabase(queue);
   try {
     return await new Promise<EnqueueResult>((resolve, reject) => {
       const transaction = database.transaction(
@@ -221,7 +237,7 @@ async function enqueue(
             outcome = {
               conflict: withoutLease(existing),
               message:
-                "This workspace draft is already queued with different text.",
+                "This workspace draft is already queued with different details.",
             };
             return;
           }
@@ -284,13 +300,14 @@ async function enqueue(
 }
 
 async function updateIfLeased(
+  queue: WorkspaceCaptureQueue,
   requestId: string,
   update: (
     record: StoredWorkspaceCaptureRecord,
   ) => StoredWorkspaceCaptureRecord | null,
   lease?: { owner: string; required: boolean },
 ) {
-  const database = await openWorkspaceCaptureDatabase();
+  const database = await openWorkspaceCaptureDatabase(queue);
   try {
     return await new Promise<boolean>((resolve, reject) => {
       const transaction = database.transaction(
@@ -332,8 +349,8 @@ async function updateIfLeased(
   }
 }
 
-async function claim(requestId: string) {
-  const database = await openWorkspaceCaptureDatabase();
+async function claim(queue: WorkspaceCaptureQueue, requestId: string) {
+  const database = await openWorkspaceCaptureDatabase(queue);
   try {
     return await new Promise<StoredWorkspaceCaptureRecord | null>(
       (resolve, reject) => {
@@ -375,9 +392,15 @@ async function claim(requestId: string) {
   }
 }
 
-async function send(record: WorkspaceCaptureRecord): Promise<SendResult> {
-  const endpoint =
-    record.type === "project" ? "/api/projects" : "/api/quest-groups";
+async function send(
+  queue: WorkspaceCaptureQueue,
+  record: WorkspaceCaptureRecord,
+): Promise<SendResult> {
+  const endpoint = {
+    project: "/api/projects",
+    quest: "/api/quest-groups",
+    task: "/api/tasks",
+  }[record.type];
   const body =
     record.type === "project"
       ? {
@@ -389,6 +412,7 @@ async function send(record: WorkspaceCaptureRecord): Promise<SendResult> {
           requestId: record.requestId,
           title: record.title,
           notes: record.notes,
+          projectId: record.projectId,
         };
   let response: Response;
   try {
@@ -404,12 +428,12 @@ async function send(record: WorkspaceCaptureRecord): Promise<SendResult> {
       message: "Workspace could not be reached. Try again.",
     };
   }
-  const payload = (await response.json().catch(() => null)) as {
-    project?: { id?: unknown };
-    quest?: { id?: unknown };
-    error?: unknown;
-  } | null;
-  const entity = record.type === "project" ? payload?.project : payload?.quest;
+  const payload = (await response.json().catch(() => null)) as
+    | (Partial<Record<WorkspaceCaptureType, { id?: unknown }>> & {
+        error?: unknown;
+      })
+    | null;
+  const entity = payload?.[record.type];
   if (response.ok && entity && typeof entity.id === "string")
     return { status: "saved", entity: { id: entity.id } };
   if (response.ok)
@@ -420,8 +444,9 @@ async function send(record: WorkspaceCaptureRecord): Promise<SendResult> {
   const message =
     typeof payload?.error === "string"
       ? payload.error
-      : `${record.type === "project" ? "Project" : "Quest"} could not be saved.`;
-  if (response.status === 409) return { status: "conflict", message };
+      : "Capture could not be saved.";
+  if (response.status === 409 && queue === "legacy")
+    return { status: "conflict", message };
   if (
     response.status === 408 ||
     response.status === 429 ||
@@ -431,17 +456,21 @@ async function send(record: WorkspaceCaptureRecord): Promise<SendResult> {
   return { status: "rejected", message };
 }
 
-async function attempt(requestId: string): Promise<SendResult | null> {
-  const record = await claim(requestId);
+async function attempt(
+  queue: WorkspaceCaptureQueue,
+  requestId: string,
+): Promise<SendResult | null> {
+  const record = await claim(queue, requestId);
   if (!record) return null;
-  const result = await send(withoutLease(record));
+  const result = await send(queue, withoutLease(record));
   if (result.status === "saved") {
-    await updateIfLeased(requestId, () => null, {
+    await updateIfLeased(queue, requestId, () => null, {
       owner: requestOwner,
       required: true,
     }).catch(() => undefined);
   } else if (result.status === "deferred") {
     await updateIfLeased(
+      queue,
       requestId,
       (current) => ({
         ...current,
@@ -453,6 +482,7 @@ async function attempt(requestId: string): Promise<SendResult | null> {
   } else if (result.status === "conflict" || result.status === "rejected") {
     const status = result.status;
     await updateIfLeased(
+      queue,
       requestId,
       (current) => ({
         ...current,
@@ -477,23 +507,32 @@ function deferredResult(record: WorkspaceCaptureRecord, message: string) {
   };
 }
 
-export async function listWorkspaceCaptureOutbox() {
-  return (await readAllRecords()).map(withoutLease);
+export async function listWorkspaceCaptureOutbox(
+  queue: WorkspaceCaptureQueue = "legacy",
+) {
+  return (await readAllRecords(queue)).map(withoutLease);
 }
 
-export async function submitWorkspaceCapture(input: {
-  requestId: string;
-  originRequestId?: string;
-  type: WorkspaceCaptureType;
-  title: string;
-  notes?: string;
-}): Promise<WorkspaceCaptureSubmitResult> {
-  const enqueueResult = await enqueue({
+export async function submitWorkspaceCapture(
+  input: {
+    requestId: string;
+    originRequestId?: string;
+    type: WorkspaceCaptureType;
+    title: string;
+    notes?: string;
+    projectId?: string;
+    projectName?: string;
+  },
+  queue: WorkspaceCaptureQueue = "legacy",
+): Promise<WorkspaceCaptureSubmitResult> {
+  const enqueueResult = await enqueue(queue, {
     requestId: input.requestId,
     originRequestId: input.originRequestId,
     type: input.type,
     title: input.title,
     notes: input.notes ?? "",
+    projectId: input.projectId,
+    projectName: input.projectName,
   });
   if ("conflict" in enqueueResult)
     return {
@@ -515,7 +554,7 @@ export async function submitWorkspaceCapture(input: {
       durable: true,
     };
   }
-  const result = await attempt(record.requestId);
+  const result = await attempt(queue, record.requestId);
   if (!result)
     return deferredResult(
       record,
@@ -533,7 +572,7 @@ export async function submitWorkspaceCapture(input: {
     return deferredResult(record, result.message);
   const finalStatus: "conflict" | "rejected" =
     result.status === "conflict" ? "conflict" : "rejected";
-  const updated = (await readRecord(record.requestId).catch(
+  const updated = (await readRecord(queue, record.requestId).catch(
     () => undefined,
   )) ?? {
     ...record,
@@ -549,9 +588,12 @@ export async function submitWorkspaceCapture(input: {
   };
 }
 
-export async function syncWorkspaceCaptureOutbox(): Promise<WorkspaceCaptureSyncResult> {
-  if (syncInFlight) return syncInFlight;
-  syncInFlight = (async () => {
+export async function syncWorkspaceCaptureOutbox(
+  queue: WorkspaceCaptureQueue = "legacy",
+): Promise<WorkspaceCaptureSyncResult> {
+  const current = syncInFlight.get(queue);
+  if (current) return current;
+  const sync = (async () => {
     const result: WorkspaceCaptureSyncResult = {
       acknowledged: [],
       conflicts: 0,
@@ -561,7 +603,7 @@ export async function syncWorkspaceCaptureOutbox(): Promise<WorkspaceCaptureSync
     };
     let records: StoredWorkspaceCaptureRecord[];
     try {
-      records = await readAllRecords();
+      records = await readAllRecords(queue);
     } catch {
       result.storageUnavailable = true;
       return result;
@@ -569,7 +611,7 @@ export async function syncWorkspaceCaptureOutbox(): Promise<WorkspaceCaptureSync
     for (const record of records.filter((item) => item.status === "pending")) {
       let response: SendResult | null;
       try {
-        response = await attempt(record.requestId);
+        response = await attempt(queue, record.requestId);
       } catch {
         result.storageUnavailable = true;
         continue;
@@ -587,14 +629,18 @@ export async function syncWorkspaceCaptureOutbox(): Promise<WorkspaceCaptureSync
     }
     return result;
   })().finally(() => {
-    syncInFlight = null;
+    syncInFlight.delete(queue);
   });
-  return syncInFlight;
+  syncInFlight.set(queue, sync);
+  return sync;
 }
 
 /** Remove only a row that is still rejected; never discard pending work. */
-export async function discardRejectedWorkspaceCapture(requestId: string) {
-  const database = await openWorkspaceCaptureDatabase();
+export async function discardRejectedWorkspaceCapture(
+  requestId: string,
+  queue: WorkspaceCaptureQueue = "legacy",
+) {
+  const database = await openWorkspaceCaptureDatabase(queue);
   try {
     return await new Promise<boolean>((resolve, reject) => {
       const transaction = database.transaction(

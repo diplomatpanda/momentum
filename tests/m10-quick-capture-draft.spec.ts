@@ -27,7 +27,7 @@ test.describe("quick capture draft recovery", () => {
       .first()
       .click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
-    const input = dialog.getByLabel("What did you find?");
+    const input = dialog.getByLabel("Text or URL");
     const draft = "Pack the amber lantern for the trail";
     await input.fill(draft);
     await input.evaluate((element) =>
@@ -36,7 +36,7 @@ test.describe("quick capture draft recovery", () => {
     await page.reload();
     const restored = page
       .getByRole("dialog", { name: "Quick capture" })
-      .getByLabel("What did you find?");
+      .getByLabel("Text or URL");
     await expect(restored).toHaveValue(draft);
     await expect
       .poll(() =>
@@ -48,10 +48,11 @@ test.describe("quick capture draft recovery", () => {
       .toEqual([9, 21]);
     await page
       .getByRole("dialog", { name: "Quick capture" })
-      .getByRole("button", {
-        name: "Note",
-        exact: true,
-      })
+      .getByLabel("Type")
+      .selectOption("note");
+    await page
+      .getByRole("dialog", { name: "Quick capture" })
+      .getByRole("button", { name: "Save", exact: true })
       .click();
     await expect(
       page.getByRole("dialog", { name: "Quick capture" }),
@@ -64,7 +65,7 @@ test.describe("quick capture draft recovery", () => {
     await expect(
       page
         .getByRole("dialog", { name: "Quick capture" })
-        .getByLabel("What did you find?"),
+        .getByLabel("Text or URL"),
     ).toHaveValue("");
   });
 
@@ -75,10 +76,10 @@ test.describe("quick capture draft recovery", () => {
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.getByRole("button", { name: "Capture", exact: true }).click();
-    const input = page.getByLabel("What did you find?");
+    const input = page.getByLabel("Text or URL");
     await input.fill("ordinary Quick Capture draft");
     await page.reload();
-    await expect(page.getByLabel("What did you find?")).toHaveValue(
+    await expect(page.getByLabel("Text or URL")).toHaveValue(
       "ordinary Quick Capture draft",
     );
     await page.goto(
@@ -86,7 +87,7 @@ test.describe("quick capture draft recovery", () => {
     );
     await expect(page.getByLabel("What did you find?")).toHaveValue("");
     await page.goto("/?capture=1");
-    await expect(page.getByLabel("What did you find?")).toHaveValue(
+    await expect(page.getByLabel("Text or URL")).toHaveValue(
       "ordinary Quick Capture draft",
     );
   });
@@ -126,16 +127,17 @@ test("a late save acknowledgement protects a newer draft in another tab", async 
   });
   const secondTab = await context.newPage();
   await secondTab.goto("/?capture=1");
-  const newerInput = secondTab.getByLabel("What did you find?");
+  const newerInput = secondTab.getByLabel("Text or URL");
   await expect(newerInput).toBeVisible();
   await page.goto("/");
   await page
     .getByRole("button", { name: "Capture", exact: true })
     .first()
     .click();
-  const input = page.getByLabel("What did you find?");
+  const input = page.getByLabel("Text or URL");
   await input.fill("First note");
-  await page.getByRole("button", { name: "Note", exact: true }).click();
+  await page.getByLabel("Type").selectOption("note");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await pending;
   await newerInput.fill("Second unfinished note");
   finish();
@@ -144,7 +146,7 @@ test("a late save acknowledgement protects a newer draft in another tab", async 
   ).toBeVisible();
   await expect(newerInput).toHaveValue("Second unfinished note");
   await page.goto("/?capture=1");
-  await expect(page.getByLabel("What did you find?")).toHaveValue(
+  await expect(page.getByLabel("Text or URL")).toHaveValue(
     "Second unfinished note",
   );
   await input.clear();
@@ -170,7 +172,7 @@ for (const [width, height, shortHeight] of [
         .getByRole("button", { name: "Capture", exact: true })
         .tap();
       const editor = page.getByRole("dialog");
-      const input = editor.getByLabel("What did you find?");
+      const input = editor.getByLabel("Text or URL");
       await expect(input).toBeFocused();
       await input.fill("https://example.test/trail");
       await page.setViewportSize({ width, height: shortHeight });
@@ -186,7 +188,8 @@ for (const [width, height, shortHeight] of [
       await expect(
         editor.getByRole("button", { name: "Details", exact: true }),
       ).toHaveCount(0);
-      const save = editor.getByRole("button", { name: "Note", exact: true });
+      const save = editor.getByRole("button", { name: "Save", exact: true });
+      await editor.getByLabel("Type").selectOption("note");
       await expect
         .poll(() =>
           save.evaluate((node) => {

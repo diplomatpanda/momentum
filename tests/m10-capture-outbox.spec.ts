@@ -329,8 +329,12 @@ test.describe("M10 capture outbox contract", () => {
         page.getByRole("heading", { name: "Offline copies", level: 1 }),
       ).toBeVisible();
       await page.getByRole("button", { name: "Capture", exact: true }).click();
-      await page.getByLabel("What did you find?").fill("true offline reload");
-      await page.getByRole("button", { name: "Note", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Quick capture" });
+      await dialog
+        .getByRole("combobox", { name: "Type", exact: true })
+        .selectOption("note");
+      await dialog.locator("#capture-input").fill("true offline reload");
+      await dialog.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.getByRole("status")).toContainText(
         "Queued on this device",
       );

@@ -10,11 +10,11 @@ Momentum opens on Hideout. Use the desktop sidebar or the phone and tablet botto
 
 ## App-wide design rules
 
-Quick Capture shows text and optional context together. Task, Note, Review,
-Project, Quest, and Scratch save directly. Keep these actions and Cancel reachable
-while typing. Cancel, Escape, and Back preserve the unfinished draft. Opening
-Capture again restores its text and selection, including after a browser restart
-on the same device.
+Quick Capture starts with a Type picker. A fresh generic capture opens as Scratch.
+Show text and optional context for Scratch, Note, and Review, and a title or name
+plus optional details for Task, Quest, and Project. Tasks and Quests may include a
+project. Keep Save and Cancel reachable while typing. Cancel, Escape, and Back
+preserve the unfinished draft, including its selected type and project.
 
 1. Start with the task. Put the content or control people came for first.
 2. Give each screen a clear focus. Show one record at a time for a sequential decision and use status badges for meaningful states.

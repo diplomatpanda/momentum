@@ -46,14 +46,15 @@ test("lists Scratch captures and existing tagged items using their Library recor
   const context = "A little context for later.";
   await page.getByRole("button", { name: "Capture", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Quick capture" });
-  await dialog.getByLabel("What did you find?").fill(captureText);
+  await dialog.getByLabel("Text or URL").fill(captureText);
   await dialog.getByLabel("Context (optional)").fill(context);
   const pending = page.waitForResponse(
     (candidate) =>
       candidate.request().method() === "POST" &&
       new URL(candidate.url()).pathname === "/api/library",
   );
-  await dialog.getByRole("button", { name: "Scratch", exact: true }).click();
+  await dialog.getByLabel("Type").selectOption("scratch");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   const saved = await pending;
   expect(saved.status()).toBe(201);
   const { item } = await saved.json();

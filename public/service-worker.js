@@ -1,7 +1,7 @@
 /* Only the stateless offline documents and their assets belong in this cache.
  * Android's POST share target stores an opaque draft in IndexedDB. */
 const CACHE_PREFIX = "momentum-capture-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v7`;
+const CACHE_NAME = `${CACHE_PREFIX}v8`;
 const SHELL_DOCUMENTS = ["/share", "/offline"];
 const SHELL_ASSETS = [
   "/manifest.webmanifest",

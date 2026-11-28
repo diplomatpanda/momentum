@@ -481,10 +481,15 @@ async function capture(
     await page.goto("/?capture=1");
     const captureDialog = page.getByRole("dialog", { name: "Quick capture" });
     await expect(captureDialog).toBeVisible();
+    await captureDialog
+      .getByRole("combobox", { name: "Type", exact: true })
+      .selectOption("note");
     await beginMeasurement(page);
     const started = performance.now();
-    await page.getByLabel("What did you find?").fill(sourceUrl);
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await captureDialog.locator("#capture-input").fill(sourceUrl);
+    await captureDialog
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
     await expect(
       page.getByRole("status").filter({ hasText: "Queued on this device" }),
     ).toBeVisible();

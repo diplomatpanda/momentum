@@ -1,4 +1,8 @@
-import { createProject, getWorkspace } from "../../../lib/db/workspace";
+import {
+  createProject,
+  getWorkspace,
+  listCaptureProjects,
+} from "../../../lib/db/workspace";
 import {
   isItemId,
   workspaceMutationError,
@@ -8,9 +12,14 @@ import {
 import { isPriority, isTargetWindow } from "../../../lib/portfolio";
 
 export const dynamic = "force-dynamic";
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    return Response.json(await getWorkspace(), {
+    const view = new URL(request.url).searchParams.get("view");
+    const body =
+      view === "choices"
+        ? { projects: await listCaptureProjects() }
+        : await getWorkspace();
+    return Response.json(body, {
       headers: { "Cache-Control": "no-store" },
     });
   } catch {
