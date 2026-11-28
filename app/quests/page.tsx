@@ -7,21 +7,32 @@ import {
 import { getContentItem } from "../../lib/db/library";
 import { isItemId } from "../../lib/db/http";
 import { getWorkspace } from "../../lib/db/workspace";
+import { questSection } from "../../lib/quest-workspace-nav";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Momentum · Quests" };
+type PageProps = {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
 
-export default async function QuestsPage({
-  searchParams,
-}: {
-  searchParams: Promise<{
-    view?: string | string[];
-    new?: string | string[];
-    sourceItemId?: string | string[];
-  }>;
-}) {
+export async function generateMetadata({ searchParams }: PageProps) {
+  const { view } = await searchParams;
+  return {
+    title: `Momentum · ${questSection(typeof view === "string" ? view : null).label}`,
+  };
+}
+
+export default async function QuestsPage({ searchParams }: PageProps) {
   const params = await searchParams;
   if (params.view === "weekly") redirect("/#weekly-shortlist");
+  if (params.view === "portfolio") {
+    const next = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (Array.isArray(value)) value.forEach((item) => next.append(key, item));
+      else if (value !== undefined) next.set(key, value);
+    }
+    next.set("view", "projects");
+    redirect(`/quests?${next}`);
+  }
   const [workspace, groups] = await Promise.all([
     getWorkspace({ includeArchivedTasks: true }).catch(() => null),
     listQuestGroups().catch(() => null),

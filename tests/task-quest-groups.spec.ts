@@ -48,11 +48,11 @@ test("groups tasks across projects and derives quest progress", async ({
     ).toBe(409);
 
     const questTitle = `Make a color chart ${suffix}`;
-    await page.goto("/quests?view=quests");
+    await page.goto(`/quests/projects/${projectIds[0]}`);
     await page.getByRole("button", { name: "New quest" }).click();
     const form = page.getByRole("dialog", { name: "New quest" });
     await form.getByLabel("Title").fill(questTitle);
-    await form.getByLabel("Project").selectOption(projectIds[0]);
+    await expect(form.getByLabel("Project")).toHaveValue(projectIds[0]);
     await form.getByRole("button", { name: "Create quest" }).click();
     await expect(page.getByRole("heading", { name: questTitle })).toBeVisible();
     await expect(page.getByText("0 of 0 tasks done")).toBeVisible();

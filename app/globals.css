@@ -600,9 +600,14 @@ textarea:focus-visible {
 .crumb b {
   color: var(--dim);
 }
-.crumb strong {
+.crumb strong,
+.crumb h1 {
   color: var(--ink);
   text-transform: none;
+}
+.crumb h1 {
+  margin: 0;
+  font: inherit;
 }
 .top-actions {
   display: flex;

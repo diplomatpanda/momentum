@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
   type Dispatch,
+  type ReactNode,
   type SetStateAction,
 } from "react";
 import { localCivilDate, mondayForCivilDate } from "../lib/weekly-shortlist";
@@ -38,6 +39,10 @@ type TaskTreeProps = {
   archivedTasks?: Quest[];
   projects: Project[];
   groups: QuestGroup[];
+  controls: ReactNode;
+  contextLink?: ReactNode;
+  showList: boolean;
+  children: ReactNode;
 };
 
 type TaskTreeNode =
@@ -254,6 +259,10 @@ export function TaskTree({
   archivedTasks = [],
   projects,
   groups,
+  controls,
+  contextLink,
+  showList,
+  children,
 }: TaskTreeProps) {
   const [localMutations, setLocalMutations] = useState<Record<string, Quest>>(
     {},
@@ -403,84 +412,97 @@ export function TaskTree({
   };
 
   return (
-    <section className="task-tree" aria-label="Tasks hierarchy">
-      <div className="task-tree-toolbar">
-        <div className="task-tree-toolbar-actions">
+    <>
+      <div
+        className="workspace-toolbar workspace-task-controls"
+        role="group"
+        aria-label="Task controls"
+      >
+        {controls}
+        {showList && (
           <button
             type="button"
-            className="secondary-button"
+            className="secondary-button task-tree-expand"
+            disabled={!nodes.length}
             onClick={anyExpanded ? collapseAll : expandAll}
           >
             {anyExpanded ? "Collapse all" : "Expand all"}
           </button>
-        </div>
+        )}
       </div>
-      {notice && (
-        <div className="task-tree-notice" role="status">
-          <span>{notice}</span>
-          {lastArchived && (
-            <button
-              type="button"
-              className="secondary-button"
-              aria-label="Undo"
-              onClick={() => void restore(lastArchived)}
-            >
-              Undo
-            </button>
-          )}
-        </div>
-      )}
-      {(weekly.message || (weekly.week?.items.length ?? 0) >= 25) && (
-        <p className="task-tree-notice" role="status">
-          {weekly.message ||
-            "This Week is full. Remove an item before adding another."}
-        </p>
-      )}
-      {nodes.length ? (
-        <div className="task-tree-list">
-          {nodes.map((node) => (
-            <TreeNode
-              key={`${node.kind}:${node.id}`}
-              node={node}
-              open={open}
-              details={details}
-              toggle={toggle}
-              setDetails={setDetails}
-              onArchive={archive}
-              weekly={weekly}
-            />
-          ))}
-        </div>
-      ) : (
-        <div className="workspace-empty">
-          <h2>No tasks yet</h2>
-          <p>Create a task when you’re ready.</p>
-        </div>
-      )}
-      {archived.length > 0 && (
-        <details className="task-tree-archived">
-          <summary>
-            <Archive size={16} aria-hidden="true" /> Archived tasks (
-            {archived.length})
-          </summary>
-          <ul>
-            {archived.map((task) => (
-              <li key={task.id}>
-                <Link href={`/tasks/${task.id}`}>{task.title}</Link>
+      {contextLink}
+      {showList ? (
+        <section className="task-tree" aria-label="Tasks hierarchy">
+          {notice && (
+            <div className="task-tree-notice" role="status">
+              <span>{notice}</span>
+              {lastArchived && (
                 <button
                   type="button"
-                  className="secondary-button task-tree-restore"
-                  aria-label={`Restore ${task.title}`}
-                  onClick={() => restore(task)}
+                  className="secondary-button"
+                  aria-label="Undo"
+                  onClick={() => void restore(lastArchived)}
                 >
-                  <RotateCcw size={15} aria-hidden="true" /> Restore
+                  Undo
                 </button>
-              </li>
-            ))}
-          </ul>
-        </details>
+              )}
+            </div>
+          )}
+          {(weekly.message || (weekly.week?.items.length ?? 0) >= 25) && (
+            <p className="task-tree-notice" role="status">
+              {weekly.message ||
+                "This Week is full. Remove an item before adding another."}
+            </p>
+          )}
+          {nodes.length ? (
+            <div className="task-tree-list">
+              {nodes.map((node) => (
+                <TreeNode
+                  key={`${node.kind}:${node.id}`}
+                  node={node}
+                  open={open}
+                  details={details}
+                  toggle={toggle}
+                  setDetails={setDetails}
+                  onArchive={archive}
+                  weekly={weekly}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="workspace-empty">
+              <h2>No tasks yet</h2>
+              <p>Create a task when you’re ready.</p>
+            </div>
+          )}
+          {archived.length > 0 && (
+            <details className="task-tree-archived">
+              <summary>
+                <Archive size={16} aria-hidden="true" /> Archived tasks (
+                {archived.length})
+              </summary>
+              <ul>
+                {archived.map((task) => (
+                  <li key={task.id}>
+                    <Link href={`/tasks/${task.id}`}>{task.title}</Link>
+                    <button
+                      type="button"
+                      className="secondary-button task-tree-restore"
+                      aria-label={`Restore ${task.title}`}
+                      onClick={() => restore(task)}
+                    >
+                      <RotateCcw size={15} aria-hidden="true" /> Restore
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      ) : (
+        children
       )}
-    </section>
+    </>
   );
 }
 
