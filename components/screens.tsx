@@ -548,6 +548,7 @@ export function LibraryScreen({
   includeDiscover = false,
   discoverContent,
   peopleContent,
+  libraryFilterControls,
 }: {
   onOpenItem?: (item: LibraryItem) => void;
   onOpenLibraryCard?: (item: LibraryCard) => void;
@@ -560,6 +561,7 @@ export function LibraryScreen({
   includeDiscover?: boolean;
   discoverContent?: ReactNode;
   peopleContent?: ReactNode;
+  libraryFilterControls?: ReactNode;
   capturesLoading?: boolean;
   capturesError?: string | null;
   onRetry?: () => void;
@@ -657,6 +659,7 @@ export function LibraryScreen({
         }
       />
       {tabList}
+      {libraryFilterControls}
       {realOnly && (
         <details className="library-more">
           <summary>More in Library</summary>

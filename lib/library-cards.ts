@@ -1,9 +1,13 @@
 import type { LibraryContentKind } from "./library-kinds";
+import type { LibraryNoteSubtype } from "./library-note";
 
 export type LibraryCard = {
   id: string;
   title: string;
   kind: LibraryContentKind;
+  /** Canonical Note projection; legacy kind remains for API compatibility. */
+  noteSubtype?: LibraryNoteSubtype;
+  noteSubtypes?: LibraryNoteSubtype[];
   status: "active" | "archived";
   updatedAt: string;
   excerpt: string;
@@ -21,6 +25,7 @@ export type LibraryCardPage = LibraryCardsResponse;
 export type LibraryCardsFilter = {
   q?: string;
   kind?: Lowercase<LibraryContentKind>;
+  subtype?: LibraryNoteSubtype | LibraryNoteSubtype[];
   status?: "active" | "archived" | "all";
   tag?: string;
   cursor?: string;
@@ -30,6 +35,12 @@ export function libraryCardsQuery(filter: LibraryCardsFilter) {
   const params = new URLSearchParams();
   if (filter.q) params.set("q", filter.q);
   if (filter.kind) params.set("kind", filter.kind);
+  if (filter.subtype) {
+    const subtypes = Array.isArray(filter.subtype)
+      ? filter.subtype
+      : [filter.subtype];
+    for (const subtype of subtypes) params.append("subtype", subtype);
+  }
   if (filter.status) params.set("status", filter.status);
   if (filter.tag) params.set("tag", filter.tag);
   if (filter.cursor) params.set("cursor", filter.cursor);

@@ -1,6 +1,7 @@
 import { searchContentItems } from "./db/library";
 import { getDb } from "./db/client";
 import type { LibraryContentKind } from "./library-kinds";
+import type { LibraryNoteSubtype } from "./library-note";
 
 export type SearchType =
   "all" | Lowercase<LibraryContentKind> | "project" | "quest" | "task";
@@ -9,6 +10,7 @@ export type LibrarySearchResult = {
   id: string;
   title: string;
   kind: LibraryContentKind;
+  noteSubtype?: LibraryNoteSubtype;
   status: "active" | "archived";
   tags: string[];
   updatedAt: string;
@@ -117,6 +119,7 @@ export async function searchLibrary(options: {
     id: item.id,
     title: item.title,
     kind: item.kind as LibraryContentKind,
+    noteSubtype: item.noteSubtype,
     status: item.status as "active" | "archived",
     tags: item.tags,
     updatedAt: item.updatedAt.toISOString(),

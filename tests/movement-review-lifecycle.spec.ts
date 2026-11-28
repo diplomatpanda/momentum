@@ -31,6 +31,14 @@ test("Review commands replay, fence stale decisions, and preserve canonical outp
     });
     expect(send.ok()).toBe(true);
     const { reviewId } = await send.json();
+    const repeatSend = await request.post(
+      `/api/library/${original.id}/review`,
+      {
+        data: { requestId: randomUUID() },
+      },
+    );
+    expect(repeatSend.ok()).toBe(true);
+    expect((await repeatSend.json()).reviewId).toBe(reviewId);
     const detailPath = `/api/movement/review/${reviewId}`;
     const commandPath = detailPath + "/actions";
 
@@ -41,8 +49,7 @@ test("Review commands replay, fence stale decisions, and preserve canonical outp
     }
 
     const first = await item();
-    libraryIds.push(first.contentItemId);
-    expect(first.contentItemId).not.toBe(original.id);
+    expect(first.contentItemId).toBe(original.id);
     expect(first.state).toBe("pending");
     const keep = {
       requestId: randomUUID(),

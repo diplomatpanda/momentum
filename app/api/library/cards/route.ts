@@ -5,10 +5,18 @@ import {
   type ContentItemStatusFilter,
   type LibraryCardPosition,
 } from "../../../../lib/db/library";
-import type { LibraryCardPage } from "../../../../lib/library-cards";
+import type {
+  LibraryCard,
+  LibraryCardPage,
+} from "../../../../lib/library-cards";
 import type { LibraryContentKind } from "../../../../lib/library-kinds";
 import { readableLibraryExcerpt } from "../../../../lib/library-text";
 import { normalizeTags, TagValidationError } from "../../../../lib/tags";
+import {
+  isLibraryNoteSubtype,
+  type LibraryNoteSubtype,
+} from "../../../../lib/library-note";
+import { libraryNoteSubtypes } from "../../../../lib/library-note";
 
 export const dynamic = "force-dynamic";
 
@@ -41,6 +49,11 @@ export async function GET(request: Request) {
   const query = (params.get("q") ?? "").trim();
   const requestedStatus = params.get("status") ?? "active";
   const requestedKind = params.get("kind");
+  const requestedSubtypes = params
+    .getAll("subtype")
+    .flatMap((value) => value.split(","))
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
   const kinds = new Map<string, LibraryContentKind>([
     ["note", "Note"],
     ["link", "Link"],
@@ -58,6 +71,16 @@ export async function GET(request: Request) {
       { error: "Choose note, link or review." },
       { status: 400 },
     );
+  const subtype = requestedSubtypes.length
+    ? requestedSubtypes.every(isLibraryNoteSubtype)
+      ? (Array.from(new Set(requestedSubtypes)) as LibraryNoteSubtype[])
+      : null
+    : undefined;
+  if (subtype === null)
+    return Response.json(
+      { error: "Choose note, resource, gallery, link or tool subtype." },
+      { status: 400 },
+    );
 
   try {
     const rawTag = params.get("tag");
@@ -68,7 +91,7 @@ export async function GET(request: Request) {
         { status: 400 },
       );
     const key = createHash("sha256")
-      .update(JSON.stringify([query, statusFilter, kind, tag]))
+      .update(JSON.stringify([query, statusFilter, kind, tag, subtype]))
       .digest("base64url");
     const cursor = params.get("cursor");
     const after = cursor === null ? undefined : cursorPosition(cursor, key);
@@ -79,14 +102,24 @@ export async function GET(request: Request) {
       );
 
     const rows = await listLibraryCardRows(
-      { query, kind, statusFilter, tag },
+      { query, kind, statusFilter, tag, subtype: subtype ?? undefined },
       after,
     );
     const page = rows.slice(0, 25);
     const last = rows.length > page.length ? page.at(-1) : undefined;
     const response: LibraryCardPage = {
       items: page.map(
-        ({ id, title, kind, status, updatedAt, body, tags, source }) => ({
+        ({
+          id,
+          title,
+          kind,
+          status,
+          updatedAt,
+          body,
+          tags,
+          source,
+          noteSubtype,
+        }) => ({
           id,
           title,
           kind: kind as LibraryContentKind,
@@ -94,6 +127,8 @@ export async function GET(request: Request) {
           updatedAt: updatedAt.toISOString(),
           excerpt: readableLibraryExcerpt(body, 360),
           tags,
+          noteSubtype: noteSubtype as LibraryCard["noteSubtype"],
+          noteSubtypes: libraryNoteSubtypes(kind, tags),
           ...(source ? { source } : {}),
         }),
       ),

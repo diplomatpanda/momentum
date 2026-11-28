@@ -1,3 +1,4 @@
+import { VaultOrigins } from "../../../components/vault-origins";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import {
@@ -16,6 +17,7 @@ import { getWorkspaceLibrary } from "../../../lib/db/workspace-library";
 import { getQuestRuns } from "../../../lib/db/runs";
 import { QuestSimulationAssignment } from "../../../components/simulation-run";
 import { SimulationHistory } from "../../../components/simulation-history";
+import { WeeklyAddButton } from "../../../components/weekly-add-button";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum Ã‚· Quest" };
@@ -88,6 +90,8 @@ export default async function TaskRoute({
       group={group}
       prerequisiteChoices={prerequisiteChoices}
     >
+      <VaultOrigins id={id} kind="quest" />
+      <WeeklyAddButton kind="task" id={id} />
       <WorkspaceLibraryLinks
         kind="quest"
         destinationId={id}

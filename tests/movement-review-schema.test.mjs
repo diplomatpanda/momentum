@@ -5,7 +5,7 @@ import test from "node:test";
 const runDisposable = Boolean(process.env.TEST_DATABASE_URL);
 
 test(
-  "0042 Review records are ordered, source-linked, and fenced from generic links",
+  "Review records remain ordered while canonical links are allowed",
   { skip: !runDisposable, timeout: 120_000 },
   async () => {
     const { withDisposableDatabase } =
@@ -41,11 +41,15 @@ test(
         const projectId = randomUUID();
         await sql`
         INSERT INTO projects (id,owner_key,request_id,name,created_at,updated_at,version)
-        VALUES (${projectId},'local',${randomUUID()},'Should not link Review',${now},${now},1)`;
-        await assert.rejects(
-          () =>
-            sql`INSERT INTO project_library_items (project_id,item_id) VALUES (${projectId},${reviewId})`,
-          /Review items may only be referenced/i,
+        VALUES (${projectId},'local',${randomUUID()},'Canonical Review link',${now},${now},1)`;
+        await sql`INSERT INTO project_library_items (project_id,item_id) VALUES (${projectId},${reviewId})`;
+        assert.equal(
+          Number(
+            (
+              await sql`SELECT count(*) AS count FROM project_library_items WHERE project_id=${projectId} AND item_id=${reviewId}`
+            )[0].count,
+          ),
+          1,
         );
       },
     );

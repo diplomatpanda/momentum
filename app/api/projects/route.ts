@@ -31,7 +31,13 @@ export async function POST(request: Request) {
       typeof payload.description !== "string") ||
     (payload.priority !== undefined && !isPriority(payload.priority)) ||
     (payload.targetWindow !== undefined &&
-      !isTargetWindow(payload.targetWindow))
+      !isTargetWindow(payload.targetWindow)) ||
+    (payload.parentProjectId !== undefined &&
+      payload.parentProjectId !== null &&
+      !isItemId(payload.parentProjectId)) ||
+    (payload.areaId !== undefined &&
+      payload.areaId !== null &&
+      !isItemId(payload.areaId))
   )
     return Response.json(
       { error: "Provide a request ID, project name and optional description." },
@@ -44,6 +50,8 @@ export async function POST(request: Request) {
       description: payload.description ?? "",
       priority: payload.priority,
       targetWindow: payload.targetWindow,
+      parentProjectId: payload.parentProjectId ?? null,
+      areaId: payload.areaId ?? null,
     });
     return Response.json({ project }, { status: 201 });
   } catch (error) {

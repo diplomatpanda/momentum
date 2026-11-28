@@ -2,14 +2,38 @@ import { eq, or, and, desc, sql } from "drizzle-orm";
 import { getDb } from "./client";
 import { contentItems, type ContentItem } from "./schema";
 import type { LibraryContentKind } from "../library-kinds";
+import {
+  libraryNoteSubtype,
+  libraryNoteSubtypes,
+  tagsWithLibraryNoteSubtype,
+  type LibraryNoteSubtype,
+  type LibraryNoteSubtypes,
+} from "../library-note";
 
 export type ContentItemStatus = "active" | "archived";
 export type ContentItemStatusFilter = ContentItemStatus | "all";
+
+export type LibraryNoteItem = ContentItem & {
+  /** Canonical Note projection; legacy `kind` remains unchanged. */
+  noteSubtype: ReturnType<typeof libraryNoteSubtype>;
+  noteSubtypes: ReturnType<typeof libraryNoteSubtypes>;
+};
+
+function projectLibraryNote(row: ContentItem): LibraryNoteItem {
+  return {
+    ...row,
+    noteSubtype: libraryNoteSubtype(row.kind, row.tags),
+    noteSubtypes: libraryNoteSubtypes(row.kind, row.tags),
+  };
+}
 
 export type CreateContentInput = {
   text: string;
   context?: string;
   requestId: string;
+  tags?: string[];
+  noteSubtype?: LibraryNoteSubtype;
+  noteSubtypes?: LibraryNoteSubtypes;
 };
 
 function titleFor(text: string) {
@@ -33,6 +57,13 @@ export async function createContentItem(input: CreateContentInput) {
   const { db } = getDb();
   const now = new Date();
   const originalUrl = urlFor(text);
+  const tags =
+    input.noteSubtypes || input.noteSubtype
+      ? tagsWithLibraryNoteSubtype(
+          input.tags ?? [],
+          input.noteSubtypes ?? input.noteSubtype!,
+        )
+      : (input.tags ?? []);
   const row = {
     id: crypto.randomUUID(),
     requestId: input.requestId,
@@ -41,6 +72,7 @@ export async function createContentItem(input: CreateContentInput) {
     body: text,
     originalUrl,
     userComment: input.context ?? null,
+    tags,
     status: "active",
     capturedAt: now,
     createdAt: now,
@@ -52,7 +84,7 @@ export async function createContentItem(input: CreateContentInput) {
     .values(row)
     .onConflictDoNothing({ target: contentItems.requestId })
     .returning();
-  if (inserted) return { item: inserted, created: true };
+  if (inserted) return { item: projectLibraryNote(inserted), created: true };
   const [previous] = await db
     .select()
     .from(contentItems)
@@ -68,7 +100,7 @@ export async function createContentItem(input: CreateContentInput) {
     previous.status !== "active"
   )
     return null;
-  return { item: previous, created: false };
+  return { item: projectLibraryNote(previous), created: false };
 }
 
 function literalPattern(term: string) {
@@ -93,6 +125,7 @@ type LibraryMatch = {
   statusFilter?: ContentItemStatusFilter;
   kind?: LibraryContentKind;
   tag?: string;
+  subtype?: LibraryNoteSubtype | LibraryNoteSubtype[];
 };
 
 function libraryMatch(options: LibraryMatch) {
@@ -104,10 +137,24 @@ function libraryMatch(options: LibraryMatch) {
         ? eq(contentItems.status, options.statusFilter)
         : undefined,
       query ? matchesText(pattern) : undefined,
-      options.kind ? eq(contentItems.kind, options.kind) : undefined,
+      options.kind === "Note"
+        ? sql`${contentItems.kind} IN ('Note', 'Link')`
+        : options.kind
+          ? eq(contentItems.kind, options.kind)
+          : undefined,
       options.tag
         ? sql`${contentItems.tags} @> ARRAY[${options.tag}]::text[]`
         : undefined,
+      ...(options.subtype
+        ? (Array.isArray(options.subtype)
+            ? options.subtype
+            : [options.subtype]
+          ).map((subtype) =>
+            subtype === "link"
+              ? sql`(${contentItems.kind} = 'Link' OR ${contentItems.tags} @> ARRAY['subtype:link']::text[] OR ${contentItems.tags} @> ARRAY['type:link']::text[] OR ${contentItems.tags} @> ARRAY['link']::text[])`
+              : sql`(${contentItems.tags} @> ARRAY[${"subtype:" + subtype}]::text[] OR ${contentItems.tags} @> ARRAY[${"type:" + subtype}]::text[] OR ${contentItems.tags} @> ARRAY[${subtype}]::text[])`,
+          )
+        : []),
     ],
     rank: query
       ? sql<number>`CASE
@@ -145,6 +192,18 @@ export async function listLibraryCardRows(
       rank,
       body: sql<string>`coalesce(${contentItems.userComment}, ${contentItems.body})`,
       source: sql<string | null>`left(${contentItems.originalUrl}, 512)`,
+      noteSubtype: sql<string>`CASE
+        WHEN ${contentItems.kind} = 'Link' THEN 'link'
+        WHEN ${contentItems.tags} @> ARRAY['subtype:resource']::text[] OR ${contentItems.tags} @> ARRAY['type:resource']::text[] OR ${contentItems.tags} @> ARRAY['resource']::text[] THEN 'resource'
+        WHEN ${contentItems.tags} @> ARRAY['subtype:gallery']::text[] OR ${contentItems.tags} @> ARRAY['type:gallery']::text[] OR ${contentItems.tags} @> ARRAY['gallery']::text[] THEN 'gallery'
+        WHEN ${contentItems.tags} @> ARRAY['subtype:tool']::text[] OR ${contentItems.tags} @> ARRAY['type:tool']::text[] OR ${contentItems.tags} @> ARRAY['tool']::text[] THEN 'tool'
+        WHEN ${contentItems.tags} @> ARRAY['subtype:journal']::text[] OR ${contentItems.tags} @> ARRAY['type:journal']::text[] OR ${contentItems.tags} @> ARRAY['journal']::text[] THEN 'journal'
+        WHEN ${contentItems.tags} @> ARRAY['subtype:memory']::text[] OR ${contentItems.tags} @> ARRAY['type:memory']::text[] OR ${contentItems.tags} @> ARRAY['memory']::text[] THEN 'memory'
+        WHEN ${contentItems.tags} @> ARRAY['subtype:runbook']::text[] OR ${contentItems.tags} @> ARRAY['type:runbook']::text[] OR ${contentItems.tags} @> ARRAY['runbook']::text[] THEN 'runbook'
+        WHEN ${contentItems.tags} @> ARRAY['subtype:reference']::text[] OR ${contentItems.tags} @> ARRAY['type:reference']::text[] OR ${contentItems.tags} @> ARRAY['reference']::text[] THEN 'reference'
+        WHEN ${contentItems.tags} @> ARRAY['subtype:link']::text[] OR ${contentItems.tags} @> ARRAY['type:link']::text[] OR ${contentItems.tags} @> ARRAY['link']::text[] THEN 'link'
+        ELSE 'note'
+      END`,
     })
     .from(contentItems)
     .where(
@@ -170,7 +229,7 @@ export async function listContentItems(
 ) {
   const { db } = getDb();
   const term = query?.trim();
-  return db
+  const rows = await db
     .select()
     .from(contentItems)
     .where(
@@ -182,6 +241,7 @@ export async function listContentItems(
       ),
     )
     .orderBy(desc(contentItems.updatedAt));
+  return rows.map(projectLibraryNote);
 }
 
 /** Search with database-side ranking and a small look-ahead for the cap flag. */
@@ -199,7 +259,7 @@ export async function searchContentItems(
     .where(and(...conditions))
     .orderBy(...order)
     .limit(options.limit ?? 11);
-  return rows;
+  return rows.map(projectLibraryNote);
 }
 
 export async function getContentItem(
@@ -221,7 +281,7 @@ export async function getContentItem(
       ),
     )
     .limit(1);
-  return rows[0] ?? null;
+  return rows[0] ? projectLibraryNote(rows[0]) : null;
 }
 
 export type UpdateContentItemInput = {
@@ -232,10 +292,12 @@ export type UpdateContentItemInput = {
   tags?: string[];
   reviewStage?: string | null;
   reviewPriority?: number | null;
+  noteSubtype?: LibraryNoteSubtype;
+  noteSubtypes?: LibraryNoteSubtypes;
 };
 
 export type MutationResult = {
-  item: ContentItem;
+  item: LibraryNoteItem;
   conflict: boolean;
   reason?: string;
 };
@@ -270,6 +332,14 @@ export async function updateContentItem(
       body: nextBody,
       userComment: input.context,
       ...(input.tags === undefined ? {} : { tags: input.tags }),
+      ...(input.noteSubtypes || input.noteSubtype
+        ? {
+            tags: tagsWithLibraryNoteSubtype(
+              input.tags ?? current.tags,
+              input.noteSubtypes ?? input.noteSubtype!,
+            ),
+          }
+        : {}),
       reviewStage: input.reviewStage,
       reviewPriority: input.reviewPriority,
       originalBody: sql`CASE WHEN ${contentItems.originalBody} IS NULL THEN ${contentItems.body} ELSE ${contentItems.originalBody} END`,
@@ -285,7 +355,7 @@ export async function updateContentItem(
       ),
     )
     .returning();
-  if (rows[0]) return { item: rows[0], conflict: false };
+  if (rows[0]) return { item: projectLibraryNote(rows[0]), conflict: false };
   const latest = await getContentItem(id, "all");
   return latest
     ? {
@@ -307,7 +377,10 @@ export async function setContentItemStatus(
   if (current.kind === "Review") {
     const { setMovementReviewLibraryStatus } =
       await import("./movement-review");
-    return setMovementReviewLibraryStatus(id, version, status);
+    const result = await setMovementReviewLibraryStatus(id, version, status);
+    return result
+      ? { ...result, item: projectLibraryNote(result.item as ContentItem) }
+      : null;
   }
   if (current.status === status && current.version === version)
     return { item: current, conflict: false };
@@ -335,7 +408,7 @@ export async function setContentItemStatus(
       ),
     )
     .returning();
-  if (rows[0]) return { item: rows[0], conflict: false };
+  if (rows[0]) return { item: projectLibraryNote(rows[0]), conflict: false };
   const latest = await getContentItem(id, "all");
   return latest
     ? {
@@ -364,5 +437,7 @@ export async function archiveContentItem(id: string) {
     })
     .where(and(eq(contentItems.id, id), eq(contentItems.status, "active")))
     .returning();
-  return rows[0] ?? (await getContentItem(id, false));
+  return rows[0]
+    ? projectLibraryNote(rows[0])
+    : await getContentItem(id, false);
 }

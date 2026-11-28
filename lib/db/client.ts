@@ -1,10 +1,18 @@
 import "server-only";
-import postgres from "postgres";
+import * as postgresModule from "postgres";
+import type postgresType from "postgres";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import * as schema from "./schema";
 
+// Jiti's legacy interopDefault:false mode exposes the CommonJS postgres
+// package as a namespace object, while Next exposes its default directly.
+// Normalize both shapes at this boundary so DAL imports remain compatible.
+const postgres = ((
+  postgresModule as unknown as { default?: typeof postgresType }
+).default ?? postgresModule) as typeof postgresType;
+
 let cached:
-  { sql: postgres.Sql; db: PostgresJsDatabase<typeof schema> } | undefined;
+  { sql: postgresType.Sql; db: PostgresJsDatabase<typeof schema> } | undefined;
 
 function databaseUrl() {
   return process.env.DATABASE_URL?.trim() || "";

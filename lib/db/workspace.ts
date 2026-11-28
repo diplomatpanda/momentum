@@ -9,6 +9,9 @@ import type {
   Workspace,
   ProjectView,
   ProjectOverview,
+  ProjectArea,
+  ProjectBreadcrumb,
+  QuestGroup,
   QuestView,
 } from "../workspace";
 import { WorkspaceError } from "../workspace";
@@ -64,6 +67,23 @@ function priority(value: unknown): 0 | 1 | 2 | 3 | 4 {
     ? (parsed as 0 | 1 | 2 | 3 | 4)
     : 0;
 }
+function breadcrumbs(value: unknown): ProjectBreadcrumb[] {
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value) as unknown;
+    } catch {
+      value = null;
+    }
+  }
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    return typeof row.id === "string" && typeof row.name === "string"
+      ? [{ id: row.id, name: row.name }]
+      : [];
+  });
+}
 function project(row: Row): Project {
   return {
     id: String(row.id),
@@ -97,8 +117,98 @@ function project(row: Row): Project {
             version: Number(row.source_template_version),
           }
         : null,
+    parentProjectId: row.parent_project_id
+      ? String(row.parent_project_id)
+      : null,
+    parentProjectName: row.parent_project_name
+      ? String(row.parent_project_name)
+      : null,
+    areaId: row.effective_area_id
+      ? String(row.effective_area_id)
+      : row.area_id
+        ? String(row.area_id)
+        : null,
+    directAreaId: row.area_id ? String(row.area_id) : null,
+    areaName: row.effective_area_name
+      ? String(row.effective_area_name)
+      : row.area_name
+        ? String(row.area_name)
+        : null,
+    inheritedArea: !row.area_id && Boolean(row.effective_area_id),
+    breadcrumbs: breadcrumbs(row.breadcrumbs),
   };
 }
+function area(row: Row): ProjectArea {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    description: String(row.description ?? ""),
+    archivedAt: row.archived_at ? date(row.archived_at) : null,
+    createdAt: date(row.created_at),
+    updatedAt: date(row.updated_at),
+    version: Number(row.version),
+  };
+}
+function questGroup(row: Row): QuestGroup {
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    notes: String(row.notes ?? ""),
+    projectId: row.project_id ? String(row.project_id) : null,
+    projectName: row.project_name ? String(row.project_name) : null,
+    archived: row.project_state === "archived",
+    version: Number(row.version),
+    progress: {
+      total: Number(row.group_total ?? row.total ?? 0),
+      completed: Number(row.group_completed ?? row.completed ?? 0),
+    },
+  };
+}
+
+const projectFields =
+  (ownerKey = "local", projectId?: string) =>
+  (tx: WorkspaceTx) => {
+    const filter = projectId ? tx`AND p.id=${projectId}` : tx``;
+    return tx`
+  SELECT p.*, parent.name AS parent_project_name,
+    effective.area_id AS effective_area_id,
+    effective.area_name AS effective_area_name,
+    COALESCE(path.breadcrumbs, '[]'::jsonb) AS breadcrumbs
+  FROM projects p
+  LEFT JOIN projects parent ON parent.id=p.parent_project_id AND parent.owner_key=${ownerKey}
+  LEFT JOIN LATERAL (
+    WITH RECURSIVE chain(id, parent_project_id, area_id, area_name, depth, visited) AS (
+      SELECT p0.id, p0.parent_project_id, p0.area_id, a0.name, 0, ARRAY[p0.id]
+      FROM projects p0 LEFT JOIN project_areas a0 ON a0.id=p0.area_id AND a0.owner_key=p0.owner_key
+      WHERE p0.id=p.id AND p0.owner_key=${ownerKey}
+      UNION ALL
+      SELECT parent0.id, parent0.parent_project_id, parent0.area_id, a0.name, c.depth + 1, c.visited || parent0.id
+      FROM projects parent0
+      LEFT JOIN project_areas a0 ON a0.id=parent0.area_id AND a0.owner_key=parent0.owner_key
+      JOIN chain c ON c.parent_project_id=parent0.id
+      WHERE parent0.owner_key=${ownerKey} AND NOT parent0.id = ANY(c.visited)
+    )
+    SELECT area_id, area_name FROM chain
+    WHERE area_id IS NOT NULL
+    ORDER BY depth
+    LIMIT 1
+  ) effective ON true
+  LEFT JOIN LATERAL (
+    WITH RECURSIVE ancestors(id, name, parent_project_id, depth, visited) AS (
+      SELECT p0.id, p0.name, p0.parent_project_id, 0, ARRAY[p0.id]
+      FROM projects p0 WHERE p0.id=p.id AND p0.owner_key=${ownerKey}
+      UNION ALL
+      SELECT parent0.id, parent0.name, parent0.parent_project_id, ancestors.depth + 1, ancestors.visited || parent0.id
+      FROM projects parent0 JOIN ancestors ON ancestors.parent_project_id=parent0.id
+      WHERE parent0.owner_key=${ownerKey} AND NOT parent0.id = ANY(ancestors.visited)
+    )
+    SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name) ORDER BY depth DESC) AS breadcrumbs
+    FROM ancestors WHERE depth > 0
+  ) path ON true
+  WHERE p.owner_key=${ownerKey} ${filter}
+  ORDER BY p.updated_at DESC, p.id
+`;
+  };
 function milestone(row: Row): Milestone {
   return {
     id: String(row.id),
@@ -134,8 +244,9 @@ function event(row: Row): ProjectEvent {
 export async function getWorkspace(): Promise<Workspace> {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
-    const [projects, quests] = await Promise.all([
-      tx`SELECT * FROM projects WHERE owner_key='local' ORDER BY updated_at DESC, id`,
+    const [projects, areas, quests] = await Promise.all([
+      projectFields()(tx),
+      tx`SELECT * FROM project_areas WHERE owner_key='local' ORDER BY archived_at NULLS FIRST, name, id`,
       tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
          FROM quests q
          LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
@@ -151,6 +262,7 @@ export async function getWorkspace(): Promise<Workspace> {
     return {
       projects: projects.map(project),
       quests: addPrerequisites(mapped, edges),
+      areas: areas.map(area),
     };
   });
 }
@@ -209,8 +321,12 @@ export async function getProjectOverview(
         pendingReview,
         nextQuest,
         resumeQuest,
+        allProjects,
+        subtreeQuests,
+        subtreeGroups,
+        areaRows,
       ] = await Promise.all([
-        tx`SELECT * FROM projects WHERE id = ${id} AND owner_key='local'`,
+        projectFields("local", id)(tx),
         tx`SELECT * FROM project_milestones WHERE project_id = ${id} AND owner_key='local' ORDER BY position, id`,
         tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title,
               r.id AS active_run_id
@@ -274,6 +390,36 @@ export async function getProjectOverview(
                   END AS reason
            FROM projects p JOIN quests q ON q.id=p.resume_quest_id
            WHERE p.id=${id} AND p.owner_key='local' AND q.owner_key='local'`,
+        projectFields()(tx),
+        tx`WITH RECURSIVE descendants(id, visited) AS (
+             SELECT id, ARRAY[id] FROM projects WHERE id=${id} AND owner_key='local'
+             UNION ALL
+             SELECT child.id, d.visited || child.id
+             FROM projects child JOIN descendants d ON child.parent_project_id=d.id
+             WHERE child.owner_key='local' AND NOT child.id = ANY(d.visited)
+           )
+           SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+           FROM quests q
+           LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+           LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+           WHERE q.owner_key='local' AND q.project_id IN (SELECT id FROM descendants)
+           ORDER BY q.updated_at DESC,q.id`,
+        tx`WITH RECURSIVE descendants(id, visited) AS (
+             SELECT id, ARRAY[id] FROM projects WHERE id=${id} AND owner_key='local'
+             UNION ALL
+             SELECT child.id, d.visited || child.id
+             FROM projects child JOIN descendants d ON child.parent_project_id=d.id
+             WHERE child.owner_key='local' AND NOT child.id = ANY(d.visited)
+           )
+           SELECT g.*, p.name AS project_name, p.state AS project_state,
+             count(t.id)::int AS group_total,
+             count(t.id) FILTER (WHERE t.status='done')::int AS group_completed
+           FROM quest_groups g
+           LEFT JOIN projects p ON p.owner_key=g.owner_key AND p.id=g.project_id
+           LEFT JOIN quests t ON t.owner_key=g.owner_key AND t.quest_group_id=g.id
+           WHERE g.owner_key='local' AND g.project_id IN (SELECT id FROM descendants)
+           GROUP BY g.id,p.id ORDER BY lower(g.title),g.id`,
+        tx`SELECT * FROM project_areas WHERE owner_key='local'`,
       ]);
       if (!projects[0]) return null;
       const mapped = quests.map(mapQuestRow);
@@ -285,6 +431,21 @@ export async function getProjectOverview(
         project: project(projects[0]),
         milestones: milestones.map(milestone),
         quests: addPrerequisites(mapped, edges),
+        children: allProjects
+          .filter((row) => String(row.parent_project_id ?? "") === id)
+          .map(project),
+        breadcrumbs: project(projects[0]).breadcrumbs,
+        area: areaRows.find(
+          (row) => String(row.id) === project(projects[0]).areaId,
+        )
+          ? area(
+              areaRows.find(
+                (row) => String(row.id) === project(projects[0]).areaId,
+              )!,
+            )
+          : null,
+        subtreeQuests: subtreeQuests.map(mapQuestRow),
+        subtreeGroups: subtreeGroups.map(questGroup),
         events: events.map(event),
         activity: eventsSinceCheckpoint,
         activeRun: activeRun[0]
@@ -324,6 +485,11 @@ export async function getProjectOverview(
     milestones: snapshot.milestones,
     quests: snapshot.quests,
     events: snapshot.events,
+    children: snapshot.children,
+    breadcrumbs: snapshot.breadcrumbs,
+    area: snapshot.area,
+    subtreeQuests: snapshot.subtreeQuests,
+    subtreeGroups: snapshot.subtreeGroups,
   };
   const linkedSources = await getWorkspaceLibrary("project", id).catch(
     () => null,
@@ -405,6 +571,8 @@ export type CreateProjectInput = {
   description?: string;
   priority?: 0 | 1 | 2 | 3 | 4;
   targetWindow?: { start: string | null; end: string | null };
+  parentProjectId?: string | null;
+  areaId?: string | null;
 };
 export type TemplateProvenance = {
   id: string;
@@ -422,11 +590,25 @@ export async function insertProjectTx(
 ) {
   const now = new Date().toISOString();
   const id = crypto.randomUUID();
+  if (input.parentProjectId) {
+    const [parent] = await tx`
+      SELECT id FROM projects WHERE id=${input.parentProjectId} AND owner_key=${ownerKey} FOR SHARE
+    `;
+    if (!parent) throw new WorkspaceError("Parent project not found.", 404);
+  }
+  if (input.areaId) {
+    const [target] = await tx`
+      SELECT id FROM project_areas
+      WHERE id=${input.areaId} AND owner_key=${ownerKey} AND archived_at IS NULL
+      FOR SHARE
+    `;
+    if (!target) throw new WorkspaceError("Area not found or archived.", 404);
+  }
   const inserted = await tx`
     INSERT INTO projects
-      (id, owner_key, request_id, name, description, priority, target_start_date, target_end_date, source_template_id, source_template_kind, source_template_version, created_at, updated_at)
+      (id, owner_key, request_id, name, description, priority, target_start_date, target_end_date, parent_project_id, area_id, source_template_id, source_template_kind, source_template_version, created_at, updated_at)
     VALUES
-      (${id}, ${ownerKey}, ${input.requestId}, ${input.name}, ${input.description ?? ""}, ${input.priority ?? 0}, ${input.targetWindow?.start ?? null}, ${input.targetWindow?.end ?? null},
+      (${id}, ${ownerKey}, ${input.requestId}, ${input.name}, ${input.description ?? ""}, ${input.priority ?? 0}, ${input.targetWindow?.start ?? null}, ${input.targetWindow?.end ?? null}, ${input.parentProjectId ?? null}, ${input.areaId ?? null},
        ${provenance?.id ?? null}, ${provenance?.kind ?? null}, ${provenance?.version ?? null}, ${now}, ${now})
     ON CONFLICT (request_id) DO NOTHING
     RETURNING *
@@ -451,6 +633,110 @@ export async function insertProjectTx(
 export async function createProject(input: CreateProjectInput) {
   const { sql } = getDb();
   return sql.begin(async (tx) => (await insertProjectTx(tx, input)).entity);
+}
+
+export type CreateProjectAreaInput = {
+  requestId: string;
+  name: string;
+  description?: string;
+};
+
+export async function listProjectAreas(includeArchived = false) {
+  const { sql } = getDb();
+  return sql`
+    SELECT * FROM project_areas
+    WHERE owner_key='local' ${includeArchived ? sql`` : sql`AND archived_at IS NULL`}
+    ORDER BY name, id
+  `.then((rows) => rows.map(area));
+}
+
+export async function createProjectArea(input: CreateProjectAreaInput) {
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    const existing =
+      await tx`SELECT * FROM project_areas WHERE request_id=${input.requestId}`;
+    if (existing[0]) return area(existing[0]);
+    const now = new Date().toISOString();
+    const rows = await tx`
+      INSERT INTO project_areas (id, owner_key, request_id, name, description, created_at, updated_at)
+      VALUES (${crypto.randomUUID()}, 'local', ${input.requestId}, ${input.name}, ${input.description ?? ""}, ${now}, ${now})
+      RETURNING *
+    `;
+    return area(rows[0]);
+  });
+}
+
+export type UpdateProjectAreaInput = {
+  version: number;
+  name?: string;
+  description?: string;
+  archived?: boolean;
+};
+
+export async function updateProjectArea(
+  id: string,
+  input: UpdateProjectAreaInput,
+) {
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    const current =
+      await tx`SELECT * FROM project_areas WHERE id=${id} AND owner_key='local' FOR UPDATE`;
+    if (!current[0]) return null;
+    if (Number(current[0].version) !== input.version)
+      return { conflict: true as const, area: area(current[0]) };
+    const rows = await tx`
+      UPDATE project_areas
+      SET name=${input.name ?? String(current[0].name)},
+          description=${input.description ?? String(current[0].description ?? "")},
+          archived_at=${
+            input.archived === undefined
+              ? (current[0].archived_at ?? null)
+              : input.archived
+                ? new Date().toISOString()
+                : null
+          },
+          updated_at=${new Date().toISOString()}, version=version+1
+      WHERE id=${id} AND owner_key='local' AND version=${input.version}
+      RETURNING *
+    `;
+    if (!rows[0]) return { conflict: true as const, area: area(current[0]) };
+    return { conflict: false as const, area: area(rows[0]) };
+  });
+}
+
+export async function getProjectArea(id: string) {
+  const { sql } = getDb();
+  const rows =
+    await sql`SELECT * FROM project_areas WHERE id=${id} AND owner_key='local'`;
+  if (!rows[0]) return null;
+  const projects = await projectFields()(sql);
+  const mapped = projects
+    .filter((row) => String(row.effective_area_id ?? "") === id)
+    .map(project);
+  const tasks = await sql`
+    SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+    FROM quests q
+    LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+    LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+    WHERE q.owner_key='local' AND q.project_id = ANY(${mapped.map((item) => item.id)}::uuid[])
+    ORDER BY q.updated_at DESC,q.id
+  `;
+  const groups = await sql`
+    SELECT g.*, p.name AS project_name, p.state AS project_state,
+      count(t.id)::int AS group_total,
+      count(t.id) FILTER (WHERE t.status='done')::int AS group_completed
+    FROM quest_groups g
+    LEFT JOIN projects p ON p.owner_key=g.owner_key AND p.id=g.project_id
+    LEFT JOIN quests t ON t.owner_key=g.owner_key AND t.quest_group_id=g.id
+    WHERE g.owner_key='local' AND g.project_id = ANY(${mapped.map((item) => item.id)}::uuid[])
+    GROUP BY g.id,p.id ORDER BY lower(g.title),g.id
+  `;
+  return {
+    area: area(rows[0]),
+    projects: mapped,
+    subtreeQuests: tasks.map(mapQuestRow),
+    subtreeGroups: groups.map(questGroup),
+  };
 }
 
 export type CreateQuestInput = {
@@ -580,6 +866,8 @@ export type UpdateProjectInput = {
   priority?: 0 | 1 | 2 | 3 | 4;
   targetWindow?: { start: string | null; end: string | null };
   resumeQuestId?: string | null;
+  parentProjectId?: string | null;
+  areaId?: string | null;
 };
 export async function updateProjectTx(
   tx: WorkspaceTx,
@@ -620,6 +908,48 @@ export async function updateProjectTx(
     input.resumeQuestId === undefined
       ? previous.resumeQuestId
       : input.resumeQuestId;
+  const parentProjectId =
+    input.parentProjectId === undefined
+      ? current[0].parent_project_id
+        ? String(current[0].parent_project_id)
+        : null
+      : input.parentProjectId;
+  if (parentProjectId) {
+    const [parent] = await tx`
+      SELECT id FROM projects WHERE id=${parentProjectId} AND owner_key='local' FOR SHARE
+    `;
+    if (!parent) throw new WorkspaceError("Parent project not found.", 404);
+    if (parentProjectId === id)
+      throw new WorkspaceError("A project cannot be its own parent.", 409);
+    const cycle = await tx`
+      WITH RECURSIVE ancestors(id, visited) AS (
+        SELECT ${parentProjectId}::uuid, ARRAY[${parentProjectId}::uuid]
+        UNION ALL
+        SELECT p.parent_project_id, a.visited || p.parent_project_id
+        FROM projects p JOIN ancestors a ON p.id=a.id
+        WHERE p.owner_key='local' AND p.parent_project_id IS NOT NULL
+          AND NOT p.parent_project_id = ANY(a.visited)
+      ) SELECT 1 FROM ancestors WHERE id=${id}::uuid LIMIT 1
+    `;
+    if (cycle.length)
+      throw new WorkspaceError(
+        "This parent project would create a cycle.",
+        409,
+      );
+  }
+  const areaId =
+    input.areaId === undefined
+      ? current[0].area_id
+        ? String(current[0].area_id)
+        : null
+      : input.areaId;
+  if (areaId) {
+    const [target] = await tx`
+      SELECT id FROM project_areas
+      WHERE id=${areaId} AND owner_key='local' AND archived_at IS NULL FOR SHARE
+    `;
+    if (!target) throw new WorkspaceError("Area not found or archived.", 404);
+  }
   if (
     resumeQuestId &&
     input.resumeQuestId !== undefined &&
@@ -647,6 +977,8 @@ export async function updateProjectTx(
     nextTargetStart === previous.targetStartDate &&
     nextTargetEnd === previous.targetEndDate &&
     resumeQuestId === previous.resumeQuestId &&
+    parentProjectId === previous.parentProjectId &&
+    areaId === (current[0].area_id ? String(current[0].area_id) : null) &&
     !checkpointChanged
   )
     return { conflict: false as const, project: previous };
@@ -675,6 +1007,7 @@ export async function updateProjectTx(
         priority = ${nextPriority}, target_start_date = ${nextTargetStart},
         target_end_date = ${nextTargetEnd},
         resume_quest_id = ${resumeQuestId},
+        parent_project_id = ${parentProjectId}, area_id = ${areaId},
         updated_at = ${now}, version = version + 1
       WHERE id = ${id} AND owner_key='local' AND version = ${input.version} RETURNING *
     `;

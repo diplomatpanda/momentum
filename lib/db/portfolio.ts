@@ -61,6 +61,17 @@ function mapProject(row: Row): Project {
             version: Number(row.source_template_version),
           }
         : null,
+    parentProjectId: row.parent_project_id
+      ? String(row.parent_project_id)
+      : null,
+    parentProjectName: row.parent_project_name
+      ? String(row.parent_project_name)
+      : null,
+    areaId: row.area_id ? String(row.area_id) : null,
+    directAreaId: row.area_id ? String(row.area_id) : null,
+    areaName: row.area_name ? String(row.area_name) : null,
+    inheritedArea: false,
+    breadcrumbs: [],
   };
 }
 

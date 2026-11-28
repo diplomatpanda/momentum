@@ -7,9 +7,9 @@ export async function GET() {
   try {
     const { db } = getDb();
     const migration = await db.execute(
-      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts', '0036_gallery_occurrences', '0038_generated_collection_persistence', '0039_people_followups_privacy', '0040_import_operation_proofs', '0041_reviewed_vault_import', '0042_movement_review', '0043_movement_review_assistant', '0044_project_resume_intent', '0045_task_prerequisites', '0046_quest_groups', '0047_weekly_work_items')`,
+      sql`SELECT 1 FROM schema_migrations WHERE id IN ('0001_content_items', '0002_content_item_originals', '0003_content_item_tags', '0004_workspace', '0005_workspace_library', '0006_project_checkpoints', '0007_agents', '0008_agent_grants', '0009_agent_runs', '0010_harness_execution', '0011_library_enrichment', '0012_library_previews_discover', '0013_workstation_relay', '0014_library_search_trigrams', '0015_quest_prerequisites', '0016_media_attachments', '0017_weekly_shortlist', '0018_movement_assistant', '0019_quest_grouping', '0020_note_relations', '0021_people_identity', '0022_relevance_suggestions', '0023_workspace_templates', '0024_people_interactions', '0025_review_collections', '0026_synthetic_import_ledger', '0027_portfolio', '0028_recurrence', '0033_m17_coordinator_schema', '0034_m17_coordinator_apply_receipts', '0036_gallery_occurrences', '0038_generated_collection_persistence', '0039_people_followups_privacy', '0040_import_operation_proofs', '0041_reviewed_vault_import', '0042_movement_review', '0043_movement_review_assistant', '0044_project_resume_intent', '0045_task_prerequisites', '0046_quest_groups', '0047_weekly_work_items', '0048_project_hierarchy', '0049_library_note_subtypes', '0050_weekly_note_reviews', '0051_hq_migration', '0052_hq_graph', '0053_weekly_movement_review_bridge')`,
     );
-    if (migration.length !== 41)
+    if (migration.length !== 47)
       throw new Error("Required migrations are not applied");
     await db.execute(sql`
       SELECT id, owner_key, mode, template_id, template_version, target_project_id,
@@ -106,10 +106,22 @@ export async function GET() {
       sql`SELECT owner_key, week_start, quest_id, quest_group_id, position FROM weekly_quest_memberships LIMIT 0`,
     );
     await db.execute(
+      sql`SELECT id, owner_key, content_item_id, review_state, pending_token, review_due_on, version FROM note_features LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, review_item_id, review_enrollment_id, week_start, position, outcome, reason, request_id FROM note_review_outcomes LIMIT 0`,
+    );
+    await db.execute(
       sql`SELECT id, project_id, position, completed_at, version FROM project_milestones LIMIT 0`,
     );
     await db.execute(
       sql`SELECT id, project_id, event_type, payload FROM project_events LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT id, owner_key, request_id, name, description, archived_at, version FROM project_areas LIMIT 0`,
+    );
+    await db.execute(
+      sql`SELECT parent_project_id, area_id FROM projects LIMIT 0`,
     );
     await db.execute(
       sql`SELECT owner_key, request_id, fingerprint, http_status, result_json FROM portfolio_batch_receipts LIMIT 0`,

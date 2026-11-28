@@ -9,6 +9,7 @@ import {
   type QuestGroup,
   type TaskStatus,
 } from "../lib/workspace";
+import { WeeklyAddButton } from "./weekly-add-button";
 import {
   field,
   useWorkspaceWrite,
@@ -178,6 +179,7 @@ export function QuestGroupPage({
         )}
         {group.archived && <span>Archived project</span>}
       </div>
+      <WeeklyAddButton kind="quest" id={group.id} />
       {group.notes && <p className="workspace-subtitle">{group.notes}</p>}
       <section
         className="workspace-panel"

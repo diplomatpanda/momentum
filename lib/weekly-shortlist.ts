@@ -30,7 +30,23 @@ export type WeeklyQuestGroup = {
   progress: { completed: number; total: number };
 };
 
-export type WeeklyWorkItem = WeeklyQuest | WeeklyQuestGroup;
+export type WeeklyReview = {
+  kind: "review";
+  id: string;
+  title: string;
+  status: "pending" | "completed" | "deferred" | "skipped";
+  project: null;
+  source: LibraryReference | null;
+  followThrough: "remaining" | "newly_blocked" | "completed";
+  blocker: string | null;
+  outcome: string | null;
+  dueOn: string | null;
+  history: { outcome: string; reason: string | null; occurredAt: string }[];
+  reviewEnrollmentId: string | null;
+  weekPosition: number;
+};
+
+export type WeeklyWorkItem = WeeklyQuest | WeeklyQuestGroup | WeeklyReview;
 
 export type WeeklySuggestion = WeeklyQuest & {
   reason: string;
@@ -45,6 +61,8 @@ export type WeeklyWeek = {
   items: WeeklyWorkItem[];
   /** Legacy alias retained for clients that only understand tasks. */
   quests: WeeklyQuest[];
+  /** Review memberships for clients that understand the new kind. */
+  reviews?: WeeklyReview[];
 };
 
 const CIVIL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;

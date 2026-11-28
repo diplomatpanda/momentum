@@ -88,6 +88,12 @@ export async function PATCH(
     (payload.resumeQuestId !== undefined &&
       payload.resumeQuestId !== null &&
       !isItemId(payload.resumeQuestId)) ||
+    (payload.parentProjectId !== undefined &&
+      payload.parentProjectId !== null &&
+      !isItemId(payload.parentProjectId)) ||
+    (payload.areaId !== undefined &&
+      payload.areaId !== null &&
+      !isItemId(payload.areaId)) ||
     (payload.checkpoint !== undefined &&
       (!validCheckpoint(payload.checkpoint) ||
         payload.action !== undefined ||

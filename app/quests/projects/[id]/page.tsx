@@ -1,3 +1,4 @@
+import { VaultOrigins } from "../../../../components/vault-origins";
 import { listQuestGroups } from "../../../../lib/db/quest-groups";
 import { notFound } from "next/navigation";
 import {
@@ -5,7 +6,11 @@ import {
   WorkspaceUnavailable,
 } from "../../../../components/workspace-quests";
 import { isItemId } from "../../../../lib/db/http";
-import { getProjectOverview } from "../../../../lib/db/workspace";
+import {
+  getProjectOverview,
+  getWorkspace,
+  listProjectAreas,
+} from "../../../../lib/db/workspace";
 import { readMilestoneCompletionTrail } from "../../../../lib/db/completion-trail";
 import { WorkspaceLibraryLinks } from "../../../../components/workspace-library";
 
@@ -26,6 +31,10 @@ export default async function ProjectRoute({
     return <WorkspaceUnavailable />;
   }
   if (!view) notFound();
+  const [workspace, areas] = await Promise.all([
+    getWorkspace().catch(() => ({ projects: [], quests: [] })),
+    listProjectAreas().catch(() => []),
+  ]);
   const completionTrails = Object.fromEntries(
     await Promise.all(
       view.milestones.map(
@@ -39,7 +48,14 @@ export default async function ProjectRoute({
   );
   const groups = await listQuestGroups(id).catch(() => null);
   return (
-    <ProjectPage key={id} view={{ ...view, completionTrails }} groups={groups}>
+    <ProjectPage
+      key={id}
+      view={{ ...view, completionTrails }}
+      groups={groups}
+      areas={areas}
+      projects={workspace.projects}
+    >
+      <VaultOrigins id={id} kind="project" />
       <WorkspaceLibraryLinks
         kind="project"
         destinationId={id}

@@ -4,6 +4,7 @@ import type {
   HideoutWorkAgentCard,
   HideoutWorkItem,
   HideoutWorkProject,
+  HideoutWorkReview,
   HideoutWorkQuest,
   HideoutWorkTask,
 } from "../hideout-work";
@@ -63,6 +64,33 @@ function task(
         : { id: String(row.group_id), title: String(row.group_title) },
     weekPosition: Number(row.week_position ?? 0),
     agents,
+  };
+}
+
+function review(row: Row): HideoutWorkReview {
+  return {
+    kind: "review",
+    id: String(row.review_item_id),
+    title: String(row.review_title),
+    status: String(
+      row.review_status ?? "pending",
+    ) as HideoutWorkReview["status"],
+    outcome: row.review_outcome == null ? null : String(row.review_outcome),
+    dueOn:
+      row.review_due_on == null ? null : String(row.review_due_on).slice(0, 10),
+    reviewEnrollmentId:
+      row.review_enrollment_id == null
+        ? null
+        : String(row.review_enrollment_id),
+    weekStart: String(row.review_week_start),
+    history: Array.isArray(row.review_history)
+      ? (row.review_history as Array<Record<string, unknown>>).map((entry) => ({
+          outcome: String(entry.outcome),
+          reason: entry.reason == null ? null : String(entry.reason),
+          occurredAt: String(entry.occurredAt ?? entry.occurred_at ?? ""),
+        }))
+      : [],
+    weekPosition: Number(row.week_position ?? 0),
   };
 }
 
@@ -147,6 +175,7 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const weekRows = await tx`
       SELECT position, quest_id, quest_group_id
+        ,review_item_id
       FROM weekly_quest_memberships
       WHERE owner_key = ${OWNER} AND week_start = ${weekStart}
       ORDER BY position
@@ -170,6 +199,9 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
     const groupIds = weekRows
       .filter((row) => row.quest_group_id != null)
       .map((row) => String(row.quest_group_id));
+    const reviewIds = weekRows
+      .filter((row) => row.review_item_id != null)
+      .map((row) => String(row.review_item_id));
     const standalone = taskIds.length
       ? await tx`
           ${taskSelect(tx)}
@@ -181,6 +213,40 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
           ${taskSelect(tx)}
           AND q.quest_group_id = ANY(${groupIds}::uuid[])
           ORDER BY q.quest_group_id, lower(q.title), q.id
+        `
+      : [];
+    const reviewRows = reviewIds.length
+      ? await tx`
+          SELECT r.id AS review_item_id, r.title AS review_title,
+            COALESCE(nf.review_state, CASE WHEN r.status = 'archived' THEN 'completed' ELSE 'pending' END) AS review_status,
+            m.review_enrollment_id, m.position AS week_position,
+            m.week_start AS review_week_start,
+            latest_review.outcome AS review_outcome,
+            latest_review.history AS review_history,
+            nf.review_due_on
+          FROM content_items r
+          JOIN weekly_quest_memberships m
+            ON m.owner_key=${OWNER} AND m.week_start=${weekStart} AND m.review_item_id=r.id
+          LEFT JOIN note_features nf
+            ON nf.owner_key=${OWNER} AND nf.content_item_id=r.id
+          LEFT JOIN LATERAL (
+            SELECT o.outcome,
+              (SELECT json_agg(json_build_object(
+                'outcome', h.outcome,
+                'reason', h.reason,
+                'occurredAt', h.occurred_at
+              ) ORDER BY h.occurred_at DESC, h.id DESC)
+               FROM note_review_outcomes h
+               WHERE h.owner_key=${OWNER} AND h.review_item_id=r.id
+                 AND h.review_enrollment_id=m.review_enrollment_id
+                 AND h.week_start=m.week_start AND h.position=m.position) AS history
+            FROM note_review_outcomes o
+            WHERE o.owner_key=${OWNER} AND o.review_item_id=r.id
+              AND o.review_enrollment_id=m.review_enrollment_id
+              AND o.week_start=m.week_start AND o.position=m.position
+            ORDER BY o.occurred_at DESC, o.id DESC LIMIT 1
+          ) latest_review ON true
+          WHERE r.owner_key=${OWNER} AND r.id = ANY(${reviewIds}::uuid[])
         `
       : [];
     const groupedTaskIds = new Set(
@@ -212,6 +278,8 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
             positionByTask.set(String(member.task_id), Number(row.position));
         }
       }
+      if (row.review_item_id != null)
+        positionByTask.set(String(row.review_item_id), Number(row.position));
     }
     const prerequisiteRows = await readQuestPrerequisites(
       tx,
@@ -232,6 +300,8 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
     }
     for (const row of taskRows)
       row.week_position = positionByTask.get(String(row.task_id)) ?? 0;
+    for (const row of reviewRows)
+      row.week_position = positionByTask.get(String(row.review_item_id)) ?? 0;
 
     const tasksByGroup = new Map<string, HideoutWorkTask[]>();
     const taskById = new Map<string, HideoutWorkTask>();
@@ -249,10 +319,18 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
         ]);
     }
     const items: HideoutWorkItem[] = [];
+    const reviewsById = new Map(
+      reviewRows.map((row) => [String(row.review_item_id), review(row)]),
+    );
     for (const row of weekRows) {
       if (row.quest_id != null) {
         const mapped = taskById.get(String(row.quest_id));
         if (mapped && !groupedTaskIds.has(mapped.id)) items.push(mapped);
+        continue;
+      }
+      if (row.review_item_id != null) {
+        const mapped = reviewsById.get(String(row.review_item_id));
+        if (mapped) items.push(mapped);
         continue;
       }
       const members = tasksByGroup.get(String(row.quest_group_id)) ?? [];

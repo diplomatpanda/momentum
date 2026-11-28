@@ -8,10 +8,12 @@ import type {
   HideoutWorkAgentCard,
   HideoutWorkItem,
   HideoutWorkProject,
+  HideoutWorkReview,
   HideoutWorkTask,
 } from "../lib/hideout-work";
 import { workspaceLabel } from "../lib/workspace";
 import { SimulationRun } from "./simulation-run";
+import { WeeklyContext } from "./weekly-work-context";
 
 const dueDate = new Intl.DateTimeFormat("en", {
   month: "short",
@@ -28,7 +30,7 @@ function Card({
 }: {
   title: string;
   meta: string;
-  kind: "task" | "quest" | "agent";
+  kind: "task" | "quest" | "review" | "agent";
   action?: ReactNode;
   children: ReactNode;
 }) {
@@ -84,6 +86,111 @@ export function HideoutAgentCard({
     >
       <SimulationRun runId={agent.runId} onReviewed={onChange} />
     </Card>
+  );
+}
+
+function ReviewCard({
+  review,
+  refresh,
+}: {
+  review: HideoutWorkReview;
+  refresh: () => Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  async function complete() {
+    if (saving || review.status === "completed") return;
+    setSaving(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `/api/weekly-shortlist?date=${encodeURIComponent(new Date().toISOString().slice(0, 10))}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            action: "outcome",
+            reviewItemId: review.id,
+            weekStart: review.weekStart,
+            position: review.weekPosition,
+            reviewEnrollmentId: review.reviewEnrollmentId,
+            outcome: "complete",
+            requestId: crypto.randomUUID(),
+          }),
+        },
+      );
+      const result = (await response.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      if (!response.ok)
+        throw new Error(result?.error ?? "Could not complete this review.");
+      await refresh();
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not complete this review.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+  const meta = [
+    review.status === "completed" ? "Completed" : "Needs review",
+    review.dueOn ? `Due ${review.dueOn}` : null,
+    review.outcome ? `Last outcome: ${review.outcome}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <>
+      <Card
+        kind="review"
+        title={review.title}
+        meta={meta}
+        action={
+          review.status === "completed" ? (
+            <span className="hideout-done">
+              <Check size={17} aria-hidden="true" /> Done
+            </span>
+          ) : (
+            <button
+              className="secondary-button hideout-done"
+              type="button"
+              disabled={saving}
+              onClick={() => void complete()}
+            >
+              <Check size={17} aria-hidden="true" />{" "}
+              {saving ? "Saving…" : "Done"}
+            </button>
+          )
+        }
+      >
+        <p>This note is in your weekly review list.</p>
+        {review.history.length > 0 && (
+          <details>
+            <summary>Review history ({review.history.length})</summary>
+            <ul>
+              {review.history.map((entry, index) => (
+                <li key={`${entry.occurredAt}:${entry.outcome}:${index}`}>
+                  {entry.outcome}
+                  {entry.reason ? ` · ${entry.reason}` : ""}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        <div className="hideout-card-links">
+          <Link href={`/library/${review.id}`}>Open note</Link>
+          <Link href={`/movement/review?item=${review.id}`}>Review note</Link>
+        </div>
+      </Card>
+      {error && (
+        <p className="workspace-notice hideout-card-error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -181,6 +288,7 @@ function TaskCard({
         }
       >
         {task.notes && <p className="hideout-work-notes">{task.notes}</p>}
+        <WeeklyContext kind="task" id={task.id} />
         {task.blockedReason && <p>{task.blockedReason}</p>}
         {task.prerequisites.length > 0 && (
           <div>
@@ -224,6 +332,8 @@ export function HideoutWorkCard({
   item: HideoutWorkItem;
   refresh: () => Promise<void>;
 }) {
+  if (item.kind === "review")
+    return <ReviewCard review={item} refresh={refresh} />;
   if (item.kind === "task") return <TaskCard task={item} refresh={refresh} />;
 
   const meta = [
@@ -237,6 +347,7 @@ export function HideoutWorkCard({
   return (
     <Card kind="quest" title={item.title} meta={meta}>
       {item.notes && <p className="hideout-work-notes">{item.notes}</p>}
+      <WeeklyContext kind="quest" id={item.id} />
       {item.tasks.length > 0 ? (
         <ul className="hideout-card-list">
           {item.tasks.map((task) => (

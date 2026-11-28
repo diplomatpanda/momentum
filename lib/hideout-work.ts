@@ -56,7 +56,21 @@ export type HideoutWorkQuest = {
   agentCount: number;
 };
 
-export type HideoutWorkItem = HideoutWorkTask | HideoutWorkQuest;
+export type HideoutWorkReview = {
+  kind: "review";
+  id: string;
+  title: string;
+  status: "pending" | "completed" | "deferred" | "skipped";
+  outcome: string | null;
+  dueOn: string | null;
+  history: { outcome: string; reason: string | null; occurredAt: string }[];
+  reviewEnrollmentId: string | null;
+  weekStart: string;
+  weekPosition: number;
+};
+
+export type HideoutWorkItem =
+  HideoutWorkTask | HideoutWorkQuest | HideoutWorkReview;
 
 export type HideoutWork = {
   weekStart: string;
