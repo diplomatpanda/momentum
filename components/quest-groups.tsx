@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
+import { Flag } from "lucide-react";
 import {
   workspaceLabel,
   type Project,
@@ -12,72 +13,145 @@ import {
 } from "../lib/workspace";
 import { WeeklyAddButton } from "./weekly-add-button";
 import {
+  WorkspaceBoard,
+  WorkspaceCard,
+  WorkspaceViewToggle,
+  type WorkspaceView,
+} from "./workspace-layout";
+import {
   field,
   useWorkspaceWrite,
   WorkspaceForm,
   workspaceWrite,
 } from "./workspace-form";
 
-export function QuestGroupList({
+export function QuestGroupList({ groups }: { groups: QuestGroup[] }) {
+  return groups.length ? (
+    <ul className="workspace-record-links">
+      {groups.map(({ id, projectName, progress, title }) => (
+        <li key={id}>
+          <Link href={`/quests/${id}`}>{title}</Link>
+          <span>
+            {progress.completed}/{progress.total} tasks done
+            {projectName ? ` · ${projectName}` : ""}
+          </span>
+        </li>
+      ))}
+    </ul>
+  ) : (
+    <p>No quests yet.</p>
+  );
+}
+
+export function QuestGroupsWorkspace({
   groups,
   tasks,
+  view,
+  onViewChange,
 }: {
   groups: QuestGroup[];
-  tasks?: Quest[];
+  tasks: Quest[];
+  view: WorkspaceView;
+  onViewChange: (view: WorkspaceView) => void;
 }) {
   const membersByQuest = new Map<string, Quest[]>();
-  for (const task of tasks ?? []) {
+  for (const task of tasks) {
     if (!task.questGroupId) continue;
     const list = membersByQuest.get(task.questGroupId) ?? [];
     list.push(task);
     membersByQuest.set(task.questGroupId, list);
   }
-  return groups.length ? (
-    <ul className="workspace-record-links">
-      {groups.map((group) => {
-        const members = membersByQuest.get(group.id) ?? [];
-        const progress = tasks
-          ? {
-              completed: members.filter((task) => task.status === "done")
-                .length,
-              total: members.length,
-            }
-          : group.progress;
-        const metadata = `${progress.completed}/${progress.total} tasks done${group.projectName ? ` · ${group.projectName}` : ""}`;
-        return (
-          <li key={group.id}>
-            {tasks ? (
+  const entries = groups.map((group) => {
+    const members = membersByQuest.get(group.id) ?? [];
+    const completed = members.filter((task) => task.status === "done").length;
+    const started = members.some((task) => task.status !== "ready");
+    const status =
+      members.length && completed === members.length
+        ? "done"
+        : started
+          ? "in_progress"
+          : "ready";
+    return {
+      ...group,
+      members,
+      status,
+      progressLabel: `${completed}/${members.length} tasks done`,
+    };
+  });
+  return (
+    <>
+      <div className="workspace-task-controls">
+        <WorkspaceViewToggle
+          label="Quest view"
+          view={view}
+          onChange={onViewChange}
+        />
+      </div>
+      {!entries.length ? (
+        <p className="workspace-empty">No quests yet.</p>
+      ) : view === "board" ? (
+        <WorkspaceBoard
+          lanes={["ready", "in_progress", "done"].map((id) => ({
+            id,
+            label: workspaceLabel(id),
+            items: entries.filter((entry) => entry.status === id),
+          }))}
+          renderCard={(entry) => (
+            <WorkspaceCard title={entry.title} href={`/quests/${entry.id}`}>
+              {entry.projectName && <span>{entry.projectName}</span>}
+              <span>{entry.progressLabel}</span>
+            </WorkspaceCard>
+          )}
+        />
+      ) : (
+        <ul className="task-tree-list" aria-label="Quests">
+          {entries.map((entry) => (
+            <li key={entry.id} className="task-tree-node task-tree-group">
               <details className="quest-group-disclosure">
-                <summary>
-                  <strong>{group.title}</strong>
-                  <span>{metadata}</span>
+                <summary className="task-tree-row workspace-disclosure-row">
+                  <span
+                    className="workspace-disclosure-chevron"
+                    aria-hidden="true"
+                  />
+                  <Flag size={17} aria-hidden="true" />
+                  <span className="workspace-tree-title">{entry.title}</span>
+                  <span className="task-tree-count">{entry.progressLabel}</span>
                 </summary>
-                {members.length ? (
-                  <ul className="workspace-record-links quest-group-tasks">
-                    {members.map((task) => (
-                      <li key={task.id}>
-                        <Link href={`/tasks/${task.id}`}>{task.title}</Link>
-                        <span>{workspaceLabel(task.status)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="workspace-muted">No tasks yet.</p>
-                )}
-                <Link href={`/quests/${group.id}`}>Open quest</Link>
+                <div className="task-tree-children">
+                  {entry.projectName && (
+                    <p className="workspace-tree-context">
+                      {entry.projectName}
+                    </p>
+                  )}
+                  {entry.members.length ? (
+                    <ul className="workspace-tree-rows">
+                      {entry.members.map((task) => (
+                        <li key={task.id} className="task-tree-task">
+                          <div className="task-tree-row">
+                            <Link
+                              className="workspace-tree-title"
+                              href={`/tasks/${task.id}`}
+                            >
+                              {task.title}
+                            </Link>
+                            <span className="task-tree-count">
+                              {workspaceLabel(task.status)}
+                            </span>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="workspace-muted">No tasks yet.</p>
+                  )}
+                  <Link href={`/quests/${entry.id}`}>Open quest</Link>
+                </div>
               </details>
-            ) : (
-              <>
-                <Link href={`/quests/${group.id}`}>{group.title}</Link>
-                <span>{metadata}</span>
-              </>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  ) : (
-    <p>No quests yet.</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 

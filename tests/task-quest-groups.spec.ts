@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { isLocalTestTarget } from "./local-test-target";
@@ -65,15 +66,48 @@ test("groups tasks across projects and derives quest progress", async ({
     );
     const questPath = new URL(page.url()).pathname;
     await page.goto("/quests?view=quests");
+    const questView = page.getByRole("group", { name: "Quest view" });
+    const board = questView.getByRole("button", { name: "Board" });
+    const list = questView.getByRole("button", { name: "List" });
+    await expect(list).toHaveAttribute("aria-pressed", "true");
+    await expect(board).toHaveText("");
+    await board.press("Enter");
+    await expect(board).toHaveAttribute("aria-pressed", "true");
+    await expect(board).toBeFocused();
+    const questCard = page
+      .getByRole("region", { name: "Ready", exact: true })
+      .getByRole("link", { name: new RegExp(questTitle) });
+    await expect(questCard).toHaveClass("workspace-quest-card");
+    await expect(questCard).toHaveAttribute("href", questPath);
+    await expect(questCard).toContainText("0/1 tasks done");
+    await expect(
+      (
+        await new AxeBuilder({ page })
+          .include(".workspace-board")
+          .withTags(["wcag2a", "wcag2aa"])
+          .analyze()
+      ).violations,
+    ).toEqual([]);
+    await list.press("Enter");
+    await expect(list).toHaveAttribute("aria-pressed", "true");
     const questBranch = page
       .locator(".quest-group-disclosure")
       .filter({ hasText: questTitle });
+    await expect(questBranch.locator("summary")).toHaveClass(/task-tree-row/);
     await expect(questBranch).not.toHaveAttribute("open", "");
     await expect(questBranch.getByRole("link", { name: title })).toHaveCount(0);
     await questBranch.locator("summary").press("Enter");
     await expect(
       questBranch.getByRole("link", { name: title }),
     ).toHaveAttribute("href", `/tasks/${task.id}`);
+    await expect(
+      questBranch.locator(".task-tree-task .task-tree-row"),
+    ).toContainText(title);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth === window.innerWidth,
+      ),
+    ).toBe(true);
     await questBranch.getByRole("link", { name: "Open quest" }).click();
     await expect(page).toHaveURL(new RegExp(questPath + "$"));
 

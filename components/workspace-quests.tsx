@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { LayoutGrid, List as ListIcon } from "lucide-react";
+import { ChevronDown, ChevronRight, Folder } from "lucide-react";
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useState,
   type FormEvent,
@@ -34,12 +35,22 @@ import {
 
 import { ProjectResume } from "./project-resume";
 import { OfflineSnapshotControls } from "./offline-snapshot-controls";
-import { QuestGroupForm, QuestGroupList } from "./quest-groups";
+import {
+  QuestGroupForm,
+  QuestGroupList,
+  QuestGroupsWorkspace,
+} from "./quest-groups";
 import { requestId } from "./camp";
 import { WorkspaceTemplates } from "./workspace-templates";
 import { SourceQuestForm, type SourceQuestItem } from "./source-quest-form";
 import { WeeklyAddButton } from "./weekly-add-button";
 import { TaskTree } from "./task-tree";
+import {
+  WorkspaceBoard,
+  WorkspaceCard,
+  WorkspaceViewToggle,
+  type WorkspaceView,
+} from "./workspace-layout";
 import {
   questSection,
   questSections,
@@ -126,6 +137,8 @@ export function QuestsWorkspace({
   }, [setForm]);
   const [selected, setSelected] = useState("");
   const [projectSearch, setProjectSearch] = useState("");
+  const [questView, setQuestView] = useState<WorkspaceView>("list");
+  const [projectView, setProjectView] = useState<WorkspaceView>("list");
   const active = workspace.projects.filter(
     (project) => project.state !== "archived",
   );
@@ -236,22 +249,23 @@ export function QuestsWorkspace({
         </div>
       )}
       {section.id === "quests" && (
-        <section className="workspace-panel" aria-label="Quest groups">
+        <section aria-label="Quest groups">
           {groups ? (
-            <QuestGroupList groups={groups} tasks={workspace.quests} />
+            <QuestGroupsWorkspace
+              groups={groups}
+              tasks={workspace.quests}
+              view={questView}
+              onViewChange={setQuestView}
+            />
           ) : (
             <p role="status">Quests are unavailable.</p>
           )}
         </section>
       )}
       {section.id === "projects" && (
-        <section
-          className="workspace-panel"
-          aria-labelledby="projects-list-heading"
-        >
-          <h2 id="projects-list-heading">Active projects</h2>
-          <div className="project-list-toolbar">
-            <label>
+        <section aria-label="Active projects">
+          <div className="workspace-task-controls">
+            <label className="project-list-filter">
               <span className="sr-only">Search projects</span>
               <input
                 className="project-list-search"
@@ -259,28 +273,34 @@ export function QuestsWorkspace({
                 value={projectSearch}
                 onChange={(event) => setProjectSearch(event.target.value)}
                 placeholder="Search projects"
-                aria-label="Search projects"
               />
             </label>
+            <WorkspaceViewToggle
+              label="Project view"
+              view={projectView}
+              onChange={setProjectView}
+            />
           </div>
           {active.length ? (
             <ProjectLinks
               projects={active}
               areas={areas}
               query={projectSearch}
+              view={projectView}
             />
           ) : (
-            <p>No active projects.</p>
+            <p className="workspace-empty">No active projects.</p>
           )}
         </section>
       )}
       {section.id === "projects" && archived.length > 0 && (
-        <details className="workspace-panel">
+        <details className="workspace-archived-projects">
           <summary>Archived projects</summary>
           <ProjectLinks
             projects={archived}
             areas={areas}
             query={projectSearch}
+            view={projectView}
           />
         </details>
       )}
@@ -373,11 +393,16 @@ function ProjectLinks({
   projects,
   areas = [],
   query,
+  view,
 }: {
   projects: Project[];
   areas?: ProjectArea[];
   query: string;
+  view: WorkspaceView;
 }) {
+  const areaHeadingPrefix = useId();
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const term = query.trim().toLocaleLowerCase();
   const projectById = useMemo(
     () => new Map(projects.map((project) => [project.id, project])),
     [projects],
@@ -398,11 +423,10 @@ function ProjectLinks({
     return children;
   }, [projectById, projects]);
   const visibleIds = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase();
-    if (!normalized) return new Set(projects.map((project) => project.id));
+    if (!term) return new Set(projects.map((project) => project.id));
     const visible = new Set<string>();
     for (const project of projects) {
-      if (!project.name.toLocaleLowerCase().includes(normalized)) continue;
+      if (!project.name.toLocaleLowerCase().includes(term)) continue;
       visible.add(project.id);
       let parentId = project.parentProjectId;
       const seen = new Set<string>();
@@ -413,54 +437,100 @@ function ProjectLinks({
       }
     }
     return visible;
-  }, [projectById, projects, query]);
+  }, [projectById, projects, term]);
+  if (!visibleIds.size)
+    return <p className="workspace-empty">No projects match that search.</p>;
+  if (view === "board") {
+    const matches = projects.filter((project) =>
+      project.name.toLocaleLowerCase().includes(term),
+    );
+    return (
+      <WorkspaceBoard
+        lanes={PROJECT_STATES.flatMap((state) => {
+          const items = matches.filter((project) => project.state === state);
+          return items.length
+            ? [{ id: state, label: workspaceLabel(state), items }]
+            : [];
+        })}
+        renderCard={(project) => (
+          <WorkspaceCard
+            title={project.name}
+            href={`/quests/projects/${project.id}`}
+          >
+            {project.areaName && <span>{project.areaName}</span>}
+            {project.parentProjectName && (
+              <span>Child of {project.parentProjectName}</span>
+            )}
+          </WorkspaceCard>
+        )}
+      />
+    );
+  }
   const sorted = (items: Project[]) =>
     [...items]
       .filter((project) => visibleIds.has(project.id))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const rows = (items: Project[]) => {
+    const ids = new Set(items.map((project) => project.id));
     const roots = sorted(items).filter(
       (project) =>
-        !project.parentProjectId ||
-        !projectById.has(project.parentProjectId) ||
-        !items.some((candidate) => candidate.id === project.parentProjectId),
+        !project.parentProjectId || !ids.has(project.parentProjectId),
     );
     const render = (project: Project): ReactNode => {
       const children = sorted(childrenByParent.get(project.id) ?? []).filter(
-        (child) => items.some((candidate) => candidate.id === child.id),
+        (child) => ids.has(child.id),
       );
+      const key = `${project.id}:${term}`;
+      const expanded = open[key] ?? Boolean(term);
+      const childrenId = `project-children-${project.id}`;
+      const Chevron = expanded ? ChevronDown : ChevronRight;
       return (
-        <li key={project.id}>
-          {children.length > 0 && (
-            <details
-              className="workspace-project-tree-disclosure"
-              open={query.trim().length > 0 ? true : undefined}
+        <li
+          key={project.id}
+          className={`task-tree-node task-tree-project${project.parentProjectId ? " task-tree-subproject" : ""}`}
+        >
+          <div className="task-tree-row workspace-project-tree-row">
+            {children.length > 0 && (
+              <button
+                className="task-tree-icon-button workspace-project-tree-toggle"
+                type="button"
+                aria-expanded={expanded}
+                aria-controls={childrenId}
+                aria-label={`${expanded ? "Collapse" : "Expand"} ${project.name}`}
+                onClick={() =>
+                  setOpen((current) => ({ ...current, [key]: !expanded }))
+                }
+              >
+                <Chevron size={18} aria-hidden="true" />
+              </button>
+            )}
+            <Folder size={17} aria-hidden="true" />
+            <Link
+              className="workspace-tree-title"
+              href={`/quests/projects/${project.id}`}
             >
-              <summary className="workspace-project-tree-row">
-                <Link href={`/quests/projects/${project.id}`}>
-                  {project.name}
-                </Link>
-                <span>{workspaceLabel(project.state)}</span>
-              </summary>
-              <ul className="workspace-record-links workspace-project-tree-children">
-                {children.map(render)}
-              </ul>
-            </details>
-          )}
-          {children.length === 0 && (
-            <div className="workspace-project-tree-row">
-              <Link href={`/quests/projects/${project.id}`}>
-                {project.name}
-              </Link>
-              <span>
-                {workspaceLabel(project.state)}
-                {project.parentProjectName &&
-                !items.some(
-                  (candidate) => candidate.id === project.parentProjectId,
-                )
-                  ? ` · Child of ${project.parentProjectName}`
-                  : ""}
-              </span>
+              {project.name}
+            </Link>
+            <span className="task-tree-count">
+              {workspaceLabel(project.state)}
+            </span>
+          </div>
+          {project.parentProjectName &&
+            project.parentProjectId &&
+            !ids.has(project.parentProjectId) && (
+              <p className="workspace-tree-context">
+                Child of {project.parentProjectName}
+              </p>
+            )}
+          {children.length > 0 && (
+            <div
+              className="task-tree-children"
+              id={childrenId}
+              hidden={!expanded}
+            >
+              {expanded && (
+                <ul className="workspace-tree-rows">{children.map(render)}</ul>
+              )}
             </div>
           )}
         </li>
@@ -476,27 +546,27 @@ function ProjectLinks({
     .filter((group) =>
       group.projects.some((project) => visibleIds.has(project.id)),
     );
-  const ungrouped = projects.filter((project) => !project.areaId);
-  const hasVisible = visibleIds.size > 0;
+  const ungrouped = projects.filter(
+    (project) => !project.areaId && visibleIds.has(project.id),
+  );
   return (
     <div>
       {grouped.map(({ area, projects: areaProjects }) => (
-        <section key={area.id} aria-labelledby={`area-${area.id}`}>
-          <h3 id={`area-${area.id}`}>
+        <section
+          key={area.id}
+          aria-labelledby={`${areaHeadingPrefix}-${area.id}`}
+        >
+          <h2
+            className="workspace-tree-area"
+            id={`${areaHeadingPrefix}-${area.id}`}
+          >
             <Link href={`/quests/areas/${area.id}`}>{area.name}</Link>
-          </h3>
-          <ul className="workspace-record-links workspace-project-tree">
-            {rows(areaProjects)}
-          </ul>
+          </h2>
+          <ul className="task-tree-list">{rows(areaProjects)}</ul>
         </section>
       ))}
       {ungrouped.length > 0 && (
-        <ul className="workspace-record-links workspace-project-tree">
-          {rows(ungrouped)}
-        </ul>
-      )}
-      {!hasVisible && (
-        <p className="workspace-empty">No projects match that search.</p>
+        <ul className="task-tree-list">{rows(ungrouped)}</ul>
       )}
     </div>
   );
@@ -547,9 +617,7 @@ function QuestViews({
   filter?: ReactNode;
   selectedProjectLink?: ReactNode;
 }) {
-  const [view, setView] = useState<"board" | "list">(
-    hierarchy ? "list" : "board",
-  );
+  const [view, setView] = useState<WorkspaceView>(hierarchy ? "list" : "board");
   const milestoneTitleCounts = titleCounts(
     milestones.length
       ? milestones
@@ -559,34 +627,15 @@ function QuestViews({
             : [],
         ),
   );
-  const toggle = (
-    <div className="view-toggle" role="group" aria-label="Task view">
-      <button
-        type="button"
-        className={view === "board" ? "active" : ""}
-        aria-pressed={view === "board"}
-        onClick={() => setView("board")}
-        aria-label="Board"
-        title="Board"
-      >
-        {hierarchy ? <LayoutGrid size={17} aria-hidden="true" /> : "Board"}
-      </button>
-      <button
-        type="button"
-        className={view === "list" ? "active" : ""}
-        aria-pressed={view === "list"}
-        onClick={() => setView("list")}
-        aria-label="List"
-        title="List"
-      >
-        {hierarchy ? <ListIcon size={17} aria-hidden="true" /> : "List"}
-      </button>
-    </div>
-  );
   const controls = (
     <>
       {filter}
-      {toggle}
+      <WorkspaceViewToggle
+        label="Task view"
+        view={view}
+        onChange={setView}
+        iconOnly={Boolean(hierarchy)}
+      />
     </>
   );
 
@@ -610,30 +659,20 @@ function QuestViews({
         ))}
       </ul>
     ) : (
-      <div className="workspace-board">
-        {QUEST_STATUSES.map((status) => {
-          const lane = quests.filter((quest) => quest.status === status);
-          return (
-            <section className="workspace-lane" key={status}>
-              <div className="workspace-lane-title">
-                <h2>{workspaceLabel(status)}</h2>
-                <span>{lane.length}</span>
-              </div>
-              <ul>
-                {lane.map((quest) => (
-                  <li key={quest.id}>
-                    <QuestCard
-                      quest={quest}
-                      projects={projects}
-                      milestoneTitleCounts={milestoneTitleCounts}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })}
-      </div>
+      <WorkspaceBoard
+        lanes={QUEST_STATUSES.map((id) => ({
+          id,
+          label: workspaceLabel(id),
+          items: quests.filter((quest) => quest.status === id),
+        }))}
+        renderCard={(quest) => (
+          <QuestCard
+            quest={quest}
+            projects={projects}
+            milestoneTitleCounts={milestoneTitleCounts}
+          />
+        )}
+      />
     );
 
   if (hierarchy)
@@ -670,8 +709,7 @@ function QuestCard({
 }) {
   const project = projects.find(({ id }) => id === quest.projectId);
   return (
-    <Link className="workspace-quest-card" href={`/tasks/${quest.id}`}>
-      <strong>{quest.title}</strong>
+    <WorkspaceCard title={quest.title} href={`/tasks/${quest.id}`}>
       {project && <span>{project.name}</span>}
       {quest.milestoneTitle && quest.milestoneId && (
         <span>
@@ -701,7 +739,7 @@ function QuestCard({
             .join(", ")}
         </span>
       )}
-    </Link>
+    </WorkspaceCard>
   );
 }
 
