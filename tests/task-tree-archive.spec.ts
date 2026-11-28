@@ -105,6 +105,17 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
   await disclosure(groupName).click();
   await disclosure(taskTitle).click();
   await expect(page.getByText("Keep the jig level.")).toBeVisible();
+  const colors = await Promise.all(
+    [disclosure(parentName), disclosure(groupName), disclosure(taskTitle)].map(
+      (row) =>
+        row.evaluate((element) => ({
+          background: getComputedStyle(element.parentElement!).backgroundColor,
+          icon: getComputedStyle(element.querySelector("svg")!).color,
+        })),
+    ),
+  );
+  expect(new Set(colors.map(({ background }) => background)).size).toBe(3);
+  expect(new Set(colors.map(({ icon }) => icon)).size).toBe(3);
   await expect(
     page.getByRole("link", { name: /open task/i }).filter({ visible: true }),
   ).toHaveAttribute("href", `/tasks/${task.id}`);

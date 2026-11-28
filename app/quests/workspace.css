@@ -1153,20 +1153,20 @@
 }
 
 .task-tree-project {
-  border-bottom-color: var(--plum-deep);
+  --task-tree-accent: var(--plum);
 }
 
 .task-tree-group {
+  --task-tree-accent: var(--gold);
   margin: 4px 0;
-  background: var(--surface-2);
-  border-bottom-color: var(--line);
 }
 
 .task-tree-children {
   display: grid;
   gap: 5px;
   padding: 0 8px 8px 26px;
-  border-left: 1px solid var(--line);
+  border-inline-start: 1px solid
+    color-mix(in srgb, var(--task-tree-accent) 42%, var(--line));
 }
 
 .task-tree-project > .task-tree-children {
@@ -1180,6 +1180,9 @@
   min-height: 48px;
   min-width: 0;
   padding: 4px 8px;
+  background: color-mix(in srgb, var(--task-tree-accent) 10%, var(--surface));
+  border-inline-start: 2px solid var(--task-tree-accent);
+  border-radius: 8px;
 }
 
 .task-tree-toggle {
@@ -1195,6 +1198,10 @@
   background: transparent;
   border: 0;
   border-radius: 8px;
+}
+
+.task-tree-toggle > svg {
+  color: var(--task-tree-accent);
 }
 
 .task-tree-toggle > span:not(.task-tree-count):not(.task-tree-meta) {
@@ -1243,8 +1250,8 @@
 }
 
 .task-tree-task {
+  --task-tree-accent: var(--green);
   min-width: 0;
-  background: transparent;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
 }
 

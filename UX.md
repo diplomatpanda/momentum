@@ -35,7 +35,7 @@ on the same device.
 
 ## Quests / Projects
 
-- Quests opens on the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, Board/List switch, and expand or collapse action share one row. Task rows offer Add to this week and reversible Archive. Tasks, Quests, and Projects have their own addressable views and display their titles in the top bar. Capture creates new work. Project areas, templates, and recurrence are available under Planning tools.
+- Quests opens on the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, Board/List switch, and expand or collapse action share one row. Lavender Project rows, gold Quest rows, and mint Task rows reinforce the hierarchy alongside indentation and disclosure icons. Task rows offer Add to this week and reversible Archive. Tasks, Quests, and Projects have their own addressable views and display their titles in the top bar. Capture creates new work. Project areas, templates, and recurrence are available under Planning tools.
 
 - Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button.
 - Task board: Ready, In progress, Review, Done; list view toggle. Keyboard and touch navigation supported; drag/drop is not necessary for first release.
@@ -100,7 +100,7 @@ archive Undo remains available in the action rail.
 
 - Desktop ≥1100px: full sidebar, a single Hideout list, and a multi-lane task board.
 - Medium 700–1099px: bottom nav, with task boards that may stack.
-- Small <700px: bottom nav and one-column content. A drawer may use a full-height or bottom-sheet detail view.
+- Small <700px: bottom nav and one-column content. All six bottom navigation items share equal widths. A drawer may use a full-height or bottom-sheet detail view.
 - 320px viewport: content fits the document client width, including with a classic scrollbar. Keep focus and the last control clear of fixed navigation.
 
 ## Non-happy states
