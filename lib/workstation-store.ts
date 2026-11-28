@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Sql } from "postgres";
 import { CODEX_WORKSTATION_MODEL, CURSOR_WORKSTATION_MODEL } from "./harness";
 import { SUPPORTED_RUN_KINDS } from "./supported-run-kinds";
+import { WORKSTATION_RELAY_PROTOCOL } from "./workstation-relay";
 import type {
   RelayAdapter,
   RelayAssignment,
@@ -68,6 +69,7 @@ export async function readAvailability(
 ) {
   const [runner] = await sql<{ adapters: RelayAdapter[] }[]>`
     SELECT adapters FROM workstation_runners WHERE runner_id=${runnerId}
+      AND protocol_version=${WORKSTATION_RELAY_PROTOCOL}
       AND status='online' AND last_seen_at > now()-interval '8 seconds'`;
   const adapter = runner?.adapters.find(
     (item) => item.id === adapterId && configured(item),
@@ -117,6 +119,7 @@ export async function claimWorkstationRequest(
   return sql.begin(async (tx) => {
     const [runner] = await tx<{ adapters: RelayAdapter[] }[]>`
       SELECT adapters FROM workstation_runners WHERE runner_id=${runnerId} AND status='online'
+        AND protocol_version=${WORKSTATION_RELAY_PROTOCOL}
         AND last_seen_at > now()-interval '8 seconds' FOR UPDATE`;
     if (!runner) return null;
     await expireWorkstationLeases(tx, runnerId);

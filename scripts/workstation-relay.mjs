@@ -8,6 +8,7 @@ import {
   isRequestId,
   openExecutor,
   readMessages,
+  workstationProtocolVersion,
   workstationProviders,
   writeMessage,
 } from "./workstation-local.mjs";
@@ -117,6 +118,7 @@ async function nativeAdapters() {
       ).catch(() => null);
       const pinned =
         status?.id === id &&
+        status.protocolVersion === workstationProtocolVersion &&
         status.version === version &&
         status.model === provider.model;
       if (!pinned) return null;
@@ -289,7 +291,7 @@ async function main() {
       await post({
         action: "heartbeat",
         name: "Momentum workstation",
-        protocolVersion: "1",
+        protocolVersion: workstationProtocolVersion,
         adapters,
       });
       nextHeartbeat = Date.now() + 3400;

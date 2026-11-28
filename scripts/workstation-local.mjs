@@ -3,6 +3,8 @@ import { createConnection } from "node:net";
 const MAX_FRAME_BYTES = 262_144;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
+export const workstationProtocolVersion = "2";
+
 export const workstationProviders = {
   codex: { model: "gpt-6-luna", envPrefix: "MOMENTUM_CODEX" },
   cursor: { model: "grok-4.7", envPrefix: "MOMENTUM_CURSOR" },
