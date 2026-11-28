@@ -402,6 +402,7 @@ function ProjectLinks({
 }) {
   const areaHeadingPrefix = useId();
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [openAreas, setOpenAreas] = useState<Record<string, boolean>>({});
   const term = query.trim().toLocaleLowerCase();
   const projectById = useMemo(
     () => new Map(projects.map((project) => [project.id, project])),
@@ -556,13 +557,40 @@ function ProjectLinks({
           key={area.id}
           aria-labelledby={`${areaHeadingPrefix}-${area.id}`}
         >
-          <h2
-            className="workspace-tree-area"
-            id={`${areaHeadingPrefix}-${area.id}`}
-          >
-            <Link href={`/quests/areas/${area.id}`}>{area.name}</Link>
-          </h2>
-          <ul className="task-tree-list">{rows(areaProjects)}</ul>
+          {(() => {
+            const key = `${area.id}:${term}`;
+            const expanded = openAreas[key] ?? true;
+            const childrenId = `${areaHeadingPrefix}-projects-${area.id}`;
+            const Chevron = expanded ? ChevronDown : ChevronRight;
+            return (
+              <>
+                <h2
+                  className="workspace-tree-area"
+                  id={`${areaHeadingPrefix}-${area.id}`}
+                >
+                  <button
+                    className="task-tree-icon-button workspace-area-toggle"
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-controls={childrenId}
+                    aria-label={`${expanded ? "Collapse" : "Expand"} ${area.name}`}
+                    onClick={() =>
+                      setOpenAreas((current) => ({
+                        ...current,
+                        [key]: !expanded,
+                      }))
+                    }
+                  >
+                    <Chevron size={18} aria-hidden="true" />
+                  </button>
+                  <Link href={`/quests/areas/${area.id}`}>{area.name}</Link>
+                </h2>
+                <div id={childrenId} hidden={!expanded}>
+                  <ul className="task-tree-list">{rows(areaProjects)}</ul>
+                </div>
+              </>
+            );
+          })()}
         </section>
       ))}
       {ungrouped.length > 0 && (

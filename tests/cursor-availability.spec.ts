@@ -38,9 +38,7 @@ async function archiveFixture(request: APIRequestContext, project: Project) {
 }
 
 function assignmentOptions(quest: Quest, cursorAvailable: boolean) {
-  // The current status component renders a blocked Cursor runner outside the
-  // select. Keep the fixture's reason aligned with that contract.
-  const blockedReason = "Cursor unavailable � sandbox check failed.";
+  const blockedReason = "Cursor unavailable. Sandbox check failed.";
   const cursor = {
     id: "cursor",
     name: "Cursor",
@@ -70,6 +68,14 @@ function assignmentOptions(quest: Quest, cursorAvailable: boolean) {
           name: "Scout",
           version: 1,
           capabilityIds: ["write_draft"],
+          defaultHarnessId: "cursor",
+        },
+        {
+          id: "00000000-0000-4000-8000-000000000002",
+          name: "Patch",
+          version: 1,
+          capabilityIds: ["write_draft"],
+          defaultHarnessId: "mock",
         },
       ],
       items: [],
@@ -130,18 +136,22 @@ test.describe("Cursor runner availability", () => {
       const dialog = page.getByRole("dialog");
       await expect(
         dialog.getByRole("combobox", { name: "Execution harness" }),
-      ).toBeVisible();
+      ).toHaveCount(0);
       await expect(dialog.getByRole("option", { name: /Cursor/ })).toHaveCount(
         0,
       );
-      await expect(dialog.getByText(/sandbox check failed/i)).toBeHidden();
-      const diagnostics = dialog.getByText("Runner diagnostics", {
-        exact: true,
-      });
-      await diagnostics.focus();
-      await page.keyboard.press("Enter");
       await expect(dialog.getByText(/sandbox check failed/i)).toBeVisible();
-      await page.keyboard.press("Enter");
+      const goal = dialog.getByLabel("Goal");
+      const companion = dialog.getByRole("combobox", { name: "Companion" });
+      const review = dialog.getByRole("button", { name: "Review assignment" });
+      await expect(review).toBeDisabled();
+      await expect(goal).toHaveValue(fixture.quest.title);
+      await goal.fill("Summarize the fixture.");
+      await companion.selectOption("00000000-0000-4000-8000-000000000002");
+      await expect(review).toBeEnabled();
+      await expect(goal).toHaveValue("Summarize the fixture.");
+      await companion.selectOption("00000000-0000-4000-8000-000000000001");
+      await expect(review).toBeDisabled();
       expect(
         (
           await new AxeBuilder({ page })
@@ -166,16 +176,9 @@ test.describe("Cursor runner availability", () => {
         .click();
       const recovered = page.getByRole("dialog");
       await expect.poll(() => optionsRequests).toBe(2);
-      const recoveredOption = recovered.getByRole("option", {
-        name: /Cursor.*grok-4\.7/,
-      });
-      await expect(recoveredOption).toBeEnabled();
-      const scenario = recovered.getByRole("combobox", { name: "Scenario" });
-      await scenario.selectOption("approval");
-      await recovered
-        .getByRole("combobox", { name: "Execution harness" })
-        .selectOption("cursor");
-      await expect(scenario).toHaveCount(0);
+      await expect(
+        recovered.getByRole("combobox", { name: "Execution harness" }),
+      ).toHaveCount(0);
       await expect(
         recovered.getByText(/uses its hosted service through the PC runner/i),
       ).toBeVisible();
@@ -186,10 +189,6 @@ test.describe("Cursor runner availability", () => {
         path: `output/playwright/cursor-ui-test/${test.info().project.name}-cursor-available.png`,
         fullPage: true,
       });
-      await recovered
-        .getByRole("combobox", { name: "Execution harness" })
-        .selectOption("mock");
-      await expect(scenario).toHaveValue("draft");
     } finally {
       await archiveFixture(request, fixture.project);
     }

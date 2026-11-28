@@ -2,6 +2,11 @@ import { getDb } from "./client";
 import { WorkspaceError } from "../workspace";
 import type { AgentProfile } from "../crew";
 import { disconnectedAgentStatus } from "../crew";
+import {
+  BUILT_IN_HARNESSES,
+  DEFAULT_COMPANION_HARNESS_ID,
+  getHarnessName,
+} from "../harness";
 import { getHarnessAvailability } from "./harnesses";
 
 type Row = Record<string, unknown>;
@@ -20,6 +25,9 @@ export function mapAgentRow(row: Row): AgentProfile {
     purpose: String(row.purpose),
     instructions: String(row.instructions),
     specialties: row.specialties as string[],
+    defaultHarnessId: String(
+      row.default_harness_id ?? DEFAULT_COMPANION_HARNESS_ID,
+    ),
     enabled: Boolean(row.enabled),
     version: Number(row.version),
     createdAt: date(row.created_at),
@@ -32,7 +40,7 @@ async function readCrew(
   sql: ReturnType<typeof getDb>["sql"],
   id: string | null = null,
 ) {
-  const [{ harnesses }, rows] = await Promise.all([
+  const [{ harnesses, workerAvailable }, rows] = await Promise.all([
     getHarnessAvailability(sql),
     sql`
     SELECT a.*,
@@ -58,11 +66,17 @@ async function readCrew(
       WHEN 'muse' THEN 2 WHEN 'sage' THEN 3 WHEN 'pip' THEN 4 ELSE 5 END,a.id
   `,
   ]);
-  const live = harnesses.find(
-    ({ available, simulated }) => available && !simulated,
-  );
   return rows.map((row): AgentProfile => {
     const agent = mapAgentRow(row);
+    const harness = harnesses.find(({ id }) => id === agent.defaultHarnessId);
+    const harnessName = getHarnessName(agent.defaultHarnessId);
+    const defaultHarnessAvailable = harness?.available === true;
+    const defaultHarnessReason = defaultHarnessAvailable
+      ? `${harnessName} is available.`
+      : (harness?.reason ??
+        (workerAvailable
+          ? `${harnessName} is not configured on the worker.`
+          : "The worker is unavailable."));
     const simulationAvailable =
       agent.enabled && row.can_draft === true && row.worker_available === true;
     const simulationReason = !agent.enabled
@@ -74,10 +88,12 @@ async function readCrew(
           : "Available for local simulations.";
     return {
       ...agent,
-      ...(live
+      defaultHarnessAvailable,
+      defaultHarnessReason,
+      ...(defaultHarnessAvailable && !harness?.simulated
         ? {
             connectionStatus: "available" as const,
-            connectionReason: `${live.name} is available for scoped drafting.`,
+            connectionReason: `${harnessName} is available for scoped drafting.`,
           }
         : {}),
       simulationAvailable,
@@ -105,9 +121,22 @@ export async function getAgent(id: string) {
   return agent ?? null;
 }
 
-export async function updateAgentEnabled(
+export async function getCompanionHarnessChoices() {
+  const { harnesses } = await getHarnessAvailability();
+  return BUILT_IN_HARNESSES.map(({ id, name }) => ({
+    id,
+    name,
+    available: harnesses.some(
+      (harness) => harness.id === id && harness.available,
+    ),
+  }));
+}
+
+export async function updateAgentSettings(
   id: string,
-  input: { version: number; enabled: boolean },
+  input: { version: number } & (
+    { enabled: boolean } | { defaultHarnessId: string }
+  ),
 ) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
@@ -118,16 +147,25 @@ export async function updateAgentEnabled(
     const [currentAgent] = await readCrew(tx, id);
     if (currentAgent.version !== input.version)
       return { conflict: true as const, agent: currentAgent };
-    if (currentAgent.enabled === input.enabled)
+    const enabled = "enabled" in input ? input.enabled : currentAgent.enabled;
+    const defaultHarnessId =
+      "defaultHarnessId" in input
+        ? input.defaultHarnessId
+        : currentAgent.defaultHarnessId;
+    if (
+      currentAgent.enabled === enabled &&
+      currentAgent.defaultHarnessId === defaultHarnessId
+    )
       return { conflict: false as const, agent: currentAgent };
-    if (!input.enabled && currentAgent.currentRun)
+    if (currentAgent.enabled && !enabled && currentAgent.currentRun)
       throw new WorkspaceError(
         "Resolve this companion's open runs before disabling them.",
         409,
       );
     const rows = await tx`
       UPDATE agents
-      SET enabled = ${input.enabled}, updated_at = ${new Date().toISOString()}, version = version + 1
+      SET enabled = ${enabled}, default_harness_id = ${defaultHarnessId},
+          updated_at = ${new Date().toISOString()}, version = version + 1
       WHERE id = ${id} AND version = ${input.version}
       RETURNING *
     `;

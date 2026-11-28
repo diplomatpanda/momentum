@@ -1,9 +1,11 @@
 # Agent execution
 
-Open a ready quest or a recruited companion's profile. Choose an available
-harness, set a goal, and preview the notes and linked Library entries that
-the run may receive. The assignment saves the selected grant set, the
-companion instructions, and each source's ID, version, and approved text.
+Open a ready quest or a recruited companion's profile. Pick the companion and
+review its task-title goal. A new assignment uses the companion's saved harness,
+the intersection of its grants and the harness's draft-writing capabilities,
+and an empty optional source selection. Review the actual inputs and any hosted
+transfer before confirming. Attempts retain the harness, effective grants, and
+approved inputs recorded at confirmation.
 
 The worker claims a queued attempt. A successful run saves its output and
 moves the quest to Review. Accepting the output finishes the quest. Project

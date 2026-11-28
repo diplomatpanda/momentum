@@ -252,6 +252,7 @@ function AssignmentDialog({
     initialAssignment?.agentId ?? initialAgentId ?? "",
   );
   const [goal, setGoal] = useState(initialAssignment?.goal ?? "");
+  const goalEdited = useRef(Boolean(initialAssignment?.goal));
   const [includeQuestNotes, setIncludeQuestNotes] = useState(
     initialAssignment?.includeQuestNotes ?? false,
   );
@@ -283,52 +284,59 @@ function AssignmentDialog({
     controller: AbortController;
   } | null>(null);
   const requestKey = useRef<{ signature: string; id: string } | null>(null);
+  const freshAssignment = !commandAction && !initialAssignment;
 
-  const loadOptions = useCallback(async (nextQuestId: string) => {
-    optionsRequest.current?.controller.abort();
-    if (!nextQuestId) {
-      optionsRequest.current = null;
-      setOptions(null);
-      setLoadingOptions(false);
-      return;
-    }
-    const sequence = (optionsRequest.current?.sequence ?? 0) + 1;
-    const controller = new AbortController();
-    optionsRequest.current = { sequence, controller };
-    setLoadingOptions(true);
-    setError("");
-    try {
-      const result = await apiJson<{ options: AssignmentOptions }>(
-        `/api/quests/${encodeURIComponent(nextQuestId)}/runs`,
-        { signal: controller.signal },
-      );
-      if (optionsRequest.current?.sequence !== sequence) return;
-      setOptions(result.options);
-      setItemIds((current) =>
-        current.filter((id) =>
-          result.options.items.some((item) => item.id === id),
-        ),
-      );
-      setAgentId((current) =>
-        result.options.agents.some((agent) => agent.id === current)
-          ? current
-          : (result.options.agents[0]?.id ?? ""),
-      );
-    } catch (failure) {
-      if (failure instanceof DOMException && failure.name === "AbortError") {
+  const loadOptions = useCallback(
+    async (nextQuestId: string) => {
+      optionsRequest.current?.controller.abort();
+      if (!nextQuestId) {
+        optionsRequest.current = null;
+        setOptions(null);
+        setLoadingOptions(false);
         return;
       }
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : "Could not load assignment options.",
-      );
-    } finally {
-      if (optionsRequest.current?.sequence === sequence) {
-        setLoadingOptions(false);
+      const sequence = (optionsRequest.current?.sequence ?? 0) + 1;
+      const controller = new AbortController();
+      optionsRequest.current = { sequence, controller };
+      setLoadingOptions(true);
+      setError("");
+      try {
+        const result = await apiJson<{ options: AssignmentOptions }>(
+          `/api/quests/${encodeURIComponent(nextQuestId)}/runs`,
+          { signal: controller.signal },
+        );
+        if (optionsRequest.current?.sequence !== sequence) return;
+        setOptions(result.options);
+        setItemIds((current) =>
+          current.filter((id) =>
+            result.options.items.some((item) => item.id === id),
+          ),
+        );
+        setAgentId((current) =>
+          result.options.agents.some((agent) => agent.id === current)
+            ? current
+            : (result.options.agents[0]?.id ?? ""),
+        );
+        if (freshAssignment && !goalEdited.current) {
+          setGoal(result.options.quest.title);
+        }
+      } catch (failure) {
+        if (failure instanceof DOMException && failure.name === "AbortError") {
+          return;
+        }
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : "Could not load assignment options.",
+        );
+      } finally {
+        if (optionsRequest.current?.sequence === sequence) {
+          setLoadingOptions(false);
+        }
       }
-    }
-  }, []);
+    },
+    [freshAssignment],
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -348,8 +356,11 @@ function AssignmentDialog({
     (harness) => harness.id === CURSOR_HARNESS.id && !harness.available,
   );
   const selectedAgent = options?.agents.find((agent) => agent.id === agentId);
+  const effectiveHarnessId = freshAssignment
+    ? selectedAgent?.defaultHarnessId
+    : harnessId;
   const selectedHarness = options?.harnesses.find(
-    (harness) => harness.id === harnessId,
+    (harness) => harness.id === effectiveHarnessId,
   );
   const selectedItems =
     options?.items.filter((item) => itemIds.includes(item.id)) ?? [];
@@ -371,6 +382,7 @@ function AssignmentDialog({
   const canSubmit = Boolean(
     !loadingOptions &&
     options?.workerAvailable &&
+    !(freshAssignment && options?.disabledReason) &&
     options.quest.id &&
     selectedAgent &&
     hasWriteDraft &&
@@ -396,6 +408,7 @@ function AssignmentDialog({
     if (
       !options ||
       !selectedAgent ||
+      !selectedHarness ||
       !canSubmit ||
       pending ||
       pendingRef.current
@@ -416,7 +429,7 @@ function AssignmentDialog({
       items: selectedItemVersions,
       scenario: effectiveScenario,
       capabilityIds,
-      harnessId,
+      harnessId: selectedHarness.id,
       ...(requiredFeedback && options.priorDraftAvailable
         ? { priorArtifactMode }
         : {}),
@@ -546,14 +559,14 @@ function AssignmentDialog({
                     : "The local runner receives the goal and selected context. You review its draft before accepting it."}
               </p>
             </>
-          ) : (
+          ) : selectedHarness ? (
             <>
               <DemoBadge />
               <p>This is a simulated local run.</p>
             </>
-          )}
+          ) : null}
         </div>
-        {!preflight && quests && (
+        {!preflight && quests && !options && (
           <label className="simulation-field">
             Quest
             <select
@@ -561,6 +574,8 @@ function AssignmentDialog({
               value={questId}
               onChange={(event) => {
                 setQuestId(event.target.value);
+                goalEdited.current = false;
+                setGoal("");
                 setOptions(null);
                 void loadOptions(event.target.value);
               }}
@@ -584,6 +599,7 @@ function AssignmentDialog({
             <div className="simulation-option-banner">
               <strong>{options.quest.title}</strong>
               <span>Quest version {options.quest.version}</span>
+              {selectedHarness && <span>Runner · {selectedHarness.name}</span>}
             </div>
             {!options.workerAvailable && (
               <p className="simulation-notice" role="status">
@@ -591,56 +607,75 @@ function AssignmentDialog({
                 {options.unavailableReason || "runs are paused"}.
               </p>
             )}
-            <label className="simulation-field">
-              Execution harness
-              <select
-                aria-label="Execution harness"
-                value={cursorStatus?.id === harnessId ? "" : harnessId}
-                onChange={(event) => {
-                  const nextId = event.target.value;
-                  setHarnessId(nextId);
-                  const next = options.harnesses.find(
-                    (harness) => harness.id === nextId,
-                  );
-                  if (
-                    !next?.features.simulatedApproval &&
-                    scenario === "approval"
-                  ) {
-                    setScenario("draft");
-                  }
-                }}
-              >
-                {cursorStatus?.id === harnessId && (
-                  <option disabled value="">
-                    Choose an available harness
-                  </option>
-                )}
-                {options.harnesses
-                  .filter((harness) => harness !== cursorStatus)
-                  .map((harness) => (
-                    <option
-                      key={harness.id}
-                      value={harness.id}
-                      disabled={!harness.available}
-                    >
-                      {harness.name}
-                      {harness.available
-                        ? harness.model
-                          ? ` Â· ${harness.model}`
-                          : ""
-                        : " Â· unavailable"}
+            {freshAssignment && options.disabledReason && (
+              <p className="simulation-notice" role="status">
+                {options.disabledReason}
+              </p>
+            )}
+            {!freshAssignment && (
+              <label className="simulation-field">
+                Execution harness
+                <select
+                  aria-label="Execution harness"
+                  value={cursorStatus?.id === harnessId ? "" : harnessId}
+                  onChange={(event) => {
+                    const nextId = event.target.value;
+                    setHarnessId(nextId);
+                    const next = options.harnesses.find(
+                      (harness) => harness.id === nextId,
+                    );
+                    if (
+                      !next?.features.simulatedApproval &&
+                      scenario === "approval"
+                    ) {
+                      setScenario("draft");
+                    }
+                  }}
+                >
+                  {cursorStatus?.id === harnessId && (
+                    <option disabled value="">
+                      Choose an available harness
                     </option>
-                  ))}
-              </select>
-              {selectedHarness &&
-                selectedHarness !== cursorStatus &&
-                !selectedHarness.available && (
-                  <span className="simulation-muted" role="status">
-                    {selectedHarness.reason ?? "This harness is unavailable."}
-                  </span>
-                )}
-            </label>
-            {cursorStatus?.reason && (
+                  )}
+                  {options.harnesses
+                    .filter((harness) => harness !== cursorStatus)
+                    .map((harness) => (
+                      <option
+                        key={harness.id}
+                        value={harness.id}
+                        disabled={!harness.available}
+                      >
+                        {harness.name}
+                        {harness.available
+                          ? harness.model
+                            ? ` Â· ${harness.model}`
+                            : ""
+                          : " Â· unavailable"}
+                      </option>
+                    ))}
+                </select>
+                {selectedHarness &&
+                  selectedHarness !== cursorStatus &&
+                  !selectedHarness.available && (
+                    <span className="simulation-muted" role="status">
+                      {selectedHarness.reason ?? "This harness is unavailable."}
+                    </span>
+                  )}
+              </label>
+            )}
+            {freshAssignment &&
+              selectedHarness &&
+              !selectedHarness.available && (
+                <p className="simulation-notice" role="status">
+                  {selectedHarness.reason ?? "This harness is unavailable."}
+                </p>
+              )}
+            {freshAssignment && selectedAgent && !selectedHarness && (
+              <p className="simulation-notice" role="status">
+                This companion&apos;s default harness is unavailable.
+              </p>
+            )}
+            {!freshAssignment && cursorStatus?.reason && (
               <details className="simulation-muted">
                 <summary>Runner diagnostics</summary>
                 <p>{cursorStatus.reason}</p>
@@ -652,7 +687,10 @@ function AssignmentDialog({
                 id="simulation-goal"
                 autoFocus={Boolean(options)}
                 value={goal}
-                onChange={(event) => setGoal(event.target.value)}
+                onChange={(event) => {
+                  goalEdited.current = true;
+                  setGoal(event.target.value);
+                }}
                 rows={3}
                 required
                 placeholder="Describe the result this run should draft"
@@ -705,57 +743,63 @@ function AssignmentDialog({
                 </p>
               </fieldset>
             )}
-            <label className="simulation-check">
-              <input
-                type="checkbox"
-                checked={includeQuestNotes}
-                onChange={(event) => setIncludeQuestNotes(event.target.checked)}
-              />{" "}
-              Include quest notes
-            </label>
-            {includeQuestNotes && options.quest.notes && (
+            {!freshAssignment && (
+              <label className="simulation-check">
+                <input
+                  type="checkbox"
+                  checked={includeQuestNotes}
+                  onChange={(event) =>
+                    setIncludeQuestNotes(event.target.checked)
+                  }
+                />{" "}
+                Include quest notes
+              </label>
+            )}
+            {!freshAssignment && includeQuestNotes && options.quest.notes && (
               <div className="simulation-context-preview">
                 <strong>Quest notes included exactly as saved</strong>
                 <pre>{options.quest.notes}</pre>
               </div>
             )}
-            <fieldset className="simulation-fieldset">
-              <legend>
-                Library context <span>(optional Â· up to 5)</span>
-              </legend>
-              {options.items.length ? (
-                options.items.map((item) => (
-                  <label className="simulation-check" key={item.id}>
-                    <input
-                      type="checkbox"
-                      checked={itemIds.includes(item.id)}
-                      onChange={() => toggleItem(item.id)}
-                      disabled={
-                        !itemIds.includes(item.id) && itemIds.length >= 5
-                      }
-                    />{" "}
-                    <span>{item.title}</span>
-                  </label>
-                ))
-              ) : (
-                <p className="simulation-muted">
-                  No library context available.
-                </p>
-              )}
-              {selectedItems.length > 0 && (
-                <div className="simulation-context-preview">
-                  <strong>
-                    Selected library context Â· {selectedItems.length}/5
-                  </strong>
-                  {selectedItems.map((item) => (
-                    <div key={item.id}>
+            {!freshAssignment && (
+              <fieldset className="simulation-fieldset">
+                <legend>
+                  Library context <span>(optional Â· up to 5)</span>
+                </legend>
+                {options.items.length ? (
+                  options.items.map((item) => (
+                    <label className="simulation-check" key={item.id}>
+                      <input
+                        type="checkbox"
+                        checked={itemIds.includes(item.id)}
+                        onChange={() => toggleItem(item.id)}
+                        disabled={
+                          !itemIds.includes(item.id) && itemIds.length >= 5
+                        }
+                      />{" "}
                       <span>{item.title}</span>
-                      <pre>{item.body}</pre>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </fieldset>
+                    </label>
+                  ))
+                ) : (
+                  <p className="simulation-muted">
+                    No library context available.
+                  </p>
+                )}
+                {selectedItems.length > 0 && (
+                  <div className="simulation-context-preview">
+                    <strong>
+                      Selected library context Â· {selectedItems.length}/5
+                    </strong>
+                    {selectedItems.map((item) => (
+                      <div key={item.id}>
+                        <span>{item.title}</span>
+                        <pre>{item.body}</pre>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </fieldset>
+            )}
             <label className="simulation-field">
               Companion
               <select
@@ -766,7 +810,7 @@ function AssignmentDialog({
                 <option value="">Choose a companion</option>
                 {options.agents.map((agent) => (
                   <option key={agent.id} value={agent.id}>
-                    {agent.name} Â· v{agent.version}
+                    {agent.name} · v{agent.version}
                   </option>
                 ))}
               </select>
@@ -785,21 +829,22 @@ function AssignmentDialog({
                 )}
               </fieldset>
             )}
-            {selectedHarness?.features.simulatedApproval && (
-              <label className="simulation-field">
-                Scenario
-                <select
-                  aria-label="Scenario"
-                  value={scenario}
-                  onChange={(event) =>
-                    setScenario(event.target.value as "draft" | "approval")
-                  }
-                >
-                  <option value="draft">Draft only</option>
-                  <option value="approval">Draft + simulated approval</option>
-                </select>
-              </label>
-            )}
+            {!freshAssignment &&
+              selectedHarness?.features.simulatedApproval && (
+                <label className="simulation-field">
+                  Scenario
+                  <select
+                    aria-label="Scenario"
+                    value={scenario}
+                    onChange={(event) =>
+                      setScenario(event.target.value as "draft" | "approval")
+                    }
+                  >
+                    <option value="draft">Draft only</option>
+                    <option value="approval">Draft + simulated approval</option>
+                  </select>
+                </label>
+              )}
             {!hasWriteDraft && (
               <p className="simulation-notice" role="status">
                 This companion cannot start a run because Draft writing is not

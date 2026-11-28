@@ -71,9 +71,7 @@ test.describe("M5 durable capture shell", () => {
     await page.route("**/api/library", (route) => route.abort());
     const draft =
       "https://example.test/a?one=1&two=2\nremember this exact line";
-    await page
-      .getByRole("combobox", { name: "Type", exact: true })
-      .selectOption("note");
+    await page.getByRole("radio", { name: "Note", exact: true }).check();
     await page.locator("#capture-input").fill(draft);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
@@ -117,9 +115,7 @@ test.describe("M5 durable capture shell", () => {
       .first()
       .click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
-    await dialog
-      .getByRole("combobox", { name: "Type", exact: true })
-      .selectOption("note");
+    await dialog.getByRole("radio", { name: "Note", exact: true }).check();
     await dialog.locator("#capture-input").fill("a queued draft");
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
@@ -218,9 +214,7 @@ test.describe("M5 durable capture shell", () => {
       .first()
       .click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
-    await dialog
-      .getByRole("combobox", { name: "Type", exact: true })
-      .selectOption("note");
+    await dialog.getByRole("radio", { name: "Note", exact: true }).check();
     await dialog.locator("#capture-input").fill("warmup");
     await expect(
       dialog.getByRole("button", { name: "Save", exact: true }),
@@ -238,8 +232,8 @@ test.describe("M5 durable capture shell", () => {
       offlineDialog.getByRole("button", { name: "Save", exact: true }),
     ).toBeVisible();
     await offlineDialog
-      .getByRole("combobox", { name: "Type", exact: true })
-      .selectOption("note");
+      .getByRole("radio", { name: "Note", exact: true })
+      .check();
     await offlineDialog.locator("#capture-input").fill("typed while offline");
     await offlineDialog
       .getByRole("button", { name: "Save", exact: true })
@@ -271,8 +265,8 @@ test.describe("M5 durable capture shell", () => {
       await expect(
         page
           .getByRole("dialog", { name: "Quick capture" })
-          .getByRole("combobox", { name: "Type", exact: true }),
-      ).toHaveValue("task");
+          .getByRole("radio", { name: "Task", exact: true }),
+      ).toBeChecked();
     } finally {
       await context.setOffline(false);
     }

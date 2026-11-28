@@ -10,7 +10,7 @@ Momentum opens on Hideout. Use the desktop sidebar or the phone and tablet botto
 
 ## App-wide design rules
 
-Quick Capture starts with a Type picker. A fresh generic capture opens as Scratch.
+Quick Capture starts with selectable type buttons. A fresh generic capture opens as Scratch.
 Show text and optional context for Scratch, Note, and Review, and a title or name
 plus optional details for Task, Quest, and Project. Tasks and Quests may include a
 project. Keep Save and Cancel reachable while typing. Cancel, Escape, and Back
@@ -37,7 +37,7 @@ preserve the unfinished draft, including its selected type and project.
 
 - Quests opens on the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, icon-only Board/List switch, and expand or collapse action share one row. Projects and quests appear in the Tasks tree when they contain a Task. The Quests view opens with collapsed groups and shows their Tasks on expansion. The Projects view groups searchable, collapsible project trees by area. Lavender Project rows, blue subproject rows, gold Quest rows, and mint Task rows reinforce the hierarchy alongside indentation and disclosure icons. Task rows offer Add to this week and reversible Archive. Tasks, Quests, and Projects have their own addressable views and display their titles in the top bar. Capture creates new work. Project areas, templates, and recurrence are available under Planning tools.
 
-- Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button.
+- Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button. Project areas start expanded and can be collapsed independently. Search reveals matching areas and projects while preserving the list's collapse state.
 - Tasks, Quests, and Projects share compact list rows, an icon-only List/Board switch, and the same card design. Task cards are grouped by status, Quest cards by member progress, and Project cards by project state. Project search works in both views. All three open in List.
 - Task details show notes, estimate, links, prerequisites, runs, and approval state. The quest detail shows member tasks and progress. A task may have its own project or no project independently of its quest.
 - Agent delegation always displays **actual** capabilities and the execution scope before start.
@@ -52,7 +52,7 @@ preserve the unfinished draft, including its selected type and project.
 - Distinct original character images, readable names and statuses. Status: Available, Queued, Working, Needs review, Blocked, Paused, Failed, Completed.
 - Recruitment enables a profile; it never implicitly provisions external provider access.
 - Character detail: role, purpose, active quest, prior runs, loadout, whether agent is connected and available.
-- Assign button from both task detail and crew page.
+- Set the default harness on the companion's Crew profile. New assignments show Companion and Goal once the target is known. Goal starts with the task title. Review the effective harness and scope before confirming.
 
 ## Workshop
 

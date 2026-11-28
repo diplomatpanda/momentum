@@ -48,8 +48,8 @@ test.describe("quick capture draft recovery", () => {
       .toEqual([9, 21]);
     await page
       .getByRole("dialog", { name: "Quick capture" })
-      .getByLabel("Type")
-      .selectOption("note");
+      .getByRole("radio", { name: "Note", exact: true })
+      .check();
     await page
       .getByRole("dialog", { name: "Quick capture" })
       .getByRole("button", { name: "Save", exact: true })
@@ -136,7 +136,7 @@ test("a late save acknowledgement protects a newer draft in another tab", async 
     .click();
   const input = page.getByLabel("Text or URL");
   await input.fill("First note");
-  await page.getByLabel("Type").selectOption("note");
+  await page.getByRole("radio", { name: "Note", exact: true }).check();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await pending;
   await newerInput.fill("Second unfinished note");
@@ -189,7 +189,7 @@ for (const [width, height, shortHeight] of [
         editor.getByRole("button", { name: "Details", exact: true }),
       ).toHaveCount(0);
       const save = editor.getByRole("button", { name: "Save", exact: true });
-      await editor.getByLabel("Type").selectOption("note");
+      await editor.getByRole("radio", { name: "Note", exact: true }).check();
       await expect
         .poll(() =>
           save.evaluate((node) => {

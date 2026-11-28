@@ -394,6 +394,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   GENERATED_COLLECTION_MIGRATION,
   "0054_task_archive",
   "0055_weekly_rollover",
+  "0056_companion_default_harness",
 ]);
 
 async function sourceRevision(tx) {
@@ -402,6 +403,7 @@ async function sourceRevision(tx) {
     taskPlanning,
     taskArchive,
     weeklyRollover,
+    companionHarness,
   } = splitReviewedImportMigrations(
     (await tx`SELECT id FROM schema_migrations ORDER BY id`).map(
       ({ id }) => id,
@@ -439,6 +441,7 @@ async function sourceRevision(tx) {
     taskPlanning,
     taskArchive,
     weeklyRollover,
+    companionHarness,
   };
 }
 

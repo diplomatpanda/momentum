@@ -82,7 +82,7 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
             >
               <span>
                 {agent.connectionStatus === "available"
-                  ? "Local runner available"
+                  ? "Runner available"
                   : "Disconnected"}
               </span>
               <span>

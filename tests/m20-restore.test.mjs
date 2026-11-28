@@ -62,6 +62,8 @@ async function removeTaskPlanningSchema(sql) {
 // restore fixtures must remove the later HQ suffix before asserting an exact
 // pre-HQ migration set; otherwise a 0019/0025 target is really a mixed schema.
 async function removeHqSchema(sql) {
+  await sql`ALTER TABLE agents DROP COLUMN IF EXISTS default_harness_id`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0056_companion_default_harness'`;
   await sql`DROP TABLE IF EXISTS weekly_rollover_receipts`;
   await sql`DELETE FROM schema_migrations WHERE id = '0055_weekly_rollover'`;
   await sql`ALTER TABLE quests DROP COLUMN IF EXISTS archived_at`;

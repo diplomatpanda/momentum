@@ -1021,6 +1021,18 @@ a.workspace-tree-title {
   overflow-wrap: anywhere;
 }
 
+.workspace-tree-area {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workspace-tree-area a {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+
 .workspace-tree-context {
   color: var(--muted);
   font-size: 0.8125rem;
@@ -1578,8 +1590,14 @@ ul.task-tree-list,
 }
 
 .workspace-task-controls .view-toggle button {
+  display: inline-grid;
+  place-items: center;
   min-width: 44px;
   min-height: 44px;
+}
+
+.workspace-task-controls .view-toggle button > svg {
+  display: block;
 }
 
 .task-tree-expand {

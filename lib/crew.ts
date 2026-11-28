@@ -18,6 +18,9 @@ export type AgentProfile = {
   purpose: string;
   instructions: string;
   specialties: string[];
+  defaultHarnessId: string;
+  defaultHarnessAvailable: boolean;
+  defaultHarnessReason: string;
   enabled: boolean;
   version: number;
   createdAt: string;
@@ -30,6 +33,8 @@ export type AgentProfile = {
 };
 
 export const disconnectedAgentStatus = {
+  defaultHarnessAvailable: false,
+  defaultHarnessReason: "The worker is unavailable.",
   connectionStatus: "disconnected" as const,
   connectionReason: "No provider is connected.",
   simulationAvailable: false as const,

@@ -4,7 +4,8 @@ import { Avatar } from "../../../components/art";
 import { CrewSimulationAssignment } from "../../../components/simulation-run";
 import { SimulationHistory } from "../../../components/simulation-history";
 import { WorkshopButton } from "../../../components/workshop-button";
-import { getAgent } from "../../../lib/db/crew";
+import { CompanionHarnessSetting } from "../../../components/companion-harness-setting";
+import { getAgent, getCompanionHarnessChoices } from "../../../lib/db/crew";
 import { getAssignmentQuests, getCompanionRuns } from "../../../lib/db/runs";
 import { isItemId } from "../../../lib/db/http";
 
@@ -21,11 +22,13 @@ export default async function CrewProfilePage({
   let agent;
   let runs;
   let quests;
+  let harnessChoices;
   try {
-    [agent, runs, quests] = await Promise.all([
+    [agent, runs, quests, harnessChoices] = await Promise.all([
       getAgent(id),
       getCompanionRuns(id),
       getAssignmentQuests(),
+      getCompanionHarnessChoices(),
     ]);
   } catch {
     return (
@@ -52,12 +55,6 @@ export default async function CrewProfilePage({
       </div>
       <div className="record-meta crew-profile-meta">
         <span className="status-pill status-purple">
-          <span className="status-dot" />
-          {agent.connectionStatus === "available"
-            ? "Local runner available"
-            : "Disconnected"}
-        </span>
-        <span className="status-pill status-purple">
           {agent.simulationAvailable
             ? "Simulation available"
             : "Simulation unavailable"}
@@ -82,9 +79,8 @@ export default async function CrewProfilePage({
         <h2>Instructions</h2>
         <p>{agent.instructions}</p>
         <h2>Availability</h2>
-        <p>
-          {agent.connectionReason} {agent.simulationReason}
-        </p>
+        {!agent.simulationAvailable && <p>{agent.simulationReason}</p>}
+        <CompanionHarnessSetting agent={agent} choices={harnessChoices} />
         <div className="section-title">
           <h2>Runs</h2>
           <Link

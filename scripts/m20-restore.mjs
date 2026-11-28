@@ -1005,6 +1005,7 @@ export async function assertDisposableDestination(
     hqMigration: hasHqSchema,
     taskArchive: hasTaskArchive,
     weeklyRollover: hasWeeklyRollover,
+    companionHarness: hasCompanionHarness,
   } = splitReviewedImportMigrations(migrationLedger);
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
@@ -1020,7 +1021,10 @@ export async function assertDisposableDestination(
     hasHqSchema &&
     canonicalJson(
       (() => {
-        const trailing = (hasTaskArchive ? 1 : 0) + (hasWeeklyRollover ? 1 : 0);
+        const trailing =
+          (hasTaskArchive ? 1 : 0) +
+          (hasWeeklyRollover ? 1 : 0) +
+          (hasCompanionHarness ? 1 : 0);
         return trailing
           ? migrationLedger.slice(-HQ_MIGRATIONS.length - trailing, -trailing)
           : migrationLedger.slice(-HQ_MIGRATIONS.length);
@@ -1050,6 +1054,16 @@ export async function assertDisposableDestination(
     `;
     if (rolloverColumns.length !== 6)
       throw new Error("Weekly rollover receipt schema is incomplete");
+  }
+  if (hasCompanionHarness) {
+    const [harnessColumn] = await tx`
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='agents'
+        AND column_name='default_harness_id' AND data_type='text'
+        AND is_nullable='NO' AND column_default LIKE '%opencode-go%'
+    `;
+    if (!harnessColumn)
+      throw new Error("Companion harness schema is incomplete");
   }
   const coreMigrations =
     canonicalJson(baseMigrationIds) === canonicalJson(EXPECTED_CORE_MIGRATIONS);

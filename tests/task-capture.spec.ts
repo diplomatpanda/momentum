@@ -32,8 +32,8 @@ async function openTaskCapture(page: Page) {
   const dialog = page.getByRole("dialog", { name: "Quick capture" });
   await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByRole("combobox", { name: "Type", exact: true }),
-  ).toHaveValue("task");
+    dialog.getByRole("radio", { name: "Task", exact: true }),
+  ).toBeChecked();
 }
 
 async function taskRows(page: Page) {

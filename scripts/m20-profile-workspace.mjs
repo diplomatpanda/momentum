@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
  */
 
 export const WORKSPACE_PROFILE_ID = "momentum.workspace";
-export const WORKSPACE_PROFILE_VERSION = 2;
+export const WORKSPACE_PROFILE_VERSION = 3;
 
 const uuid = "uuid";
 const owner = "owner";
@@ -427,6 +427,7 @@ export const workspaceProfiles = [
       purpose: text,
       instructions: text,
       specialties: textArray,
+      default_harness_id: text,
       enabled: bool,
       version: int,
       created_at: timestamp,

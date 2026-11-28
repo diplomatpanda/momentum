@@ -429,7 +429,7 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Submit while the Library is offline",
         async () => {
-          await page.getByLabel("Type").selectOption("note");
+          await page.getByRole("radio", { name: "Note", exact: true }).check();
           await page.getByRole("button", { name: "Save", exact: true }).click();
           await expect(
             page

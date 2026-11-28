@@ -148,7 +148,7 @@ async function assignmentOptions(
 ): Promise<AssignmentOptions> {
   const [agents, items, { workerAvailable, harnesses }, [eligibility]] =
     await Promise.all([
-      sql`SELECT a.id,a.name,a.version,
+      sql`SELECT a.id,a.name,a.version,a.default_harness_id,
       ARRAY(SELECT g.capability_id FROM agent_grants g WHERE g.agent_id=a.id AND g.enabled
         AND g.capability_id IN ('read_library','write_draft') ORDER BY g.capability_id) AS capabilities
       FROM agents a WHERE a.owner_key='local' AND a.template_id <> 'movement' AND a.enabled ORDER BY a.name,a.id`,
@@ -172,6 +172,7 @@ async function assignmentOptions(
       id: String(agent.id),
       name: String(agent.name),
       version: Number(agent.version),
+      defaultHarnessId: String(agent.default_harness_id),
       capabilityIds: agent.capabilities as CapabilityId[],
     })),
     items,

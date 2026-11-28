@@ -26,6 +26,12 @@ test("crew migration is ready and lists stable profile templates", async ({
         typeof agent.simulationAvailable === "boolean",
     ),
   ).toBe(true);
+  expect(agents).toContainEqual(
+    expect.objectContaining({
+      templateId: "pip",
+      defaultHarnessId: "opencode-go",
+    }),
+  );
 });
 
 test("recruitment uses optimistic versions and persists on reload", async ({

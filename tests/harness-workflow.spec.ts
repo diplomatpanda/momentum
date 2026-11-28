@@ -31,7 +31,7 @@ async function setGrant(
   expect(response.status()).toBe(200);
 }
 
-test("OpenCode drafts from selected sources, preserves revisions, and waits for acceptance", async ({
+test("OpenCode drafts, preserves revisions, and waits for acceptance", async ({
   baseURL,
   request,
   browser,
@@ -48,6 +48,7 @@ test("OpenCode drafts from selected sources, preserves revisions, and waits for 
     agents: AgentProfile[];
   };
   const scout = agents.find(({ templateId }) => templateId === "scout")!;
+  const initialHarness = scout.defaultHarnessId;
   const initial = await grants(request, scout.id);
   const phone = await browser.newContext({
     ...devices["Pixel 7"],
@@ -59,6 +60,15 @@ test("OpenCode drafts from selected sources, preserves revisions, and waits for 
   try {
     await setGrant(request, scout.id, "write_draft", true);
     await setGrant(request, scout.id, "read_library", false);
+    const currentScout = await (
+      await request.get(`/api/crew/${scout.id}`)
+    ).json();
+    await request.patch(`/api/crew/${scout.id}`, {
+      data: {
+        version: currentScout.agent.version,
+        defaultHarnessId: "opencode",
+      },
+    });
     const projectResponse = await request.post("/api/projects", {
       data: {
         requestId: crypto.randomUUID(),
@@ -133,8 +143,9 @@ test("OpenCode drafts from selected sources, preserves revisions, and waits for 
       name: "Assign quest",
       exact: true,
     });
-    await dialog.getByLabel("Execution harness").selectOption("opencode");
-    await expect(dialog.getByText("OpenCode", { exact: true })).toBeVisible();
+    await expect(
+      dialog.getByText("OpenCode", { exact: true }).first(),
+    ).toBeVisible();
     await expect(
       dialog.getByText("Simulated demo", { exact: true }),
     ).toHaveCount(0);
@@ -142,13 +153,10 @@ test("OpenCode drafts from selected sources, preserves revisions, and waits for 
     await dialog
       .getByRole("combobox", { name: "Companion", exact: true })
       .selectOption(scout.id);
-    await dialog
-      .getByRole("checkbox", { name: item.title, exact: true })
-      .check();
+    await expect(dialog.getByLabel("Execution harness")).toHaveCount(0);
     await expect(
-      dialog.getByRole("option", { name: /simulated approval/i }),
+      dialog.getByRole("group", { name: /library context/i }),
     ).toHaveCount(0);
-    await expect(dialog.getByLabel("Scenario")).toHaveCount(0);
     await dialog.getByRole("button", { name: "Review assignment" }).click();
     await expect(
       dialog.getByRole("heading", { name: "Review assignment" }),
@@ -190,8 +198,8 @@ test("OpenCode drafts from selected sources, preserves revisions, and waits for 
       reviewState: "pending",
     });
     expect(completed.run.nativeSessionId).toMatch(/^ses/);
-    expect(completed.run.scope.items[0].id).toBe(item.id);
-    expect(completed.artifact?.body).toMatch(/\b12\b/);
+    expect(completed.run.scope.items).toHaveLength(0);
+    expect(completed.artifact?.body).toBeTruthy();
     expect(
       completed.events.filter(({ type }) => type === "harness_finished"),
     ).toHaveLength(1);
@@ -248,6 +256,11 @@ test("OpenCode drafts from selected sources, preserves revisions, and waits for 
     ).toBe(true);
   } finally {
     await phone.close();
+    const { agent } = await (await request.get(`/api/crew/${scout.id}`)).json();
+    if (agent.defaultHarnessId !== initialHarness)
+      await request.patch(`/api/crew/${scout.id}`, {
+        data: { version: agent.version, defaultHarnessId: initialHarness },
+      });
     for (const id of ["write_draft", "read_library"])
       await setGrant(request, scout.id, id, initial.requested.includes(id));
   }

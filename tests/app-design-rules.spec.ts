@@ -19,7 +19,7 @@ test("Quick Capture keeps recovery actions after success feedback", async ({
   await dialog
     .getByLabel("Text or URL")
     .fill(`Synthetic capture with recovery ${crypto.randomUUID()}`);
-  await dialog.getByLabel("Type").selectOption("note");
+  await dialog.getByRole("radio", { name: "Note", exact: true }).check();
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   const toast = page.locator(".success-toast");
   const receipt = page.getByRole("link", { name: "Open saved item" });
@@ -195,6 +195,39 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   await expect(
     page.getByRole("region", { name: "Weekly list", exact: true }),
   ).toBeVisible();
+});
+
+test("centers Board and List icons in each workspace view", async ({
+  baseURL,
+  page,
+}) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) || !process.env.TEST_DATABASE_URL,
+    "Use a disposable workspace.",
+  );
+  const views = [
+    ["/quests", "Task view"],
+    ["/quests?view=quests", "Quest view"],
+    ["/quests?view=projects", "Project view"],
+  ];
+  for (const [path, group] of views) {
+    await page.goto(path);
+    const controls = page.getByRole("group", { name: group, exact: true });
+    for (const label of ["Board", "List"]) {
+      const button = controls.getByRole("button", { name: label, exact: true });
+      await expect(button).toBeVisible();
+      const target = (await button.boundingBox())!;
+      const icon = (await button.locator("svg").boundingBox())!;
+      expect(target.width).toBeGreaterThanOrEqual(44);
+      expect(target.height).toBeGreaterThanOrEqual(44);
+      expect(
+        Math.abs(target.x + target.width / 2 - icon.x - icon.width / 2),
+      ).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(target.y + target.height / 2 - icon.y - icon.height / 2),
+      ).toBeLessThanOrEqual(1);
+    }
+  }
 });
 
 test("Hideout leads with actionable weekly work", async ({ baseURL, page }) => {

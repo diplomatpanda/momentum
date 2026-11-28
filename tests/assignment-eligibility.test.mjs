@@ -17,6 +17,7 @@ async function importDal(databaseUrl) {
   });
   try {
     return {
+      crew: await jiti.import("../lib/db/crew.ts"),
       runs: await jiti.import("../lib/db/runs.ts"),
       workspace: await jiti.import("../lib/db/workspace.ts"),
       restore() {
@@ -85,6 +86,20 @@ test(
 
           assert.equal((await readOptions()).disabledReason, undefined);
           assert.ok((await assignmentIds()).includes(questId));
+          const assignmentProfile = async () =>
+            (await readOptions()).agents.find((agent) => agent.id === agentId);
+          assert.equal(
+            (await assignmentProfile()).defaultHarnessId,
+            "opencode-go",
+          );
+          const savedHarness = await loaded.crew.updateAgentSettings(agentId, {
+            version: 1,
+            defaultHarnessId: "mock",
+          });
+          assert.equal(savedHarness.conflict, false);
+          assert.equal(savedHarness.agent.defaultHarnessId, "mock");
+          assert.equal((await assignmentProfile()).defaultHarnessId, "mock");
+          assert.equal((await assignmentProfile()).version, 2);
 
           await sql`
           INSERT INTO agent_runs

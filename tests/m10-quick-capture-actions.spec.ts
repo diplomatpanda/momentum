@@ -108,7 +108,12 @@ test("Quick Capture is compact, explicit, and accessible at phone widths", async
   page,
 }) => {
   const dialog = await openQuickCapture(page);
-  await expect(dialog.getByLabel("Type")).toHaveValue("scratch");
+  await expect(
+    dialog.getByRole("radio", { name: "Scratch", exact: true }),
+  ).toBeChecked();
+  await expect(
+    dialog.getByRole("radio", { name: "Task", exact: true }),
+  ).toBeVisible();
   await expect(dialog.getByLabel("Text or URL")).toBeFocused();
   await expect(dialog.getByLabel("Context (optional)")).toBeVisible();
   await expect(
@@ -124,18 +129,21 @@ test("Quick Capture is compact, explicit, and accessible at phone widths", async
     dialog.getByRole("button", { name: "Cancel", exact: true }),
   ).toBeVisible();
 
-  await dialog.getByLabel("Type").selectOption("task");
+  await dialog.getByRole("radio", { name: "Task", exact: true }).check();
+  await expect(
+    dialog.getByRole("radio", { name: "Task", exact: true }),
+  ).toBeChecked();
   await expect(dialog.getByLabel("Title")).toBeVisible();
   await expect(dialog.getByLabel("Notes (optional)")).toBeVisible();
   await expect(dialog.getByLabel("Project (optional)")).toBeVisible();
   await expect(dialog.getByLabel("Text or URL")).toHaveCount(0);
 
-  await dialog.getByLabel("Type").selectOption("project");
+  await dialog.getByRole("radio", { name: "Project", exact: true }).check();
   await expect(dialog.getByLabel("Name")).toBeVisible();
   await expect(dialog.getByLabel("Description (optional)")).toBeVisible();
   await expect(dialog.getByLabel("Title")).toHaveCount(0);
 
-  await dialog.getByLabel("Type").selectOption("review");
+  await dialog.getByRole("radio", { name: "Review", exact: true }).check();
   await expect(dialog.getByLabel("Text or URL")).toBeVisible();
   await expect(dialog.getByLabel("Context (optional)")).toBeVisible();
 
@@ -207,7 +215,7 @@ test("each Quick Capture action freezes its type and payload", async ({
     const dialog = await openQuickCapture(page);
     const title = "Ship the compact capture";
     const body = `${title}\nKeep it small`;
-    await dialog.getByLabel("Type").selectOption(action.toLowerCase());
+    await dialog.getByRole("radio", { name: action, exact: true }).check();
     if (action === "Task" || action === "Quest") {
       await dialog.getByLabel("Title").fill(title);
       await dialog.getByLabel("Notes (optional)").fill("Keep it small");
@@ -274,7 +282,7 @@ test("task and quest captures can link an optional project", async ({
 
   for (const action of ["Task", "Quest"] as const) {
     const dialog = await openQuickCapture(page);
-    await dialog.getByLabel("Type").selectOption(action.toLowerCase());
+    await dialog.getByRole("radio", { name: action, exact: true }).check();
     await dialog.getByLabel("Title").fill(`Linked ${action.toLowerCase()}`);
     await dialog.getByLabel("Project (optional)").selectOption("project-1");
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
@@ -292,13 +300,17 @@ test("legacy task and review capture preferences select their type", async ({
 }) => {
   await page.goto("/?capture=task");
   await expect(
-    page.getByRole("dialog", { name: "Quick capture" }).getByLabel("Type"),
-  ).toHaveValue("task");
+    page
+      .getByRole("dialog", { name: "Quick capture" })
+      .getByRole("radio", { name: "Task", exact: true }),
+  ).toBeChecked();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.goto("/?capture=review");
   await expect(
-    page.getByRole("dialog", { name: "Quick capture" }).getByLabel("Type"),
-  ).toHaveValue("review");
+    page
+      .getByRole("dialog", { name: "Quick capture" })
+      .getByRole("radio", { name: "Review", exact: true }),
+  ).toBeChecked();
 });
 
 test("linked capture recovery preserves the project and assigns a new request ID", async ({
@@ -346,7 +358,7 @@ test("linked capture recovery preserves the project and assigns a new request ID
   });
 
   const dialog = await openQuickCapture(page);
-  await dialog.getByLabel("Type").selectOption("quest");
+  await dialog.getByRole("radio", { name: "Quest", exact: true }).check();
   await dialog.getByLabel("Title").fill("Recover this linked quest");
   await dialog
     .getByLabel("Project (optional)")
@@ -365,7 +377,9 @@ test("linked capture recovery preserves the project and assigns a new request ID
   await expect(dialog).toBeHidden();
   await page.reload();
   const recovered = await openQuickCapture(page);
-  await expect(recovered.getByLabel("Type")).toHaveValue("quest");
+  await expect(
+    recovered.getByRole("radio", { name: "Quest", exact: true }),
+  ).toBeChecked();
   await expect(recovered.getByLabel("Title")).toHaveValue(
     "Recover this linked quest",
   );
