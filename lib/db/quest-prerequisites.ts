@@ -6,6 +6,8 @@ type Tx = ReturnType<typeof getDb>["sql"];
 type Row = Record<string, unknown>;
 
 export type QuestPrerequisiteEdge = QuestPrerequisite & {
+  /** The prerequisite remains visible in history, but cannot be acted on. */
+  prerequisiteArchived: boolean;
   removedAt: string | null;
   removeRequestId: string | null;
 };
@@ -22,6 +24,7 @@ function edge(row: Row): QuestPrerequisiteEdge {
     prerequisiteStatus: String(
       row.prerequisite_status,
     ) as QuestPrerequisite["prerequisiteStatus"],
+    prerequisiteArchived: row.prerequisite_archived_at != null,
     version: Number(row.version),
     createdAt: date(row.created_at),
     removedAt: row.removed_at ? date(row.removed_at) : null,
@@ -34,7 +37,8 @@ function edge(row: Row): QuestPrerequisiteEdge {
 const edgeSelect = (tx: Tx) => tx`
   SELECT qp.id,qp.project_id,qp.quest_id,qp.prerequisite_quest_id,qp.version,qp.created_at,
          qp.removed_at,qp.remove_request_id,
-         p.title AS prerequisite_title,p.status AS prerequisite_status
+         p.title AS prerequisite_title,p.status AS prerequisite_status,
+         p.archived_at AS prerequisite_archived_at
   FROM quest_prerequisites qp
   JOIN quests p ON p.id=qp.prerequisite_quest_id AND p.owner_key='local'
 `;
@@ -88,7 +92,7 @@ export async function lockQuestEndpoints(tx: Tx, ids: string[]) {
   const locked = new Map<string, Row>();
   for (const id of [...new Set(ids)].sort()) {
     const rows = await tx`
-      SELECT id,project_id,title,status FROM quests
+      SELECT id,project_id,title,status,archived_at FROM quests
       WHERE id=${id} AND owner_key='local' FOR UPDATE
     `;
     if (!rows[0]) throw new WorkspaceError("Quest not found.", 404);
@@ -170,6 +174,16 @@ export async function addQuestPrerequisiteTx(
     input.questId,
     input.prerequisiteQuestId,
   ]);
+  if (locked.get(input.questId)?.archived_at != null)
+    throw new WorkspaceError(
+      "Restore the task before editing prerequisite links.",
+      409,
+    );
+  if (locked.get(input.prerequisiteQuestId)?.archived_at != null)
+    throw new WorkspaceError(
+      "Restore the prerequisite task before linking it.",
+      409,
+    );
   const projectIds = [input.questId, input.prerequisiteQuestId]
     .map((id) => projectForEndpoint(locked, id))
     .filter((id): id is string => Boolean(id));

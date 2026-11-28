@@ -394,6 +394,7 @@ test(
           "0051_hq_migration",
           "0052_hq_graph",
           "0053_weekly_movement_review_bridge",
+          "0054_task_archive",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

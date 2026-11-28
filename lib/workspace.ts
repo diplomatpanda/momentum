@@ -68,6 +68,10 @@ export type Project = {
 export type Task = {
   id: string;
   projectId: string | null;
+  /** Optional for compatibility with pre-archive API fixtures. */
+  questGroupId?: string | null;
+  /** Null for active tasks; set when a task is reversibly archived. */
+  archivedAt?: string | null;
   sourceItemId: string | null;
   activeRunId?: string;
   title: string;
@@ -114,6 +118,7 @@ export type QuestPrerequisite = {
   prerequisiteQuestId: string;
   prerequisiteTitle: string;
   prerequisiteStatus: QuestStatus;
+  prerequisiteArchived?: boolean;
   version: number;
   createdAt: string;
 };
@@ -139,6 +144,8 @@ export type Workspace = {
   projects: Project[];
   quests: Quest[];
   areas?: ProjectArea[];
+  /** Populated only when getWorkspace({ includeArchivedTasks: true }) is used. */
+  archivedTasks?: Quest[];
 };
 export type ProjectView = {
   project: Project;

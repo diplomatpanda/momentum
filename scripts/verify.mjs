@@ -75,6 +75,7 @@ async function integrationChecks() {
         "--experimental-strip-types",
         "--test",
         "tests/project-hierarchy.test.mjs",
+        "tests/assignment-eligibility.test.mjs",
         "tests/weekly-work-context.test.mjs",
         "tests/weekly-note-review-db.test.mjs",
         "tests/hq-migration-db.test.mjs",

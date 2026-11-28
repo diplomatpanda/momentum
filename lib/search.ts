@@ -59,9 +59,12 @@ export async function searchWorkspace({
     type !== "all" && type !== "task"
       ? []
       : sql<WorkspaceSearchResult[]>`
-      SELECT q.id, q.title, CASE WHEN p.state = 'archived' THEN 'archived' ELSE q.status END AS status
+      SELECT q.id, q.title, CASE
+        WHEN q.archived_at IS NOT NULL OR p.state = 'archived' THEN 'archived'
+        ELSE q.status END AS status
       FROM quests q LEFT JOIN projects p ON p.id = q.project_id
-      WHERE q.owner_key = 'local' AND (${includeArchived} OR p.state IS DISTINCT FROM 'archived')
+      WHERE q.owner_key = 'local'
+        AND (${includeArchived} OR (q.archived_at IS NULL AND p.state IS DISTINCT FROM 'archived'))
         AND (strpos(lower(q.title), ${term}) > 0 OR strpos(lower(q.notes), ${term}) > 0
              OR strpos(lower(p.name), ${term}) > 0)
       ORDER BY CASE WHEN lower(q.title) = ${term} THEN 0
@@ -73,7 +76,8 @@ export async function searchWorkspace({
       : sql<WorkspaceSearchResult[]>`
       SELECT g.id, g.title, CASE
         WHEN p.state = 'archived' THEN 'archived'
-        WHEN count(t.id) > 0 AND bool_and(t.status = 'done') THEN 'done'
+        WHEN count(t.id) FILTER (WHERE t.archived_at IS NULL) > 0
+          AND bool_and(t.status = 'done') FILTER (WHERE t.archived_at IS NULL) THEN 'done'
         ELSE 'open' END AS status
       FROM quest_groups g
       LEFT JOIN projects p ON p.owner_key = g.owner_key AND p.id = g.project_id

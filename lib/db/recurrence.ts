@@ -1017,11 +1017,16 @@ async function readMaterializedInstanceVersion(
 ) {
   if (occurrence.instanceQuestId) {
     const rows = await tx`
-      SELECT version FROM quests
+      SELECT version,archived_at FROM quests
       WHERE owner_key=${OWNER} AND id=${occurrence.instanceQuestId}
     `;
     if (!rows[0])
       throw new WorkspaceError("Materialized quest not found.", 409);
+    if (rows[0].archived_at != null)
+      throw new WorkspaceError(
+        "Restore the materialized task before rescheduling it.",
+        409,
+      );
     return Number(rows[0].version);
   }
   if (occurrence.instanceProjectId) {
@@ -1137,13 +1142,18 @@ async function lockMaterializedQuest(
       400,
     );
   const rows = await tx`
-    SELECT id,project_id,status,version,recurrence_id,
+    SELECT id,project_id,status,version,archived_at,recurrence_id,
            recurrence_occurrence_key,recurrence_generated_request_id
     FROM quests
     WHERE owner_key=${OWNER} AND id=${occurrence.instanceQuestId}
     FOR UPDATE
   `;
   if (!rows[0]) throw new WorkspaceError("Materialized quest not found.", 409);
+  if (rows[0].archived_at != null)
+    throw new WorkspaceError(
+      "Restore the materialized task before rescheduling it.",
+      409,
+    );
   if (
     String(rows[0].recurrence_id) !== occurrence.recurrenceId ||
     String(rows[0].recurrence_occurrence_key) !== occurrence.occurrenceKey ||
@@ -1240,7 +1250,7 @@ async function lockMaterializedProject(
   if (["archived", "done"].includes(String(rows[0].state)))
     throw new WorkspaceError("Materialized target project is closed.", 409);
   const children = await tx`
-    SELECT q.id
+    SELECT q.id,q.archived_at
     FROM quests q
     WHERE q.owner_key=${OWNER} AND (q.project_id=${occurrence.instanceProjectId}
       OR (q.recurrence_id=${occurrence.recurrenceId}
@@ -1248,6 +1258,11 @@ async function lockMaterializedProject(
   `;
   const locked = new Set(lockedQuestIds);
   const childIds = children.map((child) => String(child.id));
+  if (children.some((child) => child.archived_at != null))
+    throw new WorkspaceError(
+      "Restore the materialized project tasks before rescheduling it.",
+      409,
+    );
   if (childIds.some((id) => !locked.has(id)))
     throw new WorkspaceError(
       "The materialized project quests changed. Review again.",

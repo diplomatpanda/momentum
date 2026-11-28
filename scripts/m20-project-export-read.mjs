@@ -395,7 +395,11 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
 ]);
 
 async function sourceRevision(tx) {
-  const { base: applied, taskPlanning } = splitReviewedImportMigrations(
+  const {
+    base: applied,
+    taskPlanning,
+    taskArchive,
+  } = splitReviewedImportMigrations(
     (await tx`SELECT id FROM schema_migrations ORDER BY id`).map(
       ({ id }) => id,
     ),
@@ -427,7 +431,7 @@ async function sourceRevision(tx) {
       "source schema cannot be exported by this profile",
     );
   await hasGalleryOccurrenceSchema(tx);
-  return { revision: Number(latest.slice(0, 4)), taskPlanning };
+  return { revision: Number(latest.slice(0, 4)), taskPlanning, taskArchive };
 }
 
 // The selected M20 profile predates the HQ graph ledger. It can safely carry
@@ -700,7 +704,7 @@ async function assertLaterSourceBoundary(
 
 async function readSnapshot(tx, projectId, ownerKey) {
   await assertHqGraphRecoveryBoundary(tx);
-  const { revision, taskPlanning } = await sourceRevision(tx);
+  const { revision, taskPlanning, taskArchive } = await sourceRevision(tx);
   const projects = await tx`
     SELECT id, owner_key, request_id, name, description, state, archived_from_state,
            last_decision, next_action, to_jsonb(projects)->>'resume_quest_id' AS resume_quest_id,
@@ -732,6 +736,18 @@ async function readSnapshot(tx, projectId, ownerKey) {
     WHERE project_id = ${projectId} AND owner_key = ${ownerKey} ORDER BY id
   `;
   const questIds = idList(quests);
+  if (taskArchive && questIds.length) {
+    const archived = await tx`
+      SELECT id FROM quests
+      WHERE owner_key = ${ownerKey} AND id = ANY(${questIds}::uuid[])
+        AND archived_at IS NOT NULL ORDER BY id
+    `;
+    if (archived.length)
+      throw new UnsupportedReachableStateError(
+        "archived_tasks",
+        idList(archived),
+      );
+  }
   if (taskPlanning) {
     // The selected-project bundle cannot represent mixed weekly entries or
     // relationships outside the selected set. The full database export can.

@@ -28,6 +28,32 @@ test("current HQ migration suffix is accepted while incomplete suffixes fail clo
   ]);
   assert.equal(result.taskPlanning, true);
   assert.equal(result.hqMigration, true);
+  assert.equal(result.taskArchive, undefined);
+  const prior = [
+    "0039_people_followups_privacy",
+    "0040_import_operation_proofs",
+    "0041_reviewed_vault_import",
+    "0042_movement_review",
+    "0043_movement_review_assistant",
+    "0044_project_resume_intent",
+    ...currentSuffix,
+  ];
+  assert.equal(
+    splitReviewedImportMigrations([...prior, "0054_task_archive"]).taskArchive,
+    true,
+  );
+  assert.throws(
+    () =>
+      splitReviewedImportMigrations([
+        ...prior.slice(0, -1),
+        "0054_task_archive",
+      ]),
+    /incomplete or unavailable/,
+  );
+  assert.throws(
+    () => splitReviewedImportMigrations([...prior, "0054_unknown"]),
+    /incomplete or unavailable/,
+  );
   assert.throws(
     () =>
       splitReviewedImportMigrations([

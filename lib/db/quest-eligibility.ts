@@ -15,6 +15,8 @@ export function questAssignmentDisabledReason(sql: Tx, questAlias: "q" = "q") {
   return sql`CASE
     WHEN ${quest}owner_key <> 'local'
       THEN 'Assignment requires a Ready, unblocked quest.'
+    WHEN ${quest}archived_at IS NOT NULL
+      THEN 'Restore the task before assigning a simulation.'
     WHEN EXISTS (
       SELECT 1
       FROM agent_runs r

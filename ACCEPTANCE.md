@@ -33,7 +33,7 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 
 ## UX / accessibility
 
-- **Focused workspace views.** Open Quests on Board with its filters and layout switch visible at phone and desktop widths. Navigate Weekly, Projects and Portfolio with Back and Forward. Follow a legacy weekly link, save an ordered weekly list, and keep conflict recovery visible. Check that actions remain reachable past sticky controls and routine success toasts expire independently of follow-up actions.
+- **Focused workspace views.** Open Quests on the hierarchical Tasks list with its project filter and Board switch visible at phone and desktop widths. Expand and collapse Projects, Quests, and Task details. Add a Task to This Week, archive it, and restore it without recreating its Weekly entry. Navigate Weekly, Projects and Portfolio with Back and Forward. Follow a legacy weekly link, save an ordered weekly list, and keep conflict recovery visible. Check that actions remain reachable past sticky controls and routine success toasts expire independently of follow-up actions.
 
 - **A13:** Open core workspaces from the sidebar or bottom navigation and reach Review, Search, and Workshop through More.
 - **A14:** Hideout follows the saved weekly order, groups a quest's tasks once, and persists inline task completion and run review. Verify off-week runs, prerequisite blocks, stale decisions, and focus after a card leaves the list.

@@ -87,7 +87,7 @@ test.describe("M16-02 capture to task", () => {
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await expect(dialog).toBeHidden();
       await expect(
-        page.getByRole("heading", { name: "Task board" }),
+        page.getByRole("heading", { name: "Tasks", exact: true }),
       ).toBeFocused();
       await page.goto(`/quests?new=quest&sourceItemId=${item!.id}`);
       await page
@@ -214,7 +214,7 @@ test.describe("M16-02 capture to task", () => {
         })
         .click();
       await expect(
-        page.getByRole("heading", { name: "Task board" }),
+        page.getByRole("heading", { name: "Tasks", exact: true }),
       ).toBeFocused();
       await page.goBack();
       await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();

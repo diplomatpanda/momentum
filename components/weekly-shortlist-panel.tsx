@@ -301,6 +301,9 @@ export function WeeklyShortlistPanel({
 
   const savedItems = week?.items ?? week?.quests ?? [];
   const previousItems = previousWeek?.items ?? previousWeek?.quests ?? [];
+  const carryableItems = previousItems.filter(
+    (item) => item.kind !== "task" || !item.archivedAt,
+  );
   const visibleSuggestions = suggestions.filter(
     (suggestion) => !draft.some((item) => refKey(item) === refKey(suggestion)),
   );
@@ -361,17 +364,23 @@ export function WeeklyShortlistPanel({
               <div>
                 <strong>Last week’s list</strong>
                 <span>
-                  {previousItems.map((item) => item.title).join(" → ")}
+                  {previousItems
+                    .map((item) =>
+                      item.kind === "task" && item.archivedAt
+                        ? `${item.title} (archived)`
+                        : item.title,
+                    )
+                    .join(" → ")}
                 </span>
               </div>
               <button
                 className="secondary-button"
                 type="button"
-                disabled={saving}
+                disabled={saving || carryableItems.length === 0}
                 onClick={() => {
                   updateDraft((current) => [
                     ...current,
-                    ...previousItems.filter(
+                    ...carryableItems.filter(
                       (item) =>
                         !current.some(
                           (existing) => refKey(existing) === refKey(item),
@@ -479,7 +488,10 @@ export function WeeklyShortlistPanel({
                         <strong>{item.title}</strong>
                       </Link>
                       <span>
-                        {itemLabel(item)} · {item.status.replaceAll("_", " ")}
+                        {itemLabel(item)} ·{" "}
+                        {item.kind === "task" && item.archivedAt
+                          ? "Archived"
+                          : item.status.replaceAll("_", " ")}
                       </span>
                       {item.kind === "quest" && (
                         <span>

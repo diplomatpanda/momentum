@@ -33,8 +33,8 @@ function groupSelect(sql: Sql) {
   return sql`
     SELECT g.id, g.title, g.notes, g.project_id, g.version,
       p.name AS project_name, p.state AS project_state,
-      (count(t.id))::int AS total,
-      (count(t.id) FILTER (WHERE t.status = 'done'))::int AS completed
+      (count(t.id) FILTER (WHERE t.archived_at IS NULL))::int AS total,
+      (count(t.id) FILTER (WHERE t.archived_at IS NULL AND t.status = 'done'))::int AS completed
     FROM quest_groups g
     LEFT JOIN projects p ON p.owner_key = g.owner_key AND p.id = g.project_id
     LEFT JOIN quests t ON t.owner_key = g.owner_key AND t.quest_group_id = g.id
@@ -99,6 +99,7 @@ export async function listQuestGroupChoices() {
     SELECT t.id, t.title, p.name AS "projectName" FROM quests t
     LEFT JOIN projects p ON p.owner_key = t.owner_key AND p.id = t.project_id
     WHERE t.owner_key = ${OWNER} AND t.quest_group_id IS NULL
+      AND t.archived_at IS NULL
       AND p.state IS DISTINCT FROM 'archived'
     ORDER BY lower(t.title), t.id
   `;
@@ -164,15 +165,29 @@ export async function updateQuestGroup(
       fields.projectId === undefined ? group.project_id : fields.projectId;
     const membership = fields.membership;
     let task:
-      { quest_group_id: string | null; project_id: string | null } | undefined;
+      | {
+          quest_group_id: string | null;
+          project_id: string | null;
+          archived_at: Date | null;
+        }
+      | undefined;
     if (membership) {
       [task] = await tx<
-        { quest_group_id: string | null; project_id: string | null }[]
+        {
+          quest_group_id: string | null;
+          project_id: string | null;
+          archived_at: Date | null;
+        }[]
       >`
-        SELECT quest_group_id, project_id FROM quests
+        SELECT quest_group_id, project_id, archived_at FROM quests
         WHERE owner_key = ${OWNER} AND id = ${membership.taskId} FOR UPDATE
       `;
       if (!task) throw new WorkspaceError("Task not found.", 404);
+      if (membership.action === "add" && task.archived_at != null)
+        throw new WorkspaceError(
+          "Restore the task before adding it to a quest.",
+          409,
+        );
       if (
         (membership.action === "add" &&
           task.quest_group_id !== null &&

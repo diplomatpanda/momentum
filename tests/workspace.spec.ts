@@ -230,7 +230,9 @@ test.describe("M2 persisted workspace", () => {
     try {
       await page.goto(`/quests/projects/${project.id}`);
       await expect(page.getByText(project.name, { exact: true })).toBeVisible();
-      await expect(page.getByText(quest.title, { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: quest.title, exact: true }),
+      ).toBeVisible();
       await expect(page.getByText("Archived", { exact: true })).toBeVisible();
       await page
         .getByRole("button", { name: "Restore project", exact: true })
@@ -304,7 +306,7 @@ test.describe("M2 persisted workspace", () => {
       await page.setViewportSize({ width, height: width < 700 ? 844 : 900 });
       await page.goto("/quests");
       await expect(
-        page.getByRole("heading", { name: "Task board", level: 1 }),
+        page.getByRole("heading", { name: "Tasks", level: 1 }),
       ).toBeVisible();
       await expect(page.getByText("Home lab", { exact: true })).toHaveCount(0);
       await expectNoOverflow(page);

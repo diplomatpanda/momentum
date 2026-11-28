@@ -672,7 +672,7 @@ async function resume(
       .getByLabel("Last decision")
       .fill("Keep the local synthetic draft.");
     await conflictDialog
-      .getByLabel("Next action")
+      .getByRole("textbox", { name: "Next action", exact: true })
       .fill("Review the local synthetic source.");
     const currentProject = (
       await (await request.get(`/api/projects/${project.id}`)).json()
@@ -728,15 +728,19 @@ async function questBlocker(
   try {
     await page.goto("/quests");
     await expect(
-      page.getByRole("heading", { name: "Task board" }),
+      page.getByRole("heading", { name: "Tasks", exact: true }),
     ).toBeVisible();
     await beginMeasurement(page);
     const started = performance.now();
     await page
       .getByRole("combobox", { name: "Project filter" })
       .selectOption(project.id);
-    await page.getByRole("button", { name: "List", exact: true }).click();
-    await page.getByRole("link", { name: new RegExp(quest.title) }).click();
+    await page.getByRole("button", { name: "Expand all", exact: true }).click();
+    await page
+      .getByRole("button", { name: new RegExp(quest.title) })
+      .and(page.locator("[aria-expanded]"))
+      .click();
+    await page.getByRole("link", { name: "Open task" }).click();
     await expect(
       page.getByRole("heading", { name: quest.title }),
     ).toBeVisible();

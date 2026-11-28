@@ -146,6 +146,7 @@ function taskSelect(sql: Sql) {
       LIMIT 1
     ) open_run ON true
     WHERE q.owner_key = ${OWNER}
+      AND q.archived_at IS NULL
   `;
 }
 
@@ -162,6 +163,7 @@ async function readAgents(tx: Sql) {
     LEFT JOIN run_approvals approval
       ON approval.run_id = r.id AND approval.status = 'pending'
     WHERE r.owner_key = ${OWNER}
+      AND q.archived_at IS NULL
       AND ((r.status = 'awaiting_approval' AND approval.id IS NOT NULL) OR
         (r.status = 'completed' AND r.review_state = 'pending'))
       AND r.run_kind = 'quest'
@@ -263,6 +265,12 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
           FROM quest_groups g
           LEFT JOIN projects p ON p.owner_key = g.owner_key AND p.id = g.project_id
           WHERE g.owner_key = ${OWNER} AND g.id = ANY(${groupIds}::uuid[])
+            AND EXISTS (
+              SELECT 1 FROM quests active_member
+              WHERE active_member.owner_key = g.owner_key
+                AND active_member.quest_group_id = g.id
+                AND active_member.archived_at IS NULL
+            )
         `
       : [];
     const groupById = new Map(
@@ -372,7 +380,7 @@ export async function listHideoutTaskChoices() {
   const rows = await sql`
     SELECT q.id, q.title, q.status
     FROM quests q
-    WHERE q.owner_key = ${OWNER}
+    WHERE q.owner_key = ${OWNER} AND q.archived_at IS NULL
     ORDER BY q.updated_at DESC, q.id
   `;
   return rows.map((row) => ({

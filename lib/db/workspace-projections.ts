@@ -22,6 +22,8 @@ export function mapQuestRow(row: Row): Quest {
   return {
     id: String(row.id),
     projectId: row.project_id ? String(row.project_id) : null,
+    questGroupId: row.quest_group_id ? String(row.quest_group_id) : null,
+    archivedAt: row.archived_at == null ? null : date(row.archived_at),
     sourceItemId: row.source_item_id ? String(row.source_item_id) : null,
     ...(row.active_run_id ? { activeRunId: String(row.active_run_id) } : {}),
     title: String(row.title),

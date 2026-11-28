@@ -33,6 +33,12 @@ import {
 } from "./quest-prerequisites";
 import { openRunPredicate } from "./run-state";
 import { selectNextQuest } from "./next-quest";
+import { lockWeeklyWrite } from "./weekly-lock";
+import {
+  localCivilDate,
+  mondayForCivilDate,
+  validateTimeZone,
+} from "../weekly-shortlist";
 
 type Row = Record<string, unknown>;
 
@@ -241,28 +247,44 @@ function event(row: Row): ProjectEvent {
   };
 }
 
-export async function getWorkspace(): Promise<Workspace> {
+export async function getWorkspace(options?: {
+  includeArchivedTasks?: boolean;
+}): Promise<Workspace> {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
-    const [projects, areas, quests] = await Promise.all([
+    const [projects, areas, quests, archived] = await Promise.all([
       projectFields()(tx),
       tx`SELECT * FROM project_areas WHERE owner_key='local' ORDER BY archived_at NULLS FIRST, name, id`,
       tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
          FROM quests q
          LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
          LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
-         WHERE q.owner_key='local'
+         WHERE q.owner_key='local' AND q.archived_at IS NULL
          ORDER BY q.updated_at DESC, q.id`,
+      options?.includeArchivedTasks
+        ? tx`SELECT q.*, parent.title AS parent_quest_title, m.title AS milestone_title
+           FROM quests q
+           LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+           LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+           WHERE q.owner_key='local' AND q.archived_at IS NOT NULL
+           ORDER BY q.archived_at DESC, q.id`
+        : Promise.resolve([] as Row[]),
     ]);
     const mapped = quests.map(mapQuestRow);
+    const archivedTasks = archived.map(mapQuestRow);
     const edges = await readQuestPrerequisites(
       tx,
-      mapped.map((quest) => quest.id),
+      [...mapped, ...archivedTasks].map((quest) => quest.id),
     );
+    const mappedWithEdges = addPrerequisites(mapped, edges);
+    const archivedWithEdges = addPrerequisites(archivedTasks, edges);
     return {
       projects: projects.map(project),
-      quests: addPrerequisites(mapped, edges),
+      quests: mappedWithEdges,
       areas: areas.map(area),
+      ...(options?.includeArchivedTasks
+        ? { archivedTasks: archivedWithEdges }
+        : {}),
     };
   });
 }
@@ -336,7 +358,8 @@ export async function getProjectOverview(
           LEFT JOIN agent_runs r ON r.quest_id=q.id AND r.owner_key='local' AND (
               ${openRunPredicate(tx, "r")}
           )
-          WHERE q.project_id = ${id} AND q.owner_key='local' ORDER BY q.updated_at DESC,q.id`,
+          WHERE q.project_id = ${id} AND q.owner_key='local' AND q.archived_at IS NULL
+          ORDER BY q.updated_at DESC,q.id`,
         tx`SELECT * FROM project_events WHERE project_id = ${id} AND owner_key='local' AND event_type <> 'project_created' ORDER BY created_at DESC, id DESC LIMIT 5`,
         readProjectActivity(tx, id),
         tx`SELECT q.id AS quest_id,q.title AS quest_title,r.id AS run_id,
@@ -350,7 +373,7 @@ export async function getProjectOverview(
                ORDER BY r_latest.created_at DESC,r_latest.id DESC
                LIMIT 1
              ) r ON true
-             WHERE q.owner_key='local' AND q.project_id=${id}
+             WHERE q.owner_key='local' AND q.project_id=${id} AND q.archived_at IS NULL
              ORDER BY q.updated_at DESC,q.id LIMIT 1`,
         tx`SELECT q.id AS quest_id,q.title AS quest_title,r.id AS run_id,
                   r.status AS run_status,r.review_state
@@ -362,7 +385,7 @@ export async function getProjectOverview(
             ORDER BY r_latest.created_at DESC,r_latest.id DESC
             LIMIT 1
           ) r ON true
-          WHERE q.owner_key='local' AND q.project_id=${id}
+          WHERE q.owner_key='local' AND q.project_id=${id} AND q.archived_at IS NULL
             AND r.id IS NOT NULL
             AND (r.status='awaiting_approval'
               OR (r.status='completed' AND r.review_state='pending'))
@@ -375,6 +398,7 @@ export async function getProjectOverview(
         tx`SELECT q.id,q.title,q.status,
                   CASE
                     WHEN q.project_id IS DISTINCT FROM p.id THEN 'Moved out of this project'
+                    WHEN q.archived_at IS NOT NULL THEN 'Task archived'
                     WHEN q.status='done' THEN 'Already done'
                     WHEN q.status='review' THEN 'Ready for review'
                     WHEN NULLIF(trim(q.blocked_reason), '') IS NOT NULL THEN 'Blocked'
@@ -402,7 +426,8 @@ export async function getProjectOverview(
            FROM quests q
            LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
            LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
-           WHERE q.owner_key='local' AND q.project_id IN (SELECT id FROM descendants)
+           WHERE q.owner_key='local' AND q.archived_at IS NULL
+             AND q.project_id IN (SELECT id FROM descendants)
            ORDER BY q.updated_at DESC,q.id`,
         tx`WITH RECURSIVE descendants(id, visited) AS (
              SELECT id, ARRAY[id] FROM projects WHERE id=${id} AND owner_key='local'
@@ -416,7 +441,7 @@ export async function getProjectOverview(
              count(t.id) FILTER (WHERE t.status='done')::int AS group_completed
            FROM quest_groups g
            LEFT JOIN projects p ON p.owner_key=g.owner_key AND p.id=g.project_id
-           LEFT JOIN quests t ON t.owner_key=g.owner_key AND t.quest_group_id=g.id
+           LEFT JOIN quests t ON t.owner_key=g.owner_key AND t.quest_group_id=g.id AND t.archived_at IS NULL
            WHERE g.owner_key='local' AND g.project_id IN (SELECT id FROM descendants)
            GROUP BY g.id,p.id ORDER BY lower(g.title),g.id`,
         tx`SELECT * FROM project_areas WHERE owner_key='local'`,
@@ -543,7 +568,8 @@ export async function getQuestView(id: string): Promise<QuestView | null> {
           FROM quests q
           LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
           LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
-          WHERE q.owner_key='local' AND q.project_id=${mapped.projectId} ORDER BY q.title,q.id`
+           WHERE q.owner_key='local' AND q.project_id=${mapped.projectId}
+             AND q.archived_at IS NULL ORDER BY q.title,q.id`
       : [];
     const mappedProjectQuests = projectQuests.map(mapQuestRow);
     const edges = await readQuestPrerequisites(tx, [
@@ -718,7 +744,8 @@ export async function getProjectArea(id: string) {
     FROM quests q
     LEFT JOIN quests parent ON parent.id=q.parent_quest_id AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
     LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
-    WHERE q.owner_key='local' AND q.project_id = ANY(${mapped.map((item) => item.id)}::uuid[])
+    WHERE q.owner_key='local' AND q.archived_at IS NULL
+      AND q.project_id = ANY(${mapped.map((item) => item.id)}::uuid[])
     ORDER BY q.updated_at DESC,q.id
   `;
   const groups = await sql`
@@ -727,7 +754,7 @@ export async function getProjectArea(id: string) {
       count(t.id) FILTER (WHERE t.status='done')::int AS group_completed
     FROM quest_groups g
     LEFT JOIN projects p ON p.owner_key=g.owner_key AND p.id=g.project_id
-    LEFT JOIN quests t ON t.owner_key=g.owner_key AND t.quest_group_id=g.id
+    LEFT JOIN quests t ON t.owner_key=g.owner_key AND t.quest_group_id=g.id AND t.archived_at IS NULL
     WHERE g.owner_key='local' AND g.project_id = ANY(${mapped.map((item) => item.id)}::uuid[])
     GROUP BY g.id,p.id ORDER BY lower(g.title),g.id
   `;
@@ -957,10 +984,10 @@ export async function updateProjectTx(
   ) {
     const [target] = await tx`
       SELECT id FROM quests
-      WHERE id=${resumeQuestId} AND owner_key='local' AND project_id=${id}`;
+      WHERE id=${resumeQuestId} AND owner_key='local' AND project_id=${id} AND archived_at IS NULL`;
     if (!target)
       throw new WorkspaceError(
-        "The intended quest must belong to this project.",
+        "Choose an unarchived task from this project.",
         409,
       );
   }
@@ -1059,6 +1086,149 @@ export type UpdateQuestInput = {
   priority?: 0 | 1 | 2 | 3 | 4;
   targetWindow?: { start: string | null; end: string | null };
 };
+
+export type ArchiveTaskInput = { version: number; timeZone: string };
+export type RestoreTaskInput = { version: number };
+
+type TaskMutationResult =
+  | {
+      conflict: false;
+      task: ReturnType<typeof mapQuestRow>;
+      removedFromWeek?: boolean;
+      weekStart?: string;
+    }
+  | { conflict: true; task: ReturnType<typeof mapQuestRow> };
+
+async function lockTaskForMutation(tx: WorkspaceTx, id: string) {
+  const [row] = await tx`
+    SELECT q.*, p.state AS project_state,
+      parent.title AS parent_quest_title, m.title AS milestone_title
+    FROM quests q
+    LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key='local'
+    LEFT JOIN quests parent ON parent.id=q.parent_quest_id
+      AND parent.owner_key=q.owner_key AND parent.project_id=q.project_id
+    LEFT JOIN project_milestones m ON m.id=q.milestone_id
+      AND m.owner_key=q.owner_key AND m.project_id=q.project_id
+    WHERE q.id=${id} AND q.owner_key='local'
+    FOR UPDATE OF q
+  `;
+  return row as Row | undefined;
+}
+
+async function taskMutationProjection(tx: WorkspaceTx, row: Row) {
+  const task = mapQuestRow(row);
+  const prerequisites = await readQuestPrerequisites(tx, [task.id]);
+  return addPrerequisites([task], prerequisites)[0];
+}
+
+/** Archive a task and remove only its membership in the current week. */
+export async function archiveTask(
+  id: string,
+  input: ArchiveTaskInput,
+): Promise<TaskMutationResult | null> {
+  const timeZone = validateTimeZone(input.timeZone);
+  const weekStart = mondayForCivilDate(localCivilDate(timeZone));
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    // This lock is acquired before the week row and task row by every weekly
+    // writer, including the missing-week creation race.
+    await lockWeeklyWrite(tx, weekStart);
+    await tx`
+      SELECT version FROM weekly_weeks
+      WHERE owner_key='local' AND week_start=${weekStart}
+      FOR UPDATE
+    `;
+    const current = await lockTaskForMutation(tx, id);
+    if (!current) return null;
+    if (Number(current.version) !== input.version)
+      return {
+        conflict: true as const,
+        task: await taskMutationProjection(tx, current),
+      };
+    if (current.archived_at != null)
+      return {
+        conflict: false as const,
+        task: await taskMutationProjection(tx, current),
+        removedFromWeek: false,
+        weekStart,
+      };
+
+    const openRun = await tx`
+      SELECT 1
+      FROM agent_runs r
+      WHERE r.owner_key='local' AND r.quest_id=${id}
+        AND ${openRunPredicate(tx, "r")}
+      LIMIT 1
+    `;
+    if (openRun[0])
+      throw new WorkspaceError(
+        "Finish or cancel the task's active run before archiving it.",
+        409,
+      );
+
+    const [updated] = await tx`
+      UPDATE quests
+      SET archived_at=now(), updated_at=now(), version=version+1
+      WHERE id=${id} AND owner_key='local' AND version=${input.version}
+      RETURNING *
+    `;
+    if (!updated)
+      return {
+        conflict: true as const,
+        task: await taskMutationProjection(tx, current),
+      };
+    const removed = await tx`
+      DELETE FROM weekly_quest_memberships
+      WHERE owner_key='local' AND week_start=${weekStart} AND quest_id=${id}
+      RETURNING quest_id
+    `;
+    if (removed[0]) {
+      await tx`
+        UPDATE weekly_weeks SET version=version+1
+        WHERE owner_key='local' AND week_start=${weekStart}
+      `;
+    }
+    return {
+      conflict: false as const,
+      task: await taskMutationProjection(tx, { ...current, ...updated }),
+      removedFromWeek: Boolean(removed[0]),
+      weekStart,
+    };
+  });
+}
+
+/** Restore an archived task without re-enrolling it in any weekly list. */
+export async function restoreTask(
+  id: string,
+  input: RestoreTaskInput,
+): Promise<TaskMutationResult | null> {
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    const current = await lockTaskForMutation(tx, id);
+    if (!current) return null;
+    if (Number(current.version) !== input.version)
+      return {
+        conflict: true as const,
+        task: await taskMutationProjection(tx, current),
+      };
+    if (current.archived_at == null)
+      return {
+        conflict: false as const,
+        task: await taskMutationProjection(tx, current),
+      };
+    const [updated] = await tx`
+      UPDATE quests
+      SET archived_at=NULL, updated_at=now(), version=version+1
+      WHERE id=${id} AND owner_key='local' AND version=${input.version}
+      RETURNING *
+    `;
+    return {
+      conflict: !updated,
+      task: await taskMutationProjection(tx, { ...current, ...updated }),
+    };
+  });
+}
+
 export async function updateQuestTx(
   tx: WorkspaceTx,
   id: string,
@@ -1092,6 +1262,8 @@ export async function updateQuestTx(
   if (!current) return null;
   if (Number(current.version) !== input.version)
     return { conflict: true as const, quest: mapQuestRow(current) };
+  if (current.archived_at != null)
+    throw new WorkspaceError("Restore the task before editing it.", 409);
   const sourceProjectId = current.project_id
     ? String(current.project_id)
     : null;

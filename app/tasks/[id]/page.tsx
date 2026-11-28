@@ -18,6 +18,7 @@ import { getQuestRuns } from "../../../lib/db/runs";
 import { QuestSimulationAssignment } from "../../../components/simulation-run";
 import { SimulationHistory } from "../../../components/simulation-history";
 import { WeeklyAddButton } from "../../../components/weekly-add-button";
+import { RestoreTaskButton } from "../../../components/restore-task-button";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum Ã‚· Quest" };
@@ -74,7 +75,9 @@ export default async function TaskRoute({
       getQuestRuns(id).catch(() => null),
       listQuestPeople(id).catch(() => []),
       getTaskQuest(id).catch(() => null),
-      listTaskPrerequisiteChoices().catch(() => []),
+      view.quest.archivedAt
+        ? []
+        : listTaskPrerequisiteChoices().catch(() => []),
     ]);
   let disabledReason: string | undefined;
   if (!simulations) disabledReason = "Simulations are unavailable.";
@@ -91,15 +94,23 @@ export default async function TaskRoute({
       prerequisiteChoices={prerequisiteChoices}
     >
       <VaultOrigins id={id} kind="quest" />
-      <WeeklyAddButton kind="task" id={id} />
+      {view.quest.archivedAt ? (
+        <RestoreTaskButton id={id} version={view.quest.version} />
+      ) : (
+        <WeeklyAddButton kind="task" id={id} />
+      )}
       <WorkspaceLibraryLinks
         kind="quest"
         destinationId={id}
         links={links}
-        archived={view.projects.some(
-          (project) =>
-            project.id === view.quest.projectId && project.state === "archived",
-        )}
+        archived={
+          Boolean(view.quest.archivedAt) ||
+          view.projects.some(
+            (project) =>
+              project.id === view.quest.projectId &&
+              project.state === "archived",
+          )
+        }
       />
       {questPeople.length > 0 && (
         <section
@@ -134,11 +145,13 @@ export default async function TaskRoute({
               ? "Agent runs"
               : "Simulated runs"}
           </h2>
-          <QuestSimulationAssignment
-            questId={id}
-            disabledReason={disabledReason}
-            liveAvailable={liveAvailable}
-          />
+          {!view.quest.archivedAt && (
+            <QuestSimulationAssignment
+              questId={id}
+              disabledReason={disabledReason}
+              liveAvailable={liveAvailable}
+            />
+          )}
         </div>
         {simulations ? (
           <SimulationHistory runs={simulations.runs} />

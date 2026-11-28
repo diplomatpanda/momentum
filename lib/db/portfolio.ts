@@ -95,7 +95,7 @@ export async function getPortfolio(
            ORDER BY r_latest.created_at DESC,r_latest.id DESC
            LIMIT 1
          ) r ON true
-         WHERE q.owner_key='local'`,
+         WHERE q.owner_key='local' AND q.archived_at IS NULL`,
     ]);
     const quests = questRows.map(mapQuestRow);
     const edges = await readQuestPrerequisites(

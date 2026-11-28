@@ -13,6 +13,7 @@ import {
   ensureMovementReviewForContentInTransaction,
   syncMovementReviewStateInTransaction,
 } from "./movement-review";
+import { lockWeeklyWrite } from "./weekly-lock";
 
 type Row = Record<string, unknown>;
 const OWNER = "local" as const;
@@ -60,6 +61,12 @@ function task(row: Row): WeeklyQuest {
         ? "newly_blocked"
         : "remaining",
     blocker,
+    archivedAt:
+      row.archived_at instanceof Date
+        ? row.archived_at.toISOString()
+        : row.archived_at == null
+          ? null
+          : String(row.archived_at),
   };
 }
 
@@ -169,6 +176,7 @@ async function readWeek(
       q.blocked_reason,
       q.target_end_date::text AS target_end_date,
       q.quest_group_id AS task_group_id,
+      q.archived_at,
       p.id AS project_id,
       p.name AS project_name,
       p.state AS project_state,
@@ -213,6 +221,7 @@ async function readWeek(
              count(*) FILTER (WHERE member.status = 'done')::int AS group_completed
       FROM quests member
       WHERE member.owner_key = g.owner_key AND member.quest_group_id = g.id
+        AND member.archived_at IS NULL
     ) group_progress ON true
     LEFT JOIN projects p
       ON p.id = COALESCE(q.project_id, g.project_id) AND p.owner_key = w.owner_key
@@ -327,6 +336,7 @@ async function readSuggestions(
       LIMIT 1
     ) latest_run ON true
     WHERE q.owner_key = 'local'
+      AND q.archived_at IS NULL
       AND q.status IN ('ready', 'in_progress', 'review')
       AND NOT COALESCE(q.blocked_reason ~ '[^[:space:]]', FALSE)
       AND (q.project_id IS NULL OR p.state IN ('idea', 'exploring', 'active'))
@@ -443,6 +453,7 @@ export async function saveWeeklyShortlist(input: {
     const items =
       input.items ??
       (input.questIds ?? []).map((id) => ({ kind: "task" as const, id }));
+    await lockWeeklyWrite(tx, input.weekStart);
     const current = await tx`
       SELECT version FROM weekly_weeks
       WHERE owner_key = ${OWNER} AND week_start = ${input.weekStart}
@@ -495,10 +506,11 @@ export async function saveWeeklyShortlist(input: {
     const reviewIds = items
       .filter((item) => item.kind === "review")
       .map((item) => item.id);
-    const questRows = taskIds.length
+    const taskRows = taskIds.length
       ? await tx`
-          SELECT id FROM quests
+          SELECT id, archived_at FROM quests
           WHERE owner_key = ${OWNER} AND id = ANY(${taskIds}::uuid[])
+          ORDER BY id FOR SHARE
         `
       : [];
     const groupRows = groupIds.length
@@ -528,8 +540,26 @@ export async function saveWeeklyShortlist(input: {
           : String(row.review_enrollment_id),
       ]),
     );
+    const archivedTaskIds = taskRows
+      .filter((row) => row.archived_at != null)
+      .map((row) => String(row.id));
+    const existingTaskMemberships = archivedTaskIds.length
+      ? await tx`
+          SELECT quest_id FROM weekly_quest_memberships
+          WHERE owner_key=${OWNER} AND week_start=${input.weekStart}
+            AND quest_id = ANY(${archivedTaskIds}::uuid[])
+        `
+      : [];
+    const existingTaskIds = new Set(
+      existingTaskMemberships.map((row) => String(row.quest_id)),
+    );
+    if (archivedTaskIds.some((id) => !existingTaskIds.has(id)))
+      throw new WorkspaceError(
+        "Archived tasks cannot be added to a weekly list.",
+        409,
+      );
     if (
-      questRows.length !== taskIds.length ||
+      taskRows.length !== taskIds.length ||
       groupRows.length !== groupIds.length ||
       reviewRows.length !== reviewIds.length ||
       new Set(items.map((item) => item.kind + ":" + item.id)).size !==
@@ -638,6 +668,7 @@ export async function addWeeklyItem(input: {
 }) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
+    await lockWeeklyWrite(tx, input.weekStart);
     const current = await tx`
       SELECT version FROM weekly_weeks
       WHERE owner_key = ${OWNER} AND week_start = ${input.weekStart}
@@ -697,7 +728,7 @@ export async function addWeeklyItem(input: {
       input.item.kind === "quest"
         ? await tx`SELECT 1 FROM quest_groups WHERE owner_key=${OWNER} AND id=${input.item.id}`
         : input.item.kind === "task"
-          ? await tx`SELECT 1 FROM quests WHERE owner_key=${OWNER} AND id=${input.item.id}`
+          ? await tx`SELECT 1 FROM quests WHERE owner_key=${OWNER} AND id=${input.item.id} AND archived_at IS NULL FOR SHARE`
           : await tx`SELECT 1 FROM content_items WHERE owner_key=${OWNER} AND id=${input.item.id} AND kind IN ('Note', 'Link', 'Review') AND status='active'`;
     if (!valid[0])
       throw new WorkspaceError(

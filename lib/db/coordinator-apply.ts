@@ -311,12 +311,14 @@ async function assertQuestGraphUnchanged(
   )
     return;
   const [current] = await tx`
-    SELECT project_id,parent_quest_id,milestone_id
+    SELECT project_id,parent_quest_id,milestone_id,archived_at
     FROM quests
     WHERE id=${edit.targetId} AND owner_key='local'
     FOR UPDATE
   `;
   if (!current) fail("stale", `Quest ${edit.targetId} is missing.`);
+  if (current.archived_at != null)
+    fail("stale", `Quest ${edit.targetId} is archived.`);
   const currentProjectId = current.project_id
     ? String(current.project_id)
     : null;
