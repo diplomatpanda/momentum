@@ -19,6 +19,11 @@ import {
   CAPTURE_TEXT_MAX_BYTES,
   utf8ByteLength,
 } from "../../../lib/capture-contract";
+import { normalizeTags, TagValidationError } from "../../../lib/tags";
+import {
+  isLibraryNoteSubtype,
+  type LibraryNoteSubtype,
+} from "../../../lib/library-note";
 
 export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
@@ -97,6 +102,13 @@ async function capture(request: Request) {
     typeof body.text !== "string" ||
     !body.text.trim() ||
     (body.kind !== undefined && body.kind !== "Review") ||
+    (body.tags !== undefined &&
+      (!Array.isArray(body.tags) ||
+        body.tags.some((tag) => typeof tag !== "string"))) ||
+    (body.noteSubtype !== undefined && typeof body.noteSubtype !== "string") ||
+    (body.noteSubtypes !== undefined &&
+      (!Array.isArray(body.noteSubtypes) ||
+        body.noteSubtypes.some((subtype) => typeof subtype !== "string"))) ||
     (body.context !== undefined && typeof body.context !== "string") ||
     body.text.includes("\0") ||
     (typeof body.context === "string" && body.context.includes("\0"))
@@ -108,9 +120,44 @@ async function capture(request: Request) {
       { status: 400 },
     );
   try {
+    let tags: string[] | undefined;
+    if (body.tags !== undefined) {
+      try {
+        tags = normalizeTags(body.tags);
+      } catch (error) {
+        if (error instanceof TagValidationError)
+          return Response.json({ error: error.message }, { status: 400 });
+        throw error;
+      }
+    }
+    const noteSubtype =
+      body.noteSubtype === undefined
+        ? undefined
+        : isLibraryNoteSubtype(body.noteSubtype)
+          ? (body.noteSubtype as LibraryNoteSubtype)
+          : null;
+    if (body.noteSubtype !== undefined && !noteSubtype)
+      return Response.json(
+        { error: "Invalid Library Note subtype." },
+        { status: 400 },
+      );
+    const noteSubtypes =
+      body.noteSubtypes === undefined
+        ? undefined
+        : body.noteSubtypes.every(isLibraryNoteSubtype)
+          ? (Array.from(new Set(body.noteSubtypes)) as LibraryNoteSubtype[])
+          : null;
+    if (body.noteSubtypes !== undefined && !noteSubtypes)
+      return Response.json(
+        { error: "Invalid Library Note subtype." },
+        { status: 400 },
+      );
     const input = {
       text: body.text,
       context: body.context as string | undefined,
+      tags,
+      ...(noteSubtype ? { noteSubtype } : {}),
+      ...(noteSubtypes ? { noteSubtypes } : {}),
       requestId: body.requestId,
     };
     const saved =

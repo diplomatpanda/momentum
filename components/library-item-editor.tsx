@@ -10,6 +10,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { normalizeTags } from "../lib/tags";
+import type { LibraryNoteSubtype } from "../lib/library-note";
+import { libraryNoteSubtypes } from "../lib/library-note";
 import type { LibraryDestinations } from "../lib/workspace-library";
 import { LibraryItemLinks } from "./workspace-library";
 import { notifyLibraryCardsChanged } from "../lib/library-cards";
@@ -17,6 +19,8 @@ import { notifyLibraryCardsChanged } from "../lib/library-cards";
 export type LibraryEditorItem = {
   id: string;
   kind: string;
+  noteSubtype?: LibraryNoteSubtype;
+  noteSubtypes?: LibraryNoteSubtype[];
   title: string;
   body: string;
   originalUrl: string | null;
@@ -126,6 +130,13 @@ function storeDraft(id: string, draft: Draft | null) {
 
 const libraryReturnSubscribe = () => () => undefined;
 
+const editableSubtypes: LibraryNoteSubtype[] = [
+  "resource",
+  "gallery",
+  "link",
+  "tool",
+];
+
 function readLibraryReturn(fallback: string) {
   if (typeof window === "undefined") return fallback;
   try {
@@ -214,7 +225,9 @@ export default function LibraryItemEditor({
   const tagInputRef = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const review = item.kind === "Review";
-  const note = item.kind !== "Link";
+  const note = !(
+    item.noteSubtypes ?? (item.kind === "Link" ? ["link"] : [])
+  ).includes("link");
   const archived = item.status === "archived";
   const backHref = archived ? "/library?status=archived" : savedLibraryReturn;
   const editing = draft !== null && !archived;
@@ -359,6 +372,21 @@ export default function LibraryItemEditor({
     tagInputRef.current?.focus();
     if (feedback.state !== "conflict" && feedback.state !== "saving")
       setFeedback({ state: "idle" });
+  }
+
+  function toggleSubtype(subtype: LibraryNoteSubtype) {
+    const current = draftRef.current;
+    if (!current) return;
+    const has = libraryNoteSubtypes(item.kind, current.fields.tags).includes(
+      subtype,
+    );
+    const tags = current.fields.tags.filter((tag) => {
+      const value = tag.toLowerCase();
+      return value !== `subtype:${subtype}` && value !== `type:${subtype}`;
+    });
+    if (!has) tags.push(`subtype:${subtype}`);
+    updateDraft({ ...current, fields: { ...current.fields, tags } });
+    setTagMessage(`${subtype} subtype ${has ? "removed" : "added"}.`);
   }
 
   const save = useCallback(
@@ -691,6 +719,30 @@ export default function LibraryItemEditor({
           )}
           <div className="tag-editor">
             <label htmlFor="library-item-tag-input">Tags</label>
+            <div
+              className="tag-subtype-controls"
+              role="group"
+              aria-label="Note subtypes"
+            >
+              <span className="form-note">Note subtypes</span>
+              {editableSubtypes.map((subtype) => {
+                const selected = libraryNoteSubtypes(
+                  item.kind,
+                  draft.fields.tags,
+                ).includes(subtype);
+                return (
+                  <button
+                    key={subtype}
+                    type="button"
+                    className={selected ? "tag-chip selected" : "tag-chip"}
+                    aria-pressed={selected}
+                    onClick={() => toggleSubtype(subtype)}
+                  >
+                    {subtype}
+                  </button>
+                );
+              })}
+            </div>
             <div className="tag-chips" role="group" aria-label="Selected tags">
               {draft.fields.tags.map((tag) => (
                 <span className="tag-chip" key={tag}>
@@ -845,13 +897,12 @@ export default function LibraryItemEditor({
           {feedback.text}
         </p>
       )}
-      {!review && (
-        <LibraryItemLinks
-          item={item}
-          destinations={destinations}
-          projects={projects}
-        />
-      )}
+      <LibraryItemLinks
+        item={item}
+        destinations={destinations}
+        projects={projects}
+        canConvert={!review}
+      />
     </article>
   );
 }

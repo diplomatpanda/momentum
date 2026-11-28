@@ -391,6 +391,18 @@ export const contentItemGalleryOccurrences = pgTable(
 export type ContentItemGalleryOccurrence =
   typeof contentItemGalleryOccurrences.$inferSelect;
 
+export const projectAreas = pgTable("project_areas", {
+  id: uuid("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("local"),
+  requestId: uuid("request_id").notNull().unique(),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  version: integer("version").notNull().default(1),
+});
+
 export const projects = pgTable("projects", {
   id: uuid("id").primaryKey(),
   ownerKey: text("owner_key").notNull().default("local"),
@@ -408,6 +420,8 @@ export const projects = pgTable("projects", {
   priority: integer("priority").notNull().default(0),
   targetStartDate: pgDate("target_start_date", { mode: "string" }),
   targetEndDate: pgDate("target_end_date", { mode: "string" }),
+  parentProjectId: uuid("parent_project_id"),
+  areaId: uuid("area_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   version: integer("version").notNull().default(1),

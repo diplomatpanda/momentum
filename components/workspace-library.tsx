@@ -262,10 +262,12 @@ export function LibraryItemLinks({
   item,
   destinations,
   projects,
+  canConvert = true,
 }: {
   item: Pick<LibraryReference, "id" | "title" | "status">;
   destinations: LibraryDestinations | null;
   projects: ProjectOption[];
+  canConvert?: boolean;
 }) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setOpener(null), []);
@@ -280,15 +282,18 @@ export function LibraryItemLinks({
     >
       <div className="workspace-heading">
         <h2 id="library-uses-title">Used in</h2>
-        {item.status === "active" && destinations && !converted && (
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={(event) => setOpener(event.currentTarget)}
-          >
-            Make task
-          </button>
-        )}
+        {canConvert &&
+          item.status === "active" &&
+          destinations &&
+          !converted && (
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={(event) => setOpener(event.currentTarget)}
+            >
+              Make task
+            </button>
+          )}
       </div>
       {!destinations && (
         <p role="status">

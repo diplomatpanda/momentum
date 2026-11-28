@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { LibraryScreen } from "./screens";
 import { LibraryDiscover } from "./library-discover";
 import { PeopleView } from "./people-view";
@@ -12,6 +12,7 @@ import {
   type LibraryCard,
   type LibraryCardsResponse,
 } from "../lib/library-cards";
+import type { LibraryNoteSubtype } from "../lib/library-note";
 
 type SavedTab =
   "Discover" | "Browse" | "Notes" | "Review" | "Archived" | "People";
@@ -62,10 +63,16 @@ function libraryTabQuery(tab: SavedTab) {
   return query ? `/library?${query}` : "/library";
 }
 
-function pageFilter(tab: SavedTab, query: string, tag: string) {
+function pageFilter(
+  tab: SavedTab,
+  query: string,
+  tag: string,
+  subtype: string,
+) {
   return {
     ...(query ? { q: query } : {}),
     ...(tag ? { tag } : {}),
+    ...(subtype ? { subtype: subtype as LibraryNoteSubtype } : {}),
     ...(tab === "Notes" ? { kind: "note" as const } : {}),
     ...(tab === "Review" ? { kind: "review" as const } : {}),
     ...(tab === "Archived"
@@ -84,6 +91,7 @@ export function SavedLibrary() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { openCapture } = useCamp();
+  const router = useRouter();
   const view = searchParams.get("view");
   const tab: SavedTab =
     view === "people"
@@ -100,7 +108,11 @@ export function SavedLibrary() {
   const person = tab === "People" ? searchParams.get("person") : null;
   const query = searchParams.get("q")?.trim() ?? "";
   const tag = searchParams.get("tag")?.trim() ?? "";
-  const filter = useMemo(() => pageFilter(tab, query, tag), [tab, query, tag]);
+  const subtype = searchParams.get("subtype")?.trim().toLowerCase() ?? "";
+  const filter = useMemo(
+    () => pageFilter(tab, query, tag, subtype),
+    [tab, query, tag, subtype],
+  );
   const filterKey = JSON.stringify(filter);
   const [page, setPage] = useState<PageState>(EMPTY_PAGE);
   const [returnPosition, setReturnPosition] = useState<LibraryPosition | null>(
@@ -384,6 +396,13 @@ export function SavedLibrary() {
     window.history.pushState(null, "", libraryTabQuery(next));
   };
 
+  const onSubtypeChange = (value: string) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (value) params.set("subtype", value);
+    else params.delete("subtype");
+    router.push(`/library?${params.toString()}`);
+  };
+
   const retryFirstPage = () => void loadFirstPage();
   const retryLoadMore = () => void loadMore();
 
@@ -396,6 +415,31 @@ export function SavedLibrary() {
       discoverContent={<LibraryDiscover />}
       peopleContent={
         <PeopleView key={person} initialPersonId={person ?? undefined} />
+      }
+      libraryFilterControls={
+        <div
+          className="library-filter-controls"
+          role="group"
+          aria-label="Library Note filters"
+        >
+          <label htmlFor="library-subtype-filter">Subtype</label>
+          <select
+            id="library-subtype-filter"
+            value={subtype}
+            onChange={(event) => onSubtypeChange(event.target.value)}
+          >
+            <option value="">All subtypes</option>
+            <option value="resource">Resource</option>
+            <option value="gallery">Gallery</option>
+            <option value="link">Link</option>
+            <option value="tool">Tool</option>
+            <option value="journal">Journal</option>
+            <option value="memory">Memory</option>
+            <option value="person">Person</option>
+            <option value="runbook">Runbook</option>
+            <option value="reference">Reference</option>
+          </select>
+        </div>
       }
       cardsLoading={tab !== "Discover" && tab !== "People" && page.loading}
       cardsError={tab !== "Discover" && tab !== "People" ? page.error : null}

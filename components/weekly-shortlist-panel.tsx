@@ -26,11 +26,17 @@ function sameRefs(left: WorkRef[], right: WorkRef[]) {
 }
 
 function itemHref(item: WeeklyWorkItem | WorkRef) {
-  return item.kind === "task" ? `/tasks/${item.id}` : `/quests/${item.id}`;
+  if (item.kind === "task") return `/tasks/${item.id}`;
+  if (item.kind === "quest") return `/quests/${item.id}`;
+  // Movement Review resolves both the canonical Note id and any historical
+  // Review wrapper, so the weekly card always opens the real queue item.
+  return `/movement/review?item=${encodeURIComponent(item.id)}`;
 }
 
 function itemLabel(item: WeeklyWorkItem) {
-  return item.kind === "task" ? "Task" : "Quest";
+  if (item.kind === "task") return "Task";
+  if (item.kind === "quest") return "Quest";
+  return "Review";
 }
 
 export function WeeklyShortlistPanel({
@@ -91,6 +97,7 @@ export function WeeklyShortlistPanel({
         week: WeeklyWeek;
         previousWeek?: WeeklyWeek;
         suggestions?: WeeklyWorkSuggestion[];
+        reviewSuggestions?: WeeklyWorkSuggestion[];
       };
       const groupResponse = await fetch("/api/quest-groups", {
         cache: "no-store",
@@ -133,7 +140,10 @@ export function WeeklyShortlistPanel({
         }),
       );
       setPreviousWeek(body.previousWeek ?? null);
-      applySaved(body.week, body.suggestions ?? []);
+      applySaved(body.week, [
+        ...(body.suggestions ?? []),
+        ...(body.reviewSuggestions ?? []),
+      ]);
     } catch (error) {
       setNotice(
         error instanceof Error ? error.message : "Weekly list unavailable.",
@@ -172,19 +182,37 @@ export function WeeklyShortlistPanel({
     return (
       canonical.get(refKey(ref)) ??
       suggestionByKey.get(refKey(ref)) ?? {
-        ...(groups.find(
-          (group) => ref.kind === "quest" && group.id === ref.id,
-        ) ?? {
-          kind: "task",
-          id: ref.id,
-          title:
-            tasks.find((task) => task.id === ref.id)?.title ?? "Unknown task",
-          status: tasks.find((task) => task.id === ref.id)?.status ?? "ready",
-          project: null,
-          source: null,
-          followThrough: "remaining",
-          blocker: null,
-        }),
+        ...(ref.kind === "review"
+          ? {
+              kind: "review" as const,
+              id: ref.id,
+              title: "Review note",
+              status: "pending" as const,
+              project: null,
+              source: null,
+              followThrough: "remaining" as const,
+              blocker: null,
+              outcome: null,
+              dueOn: null,
+              history: [],
+              reviewEnrollmentId: null,
+              weekPosition: 0,
+            }
+          : (groups.find(
+              (group) => ref.kind === "quest" && group.id === ref.id,
+            ) ?? {
+              kind: "task",
+              id: ref.id,
+              title:
+                tasks.find((task) => task.id === ref.id)?.title ??
+                "Unknown task",
+              status:
+                tasks.find((task) => task.id === ref.id)?.status ?? "ready",
+              project: null,
+              source: null,
+              followThrough: "remaining",
+              blocker: null,
+            })),
       }
     );
   }
@@ -236,11 +264,15 @@ export function WeeklyShortlistPanel({
         week?: WeeklyWeek;
         previousWeek?: WeeklyWeek;
         suggestions?: WeeklyWorkSuggestion[];
+        reviewSuggestions?: WeeklyWorkSuggestion[];
         error?: string;
       };
       if (response.status === 409 && body.week) {
         setPreviousWeek(body.previousWeek ?? previousWeek);
-        applySaved(body.week, body.suggestions ?? []);
+        applySaved(body.week, [
+          ...(body.suggestions ?? []),
+          ...(body.reviewSuggestions ?? []),
+        ]);
         setNotice(
           "This week changed elsewhere. Your draft is preserved; review the saved list and retry.",
         );
@@ -249,7 +281,10 @@ export function WeeklyShortlistPanel({
       if (!response.ok || !body.week)
         throw new Error(body.error ?? "Weekly list could not be saved.");
       setPreviousWeek(body.previousWeek ?? previousWeek);
-      applySaved(body.week, body.suggestions ?? []);
+      applySaved(body.week, [
+        ...(body.suggestions ?? []),
+        ...(body.reviewSuggestions ?? []),
+      ]);
       showSuccess("Weekly list saved.");
       onSaved();
     } catch (error) {

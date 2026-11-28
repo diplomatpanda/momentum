@@ -27,9 +27,6 @@ const MAX_FILES = 100_000;
 const MAX_PATH_BYTES = 4 * 1024;
 const MAX_FAMILY_BYTES = 512;
 const MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024;
-const NO_REPLACE_HELPER = fileURLToPath(
-  new URL("../m20-renameat2-noreplace.py", import.meta.url),
-);
 
 function fail(message) {
   throw new Error(message);
@@ -40,10 +37,14 @@ async function publishNoReplace(stage, destination) {
     await rename(stage, destination);
     return;
   }
+  const helper = join(
+    dirname(fileURLToPath(import.meta.url)),
+    "../m20-renameat2-noreplace.py",
+  );
   await new Promise((resolvePromise, reject) => {
     execFile(
       "/usr/bin/python3",
-      ["-I", "-S", NO_REPLACE_HELPER, stage, destination],
+      ["-I", "-S", helper, stage, destination],
       { env: { PATH: "/usr/bin:/bin" }, maxBuffer: 1024 },
       (error) => {
         if (!error) {

@@ -30,9 +30,11 @@ function formatWeek(weekStart: string) {
 }
 
 function isComplete(item: HideoutWorkItem) {
-  return item.kind === "task"
-    ? item.status === "done" && item.agents.length === 0
-    : item.progress.total > 0 &&
+  return item.kind === "review"
+    ? item.status === "completed"
+    : item.kind === "task"
+      ? item.status === "done" && item.agents.length === 0
+      : item.progress.total > 0 &&
         item.progress.completed === item.progress.total &&
         item.agentCount === 0;
 }
@@ -190,7 +192,7 @@ export function HideoutHome({
           )}
           {work && weeklyItems.length === 0 && (
             <p className="hideout-work-message">
-              No tasks or quests planned this week.
+              No tasks, quests, or reviews planned this week.
             </p>
           )}
           {completed.length > 0 && (

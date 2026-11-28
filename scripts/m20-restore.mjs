@@ -18,6 +18,7 @@ import {
 import {
   MOVEMENT_REVIEW_TABLES,
   REVIEWED_IMPORT_TABLES,
+  HQ_MIGRATIONS,
   splitReviewedImportMigrations,
 } from "./vault/reviewed-migrations.mjs";
 import { randomUUID } from "node:crypto";
@@ -146,6 +147,16 @@ const INTERACTIONS_PUBLIC_TABLES = [
 ];
 const FOLLOW_UP_PUBLIC_TABLES = ["person_follow_up_actions"];
 const MOVEMENT_REVIEW_PUBLIC_TABLES = [...MOVEMENT_REVIEW_TABLES];
+const HQ_PUBLIC_TABLES = [
+  "project_areas",
+  "note_features",
+  "note_review_outcomes",
+  "hq_migration_batches",
+  "hq_migration_entries",
+  "hq_migration_effects",
+  "hq_graph_migration_batches",
+  "hq_graph_migration_entries",
+];
 const FOLLOW_UP_GUARD_TRIGGERS = [
   "m25_legacy_follow_up_guard",
   "m25_legacy_snapshot_follow_up_guard",
@@ -985,12 +996,14 @@ export async function assertDisposableDestination(
   if (!attestation)
     throw new Error("disposable restore attestation is missing or stale");
   const migrations = await tx`SELECT id FROM schema_migrations ORDER BY id`;
+  const migrationLedger = migrations.map((row) => String(row.id));
   const {
     base: migrationIds,
     reviewed: hasReviewedImportSchema,
     movementReview: hasMovementReviewSchema,
     taskPlanning: hasTaskPlanningSchema,
-  } = splitReviewedImportMigrations(migrations.map((row) => String(row.id)));
+    hqMigration: hasHqSchema,
+  } = splitReviewedImportMigrations(migrationLedger);
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
   );
@@ -1001,6 +1014,12 @@ export async function assertDisposableDestination(
   const baseMigrationIds = migrationIds.filter(
     (id) => id !== FOLLOW_UP_MIGRATION,
   );
+  if (
+    hasHqSchema &&
+    canonicalJson(migrationLedger.slice(-HQ_MIGRATIONS.length)) !==
+      canonicalJson(HQ_MIGRATIONS)
+  )
+    throw new Error("HQ migration ledger is not the exact supported suffix");
   const coreMigrations =
     canonicalJson(baseMigrationIds) === canonicalJson(EXPECTED_CORE_MIGRATIONS);
   const movementMigrations =
@@ -1187,6 +1206,7 @@ export async function assertDisposableDestination(
     ...(hasReviewedImportSchema ? REVIEWED_IMPORT_TABLES : []),
     ...(hasMovementReviewSchema ? MOVEMENT_REVIEW_PUBLIC_TABLES : []),
     ...(hasTaskPlanningSchema ? ["quest_groups"] : []),
+    ...(hasHqSchema ? HQ_PUBLIC_TABLES : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(

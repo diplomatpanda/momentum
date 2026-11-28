@@ -17,6 +17,7 @@ import {
   type CompletionTrailRead,
   type Milestone,
   type Project,
+  type ProjectArea,
   type ProjectOverview,
   type Quest,
   type QuestGroup,
@@ -37,9 +38,10 @@ import { requestId } from "./camp";
 import { WorkspaceTemplates } from "./workspace-templates";
 import { PortfolioPanel } from "./portfolio-panel";
 import { SourceQuestForm, type SourceQuestItem } from "./source-quest-form";
+import { WeeklyAddButton } from "./weekly-add-button";
 
 type OpenForm = {
-  kind: "project" | "task" | "group";
+  kind: "project" | "area" | "task" | "group";
   opener: HTMLElement | null;
 };
 type SourceItem = SourceQuestItem;
@@ -140,6 +142,7 @@ export function QuestsWorkspace({
           : quest.projectId === selected)),
   );
   const selectedProject = active.find((project) => project.id === selected);
+  const areas = workspace.areas ?? [];
   return (
     <div className="workspace-shell">
       <header className="workspace-heading quests-heading">
@@ -158,6 +161,17 @@ export function QuestsWorkspace({
           >
             New project
           </button>
+          {section.id === "projects" && (
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={(event) =>
+                setForm({ kind: "area", opener: event.currentTarget })
+              }
+            >
+              New area
+            </button>
+          )}
           <button
             className="primary-button"
             type="button"
@@ -246,7 +260,7 @@ export function QuestsWorkspace({
         >
           <h2 id="projects-list-heading">Active projects</h2>
           {active.length ? (
-            <ProjectLinks projects={active} />
+            <ProjectLinks projects={active} areas={areas} />
           ) : (
             <p>No active projects.</p>
           )}
@@ -255,7 +269,7 @@ export function QuestsWorkspace({
       {section.id === "projects" && archived.length > 0 && (
         <details className="workspace-panel">
           <summary>Archived projects</summary>
-          <ProjectLinks projects={archived} />
+          <ProjectLinks projects={archived} areas={areas} />
         </details>
       )}
       <details
@@ -280,11 +294,38 @@ export function QuestsWorkspace({
             const { project } = await workspaceWrite("/api/projects", "POST", {
               ...projectFields(values),
               requestId,
+              areaId: field(values, "areaId") || null,
+              parentProjectId: field(values, "parentProjectId") || null,
             });
             router.push(`/quests/projects/${project.id}`);
           }}
         >
-          <ProjectFields />
+          <ProjectFields areas={areas} projects={active} />
+        </WorkspaceForm>
+      )}
+      {form?.kind === "area" && (
+        <WorkspaceForm
+          title="New area"
+          onClose={close}
+          opener={form.opener}
+          submitLabel="Create area"
+          onSubmit={async (values, requestId) => {
+            await workspaceWrite("/api/areas", "POST", {
+              requestId,
+              name: field(values, "name"),
+              description: field(values, "description"),
+            });
+            router.refresh();
+          }}
+        >
+          <label>
+            Name
+            <input name="name" required maxLength={200} />
+          </label>
+          <label>
+            Description
+            <textarea name="description" rows={3} />
+          </label>
         </WorkspaceForm>
       )}
       {form?.kind === "group" && form.opener && (
@@ -320,16 +361,56 @@ export function QuestsWorkspace({
   );
 }
 
-function ProjectLinks({ projects }: { projects: Project[] }) {
+function ProjectLinks({
+  projects,
+  areas = [],
+}: {
+  projects: Project[];
+  areas?: ProjectArea[];
+}) {
+  const grouped = areas
+    .map((area) => ({
+      area,
+      projects: projects.filter((project) => project.areaId === area.id),
+    }))
+    .filter((group) => group.projects.length);
+  const ungrouped = projects.filter((project) => !project.areaId);
   return (
-    <ul className="workspace-record-links">
+    <div>
+      {grouped.map(({ area, projects: areaProjects }) => (
+        <section key={area.id} aria-labelledby={`area-${area.id}`}>
+          <h3 id={`area-${area.id}`}>
+            <Link href={`/quests/areas/${area.id}`}>{area.name}</Link>
+          </h3>
+          <ul className="workspace-record-links">
+            <ProjectLinkRows projects={areaProjects} />
+          </ul>
+        </section>
+      ))}
+      {ungrouped.length > 0 && (
+        <ul className="workspace-record-links">
+          <ProjectLinkRows projects={ungrouped} />
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function ProjectLinkRows({ projects }: { projects: Project[] }) {
+  return (
+    <>
       {projects.map((project) => (
         <li key={project.id}>
           <Link href={`/quests/projects/${project.id}`}>{project.name}</Link>
-          <span>{workspaceLabel(project.state)}</span>
+          <span>
+            {workspaceLabel(project.state)}
+            {project.parentProjectName
+              ? ` · Child of ${project.parentProjectName}`
+              : ""}
+          </span>
         </li>
       ))}
-    </ul>
+    </>
   );
 }
 
@@ -500,7 +581,15 @@ function QuestCard({
   );
 }
 
-function ProjectFields({ project }: { project?: Project }) {
+function ProjectFields({
+  project,
+  areas = [],
+  projects = [],
+}: {
+  project?: Project;
+  areas?: ProjectArea[];
+  projects?: Project[];
+}) {
   return (
     <>
       <label>
@@ -519,6 +608,38 @@ function ProjectFields({ project }: { project?: Project }) {
           defaultValue={project?.description}
           rows={4}
         />
+      </label>
+      <label>
+        Area
+        <select name="areaId" defaultValue={project?.directAreaId ?? ""}>
+          <option value="">Inherit from parent</option>
+          {areas
+            .filter((area) => !area.archivedAt)
+            .map((area) => (
+              <option key={area.id} value={area.id}>
+                {area.name}
+              </option>
+            ))}
+        </select>
+      </label>
+      <label>
+        Parent project
+        <select
+          name="parentProjectId"
+          defaultValue={project?.parentProjectId ?? ""}
+        >
+          <option value="">No parent</option>
+          {projects
+            .filter(
+              (candidate) =>
+                candidate.id !== project?.id && candidate.state !== "archived",
+            )
+            .map((candidate) => (
+              <option key={candidate.id} value={candidate.id}>
+                {candidate.name}
+              </option>
+            ))}
+        </select>
       </label>
       {project && (
         <label>
@@ -542,6 +663,8 @@ function projectFields(values: FormData) {
   return {
     name: field(values, "name"),
     description: field(values, "description"),
+    areaId: field(values, "areaId") || null,
+    parentProjectId: field(values, "parentProjectId") || null,
   };
 }
 
@@ -666,10 +789,14 @@ function QuestForm({
 export function ProjectPage({
   view,
   groups,
+  areas = [],
+  projects = [],
   children,
 }: {
   view: ProjectOverview;
   groups: QuestGroup[] | null;
+  areas?: ProjectArea[];
+  projects?: Project[];
   children?: ReactNode;
 }) {
   const { project, milestones, quests } = view;
@@ -697,7 +824,28 @@ export function ProjectPage({
             <span className="workspace-state">
               {workspaceLabel(project.state)}
             </span>
+            {project.areaId && (
+              <Link href={`/quests/areas/${project.areaId}`}>
+                {project.areaName}
+              </Link>
+            )}
           </p>
+          {view.breadcrumbs.length > 0 && (
+            <nav
+              aria-label="Project breadcrumbs"
+              className="workspace-project-meta"
+            >
+              {view.breadcrumbs.map((crumb) => (
+                <span key={crumb.id}>
+                  {" "}
+                  /{" "}
+                  <Link href={`/quests/projects/${crumb.id}`}>
+                    {crumb.name}
+                  </Link>
+                </span>
+              ))}
+            </nav>
+          )}
         </div>
         <div className="workspace-actions">
           {!archived && (
@@ -746,6 +894,60 @@ export function ProjectPage({
         </p>
       </section>
       <ProjectResume view={view} />
+      {(view.children.length > 0 ||
+        view.subtreeQuests.length > 0 ||
+        view.subtreeGroups.length > 0) && (
+        <section
+          className="workspace-panel"
+          aria-labelledby="project-hierarchy-heading"
+        >
+          <h2 id="project-hierarchy-heading">Project area</h2>
+          {view.children.length > 0 && (
+            <ul className="workspace-record-links">
+              {view.children.map((child) => (
+                <li key={child.id}>
+                  <Link href={`/quests/projects/${child.id}`}>
+                    {child.name}
+                  </Link>
+                  <span>{workspaceLabel(child.state)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {view.subtreeQuests.length > 0 && (
+            <>
+              <h3>Subtree work</h3>
+              <ul className="workspace-record-links">
+                {view.subtreeQuests.map((item) => (
+                  <li key={item.id}>
+                    <Link href={`/tasks/${item.id}`}>{item.title}</Link>
+                    <span>
+                      {workspaceLabel(item.status)}{" "}
+                      <WeeklyAddButton kind="task" id={item.id} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {view.subtreeGroups.length > 0 && (
+            <>
+              <h3>Quest groups</h3>
+              <ul className="workspace-record-links">
+                {view.subtreeGroups.map((group) => (
+                  <li key={group.id}>
+                    <Link href={`/quests/${group.id}`}>{group.title}</Link>
+                    <span>
+                      {group.progress.completed} of {group.progress.total}{" "}
+                      complete <WeeklyAddButton kind="quest" id={group.id} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+      )}
       <OfflineSnapshotControls kind="project" id={project.id} />
       <MilestonePanel
         project={project}
@@ -819,7 +1021,11 @@ export function ProjectPage({
             router.refresh();
           }}
         >
-          <ProjectFields project={edit.project} />
+          <ProjectFields
+            project={edit.project}
+            areas={areas}
+            projects={projects}
+          />
         </WorkspaceForm>
       )}
       {quest && !archived && (

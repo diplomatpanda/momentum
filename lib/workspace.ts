@@ -25,6 +25,18 @@ export type ProjectCheckpoint = {
   savedAt: string;
 };
 
+export type ProjectArea = {
+  id: string;
+  name: string;
+  description: string;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+};
+
+export type ProjectBreadcrumb = { id: string; name: string };
+
 export type Project = {
   id: string;
   name: string;
@@ -44,6 +56,13 @@ export type Project = {
     kind: "project" | "quest";
     version: number;
   } | null;
+  parentProjectId: string | null;
+  parentProjectName: string | null;
+  areaId: string | null;
+  directAreaId: string | null;
+  areaName: string | null;
+  inheritedArea: boolean;
+  breadcrumbs: ProjectBreadcrumb[];
 };
 
 export type Task = {
@@ -116,12 +135,21 @@ export type ProjectEvent = {
   createdAt: string;
 };
 
-export type Workspace = { projects: Project[]; quests: Quest[] };
+export type Workspace = {
+  projects: Project[];
+  quests: Quest[];
+  areas?: ProjectArea[];
+};
 export type ProjectView = {
   project: Project;
   milestones: Milestone[];
   quests: Quest[];
   events: ProjectEvent[];
+  children: Project[];
+  breadcrumbs: ProjectBreadcrumb[];
+  area: ProjectArea | null;
+  subtreeQuests: Quest[];
+  subtreeGroups: QuestGroup[];
 };
 export type ProjectOverview = ProjectView & {
   milestoneProgress: { completed: number; total: number };

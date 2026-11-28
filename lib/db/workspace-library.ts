@@ -138,11 +138,6 @@ export async function setWorkspaceLinkInTransaction(
   input: WorkspaceLinkInput,
 ) {
   const item = await lockLibraryItem(tx, input.itemId);
-  if (input.linked && item.kind === "Review")
-    throw new WorkspaceError(
-      "Convert the Review item from Movement first.",
-      409,
-    );
   const destination = await lockDestination(
     tx,
     input.kind,

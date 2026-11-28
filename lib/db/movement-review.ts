@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { getDb } from "./client";
 import { WorkspaceError } from "../workspace";
+import {
+  tagsWithLibraryNoteSubtype,
+  type LibraryNoteSubtype,
+  type LibraryNoteSubtypes,
+} from "../library-note";
 import { insertProjectTx, insertQuestTx, type WorkspaceTx } from "./workspace";
 import { setWorkspaceLinkInTransaction } from "./workspace-library";
 import {
@@ -153,6 +158,15 @@ async function resolveConversionSource(
   now: string,
 ) {
   let sourceContentItemId = current.canonicalSourceItemId;
+  if (!sourceContentItemId) {
+    const currentKind = await tx`
+      SELECT kind FROM content_items
+      WHERE owner_key=${OWNER} AND id=${current.contentItemId}
+      FOR UPDATE
+    `;
+    if (currentKind[0] && asText(currentKind[0].kind) !== "Review")
+      sourceContentItemId = current.contentItemId;
+  }
   if (!sourceContentItemId) {
     sourceContentItemId = crypto.randomUUID();
     await tx`INSERT INTO content_items (id,owner_key,request_id,kind,title,body,status,captured_at,created_at,updated_at,version)
@@ -593,6 +607,72 @@ export async function dispatchMovementReviewAction(input: {
       await tx`UPDATE movement_review_items SET state=${nextState}, archived_from_state=archived_from_state, archived_at=${current.state === "deleted" ? now : null}, version=version+1, updated_at=${now} WHERE id=${current.id} AND owner_key=${OWNER}`;
       await tx`UPDATE review_collection_members SET member_status='active',item_status='active',item_version=CASE WHEN ${input.action} IN ('delete','restore') THEN ${current.itemVersion + 1} ELSE item_version END,decision=${nextState === "kept" ? "accepted" : nextState === "deferred" ? "deferred" : "pending"},decision_at=CASE WHEN ${input.action} IN ('keep','defer','convert') THEN ${now} ELSE decision_at END,version=version+1,updated_at=${now} WHERE owner_key=${OWNER} AND item_id=${current.contentItemId}`;
     }
+    // Canonical Notes may also be enrolled in the weekly review projection.
+    // Keep both views atomic when a Movement action completes or defers one.
+    const hasNoteFeatures = await tx`
+      SELECT to_regclass('public.note_features') IS NOT NULL AS present
+    `;
+    const featureItemId =
+      current.kind !== "Review"
+        ? current.contentItemId
+        : current.canonicalSourceItemId;
+    if (hasNoteFeatures[0]?.present === true && featureItemId) {
+      const featureState =
+        input.action === "keep" || input.action === "convert"
+          ? "completed"
+          : input.action === "defer"
+            ? "deferred"
+            : input.action === "delete"
+              ? "skipped"
+              : "pending";
+      await tx`
+        UPDATE note_features
+        SET review_state=${featureState},
+            pending_token=CASE WHEN ${featureState} IN ('completed','skipped') THEN NULL ELSE pending_token END,
+            version=version+1, updated_at=${now}
+        WHERE owner_key=${OWNER} AND content_item_id=${featureItemId}
+      `;
+    }
+    const hasWeeklyReview = await tx`
+      SELECT to_regclass('public.weekly_quest_memberships') IS NOT NULL
+        AND to_regclass('public.note_review_outcomes') IS NOT NULL AS present
+    `;
+    if (hasWeeklyReview[0]?.present === true) {
+      const weeklyOutcome =
+        input.action === "keep" || input.action === "convert"
+          ? "complete"
+          : input.action === "defer"
+            ? "defer"
+            : input.action === "delete"
+              ? "skip"
+              : "requeue";
+      const weeklyItemIds = [
+        current.contentItemId,
+        ...(current.canonicalSourceItemId
+          ? [current.canonicalSourceItemId]
+          : []),
+      ];
+      const weeklyMemberships = await tx`
+        SELECT m.review_item_id, m.review_enrollment_id, m.week_start, m.position
+        FROM weekly_quest_memberships m
+        WHERE m.owner_key=${OWNER}
+          AND m.review_item_id = ANY(${weeklyItemIds}::uuid[])
+      `;
+      for (const membership of weeklyMemberships) {
+        if (!membership.review_enrollment_id) continue;
+        await tx`
+          INSERT INTO note_review_outcomes
+            (id, owner_key, review_item_id, review_enrollment_id,
+             week_start, position, outcome, reason, request_id)
+          VALUES
+            (${crypto.randomUUID()}, ${OWNER}, ${membership.review_item_id},
+             ${membership.review_enrollment_id}, ${membership.week_start},
+             ${membership.position}, ${weeklyOutcome},
+             ${`Movement Review action: ${input.action}.`}, ${input.requestId})
+          ON CONFLICT (request_id) DO NOTHING
+        `;
+      }
+    }
     const result = {
       itemId: current.id,
       action: input.action,
@@ -666,6 +746,111 @@ export async function enqueueMovementReviewInTransaction(
   return { id, created: true };
 }
 
+/**
+ * Enroll one canonical Library item in Movement Review without creating a
+ * second content row. Legacy Review wrappers are resolved by canonical source
+ * id and retain their original item/history; new sends use the Library id as
+ * the Movement content id.
+ */
+export async function ensureMovementReviewForContentInTransaction(
+  tx: WorkspaceTx,
+  input: { contentItemId: string; requestId?: string; requeue?: boolean },
+) {
+  await lockMovementReview(tx);
+  const source = await tx`
+    SELECT id, body, version, status
+    FROM content_items
+    WHERE owner_key=${OWNER} AND id=${input.contentItemId}
+    FOR UPDATE
+  `;
+  if (!source[0]) throw new WorkspaceError("Library item not found.", 404);
+  if (asText(source[0].status) !== "active")
+    throw new WorkspaceError(
+      "Restore the Library item before adding it to Review.",
+      409,
+    );
+  const existing = await tx`
+    SELECT r.id, r.state, r.content_item_id, m.member_status, m.decision
+    FROM movement_review_items r
+    LEFT JOIN review_collections c
+      ON c.owner_key=r.owner_key
+     AND c.request_id=${REVIEW_COLLECTION_REQUEST_ID}
+     AND c.status='active'
+    LEFT JOIN review_collection_members m
+      ON m.owner_key=r.owner_key AND m.collection_id=c.id
+     AND m.item_id=r.content_item_id
+    WHERE r.owner_key=${OWNER}
+      AND (r.content_item_id=${input.contentItemId}
+        OR r.canonical_source_item_id=${input.contentItemId})
+    ORDER BY r.created_at DESC
+    LIMIT 1
+    FOR UPDATE OF r
+  `;
+  if (existing[0]) {
+    if (asText(existing[0].state) === "deleted")
+      throw new WorkspaceError("Restore the item from Review Archives.", 409);
+    if (input.requeue !== false) {
+      await tx`
+        UPDATE movement_review_items
+        SET state='pending', archived_from_state=NULL, archived_at=NULL,
+            version=version+1, updated_at=now()
+        WHERE owner_key=${OWNER} AND id=${existing[0].id}
+      `;
+      await tx`
+        UPDATE review_collection_members
+        SET member_status='active', item_status='active', decision='pending',
+            decision_at=NULL, version=version+1, updated_at=now()
+        WHERE owner_key=${OWNER} AND item_id=${existing[0].content_item_id}
+      `;
+    }
+    return { id: asText(existing[0].id), created: false };
+  }
+  return enqueueMovementReviewInTransaction(tx, {
+    requestId: input.requestId ?? crypto.randomUUID(),
+    contentItemId: input.contentItemId,
+    sourceId: `library:${input.contentItemId}`,
+    sourceVersion: Number(source[0].version),
+    rawText: asText(source[0].body),
+  });
+}
+
+/** Synchronize the canonical Movement projection with a weekly outcome. */
+export async function syncMovementReviewStateInTransaction(
+  tx: WorkspaceTx,
+  input: {
+    contentItemId: string;
+    state: "pending" | "kept" | "deferred";
+  },
+) {
+  await lockMovementReview(tx);
+  const rows = await tx`
+    SELECT id, content_item_id
+    FROM movement_review_items
+    WHERE owner_key=${OWNER}
+      AND (content_item_id=${input.contentItemId}
+        OR canonical_source_item_id=${input.contentItemId})
+    ORDER BY created_at DESC
+    LIMIT 1
+    FOR UPDATE
+  `;
+  if (!rows[0]) return null;
+  await tx`
+    UPDATE movement_review_items
+    SET state=${input.state}, archived_from_state=NULL, archived_at=NULL,
+        version=version+1, updated_at=now()
+    WHERE owner_key=${OWNER} AND id=${rows[0].id}
+  `;
+  await tx`
+    UPDATE review_collection_members
+    SET member_status='active', item_status='active',
+        decision=${input.state === "kept" ? "accepted" : input.state === "deferred" ? "deferred" : "pending"},
+        decision_at=CASE WHEN ${input.state}='pending' THEN NULL ELSE now() END,
+        version=version+1, updated_at=now()
+    WHERE owner_key=${OWNER} AND item_id=${rows[0].content_item_id}
+  `;
+  return asText(rows[0].id);
+}
+
 export async function getMovementReviewByContentId(contentItemId: string) {
   const { sql } = getDb();
   const rows =
@@ -677,6 +862,9 @@ export async function captureMovementReview(input: {
   requestId: string;
   text: string;
   context?: string | null;
+  tags?: string[];
+  noteSubtype?: LibraryNoteSubtype;
+  noteSubtypes?: LibraryNoteSubtypes;
 }) {
   const { sql } = getDb();
   const result = await sql.begin(async (tx) => {
@@ -708,9 +896,16 @@ export async function captureMovementReview(input: {
     }
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
+    const tags =
+      input.noteSubtypes || input.noteSubtype
+        ? tagsWithLibraryNoteSubtype(
+            input.tags ?? [],
+            input.noteSubtypes ?? input.noteSubtype!,
+          )
+        : (input.tags ?? []);
     const inserted =
-      await tx`INSERT INTO content_items (id,owner_key,request_id,kind,title,body,original_url,user_comment,status,captured_at,created_at,updated_at,version)
-      VALUES (${id},${OWNER},${input.requestId},'Review',${input.text.slice(0, 200)},${input.text},${extractOriginalUrl(input.text)},${input.context ?? null},'active',${now},${now},${now},1)
+      await tx`INSERT INTO content_items (id,owner_key,request_id,kind,title,body,original_url,user_comment,tags,status,captured_at,created_at,updated_at,version)
+      VALUES (${id},${OWNER},${input.requestId},'Review',${input.text.slice(0, 200)},${input.text},${extractOriginalUrl(input.text)},${input.context ?? null},${tags},'active',${now},${now},${now},1)
       ON CONFLICT (request_id) DO NOTHING RETURNING id`;
     if (!inserted[0]) return null;
     const review = await enqueueMovementReviewInTransaction(tx as WorkspaceTx, {
@@ -758,34 +953,27 @@ export async function sendMovementReview(input: {
     const source =
       await tx`SELECT id,title,body,kind,original_url,user_comment,status,version FROM content_items WHERE owner_key=${OWNER} AND id=${sourceItemId} FOR UPDATE`;
     if (!source[0]) throw new WorkspaceError("Library item not found.", 404);
-    if (asText(source[0].kind) === "Review")
-      throw new WorkspaceError(
-        "Review items are already in the Movement inbox.",
-        409,
-      );
     if (asText(source[0].status) !== "active")
       throw new WorkspaceError(
         "Restore the Library item before sending it to Review.",
         409,
       );
     const existing =
-      await tx`SELECT id,state,content_item_id FROM movement_review_items WHERE owner_key=${OWNER} AND canonical_source_item_id=${sourceItemId} ORDER BY created_at DESC LIMIT 1 FOR UPDATE`;
+      await tx`SELECT id,state,content_item_id FROM movement_review_items
+        WHERE owner_key=${OWNER}
+          AND (canonical_source_item_id=${sourceItemId} OR content_item_id=${sourceItemId})
+        ORDER BY created_at DESC LIMIT 1 FOR UPDATE`;
     if (existing[0]) {
       if (existing[0].state === "deleted")
         throw new WorkspaceError("Restore the item from Review Archives.", 409);
       return recordSend(asText(existing[0].id), false);
     }
-    const now = new Date().toISOString();
-    const wrapperId = crypto.randomUUID();
-    await tx`INSERT INTO content_items (id,owner_key,request_id,kind,title,body,original_url,user_comment,status,captured_at,created_at,updated_at,version)
-      VALUES (${wrapperId},${OWNER},${crypto.randomUUID()},'Review',${asText(source[0].title)},${asText(source[0].body)},${source[0].original_url ?? null},${source[0].user_comment ?? null},'active',${now},${now},${now},1)`;
     const result = await enqueueMovementReviewInTransaction(tx as WorkspaceTx, {
       requestId: input.requestId,
-      contentItemId: wrapperId,
+      contentItemId: sourceItemId,
       sourceId: `library:${sourceItemId}`,
       sourceVersion: Number(source[0].version),
       rawText: asText(source[0].body),
-      canonicalSourceItemId: sourceItemId,
     });
     return recordSend(result.id, true);
   });

@@ -58,11 +58,75 @@ async function removeTaskPlanningSchema(sql) {
   )`;
 }
 
+// The disposable destination is built from the current schema. Historical
+// restore fixtures must remove the later HQ suffix before asserting an exact
+// pre-HQ migration set; otherwise a 0019/0025 target is really a mixed schema.
+async function removeHqSchema(sql) {
+  await sql`DROP INDEX IF EXISTS movement_review_items_canonical_source_idx`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0053_weekly_movement_review_bridge'`;
+
+  await sql`DROP TABLE IF EXISTS hq_graph_migration_entries CASCADE`;
+  await sql`DROP TABLE IF EXISTS hq_graph_migration_batches CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS hq_graph_migration_entries_immutable_identity()`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0052_hq_graph'`;
+
+  await sql`DROP TABLE IF EXISTS hq_migration_effects CASCADE`;
+  await sql`DROP TABLE IF EXISTS hq_migration_entries CASCADE`;
+  await sql`DROP TABLE IF EXISTS hq_migration_batches CASCADE`;
+  await sql`DROP FUNCTION IF EXISTS hq_migration_effects_identity()`;
+  await sql`DROP FUNCTION IF EXISTS hq_migration_entries_immutable_identity()`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0051_hq_migration'`;
+
+  await sql`DROP INDEX IF EXISTS note_review_outcomes_enrollment_idx`;
+  await sql`DROP INDEX IF EXISTS note_review_outcomes_item_idx`;
+  await sql`DROP INDEX IF EXISTS note_features_pending_idx`;
+  await sql`DROP TABLE IF EXISTS note_review_outcomes CASCADE`;
+  await sql`DROP TABLE IF EXISTS note_features CASCADE`;
+  await sql`ALTER TABLE weekly_quest_memberships
+    DROP CONSTRAINT IF EXISTS weekly_memberships_review_item_fk,
+    DROP CONSTRAINT IF EXISTS weekly_quest_memberships_review_item_fk,
+    DROP CONSTRAINT IF EXISTS weekly_quest_memberships_one_item_ck,
+    DROP COLUMN IF EXISTS review_enrollment_id,
+    DROP COLUMN IF EXISTS review_item_id`;
+  await sql`DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='weekly_quest_memberships'
+          AND column_name='quest_group_id'
+      ) AND NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid='weekly_quest_memberships'::regclass
+          AND conname='weekly_quest_memberships_one_item_ck'
+      ) THEN
+        ALTER TABLE weekly_quest_memberships
+          ADD CONSTRAINT weekly_quest_memberships_one_item_ck
+          CHECK ((quest_id IS NOT NULL) <> (quest_group_id IS NOT NULL));
+      END IF;
+    END
+  $$`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0050_weekly_note_reviews'`;
+
+  await sql`DROP FUNCTION IF EXISTS momentum_library_note_subtype(TEXT, TEXT[])`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0049_library_note_subtypes'`;
+
+  await sql`DROP TRIGGER IF EXISTS projects_no_cycle ON projects`;
+  await sql`DROP FUNCTION IF EXISTS momentum_projects_no_cycle()`;
+  await sql`DROP INDEX IF EXISTS projects_parent_updated_idx`;
+  await sql`DROP INDEX IF EXISTS projects_area_updated_idx`;
+  await sql`ALTER TABLE projects
+    DROP COLUMN IF EXISTS parent_project_id,
+    DROP COLUMN IF EXISTS area_id`;
+  await sql`DROP TABLE IF EXISTS project_areas CASCADE`;
+  await sql`DELETE FROM schema_migrations WHERE id = '0048_project_hierarchy'`;
+}
+
 // The disposable database starts at the current schema. Historical M20
 // profiles must remove the promoted M17 compatibility layer as well as its
 // later tables, otherwise exact migration/table inventory checks see a
 // reachable 0033/0034 schema in an intended pre-M17 target.
 async function removeMovementCoordinatorSchema(sql) {
+  await removeHqSchema(sql);
   await removeTaskPlanningSchema(sql);
   await sql`DROP TABLE IF EXISTS movement_review_assistant_turns CASCADE`;
   await sql`DROP TABLE IF EXISTS movement_review_tombstones CASCADE`;

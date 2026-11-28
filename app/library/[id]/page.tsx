@@ -1,3 +1,4 @@
+import { VaultOrigins } from "../../../components/vault-origins";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { LibrarySuggestionPanel } from "../../../components/library-suggestion-panel";
@@ -50,6 +51,8 @@ export default async function LibraryItemPage({
   const editorItem: LibraryEditorItem = {
     id: item.id,
     kind: item.kind,
+    noteSubtype: item.noteSubtype,
+    noteSubtypes: item.noteSubtypes,
     title: item.title,
     body: item.body,
     originalUrl: item.originalUrl,
@@ -67,7 +70,7 @@ export default async function LibraryItemPage({
     await Promise.all([
       getLibraryDestinations(id).catch(() => null),
       getLibraryProjectOptions().catch(() => null),
-      item.kind === "Link"
+      item.noteSubtypes.includes("link")
         ? getLibraryPreview(id).catch(() => null)
         : Promise.resolve(null),
       listContentItemAttachments(id).catch(() => []),
@@ -94,7 +97,7 @@ export default async function LibraryItemPage({
         destinations={projects ? destinations : null}
         projects={projects ?? []}
       />
-      {item.kind === "Link" && item.originalUrl && (
+      {item.noteSubtypes.includes("link") && item.originalUrl && (
         <LibraryItemPreview
           itemId={id}
           sourceUrl={item.originalUrl}
@@ -102,6 +105,7 @@ export default async function LibraryItemPage({
           editable={item.status === "active"}
         />
       )}
+      <VaultOrigins id={id} kind="note" />
       <LibraryMediaGallery
         key={id}
         itemId={id}

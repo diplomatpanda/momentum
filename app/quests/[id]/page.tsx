@@ -1,3 +1,4 @@
+import { VaultOrigins } from "../../../components/vault-origins";
 import { notFound, permanentRedirect } from "next/navigation";
 import { QuestGroupPage } from "../../../components/quest-groups";
 import { WorkspaceUnavailable } from "../../../components/workspace-quests";
@@ -33,10 +34,13 @@ export default async function QuestRoute({
     group.archived ? [] : listQuestGroupChoices().catch(() => null),
   ]);
   return (
-    <QuestGroupPage
-      group={group}
-      projects={workspace?.projects ?? []}
-      choices={choices}
-    />
+    <>
+      <QuestGroupPage
+        group={group}
+        projects={workspace?.projects ?? []}
+        choices={choices}
+      />
+      <VaultOrigins id={id} kind="quest-group" />
+    </>
   );
 }

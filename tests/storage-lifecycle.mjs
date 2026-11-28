@@ -388,6 +388,12 @@ test(
           "0045_task_prerequisites",
           "0046_quest_groups",
           "0047_weekly_work_items",
+          "0048_project_hierarchy",
+          "0049_library_note_subtypes",
+          "0050_weekly_note_reviews",
+          "0051_hq_migration",
+          "0052_hq_graph",
+          "0053_weekly_movement_review_bridge",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

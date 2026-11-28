@@ -18,6 +18,10 @@ import {
   normalizeReviewPriority,
   normalizeReviewStage,
 } from "../../../../lib/review-properties";
+import {
+  isLibraryNoteSubtype,
+  type LibraryNoteSubtype,
+} from "../../../../lib/library-note";
 
 export const dynamic = "force-dynamic";
 
@@ -86,7 +90,13 @@ export async function PATCH(request: Request, context: Context) {
       payload.title.length > 200 ||
       !Object.prototype.hasOwnProperty.call(payload, "context") ||
       (payload.context !== null && typeof payload.context !== "string") ||
-      (payload.body !== undefined && typeof payload.body !== "string")
+      (payload.body !== undefined && typeof payload.body !== "string") ||
+      (payload.noteSubtype !== undefined &&
+        !isLibraryNoteSubtype(payload.noteSubtype)) ||
+      (payload.noteSubtypes !== undefined &&
+        (!Array.isArray(payload.noteSubtypes) ||
+          payload.noteSubtypes.length > 5 ||
+          !payload.noteSubtypes.every(isLibraryNoteSubtype)))
     )
       return invalid(
         "Provide a title, body when changing notes, and text context or null.",
@@ -132,6 +142,12 @@ export async function PATCH(request: Request, context: Context) {
       tags,
       reviewStage,
       reviewPriority,
+      ...(payload.noteSubtype !== undefined
+        ? { noteSubtype: payload.noteSubtype as LibraryNoteSubtype }
+        : {}),
+      ...(payload.noteSubtypes !== undefined
+        ? { noteSubtypes: payload.noteSubtypes as LibraryNoteSubtype[] }
+        : {}),
     });
     if (!result) return mutationNotFound("Library item not found");
     return mutationEntityResponse({

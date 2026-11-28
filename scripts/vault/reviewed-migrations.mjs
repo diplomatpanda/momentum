@@ -14,6 +14,14 @@ const TASK_MIGRATIONS = Object.freeze([
   "0046_quest_groups",
   "0047_weekly_work_items",
 ]);
+export const HQ_MIGRATIONS = Object.freeze([
+  "0048_project_hierarchy",
+  "0049_library_note_subtypes",
+  "0050_weekly_note_reviews",
+  "0051_hq_migration",
+  "0052_hq_graph",
+  "0053_weekly_movement_review_bridge",
+]);
 export const MOVEMENT_REVIEW_TABLES = Object.freeze([
   "movement_review_action_receipts",
   "movement_review_assistant_turns",
@@ -39,10 +47,16 @@ export function splitReviewedImportMigrations(migrations) {
   const taskSuffix = hasProjectResumeIntent
     ? migrations.slice(projectResumeIndex + 1)
     : [];
+  const hqSuffix = taskSuffix.slice(TASK_MIGRATIONS.length);
+  const hasHqMigration = hqSuffix.length > 0;
   if (
     hasProjectResumeIntent &&
     taskSuffix.length > 0 &&
-    canonicalJson(taskSuffix) !== canonicalJson(TASK_MIGRATIONS)
+    (taskSuffix.length < TASK_MIGRATIONS.length ||
+      canonicalJson(taskSuffix.slice(0, TASK_MIGRATIONS.length)) !==
+        canonicalJson(TASK_MIGRATIONS) ||
+      (hasHqMigration &&
+        canonicalJson(hqSuffix) !== canonicalJson(HQ_MIGRATIONS)))
   )
     throw new Error(
       "reviewed import migration ledger is incomplete or unavailable",
@@ -72,5 +86,6 @@ export function splitReviewedImportMigrations(migrations) {
     reviewed: true,
     movementReview: movementReviewed,
     ...(taskSuffix.length && { taskPlanning: true }),
+    ...(hasHqMigration && { hqMigration: true }),
   };
 }
