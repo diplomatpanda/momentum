@@ -9,4 +9,6 @@ export {
 } from "./library-note";
 export type { LibraryNoteSubtype, LibraryNoteSubtypes } from "./library-note";
 
-export type CaptureKind = "Review";
+export const scratchTag = "scratch";
+
+export type CaptureKind = "Review" | "Scratch";

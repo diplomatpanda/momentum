@@ -1,7 +1,14 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
 
-const actions = ["Task", "Note", "Review", "Project", "Quest"] as const;
+const actions = [
+  "Task",
+  "Note",
+  "Review",
+  "Project",
+  "Quest",
+  "Scratch",
+] as const;
 type Action = (typeof actions)[number];
 
 const endpoints: Record<Action, string> = {
@@ -10,6 +17,7 @@ const endpoints: Record<Action, string> = {
   Review: "/api/library",
   Project: "/api/projects",
   Quest: "/api/quest-groups",
+  Scratch: "/api/library",
 };
 
 const receipts: Record<Action, string> = {
@@ -18,6 +26,7 @@ const receipts: Record<Action, string> = {
   Review: "Open review item",
   Project: "Open project",
   Quest: "Open quest",
+  Scratch: "Open Scratch",
 };
 
 function responseFor(action: Action, requestId: string) {
@@ -46,7 +55,7 @@ function responseFor(action: Action, requestId: string) {
       body: "Ship the compact capture\nKeep it small",
       title: "Ship the compact capture",
       userComment: "Context from the capture",
-      kind: action,
+      kind: action === "Scratch" ? "Note" : action,
       version: 1,
     },
   };
@@ -64,7 +73,9 @@ async function mockCaptureWrites(
       path === "/api/library"
         ? payload.kind === "Review"
           ? "Review"
-          : "Note"
+          : payload.kind === "Scratch"
+            ? "Scratch"
+            : "Note"
         : actions.find((candidate) => endpoints[candidate] === path);
     if (!action) return route.continue();
     writes.push({ action, payload });
@@ -209,6 +220,7 @@ test("each Quick Capture action freezes its type and payload", async ({
       expect(payload.text).toBe(body);
       expect(payload.context).toBe("Context from the capture");
       if (action === "Review") expect(payload.kind).toBe("Review");
+      if (action === "Scratch") expect(payload.kind).toBe("Scratch");
     }
     await expect(dialog).toBeHidden();
     await expect(

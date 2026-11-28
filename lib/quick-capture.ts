@@ -1,4 +1,5 @@
 import { captureSizeError } from "./capture-contract";
+import type { CaptureKind, LibraryContentKind } from "./library-kinds";
 import {
   discardRejectedCapture,
   listCaptureOutbox,
@@ -39,16 +40,24 @@ export type QueuedQuickCapture = RejectedQuickCapture & {
 
 export function libraryCaptureReceipt(
   item: CaptureLibraryItem,
+  kind?: CaptureKind,
 ): QuickCaptureReceipt {
   return {
-    type: item.kind === "Review" ? "review" : "note",
+    type: libraryQuickCaptureType(kind === "Scratch" ? kind : item.kind),
     id: item.id,
     libraryVersion: item.version,
   };
 }
 
+export function libraryQuickCaptureType(
+  kind?: CaptureKind | LibraryContentKind,
+) {
+  if (kind === "Scratch") return "scratch";
+  return kind === "Review" ? "review" : "note";
+}
+
 function libraryType(type: QuickCaptureType) {
-  return type === "note" || type === "review";
+  return type === "note" || type === "review" || type === "scratch";
 }
 
 function workspaceType(type: QuickCaptureType) {
@@ -87,7 +96,7 @@ export async function listQueuedQuickCaptures(): Promise<QueuedQuickCapture[]> {
   if (library.status === "fulfilled") {
     for (const item of library.value) {
       records.push({
-        type: item.kind === "Review" ? "review" : "note",
+        type: libraryQuickCaptureType(item.kind),
         requestId: item.requestId,
         text: item.text,
         context: item.context ?? "",
@@ -147,17 +156,20 @@ export async function saveQuickCapture(
   let receipt: QuickCaptureReceipt | undefined;
   const identity = { requestId: draft.requestId };
   let result;
-  if (type === "note" || type === "review") {
+  if (libraryType(type)) {
+    const kind =
+      type === "review" ? "Review" : type === "scratch" ? "Scratch" : undefined;
     result = await submitCapture({
       ...identity,
       text: draft.text,
       context: draft.context || undefined,
-      kind: type === "review" ? "Review" : undefined,
+      kind,
       originRequestId:
         rejected && libraryType(rejected.type) ? rejected.requestId : undefined,
       quickCapture: true,
     });
-    if (result.status === "saved") receipt = libraryCaptureReceipt(result.item);
+    if (result.status === "saved")
+      receipt = libraryCaptureReceipt(result.item, kind);
   } else if (type === "task") {
     result = await submitTaskCapture({
       ...identity,

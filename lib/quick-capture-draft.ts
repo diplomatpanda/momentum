@@ -6,6 +6,7 @@ export const quickCaptureTypes = [
   "review",
   "project",
   "quest",
+  "scratch",
 ] as const;
 export type QuickCaptureType = (typeof quickCaptureTypes)[number];
 export type RejectedQuickCapture = {

@@ -7,7 +7,7 @@ async function capture(page: Page) {
   return page.getByRole("dialog", { name: "Quick capture" });
 }
 
-test("replays all five offline types once without touching a newer draft", async ({
+test("replays all six offline types once without touching a newer draft", async ({
   page,
   baseURL,
 }) => {
@@ -38,7 +38,14 @@ test("replays all five offline types once without touching a newer draft", async
   try {
     await page.goto("/");
     await page.context().setOffline(true);
-    for (const type of ["Task", "Note", "Review", "Project", "Quest"]) {
+    for (const type of [
+      "Task",
+      "Note",
+      "Review",
+      "Project",
+      "Quest",
+      "Scratch",
+    ]) {
       const dialog = await capture(page);
       await expect(dialog.getByLabel("What did you find?")).toBeEmpty();
       await dialog
@@ -78,6 +85,7 @@ test("replays all five offline types once without touching a newer draft", async
       "Open review item",
       "Open project",
       "Open quest",
+      "Open Scratch",
     ])
       await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
 
@@ -89,12 +97,17 @@ test("replays all five offline types once without touching a newer draft", async
       await sql`SELECT notes FROM quest_groups WHERE title=${title("Quest")}`;
     const library =
       await sql`SELECT kind, user_comment FROM content_items WHERE body=${link} OR body=${title("Review") + "\nDetail"} ORDER BY kind`;
+    const scratch =
+      await sql`SELECT tags, kind, user_comment FROM content_items WHERE body=${title("Scratch") + "\nDetail"}`;
     expect(tasks).toEqual([{ notes: "Detail\n\nA little context" }]);
     expect(projects).toEqual([{ description: "Detail\n\nA little context" }]);
     expect(quests).toEqual([{ notes: "Detail\n\nA little context" }]);
     expect(library).toEqual([
       { kind: "Link", user_comment: "A little context" },
       { kind: "Review", user_comment: "A little context" },
+    ]);
+    expect(scratch).toEqual([
+      { tags: ["scratch"], kind: "Note", user_comment: "A little context" },
     ]);
   } finally {
     await page.context().setOffline(false);

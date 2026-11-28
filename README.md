@@ -10,7 +10,9 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 ## Try a saved capture
 
-Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture** from navigation, enter text or a URL, and add optional context. Choose **Task**, **Note**, **Review**, **Project**, or **Quest** to save. A standalone URL saved with **Note** becomes a Library link. Each action queues on this device when offline and syncs when Momentum reconnects. The confirmation links to the saved record. Undo for a new Library capture archives it. Open an item in Library to edit or archive it.
+Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture** from navigation, enter text or a URL, and add optional context. Choose **Task**, **Note**, **Review**, **Project**, **Quest**, or **Scratch** to save. A standalone URL saved with **Note** becomes a Library link. Each action queues on this device when offline and syncs when Momentum reconnects. The confirmation links to the saved record. Undo for a new Library capture archives it. Open an item in Library to edit or archive it.
+
+**Scratch** lists captures tagged `scratch`, newest first. Choose **Capture → Scratch** for a new item or add the tag to an existing Library item. Open **More → Crew** to reach companions.
 
 ## Search and tag saved items
 

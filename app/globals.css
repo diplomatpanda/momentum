@@ -879,7 +879,7 @@ dialog.dialog.compact-capture-dialog {
   bottom: 0;
   z-index: 1;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
   padding-block: 4px;
   background: #18182f;
@@ -918,7 +918,11 @@ dialog.dialog.compact-capture-dialog {
 }
 @media (max-width: 480px) {
   .compact-capture-actions {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .compact-capture-actions button:last-child {
+    grid-column: span 2;
   }
 }
 .toast.quick-capture-receipts {

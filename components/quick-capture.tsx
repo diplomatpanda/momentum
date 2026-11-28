@@ -23,6 +23,7 @@ import {
   type QuickCaptureType,
 } from "../lib/quick-capture-draft";
 import {
+  libraryQuickCaptureType,
   listQueuedQuickCaptures,
   quickCapturePayload,
   resetQuickCaptureConflict,
@@ -38,6 +39,7 @@ const labels: Record<QuickCaptureType, string> = {
   review: "Review",
   project: "Project",
   quest: "Quest",
+  scratch: "Scratch",
 };
 
 function emptyDraft(): QuickCaptureDraft {
@@ -54,6 +56,7 @@ function emptyDraft(): QuickCaptureDraft {
 function receiptMessage(receipt: QuickCaptureReceipt) {
   if (receipt.type === "note") return "Saved to Library";
   if (receipt.type === "review") return "Added to Review inbox";
+  if (receipt.type === "scratch") return "Added to Scratch";
   return `Saved ${receipt.type}`;
 }
 
@@ -73,6 +76,8 @@ function receiptLink({ type, id }: QuickCaptureReceipt) {
       return { href: `/quests/projects/${key}`, label: "Open project" };
     case "quest":
       return { href: `/quests/${key}`, label: "Open quest" };
+    case "scratch":
+      return { href: `/scratch#scratch-${key}`, label: "Open Scratch" };
   }
 }
 
@@ -115,7 +120,12 @@ export function QuickCapture({
         ...next,
       ]);
       setQueued(false);
-      if (next.some(({ libraryVersion }) => libraryVersion === undefined))
+      if (
+        next.some(
+          ({ libraryVersion, type }) =>
+            libraryVersion === undefined || type === "scratch",
+        )
+      )
         router.refresh();
     }, 0);
     return () => window.clearTimeout(timer);
@@ -155,8 +165,13 @@ export function QuickCapture({
             setUndoError(false);
             setQueued(false);
             showNotice(receiptMessage(receipt));
-            if (receipt.libraryVersion === undefined) router.refresh();
-            else notifyLibraryCardsChanged();
+            if (
+              receipt.libraryVersion === undefined ||
+              receipt.type === "scratch"
+            )
+              router.refresh();
+            if (receipt.libraryVersion !== undefined)
+              notifyLibraryCardsChanged();
           }}
         />
       )}
@@ -365,7 +380,7 @@ function QuickCaptureDialog({
         : (await listCaptureOutbox().catch(() => [])).find(
             (record) => record.requestId === previous.requestId,
           );
-      const legacyType = legacy?.kind === "Review" ? "review" : "note";
+      const legacyType = libraryQuickCaptureType(legacy?.kind);
       if (legacy && legacy.status !== "rejected" && type !== legacyType)
         throw new Error(
           "This draft is already queued. Let it sync before saving a different type.",
@@ -382,7 +397,7 @@ function QuickCaptureDialog({
           previous.rejected ??
           (legacy?.status === "rejected"
             ? {
-                type: legacyType as QuickCaptureType,
+                type: legacyType,
                 requestId: legacy.requestId,
               }
             : undefined),

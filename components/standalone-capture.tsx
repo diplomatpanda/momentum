@@ -45,7 +45,7 @@ const emptyDraft = {
   text: "",
   context: "",
   requestKey: null as string | null,
-  kind: undefined as "Review" | undefined,
+  kind: undefined as CaptureKind | undefined,
 };
 const undoStorageKey = "momentum:standalone-capture-undo";
 

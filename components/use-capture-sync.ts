@@ -43,7 +43,7 @@ export function useCaptureSync(
         if (record.quickCapture || showSharedReceipts)
           acknowledged.push({
             requestId: record.requestId,
-            receipt: libraryCaptureReceipt(item),
+            receipt: libraryCaptureReceipt(item, record.kind),
           });
       }
     }
