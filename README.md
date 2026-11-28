@@ -76,7 +76,7 @@ On the private HTTPS address, open a project or task and choose **Pin for offlin
 
 ## Work on tasks, quests, and projects
 
-Open **Quests** to switch between the Task board, quest groups, projects, and Portfolio. Each task and quest can link to its own project. Open a quest to add or remove tasks and see how many are done. Add prerequisites on a task to see what needs to finish first.
+Open **Quests** to browse the Tasks list grouped by Project and Quest, or switch to **Board**, **Quests**, **Projects**, or **Portfolio**. Expand a row to reveal its children or details. Use **+** to add a Task to This Week. **×** archives it and removes its direct entry from This Week. Use **Undo** or **Archived tasks** to restore it. Each task and quest can link to its own project. Open a quest to add or remove tasks and see how many are done. Add prerequisites on a task to see what needs to finish first.
 
 Use **Capture → Task** to record a task. The first line supplies the title, and extra lines and optional context become notes. Use **Make task** on a Library item to create a task with a source link.
 

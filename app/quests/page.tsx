@@ -23,7 +23,7 @@ export default async function QuestsPage({
   const params = await searchParams;
   if (params.view === "weekly") redirect("/#weekly-shortlist");
   const [workspace, groups] = await Promise.all([
-    getWorkspace().catch(() => null),
+    getWorkspace({ includeArchivedTasks: true }).catch(() => null),
     listQuestGroups().catch(() => null),
   ]);
   if (!workspace) return <WorkspaceUnavailable />;

@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
 const routes = [
-  ["Quests", "/quests", "Task board"],
+  ["Quests", "/quests", "Tasks"],
   ["Crew", "/crew", "Crew camp"],
   ["Library", "/library", "Library"],
 ] as const;

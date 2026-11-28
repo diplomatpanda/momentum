@@ -16,6 +16,8 @@ export type WeeklyQuest = {
   source: LibraryReference | null;
   followThrough: "remaining" | "newly_blocked" | "completed";
   blocker: string | null;
+  /** Archived tasks remain visible in historical weeks, but are not actionable. */
+  archivedAt?: string | null;
 };
 
 export type WeeklyQuestGroup = {
@@ -109,11 +111,35 @@ export function previousMondayForWeekStart(value: string): string {
   ].join("-");
 }
 
-export function localCivilDate() {
-  const now = new Date();
-  return [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
-  ].join("-");
+export function validateTimeZone(value: unknown): string {
+  if (typeof value !== "string" || !value.trim())
+    throw new RangeError("Provide a valid IANA time zone.");
+  const timeZone = value.trim();
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone }).format();
+  } catch {
+    throw new RangeError("Provide a valid IANA time zone.");
+  }
+  return timeZone;
+}
+
+export function localCivilDate(timeZone?: string) {
+  if (!timeZone) {
+    const now = new Date();
+    return [
+      now.getFullYear(),
+      String(now.getMonth() + 1).padStart(2, "0"),
+      String(now.getDate()).padStart(2, "0"),
+    ].join("-");
+  }
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: validateTimeZone(timeZone),
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const parts = Object.fromEntries(
+    formatter.formatToParts(new Date()).map((part) => [part.type, part.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }

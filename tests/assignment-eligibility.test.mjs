@@ -18,6 +18,7 @@ async function importDal(databaseUrl) {
   try {
     return {
       runs: await jiti.import("../lib/db/runs.ts"),
+      workspace: await jiti.import("../lib/db/workspace.ts"),
       restore() {
         if (previous === undefined) delete process.env.DATABASE_URL;
         else process.env.DATABASE_URL = previous;
@@ -39,6 +40,8 @@ test(
       async ({ sql, url }) => {
         const loaded = await importDal(url);
         const { getAssignmentQuests, getQuestRuns } = loaded.runs;
+        const { archiveTask, restoreTask, getQuestView, getProjectOverview } =
+          loaded.workspace;
         const now = new Date("2026-11-26T12:00:00Z");
         const projectId = randomUUID();
         const questId = randomUUID();
@@ -97,6 +100,11 @@ test(
           );
           assert.equal((await assignmentIds()).includes(questId), false);
 
+          await assert.rejects(
+            archiveTask(questId, { version: 1, timeZone: "UTC" }),
+            (error) => error.status === 409 && /active run/.test(error.message),
+          );
+          assert.equal((await getQuestView(questId)).quest.archivedAt, null);
           await sql`UPDATE agent_runs SET cleanup_pending=false WHERE id=${runId}`;
           assert.equal((await readOptions()).disabledReason, undefined);
           assert.ok((await assignmentIds()).includes(questId));
@@ -122,6 +130,17 @@ test(
           );
           assert.equal((await assignmentIds()).includes(questId), false);
 
+          const archivedPrerequisite = await archiveTask(prerequisiteId, {
+            version: 1,
+            timeZone: "UTC",
+          });
+          assert.ok(archivedPrerequisite.task.archivedAt);
+          const blocked = (await getQuestView(questId)).quest;
+          assert.equal(blocked.prerequisiteBlocked, true);
+          assert.equal(blocked.prerequisites[0].prerequisiteArchived, true);
+          await restoreTask(prerequisiteId, {
+            version: archivedPrerequisite.task.version,
+          });
           await sql`UPDATE quests SET status='done' WHERE id=${prerequisiteId}`;
           assert.equal((await readOptions()).disabledReason, undefined);
           assert.ok((await assignmentIds()).includes(questId));
@@ -150,6 +169,34 @@ test(
 
           await sql`UPDATE worker_heartbeat SET checked_at=now() WHERE id=1`;
           assert.equal((await readOptions()).disabledReason, undefined);
+          assert.ok((await assignmentIds()).includes(questId));
+
+          await sql`UPDATE projects SET resume_quest_id=${questId} WHERE id=${projectId}`;
+          const beforeArchive = await getProjectOverview(projectId);
+          assert.equal(beforeArchive.nextQuest.id, questId);
+          assert.equal(beforeArchive.resumeQuest.reason, null);
+          const archived = await archiveTask(questId, {
+            version: 1,
+            timeZone: "UTC",
+          });
+          assert.equal(archived.task.status, "ready");
+          const afterArchive = await getProjectOverview(projectId);
+          assert.equal(afterArchive.nextQuest, null);
+          assert.equal(afterArchive.resumeQuest.reason, "Task archived");
+          assert.equal(
+            afterArchive.quests.some((task) => task.id === questId),
+            false,
+          );
+          assert.equal(
+            afterArchive.subtreeQuests.some((task) => task.id === questId),
+            false,
+          );
+          assert.equal(
+            (await readOptions()).disabledReason,
+            "Restore the task before assigning a simulation.",
+          );
+          assert.equal((await assignmentIds()).includes(questId), false);
+          await restoreTask(questId, { version: archived.task.version });
           assert.ok((await assignmentIds()).includes(questId));
 
           const foreignQuestId = randomUUID();

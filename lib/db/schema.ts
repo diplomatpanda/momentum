@@ -456,6 +456,7 @@ export const quests = pgTable("quests", {
   sourceItemId: uuid("source_item_id"),
   parentQuestId: uuid("parent_quest_id"),
   questGroupId: uuid("quest_group_id"),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
   taskRequestDigest: text("task_request_digest"),
   milestoneId: uuid("milestone_id"),
   sourceTemplateId: uuid("source_template_id"),

@@ -209,7 +209,7 @@ export async function getRunDetail(id: string): Promise<RunDetail | null> {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [run] = await tx`SELECT r.*,a.name AS agent_name,
-      (q.status='ready' AND btrim(COALESCE(q.blocked_reason,''))='' AND
+      (q.status='ready' AND q.archived_at IS NULL AND btrim(COALESCE(q.blocked_reason,''))='' AND
         NOT EXISTS (
           SELECT 1 FROM quest_prerequisites qp
           JOIN quests prerequisite ON prerequisite.id=qp.prerequisite_quest_id
@@ -391,6 +391,8 @@ async function validateScope(
   granted: CapabilityId[];
 }> {
   const { quest, projectId, state } = locked;
+  if (quest.archived_at != null)
+    conflict("Restore the task before assigning or changing a simulation.");
   if (quest.version !== assignment.questVersion)
     conflict("The quest changed. Refresh the preview before assigning.");
   if (quest.status !== allowedLane || String(quest.blocked_reason ?? "").trim())
@@ -868,6 +870,8 @@ export async function commandSimulation(id: string, input: Command) {
       await tx`SELECT quest_id FROM agent_runs WHERE id=${id} AND owner_key='local' AND run_kind='quest'`;
     if (!pointer) missing("Simulation not found.");
     const locked = await lockQuest(tx, String(pointer.quest_id));
+    if (locked.quest.archived_at != null)
+      conflict("Restore the task before changing its simulation.");
     const [run] = await tx`SELECT * FROM agent_runs WHERE id=${id} FOR UPDATE`;
     if (run.version !== input.version)
       conflict(

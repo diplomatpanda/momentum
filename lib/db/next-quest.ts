@@ -36,6 +36,7 @@ export async function selectNextQuest(
       LIMIT 1
     ) latest_run ON TRUE
     WHERE q.owner_key='local'
+      AND q.archived_at IS NULL
       AND q.status IN ('in_progress', 'ready')
       AND NOT COALESCE(q.blocked_reason ~ '[^[:space:]]', FALSE)
       AND NOT EXISTS (

@@ -39,6 +39,7 @@ import { WorkspaceTemplates } from "./workspace-templates";
 import { PortfolioPanel } from "./portfolio-panel";
 import { SourceQuestForm, type SourceQuestItem } from "./source-quest-form";
 import { WeeklyAddButton } from "./weekly-add-button";
+import { TaskTree } from "./task-tree";
 
 type OpenForm = {
   kind: "project" | "area" | "task" | "group";
@@ -133,13 +134,44 @@ export function QuestsWorkspace({
     (project) => project.state === "archived",
   );
   const archivedIds = new Set(archived.map((project) => project.id));
-  const shown = workspace.quests.filter(
-    (quest) =>
-      (!quest.projectId || !archivedIds.has(quest.projectId)) &&
-      (!selected ||
-        (selected === "standalone"
-          ? !quest.projectId
-          : quest.projectId === selected)),
+  const selectedProjectIds = new Set<string>();
+  if (selected && selected !== "standalone") {
+    const pending = [selected];
+    while (pending.length) {
+      const id = pending.shift();
+      if (!id || selectedProjectIds.has(id)) continue;
+      selectedProjectIds.add(id);
+      active.forEach((project) => {
+        if (project.parentProjectId === id) pending.push(project.id);
+      });
+    }
+  }
+  function matchesProject(projectId: string | null) {
+    return (
+      !selected ||
+      (selected === "standalone"
+        ? projectId === null
+        : projectId !== null && selectedProjectIds.has(projectId))
+    );
+  }
+  const availableTasks = workspace.quests.filter(
+    (task) => !task.projectId || !archivedIds.has(task.projectId),
+  );
+  const activeGroups = (groups ?? []).filter((group) => !group.archived);
+  const groupById = new Map(activeGroups.map((group) => [group.id, group]));
+  function taskTreeProject(task: Quest) {
+    const group = task.questGroupId && groupById.get(task.questGroupId);
+    return group ? group.projectId : task.projectId;
+  }
+  const treeProjects = active.filter((project) => matchesProject(project.id));
+  const treeGroups = activeGroups.filter((group) =>
+    matchesProject(group.projectId),
+  );
+  const treeTasks = availableTasks.filter((task) =>
+    matchesProject(taskTreeProject(task)),
+  );
+  const archivedTasks = (workspace.archivedTasks ?? []).filter((task) =>
+    matchesProject(taskTreeProject(task)),
   );
   const selectedProject = active.find((project) => project.id === selected);
   const areas = workspace.areas ?? [];
@@ -148,7 +180,7 @@ export function QuestsWorkspace({
       <header className="workspace-heading quests-heading">
         <div>
           <h1 ref={headingRef} tabIndex={-1}>
-            {section.id === "board" ? "Task board" : section.label}
+            {section.id === "board" ? "Tasks" : section.label}
           </h1>
         </div>
         <div className="workspace-actions">
@@ -236,7 +268,13 @@ export function QuestsWorkspace({
               </Link>
             )}
           </div>
-          <QuestViews quests={shown} projects={active} />
+          <QuestViews
+            quests={availableTasks.filter((task) =>
+              matchesProject(task.projectId),
+            )}
+            projects={treeProjects}
+            hierarchy={{ tasks: treeTasks, groups: treeGroups, archivedTasks }}
+          />
         </div>
       )}
       {section.id === "quests" && (
@@ -448,12 +486,16 @@ function QuestViews({
   quests,
   projects = [],
   milestones = [],
+  hierarchy,
 }: {
   quests: Quest[];
   projects?: Project[];
   milestones?: Milestone[];
+  hierarchy?: { tasks: Quest[]; groups: QuestGroup[]; archivedTasks: Quest[] };
 }) {
-  const [view, setView] = useState<"board" | "list">("board");
+  const [view, setView] = useState<"board" | "list">(
+    hierarchy ? "list" : "board",
+  );
   const milestoneTitleCounts = titleCounts(
     milestones.length
       ? milestones
@@ -485,24 +527,28 @@ function QuestViews({
           </button>
         </div>
       </div>
-      {!quests.length ? (
+      {!quests.length && (!hierarchy || view === "board") ? (
         <div className="workspace-empty">
           <h2>No tasks yet</h2>
           <p>Create a task when you’re ready.</p>
         </div>
       ) : view === "list" ? (
-        <ul className="workspace-list">
-          {quests.map((quest) => (
-            <li key={quest.id}>
-              <QuestCard
-                quest={quest}
-                projects={projects}
-                milestoneTitleCounts={milestoneTitleCounts}
-                showStatus
-              />
-            </li>
-          ))}
-        </ul>
+        hierarchy ? (
+          <TaskTree {...hierarchy} projects={projects} />
+        ) : (
+          <ul className="workspace-list">
+            {quests.map((quest) => (
+              <li key={quest.id}>
+                <QuestCard
+                  quest={quest}
+                  projects={projects}
+                  milestoneTitleCounts={milestoneTitleCounts}
+                  showStatus
+                />
+              </li>
+            ))}
+          </ul>
+        )
       ) : (
         <div className="workspace-board">
           {QUEST_STATUSES.map((status) => {
@@ -1380,6 +1426,7 @@ export function QuestPage({
 }) {
   const { quest, projects, projectMilestones } = view;
   const project = projects.find(({ id }) => id === quest.projectId);
+  const archivedTask = Boolean(quest.archivedAt);
   const [edit, setEdit] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setEdit(null), []);
   return (
@@ -1390,7 +1437,7 @@ export function QuestPage({
           <p className="eyebrow">Task</p>
           <h1>{quest.title}</h1>
         </div>
-        {project?.state !== "archived" && (
+        {project?.state !== "archived" && !archivedTask && (
           <button
             className="secondary-button"
             type="button"
@@ -1402,6 +1449,7 @@ export function QuestPage({
       </header>
       <div className="workspace-project-meta">
         <span className="workspace-state">{workspaceLabel(quest.status)}</span>
+        {archivedTask && <span>Archived task</span>}
         {quest.estimateMinutes !== null && (
           <span>{quest.estimateMinutes} minutes</span>
         )}
@@ -1435,13 +1483,13 @@ export function QuestPage({
           key={`${quest.version}:${quest.milestoneId ?? ""}`}
           quest={quest}
           milestones={projectMilestones}
-          editable={project?.state !== "archived"}
+          editable={project?.state !== "archived" && !archivedTask}
         />
       )}
       <QuestPrerequisitePanel
         quest={quest}
         candidates={prerequisiteChoices}
-        editable={project?.state !== "archived"}
+        editable={project?.state !== "archived" && !archivedTask}
       />
       {children}
       {edit && (
@@ -1574,7 +1622,9 @@ function QuestPrerequisitePanel({
                   {item.prerequisiteTitle}
                 </Link>{" "}
                 <span className="workspace-state">
-                  {workspaceLabel(item.prerequisiteStatus)}
+                  {item.prerequisiteArchived
+                    ? "Archived"
+                    : workspaceLabel(item.prerequisiteStatus)}
                 </span>
               </span>
               {editable && (

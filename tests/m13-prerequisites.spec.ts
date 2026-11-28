@@ -283,6 +283,7 @@ test("prerequisites gate readiness without changing status and allow cross-proje
     ).toBe(true);
     expect(overview.nextQuest.id).toBe(prerequisite.id);
     await page.goto("/quests");
+    await page.getByRole("button", { name: "Board", exact: true }).click();
     await expect(
       page.getByText("Waiting on: Ready prerequisite", { exact: false }),
     ).toBeVisible();
@@ -292,8 +293,13 @@ test("prerequisites gate readiness without changing status and allow cross-proje
       prerequisiteBlocked: true,
     });
     await page.getByRole("button", { name: "List", exact: true }).click();
+    await page.getByRole("button", { name: "Expand all", exact: true }).click();
+    await page
+      .getByRole("button", { name: new RegExp(dependent.title) })
+      .and(page.locator("[aria-expanded]"))
+      .click();
     await expect(
-      page.getByText("Waiting on: Ready prerequisite", { exact: false }),
+      page.getByText("Dependencies: Ready prerequisite", { exact: false }),
     ).toBeVisible();
     await page.goto(`/quests/${dependent.id}`);
     await page.getByLabel("Add prerequisite").selectOption(alternate.id);

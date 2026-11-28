@@ -22,6 +22,7 @@ export const HQ_MIGRATIONS = Object.freeze([
   "0052_hq_graph",
   "0053_weekly_movement_review_bridge",
 ]);
+export const TASK_ARCHIVE_MIGRATION = "0054_task_archive";
 export const MOVEMENT_REVIEW_TABLES = Object.freeze([
   "movement_review_action_receipts",
   "movement_review_assistant_turns",
@@ -47,12 +48,17 @@ export function splitReviewedImportMigrations(migrations) {
   const taskSuffix = hasProjectResumeIntent
     ? migrations.slice(projectResumeIndex + 1)
     : [];
-  const hqSuffix = taskSuffix.slice(TASK_MIGRATIONS.length);
+  const hasTaskArchive = taskSuffix.at(-1) === TASK_ARCHIVE_MIGRATION;
+  const hqSuffix = taskSuffix.slice(
+    TASK_MIGRATIONS.length,
+    hasTaskArchive ? -1 : undefined,
+  );
   const hasHqMigration = hqSuffix.length > 0;
   if (
     hasProjectResumeIntent &&
     taskSuffix.length > 0 &&
-    (taskSuffix.length < TASK_MIGRATIONS.length ||
+    ((hasTaskArchive && !hasHqMigration) ||
+      taskSuffix.length < TASK_MIGRATIONS.length ||
       canonicalJson(taskSuffix.slice(0, TASK_MIGRATIONS.length)) !==
         canonicalJson(TASK_MIGRATIONS) ||
       (hasHqMigration &&
@@ -87,5 +93,6 @@ export function splitReviewedImportMigrations(migrations) {
     movementReview: movementReviewed,
     ...(taskSuffix.length && { taskPlanning: true }),
     ...(hasHqMigration && { hqMigration: true }),
+    ...(hasTaskArchive && { taskArchive: true }),
   };
 }

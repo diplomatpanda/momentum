@@ -68,7 +68,7 @@ export async function getLibraryDestinations(
   if (!item[0]) return null;
   const [projects, quests] = await Promise.all([
     sql`SELECT p.id,p.name AS title,p.state FROM project_library_items l JOIN projects p ON p.id=l.project_id WHERE l.item_id=${itemId} ORDER BY p.updated_at DESC,p.id`,
-    sql`SELECT q.id,q.title,q.source_item_id,p.state AS project_state FROM quests q LEFT JOIN projects p ON p.id=q.project_id WHERE q.source_item_id=${itemId} OR EXISTS (SELECT 1 FROM quest_library_items l WHERE l.quest_id=q.id AND l.item_id=${itemId}) ORDER BY q.updated_at DESC,q.id`,
+    sql`SELECT q.id,q.title,q.source_item_id,q.archived_at,p.state AS project_state FROM quests q LEFT JOIN projects p ON p.id=q.project_id WHERE q.source_item_id=${itemId} OR EXISTS (SELECT 1 FROM quest_library_items l WHERE l.quest_id=q.id AND l.item_id=${itemId}) ORDER BY q.updated_at DESC,q.id`,
   ]);
   return {
     projects: projects.map((row) => ({
@@ -79,7 +79,7 @@ export async function getLibraryDestinations(
     quests: quests.map((row) => ({
       id: String(row.id),
       title: String(row.title),
-      archived: row.project_state === "archived",
+      archived: row.archived_at != null || row.project_state === "archived",
       source: String(row.source_item_id ?? "") === itemId,
     })),
   };
@@ -102,8 +102,13 @@ async function lockDestination(
     return { projectId: id, sourceItemId: null };
   }
   const rows =
-    await tx`SELECT id,project_id,source_item_id FROM quests WHERE id=${id} FOR UPDATE`;
+    await tx`SELECT id,project_id,source_item_id,archived_at FROM quests WHERE id=${id} FOR UPDATE`;
   if (!rows[0]) throw new WorkspaceError("Quest not found.", 404);
+  if (rows[0].archived_at != null)
+    throw new WorkspaceError(
+      "Restore the task before changing its Library links.",
+      409,
+    );
   if (rows[0].project_id) {
     const projects =
       await tx`SELECT id,state FROM projects WHERE id=${rows[0].project_id} FOR UPDATE`;

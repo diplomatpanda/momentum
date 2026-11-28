@@ -1003,6 +1003,7 @@ export async function assertDisposableDestination(
     movementReview: hasMovementReviewSchema,
     taskPlanning: hasTaskPlanningSchema,
     hqMigration: hasHqSchema,
+    taskArchive: hasTaskArchive,
   } = splitReviewedImportMigrations(migrationLedger);
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
@@ -1016,10 +1017,22 @@ export async function assertDisposableDestination(
   );
   if (
     hasHqSchema &&
-    canonicalJson(migrationLedger.slice(-HQ_MIGRATIONS.length)) !==
-      canonicalJson(HQ_MIGRATIONS)
+    canonicalJson(
+      hasTaskArchive
+        ? migrationLedger.slice(-HQ_MIGRATIONS.length - 1, -1)
+        : migrationLedger.slice(-HQ_MIGRATIONS.length),
+    ) !== canonicalJson(HQ_MIGRATIONS)
   )
     throw new Error("HQ migration ledger is not the exact supported suffix");
+  if (hasTaskArchive) {
+    const [archiveColumn] = await tx`
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='quests'
+        AND column_name='archived_at'
+        AND data_type='timestamp with time zone' AND is_nullable='YES'
+    `;
+    if (!archiveColumn) throw new Error("Task archive schema is incomplete");
+  }
   const coreMigrations =
     canonicalJson(baseMigrationIds) === canonicalJson(EXPECTED_CORE_MIGRATIONS);
   const movementMigrations =

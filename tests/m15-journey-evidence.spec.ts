@@ -551,7 +551,7 @@ test.describe("M15-01 journey evidence", () => {
             .getByLabel("Last decision")
             .fill("Keep the synthetic first draft.");
           await dialog
-            .getByLabel("Next action")
+            .getByRole("textbox", { name: "Next action", exact: true })
             .fill("Compare the synthetic source links.");
           await dialog
             .getByRole("button", { name: "Save checkpoint", exact: true })
@@ -598,7 +598,9 @@ test.describe("M15-01 journey evidence", () => {
             exact: true,
           });
           await resume.getByRole("button", { name: "Resume project" }).click();
-          await expect(resume.getByText("Resumed the project.")).toBeVisible();
+          await expect(
+            resume.getByRole("button", { name: "Pause project" }),
+          ).toBeVisible();
           await resume
             .getByRole("link", { name: candidate.title, exact: true })
             .click();
@@ -644,14 +646,20 @@ test.describe("M15-01 journey evidence", () => {
         async () => {
           await page.goto("/quests");
           await expect(
-            page.getByRole("heading", { name: "Task board" }),
+            page.getByRole("heading", { name: "Tasks", exact: true }),
           ).toBeVisible();
           await page
             .getByRole("combobox", { name: "Project filter" })
             .selectOption(project.id);
-          await page.getByRole("button", { name: "List", exact: true }).click();
+          await page
+            .getByRole("button", { name: "Expand all", exact: true })
+            .click();
+          await page
+            .getByRole("button", { name: new RegExp(quest.title) })
+            .and(page.locator("[aria-expanded]"))
+            .click();
           await expect(
-            page.getByRole("link", { name: new RegExp(quest.title) }),
+            page.getByRole("link", { name: "Open task" }),
           ).toBeVisible();
           evidence.states.push("manual blocker visible on board");
         },
@@ -662,9 +670,7 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Open the blocked quest from the board",
         async () => {
-          await page
-            .getByRole("link", { name: new RegExp(quest.title) })
-            .click();
+          await page.getByRole("link", { name: "Open task" }).click();
           await expect(
             page.getByRole("heading", { name: quest.title }),
           ).toBeVisible();
@@ -681,7 +687,7 @@ test.describe("M15-01 journey evidence", () => {
             name: "quest board",
             path: "/quests",
             ready: (current) =>
-              current.getByRole("heading", { name: "Task board" }),
+              current.getByRole("heading", { name: "Tasks", exact: true }),
           },
           {
             name: "quest blocker",

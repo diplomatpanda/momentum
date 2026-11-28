@@ -215,7 +215,7 @@ async function sourceRow(tx: Tx, ref: CoordinatorSourceRef) {
 
   const [row] = await tx`
     SELECT q.id,q.owner_key,q.version,q.project_id,q.title,q.notes,q.estimate_minutes,
-      q.status,q.blocked_reason,q.parent_quest_id,q.milestone_id,
+      q.status,q.blocked_reason,q.parent_quest_id,q.milestone_id,q.archived_at,
       p.owner_key AS project_owner_key,p.state AS project_state
     FROM quests q LEFT JOIN projects p ON p.id=q.project_id
     WHERE q.id=${ref.id}
@@ -234,6 +234,8 @@ async function sourceRow(tx: Tx, ref: CoordinatorSourceRef) {
       "archived",
       `Coordinator quest ${ref.id} belongs to an archived project.`,
     );
+  if (row.archived_at != null)
+    conflict("archived", `Coordinator quest ${ref.id} is archived.`);
   const projection = canonicalQuestSourceProjection({
     kind: "quest",
     id: String(row.id),
@@ -284,7 +286,7 @@ async function endpoint(
     kind === "project"
       ? await tx`SELECT id,owner_key,state FROM projects WHERE id=${id}`
       : kind === "quest"
-        ? await tx`SELECT q.id,q.owner_key,q.project_id,p.owner_key AS project_owner_key,p.state FROM quests q LEFT JOIN projects p ON p.id=q.project_id WHERE q.id=${id}`
+        ? await tx`SELECT q.id,q.owner_key,q.project_id,q.archived_at,p.owner_key AS project_owner_key,p.state FROM quests q LEFT JOIN projects p ON p.id=q.project_id WHERE q.id=${id}`
         : await tx`SELECT m.id,m.owner_key,m.project_id,p.owner_key AS project_owner_key,p.state FROM project_milestones m LEFT JOIN projects p ON p.id=m.project_id WHERE m.id=${id}`;
   const row = rows[0] as Row | undefined;
   if (row === undefined)
@@ -297,6 +299,8 @@ async function endpoint(
       "foreign",
       `Coordinator reference ${id} belongs to another owner.`,
     );
+  if (kind === "quest" && row.archived_at != null)
+    conflict("archived", `Coordinator quest ${id} is archived.`);
   if (row.project_id != null && row.project_owner_key == null)
     conflict(
       "unresolved_reference",

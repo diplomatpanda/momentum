@@ -301,6 +301,7 @@ async function applyQuest(
   const [current] = await tx`
     SELECT q.id,q.owner_key,q.project_id,q.title,q.notes,q.estimate_minutes,
       q.status,q.blocked_reason,q.parent_quest_id,q.milestone_id,q.source_item_id,
+      q.archived_at,
       q.version,p.state AS project_state
     FROM quests q
     LEFT JOIN projects p ON p.id=q.project_id
@@ -312,6 +313,8 @@ async function applyQuest(
     fail(`Quest ${targetId} changed after review.`, "stale");
   if (String(current.project_state) === "archived")
     fail(`Quest ${targetId} belongs to an archived project.`, "stale");
+  if (current.archived_at != null)
+    fail(`Quest ${targetId} is archived.`, "stale");
   const currentProjectId = current.project_id
     ? String(current.project_id)
     : null;
