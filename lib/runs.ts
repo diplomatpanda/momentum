@@ -153,6 +153,7 @@ export type AssignmentOptions = {
     id: string;
     name: string;
     version: number;
+    defaultHarnessId: string;
     capabilityIds: CapabilityId[];
   }[];
   items: ScopeItem[];

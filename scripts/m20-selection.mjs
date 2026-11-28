@@ -78,7 +78,10 @@ function profileDescriptor(profile) {
   };
 }
 
-async function recoveryProfileGroups({ movementReview = false } = {}) {
+async function recoveryProfileGroups({
+  movementReview = false,
+  legacyCompanionHarness = false,
+} = {}) {
   const [workspace, family, history, review] = await Promise.all([
     import("./m20-profile-workspace.mjs"),
     import("./m20-profile-families.mjs"),
@@ -102,11 +105,27 @@ async function recoveryProfileGroups({ movementReview = false } = {}) {
           : entry,
       )
     : workspace.workspaceProfiles;
+  const portableWorkspaceProfiles = legacyCompanionHarness
+    ? workspaceProfiles.map((entry) =>
+        entry.table === "agents"
+          ? {
+              ...entry,
+              fields: Object.fromEntries(
+                Object.entries(entry.fields).filter(
+                  ([name]) => name !== "default_harness_id",
+                ),
+              ),
+            }
+          : entry,
+      )
+    : workspaceProfiles;
   const groups = [
     {
       id: workspace.WORKSPACE_PROFILE_ID,
-      version: workspace.WORKSPACE_PROFILE_VERSION,
-      profiles: workspaceProfiles,
+      version: legacyCompanionHarness
+        ? workspace.WORKSPACE_PROFILE_VERSION - 1
+        : workspace.WORKSPACE_PROFILE_VERSION,
+      profiles: portableWorkspaceProfiles,
     },
     {
       id: family.FAMILY_PROFILE_ID,
@@ -132,6 +151,7 @@ export async function recoveryProfileContract({
   collection = false,
   acceptedImport = false,
   movementReview = false,
+  legacyCompanionHarness = false,
 } = {}) {
   if (collection && acceptedImport)
     throw new Error(
@@ -139,7 +159,10 @@ export async function recoveryProfileContract({
     );
   if (acceptedImport && movementReview)
     throw new Error("accepted import cannot include Movement Review records");
-  const groups = await recoveryProfileGroups({ movementReview });
+  const groups = await recoveryProfileGroups({
+    movementReview,
+    legacyCompanionHarness,
+  });
   const profiles = groups.flatMap(({ profiles }) => profiles);
   const legacyRegistry = makeRecoveryRegistry(profiles);
   if (acceptedImport) {
@@ -241,6 +264,10 @@ export async function assertRecoveryMigrations(tx) {
 export async function supportsBundleMigrations(source) {
   const expected = await expectedMigrations();
   if (canonicalJson(source) === canonicalJson(expected)) return true;
+  // The companion harness preference is additive. Bundles exported before
+  // 0056 remain restorable; the destination migration supplies the Go default
+  // for companions that have no recorded preference.
+  if (isPreCompanionHarnessMigrationSet(source, expected)) return true;
   // The task/quest migration suffix is additive to the portable recovery
   // contract. A bundle written before it remains valid against a newer
   // database after the destination has applied the suffix.
@@ -285,6 +312,17 @@ export async function isPreMovementMigrationSet(source) {
   return (
     movementStart !== -1 &&
     canonicalJson(source) === canonicalJson(expected.slice(0, movementStart))
+  );
+}
+
+function isPreCompanionHarnessMigrationSet(source, expected) {
+  const companionHarnessIndex = expected.indexOf(
+    "0056_companion_default_harness",
+  );
+  return (
+    companionHarnessIndex !== -1 &&
+    canonicalJson(source) ===
+      canonicalJson(expected.slice(0, companionHarnessIndex))
   );
 }
 
@@ -453,9 +491,10 @@ export async function validateSelectedBundle(bundleDirectory) {
   );
   if (acceptedImport) {
     acceptedImportSelection(selection);
+    const expected = await expectedMigrations();
     if (
-      canonicalJson(manifest.sourceMigrations) !==
-        canonicalJson(await expectedMigrations()) &&
+      canonicalJson(manifest.sourceMigrations) !== canonicalJson(expected) &&
+      !isPreCompanionHarnessMigrationSet(manifest.sourceMigrations, expected) &&
       !(await isPreMovementMigrationSet(manifest.sourceMigrations))
     )
       throw new Error(
@@ -467,19 +506,35 @@ export async function validateSelectedBundle(bundleDirectory) {
     acceptedImport,
     movementReview,
   });
+  let validatedProfile = profile;
+  let legacyCompanionHarness = false;
   if (
     manifest.profileId !== profile.id ||
     manifest.profileVersion !== profile.version ||
     manifest.profileHash !== profile.hash
-  )
-    throw new Error("recovery profile registry mismatch");
+  ) {
+    const legacyProfile = await recoveryProfileContract({
+      collection,
+      acceptedImport,
+      movementReview,
+      legacyCompanionHarness: true,
+    });
+    if (
+      manifest.profileId !== legacyProfile.id ||
+      manifest.profileVersion !== legacyProfile.version ||
+      manifest.profileHash !== legacyProfile.hash
+    )
+      throw new Error("recovery profile registry mismatch");
+    validatedProfile = legacyProfile;
+    legacyCompanionHarness = true;
+  }
   if (collection)
     assertCollectionRecoveryRecords(
       records,
-      profile.registry,
+      validatedProfile.registry,
       manifest.selection,
     );
-  else validateRecoveryRecords(records, profile.registry, selection);
+  else validateRecoveryRecords(records, validatedProfile.registry, selection);
   assertMovementReviewSelection(records, selection);
   assertVaultProfile(records, selection, acceptedImport);
   if (
@@ -499,7 +554,15 @@ export async function validateSelectedBundle(bundleDirectory) {
   );
   for (const attachment of manifest.attachments)
     await verifyBundledAsset(root, attachment);
-  return { ...summary("validated", manifest), manifest, records, root };
+  return {
+    ...summary("validated", manifest),
+    manifest,
+    records,
+    root,
+    ...(legacyCompanionHarness && {
+      compatibility: { defaultCompanionHarness: "opencode-go" },
+    }),
+  };
 }
 
 export async function exportSelectedBundle({

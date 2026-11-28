@@ -177,3 +177,66 @@ test("opens the factual project overview at phone and desktop widths", async ({
     });
   }
 });
+
+test("collapses project areas without hiding the area link", async ({
+  baseURL,
+  page,
+  request,
+}) => {
+  test.skip(!isLocalTestTarget(baseURL), "Use a disposable local database.");
+  const areaResponse = await request.post("/api/areas", {
+    data: {
+      requestId: crypto.randomUUID(),
+      name: `Area ${crypto.randomUUID().slice(0, 8)}`,
+    },
+  });
+  expect(areaResponse.status()).toBe(201);
+  const { area } = (await areaResponse.json()) as {
+    area: { id: string; name: string; version: number };
+  };
+  const projectResponse = await request.post("/api/projects", {
+    data: {
+      requestId: crypto.randomUUID(),
+      name: `Area project ${crypto.randomUUID().slice(0, 8)}`,
+      areaId: area.id,
+    },
+  });
+  expect(projectResponse.status()).toBe(201);
+  const { project } = (await projectResponse.json()) as {
+    project: Project;
+  };
+  try {
+    await page.goto("/quests?view=projects");
+    const areaLink = page.getByRole("link", { name: area.name, exact: true });
+    const projectLink = page.getByRole("link", {
+      name: project.name,
+      exact: true,
+    });
+    await expect(areaLink).toBeVisible();
+    await expect(projectLink).toBeVisible();
+    const areaToggle = areaLink.locator("..").getByRole("button");
+    await expect(areaToggle).toHaveAttribute("aria-expanded", "true");
+    await areaToggle.click();
+    await expect(areaToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(projectLink).toBeHidden();
+    const search = page.getByRole("searchbox", { name: "Search projects" });
+    await search.fill(project.name);
+    await expect(areaToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(projectLink).toBeVisible();
+    await search.clear();
+    await expect(areaToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(projectLink).toBeHidden();
+    await areaToggle.click();
+    await expect(projectLink).toBeVisible();
+  } finally {
+    const current = (
+      await (await request.get(`/api/projects/${project.id}`)).json()
+    ).project as Project;
+    await request.patch(`/api/projects/${project.id}`, {
+      data: { state: "archived", version: current.version },
+    });
+    await request.patch(`/api/areas/${area.id}`, {
+      data: { archived: true, version: area.version },
+    });
+  }
+});

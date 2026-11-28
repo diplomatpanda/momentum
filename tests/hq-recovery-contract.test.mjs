@@ -47,6 +47,16 @@ test("current HQ migration suffix is accepted while incomplete suffixes fail clo
       ...prior,
       "0054_task_archive",
       "0055_weekly_rollover",
+      "0056_companion_default_harness",
+    ]).companionHarness,
+    true,
+  );
+  assert.equal(
+    splitReviewedImportMigrations([
+      ...prior,
+      "0054_task_archive",
+      "0055_weekly_rollover",
+      "0056_companion_default_harness",
     ]).weeklyRollover,
     true,
   );
@@ -60,6 +70,15 @@ test("current HQ migration suffix is accepted while incomplete suffixes fail clo
   );
   assert.throws(
     () => splitReviewedImportMigrations([...prior, "0055_weekly_rollover"]),
+    /incomplete or unavailable/,
+  );
+  assert.throws(
+    () =>
+      splitReviewedImportMigrations([
+        ...prior,
+        "0054_task_archive",
+        "0056_companion_default_harness",
+      ]),
     /incomplete or unavailable/,
   );
   assert.throws(
@@ -86,7 +105,22 @@ test("legacy recovery profile hash remains stable after HQ schema additions", as
   assert.equal(profile.version, 1);
   assert.equal(
     profile.hash,
+    "da99691b2ec62ea0209ec4ebb4709d01f4cad7bd7d900fad8452e77b5d9af99e",
+  );
+  const legacy = await recoveryProfileContract({
+    legacyCompanionHarness: true,
+  });
+  assert.equal(
+    legacy.hash,
     "90fc986a2a3fc6f03e4424e41b2b351b12e7d122e6fe8353969df62b3fed3cac",
+  );
+  assert.equal(
+    legacy.registry.get("agents").fields.default_harness_id,
+    undefined,
+  );
+  assert.equal(
+    profile.registry.get("agents").fields.default_harness_id,
+    "text",
   );
 });
 

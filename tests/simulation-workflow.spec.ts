@@ -10,6 +10,7 @@ type Agent = {
   name: string;
   version: number;
   capabilityIds: string[];
+  defaultHarnessId: string;
 };
 type AssignmentOptions = {
   quest: { id: string; title: string; version: number; notes: string };
@@ -660,12 +661,22 @@ test.describe("M3 simulation workflow", () => {
     }
   });
 
-  test("assigns from the quest UI, approves the demo, and stays accessible on mobile", async ({
+  test("assigns from the quest UI and stays accessible on mobile", async ({
     page,
     request,
   }) => {
     const fixture = await createFixture(request);
+    const companion = chooseAgent(
+      await assignmentOptions(request, fixture.quest.id),
+    );
+    const endpoint = `/api/crew/${companion.id}`;
     try {
+      if (companion.defaultHarnessId !== "mock") {
+        const setting = await request.patch(endpoint, {
+          data: { version: companion.version, defaultHarnessId: "mock" },
+        });
+        expect(setting.ok()).toBeTruthy();
+      }
       await page.goto(`/quests/${fixture.quest.id}`);
       const assign = page.getByRole("button", { name: "Assign simulation" });
       await expect(assign).toBeVisible();
@@ -676,15 +687,14 @@ test.describe("M3 simulation workflow", () => {
       await expect(dialog).toBeHidden();
       await expect(assign).toBeFocused();
       await assign.click();
+      await expect(dialog.getByLabel("Goal")).toHaveValue(fixture.quest.title);
       await dialog.getByLabel("Goal").fill("Review this simulated assignment.");
       const picker = dialog.getByRole("combobox", {
         name: "Companion",
         exact: true,
       });
-      await picker.selectOption(
-        chooseAgent(await assignmentOptions(request, fixture.quest.id)).id,
-      );
-      await dialog.getByLabel("Scenario").selectOption("approval");
+      await picker.selectOption(companion.id);
+      await expect(dialog.getByLabel("Scenario")).toHaveCount(0);
       const preview = dialog.getByRole("button", { name: "Review assignment" });
       const previewHeading = dialog.getByRole("heading", {
         name: "Review assignment",
@@ -692,7 +702,7 @@ test.describe("M3 simulation workflow", () => {
       await preview.press("Enter");
       await expect(previewHeading).toBeFocused();
       await expect(
-        dialog.getByText("Simulated approval checkpoint and owner review"),
+        dialog.getByText("Owner review before the quest is done"),
       ).toBeVisible();
       await dialog.getByRole("button", { name: "Edit assignment" }).click();
       await expect(preview).toBeFocused();
@@ -722,12 +732,6 @@ test.describe("M3 simulation workflow", () => {
       await expect(
         page.getByText("Companion instructions", { exact: true }),
       ).toBeVisible();
-      await expect(
-        page.getByText("Awaiting approval", { exact: true }),
-      ).toBeVisible({
-        timeout: 20_000,
-      });
-      await page.getByRole("button", { name: "Approve" }).click();
       await expect(
         page.getByText("Completed awaiting review", { exact: true }),
       ).toBeVisible({
@@ -768,6 +772,16 @@ test.describe("M3 simulation workflow", () => {
       await page.getByRole("button", { name: "Accept result" }).click();
       await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
     } finally {
+      const { agent } = await (await request.get(endpoint)).json();
+      if (agent.defaultHarnessId !== companion.defaultHarnessId) {
+        const restored = await request.patch(endpoint, {
+          data: {
+            version: agent.version,
+            defaultHarnessId: companion.defaultHarnessId,
+          },
+        });
+        expect(restored.ok()).toBeTruthy();
+      }
       await archiveFixture(request, fixture.project);
     }
   });

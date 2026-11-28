@@ -1,9 +1,10 @@
 import {
   crewMutationError,
   getAgent,
-  updateAgentEnabled,
+  updateAgentSettings,
 } from "../../../../lib/db/crew";
 import { isItemId, rejectCrossOriginWrite } from "../../../../lib/db/http";
+import { isCompanionHarnessId } from "../../../../lib/harness";
 
 export const dynamic = "force-dynamic";
 
@@ -41,16 +42,26 @@ export async function PATCH(
     !payload ||
     !Number.isInteger(payload.version) ||
     payload.version < 1 ||
-    typeof payload.enabled !== "boolean"
+    !(
+      (typeof payload.enabled === "boolean" &&
+        payload.defaultHarnessId === undefined) ||
+      (payload.enabled === undefined &&
+        isCompanionHarnessId(payload.defaultHarnessId))
+    )
   )
     return Response.json(
-      { error: "Provide the current version and enabled state." },
+      {
+        error:
+          "Provide the current version and an enabled state or supported harness type.",
+      },
       { status: 400 },
     );
   try {
-    const result = await updateAgentEnabled(id, {
+    const result = await updateAgentSettings(id, {
       version: payload.version,
-      enabled: payload.enabled,
+      ...(typeof payload.enabled === "boolean"
+        ? { enabled: payload.enabled }
+        : { defaultHarnessId: payload.defaultHarnessId }),
     });
     if (!result)
       return Response.json({ error: "Agent not found." }, { status: 404 });

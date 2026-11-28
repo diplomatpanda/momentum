@@ -396,6 +396,7 @@ test(
           "0053_weekly_movement_review_bridge",
           "0054_task_archive",
           "0055_weekly_rollover",
+          "0056_companion_default_harness",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

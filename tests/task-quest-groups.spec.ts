@@ -217,7 +217,7 @@ test("replays a committed task capture after losing the response", async ({
     await page.goto("/");
     await page.getByRole("button", { name: "Capture", exact: true }).click();
     const capture = page.getByRole("dialog", { name: "Quick capture" });
-    await capture.getByLabel("Type").selectOption("task");
+    await capture.getByRole("radio", { name: "Task", exact: true }).check();
     await capture.getByLabel("Title").fill(title);
     await capture.getByRole("button", { name: "Save", exact: true }).click();
     await expect(

@@ -129,6 +129,63 @@ test("recruit action is keyboard reachable and survives reload", async ({
   }
 });
 
+test("saves a companion's default harness and rejects stale or unknown settings", async ({
+  page,
+  request,
+  baseURL,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "desktop" ||
+      !isLocalTestTarget(baseURL) ||
+      !process.env.TEST_DATABASE_URL ||
+      process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
+    "Use a disposable local database.",
+  );
+  const { agents } = await (await request.get("/api/crew")).json();
+  const muse = agents.find(
+    (agent: { templateId: string }) => agent.templateId === "muse",
+  );
+  const endpoint = `/api/crew/${muse.id}`;
+  try {
+    await page.goto(`/crew/${muse.id}`);
+    const harness = page.getByRole("combobox", { name: "Default harness" });
+    await expect(harness).toHaveValue("opencode-go");
+    await harness.selectOption("mock");
+    await page.getByRole("button", { name: "Save harness" }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Default harness saved." }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(harness).toHaveValue("mock");
+
+    const { agent } = await (await request.get(endpoint)).json();
+    expect(agent).toMatchObject({
+      defaultHarnessId: "mock",
+      version: muse.version + 1,
+      enabled: muse.enabled,
+    });
+    const stale = await request.patch(endpoint, {
+      data: { version: muse.version, defaultHarnessId: "opencode-go" },
+    });
+    expect(stale.status()).toBe(409);
+    const unknown = await request.patch(endpoint, {
+      data: { version: agent.version, defaultHarnessId: "unknown-runner" },
+    });
+    expect(unknown.status()).toBe(400);
+  } finally {
+    const { agent } = await (await request.get(endpoint)).json();
+    if (agent.defaultHarnessId !== muse.defaultHarnessId) {
+      const restored = await request.patch(endpoint, {
+        data: {
+          version: agent.version,
+          defaultHarnessId: muse.defaultHarnessId,
+        },
+      });
+      expect(restored.ok()).toBe(true);
+    }
+  }
+});
+
 for (const width of widths) {
   test(`Crew fits at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width < 700 ? 844 : 900 });

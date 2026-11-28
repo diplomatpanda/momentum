@@ -312,9 +312,9 @@ test("confirms a Crew assignment without leaving Hideout", async ({
   try {
     await sql`INSERT INTO quests (id, request_id, title, status, created_at, updated_at)
       VALUES (${taskId}, ${crypto.randomUUID()}, ${title}, 'ready', now(), now())`;
-    await sql`INSERT INTO agents (id, template_id, name, role, purpose, enabled)
+    await sql`INSERT INTO agents (id, template_id, name, role, purpose, enabled, default_harness_id)
       VALUES (${agentId}, ${`hideout-${agentId}`}, 'Release verifier', 'Scout',
-        'Check release packaging.', true)`;
+        'Check release packaging.', true, 'mock')`;
     await sql`INSERT INTO agent_grants (agent_id, capability_id, enabled)
       VALUES (${agentId}, 'write_draft', true)`;
     const { week } = await (
@@ -336,6 +336,7 @@ test("confirms a Crew assignment without leaving Hideout", async ({
       .getByRole("button", { name: `Delegate ${title} to Crew` })
       .click();
     const dialog = page.getByRole("dialog", { name: /Assign/ });
+    await expect(dialog.getByLabel("Goal")).toHaveValue(title);
     await dialog
       .getByLabel("Goal")
       .fill("Draft a release packaging checklist.");

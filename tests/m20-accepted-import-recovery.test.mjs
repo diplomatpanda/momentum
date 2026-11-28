@@ -90,11 +90,15 @@ function acceptedRecords() {
 test("accepted import overlay preserves the v1 and collection profile hashes", async () => {
   assert.equal(
     (await recoveryProfileContract()).hash,
-    "90fc986a2a3fc6f03e4424e41b2b351b12e7d122e6fe8353969df62b3fed3cac",
+    "da99691b2ec62ea0209ec4ebb4709d01f4cad7bd7d900fad8452e77b5d9af99e",
   );
   assert.equal(
     (await recoveryProfileContract({ collection: true })).hash,
-    "c9e6d9820634b197961b590f76db5b1b7cfe58e6c521b102e56cfdbfc8c3996a",
+    "b2f576e71fe9b59fd64798cc92e97176325b6a4d04b98d639e637b5380570e75",
+  );
+  assert.equal(
+    (await recoveryProfileContract({ acceptedImport: true })).hash,
+    "d910ccc1745db459842d279da9f831b76d7ce75a6b0ce333f64c2c9487e9df0e",
   );
   const accepted = await recoveryProfileContract({ acceptedImport: true });
   assert.ok(accepted.registry.has("content_item_gallery_occurrences"));

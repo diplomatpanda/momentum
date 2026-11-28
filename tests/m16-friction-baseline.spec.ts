@@ -482,8 +482,8 @@ async function capture(
     const captureDialog = page.getByRole("dialog", { name: "Quick capture" });
     await expect(captureDialog).toBeVisible();
     await captureDialog
-      .getByRole("combobox", { name: "Type", exact: true })
-      .selectOption("note");
+      .getByRole("radio", { name: "Note", exact: true })
+      .check();
     await beginMeasurement(page);
     const started = performance.now();
     await captureDialog.locator("#capture-input").fill(sourceUrl);

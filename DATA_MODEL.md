@@ -20,7 +20,7 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 | Generated refresh proofs | owner, request and collection identity, proof, checksum, and timestamp | Immutable evidence links an action receipt to the saved rule, source, and exact candidate snapshot for recovery. |
 | `library_item_previews` | item_id, source_url, final_url, title, excerpt, content_sha256, fetched_at, status | One bounded preview per canonical item. A failed fetch leaves the last successful excerpt available. |
 | `library_discover_decisions` | item_id, decision, skipped_until | Keep clears one item from Discover. Skip has a server-side expiration. Both leave the saved item intact. |
-| `agents` | id, name, role, template_id, purpose, instructions, specialties, enabled | Companion identity and instructions are independent of its run's harness |
+| `agents` | id, name, role, template_id, purpose, instructions, specialties, enabled, default_harness_id | New assignments default to the companion's saved harness. Existing attempts retain their harness. |
 | `capabilities` | id, literal_name, visible_gear_name, risk_level | Gear is a visual alias, risk level enforced server-side |
 | `agent_grants` | agent_id, capability_id, enabled | Current grants intersect with the attempt's saved scope and adapter policy |
 | `agent_runs` | id, run_kind, quest_id, content_item_id, agent_id, adapter_id, model, harness_version, native_session_id, previous_run_id, scope, status, review_state, request_id, started_at, finished_at, cancellation_requested_at, error_message | Each attempt targets one quest or one Library item. Scope snapshots the confirmed input and permission set. |

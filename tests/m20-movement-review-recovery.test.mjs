@@ -276,7 +276,7 @@ test("legacy M20 profile remains unchanged and Movement Review is opt-in", async
   assert.equal(legacy.version, 1);
   assert.equal(
     legacy.hash,
-    "90fc986a2a3fc6f03e4424e41b2b351b12e7d122e6fe8353969df62b3fed3cac",
+    "da99691b2ec62ea0209ec4ebb4709d01f4cad7bd7d900fad8452e77b5d9af99e",
   );
   assert.equal(review.version, 2);
   assert.ok(!legacy.registry.has("movement_review_items"));

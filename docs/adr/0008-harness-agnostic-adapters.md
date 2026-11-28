@@ -12,7 +12,7 @@ that lifecycle to an existing agent harness. Adapter and native session metadata
 are immutable per run attempt, while the companion identity remains stable.
 
 The existing PostgreSQL worker and canonical `agent_runs` records remain the
-orchestration boundary. MockAdapter stays the default deterministic fixture.
+orchestration boundary. MockAdapter remains the deterministic fixture.
 OpenCode 1.19.3 is the first real adapter, using its local structured interface
 behind a dedicated runner. M4 passes only selected Library and quest snapshots,
 denies tools, runs one job at a time, and fails closed when health, capability,
@@ -23,6 +23,11 @@ boundary. M4 adds a Codex compatibility fixture. M6 verifies the Codex
 interface and execution boundary for on-demand drafting.
 Momentum does not implement a model router, generic harness, autonomous
 delegation, or provider-specific subagent loop.
+
+New assignments use the companion's saved default harness. Existing and new
+companion profiles start with OpenCode Go. A Crew setting change increments the
+companion version so stale preflights are rejected. Starting an attempt still
+requires review and confirmation, and its recorded harness remains immutable.
 
 ## Security boundary
 

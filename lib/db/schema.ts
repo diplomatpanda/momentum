@@ -1401,6 +1401,7 @@ export const agents = pgTable("agents", {
   purpose: text("purpose").notNull(),
   instructions: text("instructions").notNull().default(""),
   specialties: text("specialties").array().notNull().default([]),
+  defaultHarnessId: text("default_harness_id").notNull().default("opencode-go"),
   enabled: boolean("enabled").notNull().default(false),
   version: integer("version").notNull().default(1),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),

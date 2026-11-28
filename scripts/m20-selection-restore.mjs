@@ -10,6 +10,7 @@ import {
   verifyPublishedAssetFile,
 } from "./m20-project-export-publish.mjs";
 import { canonicalJson } from "./m20-canonical-json.mjs";
+import { digestRecovery } from "./m20-selection-contract.mjs";
 import {
   assertRecoveryMigrations,
   copyBundledAsset,
@@ -30,6 +31,21 @@ const identity = (profile, value) =>
   canonicalJson(profile.key.map((key) => value[key]));
 const sortRows = (rows) => rows.map(canonicalJson).sort();
 const same = (left, right) => canonicalJson(left) === canonicalJson(right);
+function applyRecoveryCompatibility(records, compatibility) {
+  const defaultHarness = compatibility?.defaultCompanionHarness;
+  if (!defaultHarness) return records;
+  return records.map((row) => {
+    if (row.type !== "agents" || Object.hasOwn(row.data, "default_harness_id"))
+      return row;
+    const data = { ...row.data, default_harness_id: defaultHarness };
+    const body = { type: row.type, id: row.id, data };
+    return {
+      ...row,
+      data,
+      sha256: digestRecovery(canonicalJson(body)),
+    };
+  });
+}
 const protectedBaselines = new Set([
   "schema_migrations",
   "agents",
@@ -371,6 +387,10 @@ export async function restoreRecoveryBundle({
     await import("./m20-disposable-destination.mjs");
   const state = requireRestoreSandboxCapability(sandbox);
   const validated = await validateSelectedBundle(bundleDirectory);
+  const records = applyRecoveryCompatibility(
+    validated.records,
+    validated.compatibility,
+  );
   const registry = await recoveryRegistry({
     collection: Boolean(validated.manifest.selection.collectionIds),
     acceptedImport: validated.manifest.profileId === ACCEPTED_IMPORT_PROFILE_ID,
@@ -379,7 +399,7 @@ export async function restoreRecoveryBundle({
       validated.manifest.selection.reviewSourceIds,
     ),
   });
-  const ordered = orderRecoveryRecords(validated.records, registry);
+  const ordered = orderRecoveryRecords(records, registry);
   return state.begin(async (tx) => {
     await tx`SET LOCAL TIME ZONE 'UTC'`;
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${"momentum:m20:restore:" + state.name}, 0))`;

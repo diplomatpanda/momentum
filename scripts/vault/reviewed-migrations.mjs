@@ -24,6 +24,7 @@ export const HQ_MIGRATIONS = Object.freeze([
 ]);
 export const TASK_ARCHIVE_MIGRATION = "0054_task_archive";
 export const WEEKLY_ROLLOVER_MIGRATION = "0055_weekly_rollover";
+export const COMPANION_HARNESS_MIGRATION = "0056_companion_default_harness";
 export const MOVEMENT_REVIEW_TABLES = Object.freeze([
   "movement_review_action_receipts",
   "movement_review_assistant_turns",
@@ -49,11 +50,19 @@ export function splitReviewedImportMigrations(migrations) {
   const taskSuffix = hasProjectResumeIntent
     ? migrations.slice(projectResumeIndex + 1)
     : [];
-  const hasWeeklyRollover = taskSuffix.at(-1) === WEEKLY_ROLLOVER_MIGRATION;
+  const hasCompanionHarness = taskSuffix.at(-1) === COMPANION_HARNESS_MIGRATION;
+  const suffixBeforeCompanion = hasCompanionHarness
+    ? taskSuffix.slice(0, -1)
+    : taskSuffix;
+  const hasWeeklyRollover =
+    suffixBeforeCompanion.at(-1) === WEEKLY_ROLLOVER_MIGRATION;
   const hasTaskArchive =
-    taskSuffix.at(hasWeeklyRollover ? -2 : -1) === TASK_ARCHIVE_MIGRATION;
+    suffixBeforeCompanion.at(hasWeeklyRollover ? -2 : -1) ===
+    TASK_ARCHIVE_MIGRATION;
   const trailingMigrationCount =
-    (hasTaskArchive ? 1 : 0) + (hasWeeklyRollover ? 1 : 0);
+    (hasTaskArchive ? 1 : 0) +
+    (hasWeeklyRollover ? 1 : 0) +
+    (hasCompanionHarness ? 1 : 0);
   const hqSuffix = taskSuffix.slice(
     TASK_MIGRATIONS.length,
     trailingMigrationCount ? -trailingMigrationCount : undefined,
@@ -62,7 +71,8 @@ export function splitReviewedImportMigrations(migrations) {
   if (
     hasProjectResumeIntent &&
     taskSuffix.length > 0 &&
-    ((hasWeeklyRollover && !hasTaskArchive) ||
+    ((hasCompanionHarness && !hasWeeklyRollover) ||
+      (hasWeeklyRollover && !hasTaskArchive) ||
       (hasTaskArchive && !hasHqMigration) ||
       taskSuffix.length < TASK_MIGRATIONS.length ||
       canonicalJson(taskSuffix.slice(0, TASK_MIGRATIONS.length)) !==
@@ -101,5 +111,6 @@ export function splitReviewedImportMigrations(migrations) {
     ...(hasHqMigration && { hqMigration: true }),
     ...(hasTaskArchive && { taskArchive: true }),
     ...(hasWeeklyRollover && { weeklyRollover: true }),
+    ...(hasCompanionHarness && { companionHarness: true }),
   };
 }

@@ -14,7 +14,7 @@ test("a queued Review capture keeps its type, opens in Review, and can be undone
   await page.goto("/?capture=review");
   const dialog = page.getByRole("dialog", { name: "Quick capture" });
   await expect(dialog).toBeVisible();
-  await page.getByLabel("Type").selectOption("review");
+  await page.getByRole("radio", { name: "Review", exact: true }).check();
   await page.getByLabel("Text or URL").fill(title);
   const blockSave = "**/api/library";
   await page.route(blockSave, (route) =>

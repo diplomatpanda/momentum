@@ -79,9 +79,7 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/?capture=1");
-    await page
-      .getByRole("combobox", { name: "Type", exact: true })
-      .selectOption("note");
+    await page.getByRole("radio", { name: "Note", exact: true }).check();
     await page.locator("#capture-input").fill("draft with an invalid ack");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
@@ -128,9 +126,7 @@ test.describe("M10 capture recovery", () => {
       });
 
       await page.goto("/?capture=1");
-      await page
-        .getByRole("combobox", { name: "Type", exact: true })
-        .selectOption("note");
+      await page.getByRole("radio", { name: "Note", exact: true }).check();
       await page.locator("#capture-input").fill(`retained ${status}`);
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
@@ -160,9 +156,7 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/?capture=1");
-    await page
-      .getByRole("combobox", { name: "Type", exact: true })
-      .selectOption("note");
+    await page.getByRole("radio", { name: "Note", exact: true }).check();
     await page.locator("#capture-input").fill("rejected draft");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
@@ -176,8 +170,8 @@ test.describe("M10 capture recovery", () => {
       "rejected draft",
     );
     await expect(
-      dialog.getByRole("combobox", { name: "Type", exact: true }),
-    ).toHaveValue("note");
+      dialog.getByRole("radio", { name: "Note", exact: true }),
+    ).toBeChecked();
     expect(posts).toBe(1);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
@@ -305,9 +299,7 @@ test.describe("M10 capture recovery", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "Capture", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
-    await dialog
-      .getByRole("combobox", { name: "Type", exact: true })
-      .selectOption("note");
+    await dialog.getByRole("radio", { name: "Note", exact: true }).check();
     const input = dialog.locator("#capture-input");
     const save = dialog.getByRole("button", { name: "Save", exact: true });
     await input.fill("Original draft");
@@ -357,9 +349,7 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/?capture=1");
-    await page
-      .getByRole("combobox", { name: "Type", exact: true })
-      .selectOption("note");
+    await page.getByRole("radio", { name: "Note", exact: true }).check();
     await page.locator("#capture-input").fill("old queued draft");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
@@ -371,9 +361,7 @@ test.describe("M10 capture recovery", () => {
       await started;
       await openCapture(page);
       const dialog = page.getByRole("dialog", { name: "Quick capture" });
-      await dialog
-        .getByRole("combobox", { name: "Type", exact: true })
-        .selectOption("note");
+      await dialog.getByRole("radio", { name: "Note", exact: true }).check();
       await dialog.locator("#capture-input").fill("newer complete draft");
       await dialog.locator("#capture-context").fill("new context");
     } finally {
@@ -413,9 +401,7 @@ test.describe("M10 capture recovery", () => {
       .first()
       .click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
-    await dialog
-      .getByRole("combobox", { name: "Type", exact: true })
-      .selectOption("note");
+    await dialog.getByRole("radio", { name: "Note", exact: true }).check();
     const input = dialog.locator("#capture-input");
     const save = dialog.getByRole("button", { name: "Save", exact: true });
     await input.fill("Quick Capture draft");
@@ -537,9 +523,7 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/?capture=1");
-    await page
-      .getByRole("combobox", { name: "Type", exact: true })
-      .selectOption("note");
+    await page.getByRole("radio", { name: "Note", exact: true }).check();
     await page.locator("#capture-input").fill(draft);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(

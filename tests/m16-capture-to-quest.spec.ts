@@ -45,7 +45,7 @@ test.describe("M16-02 capture to task", () => {
     try {
       await page.goto("/?capture=1");
       await page.getByLabel("Text or URL").fill(sourceUrl);
-      await page.getByLabel("Type").selectOption("note");
+      await page.getByRole("radio", { name: "Note", exact: true }).check();
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
         page.getByRole("link", { name: "Open saved item" }),
@@ -163,7 +163,7 @@ test.describe("M16-02 capture to task", () => {
     try {
       await page.goto("/?capture=1");
       await page.getByLabel("Text or URL").fill(sourceUrl);
-      await page.getByLabel("Type").selectOption("note");
+      await page.getByRole("radio", { name: "Note", exact: true }).check();
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
         page.getByText("Queued on this device", { exact: false }),
@@ -199,7 +199,7 @@ test.describe("M16-02 capture to task", () => {
     try {
       await page.goto("/?capture=1");
       await page.getByLabel("Text or URL").fill(sourceText);
-      await page.getByLabel("Type").selectOption("note");
+      await page.getByRole("radio", { name: "Note", exact: true }).check();
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.getByRole("link", { name: "Make task" })).toBeVisible();
       const listed = await request.get(

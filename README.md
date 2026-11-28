@@ -2,7 +2,7 @@
 
 Momentum saves Library captures, projects, milestones, tasks, and quests in PostgreSQL. Open Momentum on your trusted LAN, save a note or URL from any workspace page, and reopen it from another browser. Anyone with network access to the service can use the same workspace.
 
-Crew saves companions and Workshop saves their permissions. A local worker runs deterministic simulations by default and can use a configured harness through the adapter registry. Open `/fixtures` for the isolated example gallery.
+Crew saves companions and their default harnesses. Workshop saves their permissions. OpenCode Go is the default for companions. The local worker can also run deterministic simulations. Open `/fixtures` for the isolated example gallery.
 
 ## Run locally
 
@@ -94,7 +94,7 @@ from the same page, and use its history to open the generated work.
 
 With the web app and database running, start the worker in a second shell with the same `DATABASE_URL`. Run `npm run worker:build` and `npm run worker`. Enable a companion in Crew and request **Draft writing** in Workshop. Request **Read selected Library items** if the companion needs linked context.
 
-Open a ready task or a companion's profile to assign a run. Choose a harness, enter the goal, and select the context it may use. Select **Review assignment** to check the saved inputs, instructions, effective permissions, and runner limits. Confirm to queue the attempt. The server asks for a fresh preview if the inputs, permissions, or runner change before confirmation. The local simulation supports a demo approval checkpoint. A configured OpenCode harness supports read-only or draft work with tools denied. Review the finished artifact and accept it to finish the task. Requesting changes creates a linked attempt. Hideout links directly to pending reviews.
+Open a ready task or a companion's Crew profile to assign a run. Pick the companion and edit the goal, which starts with the task title. New assignments use the companion's saved harness and draft-writing scope. Select **Review assignment** to check the actual inputs, instructions, permissions, and runner limits, then confirm to queue the attempt. Change a companion's default from its Crew profile. Review and accept the finished draft to finish the task. Requesting changes creates a linked attempt. Hideout links directly to pending reviews.
 
 ## Configure OpenCode
 

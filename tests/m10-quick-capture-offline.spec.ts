@@ -106,7 +106,7 @@ test("replays all six offline types once without touching a newer draft", async 
       "Scratch",
     ]) {
       const dialog = await capture(page);
-      await dialog.getByLabel("Type").selectOption(type.toLowerCase());
+      await dialog.getByRole("radio", { name: type, exact: true }).check();
       if (type === "Task" || type === "Quest") {
         await dialog.getByLabel("Title").fill(title(type));
         await dialog.getByLabel("Notes (optional)").fill("Detail");
@@ -255,7 +255,7 @@ test("restores a rejected queued workspace capture for editing", async ({
   });
   await page.goto("/");
   let dialog = await capture(page);
-  await dialog.getByLabel("Type").selectOption("quest");
+  await dialog.getByRole("radio", { name: "Quest", exact: true }).check();
   await dialog.getByLabel("Title").fill("Rejected quest");
   await dialog.getByLabel("Project (optional)").selectOption("project-reject");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();

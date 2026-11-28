@@ -53,7 +53,7 @@ test("lists Scratch captures and existing tagged items using their Library recor
       candidate.request().method() === "POST" &&
       new URL(candidate.url()).pathname === "/api/library",
   );
-  await dialog.getByLabel("Type").selectOption("scratch");
+  await dialog.getByRole("radio", { name: "Scratch", exact: true }).check();
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   const saved = await pending;
   expect(saved.status()).toBe(201);

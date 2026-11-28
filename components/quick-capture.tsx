@@ -595,23 +595,23 @@ function QuickCaptureDialog({
           void save();
         }}
       >
-        <div className="compact-capture-type">
-          <label htmlFor="capture-type">Type</label>
-          <select
-            id="capture-type"
-            value={selectedType}
-            disabled={Boolean(saving)}
-            onChange={(event) =>
-              changeType(event.target.value as QuickCaptureType)
-            }
-          >
+        <fieldset className="compact-capture-type" disabled={Boolean(saving)}>
+          <legend>Type</legend>
+          <div className="compact-capture-type-options">
             {quickCaptureTypes.map((type) => (
-              <option key={type} value={type}>
-                {labels[type]}
-              </option>
+              <label className="compact-capture-type-option" key={type}>
+                <input
+                  type="radio"
+                  name="capture-type"
+                  value={type}
+                  checked={selectedType === type}
+                  onChange={() => changeType(type)}
+                />
+                <span>{labels[type]}</span>
+              </label>
             ))}
-          </select>
-        </div>
+          </div>
+        </fieldset>
         <div className="compact-capture-field">
           <label htmlFor="capture-input">
             {selectedType === "task" || selectedType === "quest"
