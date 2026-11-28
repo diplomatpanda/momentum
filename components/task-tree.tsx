@@ -23,7 +23,12 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { localCivilDate, mondayForCivilDate } from "../lib/weekly-shortlist";
+import {
+  currentWeeklyUrl,
+  WEEKLY_MANUAL_LIMIT,
+  weeklyChangeEvent,
+  type WeeklyItemRef,
+} from "../lib/weekly-shortlist";
 import {
   workspaceLabel,
   type Project,
@@ -31,8 +36,7 @@ import {
   type QuestGroup,
 } from "../lib/workspace";
 
-type WeeklyItem = { kind: "task" | "quest" | "review"; id: string };
-type Week = { weekStart: string; version: number; items: WeeklyItem[] };
+type Week = { weekStart: string; version: number; items: WeeklyItemRef[] };
 
 type TaskTreeProps = {
   tasks: Quest[];
@@ -54,8 +58,6 @@ type TaskTreeNode =
       children: TaskTreeNode[];
     }
   | { kind: "task"; id: string; task: Quest };
-
-const weeklyChange = "momentum:weekly-selection";
 
 function taskKey(id: string) {
   return `task:${id}`;
@@ -84,19 +86,18 @@ function useWeeklySelection() {
   const [message, setMessage] = useState("");
 
   const acceptWeek = useCallback((next: Week) => {
-    if (next.weekStart !== mondayForCivilDate(localCivilDate())) return;
     setWeek((current) =>
-      current?.weekStart === next.weekStart && current.version > next.version
+      current &&
+      (current.weekStart > next.weekStart ||
+        (current.weekStart === next.weekStart &&
+          current.version > next.version))
         ? current
         : next,
     );
   }, []);
 
   const refresh = useCallback(async () => {
-    const response = await fetch(
-      `/api/weekly-shortlist?date=${localCivilDate()}`,
-      { cache: "no-store" },
-    );
+    const response = await fetch(currentWeeklyUrl, { cache: "no-store" });
     if (!response.ok) throw new Error("Weekly list unavailable");
     const value = (await response.json()).week as Week;
     acceptWeek(value);
@@ -106,6 +107,7 @@ function useWeeklySelection() {
   useEffect(() => {
     let active = true;
     const read = () => {
+      if (document.hidden) return;
       void refresh().catch(
         () => active && setMessage("Weekly list unavailable."),
       );
@@ -115,12 +117,14 @@ function useWeeklySelection() {
       if (next?.items) acceptWeek(next);
     };
     void read();
+    const timer = window.setInterval(read, 60_000);
     window.addEventListener("focus", read);
-    window.addEventListener(weeklyChange, changed);
+    window.addEventListener(weeklyChangeEvent, changed);
     return () => {
       active = false;
+      window.clearInterval(timer);
       window.removeEventListener("focus", read);
-      window.removeEventListener(weeklyChange, changed);
+      window.removeEventListener(weeklyChangeEvent, changed);
     };
   }, [acceptWeek, refresh]);
 
@@ -131,19 +135,19 @@ function useWeeklySelection() {
       week.items.some((item) => item.kind === "task" && item.id === task.id)
     )
       return;
-    if (week.items.length >= 25) {
+    if (week.items.length >= WEEKLY_MANUAL_LIMIT) {
       setMessage("This Week is full. Remove an item before adding another.");
       return;
     }
     setPending(task.id);
     setMessage("");
     try {
-      const date = localCivilDate();
-      const response = await fetch(`/api/weekly-shortlist?date=${date}`, {
+      const response = await fetch(currentWeeklyUrl, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           action: "add",
+          weekStart: week.weekStart,
           expectedVersion: week.version,
           item: { kind: "task", id: task.id },
         }),
@@ -153,7 +157,7 @@ function useWeeklySelection() {
       if (!response.ok)
         throw new Error(body.error ?? "This Week changed. Try again.");
       window.dispatchEvent(
-        new CustomEvent(weeklyChange, { detail: body.week }),
+        new CustomEvent(weeklyChangeEvent, { detail: body.week }),
       );
     } catch (error) {
       setMessage(
@@ -188,25 +192,23 @@ function buildTree(tasks: Quest[], projects: Project[], groups: QuestGroup[]) {
     }
   }
   const activeGroups = groups.filter((group) => !group.archived);
-  const groupNode = (group: QuestGroup): TaskTreeNode => ({
-    kind: "group",
-    id: group.id,
-    title: group.title,
-    children: treeOrder(
+  const groupNode = (group: QuestGroup): TaskTreeNode | null => {
+    const children = treeOrder(
       taskByGroup.get(group.id) ?? [],
       (task) => task.title,
-    ).map((task) => ({
-      kind: "task",
-      id: task.id,
-      task,
-    })),
-  });
+    ).map((task) => ({ kind: "task" as const, id: task.id, task }));
+    return children.length
+      ? { kind: "group", id: group.id, title: group.title, children }
+      : null;
+  };
   const projectMap = new Map(projects.map((project) => [project.id, project]));
   const groupsForProject = (projectId: string | null) =>
     treeOrder(
       activeGroups.filter((group) => group.projectId === projectId),
       (group) => group.title,
-    ).map(groupNode);
+    )
+      .map(groupNode)
+      .filter((group): group is TaskTreeNode => group !== null);
   const projectChildren = (
     parentId: string | null,
     stack = new Set<string>(),
@@ -220,23 +222,27 @@ function buildTree(tasks: Quest[], projects: Project[], groups: QuestGroup[]) {
         return parent === parentId && !stack.has(project.id);
       }),
       (project) => project.name,
-    ).map((project) => ({
-      kind: "project" as const,
-      isSubproject: project.parentProjectId !== null,
-      id: project.id,
-      title: project.name,
-      children: [
-        ...projectChildren(project.id, new Set([...stack, project.id])),
-        ...groupsForProject(project.id),
-        ...treeOrder(ungrouped.get(project.id) ?? [], (task) => task.title).map(
-          (task) => ({
-            kind: "task" as const,
-            id: task.id,
-            task,
-          }),
-        ),
-      ],
-    }));
+    )
+      .map((project): TaskTreeNode | null => {
+        const children = [
+          ...projectChildren(project.id, new Set([...stack, project.id])),
+          ...groupsForProject(project.id),
+          ...treeOrder(
+            ungrouped.get(project.id) ?? [],
+            (task) => task.title,
+          ).map((task) => ({ kind: "task" as const, id: task.id, task })),
+        ];
+        return children.length
+          ? {
+              kind: "project" as const,
+              isSubproject: project.parentProjectId !== null,
+              id: project.id,
+              title: project.name,
+              children,
+            }
+          : null;
+      })
+      .filter((project): project is TaskTreeNode => project !== null);
   const noProjectChildren: TaskTreeNode[] = [
     ...groupsForProject(null),
     ...treeOrder(ungrouped.get("none") ?? [], (task) => task.title).map(
@@ -312,7 +318,8 @@ export function TaskTree({
     focusPosition.current = null;
     (
       buttons[Math.min(index, buttons.length - 1)] ??
-      document.querySelector<HTMLElement>("[data-tree-toggle]")
+      document.querySelector<HTMLElement>("[data-tree-toggle]") ??
+      document.querySelector<HTMLElement>(".workspace-task-controls select")
     )?.focus();
   }, [activeTasks]);
 
@@ -347,7 +354,6 @@ export function TaskTree({
         body: JSON.stringify({
           action: "archive",
           version: task.version,
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         }),
       });
       const body = await response.json();
@@ -367,7 +373,7 @@ export function TaskTree({
       try {
         const updatedWeek = await weekly.refresh();
         window.dispatchEvent(
-          new CustomEvent(weeklyChange, { detail: updatedWeek }),
+          new CustomEvent(weeklyChangeEvent, { detail: updatedWeek }),
         );
       } catch {
         // The archive succeeded. The next focus refresh will reconcile the week.
@@ -399,7 +405,7 @@ export function TaskTree({
       try {
         const updatedWeek = await weekly.refresh();
         window.dispatchEvent(
-          new CustomEvent(weeklyChange, { detail: updatedWeek }),
+          new CustomEvent(weeklyChangeEvent, { detail: updatedWeek }),
         );
       } catch {
         // Restore intentionally does not re-add the task; a later read is enough.
@@ -450,7 +456,8 @@ export function TaskTree({
               )}
             </div>
           )}
-          {(weekly.message || (weekly.week?.items.length ?? 0) >= 25) && (
+          {(weekly.message ||
+            (weekly.week?.items.length ?? 0) >= WEEKLY_MANUAL_LIMIT) && (
             <p className="task-tree-notice" role="status">
               {weekly.message ||
                 "This Week is full. Remove an item before adding another."}
@@ -567,7 +574,7 @@ function TreeNode({
                 !weekly.week ||
                 Boolean(selected) ||
                 weekly.pending === task.id ||
-                (weekly.week?.items.length ?? 0) >= 25
+                (weekly.week?.items.length ?? 0) >= WEEKLY_MANUAL_LIMIT
               }
               onClick={() => void weekly.add(task)}
             >

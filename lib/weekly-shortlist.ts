@@ -49,6 +49,10 @@ export type WeeklyReview = {
 };
 
 export type WeeklyWorkItem = WeeklyQuest | WeeklyQuestGroup | WeeklyReview;
+export type WeeklyItemRef = Pick<WeeklyWorkItem, "kind" | "id">;
+export const WEEKLY_MANUAL_LIMIT = 25;
+export const currentWeeklyUrl = "/api/weekly-shortlist?week=current";
+export const weeklyChangeEvent = "momentum:weekly-selection";
 
 export type WeeklySuggestion = WeeklyQuest & {
   reason: string;
@@ -123,9 +127,8 @@ export function validateTimeZone(value: unknown): string {
   return timeZone;
 }
 
-export function localCivilDate(timeZone?: string) {
+export function localCivilDate(timeZone?: string, now = new Date()) {
   if (!timeZone) {
-    const now = new Date();
     return [
       now.getFullYear(),
       String(now.getMonth() + 1).padStart(2, "0"),
@@ -139,7 +142,25 @@ export function localCivilDate(timeZone?: string) {
     day: "2-digit",
   });
   const parts = Object.fromEntries(
-    formatter.formatToParts(new Date()).map((part) => [part.type, part.value]),
+    formatter.formatToParts(now).map((part) => [part.type, part.value]),
   );
   return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+export function currentWorkspaceWeek(now = new Date()): string {
+  return mondayForCivilDate(localCivilDate("America/New_York", now));
+}
+
+export function resolveWeeklyRequest(request: Request) {
+  const params = new URL(request.url).searchParams;
+  const current = params.get("week") === "current";
+  const date = parseCivilDate(params.get("date"));
+  return {
+    current,
+    weekStart: current
+      ? currentWorkspaceWeek()
+      : date
+        ? mondayForCivilDate(date)
+        : null,
+  };
 }

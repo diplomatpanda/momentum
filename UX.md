@@ -4,7 +4,7 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. Use the desktop sidebar or the phone and tablet bottom bar for Hideout, Quests, Crew, Library, Capture, and More. More opens Review, Search, Workshop, and Offline work. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. Use the desktop sidebar or the phone and tablet bottom bar for Hideout, Quests, Crew, Library, Capture, and More. More opens Review and Search. The desktop More menu also opens Workshop and Offline work. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
 `Ctrl/Cmd+K` → universal search; `Esc` closes dialogs; capture accessible from every screen. Capture requires text or a URL, or a title when the Task type is selected. Notes and context are optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path for reversible actions.
 
@@ -28,14 +28,14 @@ on the same device.
 
 ## Hideout
 
-1. Show one list in saved weekly order. **Edit week** opens the Weekly editor for adding, ordering, saving, and carrying forward work.
-2. A task card offers **Done** and expands into notes and dependencies. A quest expands into its member tasks and shows their completion count.
+1. Show the week in saved order. **Edit week** manages the list. Unfinished work carries into the next week automatically.
+2. A Task card offers a completion checkmark and an action to delegate to Crew. Expanded Weekly entries can be removed from the week. A quest expands into its member tasks and shows their completion count.
 3. Task runs awaiting a decision appear beside their tasks. Runs outside the week appear first. Expand to see the proposal or draft and make the existing review decision.
 4. Completed work goes into a collapsed section. An empty week offers the editor. Refreshes retain open cards and move focus to the week heading when a focused card leaves.
 
 ## Quests / Projects
 
-- Quests opens on the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, Board/List switch, and expand or collapse action share one row. Lavender Project rows, blue subproject rows, gold Quest rows, and mint Task rows reinforce the hierarchy alongside indentation and disclosure icons. Task rows offer Add to this week and reversible Archive. Tasks, Quests, and Projects have their own addressable views and display their titles in the top bar. Capture creates new work. Project areas, templates, and recurrence are available under Planning tools.
+- Quests opens on the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, icon-only Board/List switch, and expand or collapse action share one row. Projects and quests appear in the Tasks tree when they contain a Task. The Quests view opens with collapsed groups and shows their Tasks on expansion. The Projects view groups searchable, collapsible project trees by area. Lavender Project rows, blue subproject rows, gold Quest rows, and mint Task rows reinforce the hierarchy alongside indentation and disclosure icons. Task rows offer Add to this week and reversible Archive. Tasks, Quests, and Projects have their own addressable views and display their titles in the top bar. Capture creates new work. Project areas, templates, and recurrence are available under Planning tools.
 
 - Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button.
 - Task board: Ready, In progress, Review, Done; list view toggle. Keyboard and touch navigation supported; drag/drop is not necessary for first release.

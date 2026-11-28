@@ -1,0 +1,160 @@
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import {
+  currentWeeklyUrl,
+  currentWorkspaceWeek,
+  previousMondayForWeekStart,
+} from "../lib/weekly-shortlist";
+import { isLocalTestTarget } from "./local-test-target";
+
+test.beforeEach(({ baseURL }) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) ||
+      !process.env.TEST_DATABASE_URL ||
+      process.env.DATABASE_URL !== process.env.TEST_DATABASE_URL,
+    "Use a disposable database.",
+  );
+});
+
+async function currentWeek(request: APIRequestContext) {
+  const response = await request.get(currentWeeklyUrl);
+  expect(response.ok()).toBe(true);
+  return (await response.json()).week;
+}
+
+test("current-week removal preserves work and rejects stale week and version", async ({
+  request,
+}) => {
+  const requestId = () => crypto.randomUUID();
+  const createdTask = await request.post("/api/tasks", {
+    data: { requestId: requestId(), title: "Keep this Task" },
+  });
+  const task = (await createdTask.json()).task;
+  const createdNote = await request.post("/api/library", {
+    data: { requestId: requestId(), text: "Keep this Note in Review" },
+  });
+  const note = (await createdNote.json()).item;
+  const taskRef = { kind: "task", id: task.id };
+  const reviewRef = { kind: "review", id: note.id };
+  const initial = await currentWeek(request);
+  expect(initial.weekStart).toBe(currentWorkspaceWeek());
+  let week = initial;
+  for (const item of [taskRef, reviewRef]) {
+    const response = await request.post(currentWeeklyUrl, {
+      data: {
+        action: "add",
+        weekStart: week.weekStart,
+        expectedVersion: week.version,
+        item,
+      },
+    });
+    expect(response.ok()).toBe(true);
+    week = (await response.json()).week;
+  }
+  const remove = (
+    item: typeof taskRef,
+    expectedVersion: number,
+    weekStart = week.weekStart,
+  ) =>
+    request.post(currentWeeklyUrl, {
+      data: { action: "remove", item, expectedVersion, weekStart },
+    });
+
+  const wrongWeek = await remove(
+    taskRef,
+    week.version,
+    previousMondayForWeekStart(week.weekStart),
+  );
+  expect(wrongWeek.status()).toBe(409);
+  expect((await wrongWeek.json()).week.weekStart).toBe(week.weekStart);
+  expect((await remove(taskRef, initial.version)).status()).toBe(409);
+  const removedTask = await remove(taskRef, week.version);
+  expect(removedTask.ok()).toBe(true);
+  week = (await removedTask.json()).week;
+  expect(week.items).not.toEqual(
+    expect.arrayContaining([expect.objectContaining(taskRef)]),
+  );
+
+  const removedNote = await remove(reviewRef, week.version);
+  expect(removedNote.ok()).toBe(true);
+  expect((await removedNote.json()).week.items).not.toEqual(
+    expect.arrayContaining([expect.objectContaining(reviewRef)]),
+  );
+  expect(
+    (await (await request.get(`/api/tasks/${task.id}`)).json()).task.archivedAt,
+  ).toBeNull();
+  const movement = await request.get(`/api/movement/review?item=${note.id}`);
+  expect(movement.ok()).toBe(true);
+  expect((await movement.json()).items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ contentItemId: note.id, state: "pending" }),
+    ]),
+  );
+});
+
+test("a stale editor draft requires an explicit choice before saving to a new week", async ({
+  page,
+  request,
+}) => {
+  const taskTitle = `Unsaved rollover draft ${crypto.randomUUID()}`;
+  const response = await request.post("/api/tasks", {
+    data: { requestId: crypto.randomUUID(), title: taskTitle },
+  });
+  const { task } = await response.json();
+  const next = currentWorkspaceWeek();
+  const previous = previousMondayForWeekStart(next);
+  const snapshot = (weekStart: string) => ({
+    week: { ownerKey: "local", version: 3, weekStart, items: [], quests: [] },
+    suggestions: [],
+  });
+  let obsolete = true;
+  let accepted = 0;
+  await page.route(`**${currentWeeklyUrl}`, async (route) => {
+    if (route.request().method() === "PUT") {
+      if (obsolete) {
+        obsolete = false;
+        await route.fulfill({
+          status: 409,
+          json: { ...snapshot(next), error: "A new week has started." },
+        });
+      } else {
+        const data = route.request().postDataJSON();
+        expect(data.weekStart).toBe(next);
+        expect(data.items).toEqual([{ kind: "task", id: task.id }]);
+        accepted++;
+        const saved = [
+          { kind: "task", id: task.id, title: taskTitle, status: "ready" },
+        ];
+        await route.fulfill({
+          json: {
+            ...snapshot(next),
+            week: { ...snapshot(next).week, items: saved, quests: saved },
+          },
+        });
+      }
+      return;
+    }
+    await route.fulfill({ json: snapshot(obsolete ? previous : next) });
+  });
+  await page.route("**/api/hideout/work?week=current", (route) =>
+    route.fulfill({
+      json: { weekStart: previous, weekVersion: 3, items: [], agents: [] },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit week", exact: true }).click();
+  const editor = page.getByRole("region", { name: "Weekly list", exact: true });
+  await editor.getByLabel("Add work").selectOption({ label: taskTitle });
+  await editor.getByRole("button", { name: "Add", exact: true }).click();
+  const save = editor.getByRole("button", { name: "Save list", exact: true });
+  await save.click();
+  await expect(editor.getByRole("alert")).toHaveText(/A new week has started/);
+  await expect(editor.getByRole("link", { name: taskTitle })).toBeVisible();
+  await expect(save).toBeDisabled();
+  expect(accepted).toBe(0);
+  await editor
+    .getByRole("button", { name: "Keep draft for this week" })
+    .click();
+  await save.click();
+  await expect(editor.getByText("Weekly list saved.")).toBeVisible();
+  expect(accepted).toBe(1);
+});

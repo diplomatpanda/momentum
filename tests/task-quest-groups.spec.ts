@@ -64,6 +64,18 @@ test("groups tasks across projects and derives quest progress", async ({
       `/tasks/${task.id}`,
     );
     const questPath = new URL(page.url()).pathname;
+    await page.goto("/quests?view=quests");
+    const questBranch = page
+      .locator(".quest-group-disclosure")
+      .filter({ hasText: questTitle });
+    await expect(questBranch).not.toHaveAttribute("open", "");
+    await expect(questBranch.getByRole("link", { name: title })).toHaveCount(0);
+    await questBranch.locator("summary").press("Enter");
+    await expect(
+      questBranch.getByRole("link", { name: title }),
+    ).toHaveAttribute("href", `/tasks/${task.id}`);
+    await questBranch.getByRole("link", { name: "Open quest" }).click();
+    await expect(page).toHaveURL(new RegExp(questPath + "$"));
 
     const original = await request.get(`/quests/${task.id}`, {
       maxRedirects: 0,

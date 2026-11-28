@@ -2,6 +2,7 @@ import {
   addWeeklyItem,
   getWeeklyShortlist,
   recordWeeklyReviewOutcome,
+  removeWeeklyItem,
   saveWeeklyShortlist,
 } from "../../../lib/db/weekly-shortlist";
 import {
@@ -12,27 +13,60 @@ import {
   workspaceUnavailable,
 } from "../../../lib/db/http";
 import {
-  mondayForCivilDate,
   parseCivilDate,
+  resolveWeeklyRequest,
+  WEEKLY_MANUAL_LIMIT,
+  type WeeklyItemRef,
 } from "../../../lib/weekly-shortlist";
 
 export const dynamic = "force-dynamic";
 
-function weekFromRequest(request: Request) {
-  const date = parseCivilDate(new URL(request.url).searchParams.get("date"));
-  return date ? mondayForCivilDate(date) : null;
+function isWeeklyItem(item: unknown): item is WeeklyItemRef {
+  if (!item || typeof item !== "object") return false;
+  const { kind, id } = item as Record<string, unknown>;
+  return (
+    (kind === "task" || kind === "quest" || kind === "review") && isItemId(id)
+  );
+}
+
+function isWeekVersion(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+function invalid(error: string) {
+  return Response.json({ error }, { status: 400 });
+}
+
+function savedWeek(result: Awaited<ReturnType<typeof saveWeeklyShortlist>>) {
+  const { conflict, ...snapshot } = result;
+  return Response.json(
+    conflict
+      ? {
+          error: "This week changed. Review the saved list before retrying.",
+          ...snapshot,
+        }
+      : snapshot,
+    { status: conflict ? 409 : 200 },
+  );
+}
+
+async function staleWeek(weekStart: string) {
+  return Response.json(
+    {
+      error: "A new week has started. Review the current list before retrying.",
+      ...(await getWeeklyShortlist(weekStart)),
+    },
+    { status: 409 },
+  );
 }
 
 export async function GET(request: Request) {
-  const weekStart = weekFromRequest(request);
-  if (!weekStart)
-    return Response.json(
-      { error: "Provide a valid civil date as YYYY-MM-DD." },
-      { status: 400 },
-    );
+  const { weekStart } = resolveWeeklyRequest(request);
+  if (!weekStart) return invalid("Provide a valid civil date as YYYY-MM-DD.");
   try {
-    const week = await getWeeklyShortlist(weekStart);
-    return Response.json(week, { headers: { "Cache-Control": "no-store" } });
+    return Response.json(await getWeeklyShortlist(weekStart), {
+      headers: { "Cache-Control": "no-store" },
+    });
   } catch {
     return workspaceUnavailable();
   }
@@ -41,106 +75,70 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
-  const weekStart = weekFromRequest(request);
+  const { weekStart, current } = resolveWeeklyRequest(request);
   const payload = await readJsonBody(request);
-  const questIds = payload?.questIds;
   const rawItems = payload?.items;
+  const questIds = payload?.questIds;
   const items =
-    Array.isArray(rawItems) &&
-    rawItems.length <= 25 &&
-    rawItems.every(
-      (item: unknown) =>
-        item &&
-        typeof item === "object" &&
-        ((item as Record<string, unknown>).kind === "task" ||
-          (item as Record<string, unknown>).kind === "quest" ||
-          (item as Record<string, unknown>).kind === "review") &&
-        isItemId((item as Record<string, unknown>).id),
-    )
-      ? (rawItems as { kind: "task" | "quest" | "review"; id: string }[])
-      : null;
+    Array.isArray(rawItems) && rawItems.every(isWeeklyItem) ? rawItems : null;
   const validQuestIds =
     Array.isArray(questIds) &&
-    questIds.length <= 25 &&
+    questIds.length <= WEEKLY_MANUAL_LIMIT &&
     questIds.every((id: unknown) => isItemId(id)) &&
     new Set(questIds).size === questIds.length;
   if (
     !weekStart ||
     !payload ||
-    !Number.isInteger(payload.expectedVersion) ||
-    payload.expectedVersion < 0 ||
+    !isWeekVersion(payload.expectedVersion) ||
+    (current && !parseCivilDate(payload.weekStart)) ||
     (!validQuestIds && !items)
   )
-    return Response.json(
-      {
-        error:
-          "Provide a civil date, version, and up to 25 unique weekly items.",
-      },
-      { status: 400 },
-    );
+    return invalid("Provide a civil date, version, and unique weekly items.");
+
   try {
-    const result = await saveWeeklyShortlist({
-      weekStart,
-      expectedVersion: payload.expectedVersion,
-      ...(items ? { items } : { questIds }),
-    });
-    return result.conflict
-      ? Response.json(
-          {
-            error: "This week changed. Review the saved list before retrying.",
-            week: result.week,
-            suggestions: result.suggestions,
-            reviewSuggestions: result.reviewSuggestions,
-          },
-          { status: 409 },
-        )
-      : Response.json({
-          week: result.week,
-          suggestions: result.suggestions,
-          reviewSuggestions: result.reviewSuggestions,
-        });
+    if (current && payload.weekStart !== weekStart)
+      return await staleWeek(weekStart);
+    return savedWeek(
+      await saveWeeklyShortlist({
+        weekStart,
+        current,
+        expectedVersion: payload.expectedVersion,
+        ...(items ? { items } : { questIds }),
+      }),
+    );
   } catch (error) {
     return mutationError(error, "workspace");
   }
 }
 
-/** Add one item at the end of the saved list without clobbering a draft. */
+/** Edit one membership or record a Review outcome. */
 export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
-  const weekStart = weekFromRequest(request);
+  const { weekStart, current } = resolveWeeklyRequest(request);
   const payload = await readJsonBody(request);
-  const raw = payload?.item;
-  const kind =
-    raw && typeof raw === "object"
-      ? (raw as Record<string, unknown>).kind
-      : null;
-  const id =
-    raw && typeof raw === "object" ? (raw as Record<string, unknown>).id : null;
   if (payload?.action === "outcome") {
-    const reviewItemId = payload.reviewItemId;
-    const requestId = payload.requestId;
-    const weekStart = parseCivilDate(payload.weekStart);
-    const position = payload.position;
-    const reviewEnrollmentId = payload.reviewEnrollmentId;
-    const outcome = payload.outcome;
+    const { reviewItemId, requestId, position, reviewEnrollmentId, outcome } =
+      payload;
+    const outcomeWeek = parseCivilDate(payload.weekStart);
     if (
       !isItemId(reviewItemId) ||
       !isItemId(requestId) ||
-      !weekStart ||
+      !outcomeWeek ||
       !Number.isInteger(position) ||
       position < 0 ||
       !isItemId(reviewEnrollmentId) ||
       !["complete", "defer", "skip", "requeue"].includes(outcome)
     )
-      return Response.json(
-        { error: "Provide a review, outcome, and request ID." },
-        { status: 400 },
-      );
+      return invalid("Provide a review, outcome, and request ID.");
+
     try {
+      if (current && weekStart && outcomeWeek !== weekStart)
+        return await staleWeek(weekStart);
       const result = await recordWeeklyReviewOutcome({
         reviewItemId,
-        weekStart,
+        weekStart: outcomeWeek,
+        current,
         position,
         reviewEnrollmentId,
         requestId,
@@ -158,37 +156,26 @@ export async function POST(request: Request) {
   if (
     !weekStart ||
     !payload ||
-    payload.action !== "add" ||
-    !Number.isInteger(payload.expectedVersion) ||
-    payload.expectedVersion < 0 ||
-    !isItemId(id) ||
-    (kind !== "task" && kind !== "quest" && kind !== "review")
+    (payload.action !== "add" && (payload.action !== "remove" || !current)) ||
+    !isWeekVersion(payload.expectedVersion) ||
+    (current && !parseCivilDate(payload.weekStart)) ||
+    !isWeeklyItem(payload.item)
   )
-    return Response.json(
-      { error: "Provide an item, civil date, and saved weekly version." },
-      { status: 400 },
-    );
+    return invalid("Provide an item, civil date, and saved weekly version.");
+
   try {
-    const result = await addWeeklyItem({
-      weekStart,
-      expectedVersion: payload.expectedVersion,
-      item: { kind, id },
-    });
-    return result.conflict
-      ? Response.json(
-          {
-            error: "This week changed. Review the saved list before retrying.",
-            week: result.week,
-            suggestions: result.suggestions,
-            reviewSuggestions: result.reviewSuggestions,
-          },
-          { status: 409 },
-        )
-      : Response.json({
-          week: result.week,
-          suggestions: result.suggestions,
-          reviewSuggestions: result.reviewSuggestions,
-        });
+    if (current && payload.weekStart !== weekStart)
+      return await staleWeek(weekStart);
+    const write =
+      payload.action === "remove" ? removeWeeklyItem : addWeeklyItem;
+    return savedWeek(
+      await write({
+        weekStart,
+        current,
+        expectedVersion: payload.expectedVersion,
+        item: payload.item,
+      }),
+    );
   } catch (error) {
     return mutationError(error, "workspace");
   }

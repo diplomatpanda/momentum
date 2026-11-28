@@ -1844,6 +1844,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
             </button>
             <MoreMenu
               id="more-desktop-destinations"
+              mobile={false}
               open={moreOpen}
               onClose={closeMore}
               onSearch={openSearch}
@@ -1866,6 +1867,8 @@ export function AppChrome({ children }: { children: ReactNode }) {
             <Suspense fallback={<strong>Tasks</strong>}>
               <QuestWorkspaceTitle />
             </Suspense>
+          ) : pathname === "/" ? (
+            <h1>{breadcrumb}</h1>
           ) : (
             <strong>
               {pathname === "/library" ? (
@@ -1919,6 +1922,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
           </button>
           <MoreMenu
             id="more-mobile-destinations"
+            mobile
             open={moreOpen}
             onClose={closeMore}
             onSearch={openSearch}
@@ -1932,12 +1936,14 @@ export function AppChrome({ children }: { children: ReactNode }) {
 
 function MoreMenu({
   id,
+  mobile,
   open,
   onClose,
   onSearch,
   onWorkshop,
 }: {
   id: string;
+  mobile?: boolean;
   open: boolean;
   onClose: () => void;
   onSearch: () => void;
@@ -1963,18 +1969,22 @@ function MoreMenu({
       >
         Search
       </button>
-      <button
-        type="button"
-        onClick={() => {
-          onClose();
-          onWorkshop();
-        }}
-      >
-        Workshop
-      </button>
-      <a href="/offline" onClick={onClose}>
-        Offline work
-      </a>
+      {!mobile && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onWorkshop();
+          }}
+        >
+          Workshop
+        </button>
+      )}
+      {!mobile && (
+        <a href="/offline" onClick={onClose}>
+          Offline work
+        </a>
+      )}
     </div>
   );
 }

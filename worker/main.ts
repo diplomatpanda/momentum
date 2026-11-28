@@ -1,5 +1,7 @@
 import { createWorker } from "./engine";
 import { purgeMovementReviewInTransaction } from "../lib/movement-review-purge";
+import { rolloverInTransaction } from "../lib/db/weekly-rollover";
+import { currentWorkspaceWeek } from "../lib/weekly-shortlist";
 import {
   OPENCODE_GO_HARNESS,
   OPENCODE_GO_MODEL,
@@ -41,6 +43,19 @@ async function run() {
     stopping.abort();
   };
   const purgeEnabled = process.env.MOMENTUM_ENABLE_REVIEW_PURGE === "1";
+  let rolloverRunning = false;
+  const rollover = () => {
+    if (rolloverRunning || stopping.signal.aborted) return;
+    rolloverRunning = true;
+    void worker.sql
+      .begin((tx) => rolloverInTransaction(tx, currentWorkspaceWeek()))
+      .catch(() => console.error("Weekly rollover will retry."))
+      .finally(() => {
+        rolloverRunning = false;
+      });
+  };
+  const rolloverTimer = setInterval(rollover, 60_000);
+  rollover();
   let nextReviewSweep = 0;
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
@@ -62,6 +77,7 @@ async function run() {
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   } finally {
+    clearInterval(rolloverTimer);
     await worker.sql.end({ timeout: 5 }).catch(() => undefined);
   }
 }

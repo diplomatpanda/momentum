@@ -20,14 +20,24 @@ test.describe("production More navigation", () => {
       "/movement/review",
     );
     await expect(panel.getByRole("button", { name: "Search" })).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Workshop" })).toBeVisible();
+    const desktop = (page.viewportSize()?.width ?? 0) >= 1100;
+    const workshop = panel.getByRole("button", { name: "Workshop" });
+    const offline = panel.getByRole("link", { name: "Offline work" });
+    if (desktop) {
+      await expect(workshop).toBeVisible();
+      await expect(offline).toHaveAttribute("href", "/offline");
+    } else {
+      await expect(workshop).toHaveCount(0);
+      await expect(offline).toHaveCount(0);
+    }
 
     await panel.getByRole("button", { name: "Search" }).click();
     await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
     await page.keyboard.press("Escape");
 
+    if (!desktop) return;
     await more.click();
-    await panel.getByRole("button", { name: "Workshop" }).click();
+    await workshop.click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("Escape");
   });
@@ -50,6 +60,21 @@ test.describe("production More navigation", () => {
     await expect(more).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator(".more-panel:visible")).toHaveCount(0);
     await expect(more).toBeFocused();
+  });
+
+  test("keeps mobile More focused on Review and Search", async ({ page }) => {
+    await page.setViewportSize({ width: 393, height: 844 });
+    await page.goto("/");
+    await page.getByRole("button", { name: "More", exact: true }).click();
+    const panel = page.locator(".more-mobile .more-panel:visible");
+    await expect(panel.getByRole("link", { name: "Review" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Search" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Workshop" })).toHaveCount(
+      0,
+    );
+    await expect(panel.getByRole("link", { name: "Offline work" })).toHaveCount(
+      0,
+    );
   });
 
   test("returns focus to More after closing Search", async ({ page }) => {

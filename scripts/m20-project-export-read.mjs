@@ -392,6 +392,8 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   COORDINATOR_RECEIPT_MIGRATION,
   GALLERY_OCCURRENCE_MIGRATION,
   GENERATED_COLLECTION_MIGRATION,
+  "0054_task_archive",
+  "0055_weekly_rollover",
 ]);
 
 async function sourceRevision(tx) {
@@ -399,6 +401,7 @@ async function sourceRevision(tx) {
     base: applied,
     taskPlanning,
     taskArchive,
+    weeklyRollover,
   } = splitReviewedImportMigrations(
     (await tx`SELECT id FROM schema_migrations ORDER BY id`).map(
       ({ id }) => id,
@@ -431,7 +434,12 @@ async function sourceRevision(tx) {
       "source schema cannot be exported by this profile",
     );
   await hasGalleryOccurrenceSchema(tx);
-  return { revision: Number(latest.slice(0, 4)), taskPlanning, taskArchive };
+  return {
+    revision: Number(latest.slice(0, 4)),
+    taskPlanning,
+    taskArchive,
+    weeklyRollover,
+  };
 }
 
 // The selected M20 profile predates the HQ graph ledger. It can safely carry

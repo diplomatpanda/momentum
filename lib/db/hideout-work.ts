@@ -241,11 +241,11 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
                FROM note_review_outcomes h
                WHERE h.owner_key=${OWNER} AND h.review_item_id=r.id
                  AND h.review_enrollment_id=m.review_enrollment_id
-                 AND h.week_start=m.week_start AND h.position=m.position) AS history
+                 AND h.week_start=m.week_start) AS history
             FROM note_review_outcomes o
             WHERE o.owner_key=${OWNER} AND o.review_item_id=r.id
               AND o.review_enrollment_id=m.review_enrollment_id
-              AND o.week_start=m.week_start AND o.position=m.position
+              AND o.week_start=m.week_start
             ORDER BY o.occurred_at DESC, o.id DESC LIMIT 1
           ) latest_review ON true
           WHERE r.owner_key=${OWNER} AND r.id = ANY(${reviewIds}::uuid[])

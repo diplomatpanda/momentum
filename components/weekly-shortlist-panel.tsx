@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Task } from "../lib/workspace";
 import { SuccessToast, useSuccessToast } from "./success-toast";
 import {
-  localCivilDate,
+  currentWeeklyUrl,
+  WEEKLY_MANUAL_LIMIT,
+  weeklyChangeEvent,
   type WeeklyQuestGroup,
   type WeeklyWorkItem,
   type WeeklyWorkSuggestion,
@@ -42,9 +44,11 @@ function itemLabel(item: WeeklyWorkItem) {
 export function WeeklyShortlistPanel({
   tasks,
   onSaved,
+  currentWeekStart,
 }: {
   tasks: Pick<Task, "id" | "title" | "status">[];
   onSaved: () => void;
+  currentWeekStart?: string;
 }) {
   const [week, setWeek] = useState<WeeklyWeek | null>(null);
   const [previousWeek, setPreviousWeek] = useState<WeeklyWeek | null>(null);
@@ -60,12 +64,23 @@ export function WeeklyShortlistPanel({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const operation = useRef<"loading" | "saving" | null>(null);
-  const date = useMemo(() => localCivilDate(), []);
+  const loadedWeekStart = useRef<string | null>(null);
+  const [reviewDraft, setReviewDraft] = useState(false);
 
   const applySaved = useCallback(
-    (saved: WeeklyWeek, nextSuggestions: WeeklyWorkSuggestion[]) => {
+    (
+      saved: WeeklyWeek,
+      nextSuggestions: WeeklyWorkSuggestion[],
+      resetDraft = false,
+    ) => {
       const nextPristine = saved.items ?? saved.quests;
-      const dirty = !sameRefs(draftRef.current, pristineRef.current);
+      const dirty =
+        !resetDraft && !sameRefs(draftRef.current, pristineRef.current);
+      const changedWeek =
+        loadedWeekStart.current !== null &&
+        loadedWeekStart.current !== saved.weekStart;
+      loadedWeekStart.current = saved.weekStart;
+      if (changedWeek || resetDraft) setReviewDraft(changedWeek && dirty);
       setWeek(saved);
       setSuggestions(nextSuggestions);
       pristineRef.current = nextPristine;
@@ -76,7 +91,9 @@ export function WeeklyShortlistPanel({
         setNotice(null);
       } else {
         setNotice(
-          `Saved list refreshed to version ${saved.version}. Your draft is preserved below.`,
+          changedWeek
+            ? "A new week has started. Review your draft before using it this week."
+            : `Saved list refreshed to version ${saved.version}. Your draft is preserved below.`,
         );
       }
     },
@@ -88,10 +105,7 @@ export function WeeklyShortlistPanel({
     operation.current = "loading";
     setLoading(true);
     try {
-      const response = await fetch(
-        `/api/weekly-shortlist?date=${encodeURIComponent(date)}`,
-        { cache: "no-store" },
-      );
+      const response = await fetch(currentWeeklyUrl, { cache: "no-store" });
       if (!response.ok) throw new Error("Weekly list could not be loaded.");
       const body = (await response.json()) as {
         week: WeeklyWeek;
@@ -152,11 +166,19 @@ export function WeeklyShortlistPanel({
       operation.current = null;
       setLoading(false);
     }
-  }, [applySaved, date]);
+  }, [applySaved]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timer);
+    if (!currentWeekStart || loadedWeekStart.current !== currentWeekStart) {
+      const timer = window.setTimeout(() => void load(), 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [currentWeekStart, load]);
+
+  useEffect(() => {
+    const refresh = () => void load();
+    window.addEventListener(weeklyChangeEvent, refresh);
+    return () => window.removeEventListener(weeklyChangeEvent, refresh);
   }, [load]);
 
   const addable = tasks.filter(
@@ -168,6 +190,7 @@ export function WeeklyShortlistPanel({
       !draft.some((item) => item.kind === "quest" && item.id === group.id),
   );
   const dirty = !sameRefs(draft, pristine);
+  const full = draft.length >= WEEKLY_MANUAL_LIMIT;
   const canonical = new Map<string, WeeklyWorkItem>(
     [
       ...(previousWeek?.items ?? previousWeek?.quests ?? []),
@@ -227,6 +250,7 @@ export function WeeklyShortlistPanel({
 
   function add(item: WorkRef) {
     updateDraft((current) =>
+      current.length >= WEEKLY_MANUAL_LIMIT ||
       current.some((existing) => refKey(existing) === refKey(item))
         ? current
         : [...current, item],
@@ -247,19 +271,20 @@ export function WeeklyShortlistPanel({
   }
 
   async function save() {
-    if (!week || operation.current) return;
+    if (!week || operation.current || reviewDraft) return;
     operation.current = "saving";
     setSaving(true);
     setNotice(null);
     try {
-      const response = await fetch(
-        `/api/weekly-shortlist?date=${encodeURIComponent(date)}`,
-        {
-          method: "PUT",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ expectedVersion: week.version, items: draft }),
-        },
-      );
+      const response = await fetch(currentWeeklyUrl, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          weekStart: week.weekStart,
+          expectedVersion: week.version,
+          items: draft,
+        }),
+      });
       const body = (await response.json()) as {
         week?: WeeklyWeek;
         previousWeek?: WeeklyWeek;
@@ -274,17 +299,23 @@ export function WeeklyShortlistPanel({
           ...(body.reviewSuggestions ?? []),
         ]);
         setNotice(
-          "This week changed elsewhere. Your draft is preserved; review the saved list and retry.",
+          body.week.weekStart !== week.weekStart
+            ? "A new week has started. Review your draft before using it this week."
+            : "This week changed elsewhere. Your draft is preserved; review the saved list and retry.",
         );
         return;
       }
       if (!response.ok || !body.week)
         throw new Error(body.error ?? "Weekly list could not be saved.");
       setPreviousWeek(body.previousWeek ?? previousWeek);
-      applySaved(body.week, [
-        ...(body.suggestions ?? []),
-        ...(body.reviewSuggestions ?? []),
-      ]);
+      applySaved(
+        body.week,
+        [...(body.suggestions ?? []), ...(body.reviewSuggestions ?? [])],
+        true,
+      );
+      window.dispatchEvent(
+        new CustomEvent(weeklyChangeEvent, { detail: body.week }),
+      );
       showSuccess("Weekly list saved.");
       onSaved();
     } catch (error) {
@@ -336,7 +367,7 @@ export function WeeklyShortlistPanel({
           className="primary-button"
           type="button"
           onClick={() => void save()}
-          disabled={!week || loading || saving}
+          disabled={!week || loading || saving || reviewDraft}
         >
           {saving ? "Saving…" : "Save list"}
         </button>
@@ -359,6 +390,32 @@ export function WeeklyShortlistPanel({
               </span>
             </div>
           )}
+          {reviewDraft && (
+            <div className="workspace-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  applySaved(week, suggestions, true);
+                }}
+              >
+                Use saved list
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setReviewDraft(false);
+                  setNotice(null);
+                }}
+              >
+                Keep draft for this week
+              </button>
+            </div>
+          )}
+          {full && (
+            <p role="status">Remove items before adding more to this week.</p>
+          )}
           {previousItems.length > 0 && (
             <div className="weekly-shortlist-carry">
               <div>
@@ -376,19 +433,24 @@ export function WeeklyShortlistPanel({
               <button
                 className="secondary-button"
                 type="button"
-                disabled={saving || carryableItems.length === 0}
+                disabled={saving || full || carryableItems.length === 0}
                 onClick={() => {
                   updateDraft((current) => [
                     ...current,
-                    ...carryableItems.filter(
-                      (item) =>
-                        !current.some(
-                          (existing) => refKey(existing) === refKey(item),
-                        ),
-                    ),
+                    ...carryableItems
+                      .filter(
+                        (item) =>
+                          !current.some(
+                            (existing) => refKey(existing) === refKey(item),
+                          ),
+                      )
+                      .slice(
+                        0,
+                        Math.max(0, WEEKLY_MANUAL_LIMIT - current.length),
+                      ),
                   ]);
                   setNotice(
-                    "Last week’s work was added to this draft. Save when ready.",
+                    "Last week’s work was added to this draft up to the manual limit. Save when ready.",
                   );
                 }}
               >
@@ -432,7 +494,7 @@ export function WeeklyShortlistPanel({
                     <button
                       className="secondary-button"
                       type="button"
-                      disabled={saving}
+                      disabled={saving || full}
                       onClick={() => add(suggestion)}
                     >
                       Add {suggestion.title}
@@ -465,7 +527,7 @@ export function WeeklyShortlistPanel({
             <button
               className="secondary-button"
               type="button"
-              disabled={!selected || saving}
+              disabled={!selected || saving || full}
               onClick={() => {
                 const [kind, id] = selected.split(":");
                 add({ kind: kind === "quest" ? "quest" : "task", id });

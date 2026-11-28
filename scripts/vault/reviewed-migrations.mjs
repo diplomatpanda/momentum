@@ -23,6 +23,7 @@ export const HQ_MIGRATIONS = Object.freeze([
   "0053_weekly_movement_review_bridge",
 ]);
 export const TASK_ARCHIVE_MIGRATION = "0054_task_archive";
+export const WEEKLY_ROLLOVER_MIGRATION = "0055_weekly_rollover";
 export const MOVEMENT_REVIEW_TABLES = Object.freeze([
   "movement_review_action_receipts",
   "movement_review_assistant_turns",
@@ -48,16 +49,21 @@ export function splitReviewedImportMigrations(migrations) {
   const taskSuffix = hasProjectResumeIntent
     ? migrations.slice(projectResumeIndex + 1)
     : [];
-  const hasTaskArchive = taskSuffix.at(-1) === TASK_ARCHIVE_MIGRATION;
+  const hasWeeklyRollover = taskSuffix.at(-1) === WEEKLY_ROLLOVER_MIGRATION;
+  const hasTaskArchive =
+    taskSuffix.at(hasWeeklyRollover ? -2 : -1) === TASK_ARCHIVE_MIGRATION;
+  const trailingMigrationCount =
+    (hasTaskArchive ? 1 : 0) + (hasWeeklyRollover ? 1 : 0);
   const hqSuffix = taskSuffix.slice(
     TASK_MIGRATIONS.length,
-    hasTaskArchive ? -1 : undefined,
+    trailingMigrationCount ? -trailingMigrationCount : undefined,
   );
   const hasHqMigration = hqSuffix.length > 0;
   if (
     hasProjectResumeIntent &&
     taskSuffix.length > 0 &&
-    ((hasTaskArchive && !hasHqMigration) ||
+    ((hasWeeklyRollover && !hasTaskArchive) ||
+      (hasTaskArchive && !hasHqMigration) ||
       taskSuffix.length < TASK_MIGRATIONS.length ||
       canonicalJson(taskSuffix.slice(0, TASK_MIGRATIONS.length)) !==
         canonicalJson(TASK_MIGRATIONS) ||
@@ -94,5 +100,6 @@ export function splitReviewedImportMigrations(migrations) {
     ...(taskSuffix.length && { taskPlanning: true }),
     ...(hasHqMigration && { hqMigration: true }),
     ...(hasTaskArchive && { taskArchive: true }),
+    ...(hasWeeklyRollover && { weeklyRollover: true }),
   };
 }

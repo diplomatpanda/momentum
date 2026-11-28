@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { isLocalTestTarget } from "./local-test-target";
-import { localCivilDate } from "../lib/weekly-shortlist";
+import { currentWorkspaceWeek } from "../lib/weekly-shortlist";
 
 test.beforeEach(({ baseURL }) => {
   test.skip(
@@ -21,7 +21,11 @@ async function post(request: APIRequestContext, route: string, data: object) {
 }
 
 async function week(request: APIRequestContext, date: string) {
-  const response = await request.get(`/api/weekly-shortlist?date=${date}`);
+  const response = await request.get(
+    date === currentWorkspaceWeek()
+      ? "/api/weekly-shortlist?week=current"
+      : `/api/weekly-shortlist?date=${date}`,
+  );
   expect(response.ok()).toBeTruthy();
   return (await response.json()).week as {
     version: number;
@@ -93,7 +97,7 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
       .getByRole("button", { name: new RegExp(name, "i") })
       .and(page.locator("[aria-expanded]"))
       .first();
-  await expect(disclosure(emptyName)).toBeVisible();
+  await expect(disclosure(emptyName)).toHaveCount(0);
   await expect(disclosure(parentName)).toHaveAttribute(
     "aria-expanded",
     "false",
@@ -101,7 +105,7 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
   await expect(disclosure(childName)).toHaveCount(0);
   await disclosure(parentName).press("Enter");
   await disclosure(childName).click();
-  await expect(disclosure(emptyQuestName)).toBeVisible();
+  await expect(disclosure(emptyQuestName)).toHaveCount(0);
   await disclosure(groupName).click();
   await disclosure(taskTitle).click();
   await expect(page.getByText("Keep the jig level.")).toBeVisible();
@@ -145,10 +149,7 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
     await testInfo.attach(name, { path, contentType: "image/png" });
   }
 
-  const zone = await page.evaluate(
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone,
-  );
-  const date = localCivilDate(zone);
+  const date = currentWorkspaceWeek();
   const past = new Date(Date.UTC(2020, 0, 6 + (parseInt(suffix, 16) % 240) * 7))
     .toISOString()
     .slice(0, 10);
@@ -191,7 +192,8 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
   const before = await week(request, date);
   await archive.click();
   await expect(disclosure(taskTitle)).toHaveCount(0);
-  await expect(disclosure(groupName)).toHaveAttribute("aria-expanded", "true");
+  await expect(disclosure(groupName)).toHaveCount(0);
+  await expect(disclosure(parentName)).toHaveCount(0);
   await expect
     .poll(async () => (await week(request, date)).items.map((item) => item.id))
     .toEqual(
@@ -251,7 +253,7 @@ test("archive serializes with Weekly add and blocks stale edits", async ({
   const task = (
     await post(request, "/api/tasks", { title: "Verify archive transaction" })
   ).task;
-  const date = localCivilDate("UTC");
+  const date = currentWorkspaceWeek();
   const saved = await week(request, date);
   const endpoint = `/api/tasks/${task.id}`;
   expect(
@@ -269,7 +271,7 @@ test("archive serializes with Weekly add and blocks stale edits", async ({
     request.patch(endpoint, {
       data: { action: "archive", version: task.version, timeZone: "UTC" },
     }),
-    request.post(`/api/weekly-shortlist?date=${date}`, {
+    request.post("/api/weekly-shortlist?week=current", {
       data: {
         action: "add",
         expectedVersion: saved.version,
@@ -312,18 +314,8 @@ test("a full week explains why inline add is unavailable", async ({
 }) => {
   const title = `Full week fixture ${crypto.randomUUID().slice(0, 8)}`;
   await post(request, "/api/tasks", { title });
-  const weekStart = await page.evaluate(() => {
-    const civil = new Date();
-    const monday = new Date(
-      Date.UTC(
-        civil.getFullYear(),
-        civil.getMonth(),
-        civil.getDate() - ((civil.getDay() + 6) % 7),
-      ),
-    );
-    return monday.toISOString().slice(0, 10);
-  });
-  await page.route("**/api/weekly-shortlist?date=*", (route) =>
+  const weekStart = currentWorkspaceWeek();
+  await page.route("**/api/weekly-shortlist?week=current", (route) =>
     route.fulfill({
       json: {
         week: {

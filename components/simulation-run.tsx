@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Bot } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
   type FormEvent,
@@ -45,6 +46,9 @@ export type QuestSimulationAssignmentProps = {
   questId: string;
   disabledReason?: string;
   liveAvailable?: boolean;
+  label?: string;
+  iconOnly?: boolean;
+  onSaved?: (runId: string) => void;
 };
 
 export type CrewSimulationAssignmentProps = {
@@ -235,7 +239,7 @@ function AssignmentDialog({
   commandRunId?: string;
   commandVersion?: number;
   commandAction?: "revise" | "retry";
-  onSaved?: () => void;
+  onSaved?: (runId: string) => void;
   onConflict?: (
     message: string,
     previousControl: HTMLElement | null,
@@ -480,7 +484,7 @@ function AssignmentDialog({
         },
       );
       onClose();
-      if (onSaved) onSaved();
+      if (onSaved) onSaved(result.run?.id ?? commandRunId ?? "");
       else
         router.push(
           `/runs/${encodeURIComponent(result.run?.id ?? commandRunId ?? "")}`,
@@ -882,6 +886,9 @@ export function QuestSimulationAssignment({
   questId,
   disabledReason,
   liveAvailable = false,
+  label,
+  iconOnly = false,
+  onSaved,
 }: QuestSimulationAssignmentProps) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   return (
@@ -890,11 +897,17 @@ export function QuestSimulationAssignment({
         type="button"
         className="secondary-button simulation-assign-button"
         disabled={Boolean(disabledReason)}
+        aria-label={iconOnly ? label : undefined}
+        title={iconOnly ? (disabledReason ?? label) : undefined}
         onClick={(event) => setOpener(event.currentTarget)}
       >
-        {liveAvailable ? "Assign quest" : "Assign simulation"}
+        {iconOnly ? (
+          <Bot size={17} aria-hidden="true" />
+        ) : (
+          (label ?? (liveAvailable ? "Assign quest" : "Assign simulation"))
+        )}
       </button>
-      {disabledReason && (
+      {disabledReason && !iconOnly && (
         <span className="simulation-disabled-note">{disabledReason}</span>
       )}
       {opener && (
@@ -902,6 +915,7 @@ export function QuestSimulationAssignment({
           opener={opener}
           onClose={() => setOpener(null)}
           initialQuestId={questId}
+          onSaved={onSaved}
         />
       )}
     </>

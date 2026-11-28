@@ -29,7 +29,9 @@ test("pages and open dialogs pass automated accessibility checks", async ({
     await page.goto(route);
     await checkAccessibility(page);
   }
-  for (const control of [/^Capture$/, /^Search$/, /^Workshop/]) {
+  const controls = [/^Capture$/, /^Search$/];
+  if ((page.viewportSize()?.width ?? 0) >= 1100) controls.push(/^Workshop/);
+  for (const control of controls) {
     if (control.test("Search") || control.test("Workshop")) {
       const panel = await openMore(page);
       await panel.getByRole("button", { name: control }).click();

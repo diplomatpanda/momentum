@@ -78,6 +78,7 @@ async function integrationChecks() {
         "tests/assignment-eligibility.test.mjs",
         "tests/weekly-work-context.test.mjs",
         "tests/weekly-note-review-db.test.mjs",
+        "tests/weekly-rollover.test.mjs",
         "tests/hq-migration-db.test.mjs",
         "tests/hq-graph-db.test.mjs",
         "tests/hq-rollback-safety.test.mjs",
