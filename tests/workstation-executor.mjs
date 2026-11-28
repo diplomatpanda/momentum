@@ -17,6 +17,7 @@ import {
   executorStatus,
   openExecutor,
   readMessages,
+  workstationProtocolVersion,
   writeMessage,
 } from "../scripts/workstation-local.mjs";
 
@@ -91,6 +92,11 @@ test("a slow provider probe stays unavailable and shares its eventual result", a
     await once(executor, "listening");
     const answers = await Promise.all([probe(), probe()]);
     assert.ok(answers.every(({ available }) => available === false));
+    assert.ok(
+      answers.every(
+        ({ protocolVersion }) => protocolVersion === workstationProtocolVersion,
+      ),
+    );
     assert.equal(probes, 1);
     readiness.resolve(true);
     assert.equal((await probe()).available, true);

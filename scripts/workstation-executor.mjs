@@ -9,6 +9,7 @@ import {
   isRequestId,
   openExecutor,
   readMessages,
+  workstationProtocolVersion,
   workstationProviders,
   writeMessage,
 } from "./workstation-local.mjs";
@@ -166,6 +167,7 @@ export function createExecutor({
         id: providerId,
         model: provider.model,
         version,
+        protocolVersion: workstationProtocolVersion,
         available,
         ...(status.reasonCode ? { reasonCode: status.reasonCode } : {}),
       });

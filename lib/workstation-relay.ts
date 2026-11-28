@@ -1,4 +1,4 @@
-export const WORKSTATION_RELAY_PROTOCOL = "1";
+export const WORKSTATION_RELAY_PROTOCOL = "2";
 export const WORKSTATION_RELAY_MAX_BODY_BYTES = 80_000;
 
 export type RelayAdapter = {

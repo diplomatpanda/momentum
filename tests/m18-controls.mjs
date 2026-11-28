@@ -10,6 +10,7 @@ import {
   CODEX_HARNESS,
   CODEX_WORKSTATION_MODEL,
 } from "../worker-dist/lib/harness.js";
+import { WORKSTATION_RELAY_PROTOCOL } from "../worker-dist/lib/workstation-relay.js";
 import {
   appendWorkstationEvent,
   beginWorkstationExecution,
@@ -383,15 +384,21 @@ test(
     await sql`INSERT INTO agent_grants(agent_id,capability_id,enabled)
       VALUES(${agentId},'read_library',true),(${agentId},'write_draft',true)
       ON CONFLICT (agent_id,capability_id) DO UPDATE SET enabled=true`;
-    await registerWorkstation(sql, CODEX_RUNNER_ID, "M18 fixture runner", "1", [
-      {
-        id: "codex",
-        model: CODEX_MODEL,
-        version: CODEX_VERSION,
-        available: true,
-        capabilities: ["read_library", "write_draft"],
-      },
-    ]);
+    await registerWorkstation(
+      sql,
+      CODEX_RUNNER_ID,
+      "M18 fixture runner",
+      WORKSTATION_RELAY_PROTOCOL,
+      [
+        {
+          id: "codex",
+          model: CODEX_MODEL,
+          version: CODEX_VERSION,
+          available: true,
+          capabilities: ["read_library", "write_draft"],
+        },
+      ],
+    );
     const mockCalls = [];
     const mockWorker = createWorker(
       url,

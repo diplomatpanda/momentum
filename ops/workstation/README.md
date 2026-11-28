@@ -50,8 +50,13 @@ and `MOMENTUM_CODEX_ALLOWANCE_VERIFIED=1` in the reviewed private environment.
 Start the on-demand runner.
 
 ```powershell
+docker compose -f ops/workstation/compose.native.yaml --profile native build relay codex-executor
 docker compose -f ops/workstation/compose.native.yaml --profile native up -d squid relay codex-executor
 ```
+
+Rebuild both images from the server release revision when upgrading. The relay
+and executor must support the same protocol before the server offers Codex for
+new assignments.
 
 Open a ready quest and check that Codex is available to a companion equipped
 for drafting. When finished, let any active attempt settle and stop the relay,

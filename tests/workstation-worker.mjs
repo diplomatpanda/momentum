@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { withDisposableDatabase } from "./disposable-database.mjs";
 import { buildDraftPrompt } from "../scripts/workstation-executor.mjs";
+import { WORKSTATION_RELAY_PROTOCOL } from "../worker-dist/lib/workstation-relay.js";
 import {
   appendWorkstationEvent,
   beginWorkstationExecution,
@@ -41,15 +42,21 @@ async function withDatabase(action) {
   return withDisposableDatabase(
     "momentum_relay",
     async ({ sql, url, close }) => {
-      await registerWorkstation(sql, runnerId, "Fixture PC", "1", [
-        {
-          id: descriptor.id,
-          capabilities: descriptor.capabilities,
-          model,
-          version,
-          available: true,
-        },
-      ]);
+      await registerWorkstation(
+        sql,
+        runnerId,
+        "Fixture PC",
+        WORKSTATION_RELAY_PROTOCOL,
+        [
+          {
+            id: descriptor.id,
+            capabilities: descriptor.capabilities,
+            model,
+            version,
+            available: true,
+          },
+        ],
+      );
       await action(sql, url);
       await close();
     },
@@ -72,7 +79,13 @@ test(
           capabilities: ["read_library", "write_draft"],
           available: true,
         };
-        await registerWorkstation(sql, runnerId, "Fixture PC", "1", [cursor]);
+        await registerWorkstation(
+          sql,
+          runnerId,
+          "Fixture PC",
+          WORKSTATION_RELAY_PROTOCOL,
+          [cursor],
+        );
         const { runId } = await seed(sql);
         const dispatch = {
           runnerId,
@@ -88,9 +101,13 @@ test(
           harness_version=${cursor.version},execution_key=${dispatch.executionKey},native_session_id=${dispatch.requestId},
           next_step_at=now()+interval '30 seconds' WHERE id=${runId}`;
         await enqueueWorkstationRequest(sql, dispatch);
-        await registerWorkstation(sql, runnerId, "Fixture PC", "1", [
-          { ...cursor, available: false, reasonCode: "sandbox" },
-        ]);
+        await registerWorkstation(
+          sql,
+          runnerId,
+          "Fixture PC",
+          WORKSTATION_RELAY_PROTOCOL,
+          [{ ...cursor, available: false, reasonCode: "sandbox" }],
+        );
         const result = await readAvailability(sql, runnerId, "cursor");
         assert.equal(result.available, false);
         assert.equal(result.reasonCode, "sandbox");
@@ -350,6 +367,12 @@ test(
         model,
         version,
       );
+      await sql`UPDATE workstation_runners SET protocol_version='1' WHERE runner_id=${runnerId}`;
+      assert.equal(
+        (await adapter.check(AbortSignal.timeout(1000))).available,
+        false,
+      );
+      await sql`UPDATE workstation_runners SET protocol_version=${WORKSTATION_RELAY_PROTOCOL} WHERE runner_id=${runnerId}`;
       assert.equal(
         (
           await new WorkstationAdapter(
@@ -444,7 +467,13 @@ test(
         available: true,
         capabilities: ["read_library", "write_draft"],
       };
-      await registerWorkstation(sql, runnerId, "Fixture PC", "1", [native]);
+      await registerWorkstation(
+        sql,
+        runnerId,
+        "Fixture PC",
+        WORKSTATION_RELAY_PROTOCOL,
+        [native],
+      );
       try {
         const { runId } = await seed(sql);
         const requestId = randomUUID();
@@ -498,7 +527,13 @@ test(
           }),
           /verified execution events/,
         );
-        await registerWorkstation(sql, runnerId, "Fixture PC", "1", []);
+        await registerWorkstation(
+          sql,
+          runnerId,
+          "Fixture PC",
+          WORKSTATION_RELAY_PROTOCOL,
+          [],
+        );
         await assert.rejects(
           renewWorkstationLease(sql, runnerId, started),
           /lease/,
