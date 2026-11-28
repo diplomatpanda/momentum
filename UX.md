@@ -35,7 +35,7 @@ on the same device.
 
 ## Quests / Projects
 
-- Quests opens on the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, Board/List switch, and expand or collapse action share one row. Lavender Project rows, gold Quest rows, and mint Task rows reinforce the hierarchy alongside indentation and disclosure icons. Task rows offer Add to this week and reversible Archive. Tasks, Quests, and Projects have their own addressable views and display their titles in the top bar. Capture creates new work. Project areas, templates, and recurrence are available under Planning tools.
+- Quests opens on the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, Board/List switch, and expand or collapse action share one row. Lavender Project rows, blue subproject rows, gold Quest rows, and mint Task rows reinforce the hierarchy alongside indentation and disclosure icons. Task rows offer Add to this week and reversible Archive. Tasks, Quests, and Projects have their own addressable views and display their titles in the top bar. Capture creates new work. Project areas, templates, and recurrence are available under Planning tools.
 
 - Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button.
 - Task board: Ready, In progress, Review, Done; list view toggle. Keyboard and touch navigation supported; drag/drop is not necessary for first release.

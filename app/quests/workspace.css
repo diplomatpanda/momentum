@@ -1156,6 +1156,10 @@
   --task-tree-accent: var(--plum);
 }
 
+.task-tree-subproject {
+  --task-tree-accent: #8cbdf8;
+}
+
 .task-tree-group {
   --task-tree-accent: var(--gold);
   margin: 4px 0;

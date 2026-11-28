@@ -48,6 +48,7 @@ type TaskTreeProps = {
 type TaskTreeNode =
   | {
       kind: "project" | "group";
+      isSubproject?: boolean;
       id: string;
       title: string;
       children: TaskTreeNode[];
@@ -221,6 +222,7 @@ function buildTree(tasks: Quest[], projects: Project[], groups: QuestGroup[]) {
       (project) => project.name,
     ).map((project) => ({
       kind: "project" as const,
+      isSubproject: project.parentProjectId !== null,
       id: project.id,
       title: project.name,
       children: [
@@ -630,7 +632,9 @@ function TreeNode({
   const total = countTasks(node);
   const Icon = node.kind === "project" ? Folder : Flag;
   return (
-    <div className={`task-tree-node task-tree-${node.kind}`}>
+    <div
+      className={`task-tree-node task-tree-${node.kind}${node.isSubproject ? " task-tree-subproject" : ""}`}
+    >
       <div className="task-tree-row">
         <button
           type="button"
