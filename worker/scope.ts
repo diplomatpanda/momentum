@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { allowsHarnessCapability } from "../lib/agent-policy";
 import type { CompanionInstructions } from "../lib/harness";
 import type { RunScope } from "./types";
+import { questAssignmentPromptError } from "../lib/prompt-template";
 import { isMovementLiveRunKind } from "../lib/movement-execution";
 import { readMovementSources } from "../lib/db/movement-sources";
 import { readMovementTarget } from "../lib/db/movement-sources";
@@ -284,6 +285,25 @@ export function parseScope(value: unknown): RunScope | null {
       : movement?.target && typeof movement.target === "object"
         ? (movement.target as Record<string, unknown>)
         : undefined;
+  const hasAssignmentPrompt = Object.prototype.hasOwnProperty.call(
+    record,
+    "assignmentPrompt",
+  );
+  const assignmentPrompt =
+    record.assignmentPrompt && typeof record.assignmentPrompt === "object"
+      ? (record.assignmentPrompt as Record<string, unknown>)
+      : null;
+  if (hasAssignmentPrompt && (!assignmentPrompt || kind !== "quest"))
+    return null;
+  if (
+    assignmentPrompt &&
+    (typeof assignmentPrompt.body !== "string" ||
+      typeof assignmentPrompt.version !== "number" ||
+      !Number.isSafeInteger(assignmentPrompt.version) ||
+      assignmentPrompt.version < 1 ||
+      questAssignmentPromptError(assignmentPrompt.body) !== null)
+  )
+    return null;
   if (
     isMovementLiveRunKind(kind) &&
     (typeof movement?.agentVersion !== "number" ||
@@ -342,6 +362,14 @@ export function parseScope(value: unknown): RunScope | null {
             checksum: String(priorArtifact.checksum),
             body: String(priorArtifact.body),
             end: priorArtifact.end === null ? null : Number(priorArtifact.end),
+          },
+        }
+      : {}),
+    ...(assignmentPrompt
+      ? {
+          assignmentPrompt: {
+            body: String(assignmentPrompt.body),
+            version: Number(assignmentPrompt.version),
           },
         }
       : {}),

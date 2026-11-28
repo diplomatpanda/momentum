@@ -1,5 +1,7 @@
 # Agent execution
 
+Open **Crew → Prompts** to edit the shared live quest assignment template or restore its default. Open **Crew → Workshop** to manage companion permissions.
+
 Open a ready quest or a recruited companion's profile. Pick the companion and
 review its task-title goal. A new assignment uses the companion's saved harness,
 the intersection of its grants and the harness's draft-writing capabilities,

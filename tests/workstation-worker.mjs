@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { withDisposableDatabase } from "./disposable-database.mjs";
+import { buildDraftPrompt } from "../scripts/workstation-executor.mjs";
 import {
   appendWorkstationEvent,
   beginWorkstationExecution,
@@ -113,7 +114,7 @@ test(
     }),
 );
 
-async function seed(sql) {
+async function seed(sql, assignmentPrompt) {
   const [{ id: agentId }] =
     await sql`SELECT id FROM agents WHERE template_id='scout'`;
   const questId = randomUUID();
@@ -124,6 +125,7 @@ async function seed(sql) {
     questNotes: null,
     items: [],
     capabilityIds: ["write_draft"],
+    assignmentPrompt,
     companion: {
       name: "Scout",
       role: "Research companion",
@@ -337,7 +339,10 @@ test(
   { timeout: 30_000 },
   () =>
     withDatabase(async (sql, url) => {
-      const { questId, runId } = await seed(sql);
+      const { questId, runId } = await seed(sql, {
+        body: "{{companion_name}} will draft {{quest_title}}.\n\n{{context}}\n\nReview requested.",
+        version: 3,
+      });
       const adapter = new WorkstationAdapter(
         descriptor,
         sql,
@@ -365,12 +370,19 @@ test(
         assert.equal(dispatch.runId, runId);
         assert.equal(await claimWorkstationRequest(sql, runnerId), null);
         assert.deepEqual(Object.keys(dispatch.input).sort(), [
+          "assignmentPromptParts",
           "companion",
           "goal",
           "notes",
           "sources",
           "title",
         ]);
+        const [, template, context, end] = buildDraftPrompt(
+          dispatch.input,
+        ).split("\n\n");
+        assert.equal(template, "Scout will draft Workstation fixture.");
+        assert.equal(JSON.parse(context).goal, "Write a simulated draft.");
+        assert.equal(end, "Review requested.");
         await renewWorkstationLease(sql, runnerId, dispatch);
         const started = { ...dispatch, sequence: 0, type: "started" };
         assert.equal(

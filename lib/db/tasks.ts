@@ -2,11 +2,75 @@ import { createHash } from "node:crypto";
 import { getDb } from "./client";
 import { insertQuestTx, type CreateQuestInput } from "./workspace";
 import { WorkspaceError } from "../workspace";
+import { currentWorkspaceWeek, WEEKLY_MANUAL_LIMIT } from "../weekly-shortlist";
+import { lockWeeklyWrite } from "./weekly-lock";
+import { rolloverInTransaction } from "./weekly-rollover";
 
-export async function createTask(input: CreateQuestInput) {
+export type CreateTaskInput = CreateQuestInput & {
+  addToThisWeek?: boolean;
+};
+
+async function prepareCurrentWeek(tx: ReturnType<typeof getDb>["sql"]) {
+  const weekStart = currentWorkspaceWeek();
+  await rolloverInTransaction(tx, weekStart);
+  await lockWeeklyWrite(tx, weekStart);
+  const [week] = await tx`
+    SELECT version FROM weekly_weeks
+    WHERE owner_key='local' AND week_start=${weekStart}
+    FOR UPDATE
+  `;
+  return { weekStart, hasWeek: Boolean(week) };
+}
+
+async function addTaskToCurrentWeek(
+  tx: ReturnType<typeof getDb>["sql"],
+  taskId: string,
+  weekStart: string,
+  hasWeek: boolean,
+) {
+  const [{ count }] = await tx`
+    SELECT count(*)::int AS count
+    FROM weekly_quest_memberships
+    WHERE owner_key='local' AND week_start=${weekStart}
+  `;
+  if (Number(count) >= WEEKLY_MANUAL_LIMIT)
+    throw new WorkspaceError(
+      "This Week is full. Remove an item or uncheck Add to This Week to save the task.",
+      400,
+    );
+  if (!hasWeek) {
+    await tx`
+      INSERT INTO weekly_weeks (owner_key, week_start, version)
+      VALUES ('local', ${weekStart}, 1)
+      ON CONFLICT (owner_key, week_start) DO NOTHING
+    `;
+  } else {
+    await tx`
+      UPDATE weekly_weeks SET version=version+1
+      WHERE owner_key='local' AND week_start=${weekStart}
+    `;
+  }
+  const [{ position }] = await tx`
+    SELECT COALESCE(max(position) + 1, 0)::int AS position
+    FROM weekly_quest_memberships
+    WHERE owner_key='local' AND week_start=${weekStart}
+  `;
+  await tx`
+    INSERT INTO weekly_quest_memberships
+      (owner_key, week_start, quest_id, position)
+    VALUES ('local', ${weekStart}, ${taskId}, ${position})
+  `;
+}
+
+export async function createTask(input: CreateTaskInput) {
   const { sql } = getDb();
+  const { addToThisWeek, ...questInput } = input;
   const digest = createHash("sha256")
-    .update(JSON.stringify(input))
+    .update(
+      JSON.stringify(
+        addToThisWeek ? { ...questInput, addToThisWeek } : questInput,
+      ),
+    )
     .digest("hex");
   return sql.begin(async (tx) => {
     // Serialize identical request IDs before validating project state or inserting.
@@ -20,17 +84,29 @@ export async function createTask(input: CreateQuestInput) {
         "This request ID belongs to different task details.",
       );
 
-    const insert = await insertQuestTx(tx, input);
-    if (!existing) {
-      if (!insert.created)
-        throw new WorkspaceError(
-          "This request ID belongs to an existing record.",
-        );
-      await tx`
-        UPDATE quests SET task_request_digest = ${digest}
-        WHERE owner_key = 'local' AND id = ${insert.entity.id}
-      `;
+    if (existing) {
+      const insert = await insertQuestTx(tx, questInput);
+      return { task: insert.entity, created: false };
     }
+
+    const currentWeek = addToThisWeek ? await prepareCurrentWeek(tx) : null;
+
+    const insert = await insertQuestTx(tx, questInput);
+    if (!insert.created)
+      throw new WorkspaceError(
+        "This request ID belongs to an existing record.",
+      );
+    await tx`
+      UPDATE quests SET task_request_digest = ${digest}
+      WHERE owner_key = 'local' AND id = ${insert.entity.id}
+    `;
+    if (currentWeek)
+      await addTaskToCurrentWeek(
+        tx,
+        insert.entity.id,
+        currentWeek.weekStart,
+        currentWeek.hasWeek,
+      );
     return { task: insert.entity, created: insert.created };
   });
 }

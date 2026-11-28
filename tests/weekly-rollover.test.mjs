@@ -8,6 +8,92 @@ import { createDisposableDatabase } from "./disposable-database.mjs";
 const weekStart = "2026-11-30";
 const previousWeekStart = "2026-11-23";
 
+test(
+  "a weekly task capture is atomic and replay never re-adds a removed membership",
+  { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000 },
+  async () => {
+    const database = await createDisposableDatabase("momentum_capture_week");
+    const { sql, url } = database;
+    const previous = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = url;
+    try {
+      const jiti = createJiti(fileURLToPath(import.meta.url), {
+        interopDefault: true,
+        moduleCache: false,
+        alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
+      });
+      const { createTask } = await jiti.import("../lib/db/tasks.ts");
+      const { currentWorkspaceWeek, WEEKLY_MANUAL_LIMIT } = await jiti.import(
+        "../lib/weekly-shortlist.ts",
+      );
+      const current = currentWorkspaceWeek();
+      const request = {
+        requestId: randomUUID(),
+        title: "Capture for this week",
+        addToThisWeek: true,
+      };
+      const results = await Promise.all([
+        createTask(request),
+        createTask(request),
+      ]);
+      assert.equal(results.filter(({ created }) => created).length, 1);
+      const [first, replay] = results;
+      assert.equal(first.task.id, replay.task.id);
+      const positions = await sql`
+        SELECT position FROM weekly_quest_memberships WHERE week_start=${current} AND quest_id=${first.task.id}
+      `;
+      assert.deepEqual(
+        Array.from(positions, ({ position }) => position),
+        [0],
+      );
+      await sql`DELETE FROM weekly_quest_memberships WHERE week_start=${current} AND quest_id=${first.task.id}`;
+      assert.equal((await createTask(request)).created, false);
+      assert.equal(
+        (
+          await sql`SELECT 1 FROM weekly_quest_memberships WHERE quest_id=${first.task.id}`
+        ).length,
+        0,
+      );
+      await assert.rejects(
+        createTask({ ...request, addToThisWeek: false }),
+        /different task details/,
+      );
+
+      await sql`WITH seeded AS (
+        INSERT INTO quests(id, request_id, title, status, created_at, updated_at)
+        SELECT gen_random_uuid(), gen_random_uuid(), 'Capacity fixture ' || n, 'ready', now(), now()
+        FROM generate_series(1, ${WEEKLY_MANUAL_LIMIT}::int) AS n
+        RETURNING id
+      )
+      INSERT INTO weekly_quest_memberships(week_start, quest_id, position)
+      SELECT ${current}, id, row_number() OVER (ORDER BY id) - 1 FROM seeded`;
+      const overflow = {
+        requestId: randomUUID(),
+        title: "Weekly overflow fixture",
+        addToThisWeek: true,
+      };
+      await assert.rejects(
+        createTask(overflow),
+        (error) =>
+          error.status === 400 && /This Week is full/.test(error.message),
+      );
+      assert.equal(
+        (await sql`SELECT 1 FROM quests WHERE request_id=${overflow.requestId}`)
+          .length,
+        0,
+      );
+      assert.equal(
+        (await createTask({ ...overflow, addToThisWeek: false })).created,
+        true,
+      );
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+      await database.close();
+    }
+  },
+);
+
 test("the workspace week starts at New York midnight across daylight saving changes", async () => {
   const jiti = createJiti(fileURLToPath(import.meta.url));
   const { currentWorkspaceWeek } = await jiti.import(

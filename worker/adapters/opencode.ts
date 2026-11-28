@@ -13,6 +13,7 @@ import type {
 } from "./contract";
 import { MOVEMENT_MISSING_EVIDENCE } from "../../lib/movement-execution";
 import { HarnessFailure } from "./contract";
+import { renderQuestAssignmentPromptParts } from "../../lib/prompt-template";
 
 const BASE_URL = "http://momentum-opencode:4096";
 const MODEL_URL = "http://momentum-model:8080";
@@ -259,6 +260,24 @@ export class OpenCodeAdapter implements HarnessAdapter {
         : undefined,
       movement: scope.movement,
     });
+    let message = text;
+    if (scope.assignmentPrompt) {
+      const { beforeContext, afterContext } = renderQuestAssignmentPromptParts(
+        scope.assignmentPrompt.body,
+        {
+          quest_title: scope.questTitle,
+          goal: scope.goal,
+          companion_name: companion.name,
+          companion_role: companion.role,
+        },
+      );
+      message = beforeContext + text + afterContext;
+      if (Buffer.byteLength(message, "utf8") > 64_000)
+        throw new HarnessFailure(
+          "blocked",
+          "The rendered assignment prompt exceeds the runner input limit.",
+        );
+    }
     const coordinator = scope.kind === "assistant_coordinator";
     const liveMovement =
       scope.kind === "assistant_guide_live" ||
@@ -304,7 +323,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
                 : "",
             ].join("\n"),
             tools: { "*": false },
-            parts: [{ type: "text", text }],
+            parts: [{ type: "text", text: message }],
           },
         ),
       );

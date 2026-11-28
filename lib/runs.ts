@@ -61,6 +61,7 @@ export type RunScope = {
   peopleContext?: GuidePeopleContext;
   acceptedPreflight?: AcceptedPreflight;
   priorArtifact?: PriorArtifact;
+  assignmentPrompt?: { body: string; version: number };
 };
 
 export type GuideSource = {

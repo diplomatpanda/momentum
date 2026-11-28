@@ -99,6 +99,7 @@ test(
       const { getHideoutWork } = await jiti.import("../lib/db/hideout-work.ts");
       const work = await getHideoutWork(weekStart);
       assert.equal(work.weekVersion, 7);
+      assert.deepEqual(work.taskProgress, { completed: 0, total: 3 });
       assert.deepEqual(
         work.items.map((item) => item.id),
         [id.standalone, id.group, id.blocked],
@@ -138,6 +139,7 @@ test(
 
       const empty = await getHideoutWork("2026-11-30");
       assert.equal(empty.weekVersion, 0);
+      assert.deepEqual(empty.taskProgress, { completed: 0, total: 0 });
       assert.deepEqual(empty.items, []);
     } finally {
       await database.close();

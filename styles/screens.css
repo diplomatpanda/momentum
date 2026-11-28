@@ -657,6 +657,60 @@
 }
 .live-crew-heading {
   align-items: start;
+  flex-wrap: wrap;
+}
+.crew-tools,
+.prompt-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.crew-tools > *,
+.prompt-actions > * {
+  min-height: 44px;
+}
+.prompt-heading {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.prompt-panel {
+  max-width: 720px;
+  overflow-wrap: anywhere;
+}
+.prompt-panel h2,
+.prompt-panel h3 {
+  margin: 0;
+  font: 700 20px/1.2 var(--serif);
+}
+.prompt-panel .screen-description {
+  margin-bottom: 14px;
+}
+.prompt-actions button:disabled {
+  opacity: 0.55;
+}
+.prompt-panel textarea {
+  min-width: 0;
+  width: 100%;
+  resize: vertical;
+  font-family: ui-monospace, monospace;
+}
+.prompt-variables summary {
+  min-height: 44px;
+  padding-block: 10px;
+  cursor: pointer;
+}
+.prompt-variables dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.prompt-variables dd {
+  margin: 0;
+  color: var(--muted);
+}
+.prompt-conflict pre {
+  white-space: pre-wrap;
 }
 .live-agent-card {
   display: flex;

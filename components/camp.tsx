@@ -1721,6 +1721,7 @@ const navItems = [
 
 const utilitySections = new Map([
   ["/crew", "Crew"],
+  ["/prompts", "Crew / Prompts"],
   ["/share", "Capture"],
   ["/runs", "Runs"],
   ["/movement", "Movement"],
@@ -1768,7 +1769,10 @@ export function AppChrome({ children }: { children: ReactNode }) {
     moreTrigger.current?.focus();
   }, []);
   const activePath = pathname.startsWith("/tasks/") ? "/quests" : pathname;
-  const crewActive = pathname === "/crew" || pathname.startsWith("/crew/");
+  const crewActive =
+    pathname === "/crew" ||
+    pathname.startsWith("/crew/") ||
+    pathname === "/prompts";
   const section = navItems.find(({ href }) =>
     href === "/"
       ? pathname === "/"

@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
+import {
+  currentWorkspaceWeek,
+  previousMondayForWeekStart,
+} from "../lib/weekly-shortlist";
 
 async function capture(page: Page) {
   await page.getByRole("button", { name: "Capture", exact: true }).click();
@@ -95,6 +99,9 @@ test("replays all six offline types once without touching a newer draft", async 
   });
 
   try {
+    const currentWeek = currentWorkspaceWeek();
+    const priorWeek = previousMondayForWeekStart(currentWeek);
+    await page.clock.setFixedTime(new Date(priorWeek + "T12:00:00Z"));
     await page.goto("/");
     await page.context().setOffline(true);
     for (const type of [
@@ -113,6 +120,11 @@ test("replays all six offline types once without touching a newer draft", async 
         await dialog
           .getByLabel("Project (optional)")
           .selectOption(linkedProjectId);
+        if (type === "Task") {
+          await dialog
+            .getByRole("checkbox", { name: "Add to This Week" })
+            .check();
+        }
       } else if (type === "Project") {
         await dialog.getByLabel("Name").fill(title(type));
         await dialog.getByLabel("Description (optional)").fill("Detail");
@@ -154,6 +166,7 @@ test("replays all six offline types once without touching a newer draft", async 
           type: "task",
           title: title("Task"),
           projectId: linkedProjectId,
+          addToThisWeek: true,
         }),
         expect.objectContaining({
           type: "quest",
@@ -167,6 +180,7 @@ test("replays all six offline types once without touching a newer draft", async 
     await newer.getByLabel("Text or URL").fill("A newer draft");
     await newer.getByLabel("Context (optional)").fill("Keep this context");
     reconnected = true;
+    await page.clock.setFixedTime(new Date());
     await page.context().setOffline(false);
     await expect.poll(() => projectIds.length).toBe(1);
     await expect(page.getByText("Saved quest", { exact: true })).toBeVisible();
@@ -192,6 +206,10 @@ test("replays all six offline types once without touching a newer draft", async 
 
     const tasks =
       await sql`SELECT notes, project_id FROM quests WHERE title=${title("Task")}`;
+    const memberships = await sql`
+      SELECT m.week_start::text FROM weekly_quest_memberships m
+      JOIN quests q ON q.id = m.quest_id WHERE q.title = ${title("Task")}
+    `;
     const projects =
       await sql`SELECT description FROM projects WHERE name=${title("Project")}`;
     const quests =
@@ -201,6 +219,10 @@ test("replays all six offline types once without touching a newer draft", async 
     const scratch =
       await sql`SELECT tags, kind, user_comment FROM content_items WHERE body=${title("Scratch") + "\nDetail"}`;
     expect(tasks).toEqual([{ notes: "Detail", project_id: linkedProjectId }]);
+    expect(memberships).toEqual([{ week_start: currentWeek }]);
+    await expect(
+      page.getByText("Task added to This Week", { exact: true }),
+    ).toBeVisible();
     expect(projects).toEqual([{ description: "Detail" }]);
     expect(quests).toEqual([{ notes: "Detail", project_id: linkedProjectId }]);
     expect(library).toEqual([
@@ -212,6 +234,7 @@ test("replays all six offline types once without touching a newer draft", async 
     ]);
   } finally {
     await page.context().setOffline(false);
+    await sql`DELETE FROM weekly_quest_memberships WHERE quest_id IN (SELECT id FROM quests WHERE title=${title("Task")})`;
     await sql.end();
   }
 });

@@ -29,11 +29,13 @@ export type QuickCaptureReceipt = {
   type: QuickCaptureType;
   id: string;
   libraryVersion?: number;
+  addToThisWeek?: boolean;
 };
 
 export type QueuedQuickCapture = RejectedQuickCapture & {
   text: string;
   context: string;
+  addToThisWeek?: boolean;
   message: string;
   status: "pending" | "rejected" | "conflict";
   projectId?: string;
@@ -119,6 +121,7 @@ export async function listQueuedQuickCaptures(): Promise<QueuedQuickCapture[]> {
         requestId: item.requestId,
         text: item.title,
         context: item.notes ?? "",
+        addToThisWeek: item.addToThisWeek,
         status: item.status,
         message:
           item.status === "pending"
@@ -141,6 +144,7 @@ export async function listQueuedQuickCaptures(): Promise<QueuedQuickCapture[]> {
         status: item.status,
         projectId: item.projectId,
         projectName: item.projectName,
+        addToThisWeek: item.addToThisWeek,
         recoverableProject,
         message:
           item.status === "pending"
@@ -166,6 +170,10 @@ export async function saveQuickCapture(
   const rejected = draft.rejected;
   let receipt: QuickCaptureReceipt | undefined;
   const identity = { requestId: draft.requestId };
+  const weekly =
+    type === "task" && draft.addToThisWeek
+      ? { addToThisWeek: true as const }
+      : {};
   const linked =
     (type === "task" || type === "quest") &&
     Boolean(draft.projectId || rejected?.linked);
@@ -193,21 +201,29 @@ export async function saveQuickCapture(
         notes,
         projectId: draft.projectId,
         projectName: draft.projectName,
+        ...weekly,
         originRequestId: rejected?.linked ? rejected.requestId : undefined,
       },
       "linked",
     );
-    if (result.status === "saved") receipt = { type, id: result.entity.id };
+    if (result.status === "saved")
+      receipt = { type, id: result.entity.id, ...weekly };
   } else if (type === "task") {
     result = await submitTaskCapture({
       ...identity,
       title,
       notes,
+      ...weekly,
       originRequestId:
         rejected?.type === "task" ? rejected.requestId : undefined,
       quickCapture: true,
     });
-    if (result.status === "saved") receipt = { type, id: result.task.id };
+    if (result.status === "saved")
+      receipt = {
+        type,
+        id: result.task.id,
+        ...weekly,
+      };
   } else {
     result = await submitWorkspaceCapture({
       ...identity,

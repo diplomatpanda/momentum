@@ -369,6 +369,11 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
     return {
       weekStart,
       weekVersion,
+      taskProgress: {
+        completed: standalone.filter((row) => row.task_status === "done")
+          .length,
+        total: standalone.length,
+      },
       items,
       agents: agents.filter((item) => !selectedTaskIds.has(item.taskId)),
     };

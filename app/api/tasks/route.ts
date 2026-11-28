@@ -40,7 +40,9 @@ export async function POST(request: Request) {
     (body.estimateMinutes != null &&
       (!Number.isInteger(body.estimateMinutes) ||
         Number(body.estimateMinutes) < 1 ||
-        Number(body.estimateMinutes) > 2147483647))
+        Number(body.estimateMinutes) > 2147483647)) ||
+    (body.addToThisWeek !== undefined &&
+      typeof body.addToThisWeek !== "boolean")
   ) {
     return Response.json(
       { error: "Provide a request ID, task title and valid optional fields." },
@@ -58,6 +60,7 @@ export async function POST(request: Request) {
       projectId: (body.projectId ?? null) as string | null,
       estimateMinutes: (body.estimateMinutes ?? null) as number | null,
       blockedReason: (body.blockedReason ?? null) as string | null,
+      addToThisWeek: body.addToThisWeek === true,
     });
     return Response.json({ task }, { status: created ? 201 : 200 });
   } catch (error) {

@@ -43,6 +43,31 @@ test("the native prompt numbers only supplied source snapshots", () => {
   assert.equal(JSON.parse(payload).revisionFeedback, "Be concise.");
 });
 
+test("the native prompt renders the saved assignment template", () => {
+  const prompt = buildDraftPrompt({
+    companion: {
+      name: "Scout",
+      role: "Research",
+      instructions: "Summarize evidence",
+      specialties: [],
+    },
+    title: "Fixture quest",
+    goal: "Draft a summary",
+    assignmentPromptParts: {
+      beforeContext: "Scout · Fixture quest · Draft a summary\n\n",
+      afterContext: "\n\nKeep it brief.",
+    },
+    sources: [{ title: "Fixture source", body: "A supplied value." }],
+  });
+  const [instruction, template, context, after] = prompt.split("\n\n");
+  assert.match(instruction, /\[source N\]/);
+  assert.equal(template, "Scout · Fixture quest · Draft a summary");
+  assert.deepEqual(JSON.parse(context).sources, [
+    { reference: 1, title: "Fixture source", body: "A supplied value." },
+  ]);
+  assert.equal(after, "Keep it brief.");
+});
+
 test("a slow provider probe stays unavailable and shares its eventual result", async () => {
   const directory = await mkdtemp(join(tmpdir(), "momentum-probe-"));
   const socketPath =

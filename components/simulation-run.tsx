@@ -117,10 +117,7 @@ function AssignmentPreflightDetails({
 }: {
   preflight: RunPreflight;
 }) {
-  const { companion, harness, permissions, limits, approvals, scope } =
-    preflight;
-  const capabilityList = (ids: CapabilityId[]) =>
-    ids.length ? ids.map(capabilityLabel).join(", ") : "None";
+  const { companion, harness, limits, approvals, scope } = preflight;
 
   return (
     <>
@@ -142,14 +139,6 @@ function AssignmentPreflightDetails({
           </dd>
         </div>
         <div>
-          <dt>Equipped capabilities</dt>
-          <dd>{capabilityList(companion.equippedCapabilities)}</dd>
-        </div>
-        <div>
-          <dt>Allowed for this run</dt>
-          <dd>{capabilityList(permissions.effective)}</dd>
-        </div>
-        <div>
           <dt>Input limits</dt>
           <dd>
             {limits.estimatedBytes.toLocaleString()} of{" "}
@@ -166,12 +155,6 @@ function AssignmentPreflightDetails({
           </dd>
         </div>
       </dl>
-      <p className="simulation-muted">
-        Session continuation{" "}
-        {harness.features.continuation ? "available" : "unavailable"}. Tool
-        approvals {harness.features.toolApprovals ? "available" : "unavailable"}
-        .
-      </p>
       <div className="simulation-context-preview">
         <strong>Goal</strong>
         <pre>{scope.goal}</pre>
@@ -598,8 +581,6 @@ function AssignmentDialog({
           <>
             <div className="simulation-option-banner">
               <strong>{options.quest.title}</strong>
-              <span>Quest version {options.quest.version}</span>
-              {selectedHarness && <span>Runner · {selectedHarness.name}</span>}
             </div>
             {!options.workerAvailable && (
               <p className="simulation-notice" role="status">
@@ -815,20 +796,6 @@ function AssignmentDialog({
                 ))}
               </select>
             </label>
-            {selectedAgent && (
-              <fieldset className="simulation-fieldset">
-                <legend>Capabilities for this run</legend>
-                {capabilityIds.length ? (
-                  <ul>
-                    {capabilityIds.map((id) => (
-                      <li key={id}>{capabilityLabel(id)}</li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="simulation-muted">No capabilities reported.</p>
-                )}
-              </fieldset>
-            )}
             {!freshAssignment &&
               selectedHarness?.features.simulatedApproval && (
                 <label className="simulation-field">

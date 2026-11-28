@@ -137,7 +137,13 @@ test("a stale editor draft requires an explicit choice before saving to a new we
   });
   await page.route("**/api/hideout/work?week=current", (route) =>
     route.fulfill({
-      json: { weekStart: previous, weekVersion: 3, items: [], agents: [] },
+      json: {
+        weekStart: previous,
+        weekVersion: 3,
+        taskProgress: { completed: 0, total: 0 },
+        items: [],
+        agents: [],
+      },
     }),
   );
   await page.goto("/");

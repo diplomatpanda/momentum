@@ -26,6 +26,7 @@ export type WorkspaceCaptureRecord = {
   notes: string;
   projectId?: string;
   projectName?: string;
+  addToThisWeek?: true;
   createdAt: number;
   status: WorkspaceCaptureStatus;
   lastError?: string;
@@ -139,6 +140,7 @@ function withoutLease(
     notes: record.notes,
     ...(record.projectId ? { projectId: record.projectId } : {}),
     ...(record.projectName ? { projectName: record.projectName } : {}),
+    ...(record.addToThisWeek ? { addToThisWeek: true } : {}),
     createdAt: record.createdAt,
     status: record.status,
     ...(record.lastError ? { lastError: record.lastError } : {}),
@@ -146,14 +148,21 @@ function withoutLease(
 }
 
 function samePayload(
-  left: Pick<WorkspaceCaptureRecord, "type" | "title" | "notes" | "projectId">,
-  right: Pick<WorkspaceCaptureRecord, "type" | "title" | "notes" | "projectId">,
+  left: Pick<
+    WorkspaceCaptureRecord,
+    "type" | "title" | "notes" | "projectId" | "addToThisWeek"
+  >,
+  right: Pick<
+    WorkspaceCaptureRecord,
+    "type" | "title" | "notes" | "projectId" | "addToThisWeek"
+  >,
 ) {
   return (
     left.type === right.type &&
     left.title === right.title &&
     left.notes === right.notes &&
-    left.projectId === right.projectId
+    left.projectId === right.projectId &&
+    left.addToThisWeek === right.addToThisWeek
   );
 }
 
@@ -413,6 +422,7 @@ async function send(
           title: record.title,
           notes: record.notes,
           projectId: record.projectId,
+          ...(record.addToThisWeek ? { addToThisWeek: true } : {}),
         };
   let response: Response;
   try {
@@ -522,6 +532,7 @@ export async function submitWorkspaceCapture(
     notes?: string;
     projectId?: string;
     projectName?: string;
+    addToThisWeek?: true;
   },
   queue: WorkspaceCaptureQueue = "legacy",
 ): Promise<WorkspaceCaptureSubmitResult> {
@@ -533,6 +544,7 @@ export async function submitWorkspaceCapture(
     notes: input.notes ?? "",
     projectId: input.projectId,
     projectName: input.projectName,
+    addToThisWeek: input.addToThisWeek,
   });
   if ("conflict" in enqueueResult)
     return {
