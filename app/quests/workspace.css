@@ -956,6 +956,91 @@
   border-bottom: 1px solid var(--line);
 }
 
+.project-list-toolbar {
+  display: flex;
+  margin: 0 0 12px;
+}
+
+.project-list-toolbar label {
+  width: min(100%, 28rem);
+}
+
+.project-list-search {
+  width: 100%;
+  min-height: 44px;
+}
+
+.workspace-project-tree,
+.workspace-project-tree-children,
+.quest-group-tasks {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.workspace-project-tree-children,
+.quest-group-tasks {
+  margin-left: 18px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+
+.workspace-project-tree-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.workspace-project-tree-row span,
+.quest-group-disclosure summary span {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.workspace-project-tree-disclosure {
+  width: 100%;
+}
+
+.workspace-project-tree-disclosure summary {
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.workspace-project-tree-disclosure summary:focus-visible {
+  outline: 2px solid var(--plum);
+  outline-offset: 3px;
+}
+
+.quest-group-disclosure {
+  width: 100%;
+}
+
+.quest-group-disclosure summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.quest-group-disclosure summary a {
+  overflow-wrap: anywhere;
+}
+
+.quest-group-disclosure summary:focus-visible {
+  outline: 2px solid var(--plum);
+  outline-offset: 3px;
+}
+
+.quest-group-disclosure .workspace-muted {
+  margin: 8px 0;
+}
+
 .workspace-milestone input {
   accent-color: var(--plum);
   flex: 0 0 auto;

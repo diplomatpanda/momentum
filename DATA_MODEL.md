@@ -75,3 +75,5 @@ requested dates, the recorded workspace day, and the result checksum.
 The first accepted request writes the next version and receipt before
 advancing the projection in the same transaction. Exact retries read the
 immutable result. See the [M25 architecture decision](docs/adr/m25-follow-ups-guide-and-recovery.md).
+
+Weekly rollover writes one receipt per processed week, in the same transaction that appends carried memberships. Membership and review outcome history for earlier weeks stays available.

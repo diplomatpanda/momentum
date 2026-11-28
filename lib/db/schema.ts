@@ -908,6 +908,25 @@ export const weeklyQuestMemberships = pgTable(
   }),
 );
 
+export const weeklyRolloverReceipts = pgTable(
+  "weekly_rollover_receipts",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    weekStart: pgDate("week_start", { mode: "string" }).notNull(),
+    previousWeekStart: pgDate("previous_week_start", {
+      mode: "string",
+    }).notNull(),
+    processedCutoff: timestamp("processed_cutoff", {
+      withTimezone: true,
+    }).notNull(),
+    carriedCount: integer("carried_count").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    primary: primaryKey({ columns: [table.ownerKey, table.weekStart] }),
+  }),
+);
+
 export const questPrerequisites = pgTable("quest_prerequisites", {
   id: uuid("id").primaryKey(),
   ownerKey: text("owner_key").notNull().default("local"),

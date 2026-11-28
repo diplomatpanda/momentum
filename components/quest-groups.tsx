@@ -6,6 +6,7 @@ import { useCallback, useState } from "react";
 import {
   workspaceLabel,
   type Project,
+  type Quest,
   type QuestGroup,
   type TaskStatus,
 } from "../lib/workspace";
@@ -17,22 +18,63 @@ import {
   workspaceWrite,
 } from "./workspace-form";
 
-export function QuestGroupList({ groups }: { groups: QuestGroup[] }) {
+export function QuestGroupList({
+  groups,
+  tasks,
+}: {
+  groups: QuestGroup[];
+  tasks?: Quest[];
+}) {
+  const membersByQuest = new Map<string, Quest[]>();
+  for (const task of tasks ?? []) {
+    if (!task.questGroupId) continue;
+    const list = membersByQuest.get(task.questGroupId) ?? [];
+    list.push(task);
+    membersByQuest.set(task.questGroupId, list);
+  }
   return groups.length ? (
     <ul className="workspace-record-links">
-      {groups.map((group) => (
-        <li key={group.id}>
-          <Link href={`/quests/${group.id}`}>{group.title}</Link>
-          {" · "}
-          {group.progress.completed}/{group.progress.total} tasks done
-          {group.projectName && (
-            <>
-              {" · "}
-              {group.projectName}
-            </>
-          )}
-        </li>
-      ))}
+      {groups.map((group) => {
+        const members = membersByQuest.get(group.id) ?? [];
+        const progress = tasks
+          ? {
+              completed: members.filter((task) => task.status === "done")
+                .length,
+              total: members.length,
+            }
+          : group.progress;
+        const metadata = `${progress.completed}/${progress.total} tasks done${group.projectName ? ` · ${group.projectName}` : ""}`;
+        return (
+          <li key={group.id}>
+            {tasks ? (
+              <details className="quest-group-disclosure">
+                <summary>
+                  <strong>{group.title}</strong>
+                  <span>{metadata}</span>
+                </summary>
+                {members.length ? (
+                  <ul className="workspace-record-links quest-group-tasks">
+                    {members.map((task) => (
+                      <li key={task.id}>
+                        <Link href={`/tasks/${task.id}`}>{task.title}</Link>
+                        <span>{workspaceLabel(task.status)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="workspace-muted">No tasks yet.</p>
+                )}
+                <Link href={`/quests/${group.id}`}>Open quest</Link>
+              </details>
+            ) : (
+              <>
+                <Link href={`/quests/${group.id}`}>{group.title}</Link>
+                <span>{metadata}</span>
+              </>
+            )}
+          </li>
+        );
+      })}
     </ul>
   ) : (
     <p>No quests yet.</p>

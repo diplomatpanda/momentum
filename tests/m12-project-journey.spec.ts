@@ -23,11 +23,35 @@ test("opens the factual project overview at phone and desktop widths", async ({
   });
   expect(createProject.status()).toBe(201);
   const { project } = (await createProject.json()) as { project: Project };
+  const createChild = await request.post("/api/projects", {
+    data: {
+      requestId: crypto.randomUUID(),
+      name: `Child of ${project.name}`,
+      parentProjectId: project.id,
+    },
+  });
+  expect(createChild.status()).toBe(201);
+  const { project: childProject } = (await createChild.json()) as {
+    project: Project;
+  };
   const endpoint = `/api/projects/${project.id}`;
   const path = `/quests/projects/${project.id}`;
   try {
     await page.setViewportSize({ width: 393, height: 844 });
     await page.goto("/quests?view=projects");
+    const projectSearch = page.getByRole("searchbox", {
+      name: "Search projects",
+    });
+    const projectBranch = page
+      .locator("details.workspace-project-tree-disclosure")
+      .filter({ hasText: project.name });
+    await expect(projectBranch).not.toHaveAttribute("open", "");
+    await projectSearch.fill(childProject.name);
+    await expect(projectBranch).toHaveAttribute("open", "");
+    await expect(
+      page.getByRole("link", { name: childProject.name, exact: true }),
+    ).toBeVisible();
+    await projectSearch.fill("");
     const projectLink = page
       .getByRole("region", { name: "Active projects", exact: true })
       .getByRole("link", { name: project.name, exact: true });
@@ -110,6 +134,15 @@ test("opens the factual project overview at phone and desktop widths", async ({
       .project as Project;
     await request.patch(endpoint, {
       data: { state: "archived", version: current.version },
+    });
+    await request.patch(`/api/projects/${childProject.id}`, {
+      data: {
+        state: "archived",
+        version: (
+          (await (await request.get(`/api/projects/${childProject.id}`)).json())
+            .project as Project
+        ).version,
+      },
     });
   }
 });

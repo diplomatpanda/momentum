@@ -1,30 +1,35 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { localCivilDate } from "../lib/weekly-shortlist";
+import {
+  currentWeeklyUrl,
+  WEEKLY_MANUAL_LIMIT,
+  weeklyChangeEvent,
+} from "../lib/weekly-shortlist";
 
 export type WeeklyAddButtonProps = {
   kind: "task" | "quest" | "review";
   id: string;
 };
 
-type Week = { version: number; items: WeeklyAddButtonProps[] };
-const pendingReads = new Map<string, Promise<Week>>();
-const weeklyChange = "momentum:weekly-selection";
+type Week = {
+  weekStart: string;
+  version: number;
+  items: WeeklyAddButtonProps[];
+};
+let pendingRead: Promise<Week> | null = null;
 
-function readWeek(date: string): Promise<Week> {
-  const pending = pendingReads.get(date);
-  if (pending) return pending;
-  const read = fetch(`/api/weekly-shortlist?date=${date}`, {
-    cache: "no-store",
-  })
+function readWeek(): Promise<Week> {
+  if (pendingRead) return pendingRead;
+  pendingRead = fetch(currentWeeklyUrl, { cache: "no-store" })
     .then(async (response) => {
       if (!response.ok) throw new Error("Weekly list unavailable");
       return (await response.json()).week as Week;
     })
-    .finally(() => pendingReads.delete(date));
-  pendingReads.set(date, read);
-  return read;
+    .finally(() => {
+      pendingRead = null;
+    });
+  return pendingRead;
 }
 
 export function WeeklyAddButton({ kind, id }: WeeklyAddButtonProps) {
@@ -36,7 +41,7 @@ export function WeeklyAddButton({ kind, id }: WeeklyAddButtonProps) {
     let generation = 0;
     function refresh() {
       const request = ++generation;
-      void readWeek(localCivilDate())
+      void readWeek()
         .then((result) => {
           if (active && request === generation) setWeek(result);
         })
@@ -48,35 +53,35 @@ export function WeeklyAddButton({ kind, id }: WeeklyAddButtonProps) {
     }
     refresh();
     window.addEventListener("focus", refresh);
-    window.addEventListener(weeklyChange, changed);
+    window.addEventListener(weeklyChangeEvent, changed);
     return () => {
       active = false;
       window.removeEventListener("focus", refresh);
-      window.removeEventListener(weeklyChange, changed);
+      window.removeEventListener(weeklyChangeEvent, changed);
     };
   }, []);
 
   const selected = week?.items.some(
     (item) => item.kind === kind && item.id === id,
   );
-  const full = (week?.items.length ?? 0) >= 25;
+  const full = (week?.items.length ?? 0) >= WEEKLY_MANUAL_LIMIT;
 
   async function add() {
     setSaving(true);
     setFailed(false);
     try {
-      const date = localCivilDate();
-      const current = await readWeek(date);
+      const current = await readWeek();
       let updated = current;
       if (
         !current.items.some((item) => item.kind === kind && item.id === id) &&
-        current.items.length < 25
+        current.items.length < WEEKLY_MANUAL_LIMIT
       ) {
-        const response = await fetch(`/api/weekly-shortlist?date=${date}`, {
+        const response = await fetch(currentWeeklyUrl, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             action: "add",
+            weekStart: current.weekStart,
             expectedVersion: current.version,
             item: { kind, id },
           }),
@@ -86,7 +91,9 @@ export function WeeklyAddButton({ kind, id }: WeeklyAddButtonProps) {
         if (!response.ok) throw new Error("Weekly selection changed");
         updated = body.week;
       }
-      window.dispatchEvent(new CustomEvent(weeklyChange, { detail: updated }));
+      window.dispatchEvent(
+        new CustomEvent(weeklyChangeEvent, { detail: updated }),
+      );
     } catch {
       setFailed(true);
     } finally {

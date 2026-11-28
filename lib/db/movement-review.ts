@@ -1,3 +1,4 @@
+import { currentWorkspaceWeek } from "../weekly-shortlist";
 import { createHash } from "node:crypto";
 import { getDb } from "./client";
 import { WorkspaceError } from "../workspace";
@@ -655,8 +656,11 @@ export async function dispatchMovementReviewAction(input: {
       const weeklyMemberships = await tx`
         SELECT m.review_item_id, m.review_enrollment_id, m.week_start, m.position
         FROM weekly_quest_memberships m
-        WHERE m.owner_key=${OWNER}
+        WHERE m.owner_key=${OWNER} AND m.week_start=${currentWorkspaceWeek()}
           AND m.review_item_id = ANY(${weeklyItemIds}::uuid[])
+          AND m.review_enrollment_id IS NOT NULL
+        ORDER BY (m.review_item_id=${featureItemId}) DESC NULLS LAST, m.position
+        LIMIT 1
       `;
       for (const membership of weeklyMemberships) {
         if (!membership.review_enrollment_id) continue;

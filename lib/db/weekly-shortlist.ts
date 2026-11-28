@@ -8,12 +8,18 @@ import type {
   WeeklyWorkSuggestion,
   WeeklyWeek,
 } from "../weekly-shortlist";
-import { previousMondayForWeekStart } from "../weekly-shortlist";
+import {
+  currentWorkspaceWeek,
+  previousMondayForWeekStart,
+  WEEKLY_MANUAL_LIMIT,
+  type WeeklyItemRef,
+} from "../weekly-shortlist";
 import {
   ensureMovementReviewForContentInTransaction,
   syncMovementReviewStateInTransaction,
 } from "./movement-review";
 import { lockWeeklyWrite } from "./weekly-lock";
+import { rolloverInTransaction } from "./weekly-rollover";
 
 type Row = Record<string, unknown>;
 const OWNER = "local" as const;
@@ -442,18 +448,53 @@ export async function getWeeklyShortlist(weekStart: string) {
   }));
 }
 
-export async function saveWeeklyShortlist(input: {
+type WeeklyWrite = {
   weekStart: string;
   expectedVersion: number;
-  items?: { kind: "task" | "quest" | "review"; id: string }[];
-  questIds?: string[];
-}) {
+  current?: boolean;
+};
+
+async function lockWritableWeek(
+  tx: ReturnType<typeof getDb>["sql"],
+  weekStart: string,
+  current?: boolean,
+) {
+  if (current) {
+    if (weekStart !== currentWorkspaceWeek())
+      throw new WorkspaceError(
+        "A new week has started. Refresh and try again.",
+        409,
+      );
+    await rolloverInTransaction(tx, weekStart);
+  }
+  await lockWeeklyWrite(tx, weekStart);
+}
+
+async function readWriteResult(
+  tx: ReturnType<typeof getDb>["sql"],
+  weekStart: string,
+  conflict: boolean,
+) {
+  return {
+    conflict,
+    week: await readWeek(tx, weekStart),
+    suggestions: await readSuggestions(tx, weekStart),
+    reviewSuggestions: await readReviewSuggestions(tx, weekStart),
+  };
+}
+
+export async function saveWeeklyShortlist(
+  input: WeeklyWrite & {
+    items?: WeeklyItemRef[];
+    questIds?: string[];
+  },
+) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
     const items =
       input.items ??
       (input.questIds ?? []).map((id) => ({ kind: "task" as const, id }));
-    await lockWeeklyWrite(tx, input.weekStart);
+    await lockWritableWeek(tx, input.weekStart, input.current);
     const current = await tx`
       SELECT version FROM weekly_weeks
       WHERE owner_key = ${OWNER} AND week_start = ${input.weekStart}
@@ -495,6 +536,19 @@ export async function saveWeeklyShortlist(input: {
         suggestions: await readSuggestions(tx, input.weekStart),
         reviewSuggestions: await readReviewSuggestions(tx, input.weekStart),
       };
+    }
+
+    if (items.length > WEEKLY_MANUAL_LIMIT) {
+      const savedIds = new Set(
+        (await readWeek(tx, input.weekStart)).items.map(
+          ({ kind, id }) => `${kind}:${id}`,
+        ),
+      );
+      if (items.some(({ kind, id }) => !savedIds.has(`${kind}:${id}`)))
+        throw new WorkspaceError(
+          "Remove items before adding more to this week.",
+          400,
+        );
     }
 
     const taskIds = items
@@ -597,21 +651,6 @@ export async function saveWeeklyShortlist(input: {
         };
     }
 
-    for (const row of existingReviews) {
-      const reviewId = String(row.review_item_id);
-      if (!reviewIds.includes(reviewId)) {
-        await tx`
-          UPDATE note_features
-          SET review_state='pending',
-              version=version+1, updated_at=now()
-          WHERE owner_key=${OWNER} AND content_item_id=${reviewId}
-        `;
-        await syncMovementReviewStateInTransaction(tx, {
-          contentItemId: reviewId,
-          state: "pending",
-        });
-      }
-    }
     await tx`
       DELETE FROM weekly_quest_memberships
       WHERE owner_key = ${OWNER} AND week_start = ${input.weekStart}
@@ -661,14 +700,14 @@ export async function saveWeeklyShortlist(input: {
 }
 
 /** Append one item without replacing a user's in-progress ordered draft. */
-export async function addWeeklyItem(input: {
-  weekStart: string;
-  expectedVersion: number;
-  item: { kind: "task" | "quest" | "review"; id: string };
-}) {
+export async function addWeeklyItem(
+  input: WeeklyWrite & {
+    item: WeeklyItemRef;
+  },
+) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
-    await lockWeeklyWrite(tx, input.weekStart);
+    await lockWritableWeek(tx, input.weekStart, input.current);
     const current = await tx`
       SELECT version FROM weekly_weeks
       WHERE owner_key = ${OWNER} AND week_start = ${input.weekStart}
@@ -721,7 +760,7 @@ export async function addWeeklyItem(input: {
       FROM weekly_quest_memberships
       WHERE owner_key=${OWNER} AND week_start=${input.weekStart}
     `;
-    if (Number(count) >= 25)
+    if (Number(count) >= WEEKLY_MANUAL_LIMIT)
       throw new WorkspaceError("A week can contain at most 25 items.", 400);
 
     const valid =
@@ -796,6 +835,43 @@ export async function addWeeklyItem(input: {
   });
 }
 
+/** Remove a single saved membership and leave the underlying work alone. */
+export async function removeWeeklyItem(
+  input: WeeklyWrite & { item: WeeklyItemRef },
+) {
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    await lockWritableWeek(tx, input.weekStart, input.current);
+    const [current] = await tx`
+      SELECT version FROM weekly_weeks
+      WHERE owner_key=${OWNER} AND week_start=${input.weekStart}
+      FOR UPDATE
+    `;
+    if (Number(current?.version ?? 0) !== input.expectedVersion)
+      return readWriteResult(tx, input.weekStart, true);
+
+    const { kind, id } = input.item;
+    const removed = await tx`
+      DELETE FROM weekly_quest_memberships
+      WHERE owner_key=${OWNER} AND week_start=${input.weekStart}
+        AND ${
+          kind === "task"
+            ? tx`quest_id=${id}`
+            : kind === "quest"
+              ? tx`quest_group_id=${id}`
+              : tx`review_item_id=${id}`
+        }
+      RETURNING position
+    `;
+    if (removed.length)
+      await tx`
+        UPDATE weekly_weeks SET version=version+1
+        WHERE owner_key=${OWNER} AND week_start=${input.weekStart}
+      `;
+    return readWriteResult(tx, input.weekStart, false);
+  });
+}
+
 /** Append a review decision; never overwrite the prior outcome on requeue. */
 export async function recordWeeklyReviewOutcome(input: {
   reviewItemId: string;
@@ -805,15 +881,27 @@ export async function recordWeeklyReviewOutcome(input: {
   outcome: "complete" | "defer" | "skip" | "requeue";
   requestId: string;
   reason?: string | null;
+  current?: boolean;
 }) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
+    await lockWritableWeek(tx, input.weekStart, input.current);
     const membership = await tx`
-      SELECT review_enrollment_id
-      FROM weekly_quest_memberships
-      WHERE owner_key=${OWNER} AND week_start=${input.weekStart}
-        AND position=${input.position} AND review_item_id=${input.reviewItemId}
-      FOR UPDATE
+      SELECT m.review_enrollment_id
+      FROM weekly_quest_memberships m
+      WHERE m.owner_key=${OWNER} AND m.week_start=${input.weekStart}
+        AND m.position=${input.position} AND m.review_item_id=${input.reviewItemId}
+        AND NOT EXISTS (
+          SELECT 1 FROM weekly_rollover_receipts processed
+          WHERE processed.owner_key=m.owner_key AND processed.previous_week_start=m.week_start
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM weekly_quest_memberships newer
+          WHERE newer.owner_key=m.owner_key AND newer.review_item_id=m.review_item_id
+            AND newer.review_enrollment_id=m.review_enrollment_id
+            AND newer.week_start > m.week_start
+        )
+      FOR UPDATE OF m
     `;
     if (
       !membership[0] ||

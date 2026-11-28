@@ -70,6 +70,12 @@ test("primary navigation, More destinations and disconnected Workshop", async ({
     "href",
     "/movement/review",
   );
+  if ((page.viewportSize()?.width ?? 0) < 1100) {
+    await expect(panel.getByRole("button", { name: "Workshop" })).toHaveCount(
+      0,
+    );
+    return;
+  }
   await panel.getByRole("button", { name: "Workshop" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: /Scout/ }).click();
@@ -164,7 +170,7 @@ for (const width of widths) {
       for (const control of [
         /^Capture$/,
         /^Search$/,
-        ...(route === "/" ? [/^Workshop/] : []),
+        ...(route === "/" && width >= 1100 ? [/^Workshop/] : []),
       ]) {
         if (control.test("Search") || control.test("Workshop")) {
           const panel = await openMore(page);

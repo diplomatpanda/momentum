@@ -42,12 +42,24 @@ test("current HQ migration suffix is accepted while incomplete suffixes fail clo
     splitReviewedImportMigrations([...prior, "0054_task_archive"]).taskArchive,
     true,
   );
+  assert.equal(
+    splitReviewedImportMigrations([
+      ...prior,
+      "0054_task_archive",
+      "0055_weekly_rollover",
+    ]).weeklyRollover,
+    true,
+  );
   assert.throws(
     () =>
       splitReviewedImportMigrations([
         ...prior.slice(0, -1),
         "0054_task_archive",
       ]),
+    /incomplete or unavailable/,
+  );
+  assert.throws(
+    () => splitReviewedImportMigrations([...prior, "0055_weekly_rollover"]),
     /incomplete or unavailable/,
   );
   assert.throws(

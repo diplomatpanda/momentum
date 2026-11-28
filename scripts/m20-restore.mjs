@@ -1004,6 +1004,7 @@ export async function assertDisposableDestination(
     taskPlanning: hasTaskPlanningSchema,
     hqMigration: hasHqSchema,
     taskArchive: hasTaskArchive,
+    weeklyRollover: hasWeeklyRollover,
   } = splitReviewedImportMigrations(migrationLedger);
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
@@ -1018,9 +1019,12 @@ export async function assertDisposableDestination(
   if (
     hasHqSchema &&
     canonicalJson(
-      hasTaskArchive
-        ? migrationLedger.slice(-HQ_MIGRATIONS.length - 1, -1)
-        : migrationLedger.slice(-HQ_MIGRATIONS.length),
+      (() => {
+        const trailing = (hasTaskArchive ? 1 : 0) + (hasWeeklyRollover ? 1 : 0);
+        return trailing
+          ? migrationLedger.slice(-HQ_MIGRATIONS.length - trailing, -trailing)
+          : migrationLedger.slice(-HQ_MIGRATIONS.length);
+      })(),
     ) !== canonicalJson(HQ_MIGRATIONS)
   )
     throw new Error("HQ migration ledger is not the exact supported suffix");
@@ -1032,6 +1036,20 @@ export async function assertDisposableDestination(
         AND data_type='timestamp with time zone' AND is_nullable='YES'
     `;
     if (!archiveColumn) throw new Error("Task archive schema is incomplete");
+  }
+  if (hasWeeklyRollover) {
+    const [rolloverTable] = await tx`
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema='public' AND table_name='weekly_rollover_receipts'
+    `;
+    if (!rolloverTable) throw new Error("Weekly rollover schema is incomplete");
+    const rolloverColumns = await tx`
+      SELECT column_name FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='weekly_rollover_receipts'
+        AND column_name IN ('owner_key','week_start','previous_week_start','processed_cutoff','carried_count','created_at')
+    `;
+    if (rolloverColumns.length !== 6)
+      throw new Error("Weekly rollover receipt schema is incomplete");
   }
   const coreMigrations =
     canonicalJson(baseMigrationIds) === canonicalJson(EXPECTED_CORE_MIGRATIONS);
@@ -1220,6 +1238,7 @@ export async function assertDisposableDestination(
     ...(hasMovementReviewSchema ? MOVEMENT_REVIEW_PUBLIC_TABLES : []),
     ...(hasTaskPlanningSchema ? ["quest_groups"] : []),
     ...(hasHqSchema ? HQ_PUBLIC_TABLES : []),
+    ...(hasWeeklyRollover ? ["weekly_rollover_receipts"] : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(

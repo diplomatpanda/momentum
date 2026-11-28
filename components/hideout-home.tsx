@@ -10,10 +10,8 @@ import {
   useState,
 } from "react";
 import type { HideoutWork, HideoutWorkItem } from "../lib/hideout-work";
-import { localCivilDate } from "../lib/weekly-shortlist";
 import type { Task } from "../lib/workspace";
 import { HideoutAgentCard, HideoutWorkCard } from "./hideout-work-card";
-import { ScreenHeading } from "./screens";
 import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
 
 const dateRange = new Intl.DateTimeFormat("en", {
@@ -31,7 +29,7 @@ function formatWeek(weekStart: string) {
 
 function isComplete(item: HideoutWorkItem) {
   return item.kind === "review"
-    ? item.status === "completed"
+    ? item.status === "completed" || item.status === "skipped"
     : item.kind === "task"
       ? item.status === "done" && item.agents.length === 0
       : item.progress.total > 0 &&
@@ -58,10 +56,10 @@ export function HideoutHome({
     const controller = new AbortController();
     request.current = controller;
     try {
-      const response = await fetch(
-        `/api/hideout/work?date=${encodeURIComponent(localCivilDate())}`,
-        { cache: "no-store", signal: controller.signal },
-      );
+      const response = await fetch("/api/hideout/work?week=current", {
+        cache: "no-store",
+        signal: controller.signal,
+      });
       if (!response.ok) throw new Error("This week could not be loaded.");
       const next = (await response.json()) as HideoutWork;
       if (controller.signal.aborted) return;
@@ -123,7 +121,6 @@ export function HideoutHome({
 
   return (
     <>
-      <ScreenHeading title="Hideout" />
       <section className="hideout-work" aria-labelledby="this-week-heading">
         <div className="hideout-week-heading">
           <div>
@@ -146,7 +143,11 @@ export function HideoutHome({
           {editor && (
             <div hidden={editor !== "open"}>
               {taskChoices ? (
-                <WeeklyShortlistPanel tasks={taskChoices} onSaved={refresh} />
+                <WeeklyShortlistPanel
+                  tasks={taskChoices}
+                  onSaved={refresh}
+                  currentWeekStart={work?.weekStart}
+                />
               ) : (
                 <div className="hideout-work-message">
                   <p role="alert">The list editor could not be loaded.</p>
@@ -185,7 +186,12 @@ export function HideoutHome({
               ))}
               {remaining.map((item) => (
                 <li key={`${item.kind}:${item.id}`}>
-                  <HideoutWorkCard item={item} refresh={refresh} />
+                  <HideoutWorkCard
+                    item={item}
+                    refresh={refresh}
+                    weekStart={work?.weekStart}
+                    expectedVersion={work?.weekVersion}
+                  />
                 </li>
               ))}
             </ol>
@@ -204,7 +210,12 @@ export function HideoutHome({
               <ul className="hideout-card-list">
                 {completed.map((item) => (
                   <li key={`${item.kind}:${item.id}`}>
-                    <HideoutWorkCard item={item} refresh={refresh} />
+                    <HideoutWorkCard
+                      item={item}
+                      refresh={refresh}
+                      weekStart={work?.weekStart}
+                      expectedVersion={work?.weekVersion}
+                    />
                   </li>
                 ))}
               </ul>

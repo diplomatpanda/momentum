@@ -34,11 +34,8 @@ import {
 import { openRunPredicate } from "./run-state";
 import { selectNextQuest } from "./next-quest";
 import { lockWeeklyWrite } from "./weekly-lock";
-import {
-  localCivilDate,
-  mondayForCivilDate,
-  validateTimeZone,
-} from "../weekly-shortlist";
+import { rolloverInTransaction } from "./weekly-rollover";
+import { currentWorkspaceWeek, validateTimeZone } from "../weekly-shortlist";
 
 type Row = Record<string, unknown>;
 
@@ -1087,7 +1084,7 @@ export type UpdateQuestInput = {
   targetWindow?: { start: string | null; end: string | null };
 };
 
-export type ArchiveTaskInput = { version: number; timeZone: string };
+export type ArchiveTaskInput = { version: number; timeZone?: string };
 export type RestoreTaskInput = { version: number };
 
 type TaskMutationResult =
@@ -1126,10 +1123,11 @@ export async function archiveTask(
   id: string,
   input: ArchiveTaskInput,
 ): Promise<TaskMutationResult | null> {
-  const timeZone = validateTimeZone(input.timeZone);
-  const weekStart = mondayForCivilDate(localCivilDate(timeZone));
+  if (input.timeZone !== undefined) validateTimeZone(input.timeZone);
   const { sql } = getDb();
   return sql.begin(async (tx) => {
+    const weekStart = currentWorkspaceWeek();
+    await rolloverInTransaction(tx, weekStart);
     // This lock is acquired before the week row and task row by every weekly
     // writer, including the missing-week creation race.
     await lockWeeklyWrite(tx, weekStart);

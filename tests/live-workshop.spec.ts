@@ -78,6 +78,7 @@ test("global Workshop selects an enabled companion and retries stale grants", as
     });
   });
 
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.getByRole("button", { name: "More", exact: true }).click();
   await page

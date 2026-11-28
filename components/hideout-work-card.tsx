@@ -11,9 +11,93 @@ import type {
   HideoutWorkReview,
   HideoutWorkTask,
 } from "../lib/hideout-work";
+import {
+  currentWeeklyUrl,
+  weeklyChangeEvent,
+  type WeeklyWeek,
+} from "../lib/weekly-shortlist";
 import { workspaceLabel } from "../lib/workspace";
-import { SimulationRun } from "./simulation-run";
+import { QuestSimulationAssignment, SimulationRun } from "./simulation-run";
 import { WeeklyContext } from "./weekly-work-context";
+
+function RemoveWeeklyEntry({
+  kind,
+  id,
+  weekStart,
+  expectedVersion,
+  refresh,
+}: {
+  kind: HideoutWorkItem["kind"];
+  id: string;
+  weekStart?: string;
+  expectedVersion?: number;
+  refresh: () => Promise<void>;
+}) {
+  const [removing, setRemoving] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+  if (!weekStart || expectedVersion == null) return null;
+
+  async function remove() {
+    if (pending.current) return;
+    pending.current = true;
+    setRemoving(true);
+    setError("");
+    try {
+      const response = await fetch(currentWeeklyUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "remove",
+          weekStart,
+          expectedVersion,
+          item: { kind, id },
+        }),
+      });
+      const result = (await response.json().catch(() => null)) as {
+        error?: string;
+        week?: WeeklyWeek;
+      } | null;
+      if (result?.week) {
+        window.dispatchEvent(
+          new CustomEvent(weeklyChangeEvent, { detail: result.week }),
+        );
+      }
+      if (response.ok || response.status === 409) await refresh();
+      if (!response.ok)
+        throw new Error(
+          result?.error ?? "Could not remove this item from the week.",
+        );
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not remove this item from the week.",
+      );
+    } finally {
+      pending.current = false;
+      setRemoving(false);
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className="secondary-button"
+        aria-disabled={removing}
+        onClick={() => void remove()}
+      >
+        {removing ? "Removing…" : "Remove from this week"}
+      </button>
+      {error && (
+        <p className="workspace-notice hideout-card-error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
 
 const dueDate = new Intl.DateTimeFormat("en", {
   month: "short",
@@ -92,33 +176,35 @@ export function HideoutAgentCard({
 function ReviewCard({
   review,
   refresh,
+  weekStart,
+  expectedVersion,
 }: {
   review: HideoutWorkReview;
   refresh: () => Promise<void>;
+  weekStart?: string;
+  expectedVersion?: number;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   async function complete() {
-    if (saving || review.status === "completed") return;
+    if (saving || review.status === "completed" || review.status === "skipped")
+      return;
     setSaving(true);
     setError("");
     try {
-      const response = await fetch(
-        `/api/weekly-shortlist?date=${encodeURIComponent(new Date().toISOString().slice(0, 10))}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            action: "outcome",
-            reviewItemId: review.id,
-            weekStart: review.weekStart,
-            position: review.weekPosition,
-            reviewEnrollmentId: review.reviewEnrollmentId,
-            outcome: "complete",
-            requestId: crypto.randomUUID(),
-          }),
-        },
-      );
+      const response = await fetch(currentWeeklyUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "outcome",
+          reviewItemId: review.id,
+          weekStart: review.weekStart,
+          position: review.weekPosition,
+          reviewEnrollmentId: review.reviewEnrollmentId,
+          outcome: "complete",
+          requestId: crypto.randomUUID(),
+        }),
+      });
       const result = (await response.json().catch(() => null)) as {
         error?: string;
       } | null;
@@ -136,7 +222,9 @@ function ReviewCard({
     }
   }
   const meta = [
-    review.status === "completed" ? "Completed" : "Needs review",
+    review.status === "pending"
+      ? "Needs review"
+      : workspaceLabel(review.status),
     review.dueOn ? `Due ${review.dueOn}` : null,
     review.outcome ? `Last outcome: ${review.outcome}` : null,
   ]
@@ -151,19 +239,23 @@ function ReviewCard({
         action={
           review.status === "completed" ? (
             <span className="hideout-done">
-              <Check size={17} aria-hidden="true" /> Done
+              <Check size={17} aria-hidden="true" />
+              <span className="sr-only">Done</span>
             </span>
-          ) : (
+          ) : review.status !== "skipped" ? (
             <button
               className="secondary-button hideout-done"
               type="button"
-              disabled={saving}
+              aria-label={
+                saving ? `Saving… ${review.title}` : `Mark ${review.title} done`
+              }
+              aria-disabled={saving}
+              disabled={!review.reviewEnrollmentId}
               onClick={() => void complete()}
             >
-              <Check size={17} aria-hidden="true" />{" "}
-              {saving ? "Saving…" : "Done"}
+              <Check size={17} aria-hidden="true" />
             </button>
-          )
+          ) : null
         }
       >
         <p>This note is in your weekly review list.</p>
@@ -184,6 +276,13 @@ function ReviewCard({
           <Link href={`/library/${review.id}`}>Open note</Link>
           <Link href={`/movement/review?item=${review.id}`}>Review note</Link>
         </div>
+        <RemoveWeeklyEntry
+          kind="review"
+          id={review.id}
+          weekStart={weekStart}
+          expectedVersion={expectedVersion}
+          refresh={refresh}
+        />
       </Card>
       {error && (
         <p className="workspace-notice hideout-card-error" role="alert">
@@ -197,12 +296,17 @@ function ReviewCard({
 function TaskCard({
   task,
   refresh,
+  weekStart,
+  expectedVersion,
 }: {
   task: HideoutWorkTask;
   refresh: () => Promise<void>;
+  weekStart?: string;
+  expectedVersion?: number;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [delegatedRunId, setDelegatedRunId] = useState<string | null>(null);
   const operation = useRef(false);
   const blocker = task.prerequisiteBlocked
     ? "Waiting on prerequisites"
@@ -266,25 +370,39 @@ function TaskCard({
         title={task.title}
         meta={meta}
         action={
-          task.status === "done" ? (
-            <span className="hideout-done">
-              <Check size={17} aria-hidden="true" /> Done
-            </span>
-          ) : (
-            <button
-              className="secondary-button hideout-done"
-              type="button"
-              aria-label={
-                saving ? `Saving… ${task.title}` : `Mark ${task.title} done`
+          <div className="hideout-card-actions">
+            {task.status === "done" ? (
+              <span className="hideout-done">
+                <Check size={17} aria-hidden="true" />
+                <span className="sr-only">Done</span>
+              </span>
+            ) : (
+              <button
+                className="secondary-button hideout-done"
+                type="button"
+                aria-label={
+                  saving ? `Saving… ${task.title}` : `Mark ${task.title} done`
+                }
+                aria-disabled={saving}
+                disabled={Boolean(blocker)}
+                onClick={() => void complete()}
+              >
+                <Check size={17} aria-hidden="true" />
+              </button>
+            )}
+            <QuestSimulationAssignment
+              questId={task.id}
+              disabledReason={
+                task.status === "done" ? "Task completed" : undefined
               }
-              aria-disabled={saving}
-              disabled={Boolean(blocker)}
-              onClick={() => void complete()}
-            >
-              <Check size={17} aria-hidden="true" />{" "}
-              {saving ? "Saving…" : "Done"}
-            </button>
-          )
+              iconOnly
+              label={`Delegate ${task.title} to Crew`}
+              onSaved={(runId) => {
+                setDelegatedRunId(runId);
+                void refresh();
+              }}
+            />
+          </div>
         }
       >
         {task.notes && <p className="hideout-work-notes">{task.notes}</p>}
@@ -312,10 +430,22 @@ function TaskCard({
           <Link href={`/tasks/${task.id}`}>View task</Link>
           <ProjectLink project={task.project} />
         </div>
+        <RemoveWeeklyEntry
+          kind="task"
+          id={task.id}
+          weekStart={weekStart}
+          expectedVersion={expectedVersion}
+          refresh={refresh}
+        />
       </Card>
       {error && (
         <p className="workspace-notice hideout-card-error" role="alert">
           {error}
+        </p>
+      )}
+      {delegatedRunId && (
+        <p className="hideout-card-links" role="status">
+          <Link href={`/runs/${delegatedRunId}`}>Open delegated run</Link>
         </p>
       )}
       {task.agents.map((agent) => (
@@ -328,14 +458,54 @@ function TaskCard({
 export function HideoutWorkCard({
   item,
   refresh,
+  weekStart,
+  expectedVersion,
 }: {
   item: HideoutWorkItem;
   refresh: () => Promise<void>;
+  weekStart?: string;
+  expectedVersion?: number;
 }) {
   if (item.kind === "review")
-    return <ReviewCard review={item} refresh={refresh} />;
-  if (item.kind === "task") return <TaskCard task={item} refresh={refresh} />;
+    return (
+      <ReviewCard
+        review={item}
+        refresh={refresh}
+        weekStart={weekStart}
+        expectedVersion={expectedVersion}
+      />
+    );
+  if (item.kind === "task")
+    return (
+      <TaskCard
+        task={item}
+        refresh={refresh}
+        weekStart={weekStart}
+        expectedVersion={expectedVersion}
+      />
+    );
 
+  return (
+    <QuestCard
+      item={item}
+      refresh={refresh}
+      weekStart={weekStart}
+      expectedVersion={expectedVersion}
+    />
+  );
+}
+
+function QuestCard({
+  item,
+  refresh,
+  weekStart,
+  expectedVersion,
+}: {
+  item: Extract<HideoutWorkItem, { kind: "quest" }>;
+  refresh: () => Promise<void>;
+  weekStart?: string;
+  expectedVersion?: number;
+}) {
   const meta = [
     item.project?.name,
     `${item.progress.completed} of ${item.progress.total} tasks done`,
@@ -363,6 +533,13 @@ export function HideoutWorkCard({
         <Link href={`/quests/${item.id}`}>View quest</Link>
         <ProjectLink project={item.project} />
       </div>
+      <RemoveWeeklyEntry
+        kind="quest"
+        id={item.id}
+        weekStart={weekStart}
+        expectedVersion={expectedVersion}
+        refresh={refresh}
+      />
     </Card>
   );
 }

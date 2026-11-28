@@ -47,24 +47,19 @@ export async function PATCH(request: Request, context: Context) {
         { status: 400 },
       );
     if (payload.action === "archive") {
-      if (typeof payload.timeZone !== "string")
-        return Response.json(
-          { error: "Provide the browser's IANA time zone." },
-          { status: 400 },
-        );
-      let timeZone: string;
-      try {
-        timeZone = validateTimeZone(payload.timeZone);
-      } catch {
-        return Response.json(
-          { error: "Provide a valid IANA time zone." },
-          { status: 400 },
-        );
+      if (payload.timeZone !== undefined) {
+        try {
+          validateTimeZone(payload.timeZone);
+        } catch {
+          return Response.json(
+            { error: "Provide a valid IANA time zone." },
+            { status: 400 },
+          );
+        }
       }
       try {
         const result = await archiveTask(id, {
           version: Number(payload.version),
-          timeZone,
         });
         if (!result) return mutationNotFound("Task not found.");
         return mutationEntityResponse({

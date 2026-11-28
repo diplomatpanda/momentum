@@ -80,7 +80,7 @@ Open **Quests** to browse the Tasks list grouped by Project and Quest, or switch
 
 Use **Capture → Task** to record a task. The first line supplies the title, and extra lines and optional context become notes. Use **Make task** on a Library item to create a task with a source link.
 
-Use **Edit week** on Hideout to add, reorder, and carry forward tasks and quests, then save the list. On Hideout, select **Done** on a task or expand a quest to work through its member tasks. Expand a companion card to review its proposal or result.
+Use **Edit week** on Hideout to add or reorder Tasks, Quests, and Reviews. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Expand a saved Weekly card to remove it from the week. Expand a companion card to review its proposal or result.
 
 From a project, use **Save checkpoint** to keep your last decision and next action. Resume shows those notes, recent project events, and a ready or in-progress task. Use **Resume project** to return a paused project to Active.
 
