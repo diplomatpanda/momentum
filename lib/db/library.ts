@@ -199,6 +199,7 @@ export async function listLibraryCardRows(
         WHEN ${contentItems.tags} @> ARRAY['subtype:tool']::text[] OR ${contentItems.tags} @> ARRAY['type:tool']::text[] OR ${contentItems.tags} @> ARRAY['tool']::text[] THEN 'tool'
         WHEN ${contentItems.tags} @> ARRAY['subtype:journal']::text[] OR ${contentItems.tags} @> ARRAY['type:journal']::text[] OR ${contentItems.tags} @> ARRAY['journal']::text[] THEN 'journal'
         WHEN ${contentItems.tags} @> ARRAY['subtype:memory']::text[] OR ${contentItems.tags} @> ARRAY['type:memory']::text[] OR ${contentItems.tags} @> ARRAY['memory']::text[] THEN 'memory'
+        WHEN ${contentItems.tags} @> ARRAY['subtype:person']::text[] OR ${contentItems.tags} @> ARRAY['type:person']::text[] OR ${contentItems.tags} @> ARRAY['person']::text[] THEN 'person'
         WHEN ${contentItems.tags} @> ARRAY['subtype:runbook']::text[] OR ${contentItems.tags} @> ARRAY['type:runbook']::text[] OR ${contentItems.tags} @> ARRAY['runbook']::text[] THEN 'runbook'
         WHEN ${contentItems.tags} @> ARRAY['subtype:reference']::text[] OR ${contentItems.tags} @> ARRAY['type:reference']::text[] OR ${contentItems.tags} @> ARRAY['reference']::text[] THEN 'reference'
         WHEN ${contentItems.tags} @> ARRAY['subtype:link']::text[] OR ${contentItems.tags} @> ARRAY['type:link']::text[] OR ${contentItems.tags} @> ARRAY['link']::text[] THEN 'link'

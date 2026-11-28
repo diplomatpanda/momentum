@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { assertHqGraphRecoveryBoundary } from "../scripts/m20-project-export-read.mjs";
+import { recoveryProfileContract } from "../scripts/m20-selection.mjs";
+import { splitReviewedImportMigrations } from "../scripts/vault/reviewed-migrations.mjs";
+
+const currentSuffix = [
+  "0045_task_prerequisites",
+  "0046_quest_groups",
+  "0047_weekly_work_items",
+  "0048_project_hierarchy",
+  "0049_library_note_subtypes",
+  "0050_weekly_note_reviews",
+  "0051_hq_migration",
+  "0052_hq_graph",
+  "0053_weekly_movement_review_bridge",
+];
+
+test("current HQ migration suffix is accepted while incomplete suffixes fail closed", () => {
+  const result = splitReviewedImportMigrations([
+    "0039_people_followups_privacy",
+    "0040_import_operation_proofs",
+    "0041_reviewed_vault_import",
+    "0042_movement_review",
+    "0043_movement_review_assistant",
+    "0044_project_resume_intent",
+    ...currentSuffix,
+  ]);
+  assert.equal(result.taskPlanning, true);
+  assert.equal(result.hqMigration, true);
+  assert.throws(
+    () =>
+      splitReviewedImportMigrations([
+        "0039_people_followups_privacy",
+        "0040_import_operation_proofs",
+        "0041_reviewed_vault_import",
+        "0042_movement_review",
+        "0043_movement_review_assistant",
+        "0044_project_resume_intent",
+        ...currentSuffix.slice(0, -1),
+      ]),
+    /incomplete or unavailable/,
+  );
+});
+
+test("legacy recovery profile hash remains stable after HQ schema additions", async () => {
+  const profile = await recoveryProfileContract();
+  assert.equal(profile.version, 1);
+  assert.equal(
+    profile.hash,
+    "90fc986a2a3fc6f03e4424e41b2b351b12e7d122e6fe8353969df62b3fed3cac",
+  );
+});
+
+test("selected project export refuses an applied HQ graph ledger", async () => {
+  const tx = async (strings) => {
+    const query = strings.join(" ");
+    if (query.includes("information_schema.tables"))
+      return [
+        { table_name: "hq_graph_migration_batches" },
+        { table_name: "hq_graph_migration_entries" },
+      ];
+    return [{ present: true }];
+  };
+  await assert.rejects(
+    () => assertHqGraphRecoveryBoundary(tx),
+    (error) =>
+      error.code === "unsupported_hq_graph_recovery" &&
+      /whole PostgreSQL dump\/restore/.test(error.message),
+  );
+});

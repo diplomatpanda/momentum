@@ -435,6 +435,7 @@ export function SavedLibrary() {
             <option value="tool">Tool</option>
             <option value="journal">Journal</option>
             <option value="memory">Memory</option>
+            <option value="person">Person</option>
             <option value="runbook">Runbook</option>
             <option value="reference">Reference</option>
           </select>

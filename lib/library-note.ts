@@ -14,6 +14,7 @@ export const LIBRARY_NOTE_SUBTYPES = [
   "tool",
   "journal",
   "memory",
+  "person",
   "runbook",
   "reference",
 ] as const;

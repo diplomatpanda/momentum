@@ -22,6 +22,68 @@ Compare both aggregate reports, the two private fingerprints and the file manife
 
 An inventory can count a query, tag or checkbox in a file. Understanding why the owner used a dashboard also requires tracing its source and confirming the decision it supported.
 
+## HQ migration preview
+
+Use a fresh verified snapshot and the current workspace for every migration.
+With `DATABASE_URL` set to the intended workspace, run the read-only
+`node scripts/vault/hq-read-workspace.mjs --output "$EVIDENCE/workspace.json"`
+and supply that file to the preview. It includes accepted vault identities and
+Movement Review occurrences, including archived decisions.
+
+`hq-preview.mjs` creates a private, deterministic reconciliation proposal for
+the live HQ vault. It accounts for Project Areas, Projects and sub-projects,
+the Project Store task rows, master and Inbox tasks, Review rows, authored
+Notes, resources, archived Notes, links, and media. It never writes workspace
+records. The optional live export attaches only exact source-key or source
+path/checksum matches. Name-only matches are marked for review, and checksum
+drift is reported.
+
+```sh
+node scripts/vault/hq-preview.mjs --vault "$VAULT" \
+  --snapshot "$PRIOR_SNAPSHOT" \
+  --dry-run "$EVIDENCE/dry-private.json" \
+  --live-reconciliation "$EVIDENCE/live-reconciliation.json" \
+  --private-output "$EVIDENCE/hq-preview.json" \
+  --portable-output "$EVIDENCE/hq-preview-summary.json" \
+  --decision-output "$EVIDENCE/owner-decisions.md"
+```
+
+The private report is the input for the reviewed migration writer. The
+portable summary contains counts, decisions, and fingerprints without source
+paths, titles, URLs, or Markdown bodies. Keep both outputs outside Git and
+outside the source vault. `--snapshot` is a prior verified source used for
+exact added, removed, and changed file accounting. `--dry-run` preserves the
+existing parsed link and attachment evidence. Review rows are reconciled by
+source checksum and occurrence position, including owner-deleted rows.
+
+### Apply an HQ batch
+
+The following commands use the HQ preview above. Put selected source keys
+in a private JSON array. The planner includes their Project ancestors, area
+and context Notes. Use `--all` in place of `--keys` when reviewing the
+complete catalog. Keep personal manifests, decision files and source bytes
+outside the repository.
+
+```sh
+node scripts/vault/hq-migrate.mjs plan --preview "$EVIDENCE/hq-preview.json" --keys "$EVIDENCE/keys.json" --output "$EVIDENCE/batch.json"
+node scripts/vault/hq-migrate.mjs apply --plan "$EVIDENCE/batch.json" --confirm "$BATCH_SHA256" --snapshot "$SNAPSHOT"
+node scripts/vault/hq-migrate.mjs status --plan "$EVIDENCE/batch.json"
+```
+
+Start against an isolated restored workspace. Review the proposed entries,
+held decisions and counts. `--confirm` binds a write to the SHA-256 printed
+for that exact file. Use `--decisions FILE` when planning to record reviewed
+per-source decisions. For example, an entry with `{"decision":"create","promoteTo":"quest"}` turns a selected task line into a Quest. Use `"project"` for a Project or `"task"` to keep an individual Task. A repeated apply of the same batch returns its receipt.
+
+For authored links and media, use `graph-plan --preview PREVIEW --plan BATCH
+--output GRAPH`. Run `rehearse --plan GRAPH --snapshot SNAPSHOT --assets
+ASSET_ROOT` on the isolated workspace, then `apply` with the graph file’s
+own checksum and the same snapshot and assets directory. Check the linked
+Note, backlinks, gallery order and a verified download in the UI. Keep the
+database and managed assets together for recovery. To reverse a batch, use
+`rollback --plan FILE --confirm SHA256`, starting with its graph. Resolve any
+reported owner edits before modifying shared records.
+
 ## M26-01 local dry run
 
 The dry run consumes a copied snapshot and a mapping manifest, then writes a

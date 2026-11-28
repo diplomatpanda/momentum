@@ -430,6 +430,33 @@ async function sourceRevision(tx) {
   return { revision: Number(latest.slice(0, 4)), taskPlanning };
 }
 
+// The selected M20 profile predates the HQ graph ledger. It can safely carry
+// ordinary note relations, but it must not silently omit an owner-approved HQ
+// graph batch. Use the whole PostgreSQL database backup/restore contract for
+// that state so the graph ledger and its reversible receipts remain coupled to
+// the canonical rows.
+export async function assertHqGraphRecoveryBoundary(tx) {
+  const tables = await tx`
+    SELECT table_name FROM information_schema.tables
+    WHERE table_schema='public' AND table_name IN
+      ('hq_graph_migration_batches', 'hq_graph_migration_entries')
+    ORDER BY table_name
+  `;
+  if (tables.length !== 2) return true;
+  const [state] = await tx`
+    SELECT EXISTS (
+      SELECT 1 FROM hq_graph_migration_entries
+      WHERE status <> 'rolled_back'
+    ) AS present
+  `;
+  if (state.present)
+    fail(
+      "unsupported_hq_graph_recovery",
+      "selected M20 export excludes an applied HQ graph ledger; use a whole PostgreSQL dump/restore",
+    );
+  return true;
+}
+
 function portfolioReceiptTouchesSelection(
   result,
   projectId,
@@ -672,6 +699,7 @@ async function assertLaterSourceBoundary(
 }
 
 async function readSnapshot(tx, projectId, ownerKey) {
+  await assertHqGraphRecoveryBoundary(tx);
   const { revision, taskPlanning } = await sourceRevision(tx);
   const projects = await tx`
     SELECT id, owner_key, request_id, name, description, state, archived_from_state,

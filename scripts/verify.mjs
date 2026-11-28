@@ -70,6 +70,23 @@ async function integrationChecks() {
     assert.equal(Math.floor(Number(version.server_version_num) / 10000), 17);
     npm("run", "build");
     npm("run", "test:storage");
+    node(
+      [
+        "--experimental-strip-types",
+        "--test",
+        "tests/project-hierarchy.test.mjs",
+        "tests/weekly-work-context.test.mjs",
+        "tests/weekly-note-review-db.test.mjs",
+        "tests/hq-migration-db.test.mjs",
+        "tests/hq-graph-db.test.mjs",
+        "tests/hq-rollback-safety.test.mjs",
+      ],
+      {
+        TEST_DATABASE_URL: url,
+        HQ_TEST_DATABASE_URL: url,
+        HQ_GRAPH_TEST_DATABASE_URL: url,
+      },
+    );
     npm("run", "test:movement");
     npm("run", "test:worker");
     node(["--test", "tests/m20-movement-review-recovery.test.mjs"], {
@@ -203,6 +220,14 @@ try {
       "tests/m25-guide-people-policy.test.mjs",
       "tests/m25-guide-people-live.test.mjs",
       "tests/library-text.test.mjs",
+      "tests/library-note.test.mjs",
+      "tests/hq-preview.test.mjs",
+      "tests/hq-scope.test.mjs",
+      "tests/vault-verified-source.test.mjs",
+      "tests/hq-migration.test.mjs",
+      "tests/hq-graph.test.mjs",
+      "tests/hq-recovery-contract.test.mjs",
+      "tests/weekly-note-review-contract.test.mjs",
       "tests/movement-review-import.test.mjs",
       "tests/movement-review-reader.test.mjs",
       "tests/movement-review-assistant-contract.test.mjs",

@@ -8,6 +8,7 @@ import {
 
 test("legacy Link and Review rows keep compatibility while projecting notes", () => {
   assert.deepEqual(libraryNoteSubtypes("Link", []), ["link"]);
+  assert.deepEqual(libraryNoteSubtypes("Note", ["subtype:person"]), ["person"]);
   assert.deepEqual(libraryNoteSubtypes("Review", []), ["note"]);
   assert.equal(libraryNoteSubtype("Review", ["subtype:tool"]), "tool");
 });
