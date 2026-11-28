@@ -84,6 +84,40 @@ test.describe("production More navigation", () => {
         page.getByText("Quick actions", { exact: true }),
       ).toHaveCount(0);
       await expect(page.locator("header.topbar .top-actions")).toHaveCount(0);
+
+      if (width < 1100) {
+        const nav = page.getByRole("navigation", { name: "Main navigation" });
+        const items = nav.locator(".bottom-link");
+        await expect(items).toHaveCount(6);
+        const positions = await items.evaluateAll((elements) =>
+          elements.map((element) => {
+            const item = element.getBoundingClientRect();
+            const icon = element.querySelector("svg")!.getBoundingClientRect();
+            return {
+              width: item.width,
+              center: item.x + item.width / 2,
+              iconCenter: icon.x + icon.width / 2,
+            };
+          }),
+        );
+        const step = positions[1].center - positions[0].center;
+        for (const [index, position] of positions.entries()) {
+          expect(position.width).toBeGreaterThanOrEqual(44);
+          expect(Math.abs(position.width - positions[0].width)).toBeLessThan(1);
+          expect(Math.abs(position.iconCenter - position.center)).toBeLessThan(
+            1,
+          );
+          expect(
+            Math.abs(position.center - (positions[0].center + index * step)),
+          ).toBeLessThan(1);
+        }
+
+        await nav.getByRole("button", { name: "More", exact: true }).click();
+        const panel = await nav.locator(".more-panel").boundingBox();
+        expect(panel).not.toBeNull();
+        expect(panel!.x).toBeGreaterThanOrEqual(0);
+        expect(panel!.x + panel!.width).toBeLessThanOrEqual(width);
+      }
     });
   }
 });

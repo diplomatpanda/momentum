@@ -33,12 +33,12 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 
 ## UX / accessibility
 
-- **Focused workspace views.** Open Quests on the hierarchical Tasks list with its project filter and Board switch visible at phone and desktop widths. Expand and collapse Projects, Quests, and Task details. Add a Task to This Week, archive it, and restore it without recreating its Weekly entry. Navigate Weekly, Projects and Portfolio with Back and Forward. Follow a legacy weekly link, save an ordered weekly list, and keep conflict recovery visible. Check that actions remain reachable past sticky controls and routine success toasts expire independently of follow-up actions.
+- **Focused workspace views.** Open Quests on the hierarchical Tasks list with its project filter, Board/List switch, and expand or collapse action on one row at phone and desktop widths. Verify the top bar shows the selected view. Expand and collapse Projects, Quests, and Task details. Verify that each level has distinct colors and remains legible. Add a Task to This Week, archive it, and restore it without recreating its Weekly entry. Navigate Tasks, Quests and Projects with Back and Forward. Verify old Portfolio bookmarks open Projects. Follow a legacy weekly link, save an ordered weekly list, and keep conflict recovery visible. Check that actions remain reachable past sticky controls and routine success toasts expire independently of follow-up actions.
 
-- **A13:** Open core workspaces from the sidebar or bottom navigation and reach Review, Search, and Workshop through More.
+- **A13:** Open core workspaces from the sidebar or bottom navigation and reach Review, Search, and Workshop through More. Verify equal bottom-nav icon spacing and that More opens within the viewport.
 - **A14:** Hideout follows the saved weekly order, groups a quest's tasks once, and persists inline task completion and run review. Verify off-week runs, prerequisite blocks, stale decisions, and focus after a card leaves the list.
 - **A15:** Keyboard can operate menus, dialogs, board/list, assign, review, and capture. `Esc` closes overlays, `Ctrl/Cmd+K` opens search.
-- **A16.** At 320, 393, 768, 1024, 1366 and 1440px, content fits the document client width with classic and overlay scrollbars. Include a populated Portfolio and verify the last control clears bottom navigation.
+- **A16.** At 320, 393, 768, 1024, 1366 and 1440px, content fits the document client width with classic and overlay scrollbars. Include a populated Tasks list and verify the last control clears bottom navigation.
 - **A17:** Reduced-motion support, visible focus, descriptive statuses without relying on color alone.
 - **A18:** Empty data, missing previews, offline, unavailable adapters, denied actions and failed runs have truthful states.
 

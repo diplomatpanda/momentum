@@ -5,7 +5,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
   useEffect,
-  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -36,24 +35,21 @@ import { OfflineSnapshotControls } from "./offline-snapshot-controls";
 import { QuestGroupForm, QuestGroupList } from "./quest-groups";
 import { requestId } from "./camp";
 import { WorkspaceTemplates } from "./workspace-templates";
-import { PortfolioPanel } from "./portfolio-panel";
 import { SourceQuestForm, type SourceQuestItem } from "./source-quest-form";
 import { WeeklyAddButton } from "./weekly-add-button";
 import { TaskTree } from "./task-tree";
+import {
+  questSection,
+  questSections,
+  questWorkspaceTitleId,
+} from "../lib/quest-workspace-nav";
 
 type OpenForm = {
-  kind: "project" | "area" | "task" | "group";
+  kind: "project" | "area" | "task";
   opener: HTMLElement | null;
 };
 type SourceItem = SourceQuestItem;
 type SourceIssue = "archived" | "missing" | "unavailable";
-
-const questSections = [
-  { id: "board", label: "Tasks" },
-  { id: "quests", label: "Quests" },
-  { id: "projects", label: "Projects" },
-  { id: "portfolio", label: "Portfolio" },
-] as const;
 
 const eventDate = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
@@ -83,15 +79,12 @@ export function QuestsWorkspace({
   initialSourceItem?: SourceItem;
   initialSourceIssue?: SourceIssue | null;
 }) {
-  const headingRef = useRef<HTMLHeadingElement>(null);
   const router = useRouter();
   const params = useSearchParams();
-  const section =
-    questSections.find(({ id }) => id === params.get("view")) ??
-    questSections[0];
-  // Keep visited views mounted so switching views preserves unsaved drafts.
-  const [visited, setVisited] = useState(() => new Set([section.id]));
-  if (!visited.has(section.id)) setVisited(new Set([...visited, section.id]));
+  const section = questSection(params.get("view"));
+  // Preserve Task filters and the chosen view when navigating between sections.
+  const [tasksVisited, setTasksVisited] = useState(section.id === "board");
+  if (section.id === "board" && !tasksVisited) setTasksVisited(true);
   const [planningVisited, setPlanningVisited] = useState(false);
   const query = params.toString();
   useEffect(() => {
@@ -113,7 +106,7 @@ export function QuestsWorkspace({
         ? { kind: "task", opener: null, sourceItem: initialSourceItem }
         : null,
   );
-  const close = useCallback(() => setForm(null), []);
+  const close = useCallback(() => setForm(null), [setForm]);
   const closeSourceDraft = useCallback(() => {
     setForm(null);
     const next = new URLSearchParams(window.location.search);
@@ -124,8 +117,11 @@ export function QuestsWorkspace({
       "",
       next.size ? `/quests?${next}` : "/quests",
     );
-    window.setTimeout(() => headingRef.current?.focus(), 0);
-  }, []);
+    window.setTimeout(
+      () => document.getElementById(questWorkspaceTitleId)?.focus(),
+      0,
+    );
+  }, [setForm]);
   const [selected, setSelected] = useState("");
   const active = workspace.projects.filter(
     (project) => project.state !== "archived",
@@ -176,48 +172,7 @@ export function QuestsWorkspace({
   const selectedProject = active.find((project) => project.id === selected);
   const areas = workspace.areas ?? [];
   return (
-    <div className="workspace-shell">
-      <header className="workspace-heading quests-heading">
-        <div>
-          <h1 ref={headingRef} tabIndex={-1}>
-            {section.id === "board" ? "Tasks" : section.label}
-          </h1>
-        </div>
-        <div className="workspace-actions">
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={(event) =>
-              setForm({ kind: "project", opener: event.currentTarget })
-            }
-          >
-            New project
-          </button>
-          {section.id === "projects" && (
-            <button
-              className="secondary-button"
-              type="button"
-              onClick={(event) =>
-                setForm({ kind: "area", opener: event.currentTarget })
-              }
-            >
-              New area
-            </button>
-          )}
-          <button
-            className="primary-button"
-            type="button"
-            onClick={(event) =>
-              setForm({
-                kind: section.id === "quests" ? "group" : "task",
-                opener: event.currentTarget,
-              })
-            }
-          >
-            {section.id === "quests" ? "New quest" : "New task"}
-          </button>
-        </div>
-      </header>
+    <div className="workspace-shell quest-workspace">
       <nav className="workspace-view-nav" aria-label="Quests views">
         {questSections.map(({ id, label }) => {
           const next = new URLSearchParams(query);
@@ -241,12 +196,17 @@ export function QuestsWorkspace({
           sourceItem={initialSourceItem}
         />
       )}
-      {visited.has("board") && (
+      {tasksVisited && (
         <div className="quest-view-content" hidden={section.id !== "board"}>
-          <div className="workspace-toolbar">
-            <label>
-              Project filter
+          <QuestViews
+            quests={availableTasks.filter((task) =>
+              matchesProject(task.projectId),
+            )}
+            projects={treeProjects}
+            hierarchy={{ tasks: treeTasks, groups: treeGroups, archivedTasks }}
+            filter={
               <select
+                aria-label="Project filter"
                 value={selected}
                 onChange={(event) => setSelected(event.target.value)}
               >
@@ -258,22 +218,17 @@ export function QuestsWorkspace({
                   </option>
                 ))}
               </select>
-            </label>
-            {selectedProject && (
-              <Link
-                className="secondary-button"
-                href={`/quests/projects/${selectedProject.id}`}
-              >
-                Open project
-              </Link>
-            )}
-          </div>
-          <QuestViews
-            quests={availableTasks.filter((task) =>
-              matchesProject(task.projectId),
-            )}
-            projects={treeProjects}
-            hierarchy={{ tasks: treeTasks, groups: treeGroups, archivedTasks }}
+            }
+            selectedProjectLink={
+              selectedProject && (
+                <Link
+                  className="workspace-open-project"
+                  href={`/quests/projects/${selectedProject.id}`}
+                >
+                  Open project
+                </Link>
+              )
+            }
           />
         </div>
       )}
@@ -285,11 +240,6 @@ export function QuestsWorkspace({
             <p role="status">Quests are unavailable.</p>
           )}
         </section>
-      )}
-      {visited.has("portfolio") && (
-        <div className="quest-view-content" hidden={section.id !== "portfolio"}>
-          <PortfolioPanel />
-        </div>
       )}
       {section.id === "projects" && (
         <section
@@ -320,6 +270,17 @@ export function QuestsWorkspace({
         <Link className="secondary-button" href="/quests/recurrence">
           Recurrence
         </Link>
+        {section.id === "projects" && (
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={(event) =>
+              setForm({ kind: "area", opener: event.currentTarget })
+            }
+          >
+            New area
+          </button>
+        )}
         {planningVisited && <WorkspaceTemplates projects={active} />}
       </details>
       {form?.kind === "project" && (
@@ -366,35 +327,20 @@ export function QuestsWorkspace({
           </label>
         </WorkspaceForm>
       )}
-      {form?.kind === "group" && form.opener && (
-        <QuestGroupForm
-          projects={active}
+      {form?.kind === "task" && form.sourceItem && (
+        <SourceQuestForm
+          sourceItem={form.sourceItem}
+          projects={active.map((project) => ({
+            id: project.id,
+            title: project.name,
+          }))}
+          defaultProjectId={selectedProject?.id}
           opener={form.opener}
           onClose={close}
+          onDismiss={closeSourceDraft}
+          dialogTitle="New task"
         />
       )}
-      {form?.kind === "task" &&
-        (form.sourceItem ? (
-          <SourceQuestForm
-            sourceItem={form.sourceItem}
-            projects={active.map((project) => ({
-              id: project.id,
-              title: project.name,
-            }))}
-            defaultProjectId={selectedProject?.id}
-            opener={form.opener}
-            onClose={close}
-            onDismiss={closeSourceDraft}
-            dialogTitle="New task"
-          />
-        ) : (
-          <QuestForm
-            projects={active}
-            defaultProjectId={selectedProject?.id}
-            opener={form.opener}
-            onClose={close}
-          />
-        ))}
     </div>
   );
 }
@@ -487,11 +433,15 @@ function QuestViews({
   projects = [],
   milestones = [],
   hierarchy,
+  filter,
+  selectedProjectLink,
 }: {
   quests: Quest[];
   projects?: Project[];
   milestones?: Milestone[];
   hierarchy?: { tasks: Quest[]; groups: QuestGroup[]; archivedTasks: Quest[] };
+  filter?: ReactNode;
+  selectedProjectLink?: ReactNode;
 }) {
   const [view, setView] = useState<"board" | "list">(
     hierarchy ? "list" : "board",
@@ -505,76 +455,96 @@ function QuestViews({
             : [],
         ),
   );
+  const toggle = (
+    <div className="view-toggle" role="group" aria-label="Task view">
+      <button
+        type="button"
+        className={view === "board" ? "active" : ""}
+        aria-pressed={view === "board"}
+        onClick={() => setView("board")}
+      >
+        Board
+      </button>
+      <button
+        type="button"
+        className={view === "list" ? "active" : ""}
+        aria-pressed={view === "list"}
+        onClick={() => setView("list")}
+      >
+        List
+      </button>
+    </div>
+  );
+  const controls = (
+    <>
+      {filter}
+      {toggle}
+    </>
+  );
+
+  const content =
+    hierarchy && view === "list" ? null : !quests.length ? (
+      <div className="workspace-empty">
+        <h2>No tasks yet</h2>
+        <p>Create a task when you’re ready.</p>
+      </div>
+    ) : view === "list" ? (
+      <ul className="workspace-list">
+        {quests.map((quest) => (
+          <li key={quest.id}>
+            <QuestCard
+              quest={quest}
+              projects={projects}
+              milestoneTitleCounts={milestoneTitleCounts}
+              showStatus
+            />
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <div className="workspace-board">
+        {QUEST_STATUSES.map((status) => {
+          const lane = quests.filter((quest) => quest.status === status);
+          return (
+            <section className="workspace-lane" key={status}>
+              <div className="workspace-lane-title">
+                <h2>{workspaceLabel(status)}</h2>
+                <span>{lane.length}</span>
+              </div>
+              <ul>
+                {lane.map((quest) => (
+                  <li key={quest.id}>
+                    <QuestCard
+                      quest={quest}
+                      projects={projects}
+                      milestoneTitleCounts={milestoneTitleCounts}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+    );
+
+  if (hierarchy)
+    return (
+      <TaskTree
+        {...hierarchy}
+        projects={projects}
+        controls={controls}
+        contextLink={selectedProjectLink}
+        showList={view === "list"}
+      >
+        {content}
+      </TaskTree>
+    );
+
   return (
     <>
-      <div className="workspace-toolbar">
-        <div className="view-toggle" role="group" aria-label="Task view">
-          <button
-            type="button"
-            className={view === "board" ? "active" : ""}
-            aria-pressed={view === "board"}
-            onClick={() => setView("board")}
-          >
-            Board
-          </button>
-          <button
-            type="button"
-            className={view === "list" ? "active" : ""}
-            aria-pressed={view === "list"}
-            onClick={() => setView("list")}
-          >
-            List
-          </button>
-        </div>
-      </div>
-      {!quests.length && (!hierarchy || view === "board") ? (
-        <div className="workspace-empty">
-          <h2>No tasks yet</h2>
-          <p>Create a task when you’re ready.</p>
-        </div>
-      ) : view === "list" ? (
-        hierarchy ? (
-          <TaskTree {...hierarchy} projects={projects} />
-        ) : (
-          <ul className="workspace-list">
-            {quests.map((quest) => (
-              <li key={quest.id}>
-                <QuestCard
-                  quest={quest}
-                  projects={projects}
-                  milestoneTitleCounts={milestoneTitleCounts}
-                  showStatus
-                />
-              </li>
-            ))}
-          </ul>
-        )
-      ) : (
-        <div className="workspace-board">
-          {QUEST_STATUSES.map((status) => {
-            const lane = quests.filter((quest) => quest.status === status);
-            return (
-              <section className="workspace-lane" key={status}>
-                <div className="workspace-lane-title">
-                  <h2>{workspaceLabel(status)}</h2>
-                  <span>{lane.length}</span>
-                </div>
-                <ul>
-                  {lane.map((quest) => (
-                    <li key={quest.id}>
-                      <QuestCard
-                        quest={quest}
-                        projects={projects}
-                        milestoneTitleCounts={milestoneTitleCounts}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            );
-          })}
-        </div>
-      )}
+      <div className="workspace-toolbar">{controls}</div>
+      {content}
     </>
   );
 }

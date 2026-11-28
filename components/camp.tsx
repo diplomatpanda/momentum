@@ -43,6 +43,10 @@ import {
 } from "../lib/capture-outbox";
 import { useCaptureSync } from "./use-capture-sync";
 import { notifyLibraryCardsChanged } from "../lib/library-cards";
+import {
+  questSection,
+  questWorkspaceTitleId,
+} from "../lib/quest-workspace-nav";
 
 export type Capture = {
   id: string;
@@ -1744,6 +1748,15 @@ function LibraryBreadcrumb() {
   return searchParams.get("view") === "people" ? "Library / People" : "Library";
 }
 
+function QuestWorkspaceTitle() {
+  const params = useSearchParams();
+  return (
+    <h1 id={questWorkspaceTitleId} tabIndex={-1}>
+      {questSection(params.get("view")).label}
+    </h1>
+  );
+}
+
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { openCapture, openSearch, openWorkshop } = useCamp();
@@ -1849,15 +1862,21 @@ export function AppChrome({ children }: { children: ReactNode }) {
       </aside>
       <header className="topbar">
         <div className="crumb">
-          <strong>
-            {pathname === "/library" ? (
-              <Suspense fallback="Library">
-                <LibraryBreadcrumb />
-              </Suspense>
-            ) : (
-              breadcrumb
-            )}
-          </strong>
+          {pathname === "/quests" ? (
+            <Suspense fallback={<strong>Tasks</strong>}>
+              <QuestWorkspaceTitle />
+            </Suspense>
+          ) : (
+            <strong>
+              {pathname === "/library" ? (
+                <Suspense fallback="Library">
+                  <LibraryBreadcrumb />
+                </Suspense>
+              ) : (
+                breadcrumb
+              )}
+            </strong>
+          )}
         </div>
       </header>
       <main className="main-content">{children}</main>

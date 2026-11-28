@@ -105,12 +105,30 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
   await disclosure(groupName).click();
   await disclosure(taskTitle).click();
   await expect(page.getByText("Keep the jig level.")).toBeVisible();
+  const rowColors = (row: ReturnType<typeof disclosure>) =>
+    row.evaluate((element) => ({
+      background: getComputedStyle(element.parentElement!).backgroundColor,
+      icon: getComputedStyle(element.querySelector("svg")!).color,
+    }));
+  const subproject = disclosure(childName);
+  const colors = await Promise.all(
+    [
+      disclosure(parentName),
+      subproject,
+      disclosure(groupName),
+      disclosure(taskTitle),
+    ].map(rowColors),
+  );
+  expect(new Set(colors.map(({ background }) => background)).size).toBe(4);
+  expect(new Set(colors.map(({ icon }) => icon)).size).toBe(4);
   await expect(
     page.getByRole("link", { name: /open task/i }).filter({ visible: true }),
   ).toHaveAttribute("href", `/tasks/${task.id}`);
   await expect(disclosure("No project")).toBeVisible();
   const filter = page.getByRole("combobox", { name: "Project filter" });
   await filter.selectOption(child.id);
+  await expect(subproject).toBeVisible();
+  expect(await rowColors(subproject)).toEqual(colors[1]);
   await expect(disclosure(taskTitle)).toBeVisible();
   await expect(disclosure("No project")).toHaveCount(0);
   await filter.selectOption("");
