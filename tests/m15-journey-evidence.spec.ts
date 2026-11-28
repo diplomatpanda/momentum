@@ -421,7 +421,7 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Enter a synthetic source URL",
         async () => {
-          await page.getByLabel("What did you find?").fill(source);
+          await page.getByLabel("Text or URL").fill(source);
         },
       );
       await browserStep(
@@ -429,7 +429,8 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Submit while the Library is offline",
         async () => {
-          await page.getByRole("button", { name: "Note", exact: true }).click();
+          await page.getByLabel("Type").selectOption("note");
+          await page.getByRole("button", { name: "Save", exact: true }).click();
           await expect(
             page
               .getByRole("status")

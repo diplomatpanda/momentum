@@ -53,7 +53,7 @@ test("keyboard users can operate and leave dialogs", async ({ page }) => {
   await opener.focus();
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("What did you find?")).toBeFocused();
+  await expect(dialog.getByLabel("Text or URL")).toBeFocused();
   const close = dialog.getByRole("button", { name: "Close dialog" });
   await close.focus();
   await page.keyboard.press("Shift+Tab");

@@ -80,9 +80,10 @@ test.describe("M10 capture recovery", () => {
 
     await page.goto("/?capture=1");
     await page
-      .getByLabel("What did you find?")
-      .fill("draft with an invalid ack");
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+      .getByRole("combobox", { name: "Type", exact: true })
+      .selectOption("note");
+    await page.locator("#capture-input").fill("draft with an invalid ack");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
     );
@@ -127,13 +128,16 @@ test.describe("M10 capture recovery", () => {
       });
 
       await page.goto("/?capture=1");
-      await page.getByLabel("What did you find?").fill(`retained ${status}`);
-      await page.getByRole("button", { name: "Note", exact: true }).click();
+      await page
+        .getByRole("combobox", { name: "Type", exact: true })
+        .selectOption("note");
+      await page.locator("#capture-input").fill(`retained ${status}`);
+      await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
         page.getByRole("dialog", { name: "Quick capture" }).getByRole("alert"),
       ).toContainText(`fixture ${status}`);
       expect(await outboxCount(page)).toBe(1);
-      await expect(page.getByLabel("What did you find?")).toHaveValue(
+      await expect(page.locator("#capture-input")).toHaveValue(
         `retained ${status}`,
       );
     });
@@ -156,8 +160,11 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/?capture=1");
-    await page.getByLabel("What did you find?").fill("rejected draft");
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await page
+      .getByRole("combobox", { name: "Type", exact: true })
+      .selectOption("note");
+    await page.locator("#capture-input").fill("rejected draft");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
     await expect(dialog.getByRole("alert")).toContainText("Edit the draft");
     expect(await outboxRecords(page)).toMatchObject([
@@ -165,18 +172,21 @@ test.describe("M10 capture recovery", () => {
     ]);
 
     await page.reload();
-    await expect(dialog.getByLabel("What did you find?")).toHaveValue(
+    await expect(dialog.locator("#capture-input")).toHaveValue(
       "rejected draft",
     );
+    await expect(
+      dialog.getByRole("combobox", { name: "Type", exact: true }),
+    ).toHaveValue("note");
     expect(posts).toBe(1);
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
       page.getByRole("dialog", { name: "Quick capture" }).getByRole("alert"),
     ).toContainText("Edit the draft");
     expect(posts).toBe(1);
 
-    await page.getByLabel("What did you find?").fill("edited after rejection");
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await page.locator("#capture-input").fill("edited after rejection");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toContainText("Saved to Library");
     expect(posts).toBe(2);
     expect(await outboxCount(page)).toBe(0);
@@ -295,8 +305,11 @@ test.describe("M10 capture recovery", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "Capture", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
-    const input = dialog.getByLabel("What did you find?");
-    const save = dialog.getByRole("button", { name: "Note", exact: true });
+    await dialog
+      .getByRole("combobox", { name: "Type", exact: true })
+      .selectOption("note");
+    const input = dialog.locator("#capture-input");
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
     await input.fill("Original draft");
     await save.click();
     await expect(dialog.getByRole("alert")).toContainText("Edit the draft");
@@ -344,8 +357,11 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/?capture=1");
-    await page.getByLabel("What did you find?").fill("old queued draft");
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await page
+      .getByRole("combobox", { name: "Type", exact: true })
+      .selectOption("note");
+    await page.locator("#capture-input").fill("old queued draft");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
     );
@@ -354,24 +370,26 @@ test.describe("M10 capture recovery", () => {
     try {
       await started;
       await openCapture(page);
-      await page.getByLabel("What did you find?").fill("newer complete draft");
-      await page.getByLabel("Context (optional)").fill("new context");
+      const dialog = page.getByRole("dialog", { name: "Quick capture" });
+      await dialog
+        .getByRole("combobox", { name: "Type", exact: true })
+        .selectOption("note");
+      await dialog.locator("#capture-input").fill("newer complete draft");
+      await dialog.locator("#capture-context").fill("new context");
     } finally {
       releaseReplay();
     }
     await expect.poll(() => outboxCount(page)).toBe(0);
-    await expect(page.getByLabel("What did you find?")).toHaveValue(
+    await expect(page.locator("#capture-input")).toHaveValue(
       "newer complete draft",
     );
-    await expect(page.getByLabel("Context (optional)")).toHaveValue(
-      "new context",
-    );
+    await expect(page.locator("#capture-context")).toHaveValue("new context");
     await expect(
-      page.getByRole("button", { name: "Note", exact: true }),
+      page.getByRole("button", { name: "Save", exact: true }),
     ).toBeEnabled();
     expect(await outboxCount(page)).toBe(0);
 
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toContainText("Saved to Library");
     expect(requestIds).toHaveLength(3);
     expect(requestIds[0]).toBe(requestIds[1]);
@@ -395,8 +413,11 @@ test.describe("M10 capture recovery", () => {
       .first()
       .click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
-    const input = dialog.getByLabel("What did you find?");
-    const save = dialog.getByRole("button", { name: "Note", exact: true });
+    await dialog
+      .getByRole("combobox", { name: "Type", exact: true })
+      .selectOption("note");
+    const input = dialog.locator("#capture-input");
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
     await input.fill("Quick Capture draft");
     await save.click();
     await expect(dialog).toBeHidden();
@@ -412,9 +433,9 @@ test.describe("M10 capture recovery", () => {
       .first()
       .click();
     const freshDialog = page.getByRole("dialog", { name: "Quick capture" });
-    await expect(freshDialog.getByLabel("What did you find?")).toHaveValue("");
+    await expect(freshDialog.locator("#capture-input")).toHaveValue("");
     await expect(
-      freshDialog.getByRole("button", { name: "Note", exact: true }),
+      freshDialog.getByRole("button", { name: "Save", exact: true }),
     ).toBeDisabled();
     expect(posts).toBe(2);
   });
@@ -516,8 +537,11 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/?capture=1");
-    await page.getByLabel("What did you find?").fill(draft);
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await page
+      .getByRole("combobox", { name: "Type", exact: true })
+      .selectOption("note");
+    await page.locator("#capture-input").fill(draft);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
     );

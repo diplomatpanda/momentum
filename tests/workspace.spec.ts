@@ -92,8 +92,9 @@ test.describe("M2 persisted workspace", () => {
     const projectName = `M2 UI project ${crypto.randomUUID()}`;
     await page.getByRole("button", { name: "Capture", exact: true }).click();
     const capture = page.getByRole("dialog", { name: "Quick capture" });
-    await capture.getByLabel("What did you find?").fill(projectName);
-    await capture.getByRole("button", { name: "Project", exact: true }).click();
+    await capture.getByLabel("Type").selectOption("project");
+    await capture.getByLabel("Name").fill(projectName);
+    await capture.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByRole("link", { name: "Open project", exact: true }).click();
     await expect(page).toHaveURL(/\/quests\/projects\//);
     const projectId = new URL(page.url()).pathname.split("/").pop();

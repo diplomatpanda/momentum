@@ -3,7 +3,13 @@
 import { X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+} from "react";
 import { Dialog } from "./camp-dialog";
 import { SuccessToast, useSuccessToast } from "./success-toast";
 import {
@@ -23,6 +29,7 @@ import {
   type QuickCaptureType,
 } from "../lib/quick-capture-draft";
 import {
+  libraryQuickCaptureType,
   listQueuedQuickCaptures,
   quickCapturePayload,
   resetQuickCaptureConflict,
@@ -38,12 +45,16 @@ const labels: Record<QuickCaptureType, string> = {
   review: "Review",
   project: "Project",
   quest: "Quest",
+  scratch: "Scratch",
 };
 
-function emptyDraft(): QuickCaptureDraft {
+function emptyDraft(
+  selectedType: QuickCaptureType = "scratch",
+): QuickCaptureDraft {
   return {
     text: "",
     context: "",
+    selectedType,
     more: false,
     selectionStart: 0,
     selectionEnd: 0,
@@ -51,9 +62,36 @@ function emptyDraft(): QuickCaptureDraft {
   };
 }
 
+function titleType(type: QuickCaptureType) {
+  return type === "task" || type === "quest" || type === "project";
+}
+
+function normalizeDraftForType(
+  draft: QuickCaptureDraft,
+  type: QuickCaptureType,
+): QuickCaptureDraft {
+  if (!titleType(type) || !/[\r\n]/.test(draft.text)) return draft;
+  const lines = draft.text.split(/\r\n?|\n/);
+  const firstIndex = lines.findIndex((line) => line.trim());
+  if (firstIndex < 0) return draft;
+  const title = lines[firstIndex].trim();
+  const rest = [...lines.slice(0, firstIndex), ...lines.slice(firstIndex + 1)];
+  const notes = [rest.join("\n").trim(), draft.context.trim()]
+    .filter(Boolean)
+    .join("\n\n");
+  return {
+    ...draft,
+    text: title,
+    context: notes,
+    selectionStart: Math.min(draft.selectionStart, title.length),
+    selectionEnd: Math.min(draft.selectionEnd, title.length),
+  };
+}
+
 function receiptMessage(receipt: QuickCaptureReceipt) {
   if (receipt.type === "note") return "Saved to Library";
   if (receipt.type === "review") return "Added to Review inbox";
+  if (receipt.type === "scratch") return "Added to Scratch";
   return `Saved ${receipt.type}`;
 }
 
@@ -73,11 +111,14 @@ function receiptLink({ type, id }: QuickCaptureReceipt) {
       return { href: `/quests/projects/${key}`, label: "Open project" };
     case "quest":
       return { href: `/quests/${key}`, label: "Open quest" };
+    case "scratch":
+      return { href: `/scratch#scratch-${key}`, label: "Open Scratch" };
   }
 }
 
 type Replay = ReturnType<typeof useCaptureSync>["replay"];
 type SyncQueued = ReturnType<typeof useCaptureSync>["drain"];
+type ProjectChoice = { id: string; name: string; state?: string };
 
 export function QuickCapture({
   open,
@@ -89,7 +130,7 @@ export function QuickCapture({
   syncQueued,
 }: {
   open: boolean;
-  preferredType?: "task" | "review";
+  preferredType?: QuickCaptureType;
   opener: HTMLElement | null;
   onClose: () => void;
   replay: Replay;
@@ -115,7 +156,12 @@ export function QuickCapture({
         ...next,
       ]);
       setQueued(false);
-      if (next.some(({ libraryVersion }) => libraryVersion === undefined))
+      if (
+        next.some(
+          ({ libraryVersion, type }) =>
+            libraryVersion === undefined || type === "scratch",
+        )
+      )
         router.refresh();
     }, 0);
     return () => window.clearTimeout(timer);
@@ -155,8 +201,13 @@ export function QuickCapture({
             setUndoError(false);
             setQueued(false);
             showNotice(receiptMessage(receipt));
-            if (receipt.libraryVersion === undefined) router.refresh();
-            else notifyLibraryCardsChanged();
+            if (
+              receipt.libraryVersion === undefined ||
+              receipt.type === "scratch"
+            )
+              router.refresh();
+            if (receipt.libraryVersion !== undefined)
+              notifyLibraryCardsChanged();
           }}
         />
       )}
@@ -226,7 +277,7 @@ function QuickCaptureDialog({
   librarySync,
   syncQueued,
 }: {
-  preferredType?: "task" | "review";
+  preferredType?: QuickCaptureType;
   opener: HTMLElement | null;
   onClose: () => void;
   onSaved: (receipt: QuickCaptureReceipt) => void;
@@ -235,24 +286,77 @@ function QuickCaptureDialog({
   librarySync: CaptureOutboxSyncResult | null;
   syncQueued: SyncQueued;
 }) {
-  const [draft, setDraft] = useState(
-    () => readQuickCaptureDraft() ?? emptyDraft(),
-  );
+  const [draft, setDraft] = useState(() => {
+    const saved = readQuickCaptureDraft();
+    const type = saved?.selectedType ?? preferredType ?? ("scratch" as const);
+    return normalizeDraftForType(saved ?? emptyDraft(type), type);
+  });
   const [saving, setSaving] = useState<QuickCaptureType | null>(null);
   const [error, setError] = useState("");
   const [storageError, setStorageError] = useState(false);
   const [queue, setQueue] = useState<QueuedQuickCapture[]>([]);
   const [retrying, setRetrying] = useState(false);
+  const [projects, setProjects] = useState<ProjectChoice[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectsError, setProjectsError] = useState(false);
+  const [projectRetry, setProjectRetry] = useState(0);
   const current = useRef(draft);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const textArea = useRef<HTMLTextAreaElement>(null);
   const pending = useRef(false);
+  const projectsRequested = useRef(false);
+  const selectedType = draft.selectedType ?? preferredType ?? "scratch";
+
+  useEffect(() => {
+    if (selectedType !== "task" && selectedType !== "quest") return;
+    if (projectsRequested.current) return;
+    let live = true;
+    setProjectsLoading(true);
+    setProjectsError(false);
+    void fetch("/api/projects?view=choices", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Project choices unavailable");
+        const body = (await response.json()) as {
+          projects?: ProjectChoice[];
+        };
+        if (!Array.isArray(body.projects))
+          throw new Error("Project choices unavailable");
+        return body.projects.filter(
+          (project) =>
+            typeof project?.id === "string" &&
+            typeof project?.name === "string",
+        );
+      })
+      .then((choices) => {
+        if (live) {
+          projectsRequested.current = true;
+          setProjects(choices);
+        }
+      })
+      .catch(() => {
+        if (live) {
+          projectsRequested.current = false;
+          setProjectsError(true);
+        }
+      })
+      .finally(() => {
+        if (live) setProjectsLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [selectedType, projectRetry]);
+
+  const availableProjects = projects.filter(
+    (project) => selectedType === "quest" || project.state !== "done",
+  );
 
   const close = useCallback(() => {
     if (!pending.current) onClose();
   }, [onClose]);
 
   useEffect(() => {
-    const field = input.current;
+    const field = input.current ?? textArea.current;
     if (!field) return;
     field.setSelectionRange(
       current.current.selectionStart,
@@ -260,15 +364,11 @@ function QuickCaptureDialog({
     );
     const rememberSelection = () => {
       const previous = current.current;
-      if (
-        previous.text !== field.value ||
-        (!previous.text && !previous.context)
-      )
-        return;
+      if (!previous.text && !previous.context && !previous.projectId) return;
       const next = {
         ...previous,
-        selectionStart: field.selectionStart,
-        selectionEnd: field.selectionEnd,
+        selectionStart: field.selectionStart ?? 0,
+        selectionEnd: field.selectionEnd ?? 0,
       };
       current.current = next;
       writeQuickCaptureDraft(next, true);
@@ -279,7 +379,7 @@ function QuickCaptureDialog({
       field.removeEventListener("select", rememberSelection);
       window.removeEventListener("pagehide", rememberSelection);
     };
-  }, []);
+  }, [selectedType]);
 
   useEffect(() => {
     let live = true;
@@ -291,7 +391,7 @@ function QuickCaptureDialog({
         replay?.acknowledged.some((item) => item.requestId === id) ||
         librarySync?.acknowledged.some(({ record }) => record.requestId === id);
       if (!pending.current && acknowledged) {
-        current.current = emptyDraft();
+        current.current = emptyDraft(preferredType ?? "scratch");
         setDraft(current.current);
         setError("");
       }
@@ -299,14 +399,14 @@ function QuickCaptureDialog({
     return () => {
       live = false;
     };
-  }, [replay, librarySync, saving]);
+  }, [preferredType, replay, librarySync, saving]);
 
   function write(next: QuickCaptureDraft, expectedRequestId?: string) {
     const previous = current.current;
     current.current = next;
     setDraft(next);
     setStorageError(
-      !(next.text || next.context
+      !(next.text || next.context || next.projectId
         ? writeQuickCaptureDraft(next, false, expectedRequestId)
         : clearQuickCaptureDraft(previous.requestId)),
     );
@@ -322,15 +422,38 @@ function QuickCaptureDialog({
     setError("");
   }
 
+  function changeType(type: QuickCaptureType) {
+    const next = titleType(type)
+      ? normalizeDraftForType(current.current, type)
+      : current.current;
+    edit({
+      selectedType: type,
+      text: next.text,
+      context: next.context,
+      selectionStart: next.selectionStart,
+      selectionEnd: next.selectionEnd,
+    });
+  }
+
   function restore(failure: QueuedQuickCapture) {
+    const projectId = failure.projectId;
+    const projectName = failure.projectName;
     write({
-      ...emptyDraft(),
+      ...emptyDraft(failure.type),
       text: failure.text,
       context: failure.context,
-      rejected: { requestId: failure.requestId, type: failure.type },
+      projectId,
+      projectName,
+      rejected: {
+        requestId: failure.requestId,
+        type: failure.type,
+        linked: Boolean(failure.recoverableProject || projectId),
+      },
     });
     setError("");
-    input.current?.focus();
+    window.requestAnimationFrame(() => {
+      (input.current ?? textArea.current)?.focus();
+    });
   }
 
   async function retry(item: QueuedQuickCapture) {
@@ -351,7 +474,8 @@ function QuickCaptureDialog({
     }
   }
 
-  async function save(type: QuickCaptureType) {
+  async function save() {
+    const type = current.current.selectedType ?? preferredType ?? "scratch";
     if (pending.current || !current.current.text.trim()) return;
     pending.current = true;
     setSaving(type);
@@ -365,7 +489,7 @@ function QuickCaptureDialog({
         : (await listCaptureOutbox().catch(() => [])).find(
             (record) => record.requestId === previous.requestId,
           );
-      const legacyType = legacy?.kind === "Review" ? "review" : "note";
+      const legacyType = libraryQuickCaptureType(legacy?.kind);
       if (legacy && legacy.status !== "rejected" && type !== legacyType)
         throw new Error(
           "This draft is already queued. Let it sync before saving a different type.",
@@ -377,18 +501,23 @@ function QuickCaptureDialog({
             ? createCaptureRequestId()
             : previous.requestId,
         submissionType: type,
-        kind: type === "review" ? ("Review" as const) : undefined,
+        kind:
+          type === "review"
+            ? ("Review" as const)
+            : type === "scratch"
+              ? ("Scratch" as const)
+              : undefined,
         rejected:
           previous.rejected ??
           (legacy?.status === "rejected"
             ? {
-                type: legacyType as QuickCaptureType,
+                type: legacyType,
                 requestId: legacy.requestId,
               }
             : undefined),
       };
       write(submitted, previous.requestId);
-      const { result, receipt } = await saveQuickCapture(
+      const { result, receipt, linked } = await saveQuickCapture(
         submitted,
         type,
         payload,
@@ -403,7 +532,11 @@ function QuickCaptureDialog({
           write(
             {
               ...submitted,
-              rejected: { type, requestId: result.requestId },
+              rejected: {
+                type,
+                requestId: result.requestId,
+                linked: linked === true,
+              },
             },
             submitted.requestId,
           );
@@ -426,6 +559,27 @@ function QuickCaptureDialog({
     }
   }
 
+  function pasteSingleLineTitle(event: ClipboardEvent<HTMLInputElement>) {
+    const pasted = event.clipboardData.getData("text");
+    if (!pasted.includes("\n") && !pasted.includes("\r")) return;
+    event.preventDefault();
+    const lines = pasted.split(/\r\n?|\n/);
+    const firstIndex = lines.findIndex((line) => line.trim());
+    const first = firstIndex < 0 ? "" : lines[firstIndex].trim();
+    const rest =
+      firstIndex < 0
+        ? lines
+        : [...lines.slice(0, firstIndex), ...lines.slice(firstIndex + 1)];
+    edit({
+      text: first ?? "",
+      context: [rest.join("\n").trim(), current.current.context.trim()]
+        .filter(Boolean)
+        .join("\n\n"),
+      selectionStart: (first ?? "").length,
+      selectionEnd: (first ?? "").length,
+    });
+  }
+
   return (
     <Dialog
       title="Quick capture"
@@ -436,27 +590,79 @@ function QuickCaptureDialog({
     >
       <form
         className="capture-form compact-capture-form"
-        onSubmit={(event) => event.preventDefault()}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
       >
-        <div className="compact-capture-field">
-          <label htmlFor="capture-input">What did you find?</label>
-          <textarea
-            id="capture-input"
-            ref={input}
-            rows={3}
-            value={draft.text}
+        <div className="compact-capture-type">
+          <label htmlFor="capture-type">Type</label>
+          <select
+            id="capture-type"
+            value={selectedType}
             disabled={Boolean(saving)}
             onChange={(event) =>
-              edit({
-                text: event.target.value,
-                selectionStart: event.target.selectionStart,
-                selectionEnd: event.target.selectionEnd,
-              })
+              changeType(event.target.value as QuickCaptureType)
             }
-          />
+          >
+            {quickCaptureTypes.map((type) => (
+              <option key={type} value={type}>
+                {labels[type]}
+              </option>
+            ))}
+          </select>
         </div>
         <div className="compact-capture-field">
-          <label htmlFor="capture-context">Context (optional)</label>
+          <label htmlFor="capture-input">
+            {selectedType === "task" || selectedType === "quest"
+              ? "Title"
+              : selectedType === "project"
+                ? "Name"
+                : "Text or URL"}
+          </label>
+          {selectedType === "task" ||
+          selectedType === "quest" ||
+          selectedType === "project" ? (
+            <input
+              id="capture-input"
+              ref={input}
+              type="text"
+              value={draft.text.split(/\r\n?|\n/)[0] ?? ""}
+              disabled={Boolean(saving)}
+              onPaste={pasteSingleLineTitle}
+              onChange={(event) =>
+                edit({
+                  text: event.target.value,
+                  selectionStart: event.target.selectionStart ?? 0,
+                  selectionEnd: event.target.selectionEnd ?? 0,
+                })
+              }
+            />
+          ) : (
+            <textarea
+              id="capture-input"
+              ref={textArea}
+              rows={3}
+              value={draft.text}
+              disabled={Boolean(saving)}
+              onChange={(event) =>
+                edit({
+                  text: event.target.value,
+                  selectionStart: event.target.selectionStart,
+                  selectionEnd: event.target.selectionEnd,
+                })
+              }
+            />
+          )}
+        </div>
+        <div className="compact-capture-field">
+          <label htmlFor="capture-context">
+            {selectedType === "task" || selectedType === "quest"
+              ? "Notes (optional)"
+              : selectedType === "project"
+                ? "Description (optional)"
+                : "Context (optional)"}
+          </label>
           <textarea
             id="capture-context"
             rows={2}
@@ -465,6 +671,59 @@ function QuickCaptureDialog({
             onChange={(event) => edit({ context: event.target.value })}
           />
         </div>
+        {(selectedType === "task" || selectedType === "quest") && (
+          <div className="compact-capture-field compact-capture-project">
+            <label htmlFor="capture-project">Project (optional)</label>
+            <select
+              id="capture-project"
+              value={draft.projectId ?? ""}
+              disabled={Boolean(saving) || projectsLoading}
+              onChange={(event) => {
+                const project = projects.find(
+                  (choice) => choice.id === event.target.value,
+                );
+                edit({
+                  projectId: project?.id || undefined,
+                  projectName: project?.name || undefined,
+                });
+              }}
+            >
+              <option value="">No project</option>
+              {draft.projectId &&
+                !availableProjects.some(
+                  (project) => project.id === draft.projectId,
+                ) && (
+                  <option value={draft.projectId}>
+                    {draft.projectName ||
+                      `Selected project (${draft.projectId})`}
+                  </option>
+                )}
+              {availableProjects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+            {projectsLoading && (
+              <span className="form-note">Loading projects…</span>
+            )}
+            {projectsError && (
+              <span className="form-note" role="status">
+                Projects are unavailable.{" "}
+                {draft.projectId
+                  ? "Your selected project stays with this capture."
+                  : "You can save without a project."}{" "}
+                <button
+                  type="button"
+                  className="inline-button"
+                  onClick={() => setProjectRetry((value) => value + 1)}
+                >
+                  Retry
+                </button>
+              </span>
+            )}
+          </div>
+        )}
         {error && (
           <p role="alert" className="form-note">
             {error}
@@ -496,7 +755,8 @@ function QuickCaptureDialog({
                       type="button"
                       className="secondary-button"
                       disabled={
-                        Boolean(saving) || Boolean(draft.text || draft.context)
+                        Boolean(saving) ||
+                        Boolean(draft.text || draft.context || draft.projectId)
                       }
                       onClick={() => restore(item)}
                     >
@@ -523,19 +783,13 @@ function QuickCaptureDialog({
           </details>
         )}
         <div className="compact-capture-actions">
-          {quickCaptureTypes.map((type) => (
-            <button
-              type="button"
-              className={
-                type === preferredType ? "primary-button" : "secondary-button"
-              }
-              key={type}
-              disabled={!draft.text.trim() || Boolean(saving)}
-              onClick={() => void save(type)}
-            >
-              {labels[type]}
-            </button>
-          ))}
+          <button
+            type="submit"
+            className="primary-button"
+            disabled={!draft.text.trim() || Boolean(saving)}
+          >
+            {saving ? `Saving ${labels[saving]}…` : "Save"}
+          </button>
           <button
             type="button"
             className="secondary-button"

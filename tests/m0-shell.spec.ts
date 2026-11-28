@@ -4,7 +4,7 @@ test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
 const routes = [
   ["Quests", "/quests", "Tasks"],
-  ["Crew", "/crew", "Crew camp"],
+  ["Scratch", "/scratch", "Scratch"],
   ["Library", "/library", "Library"],
 ] as const;
 const widths = [320, 393, 768, 1024, 1366, 1440];
@@ -13,6 +13,7 @@ const workspaceRoutes = [
   "/",
   "/quests",
   "/quests/recurrence",
+  "/scratch",
   "/library",
   "/library?view=people",
   "/library/memories",

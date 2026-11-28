@@ -62,13 +62,42 @@ test.describe("production More navigation", () => {
     await expect(more).toBeFocused();
   });
 
-  test("keeps mobile More focused on Review and Search", async ({ page }) => {
+  test("opens Crew from More and keeps Scratch in primary navigation", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(
+      page.getByRole("link", { name: "Crew", exact: true }),
+    ).toHaveCount(0);
+    const scratch = page.getByRole("link", { name: "Scratch", exact: true });
+    await expect(scratch).toHaveAttribute("href", "/scratch");
+    await scratch.click();
+    await expect(scratch).toHaveAttribute("aria-current", "page");
+    await expect(
+      page.getByRole("heading", { name: "Scratch", exact: true }),
+    ).toBeVisible();
+
+    const more = await visibleMoreButton(page);
+    await more.press("Enter");
+    const panel = page.locator(".more-panel:visible");
+    await panel.getByRole("link", { name: "Crew", exact: true }).press("Enter");
+    await expect(page).toHaveURL(/\/crew$/);
+    await expect(panel).toHaveCount(0);
+    await expect(page.locator("header.topbar")).toContainText("Crew");
+    await more.press("Enter");
+    await expect(
+      panel.getByRole("link", { name: "Crew", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+  });
+
+  test("keeps Review, Search, and Crew in mobile More", async ({ page }) => {
     await page.setViewportSize({ width: 393, height: 844 });
     await page.goto("/");
     await page.getByRole("button", { name: "More", exact: true }).click();
     const panel = page.locator(".more-mobile .more-panel:visible");
     await expect(panel.getByRole("link", { name: "Review" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Search" })).toBeVisible();
+    await expect(panel.getByRole("link", { name: "Crew" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Workshop" })).toHaveCount(
       0,
     );

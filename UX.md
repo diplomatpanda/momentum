@@ -4,17 +4,17 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. Use the desktop sidebar or the phone and tablet bottom bar for Hideout, Quests, Crew, Library, Capture, and More. More opens Review and Search. The desktop More menu also opens Workshop and Offline work. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. Use the desktop sidebar or the phone and tablet bottom bar for Hideout, Quests, Scratch, Library, Capture, and More. More opens Review, Search, and Crew. The desktop More menu also opens Workshop and Offline work. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
 `Ctrl/Cmd+K` → universal search; `Esc` closes dialogs; capture accessible from every screen. Capture requires text or a URL, or a title when the Task type is selected. Notes and context are optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path for reversible actions.
 
 ## App-wide design rules
 
-Quick Capture shows text and optional context together. Task, Note, Review,
-Project, and Quest save directly. Keep these actions and Cancel reachable
-while typing. Cancel, Escape, and Back preserve the unfinished draft. Opening
-Capture again restores its text and selection, including after a browser restart
-on the same device.
+Quick Capture starts with a Type picker. A fresh generic capture opens as Scratch.
+Show text and optional context for Scratch, Note, and Review, and a title or name
+plus optional details for Task, Quest, and Project. Tasks and Quests may include a
+project. Keep Save and Cancel reachable while typing. Cancel, Escape, and Back
+preserve the unfinished draft, including its selected type and project.
 
 1. Start with the task. Put the content or control people came for first.
 2. Give each screen a clear focus. Show one record at a time for a sequential decision and use status badges for meaningful states.
@@ -42,6 +42,10 @@ on the same device.
 - Task details show notes, estimate, links, prerequisites, runs, and approval state. The quest detail shows member tasks and progress. A task may have its own project or no project independently of its quest.
 - Agent delegation always displays **actual** capabilities and the execution scope before start.
 - Resume must derive its recap from real project activity; if no evidence exists, say "No previous session yet".
+
+## Scratch
+
+- List active Scratch captures newest first with their titles and optional context. Titles open the existing Library records.
 
 ## Crew
 

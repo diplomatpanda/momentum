@@ -17,9 +17,10 @@ test("Quick Capture keeps recovery actions after success feedback", async ({
     .click();
   const dialog = page.getByRole("dialog", { name: "Quick capture" });
   await dialog
-    .getByRole("textbox", { name: "What did you find?" })
+    .getByLabel("Text or URL")
     .fill(`Synthetic capture with recovery ${crypto.randomUUID()}`);
-  await dialog.getByRole("button", { name: "Note", exact: true }).click();
+  await dialog.getByLabel("Type").selectOption("note");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   const toast = page.locator(".success-toast");
   const receipt = page.getByRole("link", { name: "Open saved item" });
   await expect(toast).toBeVisible();

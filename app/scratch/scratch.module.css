@@ -1,0 +1,39 @@
+.scratch {
+  max-width: 52rem;
+  margin-inline: auto;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  scroll-margin-top: 44px;
+}
+
+.item:target {
+  background: var(--surface);
+}
+
+.item a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.item a:hover {
+  color: var(--plum);
+}
+
+.item p {
+  margin: 0 0 6px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}

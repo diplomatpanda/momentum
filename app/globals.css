@@ -861,6 +861,34 @@ dialog.dialog.compact-capture-dialog {
 .compact-capture-form {
   gap: 8px;
 }
+.compact-capture-type,
+.compact-capture-project {
+  display: grid;
+  gap: 3px;
+}
+.compact-capture-type select,
+.compact-capture-project select {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  color: var(--ink);
+  background: #111327;
+  padding: 8px 9px;
+  font: inherit;
+}
+.compact-capture-project .form-note {
+  font-size: 12px;
+}
+.compact-capture-project .inline-button {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  background: transparent;
+  text-decoration: underline;
+}
 .compact-capture-field {
   display: grid;
   gap: 3px;
@@ -879,7 +907,7 @@ dialog.dialog.compact-capture-dialog {
   bottom: 0;
   z-index: 1;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   padding-block: 4px;
   background: #18182f;
@@ -918,7 +946,11 @@ dialog.dialog.compact-capture-dialog {
 }
 @media (max-width: 480px) {
   .compact-capture-actions {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .compact-capture-actions button:last-child {
+    grid-column: auto;
   }
 }
 .toast.quick-capture-receipts {

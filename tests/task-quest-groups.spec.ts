@@ -12,6 +12,36 @@ test.beforeEach(({ baseURL }) => {
   );
 });
 
+test("replays an existing linked Quest after its project is archived", async ({
+  request,
+}) => {
+  const createdProject = await request.post("/api/projects", {
+    data: { requestId: randomUUID(), name: `Quest replay ${randomUUID()}` },
+  });
+  expect(createdProject.status()).toBe(201);
+  const { project } = await createdProject.json();
+  const data = {
+    requestId: randomUUID(),
+    title: "Prepare the linked capture",
+    projectId: project.id,
+  };
+  const created = await request.post("/api/quest-groups", { data });
+  expect(created.status()).toBe(201);
+  const { quest } = await created.json();
+  const archived = await request.patch(`/api/projects/${project.id}`, {
+    data: { version: project.version, state: "archived" },
+  });
+  expect(archived.ok()).toBe(true);
+
+  const replay = await request.post("/api/quest-groups", { data });
+  expect(replay.status()).toBe(200);
+  expect((await replay.json()).quest.id).toBe(quest.id);
+  const newCapture = await request.post("/api/quest-groups", {
+    data: { ...data, requestId: randomUUID() },
+  });
+  expect(newCapture.status()).toBe(409);
+});
+
 test("groups tasks across projects and derives quest progress", async ({
   page,
   request,
@@ -187,8 +217,9 @@ test("replays a committed task capture after losing the response", async ({
     await page.goto("/");
     await page.getByRole("button", { name: "Capture", exact: true }).click();
     const capture = page.getByRole("dialog", { name: "Quick capture" });
-    await capture.getByLabel("What did you find?").fill(title);
-    await capture.getByRole("button", { name: "Task", exact: true }).click();
+    await capture.getByLabel("Type").selectOption("task");
+    await capture.getByLabel("Title").fill(title);
+    await capture.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
       page.getByText("Queued on this device.", { exact: false }),
     ).toBeVisible();

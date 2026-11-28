@@ -71,8 +71,11 @@ test.describe("M5 durable capture shell", () => {
     await page.route("**/api/library", (route) => route.abort());
     const draft =
       "https://example.test/a?one=1&two=2\nremember this exact line";
-    await page.getByLabel("What did you find?").fill(draft);
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await page
+      .getByRole("combobox", { name: "Type", exact: true })
+      .selectOption("note");
+    await page.locator("#capture-input").fill(draft);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
       page.getByText("Queued on this device", { exact: false }).first(),
     ).toBeVisible();
@@ -113,8 +116,12 @@ test.describe("M5 durable capture shell", () => {
       .getByRole("button", { name: "Capture", exact: true })
       .first()
       .click();
-    await page.getByLabel("What did you find?").fill("a queued draft");
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Quick capture" });
+    await dialog
+      .getByRole("combobox", { name: "Type", exact: true })
+      .selectOption("note");
+    await dialog.locator("#capture-input").fill("a queued draft");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
       page.getByText("Queued on this device", { exact: false }).first(),
     ).toBeVisible();
@@ -210,9 +217,13 @@ test.describe("M5 durable capture shell", () => {
       .getByRole("button", { name: "Capture", exact: true })
       .first()
       .click();
-    await page.getByLabel("What did you find?").fill("warmup");
+    const dialog = page.getByRole("dialog", { name: "Quick capture" });
+    await dialog
+      .getByRole("combobox", { name: "Type", exact: true })
+      .selectOption("note");
+    await dialog.locator("#capture-input").fill("warmup");
     await expect(
-      page.getByRole("button", { name: "Note", exact: true }),
+      dialog.getByRole("button", { name: "Save", exact: true }),
     ).toBeEnabled();
     await page.evaluate(() => navigator.serviceWorker?.ready);
     await page.context().setOffline(true);
@@ -221,12 +232,18 @@ test.describe("M5 durable capture shell", () => {
       page.getByRole("heading", { name: "Offline copies", level: 1 }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Capture", exact: true }).click();
-    await expect(page.getByLabel("What did you find?")).toBeVisible();
+    const offlineDialog = page.getByRole("dialog", { name: "Quick capture" });
+    await expect(offlineDialog.locator("#capture-input")).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Note", exact: true }),
+      offlineDialog.getByRole("button", { name: "Save", exact: true }),
     ).toBeVisible();
-    await page.getByLabel("What did you find?").fill("typed while offline");
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await offlineDialog
+      .getByRole("combobox", { name: "Type", exact: true })
+      .selectOption("note");
+    await offlineDialog.locator("#capture-input").fill("typed while offline");
+    await offlineDialog
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
     );
@@ -254,11 +271,8 @@ test.describe("M5 durable capture shell", () => {
       await expect(
         page
           .getByRole("dialog", { name: "Quick capture" })
-          .getByRole("button", {
-            name: "Task",
-            exact: true,
-          }),
-      ).toBeVisible();
+          .getByRole("combobox", { name: "Type", exact: true }),
+      ).toHaveValue("task");
     } finally {
       await context.setOffline(false);
     }

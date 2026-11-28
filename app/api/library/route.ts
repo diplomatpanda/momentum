@@ -20,6 +20,7 @@ import {
   utf8ByteLength,
 } from "../../../lib/capture-contract";
 import { normalizeTags, TagValidationError } from "../../../lib/tags";
+import { scratchTag } from "../../../lib/library-kinds";
 import {
   isLibraryNoteSubtype,
   type LibraryNoteSubtype,
@@ -101,7 +102,9 @@ async function capture(request: Request) {
     !isItemId(body.requestId) ||
     typeof body.text !== "string" ||
     !body.text.trim() ||
-    (body.kind !== undefined && body.kind !== "Review") ||
+    (body.kind !== undefined &&
+      body.kind !== "Review" &&
+      body.kind !== "Scratch") ||
     (body.tags !== undefined &&
       (!Array.isArray(body.tags) ||
         body.tags.some((tag) => typeof tag !== "string"))) ||
@@ -120,10 +123,14 @@ async function capture(request: Request) {
       { status: 400 },
     );
   try {
+    const scratch = body.kind === "Scratch";
     let tags: string[] | undefined;
-    if (body.tags !== undefined) {
+    if (body.tags !== undefined || scratch) {
       try {
-        tags = normalizeTags(body.tags);
+        tags = normalizeTags([
+          ...(Array.isArray(body.tags) ? body.tags : []),
+          ...(scratch ? [scratchTag] : []),
+        ]);
       } catch (error) {
         if (error instanceof TagValidationError)
           return Response.json({ error: error.message }, { status: 400 });
@@ -164,7 +171,7 @@ async function capture(request: Request) {
       body.kind === "Review"
         ? await captureMovementReview(input)
         : await createContentItem(input);
-    if (!saved)
+    if (!saved || (scratch && !saved.item.tags.includes(scratchTag)))
       return Response.json(
         {
           error:

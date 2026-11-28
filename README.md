@@ -10,7 +10,9 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 ## Try a saved capture
 
-Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture** from navigation, enter text or a URL, and add optional context. Choose **Task**, **Note**, **Review**, **Project**, or **Quest** to save. A standalone URL saved with **Note** becomes a Library link. Each action queues on this device when offline and syncs when Momentum reconnects. The confirmation links to the saved record. Undo for a new Library capture archives it. Open an item in Library to edit or archive it.
+Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, choose a **Type**, fill in its fields, and select **Save**. A new capture defaults to **Scratch**. A standalone URL saved as a **Note** becomes a Library link. Tasks and Quests can be linked to a project. Captures and their selected links queue on this device when offline and sync when Momentum reconnects. The confirmation links to the saved record. Undo for a new Library capture archives it.
+
+**Scratch** lists captures tagged `scratch`, newest first. Choose **Capture → Scratch** for a new item or add the tag to an existing Library item. Open **More → Crew** to reach companions.
 
 ## Search and tag saved items
 
@@ -78,7 +80,7 @@ On the private HTTPS address, open a project or task and choose **Pin for offlin
 
 Open **Quests** to browse the Tasks list grouped by Project and Quest, or switch to **Board**, **Quests**, or **Projects**. The top bar shows the current view. The Tasks toolbar combines the project filter, Board/List switch, and expand or collapse control. Expand a row to reveal its children or details. Use **+** to add a Task to This Week. **×** archives it and removes its direct entry from This Week. Use **Undo** or **Archived tasks** to restore it. Each task and quest can link to its own project. Open a quest to add or remove tasks and see how many are done. Add prerequisites on a task to see what needs to finish first.
 
-Use **Capture → Task** to record a task. The first line supplies the title, and extra lines and optional context become notes. Use **Make task** on a Library item to create a task with a source link.
+Choose **Task** in Capture to record a title, optional notes, and an optional project. When you paste multiple lines into the title, the remaining lines go into Notes. Use **Make task** on a Library item to create a task with a source link.
 
 Use **Edit week** on Hideout to add or reorder Tasks, Quests, and Reviews. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Expand a saved Weekly card to remove it from the week. Expand a companion card to review its proposal or result.
 

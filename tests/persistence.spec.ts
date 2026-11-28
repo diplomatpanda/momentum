@@ -29,14 +29,17 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
     .first()
     .click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("What did you find?").fill(text);
-  await dialog.getByLabel("Context (optional)").fill(context);
+  await dialog
+    .getByRole("combobox", { name: "Type", exact: true })
+    .selectOption("note");
+  await dialog.locator("#capture-input").fill(text);
+  await dialog.locator("#capture-context").fill(context);
   const saved = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
       new URL(response.url()).pathname === "/api/library",
   );
-  await dialog.getByRole("button", { name: "Note", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   const { item } = await (await saved).json();
   await expect(
     page.getByRole("button", { name: "Undo", exact: true }),
@@ -139,8 +142,11 @@ test("replay after a lost Quick Capture response saves one item", async ({
     .first()
     .click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("What did you find?").fill(text);
-  await dialog.getByRole("button", { name: "Note", exact: true }).click();
+  await dialog
+    .getByRole("combobox", { name: "Type", exact: true })
+    .selectOption("note");
+  await dialog.locator("#capture-input").fill(text);
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("status")).toContainText("Queued on this device");
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);

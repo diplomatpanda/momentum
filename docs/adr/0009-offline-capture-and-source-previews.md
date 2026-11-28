@@ -26,8 +26,8 @@ that replacement via the record's origin request ID.
 
 Keep an unfinished ordinary capture on the device across browser restarts.
 Quick Capture recovers the text, optional context, and editing position.
-Closing the sheet keeps the draft. Choosing a capture type hands a version of
-the draft to the idempotent outbox.
+Closing the sheet keeps the draft, its selected type, and any selected project.
+Save hands that version of the draft to the idempotent outbox.
 An acknowledgement clears the submitted version while preserving subsequent
 edits. The share target continues to use its own opaque draft identifier.
 
@@ -66,6 +66,11 @@ use a separate IndexedDB database so existing clients can still open their
 queues. Each request freezes its type and payload before it posts to the
 existing create endpoint. Replay keeps the same request ID and clears only
 the matching draft after acknowledgement.
+
+Project-linked Task and Quest captures use the workspace queue logic in a
+separate IndexedDB database. Earlier tabs issue requests from the legacy stores
+without project IDs. The linked queue freezes the project ID with the content
+and retains the capture for editing if the server rejects the selected project.
 
 Copies belong to one browser and origin. The reader shows the last successful
 check, and a disconnected or failed refresh can leave older data visible.

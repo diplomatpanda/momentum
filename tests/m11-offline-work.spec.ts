@@ -766,10 +766,9 @@ test("keeps capture usable online while a first install cannot prepare offline w
     await expect(
       page.getByRole("dialog", { name: "Quick capture" }),
     ).toBeVisible();
-    await page
-      .getByLabel("What did you find?")
-      .fill("online despite blocked offline");
-    await page.getByRole("button", { name: "Note", exact: true }).click();
+    await page.getByLabel("Text or URL").fill("online despite blocked offline");
+    await page.getByLabel("Type").selectOption("note");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
       page.getByText("Saved to Library", { exact: true }).first(),
     ).toBeVisible();

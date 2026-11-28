@@ -1,7 +1,7 @@
 import { eq, or, and, desc, sql } from "drizzle-orm";
 import { getDb } from "./client";
 import { contentItems, type ContentItem } from "./schema";
-import type { LibraryContentKind } from "../library-kinds";
+import { scratchTag, type LibraryContentKind } from "../library-kinds";
 import {
   libraryNoteSubtype,
   libraryNoteSubtypes,
@@ -243,6 +243,23 @@ export async function listContentItems(
     )
     .orderBy(desc(contentItems.updatedAt));
   return rows.map(projectLibraryNote);
+}
+
+export function listScratchItems() {
+  const { db } = getDb();
+  const { conditions } = libraryMatch({
+    statusFilter: "active",
+    tag: scratchTag,
+  });
+  return db
+    .select({
+      id: contentItems.id,
+      title: contentItems.title,
+      context: contentItems.userComment,
+    })
+    .from(contentItems)
+    .where(and(eq(contentItems.ownerKey, "local"), ...conditions))
+    .orderBy(desc(contentItems.capturedAt), contentItems.id);
 }
 
 /** Search with database-side ranking and a small look-ahead for the cap flag. */

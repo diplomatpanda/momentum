@@ -122,6 +122,13 @@ export async function createQuestGroup(
 ) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${"quest-group-create:" + fields.requestId}, 0))`;
+    // Return the original receipt even if the project was archived after the save.
+    const [existing] = await tx<{ id: string }[]>`
+      SELECT id FROM quest_groups WHERE owner_key = ${OWNER}
+        AND request_id = ${fields.requestId}
+    `;
+    if (existing) return { ...existing, created: false };
     await requireEditableProject(tx, fields.projectId);
     const [group] = await tx<{ id: string }[]>`
       INSERT INTO quest_groups

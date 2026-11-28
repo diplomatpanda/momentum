@@ -14,12 +14,13 @@ test("a queued Review capture keeps its type, opens in Review, and can be undone
   await page.goto("/?capture=review");
   const dialog = page.getByRole("dialog", { name: "Quick capture" });
   await expect(dialog).toBeVisible();
-  await page.getByLabel("What did you find?").fill(title);
+  await page.getByLabel("Type").selectOption("review");
+  await page.getByLabel("Text or URL").fill(title);
   const blockSave = "**/api/library";
   await page.route(blockSave, (route) =>
     route.request().method() === "POST" ? route.abort() : route.continue(),
   );
-  await dialog.getByRole("button", { name: "Review", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(
     page.getByRole("status").filter({ hasText: /Queued on this device/ }),
   ).toBeVisible();

@@ -10,7 +10,7 @@ import {
   Plus,
   Search,
   Sparkles,
-  Users,
+  StickyNote,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -1707,7 +1707,7 @@ function SearchDialog({
 function NavIcon({ name }: { name: string }) {
   const props = { size: 18, strokeWidth: 1.8, "aria-hidden": true as const };
   if (name === "quests") return <BookOpen {...props} />;
-  if (name === "crew") return <Users {...props} />;
+  if (name === "scratch") return <StickyNote {...props} />;
   if (name === "library") return <LibraryIcon {...props} />;
   return <Home {...props} />;
 }
@@ -1715,11 +1715,12 @@ function NavIcon({ name }: { name: string }) {
 const navItems = [
   { href: "/", label: "Hideout", icon: "home" },
   { href: "/quests", label: "Quests", icon: "quests" },
-  { href: "/crew", label: "Crew", icon: "crew" },
+  { href: "/scratch", label: "Scratch", icon: "scratch" },
   { href: "/library", label: "Library", icon: "library" },
 ];
 
 const utilitySections = new Map([
+  ["/crew", "Crew"],
   ["/share", "Capture"],
   ["/runs", "Runs"],
   ["/movement", "Movement"],
@@ -1767,6 +1768,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
     moreTrigger.current?.focus();
   }, []);
   const activePath = pathname.startsWith("/tasks/") ? "/quests" : pathname;
+  const crewActive = pathname === "/crew" || pathname.startsWith("/crew/");
   const section = navItems.find(({ href }) =>
     href === "/"
       ? pathname === "/"
@@ -1831,7 +1833,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
           <div className="more-desktop" data-more-nav>
             <button
               type="button"
-              className="nav-link more-button"
+              className={`nav-link more-button${crewActive ? " active" : ""}`}
               aria-expanded={moreOpen}
               aria-controls={moreOpen ? "more-desktop-destinations" : undefined}
               onClick={(event) => {
@@ -1845,6 +1847,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
             <MoreMenu
               id="more-desktop-destinations"
               mobile={false}
+              crewActive={crewActive}
               open={moreOpen}
               onClose={closeMore}
               onSearch={openSearch}
@@ -1867,7 +1870,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
             <Suspense fallback={<strong>Tasks</strong>}>
               <QuestWorkspaceTitle />
             </Suspense>
-          ) : pathname === "/" ? (
+          ) : pathname === "/" || pathname === "/scratch" ? (
             <h1>{breadcrumb}</h1>
           ) : (
             <strong>
@@ -1909,7 +1912,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
         <div className="more-mobile" data-more-nav>
           <button
             type="button"
-            className="bottom-link"
+            className={`bottom-link${crewActive ? " active" : ""}`}
             aria-expanded={moreOpen}
             aria-controls={moreOpen ? "more-mobile-destinations" : undefined}
             onClick={(event) => {
@@ -1923,6 +1926,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
           <MoreMenu
             id="more-mobile-destinations"
             mobile
+            crewActive={crewActive}
             open={moreOpen}
             onClose={closeMore}
             onSearch={openSearch}
@@ -1937,6 +1941,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
 function MoreMenu({
   id,
   mobile,
+  crewActive,
   open,
   onClose,
   onSearch,
@@ -1944,6 +1949,7 @@ function MoreMenu({
 }: {
   id: string;
   mobile?: boolean;
+  crewActive: boolean;
   open: boolean;
   onClose: () => void;
   onSearch: () => void;
@@ -1969,6 +1975,13 @@ function MoreMenu({
       >
         Search
       </button>
+      <Link
+        href="/crew"
+        aria-current={crewActive ? "page" : undefined}
+        onClick={onClose}
+      >
+        Crew
+      </Link>
       {!mobile && (
         <button
           type="button"
