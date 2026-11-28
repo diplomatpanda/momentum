@@ -75,6 +75,7 @@ export type HideoutWorkItem =
 export type HideoutWork = {
   weekStart: string;
   weekVersion: number;
+  taskProgress: { completed: number; total: number };
   items: HideoutWorkItem[];
   agents: HideoutWorkAgentCard[];
 };

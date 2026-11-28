@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import type { HideoutWork, HideoutWorkItem } from "../lib/hideout-work";
+import { weeklyChangeEvent } from "../lib/weekly-shortlist";
 import type { Task } from "../lib/workspace";
 import { HideoutAgentCard, HideoutWorkCard } from "./hideout-work-card";
 import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
@@ -81,12 +82,14 @@ export function HideoutHome({
     const initial = window.setTimeout(refreshVisible, 0);
     const interval = window.setInterval(refreshVisible, 15_000);
     window.addEventListener("focus", refreshVisible);
+    window.addEventListener(weeklyChangeEvent, refreshVisible);
     document.addEventListener("visibilitychange", refreshVisible);
     return () => {
       request.current?.abort();
       window.clearTimeout(initial);
       window.clearInterval(interval);
       window.removeEventListener("focus", refreshVisible);
+      window.removeEventListener(weeklyChangeEvent, refreshVisible);
       document.removeEventListener("visibilitychange", refreshVisible);
     };
   }, [refresh]);
@@ -127,7 +130,13 @@ export function HideoutHome({
             <h2 ref={weekHeading} id="this-week-heading" tabIndex={-1}>
               This week
             </h2>
-            {work && <p>{formatWeek(work.weekStart)}</p>}
+            {work && (
+              <p>
+                {formatWeek(work.weekStart)} · {work.taskProgress.completed} of{" "}
+                {work.taskProgress.total}{" "}
+                {work.taskProgress.total === 1 ? "task" : "tasks"} complete
+              </p>
+            )}
           </div>
           <button
             type="button"

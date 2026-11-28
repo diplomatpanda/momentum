@@ -53,7 +53,11 @@ export function useCaptureSync(
         if (record.quickCapture) clearQuickCaptureDraft(record.requestId);
         acknowledged.push({
           requestId: record.requestId,
-          receipt: { type: "task", id: task.id },
+          receipt: {
+            type: "task",
+            id: task.id,
+            ...(record.addToThisWeek ? { addToThisWeek: true } : {}),
+          },
         });
       }
     }
@@ -63,7 +67,11 @@ export function useCaptureSync(
         clearQuickCaptureDraft(record.requestId);
         acknowledged.push({
           requestId: record.requestId,
-          receipt: { type: record.type, id: entity.id },
+          receipt: {
+            type: record.type,
+            id: entity.id,
+            ...(record.addToThisWeek ? { addToThisWeek: true } : {}),
+          },
         });
       }
     }

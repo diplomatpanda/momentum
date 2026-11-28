@@ -26,6 +26,7 @@ export type QuickCaptureDraft = {
   selectedType?: QuickCaptureType;
   projectId?: string;
   projectName?: string;
+  addToThisWeek?: boolean;
   submissionType?: QuickCaptureType;
   rejected?: RejectedQuickCapture;
 };
@@ -74,6 +75,7 @@ export function readQuickCaptureDraft(): QuickCaptureDraft | null {
         typeof draft.projectName === "string" && draft.projectName
           ? draft.projectName
           : undefined,
+      ...(draft.addToThisWeek === true ? { addToThisWeek: true } : {}),
       submissionType: quickCaptureTypes.includes(
         draft.submissionType as QuickCaptureType,
       )

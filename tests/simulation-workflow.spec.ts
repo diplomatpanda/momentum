@@ -688,6 +688,9 @@ test.describe("M3 simulation workflow", () => {
       await expect(assign).toBeFocused();
       await assign.click();
       await expect(dialog.getByLabel("Goal")).toHaveValue(fixture.quest.title);
+      await expect(dialog.locator(".simulation-option-banner")).toHaveText(
+        fixture.quest.title,
+      );
       await dialog.getByLabel("Goal").fill("Review this simulated assignment.");
       const picker = dialog.getByRole("combobox", {
         name: "Companion",
@@ -695,12 +698,18 @@ test.describe("M3 simulation workflow", () => {
       });
       await picker.selectOption(companion.id);
       await expect(dialog.getByLabel("Scenario")).toHaveCount(0);
+      await expect(dialog.getByText("Capabilities for this run")).toHaveCount(
+        0,
+      );
       const preview = dialog.getByRole("button", { name: "Review assignment" });
       const previewHeading = dialog.getByRole("heading", {
         name: "Review assignment",
       });
       await preview.press("Enter");
       await expect(previewHeading).toBeFocused();
+      await expect(dialog.getByText("Equipped capabilities")).toHaveCount(0);
+      await expect(dialog.getByText("Allowed for this run")).toHaveCount(0);
+      await expect(dialog.getByText(/Session continuation/)).toHaveCount(0);
       await expect(
         dialog.getByText("Owner review before the quest is done"),
       ).toBeVisible();

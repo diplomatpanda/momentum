@@ -14,6 +14,8 @@ Momentum opens on **Hideout**, including when launched as an installed app. Open
 
 **Scratch** lists captures tagged `scratch`, newest first. Choose **Capture → Scratch** for a new item or add the tag to an existing Library item. Open **More → Crew** to reach companions.
 
+When capturing a Task, choose **Add to This Week** to put it directly on Hideout. Queued tasks join the week in effect when they sync. Hideout shows how many directly listed tasks are complete.
+
 ## Search and tag saved items
 
 Open **More → Search** or press Ctrl/Cmd+K. Library, task, project, and quest results open their saved records. Use filters for type and exact tag, or include archived items. You can search by tag with the main search field empty.

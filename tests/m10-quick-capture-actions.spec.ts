@@ -108,6 +108,11 @@ test("Quick Capture is compact, explicit, and accessible at phone widths", async
   page,
 }) => {
   const dialog = await openQuickCapture(page);
+  const initialSize = await dialog.boundingBox();
+  expect(initialSize?.height).toBe(560);
+  expect(initialSize?.width).toBe(
+    Math.min(500, page.viewportSize()!.width - 16),
+  );
   await expect(
     dialog.getByRole("radio", { name: "Scratch", exact: true }),
   ).toBeChecked();
@@ -136,10 +141,17 @@ test("Quick Capture is compact, explicit, and accessible at phone widths", async
   await expect(dialog.getByLabel("Title")).toBeVisible();
   await expect(dialog.getByLabel("Notes (optional)")).toBeVisible();
   await expect(dialog.getByLabel("Project (optional)")).toBeVisible();
+  await expect(
+    dialog.getByRole("checkbox", { name: "Add to This Week" }),
+  ).not.toBeChecked();
+  expect(await dialog.boundingBox()).toEqual(initialSize);
   await expect(dialog.getByLabel("Text or URL")).toHaveCount(0);
 
   await dialog.getByRole("radio", { name: "Project", exact: true }).check();
   await expect(dialog.getByLabel("Name")).toBeVisible();
+  await expect(
+    dialog.getByRole("checkbox", { name: "Add to This Week" }),
+  ).toHaveCount(0);
   await expect(dialog.getByLabel("Description (optional)")).toBeVisible();
   await expect(dialog.getByLabel("Title")).toHaveCount(0);
 
@@ -149,6 +161,7 @@ test("Quick Capture is compact, explicit, and accessible at phone widths", async
 
   for (const width of [320, 393, 768]) {
     await page.setViewportSize({ width, height: 480 });
+    expect((await dialog.boundingBox())?.height).toBe(464);
     expect(
       await page.evaluate(
         () =>
@@ -241,6 +254,7 @@ test("each Quick Capture action freezes its type and payload", async ({
     if (action === "Task") {
       expect(payload.title).toBe(title);
       expect(payload.notes).toContain("Keep it small");
+      expect(payload.addToThisWeek).toBeUndefined();
     } else if (action === "Project") {
       expect(payload.name).toBe(title);
       expect(payload.description).toContain("Keep it small");
@@ -285,6 +299,9 @@ test("task and quest captures can link an optional project", async ({
     await dialog.getByRole("radio", { name: action, exact: true }).check();
     await dialog.getByLabel("Title").fill(`Linked ${action.toLowerCase()}`);
     await dialog.getByLabel("Project (optional)").selectOption("project-1");
+    if (action === "Task") {
+      await dialog.getByRole("checkbox", { name: "Add to This Week" }).check();
+    }
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect
@@ -292,6 +309,9 @@ test("task and quest captures can link an optional project", async ({
       .toBe(true);
     const write = writes.find(({ action: kind }) => kind === action);
     expect(write?.payload.projectId).toBe("project-1");
+    expect(write?.payload.addToThisWeek).toBe(
+      action === "Task" ? true : undefined,
+    );
   }
 });
 
@@ -311,6 +331,41 @@ test("legacy task and review capture preferences select their type", async ({
       .getByRole("dialog", { name: "Quick capture" })
       .getByRole("radio", { name: "Review", exact: true }),
   ).toBeChecked();
+});
+
+test("a full week preserves the task and accepts saving it without weekly membership", async ({
+  page,
+}) => {
+  const writes: Array<Record<string, unknown>> = [];
+  await page.route("**/api/tasks", async (route) => {
+    const payload = route.request().postDataJSON() as Record<string, unknown>;
+    writes.push(payload);
+    return payload.addToThisWeek
+      ? route.fulfill({ status: 400, json: { error: "This Week is full." } })
+      : route.fulfill({
+          status: 201,
+          json: responseFor("Task", String(payload.requestId)),
+        });
+  });
+  const dialog = await openQuickCapture(page);
+  await dialog.getByRole("radio", { name: "Task", exact: true }).check();
+  await dialog.getByLabel("Title").fill("Plan the next release");
+  const weekly = dialog.getByRole("checkbox", { name: "Add to This Week" });
+  await weekly.check();
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText("This Week is full.");
+  await expect(dialog.getByLabel("Title")).toHaveValue("Plan the next release");
+  await expect(weekly).toBeChecked();
+  await weekly.uncheck();
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await expect(
+    page.getByRole("link", { name: "Open task", exact: true }),
+  ).toBeVisible();
+  expect(writes).toHaveLength(2);
+  expect(writes[1].addToThisWeek).toBeUndefined();
+  expect(writes[1].requestId).not.toBe(writes[0].requestId);
 });
 
 test("linked capture recovery preserves the project and assigns a new request ID", async ({

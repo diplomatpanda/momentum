@@ -11,6 +11,7 @@ export type TaskOutboxRecord = {
   title: string;
   notes?: string;
   quickCapture?: true;
+  addToThisWeek?: true;
   createdAt: number;
   status: TaskOutboxStatus;
   lastError?: string;
@@ -140,6 +141,7 @@ async function send(record: TaskOutboxRecord) {
         requestId: record.requestId,
         title: record.title,
         notes: record.notes,
+        ...(record.addToThisWeek ? { addToThisWeek: true } : {}),
       }),
       signal: AbortSignal.timeout(10_000),
     });
@@ -210,6 +212,7 @@ export async function submitTaskCapture(input: {
   title: string;
   notes?: string;
   quickCapture?: true;
+  addToThisWeek?: true;
 }): Promise<TaskSubmitResult> {
   let request = input;
   let replacedRequestId: string | null = null;
@@ -231,8 +234,12 @@ export async function submitTaskCapture(input: {
     (existing ?? origin)?.status === "rejected"
       ? (existing ?? origin)
       : undefined;
+  const samePayload = (record: TaskOutboxRecord) =>
+    record.title === input.title &&
+    record.notes === input.notes &&
+    record.addToThisWeek === input.addToThisWeek;
   if (rejected && input.quickCapture) {
-    if (rejected.title === input.title && rejected.notes === input.notes)
+    if (samePayload(rejected))
       return {
         status: "rejected",
         message: rejected.lastError ?? "Task could not be saved.",
@@ -248,10 +255,7 @@ export async function submitTaskCapture(input: {
       originRequestId: rejected.requestId,
     };
     replacedRequestId = rejected.requestId;
-  } else if (
-    existing &&
-    (existing.title !== input.title || existing.notes !== input.notes)
-  ) {
+  } else if (existing && !samePayload(existing)) {
     if (existing.status === "rejected") {
       request = {
         ...input,
@@ -262,7 +266,7 @@ export async function submitTaskCapture(input: {
     } else {
       return {
         status: "conflict",
-        message: "This task draft is already queued with different text.",
+        message: "This task draft is already queued with different details.",
         durable: true,
         requestId: existing.requestId,
       };

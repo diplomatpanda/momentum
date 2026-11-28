@@ -143,9 +143,9 @@ test("OpenCode drafts, preserves revisions, and waits for acceptance", async ({
       name: "Assign quest",
       exact: true,
     });
-    await expect(
-      dialog.getByText("OpenCode", { exact: true }).first(),
-    ).toBeVisible();
+    await expect(dialog.locator(".simulation-option-banner")).toHaveText(
+      quest.title,
+    );
     await expect(
       dialog.getByText("Simulated demo", { exact: true }),
     ).toHaveCount(0);
@@ -161,6 +161,9 @@ test("OpenCode drafts, preserves revisions, and waits for acceptance", async ({
     await expect(
       dialog.getByRole("heading", { name: "Review assignment" }),
     ).toBeVisible();
+    await expect(dialog.locator(".simulation-preflight-summary")).toContainText(
+      "OpenCode",
+    );
     await mobile.screenshot({
       path: "output/playwright/m4-live/assignment-mobile.png",
     });

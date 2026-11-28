@@ -3,6 +3,78 @@ import { expect, test } from "@playwright/test";
 import postgres from "postgres";
 import { currentWorkspaceWeek } from "../lib/weekly-shortlist";
 import { isLocalTestTarget } from "./local-test-target";
+import type { HideoutWork } from "../lib/hideout-work";
+
+test("capturing a task updates weekly progress without reloading Hideout", async ({
+  page,
+  request,
+  baseURL,
+}, testInfo) => {
+  const url = process.env.TEST_DATABASE_URL;
+  test.skip(
+    !url || url !== process.env.DATABASE_URL || !isLocalTestTarget(baseURL),
+    "Use a disposable local database.",
+  );
+  const sql = postgres(url!, { max: 1 });
+  const title = `Weekly Capture ${crypto.randomUUID()}`;
+  const snapshot = await request.get("/api/hideout/work?week=current");
+  expect(snapshot.ok()).toBeTruthy();
+  const { taskProgress } = (await snapshot.json()) as HideoutWork;
+  const progressLabel = (completed: number, total: number) =>
+    `${completed} of ${total} ${total === 1 ? "task" : "tasks"} complete`;
+  const heading = page.locator(".hideout-week-heading");
+
+  try {
+    await page.goto("/");
+    await expect(heading).toContainText(
+      progressLabel(taskProgress.completed, taskProgress.total),
+    );
+    await page
+      .getByRole("button", { name: "Capture", exact: true })
+      .first()
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Quick capture" });
+    await dialog.getByRole("radio", { name: "Task", exact: true }).check();
+    await dialog.getByLabel("Title").fill(title);
+    await dialog.getByRole("checkbox", { name: "Add to This Week" }).check();
+    await page.keyboard.press("Escape");
+    await page
+      .getByRole("button", { name: "Capture", exact: true })
+      .first()
+      .click();
+    await expect(
+      dialog.getByRole("checkbox", { name: "Add to This Week" }),
+    ).toBeChecked();
+    if (process.env.MOMENTUM_CAPTURE_SCREENSHOTS === "1") {
+      await dialog.screenshot({
+        path: testInfo.outputPath("capture-this-week.png"),
+      });
+    }
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("link", { name: "Open task" })).toBeVisible();
+    await expect(heading).toContainText(
+      progressLabel(taskProgress.completed, taskProgress.total + 1),
+    );
+    const card = page
+      .locator(".hideout-work-items li")
+      .filter({ hasText: title });
+    await expect(card).toHaveCount(1);
+    await card.getByRole("button", { name: `Mark ${title} done` }).click();
+    await expect(heading).toContainText(
+      progressLabel(taskProgress.completed + 1, taskProgress.total + 1),
+    );
+    if (process.env.MOMENTUM_CAPTURE_SCREENSHOTS === "1") {
+      await page.screenshot({
+        path: testInfo.outputPath("hideout-weekly-progress.png"),
+      });
+    }
+  } finally {
+    await sql`DELETE FROM weekly_quest_memberships WHERE quest_id IN (SELECT id FROM quests WHERE title=${title})`;
+    await sql`DELETE FROM quests WHERE title=${title}`;
+    await sql.end();
+  }
+});
 
 test("works through weekly tasks, a quest, and agent decisions from Hideout", async ({
   page,

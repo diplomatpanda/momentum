@@ -38,6 +38,7 @@ import {
   type QuickCaptureReceipt,
 } from "../lib/quick-capture";
 import type { useCaptureSync } from "./use-capture-sync";
+import { currentWeeklyUrl, weeklyChangeEvent } from "../lib/weekly-shortlist";
 
 const labels: Record<QuickCaptureType, string> = {
   task: "Task",
@@ -89,10 +90,19 @@ function normalizeDraftForType(
 }
 
 function receiptMessage(receipt: QuickCaptureReceipt) {
+  if (receipt.addToThisWeek) return "Task added to This Week";
   if (receipt.type === "note") return "Saved to Library";
   if (receipt.type === "review") return "Added to Review inbox";
   if (receipt.type === "scratch") return "Added to Scratch";
   return `Saved ${receipt.type}`;
+}
+
+async function refreshWeeklyCapture() {
+  const response = await fetch(currentWeeklyUrl, { cache: "no-store" });
+  if (!response.ok) return;
+  const { week } = await response.json();
+  if (week)
+    window.dispatchEvent(new CustomEvent(weeklyChangeEvent, { detail: week }));
 }
 
 function receiptLink({ type, id }: QuickCaptureReceipt) {
@@ -156,6 +166,9 @@ export function QuickCapture({
         ...next,
       ]);
       setQueued(false);
+      if (next.some((receipt) => receipt.addToThisWeek)) {
+        void refreshWeeklyCapture().catch(() => undefined);
+      }
       if (
         next.some(
           ({ libraryVersion, type }) =>
@@ -201,6 +214,9 @@ export function QuickCapture({
             setUndoError(false);
             setQueued(false);
             showNotice(receiptMessage(receipt));
+            if (receipt.addToThisWeek) {
+              void refreshWeeklyCapture().catch(() => undefined);
+            }
             if (
               receipt.libraryVersion === undefined ||
               receipt.type === "scratch"
@@ -364,7 +380,13 @@ function QuickCaptureDialog({
     );
     const rememberSelection = () => {
       const previous = current.current;
-      if (!previous.text && !previous.context && !previous.projectId) return;
+      if (
+        !previous.text &&
+        !previous.context &&
+        !previous.projectId &&
+        !previous.addToThisWeek
+      )
+        return;
       const next = {
         ...previous,
         selectionStart: field.selectionStart ?? 0,
@@ -406,7 +428,7 @@ function QuickCaptureDialog({
     current.current = next;
     setDraft(next);
     setStorageError(
-      !(next.text || next.context || next.projectId
+      !(next.text || next.context || next.projectId || next.addToThisWeek
         ? writeQuickCaptureDraft(next, false, expectedRequestId)
         : clearQuickCaptureDraft(previous.requestId)),
     );
@@ -444,6 +466,7 @@ function QuickCaptureDialog({
       context: failure.context,
       projectId,
       projectName,
+      addToThisWeek: failure.addToThisWeek,
       rejected: {
         requestId: failure.requestId,
         type: failure.type,
@@ -595,193 +618,210 @@ function QuickCaptureDialog({
           void save();
         }}
       >
-        <fieldset className="compact-capture-type" disabled={Boolean(saving)}>
-          <legend>Type</legend>
-          <div className="compact-capture-type-options">
-            {quickCaptureTypes.map((type) => (
-              <label className="compact-capture-type-option" key={type}>
-                <input
-                  type="radio"
-                  name="capture-type"
-                  value={type}
-                  checked={selectedType === type}
-                  onChange={() => changeType(type)}
-                />
-                <span>{labels[type]}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <div className="compact-capture-field">
-          <label htmlFor="capture-input">
-            {selectedType === "task" || selectedType === "quest"
-              ? "Title"
-              : selectedType === "project"
-                ? "Name"
-                : "Text or URL"}
-          </label>
-          {selectedType === "task" ||
-          selectedType === "quest" ||
-          selectedType === "project" ? (
-            <input
-              id="capture-input"
-              ref={input}
-              type="text"
-              value={draft.text.split(/\r\n?|\n/)[0] ?? ""}
-              disabled={Boolean(saving)}
-              onPaste={pasteSingleLineTitle}
-              onChange={(event) =>
-                edit({
-                  text: event.target.value,
-                  selectionStart: event.target.selectionStart ?? 0,
-                  selectionEnd: event.target.selectionEnd ?? 0,
-                })
-              }
-            />
-          ) : (
-            <textarea
-              id="capture-input"
-              ref={textArea}
-              rows={3}
-              value={draft.text}
-              disabled={Boolean(saving)}
-              onChange={(event) =>
-                edit({
-                  text: event.target.value,
-                  selectionStart: event.target.selectionStart,
-                  selectionEnd: event.target.selectionEnd,
-                })
-              }
-            />
-          )}
-        </div>
-        <div className="compact-capture-field">
-          <label htmlFor="capture-context">
-            {selectedType === "task" || selectedType === "quest"
-              ? "Notes (optional)"
-              : selectedType === "project"
-                ? "Description (optional)"
-                : "Context (optional)"}
-          </label>
-          <textarea
-            id="capture-context"
-            rows={2}
-            value={draft.context}
-            disabled={Boolean(saving)}
-            onChange={(event) => edit({ context: event.target.value })}
-          />
-        </div>
-        {(selectedType === "task" || selectedType === "quest") && (
-          <div className="compact-capture-field compact-capture-project">
-            <label htmlFor="capture-project">Project (optional)</label>
-            <select
-              id="capture-project"
-              value={draft.projectId ?? ""}
-              disabled={Boolean(saving) || projectsLoading}
-              onChange={(event) => {
-                const project = projects.find(
-                  (choice) => choice.id === event.target.value,
-                );
-                edit({
-                  projectId: project?.id || undefined,
-                  projectName: project?.name || undefined,
-                });
-              }}
-            >
-              <option value="">No project</option>
-              {draft.projectId &&
-                !availableProjects.some(
-                  (project) => project.id === draft.projectId,
-                ) && (
-                  <option value={draft.projectId}>
-                    {draft.projectName ||
-                      `Selected project (${draft.projectId})`}
-                  </option>
-                )}
-              {availableProjects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
+        <div className="compact-capture-body">
+          <fieldset className="compact-capture-type" disabled={Boolean(saving)}>
+            <legend>Type</legend>
+            <div className="compact-capture-type-options">
+              {quickCaptureTypes.map((type) => (
+                <label className="compact-capture-type-option" key={type}>
+                  <input
+                    type="radio"
+                    name="capture-type"
+                    value={type}
+                    checked={selectedType === type}
+                    onChange={() => changeType(type)}
+                  />
+                  <span>{labels[type]}</span>
+                </label>
               ))}
-            </select>
-            {projectsLoading && (
-              <span className="form-note">Loading projects…</span>
-            )}
-            {projectsError && (
-              <span className="form-note" role="status">
-                Projects are unavailable.{" "}
-                {draft.projectId
-                  ? "Your selected project stays with this capture."
-                  : "You can save without a project."}{" "}
-                <button
-                  type="button"
-                  className="inline-button"
-                  onClick={() => setProjectRetry((value) => value + 1)}
-                >
-                  Retry
-                </button>
-              </span>
+            </div>
+          </fieldset>
+          <div className="compact-capture-field">
+            <label htmlFor="capture-input">
+              {selectedType === "task" || selectedType === "quest"
+                ? "Title"
+                : selectedType === "project"
+                  ? "Name"
+                  : "Text or URL"}
+            </label>
+            {selectedType === "task" ||
+            selectedType === "quest" ||
+            selectedType === "project" ? (
+              <input
+                id="capture-input"
+                ref={input}
+                type="text"
+                value={draft.text.split(/\r\n?|\n/)[0] ?? ""}
+                disabled={Boolean(saving)}
+                onPaste={pasteSingleLineTitle}
+                onChange={(event) =>
+                  edit({
+                    text: event.target.value,
+                    selectionStart: event.target.selectionStart ?? 0,
+                    selectionEnd: event.target.selectionEnd ?? 0,
+                  })
+                }
+              />
+            ) : (
+              <textarea
+                id="capture-input"
+                ref={textArea}
+                rows={3}
+                value={draft.text}
+                disabled={Boolean(saving)}
+                onChange={(event) =>
+                  edit({
+                    text: event.target.value,
+                    selectionStart: event.target.selectionStart,
+                    selectionEnd: event.target.selectionEnd,
+                  })
+                }
+              />
             )}
           </div>
-        )}
-        {error && (
-          <p role="alert" className="form-note">
-            {error}
-          </p>
-        )}
-        {storageError && (
-          <p role="alert" className="form-note">
-            This browser could not keep the draft on this device.
-          </p>
-        )}
-        {queue.length > 0 && (
-          <details className="compact-capture-recovery">
-            <summary>
-              {queue.some((item) => item.status !== "pending")
-                ? "Captures that need attention"
-                : "Queued captures"}{" "}
-              ({queue.length})
-            </summary>
-            <ul>
-              {queue.map((item) => (
-                <li key={item.type + item.requestId}>
-                  <strong>
-                    {labels[item.type]} ·{" "}
-                    {item.text.split(/\r?\n/)[0].slice(0, 96)}
-                  </strong>
-                  <p>{item.message}</p>
-                  {item.status === "rejected" ? (
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      disabled={
-                        Boolean(saving) ||
-                        Boolean(draft.text || draft.context || draft.projectId)
-                      }
-                      onClick={() => restore(item)}
-                    >
-                      Edit draft
-                    </button>
-                  ) : (
-                    (item.status === "pending" ||
-                      item.type === "task" ||
-                      item.type === "note" ||
-                      item.type === "review") && (
+          <div className="compact-capture-field">
+            <label htmlFor="capture-context">
+              {selectedType === "task" || selectedType === "quest"
+                ? "Notes (optional)"
+                : selectedType === "project"
+                  ? "Description (optional)"
+                  : "Context (optional)"}
+            </label>
+            <textarea
+              id="capture-context"
+              rows={2}
+              value={draft.context}
+              disabled={Boolean(saving)}
+              onChange={(event) => edit({ context: event.target.value })}
+            />
+          </div>
+          {(selectedType === "task" || selectedType === "quest") && (
+            <div className="compact-capture-field compact-capture-project">
+              <label htmlFor="capture-project">Project (optional)</label>
+              <select
+                id="capture-project"
+                value={draft.projectId ?? ""}
+                disabled={Boolean(saving) || projectsLoading}
+                onChange={(event) => {
+                  const project = projects.find(
+                    (choice) => choice.id === event.target.value,
+                  );
+                  edit({
+                    projectId: project?.id || undefined,
+                    projectName: project?.name || undefined,
+                  });
+                }}
+              >
+                <option value="">No project</option>
+                {draft.projectId &&
+                  !availableProjects.some(
+                    (project) => project.id === draft.projectId,
+                  ) && (
+                    <option value={draft.projectId}>
+                      {draft.projectName ||
+                        `Selected project (${draft.projectId})`}
+                    </option>
+                  )}
+                {availableProjects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+              {projectsLoading && (
+                <span className="form-note">Loading projects…</span>
+              )}
+              {projectsError && (
+                <span className="form-note" role="status">
+                  Projects are unavailable.{" "}
+                  {draft.projectId
+                    ? "Your selected project stays with this capture."
+                    : "You can save without a project."}{" "}
+                  <button
+                    type="button"
+                    className="inline-button"
+                    onClick={() => setProjectRetry((value) => value + 1)}
+                  >
+                    Retry
+                  </button>
+                </span>
+              )}
+            </div>
+          )}
+          {selectedType === "task" && (
+            <label className="compact-capture-week">
+              <input
+                type="checkbox"
+                checked={draft.addToThisWeek === true}
+                disabled={Boolean(saving)}
+                onChange={(event) =>
+                  edit({ addToThisWeek: event.target.checked || undefined })
+                }
+              />
+              Add to This Week
+            </label>
+          )}
+          {error && (
+            <p role="alert" className="form-note">
+              {error}
+            </p>
+          )}
+          {storageError && (
+            <p role="alert" className="form-note">
+              This browser could not keep the draft on this device.
+            </p>
+          )}
+          {queue.length > 0 && (
+            <details className="compact-capture-recovery">
+              <summary>
+                {queue.some((item) => item.status !== "pending")
+                  ? "Captures that need attention"
+                  : "Queued captures"}{" "}
+                ({queue.length})
+              </summary>
+              <ul>
+                {queue.map((item) => (
+                  <li key={item.type + item.requestId}>
+                    <strong>
+                      {labels[item.type]} ·{" "}
+                      {item.text.split(/\r?\n/)[0].slice(0, 96)}
+                    </strong>
+                    <p>{item.message}</p>
+                    {item.status === "rejected" ? (
                       <button
                         type="button"
                         className="secondary-button"
-                        disabled={retrying || Boolean(saving)}
-                        onClick={() => void retry(item)}
+                        disabled={
+                          Boolean(saving) ||
+                          Boolean(
+                            draft.text || draft.context || draft.projectId,
+                          )
+                        }
+                        onClick={() => restore(item)}
                       >
-                        Retry sync
+                        Edit draft
                       </button>
-                    )
-                  )}
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
+                    ) : (
+                      (item.status === "pending" ||
+                        item.type === "task" ||
+                        item.type === "note" ||
+                        item.type === "review") && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={retrying || Boolean(saving)}
+                          onClick={() => void retry(item)}
+                        >
+                          Retry sync
+                        </button>
+                      )
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
         <div className="compact-capture-actions">
           <button
             type="submit"
