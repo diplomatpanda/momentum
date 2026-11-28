@@ -1467,21 +1467,24 @@ async function restoreSnapshot(tx, table, id, snapshot) {
   if (!snapshot || typeof snapshot !== "object")
     fail("missing-before-snapshot");
   const available = await columns(tx, table);
-  const fields = Object.entries(snapshot).filter(
-    ([key, value]) =>
-      key !== "id" &&
-      key !== "owner_key" &&
-      available.has(key) &&
-      value !== undefined,
-  );
-  if (!fields.length) return;
-  const assignments = fields
-    .map(([key], index) => `"${key.replaceAll('"', '""')}"=$${index + 1}`)
+  const restoredColumns = Object.keys(snapshot)
+    .filter((key) => key !== "id" && key !== "owner_key" && available.has(key))
+    .map((key) => `"${key.replaceAll('"', '""')}"`);
+  if (!restoredColumns.length) fail("missing-snapshot-columns");
+  const tableName = `"${table.replaceAll('"', '""')}"`;
+  const assignments = restoredColumns
+    .map((column) => `${column}=snapshot_row.${column}`)
     .join(", ");
+  // PostgreSQL decodes the saved composite record so native column values
+  // retain their precision instead of passing through JavaScript Date.
   await tx.unsafe(
-    `UPDATE "${table.replaceAll('"', '""')}" SET ${assignments} WHERE id=$${fields.length + 1} AND owner_key='local'`,
-    [...fields.map(([, value]) => value), id],
+    `UPDATE ${tableName} AS destination SET ${assignments}
+     FROM jsonb_populate_record(NULL::${tableName}, $1::text::jsonb) AS snapshot_row
+     WHERE destination.id=$2 AND destination.owner_key='local'`,
+    [JSON.stringify(snapshot), id],
   );
+  if (canonicalJson(await readRow(tx, table, id)) !== canonicalJson(snapshot))
+    fail("rollback-snapshot-mismatch");
 }
 
 /** Revert only records that still match this batch's after-snapshot. */

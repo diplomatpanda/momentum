@@ -119,8 +119,17 @@ test(
     await migrate(sql);
     const area = randomUUID(),
       parent = randomUUID(),
-      project = destinationId("project", "project:shared");
-    await sql`INSERT INTO projects(id,request_id,name,description,state,created_at,updated_at) VALUES (${project},${randomUUID()},'Shared','','idea',now(),now())`;
+      project = destinationId("project", "project:shared"),
+      note = randomUUID();
+    const originalTimestamp = "2026-11-27T07:08:09.123456Z";
+    await sql`INSERT INTO projects(id,request_id,name,description,state,created_at,updated_at) VALUES (${project},${randomUUID()},'Shared','','idea',${originalTimestamp}::text::timestamptz,${originalTimestamp}::text::timestamptz)`;
+    await sql`INSERT INTO content_items(id,request_id,kind,title,body,status,tags,captured_at,created_at,updated_at) VALUES (${note},${randomUUID()},'Note','Shared','shared','active',ARRAY['owner-tag'],${originalTimestamp}::text::timestamptz,${originalTimestamp}::text::timestamptz,${originalTimestamp}::text::timestamptz)`;
+    const [before] = await sql`
+      SELECT (SELECT to_jsonb(p) FROM projects p WHERE p.id=${project}) AS project,
+             (SELECT to_jsonb(c) FROM content_items c WHERE c.id=${note}) AS note
+    `;
+    assert.match(before.project.created_at, /\.123456/);
+    assert.match(before.note.captured_at, /\.123456/);
     const body = Buffer.from("shared");
     const snapshot = path.join(tmpdir(), `momentum-hq-reuse-${randomUUID()}`);
     await mkdir(snapshot, { recursive: true });
@@ -169,6 +178,15 @@ test(
             areaSourceKey: "area:other",
           },
         },
+        {
+          sourceKey: "note:shared",
+          sourcePath: "shared.md",
+          sourceChecksum: sha(body),
+          entryKind: "note",
+          decision: "reuse",
+          destinationId: note,
+          mapping: { tags: ["subtype:tool"] },
+        },
       ],
     });
     const result = await applyHqMigration(sql, plan, { snapshot });
@@ -197,13 +215,11 @@ test(
       (await rollbackHqMigration(sql, result.batchId)).mode,
       "rolled-back",
     );
-    const [restored] =
-      await sql`SELECT name,parent_project_id,area_id FROM projects WHERE id=${project}`;
-    assert.deepEqual(restored, {
-      name: "Shared",
-      parent_project_id: null,
-      area_id: null,
-    });
+    const [restored] = await sql`
+      SELECT (SELECT to_jsonb(p) FROM projects p WHERE p.id=${project}) AS project,
+             (SELECT to_jsonb(c) FROM content_items c WHERE c.id=${note}) AS note
+    `;
+    assert.deepEqual(restored, before);
     assert.equal(
       (await sql`SELECT id FROM projects WHERE id=${parent}`).length,
       0,
