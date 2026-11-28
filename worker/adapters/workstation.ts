@@ -18,6 +18,7 @@ import {
   type ExecutionSession,
   type HarnessAdapter,
 } from "./contract";
+import { renderQuestAssignmentPromptParts } from "../../lib/prompt-template";
 
 export class WorkstationAdapter implements HarnessAdapter {
   constructor(
@@ -88,6 +89,14 @@ export class WorkstationAdapter implements HarnessAdapter {
       );
     await control.authorize();
     control.signal.throwIfAborted();
+    const assignmentPromptParts = scope.assignmentPrompt
+      ? renderQuestAssignmentPromptParts(scope.assignmentPrompt.body, {
+          quest_title: scope.questTitle,
+          goal: scope.goal,
+          companion_name: companion.name,
+          companion_role: companion.role,
+        })
+      : undefined;
     const snapshot = {
       companion,
       goal: scope.goal,
@@ -102,6 +111,7 @@ export class WorkstationAdapter implements HarnessAdapter {
             body: scope.priorArtifact.body,
           }
         : undefined,
+      assignmentPromptParts,
     };
     if (Buffer.byteLength(JSON.stringify(snapshot)) > 48_000) {
       throw new HarnessFailure(

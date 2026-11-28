@@ -268,6 +268,9 @@ export async function supportsBundleMigrations(source) {
   // 0056 remain restorable; the destination migration supplies the Go default
   // for companions that have no recorded preference.
   if (isPreCompanionHarnessMigrationSet(source, expected)) return true;
+  // Editable assignment prompts are configuration-only. A bundle recorded
+  // before 0057 remains valid and keeps the destination's saved configuration.
+  if (isPreAgentPromptsMigrationSet(source, expected)) return true;
   // The task/quest migration suffix is additive to the portable recovery
   // contract. A bundle written before it remains valid against a newer
   // database after the destination has applied the suffix.
@@ -323,6 +326,14 @@ function isPreCompanionHarnessMigrationSet(source, expected) {
     companionHarnessIndex !== -1 &&
     canonicalJson(source) ===
       canonicalJson(expected.slice(0, companionHarnessIndex))
+  );
+}
+
+function isPreAgentPromptsMigrationSet(source, expected) {
+  const promptIndex = expected.indexOf("0057_agent_prompts");
+  return (
+    promptIndex !== -1 &&
+    canonicalJson(source) === canonicalJson(expected.slice(0, promptIndex))
   );
 }
 
@@ -495,6 +506,7 @@ export async function validateSelectedBundle(bundleDirectory) {
     if (
       canonicalJson(manifest.sourceMigrations) !== canonicalJson(expected) &&
       !isPreCompanionHarnessMigrationSet(manifest.sourceMigrations, expected) &&
+      !isPreAgentPromptsMigrationSet(manifest.sourceMigrations, expected) &&
       !(await isPreMovementMigrationSet(manifest.sourceMigrations))
     )
       throw new Error(

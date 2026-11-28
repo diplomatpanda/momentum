@@ -25,6 +25,7 @@ export const HQ_MIGRATIONS = Object.freeze([
 export const TASK_ARCHIVE_MIGRATION = "0054_task_archive";
 export const WEEKLY_ROLLOVER_MIGRATION = "0055_weekly_rollover";
 export const COMPANION_HARNESS_MIGRATION = "0056_companion_default_harness";
+export const AGENT_PROMPTS_MIGRATION = "0057_agent_prompts";
 export const MOVEMENT_REVIEW_TABLES = Object.freeze([
   "movement_review_action_receipts",
   "movement_review_assistant_turns",
@@ -50,10 +51,15 @@ export function splitReviewedImportMigrations(migrations) {
   const taskSuffix = hasProjectResumeIntent
     ? migrations.slice(projectResumeIndex + 1)
     : [];
-  const hasCompanionHarness = taskSuffix.at(-1) === COMPANION_HARNESS_MIGRATION;
-  const suffixBeforeCompanion = hasCompanionHarness
+  const hasAgentPrompts = taskSuffix.at(-1) === AGENT_PROMPTS_MIGRATION;
+  const suffixBeforePrompts = hasAgentPrompts
     ? taskSuffix.slice(0, -1)
     : taskSuffix;
+  const hasCompanionHarness =
+    suffixBeforePrompts.at(-1) === COMPANION_HARNESS_MIGRATION;
+  const suffixBeforeCompanion = hasCompanionHarness
+    ? suffixBeforePrompts.slice(0, -1)
+    : suffixBeforePrompts;
   const hasWeeklyRollover =
     suffixBeforeCompanion.at(-1) === WEEKLY_ROLLOVER_MIGRATION;
   const hasTaskArchive =
@@ -62,7 +68,8 @@ export function splitReviewedImportMigrations(migrations) {
   const trailingMigrationCount =
     (hasTaskArchive ? 1 : 0) +
     (hasWeeklyRollover ? 1 : 0) +
-    (hasCompanionHarness ? 1 : 0);
+    (hasCompanionHarness ? 1 : 0) +
+    (hasAgentPrompts ? 1 : 0);
   const hqSuffix = taskSuffix.slice(
     TASK_MIGRATIONS.length,
     trailingMigrationCount ? -trailingMigrationCount : undefined,
@@ -72,6 +79,7 @@ export function splitReviewedImportMigrations(migrations) {
     hasProjectResumeIntent &&
     taskSuffix.length > 0 &&
     ((hasCompanionHarness && !hasWeeklyRollover) ||
+      (hasAgentPrompts && !hasCompanionHarness) ||
       (hasWeeklyRollover && !hasTaskArchive) ||
       (hasTaskArchive && !hasHqMigration) ||
       taskSuffix.length < TASK_MIGRATIONS.length ||
@@ -112,5 +120,6 @@ export function splitReviewedImportMigrations(migrations) {
     ...(hasTaskArchive && { taskArchive: true }),
     ...(hasWeeklyRollover && { weeklyRollover: true }),
     ...(hasCompanionHarness && { companionHarness: true }),
+    ...(hasAgentPrompts && { agentPrompts: true }),
   };
 }

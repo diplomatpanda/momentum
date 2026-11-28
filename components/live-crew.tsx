@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Avatar } from "./art";
+import { useCamp } from "./camp";
 import type { AgentProfile } from "../lib/crew";
 import { runStatusLabel } from "../lib/runs";
 
 export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
+  const { openWorkshop } = useCamp();
   const [agents, setAgents] = useState(initialAgents);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +57,18 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
             Recruit the companions you want nearby.
           </p>
         </div>
+        <nav className="crew-tools" aria-label="Crew tools">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={openWorkshop}
+          >
+            Workshop
+          </button>
+          <Link className="secondary-button" href="/prompts">
+            Prompts
+          </Link>
+        </nav>
       </div>
       {error && (
         <p className="inline-error" role="alert">

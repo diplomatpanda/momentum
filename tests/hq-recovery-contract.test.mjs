@@ -60,6 +60,16 @@ test("current HQ migration suffix is accepted while incomplete suffixes fail clo
     ]).weeklyRollover,
     true,
   );
+  assert.equal(
+    splitReviewedImportMigrations([
+      ...prior,
+      "0054_task_archive",
+      "0055_weekly_rollover",
+      "0056_companion_default_harness",
+      "0057_agent_prompts",
+    ]).agentPrompts,
+    true,
+  );
   assert.throws(
     () =>
       splitReviewedImportMigrations([

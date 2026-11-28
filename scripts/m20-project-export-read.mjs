@@ -246,7 +246,13 @@ function attemptRecord(row, runEvents) {
     adapterId: row.adapter_id,
     model: row.model,
     harnessVersion: row.harness_version,
-    scope: row.scope,
+    scope: Object.hasOwn(row.scope ?? {}, "assignmentPrompt")
+      ? Object.fromEntries(
+          Object.entries(row.scope).filter(
+            ([key]) => key !== "assignmentPrompt",
+          ),
+        )
+      : row.scope,
     reviewDecisions,
     version: row.version,
     createdAt: iso(row.created_at),
@@ -395,6 +401,7 @@ const SUPPORTED_SOURCE_MIGRATIONS = new Set([
   "0054_task_archive",
   "0055_weekly_rollover",
   "0056_companion_default_harness",
+  "0057_agent_prompts",
 ]);
 
 async function sourceRevision(tx) {

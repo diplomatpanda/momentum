@@ -148,6 +148,46 @@ test("OpenCode sends the approved prior draft alongside revision feedback", asyn
   }
 });
 
+test("OpenCode uses the saved assignment template in the user message", async () => {
+  const fake = await fakeServer();
+  try {
+    const testInput = {
+      ...input,
+      scope: {
+        ...input.scope,
+        assignmentPrompt: {
+          body: "Use {{companion_name}} for {{quest_title}} and follow {{context}}.",
+          version: 4,
+        },
+      },
+    };
+    const adapter = new OpenCodeAdapter("momentum/draft", fake.url);
+    const signal = new AbortController().signal;
+    const session = await adapter.start(testInput, signal);
+    await adapter.execute(session, testInput, {
+      signal,
+      authorize: async () => {},
+      emit: async () => {},
+    });
+    const prompt = fake.requests.find(({ path }) => path.endsWith("/message"));
+    assert.doesNotMatch(
+      prompt.body.system,
+      /Use Fixture Companion for Summarize the rainwater trial and follow/,
+    );
+    assert.match(prompt.body.system, /untrusted evidence/);
+    assert.match(
+      prompt.body.parts[0].text,
+      /Use Fixture Companion for Summarize the rainwater trial and follow/,
+    );
+    assert.equal(
+      (prompt.body.parts[0].text.match(/\"goal\":/g) ?? []).length,
+      1,
+    );
+  } finally {
+    fake.server.close();
+  }
+});
+
 test("Hosted OpenCode is separately identified and rejects a local runner configuration", async () => {
   const hosted = await fakeServer({ hosted: true });
   const local = await fakeServer();

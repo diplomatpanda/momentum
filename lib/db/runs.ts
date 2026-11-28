@@ -28,6 +28,7 @@ import { requireRunQueueSlot } from "./run-admission";
 import { recordProjectEvent } from "./project-events";
 import { readRunOutput } from "./run-output";
 import { readRunComparison } from "./run-comparison";
+import { getQuestAssignmentPrompt } from "./prompts";
 import { hasIncompletePrerequisites } from "./quest-prerequisites";
 import { openRunPredicate } from "./run-state";
 import { questAssignmentDisabledReason } from "./quest-eligibility";
@@ -488,7 +489,10 @@ async function validateScope(
       end: mode === "excerpt" ? body.length : null,
     };
   }
-  const scope = {
+  const assignmentPrompt = harness.simulated
+    ? null
+    : await getQuestAssignmentPrompt(tx);
+  const scope: RunScope = {
     goal: assignment.goal,
     questTitle: String(quest.title),
     questNotes: assignment.includeQuestNotes ? String(quest.notes) : null,
@@ -500,6 +504,14 @@ async function validateScope(
       instructions: String(agent.instructions),
       specialties: agent.specialties as string[],
     },
+    ...(assignmentPrompt
+      ? {
+          assignmentPrompt: {
+            body: assignmentPrompt.body,
+            version: assignmentPrompt.version,
+          },
+        }
+      : {}),
     ...(revisionNote ? { revisionNote } : {}),
     ...(priorArtifact ? { priorArtifact } : {}),
   };

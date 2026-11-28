@@ -1006,6 +1006,7 @@ export async function assertDisposableDestination(
     taskArchive: hasTaskArchive,
     weeklyRollover: hasWeeklyRollover,
     companionHarness: hasCompanionHarness,
+    agentPrompts: hasAgentPrompts,
   } = splitReviewedImportMigrations(migrationLedger);
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
@@ -1024,7 +1025,8 @@ export async function assertDisposableDestination(
         const trailing =
           (hasTaskArchive ? 1 : 0) +
           (hasWeeklyRollover ? 1 : 0) +
-          (hasCompanionHarness ? 1 : 0);
+          (hasCompanionHarness ? 1 : 0) +
+          (hasAgentPrompts ? 1 : 0);
         return trailing
           ? migrationLedger.slice(-HQ_MIGRATIONS.length - trailing, -trailing)
           : migrationLedger.slice(-HQ_MIGRATIONS.length);
@@ -1253,6 +1255,7 @@ export async function assertDisposableDestination(
     ...(hasTaskPlanningSchema ? ["quest_groups"] : []),
     ...(hasHqSchema ? HQ_PUBLIC_TABLES : []),
     ...(hasWeeklyRollover ? ["weekly_rollover_receipts"] : []),
+    ...(hasAgentPrompts ? ["agent_prompts"] : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(

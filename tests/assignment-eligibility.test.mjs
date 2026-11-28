@@ -18,6 +18,8 @@ async function importDal(databaseUrl) {
   try {
     return {
       crew: await jiti.import("../lib/db/crew.ts"),
+      harness: await jiti.import("../lib/harness.ts"),
+      prompts: await jiti.import("../lib/db/prompts.ts"),
       runs: await jiti.import("../lib/db/runs.ts"),
       workspace: await jiti.import("../lib/db/workspace.ts"),
       restore() {
@@ -229,4 +231,92 @@ test(
       },
     );
   },
+);
+
+test(
+  "live quest confirmations bind the prompt version and preserve the queued snapshot",
+  { skip: !canUseDatabase, timeout: 90_000 },
+  () =>
+    withDisposableDatabase(
+      "momentum_assignment_prompt",
+      async ({ sql, url }) => {
+        const loaded = await importDal(url);
+        try {
+          const {
+            getQuestAssignmentPrompt,
+            updateQuestAssignmentPrompt,
+            resetQuestAssignmentPrompt,
+          } = loaded.prompts;
+          const { getRunPreflight, assignSimulation } = loaded.runs;
+          const [agent] =
+            await sql`UPDATE agents SET enabled=true WHERE template_id='scout' RETURNING id,version`;
+          await sql`INSERT INTO agent_grants(agent_id, capability_id, enabled)
+        VALUES (${agent.id}, 'write_draft', true)
+        ON CONFLICT (agent_id, capability_id) DO UPDATE SET enabled=true`;
+          const harness = {
+            ...loaded.harness.OPENCODE_HARNESS,
+            available: true,
+          };
+          await sql`INSERT INTO worker_heartbeat(id, checked_at, harnesses)
+        VALUES (1, now() + interval '30 seconds', ${sql.json([harness])})`;
+          const [quest] =
+            await sql`INSERT INTO quests(id, request_id, title, status, created_at, updated_at)
+        VALUES (${randomUUID()}, ${randomUUID()}, 'Prompt snapshot fixture', 'ready', now(), now())
+        RETURNING id,version`;
+          const assignment = {
+            requestId: randomUUID(),
+            questVersion: quest.version,
+            agentId: agent.id,
+            agentVersion: agent.version,
+            harnessId: harness.id,
+            goal: "Create a short fixture draft.",
+            includeQuestNotes: false,
+            items: [],
+            capabilityIds: ["write_draft"],
+            scenario: "draft",
+          };
+          const preview = (change) =>
+            getRunPreflight(quest.id, {
+              action: { action: "assign" },
+              assignment: { ...assignment, ...change },
+            });
+          const first = await preview();
+          const original = await getQuestAssignmentPrompt();
+          assert.deepEqual(first.scope.assignmentPrompt, {
+            body: original.body,
+            version: original.version,
+          });
+          assert.equal(
+            (await preview({ harnessId: "mock" })).scope.assignmentPrompt,
+            undefined,
+          );
+          const latest = await updateQuestAssignmentPrompt({
+            version: original.version,
+            body: "Use a numbered list for {{quest_title}}.\n\n{{context}}",
+          });
+          await assert.rejects(
+            assignSimulation(quest.id, {
+              ...assignment,
+              preflightFingerprint: first.fingerprint,
+            }),
+            (error) => error.status === 409,
+          );
+          const confirmed = await preview();
+          assert.notEqual(confirmed.fingerprint, first.fingerprint);
+          const { run } = await assignSimulation(quest.id, {
+            ...assignment,
+            preflightFingerprint: confirmed.fingerprint,
+          });
+          await resetQuestAssignmentPrompt({ version: latest.version });
+          const [queued] =
+            await sql`SELECT scope FROM agent_runs WHERE id=${run.id}`;
+          assert.deepEqual(queued.scope.assignmentPrompt, {
+            body: latest.body,
+            version: latest.version,
+          });
+        } finally {
+          loaded.restore();
+        }
+      },
+    ),
 );
