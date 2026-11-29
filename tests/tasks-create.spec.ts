@@ -35,9 +35,10 @@ test("creates standalone, project, and quest tasks from the Tasks hierarchy", as
 
   await page.goto("/tasks");
   const tree = page.getByRole("region", { name: "Tasks hierarchy" });
-  const form = page.getByRole("dialog", { name: "New task", exact: true });
-  const titleField = form.getByRole("textbox", { name: "Task title" });
-  const newTask = page.getByRole("button", { name: "New task", exact: true });
+  const newTask = page.getByRole("button", {
+    name: "Create item",
+    exact: true,
+  });
   const projectAdd = tree.getByRole("button", {
     name: `Add task to ${projectName}`,
   });
@@ -69,7 +70,14 @@ test("creates standalone, project, and quest tasks from the Tasks hierarchy", as
     },
   ]) {
     await button.click();
-    await expect(titleField).toBeFocused();
+    const form = page.getByRole("dialog", {
+      name: scope ? "New task" : "Create item",
+      exact: true,
+    });
+    const titleField = form.getByRole("textbox", { name: "Task title" });
+    await expect(
+      scope ? titleField : form.getByRole("combobox", { name: "Type" }),
+    ).toBeFocused();
     if (scope) await expect(form).toContainText(`Add to ${scope}`);
     await titleField.fill(title);
     await form.getByLabel("Notes (optional)").fill("Details to keep.");
@@ -126,4 +134,100 @@ test("creates standalone, project, and quest tasks from the Tasks hierarchy", as
   await expect(
     tree.getByRole("button", { name: `Nested ${suffix}`, exact: true }),
   ).toBeVisible();
+});
+
+test("creates each item type from the rail and hides only branches without task descendants", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) ||
+      !process.env.TEST_DATABASE_URL ||
+      process.env.DATABASE_URL !== process.env.TEST_DATABASE_URL,
+    "Use a disposable workspace.",
+  );
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const areaName = `Rail area ${suffix}`;
+  const projectName = `Rail project ${suffix}`;
+  const childName = `Rail child ${suffix}`;
+  const questTitle = `Rail quest ${suffix}`;
+  const taskTitle = `Rail task ${suffix}`;
+  await page.goto("/tasks");
+  const rail = page.getByRole("group", { name: "Task actions", exact: true });
+  const add = rail.getByRole("button", { name: "Create item" });
+  const hide = rail.getByRole("button", { name: "Hide empty parents" });
+  const tree = page.getByRole("region", { name: "Tasks hierarchy" });
+  const dialog = page.getByRole("dialog", { name: "Create item", exact: true });
+
+  async function create(
+    type: "area" | "project" | "quest" | "task",
+    title: string,
+    parent?: string,
+  ) {
+    await add.click();
+    await dialog.getByRole("combobox", { name: "Type" }).selectOption(type);
+    const fieldLabel =
+      type === "area" || type === "project"
+        ? "Name"
+        : type === "quest"
+          ? "Quest title"
+          : "Task title";
+    await dialog
+      .getByRole("textbox", { name: fieldLabel, exact: true })
+      .fill(title);
+    const parentControl = dialog.getByRole("combobox", {
+      name: "Parent",
+      exact: true,
+    });
+    if (type === "area") await expect(parentControl).toHaveCount(0);
+    if (parent) await parentControl.selectOption(parent);
+    const endpoint = type === "quest" ? "/api/quest-groups" : `/api/${type}s`;
+    const response = page.waitForResponse(
+      (reply) =>
+        new URL(reply.url()).pathname === endpoint &&
+        reply.request().method() === "POST",
+    );
+    await dialog
+      .getByRole("button", { name: `Create ${type}`, exact: true })
+      .click();
+    const saved = await response;
+    expect(saved.status()).toBe(201);
+    await expect(dialog).toBeHidden();
+    await expect(add).toBeFocused();
+    return (await saved.json())[type];
+  }
+
+  const area = await create("area", areaName);
+  const project = await create("project", projectName, `area:${area.id}`);
+  expect(project.directAreaId).toBe(area.id);
+  const child = await create("project", childName, `project:${project.id}`);
+  expect(child.parentProjectId).toBe(project.id);
+  const quest = await create("quest", questTitle, `project:${child.id}`);
+  await expect(
+    tree.getByRole("button", { name: `${questTitle} 0 tasks`, exact: true }),
+  ).toBeVisible();
+  await hide.click();
+  await expect(hide).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    tree.getByRole("button", { name: `${areaName} 0 tasks`, exact: true }),
+  ).toHaveCount(0);
+
+  const task = await create("task", taskTitle, `group:${quest.id}`);
+  expect(task).toMatchObject({ projectId: child.id, questGroupId: quest.id });
+  const taskRow = tree.getByRole("button", { name: taskTitle, exact: true });
+  await expect(taskRow).toBeVisible();
+  await expect(
+    tree.getByRole("button", { name: `${areaName} 1 task`, exact: true }),
+  ).toBeVisible();
+  await expect(hide).toHaveAttribute("aria-pressed", "true");
+
+  const preserved = await request.get(`/api/tasks/${task.id}`);
+  expect((await preserved.json()).task.questGroupId).toBe(quest.id);
+  await rail.getByRole("button", { name: "Collapse all" }).click();
+  await expect(taskRow).toBeHidden();
+  await rail.getByRole("button", { name: "Expand all" }).click();
+  await expect(taskRow).toBeVisible();
+  await hide.click();
+  await expect(hide).toHaveAttribute("aria-pressed", "false");
 });

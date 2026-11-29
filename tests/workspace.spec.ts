@@ -90,14 +90,21 @@ test.describe("M2 persisted workspace", () => {
   }) => {
     await page.goto("/tasks");
     const projectName = `M2 UI project ${crypto.randomUUID()}`;
-    await page.getByText("Planning tools", { exact: true }).click();
     await page
-      .getByRole("button", { name: "New project", exact: true })
+      .getByRole("button", { name: "Create item", exact: true })
       .click();
-    const projectDialog = page.getByRole("dialog", { name: "New project" });
+    const projectDialog = page.getByRole("dialog", { name: "Create item" });
+    await projectDialog
+      .getByRole("combobox", { name: "Type" })
+      .selectOption("project");
     await projectDialog.getByLabel("Name").fill(projectName);
     await projectDialog
       .getByRole("button", { name: "Create project", exact: true })
+      .click();
+    await page
+      .getByRole("status")
+      .filter({ hasText: projectName })
+      .getByRole("link", { name: "Open project", exact: true })
       .click();
     await expect(page).toHaveURL(/\/quests\/projects\//);
     const projectId = new URL(page.url()).pathname.split("/").pop();

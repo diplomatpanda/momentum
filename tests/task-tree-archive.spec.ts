@@ -89,9 +89,7 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
   ).toBe(true);
 
   await page.goto("/tasks");
-  await expect(
-    page.getByRole("button", { name: "List", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("group", { name: "Task actions" })).toBeVisible();
   const disclosure = (name: string) =>
     page
       .getByRole("button", { name: new RegExp(name, "i") })
@@ -211,8 +209,10 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
 
   await archive.click();
   await expect(disclosure(taskTitle)).toHaveCount(0);
-  await page.getByRole("button", { name: "Board", exact: true }).click();
-  await expect(page.getByText(taskTitle, { exact: true })).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Hide empty parents", exact: true })
+    .click();
+  await expect(disclosure(groupName)).toHaveCount(0);
   await page.reload();
   await page.locator("summary").filter({ hasText: "Archived tasks" }).click();
   await expect(
@@ -236,10 +236,9 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
     "aria-expanded",
     "false",
   );
-  await page.getByRole("button", { name: "Board", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Board", exact: true }),
-  ).toHaveAttribute("aria-pressed", "true");
+    page.getByRole("button", { name: "Expand all", exact: true }),
+  ).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,

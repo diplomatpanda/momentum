@@ -33,10 +33,10 @@ the unfinished draft.
 
 ## Tasks
 
-- The Tasks list shows collapsible areas, projects, quests, and task details. Areas start expanded. The toolbar holds the project filter, Board/List switch, expand or collapse action, and a **+** for a new task. Empty projects and quests appear with a **+** to create a task directly inside them. Their individual details remain reachable from the tree. Task rows offer **Add to this week** and reversible **Archive**. Create projects, quests, and areas under **Planning tools**.
+- Tasks shows a list of collapsible areas, projects, quests, and task details. Areas start expanded. The bottom action rail holds **+**, **Expand all**, and **Hide empty parents**. The **+** opens one form for areas, projects, quests, and tasks. Projects can belong to an area or parent project, quests to a project, and tasks to a project or quest. Project and quest rows keep their own **+** for direct task creation. Task rows offer **Add to this week** and reversible **Archive**.
 
 - Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button. Project areas start expanded and can be collapsed independently. Search reveals matching areas and projects while preserving the list's collapse state.
-- Tasks opens in List. Board groups task cards by status.
+- **Hide empty parents** removes any parent branch with no unarchived task descendants. Individual project details continue to offer their task board.
 - Task details show notes, estimate, links, prerequisites, runs, and approval state. The quest detail shows member tasks and progress. A task may have its own project or no project independently of its quest.
 - Agent delegation uses the companion's effective permissions. Run details record the runner and approved scope.
 - Resume must derive its recap from real project activity; if no evidence exists, say "No previous session yet".

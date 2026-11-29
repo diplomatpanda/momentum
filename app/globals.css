@@ -658,6 +658,10 @@ textarea:focus-visible {
   padding: 67px 42px 52px;
 }
 
+html {
+  --bottom-nav-height: 0px;
+}
+
 .bottom-nav {
   display: none;
 }
@@ -1239,6 +1243,10 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
 }
 
 @media (max-width: 1099px) {
+  html {
+    --bottom-nav-height: calc(66px + env(safe-area-inset-bottom));
+  }
+
   html:has(.bottom-nav) {
     scroll-padding-bottom: calc(82px + env(safe-area-inset-bottom));
   }

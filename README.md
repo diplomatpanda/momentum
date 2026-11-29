@@ -80,9 +80,9 @@ On the private HTTPS address, open a project or task and choose **Pin for offlin
 
 ## Work on tasks, quests, and projects
 
-Open **Tasks** from the main navigation. The list groups projects by area and shows their quests and tasks. Expand a row to see its children or details, or switch to **Board** to see tasks by status. The toolbar **+** creates a task, and the **+** on a project or quest creates a task within it. On a task row, **+** adds the task to This Week and **×** archives it. Use **Undo** or **Archived tasks** to restore it.
+Open **Tasks** from the main navigation. The list groups projects by area and shows their quests and tasks. The bottom action rail has **Expand all** and **Hide empty parents**. The rail’s **+** creates an area, project, quest, or task and offers the parent choices for that type. The **+** on a project or quest creates a task within it. On a task row, **+** adds the task to This Week and **×** archives it. Use **Undo** or **Archived tasks** to restore it.
 
-Choose **Task** on a Scratch item or **Make task** on a Library item to create a task with a source link. Create projects, quests, and areas from **Planning tools** on Tasks.
+Choose **Task** on a Scratch item or **Make task** on a Library item to create a task with a source link. Open **Planning tools** on Tasks for templates and recurrence.
 
 Use **+** next to **Edit week** on Hideout to create a task directly in This Week. Use **Edit week** to add existing work or reorder Tasks, Quests, and Reviews. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
 

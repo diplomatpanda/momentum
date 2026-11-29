@@ -38,6 +38,7 @@ import { WorkspaceTemplates } from "./workspace-templates";
 import { SourceQuestForm, type SourceQuestItem } from "./source-quest-form";
 import { WeeklyAddButton } from "./weekly-add-button";
 import { TaskTree } from "./task-tree";
+import type { WorkspaceCreation } from "./workspace-create-form";
 import {
   WorkspaceBoard,
   WorkspaceCard,
@@ -47,7 +48,7 @@ import {
 import { tasksWorkspaceTitleId } from "../lib/task-workspace-nav";
 
 type OpenForm = {
-  kind: "project" | "area" | "task" | "group";
+  kind: "project" | "task";
   opener: HTMLElement | null;
 };
 type SourceItem = SourceQuestItem;
@@ -175,21 +176,37 @@ export function TasksWorkspace({
           sourceItem={initialSourceItem}
         />
       )}
-      <QuestViews
-        quests={availableTasks.filter((task) => matchesProject(task.projectId))}
+      <TaskTree
+        tasks={treeTasks}
         projects={treeProjects}
-        hierarchy={{
-          tasks: treeTasks,
-          groups: treeGroups,
-          archivedTasks,
-          areas: selected
+        groups={treeGroups}
+        archivedTasks={archivedTasks}
+        areas={
+          selected
             ? areas.filter((area) =>
                 treeProjects.some((project) => project.areaId === area.id),
               )
-            : areas,
-          defaultProject: selectedProject,
+            : areas
+        }
+        defaultProject={selectedProject}
+        creationChoices={{ areas, projects: active, groups: activeGroups }}
+        onCreated={(creation: WorkspaceCreation) => {
+          if (!selected) return;
+          const parent = creation.parent;
+          const projectId =
+            parent?.kind === "project"
+              ? parent.id
+              : parent?.kind === "group"
+                ? (groupById.get(parent.id)?.projectId ?? null)
+                : null;
+          if (
+            creation.kind === "area" ||
+            (creation.kind === "project" && parent?.kind !== "project") ||
+            !matchesProject(projectId)
+          )
+            setSelected("");
         }}
-        filter={
+        controls={
           <select
             aria-label="Project filter"
             value={selected}
@@ -215,33 +232,6 @@ export function TasksWorkspace({
         <Link className="secondary-button" href="/quests/recurrence">
           Recurrence
         </Link>
-        <button
-          className="secondary-button"
-          type="button"
-          onClick={(event) =>
-            setForm({ kind: "group", opener: event.currentTarget })
-          }
-        >
-          New quest
-        </button>
-        <button
-          className="secondary-button"
-          type="button"
-          onClick={(event) =>
-            setForm({ kind: "project", opener: event.currentTarget })
-          }
-        >
-          New project
-        </button>
-        <button
-          className="secondary-button"
-          type="button"
-          onClick={(event) =>
-            setForm({ kind: "area", opener: event.currentTarget })
-          }
-        >
-          New area
-        </button>
         {archived.length > 0 && (
           <details className="workspace-archived-projects">
             <summary>Archived projects</summary>
@@ -258,13 +248,6 @@ export function TasksWorkspace({
         )}
         {planningVisited && <WorkspaceTemplates projects={active} />}
       </details>
-      {form?.kind === "group" && form.opener && (
-        <QuestGroupForm
-          projects={active}
-          opener={form.opener}
-          onClose={close}
-        />
-      )}
       {form?.kind === "project" && (
         <WorkspaceForm
           title="New project"
@@ -282,31 +265,6 @@ export function TasksWorkspace({
           }}
         >
           <ProjectFields areas={areas} projects={active} />
-        </WorkspaceForm>
-      )}
-      {form?.kind === "area" && (
-        <WorkspaceForm
-          title="New area"
-          onClose={close}
-          opener={form.opener}
-          submitLabel="Create area"
-          onSubmit={async (values, requestId) => {
-            await workspaceWrite("/api/areas", "POST", {
-              requestId,
-              name: field(values, "name"),
-              description: field(values, "description"),
-            });
-            router.refresh();
-          }}
-        >
-          <label>
-            Name
-            <input name="name" required maxLength={200} />
-          </label>
-          <label>
-            Description
-            <textarea name="description" rows={3} />
-          </label>
         </WorkspaceForm>
       )}
       {form?.kind === "task" && form.sourceItem && (
@@ -361,22 +319,12 @@ function QuestViews({
   quests,
   projects = [],
   milestones = [],
-  hierarchy,
-  filter,
 }: {
   quests: Quest[];
   projects?: Project[];
   milestones?: Milestone[];
-  hierarchy?: {
-    tasks: Quest[];
-    groups: QuestGroup[];
-    archivedTasks: Quest[];
-    areas: ProjectArea[];
-    defaultProject?: Project;
-  };
-  filter?: ReactNode;
 }) {
-  const [view, setView] = useState<WorkspaceView>(hierarchy ? "list" : "board");
+  const [view, setView] = useState<WorkspaceView>("board");
   const milestoneTitleCounts = titleCounts(
     milestones.length
       ? milestones
@@ -388,63 +336,49 @@ function QuestViews({
   );
   const controls = (
     <>
-      {filter}
       <WorkspaceViewToggle
         label="Task view"
         view={view}
         onChange={setView}
-        iconOnly={Boolean(hierarchy)}
+        iconOnly={false}
       />
     </>
   );
 
-  const content =
-    hierarchy && view === "list" ? null : !quests.length ? (
-      <div className="workspace-empty">
-        <h2>No tasks yet</h2>
-        <p>Create a task when you’re ready.</p>
-      </div>
-    ) : view === "list" ? (
-      <ul className="workspace-list">
-        {quests.map((quest) => (
-          <li key={quest.id}>
-            <QuestCard
-              quest={quest}
-              projects={projects}
-              milestoneTitleCounts={milestoneTitleCounts}
-              showStatus
-            />
-          </li>
-        ))}
-      </ul>
-    ) : (
-      <WorkspaceBoard
-        lanes={QUEST_STATUSES.map((id) => ({
-          id,
-          label: workspaceLabel(id),
-          items: quests.filter((quest) => quest.status === id),
-        }))}
-        renderCard={(quest) => (
+  const content = !quests.length ? (
+    <div className="workspace-empty">
+      <h2>No tasks yet</h2>
+      <p>Create a task when you’re ready.</p>
+    </div>
+  ) : view === "list" ? (
+    <ul className="workspace-list">
+      {quests.map((quest) => (
+        <li key={quest.id}>
           <QuestCard
             quest={quest}
             projects={projects}
             milestoneTitleCounts={milestoneTitleCounts}
+            showStatus
           />
-        )}
-      />
-    );
-
-  if (hierarchy)
-    return (
-      <TaskTree
-        {...hierarchy}
-        projects={projects}
-        controls={controls}
-        showList={view === "list"}
-      >
-        {content}
-      </TaskTree>
-    );
+        </li>
+      ))}
+    </ul>
+  ) : (
+    <WorkspaceBoard
+      lanes={QUEST_STATUSES.map((id) => ({
+        id,
+        label: workspaceLabel(id),
+        items: quests.filter((quest) => quest.status === id),
+      }))}
+      renderCard={(quest) => (
+        <QuestCard
+          quest={quest}
+          projects={projects}
+          milestoneTitleCounts={milestoneTitleCounts}
+        />
+      )}
+    />
+  );
 
   return (
     <>
