@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
   useCallback,
@@ -14,10 +14,15 @@ import type {
   HideoutWorkAgentCard,
   HideoutWorkItem,
 } from "../lib/hideout-work";
-import { weeklyChangeEvent } from "../lib/weekly-shortlist";
+import {
+  refreshCurrentWeeklySelection,
+  weeklyChangeEvent,
+} from "../lib/weekly-shortlist";
 import type { Task } from "../lib/workspace";
 import { HideoutAgentCard, HideoutWorkCard } from "./hideout-work-card";
+import { SuccessToast, useSuccessToast } from "./success-toast";
 import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
+import { field, WorkspaceForm, workspaceWrite } from "./workspace-form";
 
 const dateRange = new Intl.DateTimeFormat("en", {
   month: "short",
@@ -55,6 +60,9 @@ export function HideoutHome({
   const [work, setWork] = useState<HideoutWork | null>(null);
   const [error, setError] = useState("");
   const [editor, setEditor] = useState<"open" | "closed" | null>(null);
+  const [taskOpener, setTaskOpener] = useState<HTMLButtonElement | null>(null);
+  const [taskNotice, showTaskNotice] = useSuccessToast();
+  const closeTaskForm = useCallback(() => setTaskOpener(null), []);
   const request = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const weekHeading = useRef<HTMLHeadingElement>(null);
@@ -167,15 +175,26 @@ export function HideoutHome({
               </p>
             )}
           </div>
-          <button
-            type="button"
-            className="secondary-button"
-            aria-expanded={editor === "open"}
-            aria-controls="weekly-shortlist"
-            onClick={() => setEditor(editor === "open" ? "closed" : "open")}
-          >
-            {editor === "open" ? "Close editor" : "Edit week"}
-          </button>
+          <div className="hideout-week-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              aria-expanded={editor === "open"}
+              aria-controls="weekly-shortlist"
+              onClick={() => setEditor(editor === "open" ? "closed" : "open")}
+            >
+              {editor === "open" ? "Close editor" : "Edit week"}
+            </button>
+            <button
+              type="button"
+              className="secondary-button hideout-add-task"
+              aria-label="Add task to this week"
+              aria-haspopup="dialog"
+              onClick={(event) => setTaskOpener(event.currentTarget)}
+            >
+              <Plus size={20} aria-hidden="true" />
+            </button>
+          </div>
         </div>
         <div id="weekly-shortlist">
           {editor && (
@@ -271,6 +290,35 @@ export function HideoutHome({
           )}
         </div>
       </section>
+      {taskOpener && (
+        <WorkspaceForm
+          title="New task for this week"
+          opener={taskOpener}
+          onClose={closeTaskForm}
+          submitLabel="Create task"
+          onSubmit={async (fields, requestId) => {
+            await workspaceWrite("/api/tasks", "POST", {
+              requestId,
+              title: field(fields, "title"),
+              notes: field(fields, "notes"),
+              addToThisWeek: true,
+            });
+            showTaskNotice("Task added to this week");
+            router.refresh();
+            void refreshCurrentWeeklySelection().catch(refresh);
+          }}
+        >
+          <label>
+            Task title
+            <input name="title" required />
+          </label>
+          <label>
+            Notes (optional)
+            <textarea name="notes" rows={3} />
+          </label>
+        </WorkspaceForm>
+      )}
+      <SuccessToast message={taskNotice} />
     </>
   );
 }

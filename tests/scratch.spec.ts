@@ -149,6 +149,7 @@ test("converts Scratch items into linked Tasks, Notes, and Review entries", asyn
       "Task",
       "Note",
       "Review",
+      "Delete",
     ]);
     const button = row.getByRole("button", { name: target, exact: true });
     const conversion = page.waitForResponse(
@@ -201,6 +202,67 @@ test("converts Scratch items into linked Tasks, Notes, and Review entries", asyn
   await page.reload();
   for (const { item } of fixtures)
     await expect(page.locator(`#scratch-${item.id}`)).toHaveCount(0);
+});
+
+test("deletes a current Scratch capture and restores it from Archived", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) ||
+      !process.env.TEST_DATABASE_URL ||
+      process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
+    "Use a disposable local database.",
+  );
+  const title = `Scratch to delete ${crypto.randomUUID().slice(0, 8)}`;
+  const capture = await request.post("/api/library", {
+    data: {
+      kind: "Scratch",
+      requestId: crypto.randomUUID(),
+      text: title,
+      context: "Keep this context on restore.",
+    },
+  });
+  expect(capture.status()).toBe(201);
+  const { item } = await capture.json();
+  const path = `/api/library/${item.id}`;
+  await page.goto("/scratch");
+  const row = page.locator(`#scratch-${item.id}`);
+  const remove = row.getByRole("button", { name: "Delete", exact: true });
+  const changed = await request.patch(path, {
+    data: {
+      version: item.version,
+      title,
+      context: "Updated context survives.",
+    },
+  });
+  expect(changed.ok()).toBe(true);
+  await remove.click();
+  await expect(row.getByRole("alert")).toContainText("changed");
+  await expect(row).toBeVisible();
+
+  await page.reload();
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await expect(row).toHaveCount(0);
+  const archived = page.getByRole("link", { name: "Open archived item" });
+  await expect(archived).toBeFocused();
+  await expect(page).toHaveURL("/scratch");
+  const saved = (await (await request.get(path)).json()).item;
+  expect(saved).toMatchObject({
+    id: item.id,
+    status: "archived",
+    tags: ["scratch"],
+    userComment: "Updated context survives.",
+  });
+  await archived.click();
+  await page.getByRole("button", { name: "Restore", exact: true }).click();
+  await expect(
+    page.getByText("Restored to Library.", { exact: true }),
+  ).toBeVisible();
+  await page.goto("/scratch");
+  await expect(row).toContainText("Updated context survives.");
 });
 
 test("keeps an older submitted draft from creating a duplicate Scratch item", async ({

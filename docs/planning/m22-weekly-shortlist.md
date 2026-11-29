@@ -64,3 +64,7 @@ at 393 and 1440 pixels. The operations pin was merged through
 `server_manager` PR #44 at `d4594dc` after health and restore verification.
 
 Acceptance of any real Obsidian weekly-planning batch remains part of M26.
+
+Hideout also offers a task form beside **Edit week**. The existing task API
+creates the task and appends it to the current week in one transaction. The
+weekly list and an open editor update after a successful save.
