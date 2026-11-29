@@ -13,15 +13,7 @@ test("legacy capture links land on Hideout and typed links open one dialog entry
 
   for (const type of ["task", "review"]) {
     await page.goto(`/capture?type=${type}`);
-    await expect(
-      dialog.getByRole("radio", {
-        name: type === "task" ? "Task" : "Review",
-        exact: true,
-      }),
-    ).toBeChecked();
-    await expect(
-      dialog.getByLabel(type === "task" ? "Title" : "Text or URL"),
-    ).toBeFocused();
+    await expect(dialog.getByLabel("Text or URL")).toBeVisible();
     await expect(page).toHaveURL(/\/$/);
     await page.goBack();
     await expect(dialog).toHaveCount(0);

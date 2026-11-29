@@ -179,12 +179,9 @@ export function useSearchShortcut(openSearch: () => void, enabled = true) {
   }, [enabled, openSearch]);
 }
 
-type CapturePreference = "task" | "review";
-
 type CaptureOverlay = {
   type: "capture";
   historyId?: string;
-  preferredType?: CapturePreference;
 };
 
 type Overlay =
@@ -207,13 +204,10 @@ type SearchReturn = {
 
 const searchReturnKey = "momentumSearchReturn";
 
-function pushCaptureOverlay(preferredType?: CapturePreference): CaptureOverlay {
+function pushCaptureOverlay(): CaptureOverlay {
   const historyId = createCaptureRequestId();
-  window.history.pushState(
-    { momentumCapture: historyId, momentumCaptureType: preferredType },
-    "",
-  );
-  return { type: "capture", historyId, preferredType };
+  window.history.pushState({ momentumCapture: historyId }, "");
+  return { type: "capture", historyId };
 }
 
 function saveSearchReturn(value: SearchReturn | null) {
@@ -270,20 +264,17 @@ export function CampProvider({
         if (capture === "1" || capture === "task" || capture === "review") {
           url.searchParams.delete("capture");
           window.history.replaceState(state, "", url);
-          setOverlay(pushCaptureOverlay(capture === "1" ? undefined : capture));
+          setOverlay(pushCaptureOverlay());
           return;
         }
       }
       if (typeof id === "string") {
-        const type: unknown = state.momentumCaptureType;
         setOverlay((current) =>
           current?.type === "capture" && current.historyId === id
             ? current
             : {
                 type: "capture",
                 historyId: id,
-                preferredType:
-                  type === "task" || type === "review" ? type : undefined,
               },
         );
         return;
@@ -408,9 +399,6 @@ export function CampProvider({
       {!galleryRoute && (
         <QuickCapture
           open={overlay?.type === "capture"}
-          preferredType={
-            overlay?.type === "capture" ? overlay.preferredType : undefined
-          }
           opener={opener}
           onClose={closeOverlay}
           replay={replay}

@@ -330,7 +330,6 @@ test.describe("M10 capture outbox contract", () => {
       ).toBeVisible();
       await page.getByRole("button", { name: "Capture", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Quick capture" });
-      await dialog.getByRole("radio", { name: "Note", exact: true }).check();
       await dialog.locator("#capture-input").fill("true offline reload");
       await dialog.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.getByRole("status")).toContainText(

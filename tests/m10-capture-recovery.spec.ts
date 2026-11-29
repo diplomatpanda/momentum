@@ -79,7 +79,6 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/?capture=1");
-    await page.getByRole("radio", { name: "Note", exact: true }).check();
     await page.locator("#capture-input").fill("draft with an invalid ack");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
@@ -92,9 +91,9 @@ test.describe("M10 capture recovery", () => {
     expect(await outboxRecords(page)).toMatchObject([
       { text: "draft with an invalid ack", status: "pending" },
     ]);
-    await expect(
-      page.getByRole("link", { name: "Open saved item" }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Open Scratch" })).toHaveCount(
+      0,
+    );
 
     response = "valid";
     const dialog = await openCapture(page);
@@ -105,7 +104,7 @@ test.describe("M10 capture recovery", () => {
     ).toHaveCount(0);
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(
-      page.getByRole("link", { name: "Open saved item" }),
+      page.getByRole("link", { name: "Open Scratch" }),
     ).toBeVisible();
     expect(await outboxCount(page)).toBe(0);
     expect(requestIds).toHaveLength(3);
@@ -126,7 +125,6 @@ test.describe("M10 capture recovery", () => {
       });
 
       await page.goto("/?capture=1");
-      await page.getByRole("radio", { name: "Note", exact: true }).check();
       await page.locator("#capture-input").fill(`retained ${status}`);
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
@@ -156,7 +154,6 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/?capture=1");
-    await page.getByRole("radio", { name: "Note", exact: true }).check();
     await page.locator("#capture-input").fill("rejected draft");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
@@ -169,9 +166,6 @@ test.describe("M10 capture recovery", () => {
     await expect(dialog.locator("#capture-input")).toHaveValue(
       "rejected draft",
     );
-    await expect(
-      dialog.getByRole("radio", { name: "Note", exact: true }),
-    ).toBeChecked();
     expect(posts).toBe(1);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
@@ -181,7 +175,7 @@ test.describe("M10 capture recovery", () => {
 
     await page.locator("#capture-input").fill("edited after rejection");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("Saved to Library");
+    await expect(page.getByRole("status")).toContainText("Added to Scratch");
     expect(posts).toBe(2);
     expect(await outboxCount(page)).toBe(0);
   });
@@ -299,7 +293,6 @@ test.describe("M10 capture recovery", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "Capture", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
-    await dialog.getByRole("radio", { name: "Note", exact: true }).check();
     const input = dialog.locator("#capture-input");
     const save = dialog.getByRole("button", { name: "Save", exact: true });
     await input.fill("Original draft");
@@ -349,7 +342,6 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/?capture=1");
-    await page.getByRole("radio", { name: "Note", exact: true }).check();
     await page.locator("#capture-input").fill("old queued draft");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
@@ -361,7 +353,6 @@ test.describe("M10 capture recovery", () => {
       await started;
       await openCapture(page);
       const dialog = page.getByRole("dialog", { name: "Quick capture" });
-      await dialog.getByRole("radio", { name: "Note", exact: true }).check();
       await dialog.locator("#capture-input").fill("newer complete draft");
       await dialog.locator("#capture-context").fill("new context");
     } finally {
@@ -378,7 +369,7 @@ test.describe("M10 capture recovery", () => {
     expect(await outboxCount(page)).toBe(0);
 
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("Saved to Library");
+    await expect(page.getByRole("status")).toContainText("Added to Scratch");
     expect(requestIds).toHaveLength(3);
     expect(requestIds[0]).toBe(requestIds[1]);
     expect(requestIds[2]).not.toBe(requestIds[0]);
@@ -401,7 +392,6 @@ test.describe("M10 capture recovery", () => {
       .first()
       .click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
-    await dialog.getByRole("radio", { name: "Note", exact: true }).check();
     const input = dialog.locator("#capture-input");
     const save = dialog.getByRole("button", { name: "Save", exact: true });
     await input.fill("Quick Capture draft");
@@ -412,7 +402,7 @@ test.describe("M10 capture recovery", () => {
     );
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(
-      page.getByRole("link", { name: "Open saved item" }),
+      page.getByRole("link", { name: "Open Scratch" }),
     ).toBeVisible();
     await page
       .getByRole("button", { name: "Capture", exact: true })
@@ -523,7 +513,6 @@ test.describe("M10 capture recovery", () => {
     });
 
     await page.goto("/?capture=1");
-    await page.getByRole("radio", { name: "Note", exact: true }).check();
     await page.locator("#capture-input").fill(draft);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("status")).toContainText(
@@ -534,7 +523,7 @@ test.describe("M10 capture recovery", () => {
 
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(
-      page.getByRole("link", { name: "Open saved item" }),
+      page.getByRole("link", { name: "Open Scratch" }),
     ).toBeVisible();
     expect(await outboxCount(page)).toBe(0);
     expect(committed).toEqual([201, 200]);
@@ -543,9 +532,9 @@ test.describe("M10 capture recovery", () => {
     expect((await active.json()).items).toMatchObject([{ body: draft }]);
 
     await page.getByRole("button", { name: "Undo" }).click();
-    await expect(
-      page.getByRole("link", { name: "Open saved item" }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Open Scratch" })).toHaveCount(
+      0,
+    );
     const archived = await request.get("/api/library", {
       params: { q: draft, status: "archived" },
     });

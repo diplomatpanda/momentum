@@ -429,7 +429,6 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Submit while the Library is offline",
         async () => {
-          await page.getByRole("radio", { name: "Note", exact: true }).check();
           await page.getByRole("button", { name: "Save", exact: true }).click();
           await expect(
             page
@@ -462,7 +461,7 @@ test.describe("M15-01 journey evidence", () => {
             .getByRole("button", { name: "Cancel", exact: true })
             .click();
           await expect(
-            page.getByRole("link", { name: "Open saved item" }),
+            page.getByRole("link", { name: "Open Scratch" }),
           ).toBeVisible();
           evidence.states.push("saved to Library");
         },
@@ -474,14 +473,15 @@ test.describe("M15-01 journey evidence", () => {
         "Archive the synthetic capture with Undo",
         async () => {
           const itemPath = await page
-            .getByRole("link", { name: "Open saved item" })
+            .getByRole("link", { name: "Open Scratch" })
             .getAttribute("href");
-          expect(itemPath).toMatch(/^\/library\/[a-z0-9-]+$/i);
+          expect(itemPath).toMatch(/^\/scratch#scratch-[a-z0-9-]+$/i);
           await page.getByRole("button", { name: "Undo" }).click();
           await expect(
-            page.getByRole("link", { name: "Open saved item" }),
+            page.getByRole("link", { name: "Open Scratch" }),
           ).toHaveCount(0);
-          const archived = await page.request.get("/api" + itemPath);
+          const itemId = itemPath!.replace("/scratch#scratch-", "");
+          const archived = await page.request.get(`/api/library/${itemId}`);
           expect((await archived.json()).item.status).toBe("archived");
           evidence.states.push("capture archived through Undo");
         },

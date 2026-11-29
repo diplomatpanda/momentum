@@ -880,101 +880,6 @@ dialog.dialog.compact-capture-dialog {
   margin: 0 -4px;
   padding: 4px;
 }
-.compact-capture-week {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  cursor: pointer;
-}
-.compact-capture-form .compact-capture-week input {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--plum);
-  cursor: pointer;
-}
-.compact-capture-form .compact-capture-week input:focus-visible {
-  outline: 2px solid var(--plum);
-  outline-offset: 2px;
-}
-.compact-capture-type,
-.compact-capture-project {
-  display: grid;
-  gap: 3px;
-}
-.compact-capture-type {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.compact-capture-type legend {
-  padding: 0;
-  font: inherit;
-}
-.compact-capture-type-options {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 5px;
-}
-.compact-capture-type-option {
-  position: relative;
-  display: grid;
-  min-width: 0;
-  min-height: 44px;
-  place-items: center;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  color: var(--ink);
-  background: #111327;
-  cursor: pointer;
-  font-size: 0.875rem;
-  text-align: center;
-}
-.compact-capture-type-option:has(input:checked) {
-  border-color: var(--plum);
-  background: color-mix(in srgb, var(--plum) 24%, #111327);
-}
-.compact-capture-type-option:has(input:focus-visible) {
-  outline: 2px solid var(--plum);
-  outline-offset: 2px;
-}
-.compact-capture-type-option input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-.compact-capture-type-option:has(input:disabled) {
-  cursor: default;
-  opacity: 0.55;
-}
-.compact-capture-project select {
-  width: 100%;
-  min-height: 44px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  color: var(--ink);
-  background: #111327;
-  padding: 8px 9px;
-  font: inherit;
-}
-.compact-capture-project .form-note {
-  font-size: 12px;
-}
-.compact-capture-project .inline-button {
-  display: inline;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  color: var(--ink);
-  background: transparent;
-  text-decoration: underline;
-}
 .compact-capture-field {
   display: grid;
   gap: 3px;
@@ -1028,10 +933,6 @@ dialog.dialog.compact-capture-dialog {
   margin-top: 6px;
 }
 @media (max-width: 480px) {
-  .compact-capture-type-options {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
   .compact-capture-actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

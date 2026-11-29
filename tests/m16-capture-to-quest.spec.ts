@@ -45,10 +45,9 @@ test.describe("M16-02 capture to task", () => {
     try {
       await page.goto("/?capture=1");
       await page.getByLabel("Text or URL").fill(sourceUrl);
-      await page.getByRole("radio", { name: "Note", exact: true }).check();
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
-        page.getByRole("link", { name: "Open saved item" }),
+        page.getByRole("link", { name: "Open Scratch" }),
       ).toBeVisible();
       const listed = await request.get(
         `/api/library?q=${encodeURIComponent(sourceUrl)}`,
@@ -59,11 +58,7 @@ test.describe("M16-02 capture to task", () => {
       );
       expect(item).toBeDefined();
 
-      await expect(page.getByRole("link", { name: "Make task" })).toBeVisible();
-      await page.getByRole("link", { name: "Make task" }).click();
-      await expect(page).toHaveURL(
-        new RegExp(`/quests\\?new=quest&sourceItemId=${item!.id}$`),
-      );
+      await page.goto(`/quests?new=quest&sourceItemId=${item!.id}`);
       const dialog = page.getByRole("dialog", { name: "New task" });
       await expect(dialog).toBeVisible();
       await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue(
@@ -163,7 +158,6 @@ test.describe("M16-02 capture to task", () => {
     try {
       await page.goto("/?capture=1");
       await page.getByLabel("Text or URL").fill(sourceUrl);
-      await page.getByRole("radio", { name: "Note", exact: true }).check();
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(
         page.getByText("Queued on this device", { exact: false }),
@@ -171,7 +165,7 @@ test.describe("M16-02 capture to task", () => {
       await page.unroute("**/api/library**");
       await page.evaluate(() => window.dispatchEvent(new Event("online")));
       await expect(
-        page.getByRole("link", { name: "Open saved item" }),
+        page.getByRole("link", { name: "Open Scratch" }),
       ).toBeVisible();
       const listed = await request.get(
         `/api/library?q=${encodeURIComponent(sourceUrl)}`,
@@ -180,11 +174,13 @@ test.describe("M16-02 capture to task", () => {
         (candidate) => candidate.status === "active",
       );
       expect(item).toBeDefined();
-      await expect(page.getByRole("link", { name: "Make task" })).toBeVisible();
-      await page.getByRole("link", { name: "Make task" }).click();
+      await page.getByRole("link", { name: "Open Scratch" }).click();
+      const row = page.locator(`#scratch-${item!.id}`);
+      await row.getByRole("button", { name: "Task", exact: true }).click();
+      await expect(row).toHaveCount(0);
       await expect(
-        page.getByRole("dialog", { name: "New task" }),
-      ).toBeVisible();
+        page.getByRole("link", { name: "Open task", exact: true }),
+      ).toHaveAttribute("href", /^\/tasks\//);
     } finally {
       if (item) await archiveItem(request, item);
     }
@@ -199,9 +195,10 @@ test.describe("M16-02 capture to task", () => {
     try {
       await page.goto("/?capture=1");
       await page.getByLabel("Text or URL").fill(sourceText);
-      await page.getByRole("radio", { name: "Note", exact: true }).check();
       await page.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(page.getByRole("link", { name: "Make task" })).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: "Open Scratch" }),
+      ).toBeVisible();
       const listed = await request.get(
         `/api/library?q=${encodeURIComponent(sourceText)}`,
       );
@@ -209,21 +206,22 @@ test.describe("M16-02 capture to task", () => {
         (candidate) => candidate.status === "active",
       );
       expect(item).toBeDefined();
-      await page.getByRole("link", { name: "Make task" }).click();
+      await page.getByRole("link", { name: "Open Scratch" }).click();
+      await page.locator(`a[href="/library/${item!.id}"]`).click();
+      await page.getByRole("button", { name: "Make task" }).click();
       await page
-        .getByRole("dialog", { name: "New task" })
+        .getByRole("dialog", { name: "Make task" })
         .getByRole("button", {
           name: "Cancel",
         })
         .click();
       await expect(
-        page.getByRole("heading", { name: "Tasks", exact: true }),
+        page.getByRole("button", { name: "Make task" }),
       ).toBeFocused();
-      await page.goBack();
       await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
       await page.getByRole("button", { name: "Undo" }).click();
       await expect(
-        page.getByRole("link", { name: "Open saved item" }),
+        page.getByRole("link", { name: "Open Scratch" }),
       ).toHaveCount(0);
       const archived = await request.get(
         `/api/library?q=${encodeURIComponent(sourceText)}&status=archived`,

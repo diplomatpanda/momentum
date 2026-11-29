@@ -256,6 +256,7 @@ export function listScratchItems() {
       id: contentItems.id,
       title: contentItems.title,
       context: contentItems.userComment,
+      version: contentItems.version,
     })
     .from(contentItems)
     .where(and(eq(contentItems.ownerKey, "local"), ...conditions))

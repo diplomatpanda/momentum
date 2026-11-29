@@ -46,7 +46,7 @@ Keep plain-language subtitles available where needed; users must always understa
 
 ## Golden paths
 
-**Capture → use**: open quick capture → type or share text/URL → save immediately → item appears in Library → AI enrichment may asynchronously suggest a category or connection → user can link to project, annotate, archive/restore, or make a task. Quick Capture can also save a Task directly.
+**Capture → use**: open Quick Capture, enter text or a URL, and save it to Scratch. From Scratch, make a linked task, keep the item as a note, or send it to Review. The Library keeps the original capture.
 
 **Pause → resume**: open project → choose Resume → see last decision / important changes / next task → continue exact task with context. If no history exists, show a clear starter prompt rather than fictional recap.
 

@@ -481,9 +481,7 @@ async function capture(
     await page.goto("/?capture=1");
     const captureDialog = page.getByRole("dialog", { name: "Quick capture" });
     await expect(captureDialog).toBeVisible();
-    await captureDialog
-      .getByRole("radio", { name: "Note", exact: true })
-      .check();
+    await captureDialog;
     await beginMeasurement(page);
     const started = performance.now();
     await captureDialog.locator("#capture-input").fill(sourceUrl);
@@ -506,7 +504,7 @@ async function capture(
       .getByRole("button", { name: "Cancel", exact: true })
       .click();
     await expect(
-      page.getByRole("link", { name: "Open saved item" }),
+      page.getByRole("link", { name: "Open Scratch" }),
     ).toBeVisible();
     const metric = await readMeasurement(page, performance.now() - started);
     metric.offlineRecoveries = 1;
@@ -521,7 +519,9 @@ async function capture(
     if (afterOptIn) {
       await beginMeasurement(page);
       const directStarted = performance.now();
-      await page.getByRole("link", { name: "Make task" }).click();
+      await page.getByRole("link", { name: "Open Scratch" }).click();
+      await page.locator(`a[href="/library/${item!.id}"]`).click();
+      await page.getByRole("button", { name: "Make task" }).click();
       await expect(page).toHaveURL(
         new RegExp(`/quests\\?new=quest&sourceItemId=${item!.id}$`),
       );

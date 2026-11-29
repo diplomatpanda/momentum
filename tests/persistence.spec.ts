@@ -29,7 +29,6 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
     .first()
     .click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("radio", { name: "Note", exact: true }).check();
   await dialog.locator("#capture-input").fill(text);
   await dialog.locator("#capture-context").fill(context);
   const saved = page.waitForResponse(
@@ -140,7 +139,6 @@ test("replay after a lost Quick Capture response saves one item", async ({
     .first()
     .click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByRole("radio", { name: "Note", exact: true }).check();
   await dialog.locator("#capture-input").fill(text);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
