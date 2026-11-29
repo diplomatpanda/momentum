@@ -23,7 +23,7 @@ test(
         alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
       });
       const { createTask } = await jiti.import("../lib/db/tasks.ts");
-      const { currentWorkspaceWeek, WEEKLY_MANUAL_LIMIT } = await jiti.import(
+      const { currentWorkspaceWeek } = await jiti.import(
         "../lib/weekly-shortlist.ts",
       );
       const current = currentWorkspaceWeek();
@@ -62,7 +62,7 @@ test(
       await sql`WITH seeded AS (
         INSERT INTO quests(id, request_id, title, status, created_at, updated_at)
         SELECT gen_random_uuid(), gen_random_uuid(), 'Capacity fixture ' || n, 'ready', now(), now()
-        FROM generate_series(1, ${WEEKLY_MANUAL_LIMIT}::int) AS n
+        FROM generate_series(1, 25) AS n
         RETURNING id
       )
       INSERT INTO weekly_quest_memberships(week_start, quest_id, position)
@@ -72,19 +72,16 @@ test(
         title: "Weekly overflow fixture",
         addToThisWeek: true,
       };
-      await assert.rejects(
-        createTask(overflow),
-        (error) =>
-          error.status === 400 && /This Week is full/.test(error.message),
-      );
-      assert.equal(
-        (await sql`SELECT 1 FROM quests WHERE request_id=${overflow.requestId}`)
-          .length,
-        0,
-      );
-      assert.equal(
-        (await createTask({ ...overflow, addToThisWeek: false })).created,
-        true,
+      const added = await createTask(overflow);
+      assert.equal(added.created, true);
+      assert.equal((await createTask(overflow)).created, false);
+      const membership = await sql`
+        SELECT position FROM weekly_quest_memberships
+        WHERE week_start=${current} AND quest_id=${added.task.id}
+      `;
+      assert.deepEqual(
+        Array.from(membership, ({ position }) => position),
+        [25],
       );
     } finally {
       if (previous === undefined) delete process.env.DATABASE_URL;
@@ -253,7 +250,7 @@ test(
 );
 
 test(
-  "weekly rollover carries more than the manual weekly cap and serializes retries",
+  "weekly rollover carries 30 tasks once and accepts further edits",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 90_000, concurrency: false },
   async () => {
     const database = await createDisposableDatabase(
@@ -330,13 +327,15 @@ test(
         reordered.week.items.map(({ id }) => id),
         refs.map(({ id }) => id),
       );
-      await assert.rejects(
-        saveWeeklyShortlist({
-          weekStart,
-          expectedVersion: reordered.week.version,
-          items: [...refs, { id: ids[0], kind: "task" }],
-        }),
-        /Remove items before adding/,
+      const extended = await saveWeeklyShortlist({
+        weekStart,
+        expectedVersion: reordered.week.version,
+        items: [...refs, { id: ids[0], kind: "task" }],
+      });
+      assert.equal(extended.conflict, false);
+      assert.deepEqual(
+        extended.week.items.map(({ id }) => id),
+        [...refs.map(({ id }) => id), ids[0]],
       );
     } finally {
       await database.close();

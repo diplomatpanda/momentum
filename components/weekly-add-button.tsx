@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import {
   currentWeeklyUrl,
-  WEEKLY_MANUAL_LIMIT,
+  WEEKLY_QUEST_REVIEW_LIMIT,
   weeklyChangeEvent,
+  weeklyQuestReviewCount,
 } from "../lib/weekly-shortlist";
 
 export type WeeklyAddButtonProps = {
@@ -64,7 +65,9 @@ export function WeeklyAddButton({ kind, id }: WeeklyAddButtonProps) {
   const selected = week?.items.some(
     (item) => item.kind === kind && item.id === id,
   );
-  const full = (week?.items.length ?? 0) >= WEEKLY_MANUAL_LIMIT;
+  const full =
+    kind !== "task" &&
+    weeklyQuestReviewCount(week?.items ?? []) >= WEEKLY_QUEST_REVIEW_LIMIT;
 
   async function add() {
     setSaving(true);
@@ -74,7 +77,8 @@ export function WeeklyAddButton({ kind, id }: WeeklyAddButtonProps) {
       let updated = current;
       if (
         !current.items.some((item) => item.kind === kind && item.id === id) &&
-        current.items.length < WEEKLY_MANUAL_LIMIT
+        (kind === "task" ||
+          weeklyQuestReviewCount(current.items) < WEEKLY_QUEST_REVIEW_LIMIT)
       ) {
         const response = await fetch(currentWeeklyUrl, {
           method: "POST",
@@ -111,7 +115,7 @@ export function WeeklyAddButton({ kind, id }: WeeklyAddButtonProps) {
       {selected
         ? "Added this week"
         : full
-          ? "Weekly list full"
+          ? "Quest and review limit reached"
           : saving
             ? "Adding…"
             : failed

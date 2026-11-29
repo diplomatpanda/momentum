@@ -11,7 +11,7 @@ import type {
 import {
   currentWorkspaceWeek,
   previousMondayForWeekStart,
-  WEEKLY_MANUAL_LIMIT,
+  WEEKLY_QUEST_REVIEW_LIMIT,
   type WeeklyItemRef,
 } from "../weekly-shortlist";
 import {
@@ -538,15 +538,16 @@ export async function saveWeeklyShortlist(
       };
     }
 
-    if (items.length > WEEKLY_MANUAL_LIMIT) {
+    const nonTasks = items.filter(({ kind }) => kind !== "task");
+    if (nonTasks.length > WEEKLY_QUEST_REVIEW_LIMIT) {
       const savedIds = new Set(
         (await readWeek(tx, input.weekStart)).items.map(
           ({ kind, id }) => `${kind}:${id}`,
         ),
       );
-      if (items.some(({ kind, id }) => !savedIds.has(`${kind}:${id}`)))
+      if (nonTasks.some(({ kind, id }) => !savedIds.has(`${kind}:${id}`)))
         throw new WorkspaceError(
-          "Remove items before adding more to this week.",
+          "A week can contain at most 25 quests and reviews.",
           400,
         );
     }
@@ -755,13 +756,19 @@ export async function addWeeklyItem(
         suggestions: await readSuggestions(tx, input.weekStart),
         reviewSuggestions: await readReviewSuggestions(tx, input.weekStart),
       };
-    const [{ count }] = await tx`
-      SELECT count(*)::int AS count
-      FROM weekly_quest_memberships
-      WHERE owner_key=${OWNER} AND week_start=${input.weekStart}
-    `;
-    if (Number(count) >= WEEKLY_MANUAL_LIMIT)
-      throw new WorkspaceError("A week can contain at most 25 items.", 400);
+    if (input.item.kind !== "task") {
+      const [{ count }] = await tx`
+        SELECT count(*)::int AS count
+        FROM weekly_quest_memberships
+        WHERE owner_key=${OWNER} AND week_start=${input.weekStart}
+          AND quest_id IS NULL
+      `;
+      if (Number(count) >= WEEKLY_QUEST_REVIEW_LIMIT)
+        throw new WorkspaceError(
+          "A week can contain at most 25 quests and reviews.",
+          400,
+        );
+    }
 
     const valid =
       input.item.kind === "quest"
