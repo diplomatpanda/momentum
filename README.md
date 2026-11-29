@@ -96,11 +96,11 @@ from the same page, and use its history to open the generated work.
 
 With the web app and database running, start the worker in a second shell with the same `DATABASE_URL`. Run `npm run worker:build` and `npm run worker`. Enable a companion in Crew and request **Draft writing** in Workshop. Request **Read selected Library items** if the companion needs linked context.
 
-Open a ready task or a companion's Crew profile to assign a run. Pick the companion and edit the goal, which starts with the task title. New assignments use the companion's saved harness and draft-writing scope. Select **Review assignment** to check the actual inputs, instructions, permissions, and runner limits, then confirm to queue the attempt. Change a companion's default from its Crew profile. Review and accept the finished draft to finish the task. Requesting changes creates a linked attempt. Hideout links directly to pending reviews.
+Open a ready task or a companion's Crew profile to assign a run. Pick the companion and edit the goal, which starts with the task title. Select **Start** to validate and queue the assignment using the companion's saved harness and draft-writing scope. Change a companion's default from its Crew profile. Review and accept the finished draft to finish the task. Requesting changes creates a linked attempt. Hideout links directly to pending reviews.
 
 ## Configure OpenCode
 
-The [OpenCode runner guide](ops/opencode/README.md) covers local inference and the OpenCode Go overlay, model configuration, diagnostics, and loopback acceptance tests. OpenCode 1.19.3 supports scoped drafting and source summaries. The Go option sends the displayed assignment context through a dedicated inference gateway. Codex drafting uses the [on-demand workstation runner](ops/workstation/README.md).
+The [OpenCode runner guide](ops/opencode/README.md) covers local inference and the OpenCode Go overlay, model configuration, diagnostics, and loopback acceptance tests. OpenCode 1.19.3 supports scoped drafting and source summaries. The Go option sends the scoped assignment context through a dedicated inference gateway. Codex drafting uses the [on-demand workstation runner](ops/workstation/README.md).
 
 ## Review a Movement request
 

@@ -5,9 +5,9 @@ Open **Crew → Prompts** to edit the shared live quest assignment template or r
 Open a ready quest or a recruited companion's profile. Pick the companion and
 review its task-title goal. A new assignment uses the companion's saved harness,
 the intersection of its grants and the harness's draft-writing capabilities,
-and an empty optional source selection. Review the actual inputs and any hosted
-transfer before confirming. Attempts retain the harness, effective grants, and
-approved inputs recorded at confirmation.
+and an empty optional source selection. Select **Start** to validate and queue
+the assignment. Run details show the harness, effective grants, and recorded
+inputs.
 
 The worker claims a queued attempt. A successful run saves its output and
 moves the quest to Review. Accepting the output finishes the quest. Project

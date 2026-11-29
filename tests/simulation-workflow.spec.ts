@@ -691,7 +691,7 @@ test.describe("M3 simulation workflow", () => {
       await expect(dialog.locator(".simulation-option-banner")).toHaveText(
         fixture.quest.title,
       );
-      await dialog.getByLabel("Goal").fill("Review this simulated assignment.");
+      await dialog.getByLabel("Goal").fill("Draft a note for this assignment.");
       const picker = dialog.getByRole("combobox", {
         name: "Companion",
         exact: true,
@@ -701,26 +701,9 @@ test.describe("M3 simulation workflow", () => {
       await expect(dialog.getByText("Capabilities for this run")).toHaveCount(
         0,
       );
-      const preview = dialog.getByRole("button", { name: "Review assignment" });
-      const previewHeading = dialog.getByRole("heading", {
-        name: "Review assignment",
-      });
-      await preview.press("Enter");
-      await expect(previewHeading).toBeFocused();
-      await expect(dialog.getByText("Equipped capabilities")).toHaveCount(0);
-      await expect(dialog.getByText("Allowed for this run")).toHaveCount(0);
-      await expect(dialog.getByText(/Session continuation/)).toHaveCount(0);
       await expect(
-        dialog.getByText("Owner review before the quest is done"),
-      ).toBeVisible();
-      await dialog.getByRole("button", { name: "Edit assignment" }).click();
-      await expect(preview).toBeFocused();
-      await dialog.getByLabel("Goal").fill("Review this updated assignment.");
-      await preview.press("Enter");
-      await expect(previewHeading).toBeFocused();
-      await expect(
-        dialog.getByText("Review this updated assignment."),
-      ).toBeVisible();
+        dialog.getByRole("button", { name: "Review assignment" }),
+      ).toHaveCount(0);
       await page.setViewportSize({ width: 320, height: 844 });
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
@@ -733,14 +716,46 @@ test.describe("M3 simulation workflow", () => {
             .analyze()
         ).violations,
       ).toEqual([]);
-      await dialog
-        .getByRole("button", { name: "Start simulated run" })
-        .press("Enter");
+      const submissions: { body: unknown; status: number }[] = [];
+      await page.route(
+        `**/api/quests/${fixture.quest.id}/runs`,
+        async (route) => {
+          if (route.request().method() !== "POST") {
+            await route.continue();
+            return;
+          }
+          const response = await route.fetch();
+          submissions.push({
+            body: route.request().postDataJSON(),
+            status: response.status(),
+          });
+          if (submissions.length === 1) await route.abort();
+          else await route.fulfill({ response });
+        },
+      );
+      const start = dialog.getByRole("button", { name: "Start", exact: true });
+      await start.press("Enter");
+      await expect(dialog.getByRole("alert")).toBeVisible();
+      expect(submissions.map(({ status }) => status)).toEqual([201]);
+      await start.press("Enter");
       await expect(page).toHaveURL(/\/runs\/[0-9a-f-]+$/);
+      expect(submissions).toEqual([
+        {
+          body: expect.objectContaining({
+            preflightFingerprint: expect.any(String),
+          }),
+          status: 201,
+        },
+        { body: submissions[0].body, status: 200 },
+      ]);
       await page.getByText("Confirmed preflight", { exact: true }).click();
       await expect(
         page.getByText("Companion instructions", { exact: true }),
       ).toBeVisible();
+      const detail = await json<RunDetail>(
+        await request.get(`/api${new URL(page.url()).pathname}`),
+      );
+      expect(detail.run.goal).toBe("Draft a note for this assignment.");
       await expect(
         page.getByText("Completed awaiting review", { exact: true }),
       ).toBeVisible({

@@ -26,8 +26,10 @@ delegation, or provider-specific subagent loop.
 
 New assignments use the companion's saved default harness. Existing and new
 companion profiles start with OpenCode Go. A Crew setting change increments the
-companion version so stale preflights are rejected. Starting an attempt still
-requires review and confirmation, and its recorded harness remains immutable.
+companion version so stale preflights are rejected. The owner explicitly starts
+each attempt, and its recorded harness remains immutable. See the
+[assignment preflight decision](0012-quest-assignment-preflight.md) for the
+confirmation flow.
 
 ## Security boundary
 

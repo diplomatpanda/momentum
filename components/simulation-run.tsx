@@ -262,7 +262,11 @@ function AssignmentDialog({
     sequence: number;
     controller: AbortController;
   } | null>(null);
-  const requestKey = useRef<{ signature: string; id: string } | null>(null);
+  const requestKey = useRef<{
+    signature: string;
+    id: string;
+    preflightFingerprint?: string;
+  } | null>(null);
   const freshAssignment = !commandAction && !initialAssignment;
 
   const loadOptions = useCallback(
@@ -422,13 +426,16 @@ function AssignmentDialog({
       version: commandVersion,
       note: requiredFeedback ? feedback.trim() : undefined,
     });
-    if (!requestKey.current || requestKey.current.signature !== signature) {
-      requestKey.current = { signature, id: requestId() };
-    }
-    const stableRequestId = requestKey.current?.id ?? requestId();
-    requestKey.current = { signature, id: stableRequestId };
+    const attempt =
+      requestKey.current?.signature === signature
+        ? requestKey.current
+        : { signature, id: requestId() };
+    requestKey.current = attempt;
     try {
-      if (!preflight) {
+      let fingerprint = freshAssignment
+        ? attempt.preflightFingerprint
+        : preflight?.fingerprint;
+      if (!fingerprint) {
         const result = await apiJson<{ preflight: RunPreflight }>(
           `/api/quests/${encodeURIComponent(options.quest.id)}/runs/preflight`,
           {
@@ -436,7 +443,7 @@ function AssignmentDialog({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               ...assignmentBody,
-              requestId: stableRequestId,
+              requestId: attempt.id,
               ...(commandRunId && commandAction
                 ? {
                     runId: commandRunId,
@@ -448,12 +455,17 @@ function AssignmentDialog({
             }),
           },
         );
-        setPreflight(result.preflight);
-        return;
+        if (!freshAssignment) {
+          setPreflight(result.preflight);
+          return;
+        }
+        fingerprint = result.preflight.fingerprint;
+        // Reuse the exact enqueue request if its response never arrives.
+        attempt.preflightFingerprint = fingerprint;
       }
       const confirmedAssignment = {
         ...assignmentBody,
-        preflightFingerprint: preflight.fingerprint,
+        preflightFingerprint: fingerprint,
       };
       const result = await apiJson<{ run: { id: string } }>(
         commandRunId
@@ -465,13 +477,13 @@ function AssignmentDialog({
           body: JSON.stringify(
             commandRunId
               ? {
-                  requestId: stableRequestId,
+                  requestId: attempt.id,
                   version: commandVersion,
                   action: commandAction,
                   ...(requiredFeedback ? { note: feedback.trim() } : {}),
                   assignment: confirmedAssignment,
                 }
-              : { requestId: stableRequestId, ...confirmedAssignment },
+              : { requestId: attempt.id, ...confirmedAssignment },
           ),
         },
       );
@@ -488,6 +500,7 @@ function AssignmentDialog({
           await onConflict(failure.message, opener);
           return;
         }
+        if (freshAssignment) requestKey.current = null;
         setPreflight(null);
         await loadOptions(options.quest.id);
         setError(failure.message);
@@ -647,6 +660,7 @@ function AssignmentDialog({
               <textarea
                 id="simulation-goal"
                 autoFocus={Boolean(options)}
+                disabled={pending}
                 value={goal}
                 onChange={(event) => {
                   goalEdited.current = true;
@@ -766,6 +780,7 @@ function AssignmentDialog({
               <select
                 aria-label="Companion"
                 value={agentId}
+                disabled={pending}
                 onChange={(event) => setAgentId(event.target.value)}
               >
                 <option value="">Choose a companion</option>
@@ -850,17 +865,21 @@ function AssignmentDialog({
             className="primary-button"
             disabled={pending || !canSubmit}
           >
-            {pending
-              ? preflight
-                ? "Assigningâ€¦"
-                : "Checking assignmentâ€¦"
-              : !preflight
-                ? "Review assignment"
-                : requiredFeedback
-                  ? "Start revision"
-                  : selectedHarness?.simulated === false
-                    ? "Start execution"
-                    : "Start simulated run"}
+            {freshAssignment
+              ? pending
+                ? "Starting…"
+                : "Start"
+              : pending
+                ? preflight
+                  ? "Assigning…"
+                  : "Checking assignment…"
+                : !preflight
+                  ? "Review assignment"
+                  : requiredFeedback
+                    ? "Start revision"
+                    : selectedHarness?.simulated === false
+                      ? "Start execution"
+                      : "Start simulated run"}
           </button>
         </div>
       </form>

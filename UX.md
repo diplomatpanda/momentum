@@ -52,7 +52,7 @@ preserve the unfinished draft, including its selected type and project.
 - Distinct original character images, readable names and statuses. Status: Available, Queued, Working, Needs review, Blocked, Paused, Failed, Completed.
 - Recruitment enables a profile; it never implicitly provisions external provider access.
 - Character detail: role, purpose, active quest, prior runs, loadout, whether agent is connected and available.
-- Set the default harness on the companion's Crew profile. New assignments show Companion and Goal once the target is known. Goal starts with the task title. Review the effective harness and scope before confirming.
+- Set the default harness on the companion's Crew profile. New assignments show Companion and Goal once the target is known. Goal starts with the task title. Start validates and queues the assignment. Revision and retry show the effective harness and scope before confirmation.
 
 ## Workshop
 
