@@ -227,7 +227,7 @@ test("works through weekly tasks, a quest, and agent decisions from Hideout", as
     await expect(
       page
         .getByRole("dialog")
-        .getByRole("button", { name: "Review assignment" }),
+        .getByRole("button", { name: "Start", exact: true }),
     ).toBeDisabled();
     await page.keyboard.press("Escape");
 
@@ -415,10 +415,6 @@ test("confirms a Crew assignment without leaving Hideout", async ({
     await dialog
       .getByRole("combobox", { name: "Companion" })
       .selectOption(agentId);
-    await dialog.getByRole("button", { name: "Review assignment" }).click();
-    await expect(
-      dialog.getByRole("heading", { name: "Review assignment" }),
-    ).toBeVisible();
     const runs = () => sql`
       SELECT r.id, r.adapter_id, e.type AS first_event FROM agent_runs r
       LEFT JOIN run_events e ON e.run_id=r.id AND e.sequence=1
@@ -427,7 +423,7 @@ test("confirms a Crew assignment without leaving Hideout", async ({
     expect(await runs()).toHaveLength(0);
 
     await refreshHeartbeat();
-    await dialog.getByRole("button", { name: "Start simulated run" }).click();
+    await dialog.getByRole("button", { name: "Start", exact: true }).click();
     const link = page.getByRole("link", { name: "Open delegated run" });
     await expect(link).toBeVisible();
     const result = await runs();

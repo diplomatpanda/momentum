@@ -8,4 +8,9 @@ request. An exact retry returns the stored outcome before current-state checks.
 A different payload under the same key conflicts. Receipts created before this
 change retain their historical target and action checks.
 
-The attempt stores the confirmed metadata with the execution scope so run detail can reproduce the assignment after a profile or source changes. The worker checks live permissions, source eligibility, and runner compatibility at execution. The accepted snapshot records what the owner reviewed.
+The attempt stores the confirmed metadata with the execution scope so run detail can reproduce the assignment after a profile or source changes. The worker checks live permissions, source eligibility, and runner compatibility at execution. The accepted snapshot records the scope authorized at Start or confirmation.
+
+For new assignments, Start requests the preflight and submits its fingerprint
+as a single owner action. The client retains the enqueue payload's request ID
+and fingerprint if the response is lost. Retry and revision keep a separate
+preview and confirmation step.

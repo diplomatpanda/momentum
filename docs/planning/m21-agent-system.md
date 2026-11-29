@@ -44,9 +44,10 @@ harness with simulated approval derives `draft` before preflight, while the
 server still validates the submitted scenario and stores it in the accepted
 scope. Existing attempts retain their recorded scenario for review and retry.
 
-The assignment form labels simulated runs and shows live runner details at
-confirmation. Companions without effective Draft writing permission have a
-disabled Review assignment button.
+The assignment form labels simulated runs. Start checks the scope on the server
+and queues new assignments in one action. Start is disabled for companions
+without effective Draft writing permission. Revision and retry show their scope
+for review before starting.
 
 ## Verified release
 
