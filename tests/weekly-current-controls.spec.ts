@@ -1,9 +1,12 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import postgres from "postgres";
 import {
   currentWeeklyUrl,
   currentWorkspaceWeek,
   previousMondayForWeekStart,
+  type WeeklyItemRef,
+  type WeeklyWeek,
 } from "../lib/weekly-shortlist";
 import { isLocalTestTarget } from "./local-test-target";
 
@@ -21,6 +24,102 @@ async function currentWeek(request: APIRequestContext) {
   expect(response.ok()).toBe(true);
   return (await response.json()).week;
 }
+
+test("adds quests and carries quests and reviews after the first 25", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60_000);
+  const prefix = `Long weekly quest list ${crypto.randomUUID().slice(0, 8)}`;
+  const sql = postgres(process.env.TEST_DATABASE_URL!);
+  let groups: { id: string; title: string }[];
+  try {
+    groups = await sql<{ id: string; title: string }[]>`
+      INSERT INTO quest_groups (id, request_id, title, created_at, updated_at)
+      SELECT gen_random_uuid(), gen_random_uuid(), ${prefix} || ' ' || n, now(), now()
+      FROM generate_series(1, 28) AS n
+      RETURNING id, title
+    `;
+  } finally {
+    await sql.end();
+  }
+  const noteTitle = `${prefix} review`;
+  const noteResponse = await request.post("/api/library", {
+    data: { requestId: crypto.randomUUID(), text: noteTitle },
+  });
+  expect(noteResponse.status()).toBe(201);
+  const review = {
+    kind: "review",
+    id: (await noteResponse.json()).item.id,
+  } as const;
+  const groupRefs = groups.map(({ id }) => ({ kind: "quest" as const, id }));
+  const initial = await currentWeek(request);
+  const priorUrl = `/api/weekly-shortlist?date=${previousMondayForWeekStart(initial.weekStart)}`;
+  const priorResponse = await request.get(priorUrl);
+  expect(priorResponse.ok()).toBe(true);
+  const prior = (await priorResponse.json()).week as WeeklyWeek;
+  const refs = (week: WeeklyWeek) =>
+    week.items.map(({ kind, id }) => ({ kind, id }));
+  const save = async (
+    url: string,
+    week: WeeklyWeek,
+    items: WeeklyItemRef[],
+  ) => {
+    const response = await request.put(url, {
+      data: { weekStart: week.weekStart, expectedVersion: week.version, items },
+    });
+    expect(response.status(), await response.text()).toBe(200);
+  };
+
+  try {
+    await save(currentWeeklyUrl, initial, [
+      ...refs(initial),
+      ...groupRefs.slice(0, 25),
+    ]);
+    await save(priorUrl, prior, [...refs(prior), groupRefs[27], review]);
+
+    await page.goto(`/quests/${groups[25].id}`);
+    await page
+      .getByRole("button", { name: "Add this week", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Added this week", exact: true }),
+    ).toBeDisabled();
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "Edit week", exact: true }).click();
+    const editor = page.getByRole("region", {
+      name: "Weekly list",
+      exact: true,
+    });
+    await editor.getByLabel("Add work").selectOption(`quest:${groups[26].id}`);
+    await editor.getByRole("button", { name: "Add", exact: true }).click();
+    await editor
+      .getByRole("button", { name: "Carry forward last week", exact: true })
+      .click();
+    await expect(
+      editor.getByRole("link", { name: groups[27].title, exact: true }),
+    ).toBeVisible();
+    await expect(
+      editor.getByRole("link", { name: noteTitle, exact: true }),
+    ).toBeVisible();
+    await editor
+      .getByRole("button", { name: "Save list", exact: true })
+      .click();
+    const expected = [...groupRefs, review];
+    const fixtureIds = new Set(expected.map(({ id }) => id));
+    await expect
+      .poll(async () =>
+        refs(await currentWeek(request)).filter(({ id }) => fixtureIds.has(id)),
+      )
+      .toEqual(expected);
+  } finally {
+    const latestPrior = (await (await request.get(priorUrl)).json())
+      .week as WeeklyWeek;
+    await save(priorUrl, latestPrior, refs(prior));
+    await save(currentWeeklyUrl, await currentWeek(request), refs(initial));
+  }
+});
 
 test("current-week removal preserves work and rejects stale week and version", async ({
   request,

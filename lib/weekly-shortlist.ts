@@ -50,12 +50,6 @@ export type WeeklyReview = {
 
 export type WeeklyWorkItem = WeeklyQuest | WeeklyQuestGroup | WeeklyReview;
 export type WeeklyItemRef = Pick<WeeklyWorkItem, "kind" | "id">;
-export const WEEKLY_QUEST_REVIEW_LIMIT = 25;
-
-export function weeklyQuestReviewCount(items: readonly WeeklyItemRef[]) {
-  return items.filter(({ kind }) => kind !== "task").length;
-}
-
 export const currentWeeklyUrl = "/api/weekly-shortlist?week=current";
 export const weeklyChangeEvent = "momentum:weekly-selection";
 

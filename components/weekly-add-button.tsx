@@ -1,12 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import {
-  currentWeeklyUrl,
-  WEEKLY_QUEST_REVIEW_LIMIT,
-  weeklyChangeEvent,
-  weeklyQuestReviewCount,
-} from "../lib/weekly-shortlist";
+import { currentWeeklyUrl, weeklyChangeEvent } from "../lib/weekly-shortlist";
 
 export type WeeklyAddButtonProps = {
   kind: "task" | "quest" | "review";
@@ -65,9 +60,6 @@ export function WeeklyAddButton({ kind, id }: WeeklyAddButtonProps) {
   const selected = week?.items.some(
     (item) => item.kind === kind && item.id === id,
   );
-  const full =
-    kind !== "task" &&
-    weeklyQuestReviewCount(week?.items ?? []) >= WEEKLY_QUEST_REVIEW_LIMIT;
 
   async function add() {
     setSaving(true);
@@ -75,11 +67,7 @@ export function WeeklyAddButton({ kind, id }: WeeklyAddButtonProps) {
     try {
       const current = await readWeek();
       let updated = current;
-      if (
-        !current.items.some((item) => item.kind === kind && item.id === id) &&
-        (kind === "task" ||
-          weeklyQuestReviewCount(current.items) < WEEKLY_QUEST_REVIEW_LIMIT)
-      ) {
+      if (!current.items.some((item) => item.kind === kind && item.id === id)) {
         const response = await fetch(currentWeeklyUrl, {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -109,20 +97,18 @@ export function WeeklyAddButton({ kind, id }: WeeklyAddButtonProps) {
     <button
       className="secondary-button"
       type="button"
-      disabled={saving || selected || full}
+      disabled={saving || selected}
       onClick={add}
     >
       {selected
         ? "Added this week"
-        : full
-          ? "Quest and review limit reached"
-          : saving
-            ? "Adding…"
-            : failed
-              ? "Try again"
-              : kind === "review"
-                ? "Review this week"
-                : "Add this week"}
+        : saving
+          ? "Adding…"
+          : failed
+            ? "Try again"
+            : kind === "review"
+              ? "Review this week"
+              : "Add this week"}
     </button>
   );
 }

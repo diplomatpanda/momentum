@@ -154,7 +154,7 @@ test(
 );
 
 test(
-  "atomic add deduplicates writes and counts only quests and reviews toward the limit",
+  "atomic add deduplicates writes and saves quests and reviews beyond 25",
   { skip: !enabled, timeout: 90_000 },
   async () => {
     await withDisposableDatabase(
@@ -227,22 +227,41 @@ test(
             items,
           });
           assert.equal(mixed.week.items.length, 51);
-          const extraQuest = questRefs.at(-1);
-          await assert.rejects(
-            addWeeklyItem({
-              weekStart: "2026-12-14",
-              expectedVersion: mixed.week.version,
-              item: extraQuest,
-            }),
-            /at most 25 quests and reviews/i,
+          const extraQuest = await addWeeklyItem({
+            weekStart: "2026-12-14",
+            expectedVersion: mixed.week.version,
+            item: questRefs.at(-1),
+          });
+          assert.equal(extraQuest.week.items.length, 52);
+          const firstReview = note(randomUUID(), "Review after 26 quests");
+          const secondReview = note(randomUUID(), "Review from the editor");
+          await insertNote(sql, firstReview);
+          await insertNote(sql, secondReview);
+          const withReview = await addWeeklyItem({
+            weekStart: "2026-12-14",
+            expectedVersion: extraQuest.week.version,
+            item: { kind: "review", id: firstReview.id },
+          });
+          const enrollment = withReview.week.items.at(-1);
+          assert.equal(enrollment.id, firstReview.id);
+          assert.ok(enrollment.reviewEnrollmentId);
+
+          const reorderedItems = [
+            { kind: "review", id: secondReview.id },
+            ...withReview.week.items.map(({ kind, id }) => ({ kind, id })),
+          ];
+          const reordered = await saveWeeklyShortlist({
+            weekStart: "2026-12-14",
+            expectedVersion: withReview.week.version,
+            items: reorderedItems,
+          });
+          assert.deepEqual(
+            reordered.week.items.map(({ kind, id }) => ({ kind, id })),
+            reorderedItems,
           );
-          await assert.rejects(
-            saveWeeklyShortlist({
-              weekStart: "2026-12-14",
-              expectedVersion: mixed.week.version,
-              items: [...items, extraQuest],
-            }),
-            /at most 25 quests and reviews/i,
+          assert.equal(
+            reordered.week.items.at(-1).reviewEnrollmentId,
+            enrollment.reviewEnrollmentId,
           );
         } finally {
           loaded.restore();
