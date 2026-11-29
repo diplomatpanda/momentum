@@ -868,7 +868,7 @@ export function StandaloneCapture({
                       href={
                         savedCapture.kind === "Review"
                           ? `/movement/review?item=${encodeURIComponent(savedCapture.id)}`
-                          : `/quests?new=quest&sourceItemId=${encodeURIComponent(savedCapture.id)}`
+                          : `/tasks?new=quest&sourceItemId=${encodeURIComponent(savedCapture.id)}`
                       }
                     >
                       {savedCapture.kind === "Review"

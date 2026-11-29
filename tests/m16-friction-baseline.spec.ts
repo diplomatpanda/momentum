@@ -523,7 +523,7 @@ async function capture(
       await page.locator(`a[href="/library/${item!.id}"]`).click();
       await page.getByRole("button", { name: "Make task" }).click();
       await expect(page).toHaveURL(
-        new RegExp(`/quests\\?new=quest&sourceItemId=${item!.id}$`),
+        new RegExp(`/tasks\\?new=quest&sourceItemId=${item!.id}$`),
       );
       const dialog = page.getByRole("dialog", { name: "New task" });
       await expect(dialog).toBeVisible();

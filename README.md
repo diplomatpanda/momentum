@@ -12,7 +12,7 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, enter text or a URL with optional context, and select **Save** to add it to Scratch. Offline captures queue on this device and sync when Momentum reconnects. The confirmation links to the Scratch entry. Undo archives a new capture.
 
-**Scratch** lists active items tagged `scratch`, newest first. Use **Task** to create a task linked to the capture, **Note** to keep it as a Library note, or **Review** to send it to the Review inbox. Each conversion clears the Scratch tag and links to the destination. **Delete** moves the capture to Archived, where it can be restored. Open **More** to reach Tasks, Quests, Projects, and Crew.
+**Scratch** lists active items tagged `scratch`, newest first. Its action row offers **Task** to create a linked task, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Delete** to move it to Archived. Archived captures can be restored. Open **More** to reach Crew.
 
 After converting a Scratch item to a Task, open the task to add it to This Week. Hideout shows how many directly listed tasks are complete.
 
@@ -80,15 +80,15 @@ On the private HTTPS address, open a project or task and choose **Pin for offlin
 
 ## Work on tasks, quests, and projects
 
-Open **Quests** to browse the Tasks list grouped by Project and Quest, or switch to **Board**, **Quests**, or **Projects**. The top bar shows the current view. The Tasks toolbar combines the project filter, Board/List switch, and expand or collapse control. Expand a row to reveal its children or details. Use **+** to add a Task to This Week. **×** archives it and removes its direct entry from This Week. Use **Undo** or **Archived tasks** to restore it. Each task and quest can link to its own project. Open a quest to add or remove tasks and see how many are done. Add prerequisites on a task to see what needs to finish first.
+Open **Tasks** from the main navigation. The list groups projects by area and shows their quests and tasks. Expand a row to see its children or details, or switch to **Board** to see tasks by status. The toolbar **+** creates a task, and the **+** on a project or quest creates a task within it. On a task row, **+** adds the task to This Week and **×** archives it. Use **Undo** or **Archived tasks** to restore it.
 
-Choose **Task** on a Scratch item or **Make task** on a Library item to create a task with a source link. Create projects and quests from **Planning tools** in their workspace views.
+Choose **Task** on a Scratch item or **Make task** on a Library item to create a task with a source link. Create projects, quests, and areas from **Planning tools** on Tasks.
 
 Use **+** next to **Edit week** on Hideout to create a task directly in This Week. Use **Edit week** to add existing work or reorder Tasks, Quests, and Reviews. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
 
 From a project, use **Save checkpoint** to keep your last decision and next action. Resume shows those notes, recent project events, and a ready or in-progress task. Use **Resume project** to return a paused project to Active.
 
-Open **Quests → Planning tools → Recurrence** to preview dates from a project or quest template.
+Open **Tasks → Planning tools → Recurrence** to preview dates from a project or quest template.
 Review and confirm one date to create its workspace records. Skip or reschedule
 from the same page, and use its history to open the generated work.
 

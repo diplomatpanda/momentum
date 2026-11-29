@@ -107,7 +107,7 @@ test("opens canonical Library review and the preserved earlier attempt", async (
     await expect(page.getByText("Latest synthetic draft")).toBeVisible();
     await expect(page.locator(".crumb strong")).toHaveText("Runs / Run detail");
     await expect(
-      page.getByRole("link", { name: "Quests", exact: true }).first(),
+      page.getByRole("link", { name: "Tasks", exact: true }).first(),
     ).not.toHaveAttribute("aria-current", "page");
     const returnToRuns = page
       .getByRole("navigation", { name: "Run navigation" })

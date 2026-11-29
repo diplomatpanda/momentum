@@ -53,7 +53,7 @@ test.describe("production More navigation", () => {
     await expect(page.locator(".more-panel:visible")).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(
-      page.locator('.more-panel:visible a[href="/quests"]'),
+      page.locator('.more-panel:visible a[href="/movement/review"]'),
     ).toBeFocused();
 
     await page.keyboard.press("Escape");
@@ -98,27 +98,22 @@ test.describe("production More navigation", () => {
     await expect(panel.getByRole("link", { name: "Review" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Search" })).toBeVisible();
     await expect(panel.getByRole("link", { name: "Crew" })).toBeVisible();
-    await expect(panel.getByRole("link", { name: "Tasks" })).toBeVisible();
-    await expect(panel.getByRole("link", { name: "Quests" })).toBeVisible();
-    await expect(panel.getByRole("link", { name: "Projects" })).toBeVisible();
+    await expect(
+      panel.getByRole("link", { name: /^(Tasks|Quests|Projects)$/ }),
+    ).toHaveCount(0);
     await expect(panel.getByRole("button", { name: "Workshop" })).toHaveCount(
       0,
     );
     await expect(panel.getByRole("link", { name: "Offline work" })).toHaveCount(
       0,
     );
-    await page.goto("/quests?view=projects");
-    const workspaceMore = page.getByRole("button", {
-      name: "More",
-      exact: true,
-    });
-    await expect(workspaceMore).toHaveClass(/active/);
-    await workspaceMore.click();
-    await expect(
-      page
-        .locator(".more-mobile .more-panel:visible")
-        .getByRole("link", { name: "Projects" }),
-    ).toBeVisible();
+    const tasks = page
+      .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("link", { name: "Tasks", exact: true });
+    await expect(tasks).toHaveAttribute("href", "/tasks");
+    await tasks.click();
+    await expect(page).toHaveURL("/tasks");
+    await expect(tasks).toHaveAttribute("aria-current", "page");
   });
 
   test("returns focus to More after closing Search", async ({ page }) => {
@@ -157,7 +152,7 @@ test.describe("production More navigation", () => {
       if (width < 1100) {
         const nav = page.getByRole("navigation", { name: "Main navigation" });
         const items = nav.locator(".bottom-link");
-        await expect(items).toHaveCount(5);
+        await expect(items).toHaveCount(6);
         const positions = await items.evaluateAll((elements) =>
           elements.map((element) => {
             const item = element.getBoundingClientRect();

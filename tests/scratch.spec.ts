@@ -90,6 +90,19 @@ test("lists Scratch captures and existing tagged items using their Library recor
   if (process.env.MOMENTUM_CAPTURE_SCREENSHOTS === "1")
     await page.screenshot({ path: test.info().outputPath("scratch.png") });
   await page.setViewportSize({ width: 320, height: 720 });
+  const buttons = await entry.getByRole("button").evaluateAll((controls) =>
+    controls.map((control) => {
+      const { x, y, width, height } = control.getBoundingClientRect();
+      return { x, y, width, height };
+    }),
+  );
+  expect(buttons).toHaveLength(4);
+  for (const button of buttons) {
+    expect(button.y).toBe(buttons[0].y);
+    expect(button.width).toBeGreaterThanOrEqual(44);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+    expect(button.x + button.width).toBeLessThanOrEqual(320);
+  }
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,

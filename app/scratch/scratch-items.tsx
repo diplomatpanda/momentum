@@ -30,7 +30,7 @@ function destination({ action, id }: Receipt) {
 
 export function ScratchItems({ items }: { items: ScratchItem[] }) {
   const busy = useRef(new Set<string>());
-  const [pending, setPending] = useState<Record<string, Action>>({});
+  const [pending, setPending] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [removed, setRemoved] = useState<Record<string, number>>({});
   const [latest, setLatest] = useState<Receipt | null>(null);
@@ -52,7 +52,7 @@ export function ScratchItems({ items }: { items: ScratchItem[] }) {
   ) {
     if (busy.current.has(item.id)) return;
     busy.current.add(item.id);
-    setPending((current) => ({ ...current, [item.id]: action }));
+    setPending((current) => ({ ...current, [item.id]: true }));
     setErrors((current) => ({ ...current, [item.id]: "" }));
     try {
       const deleting = action === "delete";
@@ -130,6 +130,7 @@ export function ScratchItems({ items }: { items: ScratchItem[] }) {
                 className={styles.actions}
                 role="group"
                 aria-labelledby={`scratch-title-${item.id}`}
+                aria-busy={Boolean(pending[item.id])}
               >
                 {(Object.keys(actions) as Action[]).map((action) => (
                   <button
@@ -141,7 +142,7 @@ export function ScratchItems({ items }: { items: ScratchItem[] }) {
                       void update(item, action, event.currentTarget)
                     }
                   >
-                    {pending[item.id] === action ? "Moving…" : actions[action]}
+                    {actions[action]}
                   </button>
                 ))}
               </div>

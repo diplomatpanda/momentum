@@ -631,7 +631,7 @@ export function RecurrenceWorkspace({
           </p>
         </div>
         <div className="workspace-actions">
-          <Link className="secondary-button" href="/quests">
+          <Link className="secondary-button" href="/tasks">
             Back to quests
           </Link>
           <button

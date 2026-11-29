@@ -3,21 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
-import { Flag } from "lucide-react";
 import {
   workspaceLabel,
   type Project,
-  type Quest,
   type QuestGroup,
   type TaskStatus,
 } from "../lib/workspace";
 import { WeeklyAddButton } from "./weekly-add-button";
-import {
-  WorkspaceBoard,
-  WorkspaceCard,
-  WorkspaceViewToggle,
-  type WorkspaceView,
-} from "./workspace-layout";
 import {
   field,
   useWorkspaceWrite,
@@ -40,118 +32,6 @@ export function QuestGroupList({ groups }: { groups: QuestGroup[] }) {
     </ul>
   ) : (
     <p>No quests yet.</p>
-  );
-}
-
-export function QuestGroupsWorkspace({
-  groups,
-  tasks,
-  view,
-  onViewChange,
-}: {
-  groups: QuestGroup[];
-  tasks: Quest[];
-  view: WorkspaceView;
-  onViewChange: (view: WorkspaceView) => void;
-}) {
-  const membersByQuest = new Map<string, Quest[]>();
-  for (const task of tasks) {
-    if (!task.questGroupId) continue;
-    const list = membersByQuest.get(task.questGroupId) ?? [];
-    list.push(task);
-    membersByQuest.set(task.questGroupId, list);
-  }
-  const entries = groups.map((group) => {
-    const members = membersByQuest.get(group.id) ?? [];
-    const completed = members.filter((task) => task.status === "done").length;
-    const started = members.some((task) => task.status !== "ready");
-    const status =
-      members.length && completed === members.length
-        ? "done"
-        : started
-          ? "in_progress"
-          : "ready";
-    return {
-      ...group,
-      members,
-      status,
-      progressLabel: `${completed}/${members.length} tasks done`,
-    };
-  });
-  return (
-    <>
-      <div className="workspace-task-controls">
-        <WorkspaceViewToggle
-          label="Quest view"
-          view={view}
-          onChange={onViewChange}
-        />
-      </div>
-      {!entries.length ? (
-        <p className="workspace-empty">No quests yet.</p>
-      ) : view === "board" ? (
-        <WorkspaceBoard
-          lanes={["ready", "in_progress", "done"].map((id) => ({
-            id,
-            label: workspaceLabel(id),
-            items: entries.filter((entry) => entry.status === id),
-          }))}
-          renderCard={(entry) => (
-            <WorkspaceCard title={entry.title} href={`/quests/${entry.id}`}>
-              {entry.projectName && <span>{entry.projectName}</span>}
-              <span>{entry.progressLabel}</span>
-            </WorkspaceCard>
-          )}
-        />
-      ) : (
-        <ul className="task-tree-list" aria-label="Quests">
-          {entries.map((entry) => (
-            <li key={entry.id} className="task-tree-node task-tree-group">
-              <details className="quest-group-disclosure">
-                <summary className="task-tree-row workspace-disclosure-row">
-                  <span
-                    className="workspace-disclosure-chevron"
-                    aria-hidden="true"
-                  />
-                  <Flag size={17} aria-hidden="true" />
-                  <span className="workspace-tree-title">{entry.title}</span>
-                  <span className="task-tree-count">{entry.progressLabel}</span>
-                </summary>
-                <div className="task-tree-children">
-                  {entry.projectName && (
-                    <p className="workspace-tree-context">
-                      {entry.projectName}
-                    </p>
-                  )}
-                  {entry.members.length ? (
-                    <ul className="workspace-tree-rows">
-                      {entry.members.map((task) => (
-                        <li key={task.id} className="task-tree-task">
-                          <div className="task-tree-row">
-                            <Link
-                              className="workspace-tree-title"
-                              href={`/tasks/${task.id}`}
-                            >
-                              {task.title}
-                            </Link>
-                            <span className="task-tree-count">
-                              {workspaceLabel(task.status)}
-                            </span>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="workspace-muted">No tasks yet.</p>
-                  )}
-                  <Link href={`/quests/${entry.id}`}>Open quest</Link>
-                </div>
-              </details>
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
   );
 }
 
@@ -265,7 +145,7 @@ export function QuestGroupPage({
 
   return (
     <div className="workspace-shell">
-      <Link href="/quests?view=quests">All quests</Link>
+      <Link href="/tasks">All tasks</Link>
       <header className="workspace-heading">
         <div>
           <p className="eyebrow">Quest</p>
@@ -366,7 +246,7 @@ export function QuestGroupPage({
           </form>
         )}
         {!group.archived && choices?.length === 0 && (
-          <Link href="/quests">Open the task board</Link>
+          <Link href="/tasks">Open the task board</Link>
         )}
         {!group.archived && !choices && (
           <p role="status">Task choices are unavailable.</p>

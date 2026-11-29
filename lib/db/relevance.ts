@@ -70,7 +70,7 @@ function mapEvidence(
     label: "Project activity",
     href: projectId
       ? `/quests/projects/${encodeURIComponent(projectId)}#activity`
-      : "/quests",
+      : "/tasks",
   };
 }
 

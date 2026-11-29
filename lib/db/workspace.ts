@@ -777,6 +777,7 @@ export type CreateQuestInput = {
   title: string;
   notes?: string;
   projectId?: string | null;
+  questGroupId?: string;
   estimateMinutes?: number | null;
   blockedReason?: string | null;
   parentQuestId?: string | null;
@@ -797,20 +798,32 @@ export async function insertQuestTx(
       LEFT JOIN project_milestones m ON m.id=q.milestone_id AND m.owner_key=q.owner_key AND m.project_id=q.project_id
       WHERE q.owner_key=${ownerKey} AND q.request_id=${input.requestId}`;
   if (existing[0]) return { entity: mapQuestRow(existing[0]), created: false };
-  if ((input.parentQuestId || input.milestoneId) && !input.projectId)
+  let projectId = input.projectId ?? null;
+  if (projectId || input.questGroupId) await lockQuestGraph(tx);
+  if (input.questGroupId) {
+    const [group] = await tx<{ project_id: string | null }[]>`
+      SELECT project_id FROM quest_groups
+      WHERE owner_key=${ownerKey} AND id=${input.questGroupId}
+      FOR NO KEY UPDATE
+    `;
+    if (!group) throw new WorkspaceError("Quest not found.", 404);
+    if (projectId && projectId !== group.project_id)
+      throw new WorkspaceError("The quest moved to a different project.", 409);
+    projectId = group.project_id;
+  }
+  if ((input.parentQuestId || input.milestoneId) && !projectId)
     throw new WorkspaceError(
       "Parent quests and milestones require a project.",
       409,
     );
-  if (input.projectId) {
-    await lockQuestGraph(tx);
+  if (projectId) {
     if (input.parentQuestId) {
       const [parent] = await tx`
         SELECT project_id FROM quests
         WHERE id=${input.parentQuestId} AND owner_key=${ownerKey} FOR UPDATE
       `;
       if (!parent) throw new WorkspaceError("Parent quest not found.", 404);
-      if (String(parent.project_id) !== input.projectId)
+      if (String(parent.project_id) !== projectId)
         throw new WorkspaceError(
           "Parent quests must stay in the same project.",
           409,
@@ -823,7 +836,7 @@ export async function insertQuestTx(
         WHERE m.id=${input.milestoneId} AND m.owner_key=${ownerKey} FOR UPDATE OF m
       `;
       if (!target) throw new WorkspaceError("Milestone not found.", 404);
-      if (String(target.project_id) !== input.projectId)
+      if (String(target.project_id) !== projectId)
         throw new WorkspaceError(
           "Milestones must stay in the same project.",
           409,
@@ -831,7 +844,7 @@ export async function insertQuestTx(
     }
     const p = await tx`
       SELECT id, state FROM projects
-      WHERE owner_key=${ownerKey} AND id=${input.projectId}
+      WHERE owner_key=${ownerKey} AND id=${projectId}
       FOR UPDATE
     `;
     if (!p[0]) throw new WorkspaceError("Project not found.", 404);
@@ -845,21 +858,26 @@ export async function insertQuestTx(
   const id = crypto.randomUUID();
   const inserted = await tx`
     INSERT INTO quests
-      (id, owner_key, request_id, project_id, title, notes, estimate_minutes, blocked_reason,
+      (id, owner_key, request_id, project_id, quest_group_id, title, notes, estimate_minutes, blocked_reason,
        priority, target_start_date, target_end_date, parent_quest_id, milestone_id, source_template_id, source_template_kind,
        source_template_version, created_at, updated_at)
     VALUES
-      (${id}, ${ownerKey}, ${input.requestId}, ${input.projectId ?? null}, ${input.title},
+      (${id}, ${ownerKey}, ${input.requestId}, ${projectId}, ${input.questGroupId ?? null}, ${input.title},
        ${input.notes ?? ""}, ${input.estimateMinutes ?? null}, ${input.blockedReason?.trim() || null}, ${input.priority ?? 0}, ${input.targetWindow?.start ?? null}, ${input.targetWindow?.end ?? null},
        ${input.parentQuestId ?? null}, ${input.milestoneId ?? null},
        ${provenance?.id ?? null}, ${provenance?.kind ?? null}, ${provenance?.version ?? null}, ${now}, ${now})
     ON CONFLICT (request_id) DO NOTHING
     RETURNING *
   `;
-  if (inserted[0] && input.projectId)
+  if (inserted[0] && input.questGroupId)
+    await tx`
+      UPDATE quest_groups SET version = version + 1, updated_at = now()
+      WHERE owner_key=${ownerKey} AND id=${input.questGroupId}
+    `;
+  if (inserted[0] && projectId)
     await recordProjectEvent(
       tx,
-      input.projectId,
+      projectId,
       "quest_created",
       { questId: id, title: input.title },
       { ownerKey },

@@ -107,7 +107,7 @@ M13-04 review on app commit `653c07fb8b500386f47601e79fe42ddfa0521c22`.
 server_manager PR #63 pins the release and verifies migration
 `0028_recurrence` alongside the existing `0036_gallery_occurrences`.
 
-In Quests, open **Recurrence** to preview a schedule from a reviewed project
+On Tasks, open **Planning tools → Recurrence** to preview a schedule from a reviewed project
 or quest template. Confirm one date to create an instance, skip it, or
 reschedule it. Editing a series changes future previews while recorded
 dates, template pins and history stay linked to their original records.
