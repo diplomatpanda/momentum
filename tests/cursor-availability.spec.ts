@@ -1,6 +1,7 @@
 import { isLocalTestTarget } from "./local-test-target";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { OPENCODE_GO_HARNESS } from "../lib/harness";
 
 type Project = { id: string; version: number };
 type Quest = { id: string; version: number; title: string };
@@ -77,6 +78,13 @@ function assignmentOptions(quest: Quest, cursorAvailable: boolean) {
           capabilityIds: ["write_draft"],
           defaultHarnessId: "mock",
         },
+        {
+          id: "00000000-0000-4000-8000-000000000003",
+          name: "Scribe",
+          version: 1,
+          capabilityIds: ["read_library"],
+          defaultHarnessId: OPENCODE_GO_HARNESS.id,
+        },
       ],
       items: [],
       harnesses: [
@@ -93,6 +101,7 @@ function assignmentOptions(quest: Quest, cursorAvailable: boolean) {
           available: true,
         },
         cursor,
+        { ...OPENCODE_GO_HARNESS, available: true },
       ],
       workerAvailable: true,
     },
@@ -149,6 +158,7 @@ test.describe("Cursor runner availability", () => {
       await goal.fill("Summarize the fixture.");
       await companion.selectOption("00000000-0000-4000-8000-000000000002");
       await expect(review).toBeEnabled();
+      await expect(dialog.getByText("Simulated demo")).toBeVisible();
       await expect(goal).toHaveValue("Summarize the fixture.");
       await companion.selectOption("00000000-0000-4000-8000-000000000001");
       await expect(review).toBeDisabled();
@@ -181,10 +191,21 @@ test.describe("Cursor runner availability", () => {
       ).toHaveCount(0);
       await expect(
         recovered.getByText(/uses its hosted service through the PC runner/i),
-      ).toBeVisible();
+      ).toHaveCount(0);
+      await expect(review).toBeEnabled();
+      await companion.selectOption({ label: "Scribe · v1" });
+      await expect(review).toBeDisabled();
       await expect(
-        recovered.getByRole("button", { name: "Review assignment" }),
-      ).toBeVisible();
+        recovered.getByText("OpenCode Go", { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        recovered.getByText(/OpenCode Go receives the companion instructions/i),
+      ).toHaveCount(0);
+      await expect(
+        recovered.getByText(/Draft writing is not an available capability/i),
+      ).toHaveCount(0);
+      await companion.selectOption({ label: "Scout · v1" });
+      await expect(review).toBeEnabled();
       await page.screenshot({
         path: `output/playwright/cursor-ui-test/${test.info().project.name}-cursor-available.png`,
         fullPage: true,

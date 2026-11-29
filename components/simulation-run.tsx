@@ -14,11 +14,7 @@ import {
 } from "react";
 import { Dialog, requestId } from "./camp";
 import { RunArtifact } from "./run-artifact";
-import {
-  CODEX_HARNESS,
-  CURSOR_HARNESS,
-  OPENCODE_GO_HARNESS,
-} from "../lib/harness";
+import { CURSOR_HARNESS } from "../lib/harness";
 import {
   runStatusLabel,
   type Assignment,
@@ -527,28 +523,12 @@ function AssignmentDialog({
       initialFocus={quests ? 'select[aria-label="Quest"]' : undefined}
     >
       <form className="simulation-form" onSubmit={submit}>
-        <div className="simulation-form-intro">
-          {selectedHarness?.simulated === false ? (
-            <>
-              <span className="simulation-demo-badge">
-                {selectedHarness.name}
-              </span>
-              <p>
-                {selectedHarness.id === OPENCODE_GO_HARNESS.id
-                  ? "OpenCode Go receives the companion instructions, quest title, goal, selected context, and any revision feedback. Review the draft before accepting it."
-                  : selectedHarness.id === CODEX_HARNESS.id ||
-                      selectedHarness.id === CURSOR_HARNESS.id
-                    ? `${selectedHarness.name} uses its hosted service through the PC runner. It receives the companion instructions, quest title, goal, selected context, and revision feedback. Review the draft before accepting it.`
-                    : "The local runner receives the goal and selected context. You review its draft before accepting it."}
-              </p>
-            </>
-          ) : selectedHarness ? (
-            <>
-              <DemoBadge />
-              <p>This is a simulated local run.</p>
-            </>
-          ) : null}
-        </div>
+        {selectedHarness?.simulated && (
+          <div className="simulation-form-intro">
+            <DemoBadge />
+            <p>This is a simulated local run.</p>
+          </div>
+        )}
         {!preflight && quests && !options && (
           <label className="simulation-field">
             Quest
@@ -812,12 +792,6 @@ function AssignmentDialog({
                   </select>
                 </label>
               )}
-            {!hasWriteDraft && (
-              <p className="simulation-notice" role="status">
-                This companion cannot start a run because Draft writing is not
-                an available capability.
-              </p>
-            )}
             {!hasLibraryAccess && (
               <p className="simulation-notice" role="status">
                 Choose a companion with Library access or clear the selected
