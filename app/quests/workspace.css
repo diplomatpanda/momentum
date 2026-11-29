@@ -400,26 +400,8 @@
   padding-top: 0;
 }
 
-.workspace-view-nav {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-}
-
 .quest-view-content:not([hidden]) {
   display: contents;
-}
-
-.workspace-view-nav a {
-  min-height: 44px;
-  min-width: 0;
-  padding-inline: 4px;
-}
-
-.workspace-view-nav a[aria-current="page"] {
-  border-color: var(--plum-deep);
-  background: var(--surface-3);
-  color: var(--ink);
 }
 
 .quest-planning-tools > summary {

@@ -4,7 +4,7 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. Use the desktop sidebar or the phone and tablet bottom bar for Hideout, Quests, Scratch, Library, Capture, and More. More opens Review, Search, and Crew. The desktop More menu also opens Workshop and Offline work. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Scratch, Library, Capture, and More. More opens Tasks, Quests, Projects, Review, Search, and Crew. Desktop keeps the Quests sidebar shortcut and also offers Workshop and Offline work in More. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
 `Ctrl/Cmd+K` → universal search; `Esc` closes dialogs; capture accessible from every screen. Capture requires text or a URL, or a title when the Task type is selected. Notes and context are optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path for reversible actions.
 
@@ -30,17 +30,17 @@ preserve the unfinished draft, including its selected type and project.
 
 1. Show the week in saved order. **Edit week** manages the list. Unfinished work carries into the next week automatically.
 2. A Task card offers a completion checkmark and an action to delegate to Crew. Expanded Weekly entries can be removed from the week. A quest expands into its member tasks and shows their completion count.
-3. Task runs awaiting a decision appear beside their tasks. Runs outside the week appear first. Expand to see the proposal or draft and make the existing review decision.
+3. Agent progress appears below its task and updates in place. Off-week activity has a separate section. Expand a card to see the run, proposal, or draft.
 4. Completed work goes into a collapsed section. An empty week offers the editor. Refreshes retain open cards and move focus to the week heading when a focused card leaves.
 
 ## Quests / Projects
 
-- Quests opens on the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, icon-only Board/List switch, and expand or collapse action share one row. Projects and quests appear in the Tasks tree when they contain a Task. The Quests view opens with collapsed groups and shows their Tasks on expansion. The Projects view groups searchable, collapsible project trees by area. Lavender Project rows, blue subproject rows, gold Quest rows, and mint Task rows reinforce the hierarchy alongside indentation and disclosure icons. Task rows offer Add to this week and reversible Archive. Tasks, Quests, and Projects have their own addressable views and display their titles in the top bar. Capture creates new work. Project areas, templates, and recurrence are available under Planning tools.
+- The desktop Quests shortcut opens the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, icon-only Board/List switch, and expand or collapse action share one row. Projects and quests appear in the Tasks tree when they contain a Task. The Quests view opens with collapsed groups and shows their Tasks on expansion. The Projects view groups searchable, collapsible project trees by area. Lavender Project rows, blue subproject rows, gold Quest rows, and mint Task rows reinforce the hierarchy alongside indentation and disclosure icons. Task rows offer Add to this week and reversible Archive. More links to each view. The top bar shows its title. Capture creates new work. Project areas, templates, and recurrence are available under Planning tools.
 
 - Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button. Project areas start expanded and can be collapsed independently. Search reveals matching areas and projects while preserving the list's collapse state.
 - Tasks, Quests, and Projects share compact list rows, an icon-only List/Board switch, and the same card design. Task cards are grouped by status, Quest cards by member progress, and Project cards by project state. Project search works in both views. All three open in List.
 - Task details show notes, estimate, links, prerequisites, runs, and approval state. The quest detail shows member tasks and progress. A task may have its own project or no project independently of its quest.
-- Agent delegation always displays **actual** capabilities and the execution scope before start.
+- Agent delegation uses the companion's effective permissions. Run details record the runner and approved scope.
 - Resume must derive its recap from real project activity; if no evidence exists, say "No previous session yet".
 
 ## Scratch
@@ -52,7 +52,7 @@ preserve the unfinished draft, including its selected type and project.
 - Distinct original character images, readable names and statuses. Status: Available, Queued, Working, Needs review, Blocked, Paused, Failed, Completed.
 - Recruitment enables a profile; it never implicitly provisions external provider access.
 - Character detail: role, purpose, active quest, prior runs, loadout, whether agent is connected and available.
-- Set the default harness on the companion's Crew profile. New assignments show Companion and Goal once the target is known. Goal starts with the task title. Start validates and queues the assignment. Revision and retry show the effective harness and scope before confirmation.
+- Set the default harness on the companion's Crew profile. New assignments show Companion and Goal once the target is known. Goal starts with the task title. Auto is the default from tasks and Hideout. A Crew profile preselects its companion. Start validates and queues the assignment. Revision and retry show the effective harness and scope before confirmation.
 
 ## Workshop
 
@@ -104,7 +104,7 @@ archive Undo remains available in the action rail.
 
 - Desktop ≥1100px: full sidebar, a single Hideout list, and a multi-lane task board.
 - Medium 700–1099px: bottom nav, with task boards that may stack.
-- Small <700px: bottom nav and one-column content. All six bottom navigation items share equal widths. A drawer may use a full-height or bottom-sheet detail view.
+- Small <700px: bottom nav and one-column content. All five bottom navigation items share equal widths. A drawer may use a full-height or bottom-sheet detail view.
 - 320px viewport: content fits the document client width, including with a classic scrollbar. Keep focus and the last control clear of fixed navigation.
 
 ## Non-happy states

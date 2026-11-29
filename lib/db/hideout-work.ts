@@ -9,6 +9,7 @@ import type {
   HideoutWorkTask,
 } from "../hideout-work";
 import type { TaskStatus } from "../workspace";
+import type { RunStatus } from "../runs";
 import { openRunPredicate } from "./run-state";
 import { readQuestPrerequisites } from "./quest-prerequisites";
 
@@ -95,7 +96,11 @@ function review(row: Row): HideoutWorkReview {
 }
 
 function agent(row: Row): HideoutWorkAgentCard {
-  const status = String(row.run_status) as "awaiting_approval" | "completed";
+  const status = String(row.run_status) as RunStatus;
+  const reviewState =
+    row.run_review_state == null
+      ? null
+      : (String(row.run_review_state) as "pending");
   return {
     runId: String(row.run_id),
     taskId: String(row.task_id),
@@ -103,11 +108,19 @@ function agent(row: Row): HideoutWorkAgentCard {
     agentId: String(row.agent_id),
     agentName: String(row.agent_name),
     status,
-    reviewState: "pending",
-    action: status === "awaiting_approval" ? "approve" : "review",
+    reviewState,
+    action:
+      status === "awaiting_approval"
+        ? "approve"
+        : status === "completed" && reviewState === "pending"
+          ? "review"
+          : status === "queued" || status === "running"
+            ? "monitor"
+            : "recover",
     goal: String(row.run_goal ?? "No goal recorded"),
     approvalAction: nullableString(row.approval_action),
     approvalTarget: nullableString(row.approval_target),
+    error: nullableString(row.run_error),
     createdAt: date(row.run_created_at),
     updatedAt: date(row.run_updated_at),
   };
@@ -150,24 +163,43 @@ function taskSelect(sql: Sql) {
   `;
 }
 
-async function readAgents(tx: Sql) {
+async function readAgents(tx: Sql, weeklyTaskIds: string[]) {
   const rows = await tx`
+    WITH latest AS (
+      SELECT DISTINCT ON (r.quest_id)
+        r.id, r.quest_id, r.agent_id, r.owner_key, r.status, r.review_state,
+        r.error_message, r.created_at, r.updated_at, r.scope->>'goal' AS goal
+      FROM agent_runs r
+      WHERE r.owner_key=${OWNER} AND r.run_kind='quest'
+        AND (
+          r.quest_id = ANY(${weeklyTaskIds}::uuid[]) OR
+          r.status IN ('queued', 'running', 'awaiting_approval') OR
+          (r.status='completed' AND r.review_state='pending')
+        )
+      ORDER BY r.quest_id, r.created_at DESC, r.id DESC
+    )
     SELECT r.id AS run_id, r.quest_id AS task_id, q.title AS task_title,
-      r.status AS run_status, r.created_at AS run_created_at,
-      r.updated_at AS run_updated_at, r.scope->>'goal' AS run_goal,
+      r.status AS run_status, r.review_state AS run_review_state,
+      r.error_message AS run_error, r.created_at AS run_created_at,
+      r.updated_at AS run_updated_at, r.goal AS run_goal,
       a.id AS agent_id, a.name AS agent_name,
       approval.action AS approval_action, approval.target AS approval_target
-    FROM agent_runs r
-    JOIN quests q ON q.owner_key = r.owner_key AND q.id = r.quest_id
-    JOIN agents a ON a.owner_key = r.owner_key AND a.id = r.agent_id
-    LEFT JOIN run_approvals approval
-      ON approval.run_id = r.id AND approval.status = 'pending'
-    WHERE r.owner_key = ${OWNER}
-      AND q.archived_at IS NULL
-      AND ((r.status = 'awaiting_approval' AND approval.id IS NOT NULL) OR
-        (r.status = 'completed' AND r.review_state = 'pending'))
-      AND r.run_kind = 'quest'
-    ORDER BY r.created_at, r.id
+    FROM latest r
+    JOIN quests q ON q.owner_key=r.owner_key AND q.id=r.quest_id
+    JOIN agents a ON a.owner_key=r.owner_key AND a.id=r.agent_id
+    LEFT JOIN LATERAL (
+      SELECT id,action,target FROM run_approvals
+      WHERE run_id=r.id AND status='pending'
+      ORDER BY id LIMIT 1
+    ) approval ON r.status='awaiting_approval'
+    WHERE q.archived_at IS NULL AND (
+      r.status IN ('queued', 'running') OR
+      (r.status='awaiting_approval' AND approval.id IS NOT NULL) OR
+      (r.status='completed' AND r.review_state='pending') OR
+      (r.status IN ('failed', 'cancelled', 'blocked') AND q.status<>'done'
+        AND q.id = ANY(${weeklyTaskIds}::uuid[]))
+    )
+    ORDER BY r.created_at,r.id
   `;
   return rows.map(agent);
 }
@@ -187,14 +219,6 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
         await tx`SELECT version FROM weekly_weeks WHERE owner_key=${OWNER} AND week_start=${weekStart}`
       )[0]?.version ?? 0,
     );
-    const agents = await readAgents(tx);
-    const agentsByTask = new Map<string, HideoutWorkAgentCard[]>();
-    for (const item of agents)
-      agentsByTask.set(item.taskId, [
-        ...(agentsByTask.get(item.taskId) ?? []),
-        item,
-      ]);
-
     const taskIds = weekRows
       .filter((row) => row.quest_id != null)
       .map((row) => String(row.quest_id));
@@ -254,10 +278,10 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
     const groupedTaskIds = new Set(
       groupTasks.map((row) => String(row.task_id)),
     );
-    const taskRows = [
-      ...standalone.filter((row) => !groupedTaskIds.has(String(row.task_id))),
-      ...groupTasks,
-    ];
+    const standaloneTasks = standalone.filter(
+      (row) => !groupedTaskIds.has(String(row.task_id)),
+    );
+    const taskRows = [...standaloneTasks, ...groupTasks];
     const selectedGroups = groupIds.length
       ? await tx`
           SELECT g.id, g.title, g.notes, g.version,
@@ -310,6 +334,12 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
       row.week_position = positionByTask.get(String(row.task_id)) ?? 0;
     for (const row of reviewRows)
       row.week_position = positionByTask.get(String(row.review_item_id)) ?? 0;
+
+    const agents = await readAgents(
+      tx,
+      taskRows.map((row) => String(row.task_id)),
+    );
+    const agentsByTask = new Map(agents.map((item) => [item.taskId, [item]]));
 
     const tasksByGroup = new Map<string, HideoutWorkTask[]>();
     const taskById = new Map<string, HideoutWorkTask>();
@@ -370,9 +400,9 @@ export async function getHideoutWork(weekStart: string): Promise<HideoutWork> {
       weekStart,
       weekVersion,
       taskProgress: {
-        completed: standalone.filter((row) => row.task_status === "done")
+        completed: standaloneTasks.filter((row) => row.task_status === "done")
           .length,
-        total: standalone.length,
+        total: standaloneTasks.length,
       },
       items,
       agents: agents.filter((item) => !selectedTaskIds.has(item.taskId)),

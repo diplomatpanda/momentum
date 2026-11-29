@@ -14,3 +14,11 @@ For new assignments, Start requests the preflight and submits its fingerprint
 as a single owner action. The client retains the enqueue payload's request ID
 and fingerprint if the response is lost. Retry and revision keep a separate
 preview and confirmation step.
+
+For Auto, preflight ranks enabled companions with effective Draft writing and
+available saved runners. It matches task, notes, and related metadata locally.
+The resolved companion and existing draft scope go through the same validation
+and fingerprint as a manual assignment. The client replays the resolved
+payload after a lost response. A change in live or simulated availability
+before preflight returns a conflict so the owner can start again with current
+options.

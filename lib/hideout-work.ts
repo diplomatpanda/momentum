@@ -1,4 +1,5 @@
 import type { TaskStatus } from "./workspace";
+import type { RunStatus } from "./runs";
 
 export type HideoutWorkProject = {
   id: string;
@@ -12,12 +13,13 @@ export type HideoutWorkAgentCard = {
   taskTitle: string;
   agentId: string;
   agentName: string;
-  status: "awaiting_approval" | "completed";
-  reviewState: "pending";
-  action: "approve" | "review";
+  status: RunStatus;
+  reviewState: "pending" | null;
+  action: "approve" | "review" | "monitor" | "recover";
   goal: string;
   approvalAction: string | null;
   approvalTarget: string | null;
+  error: string | null;
   createdAt: string;
   updatedAt: string;
 };

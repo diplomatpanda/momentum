@@ -12,7 +12,7 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, choose a **Type**, fill in its fields, and select **Save**. A new capture defaults to **Scratch**. A standalone URL saved as a **Note** becomes a Library link. Tasks and Quests can be linked to a project. Captures and their selected links queue on this device when offline and sync when Momentum reconnects. The confirmation links to the saved record. Undo for a new Library capture archives it.
 
-**Scratch** lists captures tagged `scratch`, newest first. Choose **Capture → Scratch** for a new item or add the tag to an existing Library item. Open **More → Crew** to reach companions.
+**Scratch** lists captures tagged `scratch`, newest first. Choose **Capture → Scratch** for a new item or add the tag to an existing Library item. Open **More** to reach Tasks, Quests, Projects, and Crew.
 
 When capturing a Task, choose **Add to This Week** to put it directly on Hideout. Queued tasks join the week in effect when they sync. Hideout shows how many directly listed tasks are complete.
 
@@ -84,7 +84,7 @@ Open **Quests** to browse the Tasks list grouped by Project and Quest, or switch
 
 Choose **Task** in Capture to record a title, optional notes, and an optional project. When you paste multiple lines into the title, the remaining lines go into Notes. Use **Make task** on a Library item to create a task with a source link.
 
-Use **Edit week** on Hideout to add or reorder Tasks, Quests, and Reviews. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Expand a saved Weekly card to remove it from the week. Expand a companion card to review its proposal or result.
+Use **Edit week** on Hideout to add or reorder Tasks, Quests, and Reviews. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
 
 From a project, use **Save checkpoint** to keep your last decision and next action. Resume shows those notes, recent project events, and a ready or in-progress task. Use **Resume project** to return a paused project to Active.
 
@@ -96,7 +96,7 @@ from the same page, and use its history to open the generated work.
 
 With the web app and database running, start the worker in a second shell with the same `DATABASE_URL`. Run `npm run worker:build` and `npm run worker`. Enable a companion in Crew and request **Draft writing** in Workshop. Request **Read selected Library items** if the companion needs linked context.
 
-Open a ready task or a companion's Crew profile to assign a run. Pick the companion and edit the goal, which starts with the task title. Select **Start** to validate and queue the assignment using the companion's saved harness and draft-writing scope. Change a companion's default from its Crew profile. Review and accept the finished draft to finish the task. Requesting changes creates a linked attempt. Hideout links directly to pending reviews.
+Open a ready task, use its Crew button on Hideout, or assign from a Crew profile. **Auto** is the default from a task. It matches the task context to the specialties of companions who are eligible to draft. Assigning from a Crew profile preselects that companion. Edit the goal and select **Start** to validate and queue the assignment. Review and accept the finished draft to finish the task. Requesting changes creates a linked attempt.
 
 ## Configure OpenCode
 

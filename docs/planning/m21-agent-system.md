@@ -49,6 +49,12 @@ and queues new assignments in one action. Start is disabled for companions
 without effective Draft writing permission. Revision and retry show their scope
 for review before starting.
 
+Auto is the default for new task assignments and uses local matching. The
+server considers the goal and task title first, followed by task notes and
+related titles and tags. Only enabled companions with available runners and
+Draft writing are eligible. The [preflight ADR](../adr/0012-quest-assignment-preflight.md)
+describes the request boundary.
+
 ## Verified release
 
 M21 is complete on the private Unraid deployment at

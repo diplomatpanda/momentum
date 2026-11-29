@@ -7,6 +7,106 @@ import { withDisposableDatabase } from "./disposable-database.mjs";
 
 const canUseDatabase = Boolean(process.env.TEST_DATABASE_URL);
 
+test(
+  "Auto ranks eligible specialists without adding match context to the run",
+  { skip: !canUseDatabase, timeout: 90_000 },
+  () =>
+    withDisposableDatabase("momentum_auto_assignment", async ({ sql, url }) => {
+      const loaded = await importDal(url);
+      try {
+        const { prepareRunPreflight, assignSimulation } = loaded.runs;
+        const live = { ...loaded.harness.OPENCODE_HARNESS, available: true };
+        await sql`UPDATE agents SET enabled=true, default_harness_id='mock'
+          WHERE template_id IN ('scout', 'muse', 'patch')`;
+        await sql`INSERT INTO agent_grants(agent_id, capability_id, enabled)
+          SELECT id, 'write_draft', true FROM agents WHERE template_id IN ('scout', 'muse')
+          ON CONFLICT (agent_id, capability_id) DO UPDATE SET enabled=true`;
+        const crew =
+          await sql`SELECT id,template_id FROM agents WHERE template_id IN ('scout', 'muse')`;
+        const scout = crew.find(
+          ({ template_id }) => template_id === "scout",
+        ).id;
+        const muse = crew.find(({ template_id }) => template_id === "muse").id;
+        await sql`INSERT INTO worker_heartbeat(id, checked_at, harnesses)
+          VALUES (1, now() + interval '30 seconds', '[]'::jsonb)`;
+        const [quest] =
+          await sql`INSERT INTO quests(id, request_id, title, status, created_at, updated_at)
+          VALUES (${randomUUID()}, ${randomUUID()}, 'Next item', 'ready', now(), now())
+          RETURNING id,version`;
+        const input = {
+          selection: "auto",
+          requestId: randomUUID(),
+          questVersion: quest.version,
+          goal: "Next item",
+          executionMode: "simulated",
+        };
+        const prepare = (changes) =>
+          prepareRunPreflight(quest.id, { ...input, ...changes });
+        // Ties follow the stable name and ID sort, and matching a missing grant has no effect.
+        assert.equal((await prepare()).assignment.agentId, muse);
+        assert.equal(
+          (await prepare({ goal: "Implement a technical fix" })).assignment
+            .agentId,
+          muse,
+        );
+        assert.equal(
+          (await prepare({ goal: "Compare sources" })).assignment.agentId,
+          scout,
+        );
+        const itemId = randomUUID();
+        await sql`INSERT INTO content_items(id, request_id, kind, title, body, tags, captured_at, created_at, updated_at)
+          VALUES (${itemId}, ${randomUUID()}, 'Note', 'Reference', 'Fixture body', ARRAY['research'], now(), now(), now())`;
+        await sql`UPDATE quests SET source_item_id=${itemId} WHERE id=${quest.id}`;
+        assert.equal((await prepare()).assignment.agentId, scout);
+        assert.equal(
+          (await prepare({ goal: "Edit the draft" })).assignment.agentId,
+          muse,
+        );
+
+        await sql`UPDATE agents SET default_harness_id=${live.id}, version=version+1 WHERE id=${muse}`;
+        assert.equal(
+          (await prepare({ goal: "Edit the draft" })).assignment.agentId,
+          scout,
+        );
+        await sql`UPDATE worker_heartbeat SET harnesses=${sql.json([live])} WHERE id=1`;
+        await assert.rejects(prepare(), /Available runners changed/);
+
+        const { assignment, preflight } = await prepare({
+          goal: "Compare sources",
+          executionMode: "live",
+        });
+        assert.equal(assignment.agentId, muse);
+        assert.equal(assignment.harnessId, live.id);
+        assert.equal(assignment.includeQuestNotes, false);
+        assert.deepEqual(assignment.capabilityIds, ["write_draft"]);
+        assert.deepEqual(preflight.scope.items, []);
+        assert.equal(preflight.scope.questNotes, null);
+        await sql`UPDATE agent_grants SET enabled=false WHERE agent_id IN (${muse}, ${scout}) AND capability_id='write_draft'`;
+        await assert.rejects(
+          prepare({ executionMode: "live" }),
+          /No available companion/,
+        );
+        const payload = {
+          ...assignment,
+          preflightFingerprint: preflight.fingerprint,
+        };
+        await assert.rejects(
+          assignSimulation(quest.id, payload),
+          (error) => error.status === 409,
+        );
+        await sql`UPDATE agent_grants SET enabled=true WHERE agent_id=${muse} AND capability_id='write_draft'`;
+        const first = await assignSimulation(quest.id, payload);
+        assert.equal(first.created, true);
+        assert.deepEqual(await assignSimulation(quest.id, payload), {
+          run: first.run,
+          created: false,
+        });
+      } finally {
+        loaded.restore();
+      }
+    }),
+);
+
 async function importDal(databaseUrl) {
   const previous = process.env.DATABASE_URL;
   process.env.DATABASE_URL = databaseUrl;

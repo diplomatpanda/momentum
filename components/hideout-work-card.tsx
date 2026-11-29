@@ -134,7 +134,9 @@ function Card({
           {kind === "agent" && <Bot size={19} aria-hidden="true" />}
           <span className="hideout-card-title">
             <strong>{title}</strong>
-            <small>{meta}</small>
+            <small aria-live={kind === "agent" ? "polite" : undefined}>
+              {meta}
+            </small>
           </span>
           <ChevronDown size={16} aria-hidden="true" />
         </button>
@@ -160,15 +162,34 @@ export function HideoutAgentCard({
   agent: HideoutWorkAgentCard;
   onChange: () => void;
 }) {
-  const approval = agent.action === "approve";
-  const status = approval ? "Needs approval" : "Ready to review";
+  const status =
+    agent.action === "approve"
+      ? "Needs approval"
+      : agent.action === "review"
+        ? "Ready to review"
+        : agent.status === "queued"
+          ? "Queued"
+          : agent.status === "running"
+            ? "Running"
+            : `${agent.status[0].toUpperCase()}${agent.status.slice(1)}`;
   return (
     <Card
       kind="agent"
       title={agent.agentName}
       meta={`${status} · ${agent.taskTitle}`}
     >
-      <SimulationRun runId={agent.runId} onReviewed={onChange} />
+      {agent.action === "approve" || agent.action === "review" ? (
+        <SimulationRun runId={agent.runId} onReviewed={onChange} />
+      ) : (
+        <div className="hideout-agent-progress">
+          {agent.error && <p>{agent.error}</p>}
+          <div className="hideout-card-links">
+            <Link href={`/runs/${encodeURIComponent(agent.runId)}`}>
+              Open run
+            </Link>
+          </div>
+        </div>
+      )}
     </Card>
   );
 }
@@ -306,7 +327,6 @@ function TaskCard({
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [delegatedRunId, setDelegatedRunId] = useState<string | null>(null);
   const operation = useRef(false);
   const blocker = task.prerequisiteBlocked
     ? "Waiting on prerequisites"
@@ -397,10 +417,7 @@ function TaskCard({
               }
               iconOnly
               label={`Delegate ${task.title} to Crew`}
-              onSaved={(runId) => {
-                setDelegatedRunId(runId);
-                void refresh();
-              }}
+              onSaved={() => void refresh()}
             />
           </div>
         }
@@ -441,11 +458,6 @@ function TaskCard({
       {error && (
         <p className="workspace-notice hideout-card-error" role="alert">
           {error}
-        </p>
-      )}
-      {delegatedRunId && (
-        <p className="hideout-card-links" role="status">
-          <Link href={`/runs/${delegatedRunId}`}>Open delegated run</Link>
         </p>
       )}
       {task.agents.map((agent) => (
@@ -510,7 +522,7 @@ function QuestCard({
     item.project?.name,
     `${item.progress.completed} of ${item.progress.total} tasks done`,
     item.agentCount > 0 &&
-      `${item.agentCount} ${item.agentCount === 1 ? "run needs" : "runs need"} attention`,
+      `${item.agentCount} agent ${item.agentCount === 1 ? "run" : "runs"}`,
   ]
     .filter(Boolean)
     .join(" · ");

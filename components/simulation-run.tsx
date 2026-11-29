@@ -15,6 +15,7 @@ import {
 import { Dialog, requestId } from "./camp";
 import { RunArtifact } from "./run-artifact";
 import { CURSOR_HARNESS } from "../lib/harness";
+import { autoAssignmentMode } from "../lib/assignment-matching";
 import {
   runStatusLabel,
   type Assignment,
@@ -225,10 +226,13 @@ function AssignmentDialog({
   ) => Promise<void>;
 }) {
   const router = useRouter();
+  const freshAssignment = !commandAction && !initialAssignment;
   const [questId, setQuestId] = useState(initialQuestId ?? "");
   const [options, setOptions] = useState<AssignmentOptions | null>(null);
   const [agentId, setAgentId] = useState(
-    initialAssignment?.agentId ?? initialAgentId ?? "",
+    initialAssignment?.agentId ??
+      initialAgentId ??
+      (freshAssignment ? "auto" : ""),
   );
   const [goal, setGoal] = useState(initialAssignment?.goal ?? "");
   const goalEdited = useRef(Boolean(initialAssignment?.goal));
@@ -265,9 +269,8 @@ function AssignmentDialog({
   const requestKey = useRef<{
     signature: string;
     id: string;
-    preflightFingerprint?: string;
+    confirmed?: Omit<Assignment, "requestId">;
   } | null>(null);
-  const freshAssignment = !commandAction && !initialAssignment;
 
   const loadOptions = useCallback(
     async (nextQuestId: string) => {
@@ -296,9 +299,12 @@ function AssignmentDialog({
           ),
         );
         setAgentId((current) =>
+          (freshAssignment && current === "auto") ||
           result.options.agents.some((agent) => agent.id === current)
             ? current
-            : (result.options.agents[0]?.id ?? ""),
+            : freshAssignment
+              ? "auto"
+              : (result.options.agents[0]?.id ?? ""),
         );
         if (freshAssignment && !goalEdited.current) {
           setGoal(result.options.quest.title);
@@ -339,6 +345,11 @@ function AssignmentDialog({
     (harness) => harness.id === CURSOR_HARNESS.id && !harness.available,
   );
   const selectedAgent = options?.agents.find((agent) => agent.id === agentId);
+  const autoSelected = freshAssignment && agentId === "auto";
+  const autoMode =
+    autoSelected && options
+      ? autoAssignmentMode(options.agents, options.harnesses)
+      : null;
   const effectiveHarnessId = freshAssignment
     ? selectedAgent?.defaultHarnessId
     : harnessId;
@@ -367,11 +378,13 @@ function AssignmentDialog({
     options?.workerAvailable &&
     !(freshAssignment && options?.disabledReason) &&
     options.quest.id &&
-    selectedAgent &&
-    hasWriteDraft &&
-    hasLibraryAccess &&
-    selectedHarness?.available &&
-    supportsScenario &&
+    (autoSelected
+      ? autoMode
+      : selectedAgent &&
+        hasWriteDraft &&
+        hasLibraryAccess &&
+        selectedHarness?.available &&
+        supportsScenario) &&
     goal.trim() &&
     (!requiredFeedback || feedback.trim()),
   );
@@ -388,40 +401,44 @@ function AssignmentDialog({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (
-      !options ||
-      !selectedAgent ||
-      !selectedHarness ||
-      !canSubmit ||
-      pending ||
-      pendingRef.current
-    )
-      return;
-    pendingRef.current = true;
-    setPending(true);
-    setError("");
+    if (!options || !canSubmit || pending || pendingRef.current) return;
     const selectedItemVersions = options.items
       .filter((item) => itemIds.includes(item.id))
       .map((item) => ({ id: item.id, version: item.version }));
-    const assignmentBody: Omit<Assignment, "requestId"> = {
-      questVersion: options.quest.version,
-      agentId: selectedAgent.id,
-      agentVersion: selectedAgent.version,
-      goal: goal.trim(),
-      includeQuestNotes,
-      items: selectedItemVersions,
-      scenario: effectiveScenario,
-      capabilityIds,
-      harnessId: selectedHarness.id,
-      ...(requiredFeedback && options.priorDraftAvailable
-        ? { priorArtifactMode }
-        : {}),
-    };
+    const assignmentBody: Omit<Assignment, "requestId"> | null =
+      selectedAgent && selectedHarness
+        ? {
+            questVersion: options.quest.version,
+            agentId: selectedAgent.id,
+            agentVersion: selectedAgent.version,
+            goal: goal.trim(),
+            includeQuestNotes,
+            items: selectedItemVersions,
+            scenario: effectiveScenario,
+            capabilityIds,
+            harnessId: selectedHarness.id,
+            ...(requiredFeedback && options.priorDraftAvailable
+              ? { priorArtifactMode }
+              : {}),
+          }
+        : null;
+    const preflightBody = autoMode
+      ? {
+          selection: "auto",
+          executionMode: autoMode,
+          questVersion: options.quest.version,
+          goal: goal.trim(),
+        }
+      : assignmentBody;
+    if (!preflightBody) return;
+    pendingRef.current = true;
+    setPending(true);
+    setError("");
     const signature = JSON.stringify({
       path: commandRunId
         ? `/api/runs/${commandRunId}/commands`
         : `/api/quests/${options.quest.id}/runs`,
-      body: assignmentBody,
+      body: preflightBody,
       action: commandAction ?? "assign",
       version: commandVersion,
       note: requiredFeedback ? feedback.trim() : undefined,
@@ -432,41 +449,45 @@ function AssignmentDialog({
         : { signature, id: requestId() };
     requestKey.current = attempt;
     try {
-      let fingerprint = freshAssignment
-        ? attempt.preflightFingerprint
-        : preflight?.fingerprint;
-      if (!fingerprint) {
-        const result = await apiJson<{ preflight: RunPreflight }>(
-          `/api/quests/${encodeURIComponent(options.quest.id)}/runs/preflight`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              ...assignmentBody,
-              requestId: attempt.id,
-              ...(commandRunId && commandAction
-                ? {
-                    runId: commandRunId,
-                    action: commandAction,
-                    version: commandVersion,
-                    ...(requiredFeedback ? { note: feedback.trim() } : {}),
-                  }
-                : {}),
-            }),
-          },
-        );
-        if (!freshAssignment) {
+      let confirmedAssignment = freshAssignment ? attempt.confirmed : undefined;
+      if (!confirmedAssignment) {
+        const result = preflight
+          ? { preflight, assignment: undefined }
+          : await apiJson<{ preflight: RunPreflight; assignment?: Assignment }>(
+              `/api/quests/${encodeURIComponent(options.quest.id)}/runs/preflight`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  ...preflightBody,
+                  requestId: attempt.id,
+                  ...(commandRunId && commandAction
+                    ? {
+                        runId: commandRunId,
+                        action: commandAction,
+                        version: commandVersion,
+                        ...(requiredFeedback ? { note: feedback.trim() } : {}),
+                      }
+                    : {}),
+                }),
+              },
+            );
+        if (!freshAssignment && !preflight) {
           setPreflight(result.preflight);
           return;
         }
-        fingerprint = result.preflight.fingerprint;
-        // Reuse the exact enqueue request if its response never arrives.
-        attempt.preflightFingerprint = fingerprint;
+        const resolvedAssignment = autoSelected
+          ? result.assignment
+          : assignmentBody;
+        if (!resolvedAssignment)
+          throw new Error("The assignment could not be resolved.");
+        confirmedAssignment = {
+          ...resolvedAssignment,
+          preflightFingerprint: result.preflight.fingerprint,
+        };
+        // Preserve the chosen companion and fingerprint if the enqueue reply is lost.
+        if (freshAssignment) attempt.confirmed = confirmedAssignment;
       }
-      const confirmedAssignment = {
-        ...assignmentBody,
-        preflightFingerprint: fingerprint,
-      };
       const result = await apiJson<{ run: { id: string } }>(
         commandRunId
           ? `/api/runs/${encodeURIComponent(commandRunId)}/commands`
@@ -483,7 +504,7 @@ function AssignmentDialog({
                   ...(requiredFeedback ? { note: feedback.trim() } : {}),
                   assignment: confirmedAssignment,
                 }
-              : { requestId: attempt.id, ...confirmedAssignment },
+              : { ...confirmedAssignment, requestId: attempt.id },
           ),
         },
       );
@@ -536,10 +557,14 @@ function AssignmentDialog({
       initialFocus={quests ? 'select[aria-label="Quest"]' : undefined}
     >
       <form className="simulation-form" onSubmit={submit}>
-        {selectedHarness?.simulated && (
+        {(selectedHarness?.simulated || autoMode === "simulated") && (
           <div className="simulation-form-intro">
             <DemoBadge />
-            <p>This is a simulated local run.</p>
+            <p>
+              {autoSelected
+                ? "Auto will use a simulated local run."
+                : "This is a simulated local run."}
+            </p>
           </div>
         )}
         {!preflight && quests && !options && (
@@ -783,7 +808,11 @@ function AssignmentDialog({
                 disabled={pending}
                 onChange={(event) => setAgentId(event.target.value)}
               >
-                <option value="">Choose a companion</option>
+                {freshAssignment ? (
+                  <option value="auto">Auto</option>
+                ) : (
+                  <option value="">Choose a companion</option>
+                )}
                 {options.agents.map((agent) => (
                   <option key={agent.id} value={agent.id}>
                     {agent.name} · v{agent.version}
@@ -791,6 +820,11 @@ function AssignmentDialog({
                 ))}
               </select>
             </label>
+            {autoSelected && options.workerAvailable && !autoMode && (
+              <p className="simulation-notice" role="status">
+                No available companion can write a draft.
+              </p>
+            )}
             {!freshAssignment &&
               selectedHarness?.features.simulatedApproval && (
                 <label className="simulation-field">

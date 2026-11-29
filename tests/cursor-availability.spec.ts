@@ -149,11 +149,14 @@ test.describe("Cursor runner availability", () => {
       await expect(dialog.getByRole("option", { name: /Cursor/ })).toHaveCount(
         0,
       );
-      await expect(dialog.getByText(/sandbox check failed/i)).toBeVisible();
       const goal = dialog.getByLabel("Goal");
       const companion = dialog.getByRole("combobox", { name: "Companion" });
       const start = dialog.getByRole("button", { name: "Start", exact: true });
-      await expect(start).toBeDisabled();
+      await expect(companion).toHaveValue("auto");
+      await expect(start).toBeEnabled();
+      await expect(
+        dialog.getByText("Auto will use a simulated local run."),
+      ).toBeVisible();
       await expect(goal).toHaveValue(fixture.quest.title);
       await goal.fill("Summarize the fixture.");
       await companion.selectOption("00000000-0000-4000-8000-000000000002");
@@ -162,6 +165,7 @@ test.describe("Cursor runner availability", () => {
       await expect(goal).toHaveValue("Summarize the fixture.");
       await companion.selectOption("00000000-0000-4000-8000-000000000001");
       await expect(start).toBeDisabled();
+      await expect(dialog.getByText(/sandbox check failed/i)).toBeVisible();
       expect(
         (
           await new AxeBuilder({ page })
@@ -193,6 +197,8 @@ test.describe("Cursor runner availability", () => {
         recovered.getByText(/uses its hosted service through the PC runner/i),
       ).toHaveCount(0);
       await expect(start).toBeEnabled();
+      await expect(companion).toHaveValue("auto");
+      await expect(recovered.getByText("Simulated demo")).toHaveCount(0);
       await companion.selectOption({ label: "Scribe · v1" });
       await expect(start).toBeDisabled();
       await expect(

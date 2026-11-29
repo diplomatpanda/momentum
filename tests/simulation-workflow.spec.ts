@@ -677,6 +677,16 @@ test.describe("M3 simulation workflow", () => {
         });
         expect(setting.ok()).toBeTruthy();
       }
+      await page.goto(`/crew/${companion.id}`);
+      await page.getByRole("button", { name: "Assign to quest" }).click();
+      const crewDialog = page.getByRole("dialog");
+      await crewDialog
+        .getByRole("combobox", { name: "Quest" })
+        .selectOption(fixture.quest.id);
+      await expect(
+        crewDialog.getByRole("combobox", { name: "Companion" }),
+      ).toHaveValue(companion.id);
+
       await page.goto(`/quests/${fixture.quest.id}`);
       const assign = page.getByRole("button", { name: "Assign simulation" });
       await expect(assign).toBeVisible();
@@ -696,7 +706,10 @@ test.describe("M3 simulation workflow", () => {
         name: "Companion",
         exact: true,
       });
-      await picker.selectOption(companion.id);
+      await expect(picker).toHaveValue("auto");
+      await expect(
+        dialog.getByText("Auto will use a simulated local run."),
+      ).toBeVisible();
       await expect(dialog.getByLabel("Scenario")).toHaveCount(0);
       await expect(dialog.getByText("Capabilities for this run")).toHaveCount(
         0,
@@ -743,6 +756,7 @@ test.describe("M3 simulation workflow", () => {
         {
           body: expect.objectContaining({
             preflightFingerprint: expect.any(String),
+            agentId: expect.any(String),
           }),
           status: 201,
         },
