@@ -154,7 +154,7 @@ test(
 );
 
 test(
-  "atomic add deduplicates concurrent writes and preserves the 25-item limit",
+  "atomic add deduplicates writes and counts only quests and reviews toward the limit",
   { skip: !enabled, timeout: 90_000 },
   async () => {
     await withDisposableDatabase(
@@ -202,13 +202,47 @@ test(
             items: ids.map((id) => ({ kind: "task", id })),
           });
           assert.equal(saved.week.items.length, 25);
+          const added = await addWeeklyItem({
+            weekStart: "2026-12-14",
+            expectedVersion: saved.week.version,
+            item: { kind: "task", id: taskId },
+          });
+          assert.equal(added.week.items.length, 26);
+          assert.equal(added.week.items.at(-1).id, taskId);
+
+          const groups = await sql`
+            INSERT INTO quest_groups (id, owner_key, request_id, title, created_at, updated_at)
+            SELECT gen_random_uuid(), 'local', gen_random_uuid(), 'Weekly group ' || n, now(), now()
+            FROM generate_series(1, 26) AS n
+            RETURNING id
+          `;
+          const questRefs = groups.map(({ id }) => ({ kind: "quest", id }));
+          const items = [
+            ...added.week.items.map(({ kind, id }) => ({ kind, id })),
+            ...questRefs.slice(0, 25),
+          ];
+          const mixed = await saveWeeklyShortlist({
+            weekStart: "2026-12-14",
+            expectedVersion: added.week.version,
+            items,
+          });
+          assert.equal(mixed.week.items.length, 51);
+          const extraQuest = questRefs.at(-1);
           await assert.rejects(
             addWeeklyItem({
               weekStart: "2026-12-14",
-              expectedVersion: saved.week.version,
-              item: { kind: "task", id: taskId },
+              expectedVersion: mixed.week.version,
+              item: extraQuest,
             }),
-            /at most 25 items/i,
+            /at most 25 quests and reviews/i,
+          );
+          await assert.rejects(
+            saveWeeklyShortlist({
+              weekStart: "2026-12-14",
+              expectedVersion: mixed.week.version,
+              items: [...items, extraQuest],
+            }),
+            /at most 25 quests and reviews/i,
           );
         } finally {
           loaded.restore();

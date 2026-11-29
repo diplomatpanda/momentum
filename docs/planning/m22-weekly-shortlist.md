@@ -68,3 +68,6 @@ Acceptance of any real Obsidian weekly-planning batch remains part of M26.
 Hideout also offers a task form beside **Edit week**. The existing task API
 creates the task and appends it to the current week in one transaction. The
 weekly list and an open editor update after a successful save.
+
+Tasks can be added, carried forward, and reordered without a weekly task
+count limit. Quests and reviews share a separate allowance of 25 entries.

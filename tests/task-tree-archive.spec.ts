@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import postgres from "postgres";
 import { isLocalTestTarget } from "./local-test-target";
 import { currentWorkspaceWeek } from "../lib/weekly-shortlist";
 
@@ -307,33 +308,108 @@ test("archive serializes with Weekly add and blocks stale edits", async ({
   ).toBe(true);
 });
 
-test("a full week explains why inline add is unavailable", async ({
+test("adds and reorders tasks after the first 25", async ({
   page,
   request,
 }) => {
-  const title = `Full week fixture ${crypto.randomUUID().slice(0, 8)}`;
-  await post(request, "/api/tasks", { title });
-  const weekStart = currentWorkspaceWeek();
-  await page.route("**/api/weekly-shortlist?week=current", (route) =>
-    route.fulfill({
-      json: {
-        week: {
-          weekStart,
-          version: 12,
-          items: Array.from({ length: 25 }, (_, index) => ({
-            kind: "task",
-            id: `fixture-${index}`,
-          })),
-        },
+  test.setTimeout(60_000);
+  const sql = postgres(process.env.TEST_DATABASE_URL!);
+  let tasks: { id: string; title: string }[];
+  try {
+    const prefix = `Long week ${crypto.randomUUID().slice(0, 8)}`;
+    tasks = await sql<{ id: string; title: string }[]>`
+      INSERT INTO quests (id, request_id, title, status, created_at, updated_at)
+      SELECT gen_random_uuid(), gen_random_uuid(), ${prefix} || ' ' || n, 'ready', now(), now()
+      FROM generate_series(1, 28) AS n
+      RETURNING id, title
+    `;
+  } finally {
+    await sql.end();
+  }
+  const date = currentWorkspaceWeek();
+  const endpoint = "/api/weekly-shortlist?week=current";
+  const initial = await week(request, date);
+  const original = initial.items.map(({ kind, id }) => ({ kind, id }));
+  const seeded = await request.put(endpoint, {
+    data: {
+      weekStart: date,
+      expectedVersion: initial.version,
+      items: [
+        ...original,
+        ...tasks.slice(0, 25).map(({ id }) => ({ kind: "task", id })),
+      ],
+    },
+  });
+  expect(seeded.status(), await seeded.text()).toBe(200);
+
+  try {
+    const [inline, detail, editor] = tasks.slice(25);
+    await page.goto("/tasks");
+    await page.getByRole("button", { name: "Expand all", exact: true }).click();
+    const add = page.getByRole("button", {
+      name: `Add ${inline.title} to this week`,
+      exact: true,
+    });
+    await expect(add).toBeEnabled();
+    await add.click();
+    await expect(
+      page.getByRole("button", {
+        name: `${inline.title} is on this week’s list`,
+        exact: true,
+      }),
+    ).toBeDisabled();
+
+    await page.goto(`/tasks/${detail.id}`);
+    await page
+      .getByRole("button", { name: "Add this week", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Added this week", exact: true }),
+    ).toBeDisabled();
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "Edit week", exact: true }).click();
+    const list = page.getByRole("region", { name: "Weekly list", exact: true });
+    await list.getByLabel("Add work").selectOption(`task:${editor.id}`);
+    await list.getByRole("button", { name: "Add", exact: true }).click();
+    const row = list.getByRole("listitem").filter({
+      has: page.getByRole("link", { name: editor.title, exact: true }),
+    });
+    await row.getByRole("button", { name: "Move up", exact: true }).click();
+    await list.getByRole("button", { name: "Save list", exact: true }).click();
+    const expected = [...tasks.slice(0, 26), editor, detail].map(
+      ({ id }) => id,
+    );
+    const fixtureIds = new Set(tasks.map(({ id }) => id));
+    await expect
+      .poll(async () =>
+        (await week(request, date)).items
+          .filter(({ id }) => fixtureIds.has(id))
+          .map(({ id }) => id),
+      )
+      .toEqual(expected);
+
+    const otherDate = "2080-01-01";
+    const other = await week(request, otherDate);
+    const legacy = await request.put(
+      `/api/weekly-shortlist?date=${otherDate}`,
+      {
+        data: { expectedVersion: other.version, questIds: expected },
       },
-    }),
-  );
-  await page.goto("/tasks");
-  await page.getByRole("button", { name: "Expand all", exact: true }).click();
-  await expect(
-    page.getByText("This Week is full. Remove an item before adding another."),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: `Add ${title} to this week` }),
-  ).toBeDisabled();
+    );
+    expect(legacy.status(), await legacy.text()).toBe(200);
+    expect(
+      (await legacy.json()).week.quests.map(({ id }: { id: string }) => id),
+    ).toEqual(expected);
+  } finally {
+    const latest = await week(request, date);
+    const restore = await request.put(endpoint, {
+      data: {
+        weekStart: date,
+        expectedVersion: latest.version,
+        items: original,
+      },
+    });
+    expect(restore.status(), await restore.text()).toBe(200);
+  }
 });

@@ -15,7 +15,6 @@ import {
 import {
   parseCivilDate,
   resolveWeeklyRequest,
-  WEEKLY_MANUAL_LIMIT,
   type WeeklyItemRef,
 } from "../../../lib/weekly-shortlist";
 
@@ -83,7 +82,6 @@ export async function PUT(request: Request) {
     Array.isArray(rawItems) && rawItems.every(isWeeklyItem) ? rawItems : null;
   const validQuestIds =
     Array.isArray(questIds) &&
-    questIds.length <= WEEKLY_MANUAL_LIMIT &&
     questIds.every((id: unknown) => isItemId(id)) &&
     new Set(questIds).size === questIds.length;
   if (

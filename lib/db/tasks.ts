@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { getDb } from "./client";
 import { insertQuestTx, type CreateQuestInput } from "./workspace";
 import { WorkspaceError } from "../workspace";
-import { currentWorkspaceWeek, WEEKLY_MANUAL_LIMIT } from "../weekly-shortlist";
+import { currentWorkspaceWeek } from "../weekly-shortlist";
 import { lockWeeklyWrite } from "./weekly-lock";
 import { rolloverInTransaction } from "./weekly-rollover";
 
@@ -28,16 +28,6 @@ async function addTaskToCurrentWeek(
   weekStart: string,
   hasWeek: boolean,
 ) {
-  const [{ count }] = await tx`
-    SELECT count(*)::int AS count
-    FROM weekly_quest_memberships
-    WHERE owner_key='local' AND week_start=${weekStart}
-  `;
-  if (Number(count) >= WEEKLY_MANUAL_LIMIT)
-    throw new WorkspaceError(
-      "This Week is full. Remove an item before adding another.",
-      400,
-    );
   if (!hasWeek) {
     await tx`
       INSERT INTO weekly_weeks (owner_key, week_start, version)

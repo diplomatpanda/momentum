@@ -6,8 +6,9 @@ import type { Task } from "../lib/workspace";
 import { SuccessToast, useSuccessToast } from "./success-toast";
 import {
   currentWeeklyUrl,
-  WEEKLY_MANUAL_LIMIT,
+  WEEKLY_QUEST_REVIEW_LIMIT,
   weeklyChangeEvent,
+  weeklyQuestReviewCount,
   type WeeklyQuestGroup,
   type WeeklyWorkItem,
   type WeeklyWorkSuggestion,
@@ -190,7 +191,8 @@ export function WeeklyShortlistPanel({
       !draft.some((item) => item.kind === "quest" && item.id === group.id),
   );
   const dirty = !sameRefs(draft, pristine);
-  const full = draft.length >= WEEKLY_MANUAL_LIMIT;
+  const questReviewFull =
+    weeklyQuestReviewCount(draft) >= WEEKLY_QUEST_REVIEW_LIMIT;
   const canonical = new Map<string, WeeklyWorkItem>(
     [
       ...(previousWeek?.items ?? previousWeek?.quests ?? []),
@@ -250,7 +252,8 @@ export function WeeklyShortlistPanel({
 
   function add(item: WorkRef) {
     updateDraft((current) =>
-      current.length >= WEEKLY_MANUAL_LIMIT ||
+      (item.kind !== "task" &&
+        weeklyQuestReviewCount(current) >= WEEKLY_QUEST_REVIEW_LIMIT) ||
       current.some((existing) => refKey(existing) === refKey(item))
         ? current
         : [...current, item],
@@ -332,9 +335,18 @@ export function WeeklyShortlistPanel({
 
   const savedItems = week?.items ?? week?.quests ?? [];
   const previousItems = previousWeek?.items ?? previousWeek?.quests ?? [];
-  const carryableItems = previousItems.filter(
-    (item) => item.kind !== "task" || !item.archivedAt,
-  );
+  function carryForward(current: WorkRef[]) {
+    const currentKeys = new Set(current.map(refKey));
+    let slots = WEEKLY_QUEST_REVIEW_LIMIT - weeklyQuestReviewCount(current);
+    return previousItems.filter((item) => {
+      if (currentKeys.has(refKey(item))) return false;
+      if (item.kind === "task") return !item.archivedAt;
+      if (slots <= 0) return false;
+      slots -= 1;
+      return true;
+    });
+  }
+  const canCarry = carryForward(draft).length > 0;
   const visibleSuggestions = suggestions.filter(
     (suggestion) => !draft.some((item) => refKey(item) === refKey(suggestion)),
   );
@@ -413,8 +425,8 @@ export function WeeklyShortlistPanel({
               </button>
             </div>
           )}
-          {full && (
-            <p role="status">Remove items before adding more to this week.</p>
+          {questReviewFull && (
+            <p role="status">The weekly quest and review limit is reached.</p>
           )}
           {previousItems.length > 0 && (
             <div className="weekly-shortlist-carry">
@@ -433,24 +445,14 @@ export function WeeklyShortlistPanel({
               <button
                 className="secondary-button"
                 type="button"
-                disabled={saving || full || carryableItems.length === 0}
+                disabled={saving || !canCarry}
                 onClick={() => {
                   updateDraft((current) => [
                     ...current,
-                    ...carryableItems
-                      .filter(
-                        (item) =>
-                          !current.some(
-                            (existing) => refKey(existing) === refKey(item),
-                          ),
-                      )
-                      .slice(
-                        0,
-                        Math.max(0, WEEKLY_MANUAL_LIMIT - current.length),
-                      ),
+                    ...carryForward(current),
                   ]);
                   setNotice(
-                    "Last week’s work was added to this draft up to the manual limit. Save when ready.",
+                    "Last week’s work was added to this draft. Save when ready.",
                   );
                 }}
               >
@@ -494,7 +496,10 @@ export function WeeklyShortlistPanel({
                     <button
                       className="secondary-button"
                       type="button"
-                      disabled={saving || full}
+                      disabled={
+                        saving ||
+                        (suggestion.kind !== "task" && questReviewFull)
+                      }
                       onClick={() => add(suggestion)}
                     >
                       Add {suggestion.title}
@@ -527,7 +532,11 @@ export function WeeklyShortlistPanel({
             <button
               className="secondary-button"
               type="button"
-              disabled={!selected || saving || full}
+              disabled={
+                !selected ||
+                saving ||
+                (questReviewFull && !selected.startsWith("task:"))
+              }
               onClick={() => {
                 const [kind, id] = selected.split(":");
                 add({ kind: kind === "quest" ? "quest" : "task", id });

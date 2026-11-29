@@ -27,7 +27,6 @@ import {
 } from "react";
 import {
   currentWeeklyUrl,
-  WEEKLY_MANUAL_LIMIT,
   weeklyChangeEvent,
   type WeeklyItemRef,
 } from "../lib/weekly-shortlist";
@@ -159,10 +158,6 @@ function useWeeklySelection() {
       week.items.some((item) => item.kind === "task" && item.id === task.id)
     )
       return;
-    if (week.items.length >= WEEKLY_MANUAL_LIMIT) {
-      setMessage("This Week is full. Remove an item before adding another.");
-      return;
-    }
     setPending(task.id);
     setMessage("");
     try {
@@ -555,11 +550,9 @@ export function TaskTree({
             )}
           </div>
         )}
-        {(weekly.message ||
-          (weekly.week?.items.length ?? 0) >= WEEKLY_MANUAL_LIMIT) && (
+        {weekly.message && (
           <p className="task-tree-notice" role="status">
-            {weekly.message ||
-              "This Week is full. Remove an item before adding another."}
+            {weekly.message}
           </p>
         )}
         {nodes.length ? (
@@ -670,10 +663,7 @@ function TreeNode({
                   : `Add ${task.title} to this week`
               }
               disabled={
-                !weekly.week ||
-                Boolean(selected) ||
-                weekly.pending === task.id ||
-                (weekly.week?.items.length ?? 0) >= WEEKLY_MANUAL_LIMIT
+                !weekly.week || Boolean(selected) || weekly.pending === task.id
               }
               onClick={() => void weekly.add(task)}
             >
