@@ -2,12 +2,14 @@
 
 Open **Crew → Prompts** to edit the shared live quest assignment template or restore its default. Open **Crew → Workshop** to manage companion permissions.
 
-Open a ready quest or a recruited companion's profile. Pick the companion and
-review its task-title goal. A new assignment uses the companion's saved harness,
+Open a ready task or a recruited companion's profile. Review the companion
+choice and the goal, which starts with the task title. A new assignment uses the companion's saved harness,
 the intersection of its grants and the harness's draft-writing capabilities,
 and an empty optional source selection. Select **Start** to validate and queue
 the assignment. Run details show the harness, effective grants, and recorded
-inputs.
+inputs. Auto matches task context with eligible companion specialties on the
+server without a model call. Matching context guides selection only. The
+selected companion's saved harness and the usual draft scope govern execution.
 
 The worker claims a queued attempt. A successful run saves its output and
 moves the quest to Review. Accepting the output finishes the quest. Project

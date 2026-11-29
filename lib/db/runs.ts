@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../../scripts/m20-canonical-json.mjs";
 import {
+  autoAssignmentMode,
+  bestCompanion,
+  draftHarness,
+} from "../assignment-matching";
+import {
   allowsHarnessCapability,
   capabilityDefinition,
   capabilityReason,
@@ -8,7 +13,11 @@ import {
   type CapabilityId,
 } from "../agent-policy";
 import { getHarnessName, MOCK_HARNESS, type HarnessOption } from "../harness";
-import { readRunCommand, type PreflightRequest } from "../run-input";
+import {
+  readRunCommand,
+  type AutoPreflightRequest,
+  type PreflightRequest,
+} from "../run-input";
 import type {
   Assignment,
   AssignmentOptions,
@@ -117,6 +126,21 @@ export async function workerIsAvailable(sql: Tx = getDb().sql) {
   return row.available === true;
 }
 
+function scopedLibraryItems(
+  sql: Tx,
+  questId: string,
+  projectId: string | null,
+) {
+  return sql`
+    FROM content_items c
+    WHERE c.owner_key='local' AND c.status='active' AND (
+      EXISTS (SELECT 1 FROM quests q WHERE q.id=${questId} AND q.source_item_id=c.id)
+      OR EXISTS (SELECT 1 FROM quest_library_items l WHERE l.quest_id=${questId} AND l.item_id=c.id)
+      OR EXISTS (SELECT 1 FROM project_library_items l WHERE l.project_id=${projectId} AND l.item_id=c.id)
+    )
+  `;
+}
+
 async function scopeItems(
   sql: Tx,
   questId: string,
@@ -127,12 +151,8 @@ async function scopeItems(
     ? sql`AND c.id = ANY(${sql.array(selected, 2950)}::uuid[])`
     : sql``;
   const rows = await sql`
-    SELECT c.id,c.version,c.title,c.body FROM content_items c
-    WHERE c.owner_key='local' AND c.status='active' ${ids} AND (
-      EXISTS (SELECT 1 FROM quests q WHERE q.id=${questId} AND q.source_item_id=c.id)
-      OR EXISTS (SELECT 1 FROM quest_library_items l WHERE l.quest_id=${questId} AND l.item_id=c.id)
-      OR EXISTS (SELECT 1 FROM project_library_items l WHERE l.project_id=${projectId} AND l.item_id=c.id)
-    )
+    SELECT c.id,c.version,c.title,c.body
+    ${scopedLibraryItems(sql, questId, projectId)} ${ids}
     ORDER BY c.title,c.id
   `;
   return rows.map((row) => ({
@@ -143,16 +163,33 @@ async function scopeItems(
   }));
 }
 
+async function assignmentAgents(sql: Tx) {
+  const rows = await sql`
+    SELECT a.id,a.name,a.version,a.default_harness_id,a.template_id,a.role,a.specialties,
+      ARRAY(SELECT g.capability_id FROM agent_grants g WHERE g.agent_id=a.id AND g.enabled
+        AND g.capability_id IN ('read_library','write_draft') ORDER BY g.capability_id) AS capabilities
+    FROM agents a WHERE a.owner_key='local' AND a.template_id <> 'movement' AND a.enabled
+    ORDER BY a.name,a.id
+  `;
+  return rows.map((agent) => ({
+    id: String(agent.id),
+    name: String(agent.name),
+    version: Number(agent.version),
+    defaultHarnessId: String(agent.default_harness_id),
+    capabilityIds: agent.capabilities as CapabilityId[],
+    templateId: String(agent.template_id),
+    role: String(agent.role),
+    specialties: agent.specialties as string[],
+  }));
+}
+
 async function assignmentOptions(
   sql: Tx,
   quest: Row,
 ): Promise<AssignmentOptions> {
   const [agents, items, { workerAvailable, harnesses }, [eligibility]] =
     await Promise.all([
-      sql`SELECT a.id,a.name,a.version,a.default_harness_id,
-      ARRAY(SELECT g.capability_id FROM agent_grants g WHERE g.agent_id=a.id AND g.enabled
-        AND g.capability_id IN ('read_library','write_draft') ORDER BY g.capability_id) AS capabilities
-      FROM agents a WHERE a.owner_key='local' AND a.template_id <> 'movement' AND a.enabled ORDER BY a.name,a.id`,
+      assignmentAgents(sql),
       scopeItems(
         sql,
         String(quest.id),
@@ -169,13 +206,15 @@ async function assignmentOptions(
       version: Number(quest.version),
       notes: String(quest.notes),
     },
-    agents: agents.map((agent) => ({
-      id: String(agent.id),
-      name: String(agent.name),
-      version: Number(agent.version),
-      defaultHarnessId: String(agent.default_harness_id),
-      capabilityIds: agent.capabilities as CapabilityId[],
-    })),
+    agents: agents.map(
+      ({ id, name, version, defaultHarnessId, capabilityIds }) => ({
+        id,
+        name,
+        version,
+        defaultHarnessId,
+        capabilityIds,
+      }),
+    ),
     items,
     harnesses,
     workerAvailable,
@@ -333,13 +372,14 @@ async function questContext(tx: Tx, quest: Row | undefined, lock: boolean) {
     : null;
   const [project] = projectId
     ? lock
-      ? await tx`SELECT id,state FROM projects WHERE id=${projectId} FOR UPDATE`
-      : await tx`SELECT id,state FROM projects WHERE id=${projectId}`
+      ? await tx`SELECT id,state,name FROM projects WHERE id=${projectId} FOR UPDATE`
+      : await tx`SELECT id,state,name FROM projects WHERE id=${projectId}`
     : [];
   return {
     quest: currentQuest,
     projectId,
     state: project?.state as string | undefined,
+    projectName: optionalString(project?.name),
   };
 }
 
@@ -695,10 +735,69 @@ export async function getRunPreflight(
   questId: string,
   request: PreflightRequest,
 ): Promise<RunPreflight> {
+  return (await prepareRunPreflight(questId, request)).preflight;
+}
+
+async function resolveAutoAssignment(
+  tx: Tx,
+  locked: Awaited<ReturnType<typeof readQuest>>,
+  request: AutoPreflightRequest,
+): Promise<Assignment> {
+  const { quest, projectId, projectName } = locked;
+  const [agents, { harnesses, workerAvailable }, [group], items] =
+    await Promise.all([
+      assignmentAgents(tx),
+      getHarnessAvailability(tx),
+      tx`SELECT g.title,p.name AS project_name FROM quest_groups g
+        LEFT JOIN projects p ON p.owner_key=g.owner_key AND p.id=g.project_id
+        WHERE g.owner_key='local' AND g.id=${optionalString(quest.quest_group_id)}`,
+      tx`SELECT c.title,c.tags ${scopedLibraryItems(tx, String(quest.id), projectId)}
+        ORDER BY c.title,c.id LIMIT 50`,
+    ]);
+  const mode = workerAvailable ? autoAssignmentMode(agents, harnesses) : null;
+  if (!mode) conflict("No available companion can write a draft.");
+  if (mode !== request.executionMode)
+    conflict(
+      "Available runners changed. Check the assignment and start again.",
+    );
+  const candidates = agents.filter((agent) => {
+    const harness = draftHarness(agent, harnesses);
+    return harness && harness.simulated === (mode === "simulated");
+  });
+  const companion = bestCompanion(candidates, {
+    task: [request.goal, quest.title].join(" "),
+    notes: String(quest.notes ?? ""),
+    related: [
+      projectName,
+      group?.title,
+      group?.project_name,
+      ...items.flatMap(({ title, tags }) => [title, ...(tags as string[])]),
+    ].join(" "),
+  });
+  if (!companion) return conflict("No available companion can write a draft.");
+  return {
+    requestId: request.requestId,
+    questVersion: request.questVersion,
+    goal: request.goal,
+    agentId: companion.id,
+    agentVersion: companion.version,
+    harnessId: companion.defaultHarnessId,
+    includeQuestNotes: false,
+    items: [],
+    capabilityIds: ["write_draft"],
+    scenario: "draft",
+  };
+}
+
+export async function prepareRunPreflight(
+  questId: string,
+  request: PreflightRequest | AutoPreflightRequest,
+) {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const locked = await readQuest(tx, questId);
-    const { action } = request;
+    const action =
+      "selection" in request ? { action: "assign" as const } : request.action;
     if (action.action === "assign") {
       const [open] = await tx`
         SELECT id FROM agent_runs WHERE quest_id=${questId} AND ${openRun(tx)}
@@ -731,16 +830,23 @@ export async function getRunPreflight(
           conflict("Retry from the latest attempt.");
       }
     }
+    const assignment =
+      "selection" in request
+        ? await resolveAutoAssignment(tx, locked, request)
+        : request.assignment;
     const evaluated = await validateScope(
       tx,
       locked,
-      request.assignment,
+      assignment,
       action.action === "revise" ? "review" : "ready",
       action.note,
       false,
       action.action === "revise" ? action.runId! : null,
     );
-    return buildPreflight(locked, request.assignment, action, evaluated);
+    return {
+      preflight: buildPreflight(locked, assignment, action, evaluated),
+      assignment,
+    };
   });
 }
 

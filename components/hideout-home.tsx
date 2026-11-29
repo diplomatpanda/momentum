@@ -9,7 +9,11 @@ import {
   useRef,
   useState,
 } from "react";
-import type { HideoutWork, HideoutWorkItem } from "../lib/hideout-work";
+import type {
+  HideoutWork,
+  HideoutWorkAgentCard,
+  HideoutWorkItem,
+} from "../lib/hideout-work";
 import { weeklyChangeEvent } from "../lib/weekly-shortlist";
 import type { Task } from "../lib/workspace";
 import { HideoutAgentCard, HideoutWorkCard } from "./hideout-work-card";
@@ -36,6 +40,10 @@ function isComplete(item: HideoutWorkItem) {
       : item.progress.total > 0 &&
         item.progress.completed === item.progress.total &&
         item.agentCount === 0;
+}
+
+function isActiveAgent(agent: HideoutWorkAgentCard) {
+  return agent.status === "queued" || agent.status === "running";
 }
 
 export function HideoutHome({
@@ -72,27 +80,48 @@ export function HideoutHome({
     } catch {
       if (!controller.signal.aborted)
         setError("This week could not be loaded. Try again.");
+    } finally {
+      if (request.current === controller) request.current = null;
     }
   }, []);
+
+  const hasActiveAgent =
+    work?.agents.some(isActiveAgent) ||
+    work?.items.some((item) =>
+      item.kind === "task"
+        ? item.agents.some(isActiveAgent)
+        : item.kind === "quest" &&
+          item.tasks.some((task) => task.agents.some(isActiveAgent)),
+    );
 
   useEffect(() => {
     const refreshVisible = () => {
       if (!document.hidden) void refresh();
     };
     const initial = window.setTimeout(refreshVisible, 0);
-    const interval = window.setInterval(refreshVisible, 15_000);
     window.addEventListener("focus", refreshVisible);
+    window.addEventListener("online", refreshVisible);
     window.addEventListener(weeklyChangeEvent, refreshVisible);
     document.addEventListener("visibilitychange", refreshVisible);
     return () => {
       request.current?.abort();
       window.clearTimeout(initial);
-      window.clearInterval(interval);
       window.removeEventListener("focus", refreshVisible);
+      window.removeEventListener("online", refreshVisible);
       window.removeEventListener(weeklyChangeEvent, refreshVisible);
       document.removeEventListener("visibilitychange", refreshVisible);
     };
   }, [refresh]);
+
+  useEffect(() => {
+    const interval = window.setInterval(
+      () => {
+        if (!document.hidden && !request.current) void refresh();
+      },
+      hasActiveAgent ? 5_000 : 15_000,
+    );
+    return () => window.clearInterval(interval);
+  }, [hasActiveAgent, refresh]);
 
   useEffect(() => {
     const openWeeklyLink = () => {
@@ -188,11 +217,6 @@ export function HideoutHome({
         <div className="hideout-work-items" ref={list}>
           {(unmatched.length > 0 || remaining.length > 0) && (
             <ol className="hideout-card-list">
-              {unmatched.map((agent) => (
-                <li key={agent.runId}>
-                  <HideoutAgentCard agent={agent} onChange={refresh} />
-                </li>
-              ))}
               {remaining.map((item) => (
                 <li key={`${item.kind}:${item.id}`}>
                   <HideoutWorkCard
@@ -204,6 +228,21 @@ export function HideoutHome({
                 </li>
               ))}
             </ol>
+          )}
+          {unmatched.length > 0 && (
+            <section
+              className="hideout-off-week"
+              aria-labelledby="off-week-heading"
+            >
+              <h3 id="off-week-heading">Agent work outside this week</h3>
+              <ol className="hideout-card-list">
+                {unmatched.map((agent) => (
+                  <li key={agent.runId}>
+                    <HideoutAgentCard agent={agent} onChange={refresh} />
+                  </li>
+                ))}
+              </ol>
+            </section>
           )}
           {work && weeklyItems.length === 0 && (
             <p className="hideout-work-message">

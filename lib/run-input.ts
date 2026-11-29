@@ -8,6 +8,7 @@ import {
   type RunCommand,
 } from "./runs";
 import { WorkspaceError } from "./workspace";
+import type { AssignmentExecutionMode } from "./assignment-matching";
 
 function invalid(message: string): never {
   throw new WorkspaceError(message, 400);
@@ -94,9 +95,39 @@ export type PreflightRequest = {
   action: PreflightAction;
 };
 
+export type AutoPreflightRequest = {
+  selection: "auto";
+  requestId: string;
+  questVersion: number;
+  goal: string;
+  executionMode: AssignmentExecutionMode;
+};
+
 /** Read an assignment plus optional retry/revision context without mutating. */
-export function readPreflightRequest(value: unknown): PreflightRequest {
+export function readPreflightRequest(
+  value: unknown,
+): PreflightRequest | AutoPreflightRequest {
   const input = object(value);
+  if (input.selection === "auto") {
+    const { requestId, questVersion, goal, executionMode } = input;
+    if (
+      !isItemId(requestId) ||
+      !positiveVersion(questVersion) ||
+      typeof goal !== "string" ||
+      !goal.trim() ||
+      goal.length > 2000 ||
+      (executionMode !== "live" && executionMode !== "simulated") ||
+      input.action !== undefined
+    )
+      invalid("Check the goal and try Auto assignment again.");
+    return {
+      selection: "auto",
+      requestId,
+      questVersion,
+      goal: goal.trim(),
+      executionMode,
+    };
+  }
   const assignment = readAssignment(input);
   const action = input.action;
   if (action === undefined) return { assignment, action: { action: "assign" } };

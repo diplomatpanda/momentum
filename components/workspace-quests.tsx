@@ -53,7 +53,6 @@ import {
 } from "./workspace-layout";
 import {
   questSection,
-  questSections,
   questWorkspaceTitleId,
 } from "../lib/quest-workspace-nav";
 
@@ -99,7 +98,6 @@ export function QuestsWorkspace({
   const [tasksVisited, setTasksVisited] = useState(section.id === "board");
   if (section.id === "board" && !tasksVisited) setTasksVisited(true);
   const [planningVisited, setPlanningVisited] = useState(false);
-  const query = params.toString();
   useEffect(() => {
     function followLegacyWeeklyLink() {
       if (window.location.hash === "#weekly-shortlist")
@@ -189,23 +187,6 @@ export function QuestsWorkspace({
   const areas = workspace.areas ?? [];
   return (
     <div className="workspace-shell quest-workspace">
-      <nav className="workspace-view-nav" aria-label="Quests views">
-        {questSections.map(({ id, label }) => {
-          const next = new URLSearchParams(query);
-          next.set("view", id);
-          return (
-            <Link
-              key={id}
-              className="secondary-button"
-              href={`/quests?${next}`}
-              aria-current={section.id === id ? "page" : undefined}
-              prefetch={false}
-            >
-              {label}
-            </Link>
-          );
-        })}
-      </nav>
       {initialSourceIssue && (
         <SourceIssueNotice
           issue={initialSourceIssue}

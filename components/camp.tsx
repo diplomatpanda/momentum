@@ -45,6 +45,7 @@ import { useCaptureSync } from "./use-capture-sync";
 import { notifyLibraryCardsChanged } from "../lib/library-cards";
 import {
   questSection,
+  questSections,
   questWorkspaceTitleId,
 } from "../lib/quest-workspace-nav";
 
@@ -1773,6 +1774,9 @@ export function AppChrome({ children }: { children: ReactNode }) {
     pathname === "/crew" ||
     pathname.startsWith("/crew/") ||
     pathname === "/prompts";
+  const workspaceActive =
+    pathname.startsWith("/tasks/") || pathname.startsWith("/quests");
+  const moreActive = crewActive || workspaceActive;
   const section = navItems.find(({ href }) =>
     href === "/"
       ? pathname === "/"
@@ -1837,7 +1841,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
           <div className="more-desktop" data-more-nav>
             <button
               type="button"
-              className={`nav-link more-button${crewActive ? " active" : ""}`}
+              className={`nav-link more-button${moreActive ? " active" : ""}`}
               aria-expanded={moreOpen}
               aria-controls={moreOpen ? "more-desktop-destinations" : undefined}
               onClick={(event) => {
@@ -1891,20 +1895,22 @@ export function AppChrome({ children }: { children: ReactNode }) {
       </header>
       <main className="main-content">{children}</main>
       <nav className="bottom-nav" aria-label="Main navigation">
-        {navItems.map((item) => {
-          const active = section === item;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`bottom-link ${active ? "active" : ""}`}
-              aria-current={active ? "page" : undefined}
-            >
-              <NavIcon name={item.icon} />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
+        {navItems
+          .filter(({ href }) => href !== "/quests")
+          .map((item) => {
+            const active = section === item;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`bottom-link ${active ? "active" : ""}`}
+                aria-current={active ? "page" : undefined}
+              >
+                <NavIcon name={item.icon} />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
         <button
           type="button"
           className="bottom-link capture-link"
@@ -1916,7 +1922,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
         <div className="more-mobile" data-more-nav>
           <button
             type="button"
-            className={`bottom-link${crewActive ? " active" : ""}`}
+            className={`bottom-link${moreActive ? " active" : ""}`}
             aria-expanded={moreOpen}
             aria-controls={moreOpen ? "more-mobile-destinations" : undefined}
             onClick={(event) => {
@@ -1940,6 +1946,23 @@ export function AppChrome({ children }: { children: ReactNode }) {
       </nav>
     </div>
   );
+}
+
+function MoreWorkspaceLinks({ onClose }: { onClose: () => void }) {
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const current =
+    pathname === "/quests" ? questSection(params.get("view")).id : null;
+  return questSections.map(({ id, label }) => (
+    <Link
+      key={id}
+      href={id === "board" ? "/quests" : `/quests?view=${id}`}
+      aria-current={current === id ? "page" : undefined}
+      onClick={onClose}
+    >
+      {label}
+    </Link>
+  ));
 }
 
 function MoreMenu({
@@ -1967,6 +1990,9 @@ function MoreMenu({
       role="group"
       aria-label="More destinations"
     >
+      <Suspense>
+        <MoreWorkspaceLinks onClose={onClose} />
+      </Suspense>
       <Link href="/movement/review" onClick={onClose}>
         Review
       </Link>

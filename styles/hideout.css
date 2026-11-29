@@ -444,6 +444,28 @@ button.hideout-done,
   color: var(--gold);
 }
 
+.hideout-agent-progress {
+  display: grid;
+  gap: 10px;
+}
+
+.hideout-agent-progress p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.hideout-off-week {
+  display: grid;
+  gap: 8px;
+  margin-block-start: 20px;
+}
+
+.hideout-off-week h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
 .hideout-done {
   display: inline-flex;
   align-items: center;

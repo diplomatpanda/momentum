@@ -58,7 +58,10 @@ test("Quests opens on the task controls and keeps each view addressable", async 
       planningReads.push(pathname);
   });
   await page.goto("/quests?from=fixture");
-  const views = page.getByRole("navigation", { name: "Quests views" });
+  await expect(
+    page.getByRole("navigation", { name: "Quests views" }),
+  ).toHaveCount(0);
+  const more = page.getByRole("button", { name: "More", exact: true }).first();
   const toggle = page.getByRole("group", { name: "Task view", exact: true });
   const filter = page.getByRole("combobox", { name: "Project filter" });
   const expand = page.getByRole("button", { name: "Expand all", exact: true });
@@ -73,15 +76,18 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   await expect(page).toHaveTitle("Momentum · Tasks");
   await expect(main.getByRole("heading", { level: 1 })).toHaveCount(0);
   await expect(newButtons).toHaveCount(0);
-  await expect(views.getByRole("link")).toHaveText([
+  await more.click();
+  const moreMenu = page.getByRole("group", { name: "More destinations" });
+  await expect(moreMenu.getByRole("link")).toContainText([
     "Tasks",
     "Quests",
     "Projects",
   ]);
-  await expect(views.getByRole("link", { name: "Tasks" })).toHaveAttribute(
+  await expect(moreMenu.getByRole("link", { name: "Tasks" })).toHaveAttribute(
     "aria-current",
     "page",
   );
+  await page.keyboard.press("Escape");
 
   for (const width of [320, 393, 768, 1366]) {
     await page.setViewportSize({ width, height: 844 });
@@ -89,10 +95,7 @@ test("Quests opens on the task controls and keeps each view addressable", async 
     await expect(filter).toBeInViewport();
     await expect(expand).toBeInViewport();
     const bannerBox = await topbar.boundingBox();
-    const viewsBox = await views.boundingBox();
-    const gap = viewsBox!.y - (bannerBox!.y + bannerBox!.height);
-    expect(gap).toBeGreaterThanOrEqual(0);
-    expect(gap).toBeLessThanOrEqual(24);
+    expect(bannerBox).not.toBeNull();
     const boxes = await Promise.all([
       filter.boundingBox(),
       toggle.boundingBox(),
@@ -136,8 +139,12 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   await expect(board).toHaveAttribute("aria-pressed", "true");
   await expect(expand).toHaveCount(0);
   expect(planningReads).toEqual([]);
-  await views.getByRole("link", { name: "Quests" }).press("Enter");
-  await expect(page).toHaveURL(/from=fixture&view=quests$/);
+  await more.click();
+  await page
+    .getByRole("group", { name: "More destinations" })
+    .getByRole("link", { name: "Quests" })
+    .press("Enter");
+  await expect(page).toHaveURL(/\/quests\?view=quests$/);
   await expect(
     topbar.getByRole("heading", { name: "Quests", exact: true }),
   ).toBeVisible();
@@ -149,11 +156,16 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   await expect(list).toBeFocused();
   await expect(expand).toBeVisible();
   await page.goForward();
-  await expect(views.getByRole("link", { name: "Quests" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  await views.getByRole("link", { name: "Projects" }).click();
+  await more.click();
+  await expect(
+    page
+      .getByRole("group", { name: "More destinations" })
+      .getByRole("link", { name: "Quests" }),
+  ).toHaveAttribute("aria-current", "page");
+  await page
+    .getByRole("group", { name: "More destinations" })
+    .getByRole("link", { name: "Projects" })
+    .click();
   await expect(
     topbar.getByRole("heading", { name: "Projects", exact: true }),
   ).toBeVisible();
@@ -188,7 +200,9 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   await expect(
     topbar.getByRole("heading", { name: "Projects", exact: true }),
   ).toBeVisible();
-  await expect(views.getByRole("link", { name: "Portfolio" })).toHaveCount(0);
+  await expect(
+    page.getByRole("navigation", { name: "Quests views" }),
+  ).toHaveCount(0);
 
   await page.goto("/quests#weekly-shortlist");
   await expect(page).toHaveURL(/\/#weekly-shortlist$/);

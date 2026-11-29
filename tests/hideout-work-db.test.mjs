@@ -22,6 +22,10 @@ function ids() {
       "approvalWithoutRow",
       "returnedRun",
       "acceptedRun",
+      "queuedRun",
+      "runningRun",
+      "failedRun",
+      "olderFailedRun",
       "blockedPrerequisiteEdge",
     ].map((key) => [key, randomUUID()]),
   );
@@ -40,9 +44,15 @@ async function seedRuns(sql, id) {
     INSERT INTO run_approvals (id, run_id, action, target, status, created_at)
     VALUES (${randomUUID()}, ${id.approvalRun}, 'save', 'Standalone weekly task', 'pending', ${now})
   `;
-  await insertRun(id.approvalWithoutRow, id.blocked, "awaiting_approval");
+  await insertRun(id.approvalWithoutRow, id.prerequisite, "awaiting_approval");
   await insertRun(id.returnedRun, id.offWeek, "completed", "pending");
   await insertRun(id.acceptedRun, id.memberA, "completed", "accepted");
+  await insertRun(id.queuedRun, id.memberA, "queued");
+  await insertRun(id.runningRun, id.blocked, "running");
+  await insertRun(id.olderFailedRun, id.blocked, "failed");
+  await sql`UPDATE agent_runs SET created_at=${new Date("2026-11-26T12:00:00Z")}, updated_at=${new Date("2026-11-26T12:00:00Z")} WHERE id=${id.olderFailedRun}`;
+  await insertRun(id.failedRun, id.offWeek, "failed");
+  await sql`UPDATE agent_runs SET created_at=${new Date("2026-11-26T12:00:00Z")} WHERE id IN (${id.approvalWithoutRow}, ${id.acceptedRun}, ${id.failedRun})`;
 }
 
 test(
@@ -99,7 +109,7 @@ test(
       const { getHideoutWork } = await jiti.import("../lib/db/hideout-work.ts");
       const work = await getHideoutWork(weekStart);
       assert.equal(work.weekVersion, 7);
-      assert.deepEqual(work.taskProgress, { completed: 0, total: 3 });
+      assert.deepEqual(work.taskProgress, { completed: 0, total: 2 });
       assert.deepEqual(
         work.items.map((item) => item.id),
         [id.standalone, id.group, id.blocked],
@@ -124,17 +134,38 @@ test(
           .agents.map((item) => item.runId),
         [id.approvalRun],
       );
-      assert.deepEqual(
-        work.items.find((item) => item.id === id.blocked).agents,
-        [],
+      const blockedAgents = work.items.find(
+        (item) => item.id === id.blocked,
+      ).agents;
+      assert.equal(blockedAgents.length, 1);
+      assert.equal(blockedAgents[0].status, "running");
+      assert.equal(
+        group.tasks.find((item) => item.id === id.memberA).agents[0].status,
+        "queued",
       );
       assert.deepEqual(
         work.agents.map((item) => item.runId),
         [id.returnedRun],
       );
       assert.equal(
-        work.agents.some((item) => item.runId === id.acceptedRun),
+        work.agents.some((item) => item.runId === id.failedRun),
         false,
+      );
+
+      await database.sql`UPDATE agent_runs SET status='failed', error_message='Worker interrupted'
+        WHERE id=${id.runningRun}`;
+      const failed = (await getHideoutWork(weekStart)).items.find(
+        (item) => item.id === id.blocked,
+      ).agents;
+      assert.deepEqual(
+        failed.map(({ runId, status, error }) => ({ runId, status, error })),
+        [
+          {
+            runId: id.runningRun,
+            status: "failed",
+            error: "Worker interrupted",
+          },
+        ],
       );
 
       const empty = await getHideoutWork("2026-11-30");
