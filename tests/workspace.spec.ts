@@ -88,7 +88,7 @@ test.describe("M2 persisted workspace", () => {
     request,
     page,
   }) => {
-    await page.goto("/quests?view=projects");
+    await page.goto("/tasks");
     const projectName = `M2 UI project ${crypto.randomUUID()}`;
     await page.getByText("Planning tools", { exact: true }).click();
     await page

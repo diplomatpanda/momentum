@@ -30,7 +30,7 @@ test("Quick Capture keeps recovery actions after success feedback", async ({
   await expect(receipt).toHaveCount(0);
 });
 
-test("Quests opens on the task controls and keeps each view addressable", async ({
+test("Tasks keeps planning tools and redirects the old workspace views", async ({
   baseURL,
   page,
 }, testInfo) => {
@@ -56,7 +56,7 @@ test("Quests opens on the task controls and keeps each view addressable", async 
     )
       planningReads.push(pathname);
   });
-  await page.goto("/quests?from=fixture");
+  await page.goto("/tasks?from=fixture");
   await expect(
     page.getByRole("navigation", { name: "Quests views" }),
   ).toHaveCount(0);
@@ -74,18 +74,17 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   ).toBeVisible();
   await expect(page).toHaveTitle("Momentum · Tasks");
   await expect(main.getByRole("heading", { level: 1 })).toHaveCount(0);
-  await expect(newButtons).toHaveCount(0);
+  await expect(newButtons).toHaveCount(1);
+  const create = main.getByRole("button", { name: "New task", exact: true });
+  await expect(create).toBeVisible();
   await more.click();
   const moreMenu = page.getByRole("group", { name: "More destinations" });
-  await expect(moreMenu.getByRole("link")).toContainText([
-    "Tasks",
-    "Quests",
-    "Projects",
-  ]);
-  await expect(moreMenu.getByRole("link", { name: "Tasks" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
+  await expect(
+    moreMenu.getByRole("link", { name: /^(Tasks|Projects|Quests)$/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: "Tasks", exact: true }),
+  ).toHaveAttribute("aria-current", "page");
   await page.keyboard.press("Escape");
 
   for (const width of [320, 393, 768, 1366]) {
@@ -99,17 +98,23 @@ test("Quests opens on the task controls and keeps each view addressable", async 
       filter.boundingBox(),
       toggle.boundingBox(),
       expand.boundingBox(),
+      create.boundingBox(),
     ]);
-    for (const box of boxes) {
+    for (const [index, box] of boxes.entries()) {
       expect(box).not.toBeNull();
       expect(box!.height).toBeGreaterThanOrEqual(44);
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(width);
-      expect(
-        Math.abs(
-          box!.y + box!.height / 2 - (boxes[0]!.y + boxes[0]!.height / 2),
-        ),
-      ).toBeLessThanOrEqual(1);
+      if (width > 380 || index > 0) {
+        const rowReference = boxes[width <= 380 ? 1 : 0]!;
+        expect(
+          Math.abs(
+            box!.y +
+              box!.height / 2 -
+              (rowReference.y + rowReference.height / 2),
+          ),
+        ).toBeLessThanOrEqual(1);
+      }
     }
     expect(
       await page.evaluate(() => {
@@ -137,48 +142,12 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   await expect(board).toBeFocused();
   await expect(board).toHaveAttribute("aria-pressed", "true");
   await expect(expand).toHaveCount(0);
+  await expect(create).toBeVisible();
   expect(planningReads).toEqual([]);
-  await more.click();
-  await page
-    .getByRole("group", { name: "More destinations" })
-    .getByRole("link", { name: "Quests" })
-    .press("Enter");
-  await expect(page).toHaveURL(/\/quests\?view=quests$/);
-  await expect(
-    topbar.getByRole("heading", { name: "Quests", exact: true }),
-  ).toBeVisible();
-  await expect(page).toHaveTitle("Momentum · Quests");
-  await expect(newButtons).toHaveCount(0);
-  const questPlanning = page.getByText("Planning tools", { exact: true });
-  await questPlanning.click();
-  await page.getByRole("button", { name: "New quest", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "New quest" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await questPlanning.click();
-  await page.goBack();
-  await expect(board).toHaveAttribute("aria-pressed", "true");
   await list.press("Enter");
   await expect(list).toBeFocused();
   await expect(expand).toBeVisible();
-  await page.goForward();
-  await more.click();
-  await expect(
-    page
-      .getByRole("group", { name: "More destinations" })
-      .getByRole("link", { name: "Quests" }),
-  ).toHaveAttribute("aria-current", "page");
-  await page
-    .getByRole("group", { name: "More destinations" })
-    .getByRole("link", { name: "Projects" })
-    .click();
-  await expect(
-    topbar.getByRole("heading", { name: "Projects", exact: true }),
-  ).toBeVisible();
-  await expect(page).toHaveTitle("Momentum · Projects");
-  await expect(newButtons).toHaveCount(0);
-  await expect(
-    page.getByRole("region", { name: "Active projects" }),
-  ).toBeVisible();
+
   await expect(
     page.getByRole("link", { name: "Recurrence", exact: true }),
   ).toBeHidden();
@@ -189,6 +158,9 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   await expect(
     page.getByRole("button", { name: "New project template" }),
   ).toBeEnabled();
+  await page.getByRole("button", { name: "New quest", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "New quest" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "New project", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "New project" })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -204,9 +176,9 @@ test("Quests opens on the task controls and keeps each view addressable", async 
     .toEqual(["/api/templates/projects", "/api/templates/quests"]);
 
   await page.goto("/quests?view=portfolio&from=legacy");
-  await expect(page).toHaveURL(/view=projects&from=legacy$/);
+  await expect(page).toHaveURL("/tasks?from=legacy");
   await expect(
-    topbar.getByRole("heading", { name: "Projects", exact: true }),
+    topbar.getByRole("heading", { name: "Tasks", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByRole("navigation", { name: "Quests views" }),
@@ -219,19 +191,12 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   ).toBeVisible();
 });
 
-test("centers Board and List icons in each workspace view", async ({
-  baseURL,
-  page,
-}) => {
+test("centers Board and List icons on Tasks", async ({ baseURL, page }) => {
   test.skip(
     !isLocalTestTarget(baseURL) || !process.env.TEST_DATABASE_URL,
     "Use a disposable workspace.",
   );
-  const views = [
-    ["/quests", "Task view"],
-    ["/quests?view=quests", "Quest view"],
-    ["/quests?view=projects", "Project view"],
-  ];
+  const views = [["/tasks", "Task view"]];
   for (const [path, group] of views) {
     await page.goto(path);
     const controls = page.getByRole("group", { name: group, exact: true });

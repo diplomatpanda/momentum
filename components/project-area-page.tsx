@@ -38,7 +38,7 @@ export function ProjectAreaPage({
   }
   return (
     <div className="workspace-shell">
-      <Link href="/quests?view=projects">All projects</Link>
+      <Link href="/tasks">All tasks</Link>
       <header className="workspace-heading">
         <div>
           <p className="eyebrow">Area</p>

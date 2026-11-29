@@ -88,7 +88,7 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
     ).ok(),
   ).toBe(true);
 
-  await page.goto("/quests");
+  await page.goto("/tasks");
   await expect(
     page.getByRole("button", { name: "List", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -97,7 +97,7 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
       .getByRole("button", { name: new RegExp(name, "i") })
       .and(page.locator("[aria-expanded]"))
       .first();
-  await expect(disclosure(emptyName)).toHaveCount(0);
+  await expect(disclosure(emptyName)).toBeVisible();
   await expect(disclosure(parentName)).toHaveAttribute(
     "aria-expanded",
     "false",
@@ -105,7 +105,7 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
   await expect(disclosure(childName)).toHaveCount(0);
   await disclosure(parentName).press("Enter");
   await disclosure(childName).click();
-  await expect(disclosure(emptyQuestName)).toHaveCount(0);
+  await expect(disclosure(emptyQuestName)).toBeVisible();
   await disclosure(groupName).click();
   await disclosure(taskTitle).click();
   await expect(page.getByText("Keep the jig level.")).toBeVisible();
@@ -192,8 +192,8 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
   const before = await week(request, date);
   await archive.click();
   await expect(disclosure(taskTitle)).toHaveCount(0);
-  await expect(disclosure(groupName)).toHaveCount(0);
-  await expect(disclosure(parentName)).toHaveCount(0);
+  await expect(disclosure(groupName)).toContainText("0 tasks");
+  await expect(disclosure(parentName)).toBeVisible();
   await expect
     .poll(async () => (await week(request, date)).items.map((item) => item.id))
     .toEqual(
@@ -329,7 +329,7 @@ test("a full week explains why inline add is unavailable", async ({
       },
     }),
   );
-  await page.goto("/quests");
+  await page.goto("/tasks");
   await page.getByRole("button", { name: "Expand all", exact: true }).click();
   await expect(
     page.getByText("This Week is full. Remove an item before adding another."),

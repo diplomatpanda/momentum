@@ -1238,6 +1238,10 @@ ul.task-tree-list,
   --task-tree-accent: var(--plum);
 }
 
+.task-tree-area {
+  --task-tree-accent: #9db9e3;
+}
+
 .task-tree-subproject {
   --task-tree-accent: #8cbdf8;
 }
@@ -1291,6 +1295,7 @@ ul.task-tree-list,
 }
 
 .task-tree-toggle > svg {
+  flex-shrink: 0;
   color: var(--task-tree-accent);
 }
 
@@ -1588,11 +1593,18 @@ ul.task-tree-list,
   white-space: nowrap;
 }
 
-.workspace-open-project {
-  display: inline-flex;
+.task-tree-record-link {
+  display: flex;
+  justify-self: start;
   align-items: center;
   min-height: 44px;
   color: var(--plum);
+}
+
+.task-tree-new {
+  flex: none;
+  min-width: 44px;
+  padding-inline: 0;
 }
 
 @media (max-width: 699px) {
@@ -1612,6 +1624,18 @@ ul.task-tree-list,
 }
 
 @media (max-width: 380px) {
+  .workspace-task-controls:has(.task-tree-new) {
+    flex-wrap: wrap;
+  }
+
+  .workspace-task-controls:has(.task-tree-new) select {
+    flex: 1 0 100%;
+  }
+
+  .task-tree-new {
+    margin-inline-start: auto;
+  }
+
   .workspace-shell {
     padding-inline: 0;
   }

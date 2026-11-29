@@ -34,6 +34,7 @@ export async function POST(request: Request) {
     (body.notes !== undefined &&
       (typeof body.notes !== "string" || body.notes.includes("\0"))) ||
     (body.projectId != null && !isItemId(body.projectId)) ||
+    (body.questGroupId != null && !isItemId(body.questGroupId)) ||
     (body.blockedReason != null &&
       (typeof body.blockedReason !== "string" ||
         body.blockedReason.includes("\0"))) ||
@@ -58,6 +59,9 @@ export async function POST(request: Request) {
       title: body.title.trim(),
       notes,
       projectId: (body.projectId ?? null) as string | null,
+      ...(body.questGroupId
+        ? { questGroupId: body.questGroupId as string }
+        : {}),
       estimateMinutes: (body.estimateMinutes ?? null) as number | null,
       blockedReason: (body.blockedReason ?? null) as string | null,
       addToThisWeek: body.addToThisWeek === true,

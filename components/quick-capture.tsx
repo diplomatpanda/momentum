@@ -196,7 +196,7 @@ export function QuickCapture({
                   </Link>
                   {receipt.type === "note" && (
                     <Link
-                      href={`/quests?new=quest&sourceItemId=${encodeURIComponent(receipt.id)}`}
+                      href={`/tasks?new=quest&sourceItemId=${encodeURIComponent(receipt.id)}`}
                       className="toast-undo"
                     >
                       Make task

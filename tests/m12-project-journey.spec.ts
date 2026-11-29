@@ -38,55 +38,28 @@ test("opens the factual project overview at phone and desktop widths", async ({
   const path = `/quests/projects/${project.id}`;
   try {
     await page.setViewportSize({ width: 393, height: 844 });
-    await page.goto("/quests?view=projects");
-    const projectSearch = page.getByRole("searchbox", {
-      name: "Search projects",
+    await page.goto("/tasks");
+    const branch = page.locator(
+      `.task-tree-project:has(> .task-tree-row > [data-tree-toggle="${project.id}"])`,
+    );
+    const projectToggle = branch.getByRole("button", {
+      name: `${project.name} 0 tasks`,
+      exact: true,
     });
-    const projectToggle = page.getByRole("button", {
-      name: new RegExp(`^(Expand|Collapse) ${project.name}$`),
+    const projectLink = branch.getByRole("link", {
+      name: "Open project",
+      exact: true,
     });
-    const view = page.getByRole("group", { name: "Project view" });
-    const board = view.getByRole("button", { name: "Board" });
-    const list = view.getByRole("button", { name: "List" });
-    await expect(list).toHaveAttribute("aria-pressed", "true");
     await expect(projectToggle).toHaveAttribute("aria-expanded", "false");
     await projectToggle.press("Enter");
     await expect(projectToggle).toHaveAttribute("aria-expanded", "true");
     await expect(projectToggle).toBeFocused();
-    await projectToggle.press("Enter");
-    await projectSearch.fill(childProject.name);
-    await expect(projectToggle).toHaveAttribute("aria-expanded", "true");
     await expect(
-      page.getByRole("link", { name: childProject.name, exact: true }),
+      branch.getByRole("button", {
+        name: `Add task to ${childProject.name}`,
+        exact: true,
+      }),
     ).toBeVisible();
-    await board.press("Enter");
-    await expect(board).toHaveText("");
-    await expect(board).toHaveAttribute("aria-pressed", "true");
-    await expect(projectSearch).toHaveValue(childProject.name);
-    const projectCard = page
-      .getByRole("region", { name: "Idea", exact: true })
-      .getByRole("link", { name: new RegExp(childProject.name) });
-    await expect(projectCard).toHaveClass("workspace-quest-card");
-    await expect(projectCard).toHaveAttribute(
-      "href",
-      `/quests/projects/${childProject.id}`,
-    );
-    await expect(
-      (
-        await new AxeBuilder({ page })
-          .include(".workspace-board")
-          .withTags(["wcag2a", "wcag2aa"])
-          .analyze()
-      ).violations,
-    ).toEqual([]);
-    await list.press("Enter");
-    await expect(projectToggle).toHaveAttribute("aria-expanded", "true");
-    await projectSearch.fill("");
-    const projectLink = page
-      .getByRole("region", { name: "Active projects", exact: true })
-      .getByRole("link", { name: project.name, exact: true });
-    await expect(projectLink.locator("..")).toHaveClass(/task-tree-row/);
-    await projectLink.focus();
     await projectLink.press("Enter");
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(page.getByText("No goal recorded.")).toBeVisible();
@@ -155,7 +128,8 @@ test("opens the factual project overview at phone and desktop widths", async ({
         });
       }
 
-      await page.goto("/quests?view=projects");
+      await page.goto("/tasks");
+      await branch.locator(`[data-tree-toggle="${project.id}"]`).press("Enter");
       await projectLink.focus();
       await projectLink.press("Enter");
       await expect(resume.getByText("Check the first draft")).toBeVisible();
@@ -206,28 +180,28 @@ test("collapses project areas without hiding the area link", async ({
     project: Project;
   };
   try {
-    await page.goto("/quests?view=projects");
-    const areaLink = page.getByRole("link", { name: area.name, exact: true });
-    const projectLink = page.getByRole("link", {
-      name: project.name,
+    await page.goto("/tasks");
+    const areaLink = page.getByRole("link", {
+      name: `Open area ${area.name}`,
       exact: true,
     });
+    const projectAction = page.getByRole("button", {
+      name: `Add task to ${project.name}`,
+      exact: true,
+    });
+    const areaToggle = page.getByRole("button", {
+      name: `${area.name} 0 tasks`,
+      exact: true,
+    });
+    await expect(areaLink).toHaveAttribute("href", `/quests/areas/${area.id}`);
+    await expect(projectAction).toBeVisible();
+    await expect(areaToggle).toHaveAttribute("aria-expanded", "true");
+    await areaToggle.click();
+    await expect(areaToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(projectAction).toBeHidden();
     await expect(areaLink).toBeVisible();
-    await expect(projectLink).toBeVisible();
-    const areaToggle = areaLink.locator("..").getByRole("button");
-    await expect(areaToggle).toHaveAttribute("aria-expanded", "true");
-    await areaToggle.click();
-    await expect(areaToggle).toHaveAttribute("aria-expanded", "false");
-    await expect(projectLink).toBeHidden();
-    const search = page.getByRole("searchbox", { name: "Search projects" });
-    await search.fill(project.name);
-    await expect(areaToggle).toHaveAttribute("aria-expanded", "true");
-    await expect(projectLink).toBeVisible();
-    await search.clear();
-    await expect(areaToggle).toHaveAttribute("aria-expanded", "false");
-    await expect(projectLink).toBeHidden();
-    await areaToggle.click();
-    await expect(projectLink).toBeVisible();
+    await areaToggle.press("Enter");
+    await expect(projectAction).toBeVisible();
   } finally {
     const current = (
       await (await request.get(`/api/projects/${project.id}`)).json()

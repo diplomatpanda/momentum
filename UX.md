@@ -4,7 +4,7 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Scratch, Library, Capture, and More. More opens Tasks, Quests, Projects, Review, Search, and Crew. Desktop keeps the Quests sidebar shortcut and also offers Workshop and Offline work in More. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Tasks, Scratch, Library, Capture, and More. The desktop sidebar also links to Tasks. More opens Review, Search, and Crew, with Workshop and Offline work available on desktop. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
 `Ctrl/Cmd+K` opens universal search, and `Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Context is optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
 
@@ -31,12 +31,12 @@ the unfinished draft.
 3. Agent progress appears below its task and updates in place. Off-week activity has a separate section. Expand a card to see the run, proposal, or draft.
 4. Completed work goes into a collapsed section. An empty week offers the editor. Refreshes retain open cards and move focus to the week heading when a focused card leaves.
 
-## Quests / Projects
+## Tasks
 
-- The desktop Quests shortcut opens the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, icon-only Board/List switch, and expand or collapse action share one row. Projects and quests appear in the Tasks tree when they contain a Task. The Quests view opens with collapsed groups and shows their Tasks on expansion. The Projects view groups searchable, collapsible project trees by area. Lavender Project rows, blue subproject rows, gold Quest rows, and mint Task rows reinforce the hierarchy alongside indentation and disclosure icons. Task rows offer Add to this week and reversible Archive. More links to each view. The top bar shows its title. New Project and New Quest are available under Planning tools in their respective views.
+- The Tasks list shows collapsible areas, projects, quests, and task details. Areas start expanded. The toolbar holds the project filter, Board/List switch, expand or collapse action, and a **+** for a new task. Empty projects and quests appear with a **+** to create a task directly inside them. Their individual details remain reachable from the tree. Task rows offer **Add to this week** and reversible **Archive**. Create projects, quests, and areas under **Planning tools**.
 
 - Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button. Project areas start expanded and can be collapsed independently. Search reveals matching areas and projects while preserving the list's collapse state.
-- Tasks, Quests, and Projects share compact list rows, an icon-only List/Board switch, and the same card design. Task cards are grouped by status, Quest cards by member progress, and Project cards by project state. Project search works in both views. All three open in List.
+- Tasks opens in List. Board groups task cards by status.
 - Task details show notes, estimate, links, prerequisites, runs, and approval state. The quest detail shows member tasks and progress. A task may have its own project or no project independently of its quest.
 - Agent delegation uses the companion's effective permissions. Run details record the runner and approved scope.
 - Resume must derive its recap from real project activity; if no evidence exists, say "No previous session yet".
@@ -44,7 +44,7 @@ the unfinished draft.
 ## Scratch
 
 - List active Scratch captures newest first with their titles and optional context. Titles open the existing Library records.
-- Show Task, Note, and Review on every item. A successful conversion removes the Scratch entry and offers a link to its destination. Failures leave the entry available.
+- Show Task, Note, Review, and Delete in one row on every item. A successful conversion removes the Scratch entry and offers a link to its destination. Failures leave the entry available.
 - **Delete** moves the capture to Archived and offers a link to restore it from its Library record.
 
 ## Crew

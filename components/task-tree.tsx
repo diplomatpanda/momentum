@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Archive,
+  ArrowUpRight,
+  Boxes,
   Check,
   ChevronDown,
   ChevronRight,
@@ -32,9 +34,11 @@ import {
 import {
   workspaceLabel,
   type Project,
+  type ProjectArea,
   type Quest,
   type QuestGroup,
 } from "../lib/workspace";
+import { field, WorkspaceForm, workspaceWrite } from "./workspace-form";
 
 type Week = { weekStart: string; version: number; items: WeeklyItemRef[] };
 
@@ -43,30 +47,46 @@ type TaskTreeProps = {
   archivedTasks?: Quest[];
   projects: Project[];
   groups: QuestGroup[];
+  areas: ProjectArea[];
+  defaultProject?: Project;
   controls: ReactNode;
-  contextLink?: ReactNode;
   showList: boolean;
   children: ReactNode;
 };
 
-type TaskTreeNode =
-  | {
-      kind: "project" | "group";
-      isSubproject?: boolean;
-      id: string;
-      title: string;
-      children: TaskTreeNode[];
-    }
-  | { kind: "task"; id: string; task: Quest };
+type Branch = {
+  kind: "area" | "project" | "group";
+  id: string;
+  title: string;
+  children: TaskTreeNode[];
+  href?: string;
+  areaId?: string | null;
+  isSubproject?: boolean;
+  projectDone?: boolean;
+};
+type TaskTreeNode = Branch | { kind: "task"; id: string; task: Quest };
+type TaskTarget = { kind: "project" | "group"; id: string; title: string };
 
 function taskKey(id: string) {
   return `task:${id}`;
 }
-function groupKey(id: string) {
-  return `group:${id}`;
+function branchKey(node: Pick<Branch, "kind" | "id">) {
+  return `${node.kind}:${node.id}`;
 }
-function projectKey(id: string) {
-  return `project:${id}`;
+
+function isExpanded(node: Branch, open: Record<string, boolean>) {
+  return open[branchKey(node)] ?? node.kind === "area";
+}
+
+function findBranchPath(nodes: TaskTreeNode[], targetKey: string): string[] {
+  for (const node of nodes) {
+    if (node.kind === "task") continue;
+    const key = branchKey(node);
+    if (key === targetKey) return [key];
+    const children = findBranchPath(node.children, targetKey);
+    if (children.length) return [key, ...children];
+  }
+  return [];
 }
 
 function treeOrder<T extends { id: string }>(
@@ -173,7 +193,12 @@ function useWeeklySelection() {
   return { week, pending, message, add, refresh };
 }
 
-function buildTree(tasks: Quest[], projects: Project[], groups: QuestGroup[]) {
+function buildTree(
+  tasks: Quest[],
+  projects: Project[],
+  groups: QuestGroup[],
+  areas: ProjectArea[],
+) {
   const taskByGroup = new Map<string, Quest[]>();
   const ungrouped = new Map<string, Quest[]>();
   for (const task of tasks) {
@@ -192,27 +217,29 @@ function buildTree(tasks: Quest[], projects: Project[], groups: QuestGroup[]) {
     }
   }
   const activeGroups = groups.filter((group) => !group.archived);
-  const groupNode = (group: QuestGroup): TaskTreeNode | null => {
-    const children = treeOrder(
-      taskByGroup.get(group.id) ?? [],
-      (task) => task.title,
-    ).map((task) => ({ kind: "task" as const, id: task.id, task }));
-    return children.length
-      ? { kind: "group", id: group.id, title: group.title, children }
-      : null;
-  };
   const projectMap = new Map(projects.map((project) => [project.id, project]));
+  const taskNodes = (tasks: Quest[]): TaskTreeNode[] =>
+    treeOrder(tasks, (task) => task.title).map((task) => ({
+      kind: "task",
+      id: task.id,
+      task,
+    }));
   const groupsForProject = (projectId: string | null) =>
     treeOrder(
       activeGroups.filter((group) => group.projectId === projectId),
       (group) => group.title,
-    )
-      .map(groupNode)
-      .filter((group): group is TaskTreeNode => group !== null);
+    ).map((group): Branch => ({
+      kind: "group",
+      id: group.id,
+      title: group.title,
+      href: `/quests/${group.id}`,
+      projectDone: projectMap.get(projectId ?? "")?.state === "done",
+      children: taskNodes(taskByGroup.get(group.id) ?? []),
+    }));
   const projectChildren = (
     parentId: string | null,
     stack = new Set<string>(),
-  ): TaskTreeNode[] =>
+  ): Branch[] =>
     treeOrder(
       projects.filter((project) => {
         const parent =
@@ -222,38 +249,44 @@ function buildTree(tasks: Quest[], projects: Project[], groups: QuestGroup[]) {
         return parent === parentId && !stack.has(project.id);
       }),
       (project) => project.name,
-    )
-      .map((project): TaskTreeNode | null => {
-        const children = [
-          ...projectChildren(project.id, new Set([...stack, project.id])),
-          ...groupsForProject(project.id),
-          ...treeOrder(
-            ungrouped.get(project.id) ?? [],
-            (task) => task.title,
-          ).map((task) => ({ kind: "task" as const, id: task.id, task })),
-        ];
-        return children.length
-          ? {
-              kind: "project" as const,
-              isSubproject: project.parentProjectId !== null,
-              id: project.id,
-              title: project.name,
-              children,
-            }
-          : null;
-      })
-      .filter((project): project is TaskTreeNode => project !== null);
-  const noProjectChildren: TaskTreeNode[] = [
-    ...groupsForProject(null),
-    ...treeOrder(ungrouped.get("none") ?? [], (task) => task.title).map(
-      (task) => ({
-        kind: "task" as const,
-        id: task.id,
-        task,
-      }),
-    ),
+    ).map((project) => ({
+      kind: "project" as const,
+      id: project.id,
+      title: project.name,
+      href: `/quests/projects/${project.id}`,
+      areaId: project.areaId,
+      isSubproject: project.parentProjectId !== null,
+      projectDone: project.state === "done",
+      children: [
+        ...projectChildren(project.id, new Set([...stack, project.id])),
+        ...groupsForProject(project.id),
+        ...taskNodes(ungrouped.get(project.id) ?? []),
+      ],
+    }));
+  const projectsAtRoot = projectChildren(null);
+  const areaIds = new Set(areas.map(({ id }) => id));
+  const roots: Branch[] = [
+    ...treeOrder(areas, (area) => area.name).map((area): Branch => ({
+      kind: "area",
+      id: area.id,
+      title: area.name,
+      href: `/quests/areas/${area.id}`,
+      children: projectsAtRoot.filter((project) => project.areaId === area.id),
+    })),
+    ...projectsAtRoot.filter((project) => !areaIds.has(project.areaId ?? "")),
   ];
-  return { roots: projectChildren(null), noProjectChildren };
+  const noProjectChildren = [
+    ...groupsForProject(null),
+    ...taskNodes(ungrouped.get("none") ?? []),
+  ];
+  if (noProjectChildren.length)
+    roots.push({
+      kind: "project",
+      id: "none",
+      title: "No project",
+      children: noProjectChildren,
+    });
+  return roots;
 }
 
 function countTasks(node: TaskTreeNode): number {
@@ -267,8 +300,9 @@ export function TaskTree({
   archivedTasks = [],
   projects,
   groups,
+  areas,
+  defaultProject,
   controls,
-  contextLink,
   showList,
   children,
 }: TaskTreeProps) {
@@ -289,25 +323,18 @@ export function TaskTree({
   const [details, setDetails] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState("");
   const [lastArchived, setLastArchived] = useState<Quest | null>(null);
+  const [createForm, setCreateForm] = useState<{
+    opener: HTMLElement;
+    target?: TaskTarget;
+  } | null>(null);
+  const closeCreateForm = useCallback(() => setCreateForm(null), []);
   const focusPosition = useRef<number | null>(null);
   const weekly = useWeeklySelection();
   const router = useRouter();
-  const tree = useMemo(
-    () => buildTree(activeTasks, projects, groups),
-    [activeTasks, groups, projects],
+  const nodes = useMemo(
+    () => buildTree(activeTasks, projects, groups, areas),
+    [activeTasks, areas, groups, projects],
   );
-  const nodes = useMemo(() => {
-    const roots = [...tree.roots];
-    if (tree.noProjectChildren.length) {
-      roots.push({
-        kind: "project",
-        id: "none",
-        title: "No project",
-        children: tree.noProjectChildren,
-      });
-    }
-    return roots;
-  }, [tree]);
 
   useEffect(() => {
     if (focusPosition.current === null) return;
@@ -323,15 +350,16 @@ export function TaskTree({
     )?.focus();
   }, [activeTasks]);
 
-  const toggle = (key: string) =>
-    setOpen((current) => ({ ...current, [key]: !current[key] }));
+  const toggle = (node: Branch) =>
+    setOpen((current) => ({
+      ...current,
+      [branchKey(node)]: !isExpanded(node, current),
+    }));
   const expandAll = () => {
     const next: Record<string, boolean> = {};
     const visit = (node: TaskTreeNode) => {
       if (node.kind !== "task") {
-        next[
-          node.kind === "project" ? projectKey(node.id) : groupKey(node.id)
-        ] = true;
+        next[branchKey(node)] = true;
         node.children.forEach(visit);
       }
     };
@@ -339,10 +367,18 @@ export function TaskTree({
     setOpen(next);
   };
   const collapseAll = () => {
-    setOpen({});
+    setOpen(
+      Object.fromEntries(
+        nodes
+          .filter((node) => node.kind === "area")
+          .map((node) => [branchKey(node), false]),
+      ),
+    );
     setDetails({});
   };
   const anyExpanded = Object.values(open).some(Boolean);
+  const openCreateForm = (opener: HTMLElement, target?: TaskTarget) =>
+    setCreateForm({ opener, target });
   const archive = async (task: Quest) => {
     focusPosition.current = [
       ...document.querySelectorAll<HTMLElement>("[data-task-row]"),
@@ -437,8 +473,63 @@ export function TaskTree({
             {anyExpanded ? "Collapse all" : "Expand all"}
           </button>
         )}
+        <button
+          type="button"
+          className="secondary-button task-tree-new"
+          aria-label="New task"
+          aria-haspopup="dialog"
+          onClick={(event) =>
+            openCreateForm(
+              event.currentTarget,
+              defaultProject && {
+                kind: "project",
+                id: defaultProject.id,
+                title: defaultProject.name,
+              },
+            )
+          }
+        >
+          <Plus size={19} aria-hidden="true" />
+        </button>
       </div>
-      {contextLink}
+      {createForm && (
+        <WorkspaceForm
+          title="New task"
+          opener={createForm.opener}
+          onClose={closeCreateForm}
+          submitLabel="Create task"
+          onSubmit={async (values, requestId) => {
+            const target = createForm.target;
+            await workspaceWrite("/api/tasks", "POST", {
+              requestId,
+              title: field(values, "title"),
+              notes: field(values, "notes"),
+              ...(target?.kind === "project" && { projectId: target.id }),
+              ...(target?.kind === "group" && { questGroupId: target.id }),
+            });
+            const path = target
+              ? findBranchPath(nodes, branchKey(target))
+              : ["project:none"];
+            setOpen((current) => ({
+              ...current,
+              ...Object.fromEntries(path.map((key) => [key, true])),
+            }));
+            router.refresh();
+          }}
+        >
+          {createForm.target && (
+            <p className="modal-lede">Add to {createForm.target.title}</p>
+          )}
+          <label>
+            Task title
+            <input name="title" required />
+          </label>
+          <label>
+            Notes (optional)
+            <textarea name="notes" rows={3} />
+          </label>
+        </WorkspaceForm>
+      )}
       {showList ? (
         <section className="task-tree" aria-label="Tasks hierarchy">
           {notice && (
@@ -474,6 +565,7 @@ export function TaskTree({
                   toggle={toggle}
                   setDetails={setDetails}
                   onArchive={archive}
+                  onCreate={openCreateForm}
                   weekly={weekly}
                 />
               ))}
@@ -522,14 +614,16 @@ function TreeNode({
   toggle,
   setDetails,
   onArchive,
+  onCreate,
   weekly,
 }: {
   node: TaskTreeNode;
   open: Record<string, boolean>;
   details: Record<string, boolean>;
-  toggle: (key: string) => void;
+  toggle: (node: Branch) => void;
   setDetails: Dispatch<SetStateAction<Record<string, boolean>>>;
   onArchive: (task: Quest) => void;
+  onCreate: (opener: HTMLElement, target: TaskTarget) => void;
   weekly: ReturnType<typeof useWeeklySelection>;
 }) {
   if (node.kind === "task") {
@@ -633,11 +727,12 @@ function TreeNode({
       </div>
     );
   }
-  const key = node.kind === "project" ? projectKey(node.id) : groupKey(node.id);
-  const expanded = Boolean(open[key]);
+  const key = branchKey(node);
+  const expanded = isExpanded(node, open);
   const { title } = node;
   const total = countTasks(node);
-  const Icon = node.kind === "project" ? Folder : Flag;
+  const Icon =
+    node.kind === "area" ? Boxes : node.kind === "project" ? Folder : Flag;
   return (
     <div
       className={`task-tree-node task-tree-${node.kind}${node.isSubproject ? " task-tree-subproject" : ""}`}
@@ -649,7 +744,7 @@ function TreeNode({
           data-tree-toggle={node.id}
           aria-expanded={expanded}
           aria-controls={`${key}-children`}
-          onClick={() => toggle(key)}
+          onClick={() => toggle(node)}
         >
           {expanded ? (
             <ChevronDown size={18} aria-hidden="true" />
@@ -662,6 +757,33 @@ function TreeNode({
             {total} {total === 1 ? "task" : "tasks"}
           </span>
         </button>
+        {node.kind === "area" && node.href && (
+          <Link
+            className="task-tree-icon-button"
+            href={node.href}
+            aria-label={`Open area ${title}`}
+          >
+            <ArrowUpRight size={16} aria-hidden="true" />
+          </Link>
+        )}
+        {node.kind !== "area" && node.id !== "none" && (
+          <button
+            type="button"
+            className="task-tree-icon-button"
+            aria-label={`Add task to ${title}`}
+            aria-haspopup="dialog"
+            disabled={node.projectDone}
+            onClick={(event) =>
+              onCreate(event.currentTarget, {
+                kind: node.kind === "group" ? "group" : "project",
+                id: node.id,
+                title,
+              })
+            }
+          >
+            <Plus size={16} aria-hidden="true" />
+          </button>
+        )}
       </div>
       {expanded && (
         <div className="task-tree-children" id={`${key}-children`}>
@@ -675,11 +797,19 @@ function TreeNode({
                 toggle={toggle}
                 setDetails={setDetails}
                 onArchive={onArchive}
+                onCreate={onCreate}
                 weekly={weekly}
               />
             ))
           ) : (
-            <p className="task-tree-empty">No tasks or quests yet.</p>
+            <p className="task-tree-empty">
+              {node.kind === "area" ? "No projects yet." : "No tasks yet."}
+            </p>
+          )}
+          {node.kind !== "area" && node.href && (
+            <Link className="task-tree-record-link" href={node.href}>
+              {node.kind === "project" ? "Open project" : "Open quest"}
+            </Link>
           )}
         </div>
       )}

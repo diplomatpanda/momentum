@@ -94,7 +94,7 @@ export function HideoutScreen({
                   All quests <span>â€º</span>
                 </button>
               ) : (
-                <Link href="/quests">
+                <Link href="/tasks">
                   All quests <span>â€º</span>
                 </Link>
               )}
@@ -333,7 +333,7 @@ export function JourneyCard({
             See path <span>â€º</span>
           </button>
         ) : (
-          <Link href="/quests">
+          <Link href="/tasks">
             See path <span>â€º</span>
           </Link>
         )}

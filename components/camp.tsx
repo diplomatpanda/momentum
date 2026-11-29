@@ -43,11 +43,7 @@ import {
 } from "../lib/capture-outbox";
 import { useCaptureSync } from "./use-capture-sync";
 import { notifyLibraryCardsChanged } from "../lib/library-cards";
-import {
-  questSection,
-  questSections,
-  questWorkspaceTitleId,
-} from "../lib/quest-workspace-nav";
+import { tasksWorkspaceTitleId } from "../lib/task-workspace-nav";
 
 export type Capture = {
   id: string;
@@ -1703,7 +1699,7 @@ function NavIcon({ name }: { name: string }) {
 
 const navItems = [
   { href: "/", label: "Hideout", icon: "home" },
-  { href: "/quests", label: "Quests", icon: "quests" },
+  { href: "/tasks", label: "Tasks", icon: "quests" },
   { href: "/scratch", label: "Scratch", icon: "scratch" },
   { href: "/library", label: "Library", icon: "library" },
 ];
@@ -1716,7 +1712,7 @@ const utilitySections = new Map([
   ["/movement", "Movement"],
   ["/movement/review", "Movement / Review"],
   ["/collections", "Collections"],
-  ["/quests/recurrence", "Quests / Recurrence"],
+  ["/quests/recurrence", "Tasks / Recurrence"],
   ["/library/memories", "Library / Memories"],
   ["/library/vault", "Library / Originals"],
   ["/library/relations", "Library / Unresolved note links"],
@@ -1727,7 +1723,8 @@ const detailSections = [
   ["/runs/", "Runs / Run detail"],
   ["/quests/projects/", "Project"],
   ["/tasks/", "Task"],
-  ["/quests/", "Quests / Quest"],
+  ["/quests/areas/", "Project area"],
+  ["/quests/", "Quest"],
   ["/library/vault/", "Library / Original detail"],
   ["/library/relations/", "Library / Note relation"],
   ["/library/", "Library / Saved item"],
@@ -1739,15 +1736,6 @@ function LibraryBreadcrumb() {
   return searchParams.get("view") === "people" ? "Library / People" : "Library";
 }
 
-function QuestWorkspaceTitle() {
-  const params = useSearchParams();
-  return (
-    <h1 id={questWorkspaceTitleId} tabIndex={-1}>
-      {questSection(params.get("view")).label}
-    </h1>
-  );
-}
-
 export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { openCapture, openSearch, openWorkshop } = useCamp();
@@ -1757,14 +1745,12 @@ export function AppChrome({ children }: { children: ReactNode }) {
     setMoreOpen(false);
     moreTrigger.current?.focus();
   }, []);
-  const activePath = pathname.startsWith("/tasks/") ? "/quests" : pathname;
+  const activePath = pathname.startsWith("/quests/") ? "/tasks" : pathname;
   const crewActive =
     pathname === "/crew" ||
     pathname.startsWith("/crew/") ||
     pathname === "/prompts";
-  const workspaceActive =
-    pathname.startsWith("/tasks/") || pathname.startsWith("/quests");
-  const moreActive = crewActive || workspaceActive;
+  const moreActive = crewActive;
   const section = navItems.find(({ href }) =>
     href === "/"
       ? pathname === "/"
@@ -1862,10 +1848,10 @@ export function AppChrome({ children }: { children: ReactNode }) {
       </aside>
       <header className="topbar">
         <div className="crumb">
-          {pathname === "/quests" ? (
-            <Suspense fallback={<strong>Tasks</strong>}>
-              <QuestWorkspaceTitle />
-            </Suspense>
+          {pathname === "/tasks" ? (
+            <h1 id={tasksWorkspaceTitleId} tabIndex={-1}>
+              Tasks
+            </h1>
           ) : pathname === "/" || pathname === "/scratch" ? (
             <h1>{breadcrumb}</h1>
           ) : (
@@ -1883,22 +1869,20 @@ export function AppChrome({ children }: { children: ReactNode }) {
       </header>
       <main className="main-content">{children}</main>
       <nav className="bottom-nav" aria-label="Main navigation">
-        {navItems
-          .filter(({ href }) => href !== "/quests")
-          .map((item) => {
-            const active = section === item;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`bottom-link ${active ? "active" : ""}`}
-                aria-current={active ? "page" : undefined}
-              >
-                <NavIcon name={item.icon} />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+        {navItems.map((item) => {
+          const active = section === item;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`bottom-link ${active ? "active" : ""}`}
+              aria-current={active ? "page" : undefined}
+            >
+              <NavIcon name={item.icon} />
+              <span>{item.label}</span>
+            </Link>
+          );
+        })}
         <button
           type="button"
           className="bottom-link capture-link"
@@ -1936,23 +1920,6 @@ export function AppChrome({ children }: { children: ReactNode }) {
   );
 }
 
-function MoreWorkspaceLinks({ onClose }: { onClose: () => void }) {
-  const pathname = usePathname();
-  const params = useSearchParams();
-  const current =
-    pathname === "/quests" ? questSection(params.get("view")).id : null;
-  return questSections.map(({ id, label }) => (
-    <Link
-      key={id}
-      href={id === "board" ? "/quests" : `/quests?view=${id}`}
-      aria-current={current === id ? "page" : undefined}
-      onClick={onClose}
-    >
-      {label}
-    </Link>
-  ));
-}
-
 function MoreMenu({
   id,
   mobile,
@@ -1978,9 +1945,6 @@ function MoreMenu({
       role="group"
       aria-label="More destinations"
     >
-      <Suspense>
-        <MoreWorkspaceLinks onClose={onClose} />
-      </Suspense>
       <Link href="/movement/review" onClick={onClose}>
         Review
       </Link>

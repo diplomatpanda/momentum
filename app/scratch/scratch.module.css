@@ -39,10 +39,16 @@
 }
 
 .actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  max-width: 23rem;
   gap: 6px;
   margin-block: 4px 8px;
+}
+
+.actions button {
+  min-width: 0;
+  padding-inline: 2px;
 }
 
 .actions button,
