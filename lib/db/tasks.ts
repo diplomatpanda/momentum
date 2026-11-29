@@ -35,7 +35,7 @@ async function addTaskToCurrentWeek(
   `;
   if (Number(count) >= WEEKLY_MANUAL_LIMIT)
     throw new WorkspaceError(
-      "This Week is full. Remove an item or uncheck Add to This Week to save the task.",
+      "This Week is full. Remove an item before adding another.",
       400,
     );
   if (!hasWeek) {

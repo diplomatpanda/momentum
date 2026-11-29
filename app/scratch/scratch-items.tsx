@@ -12,65 +12,73 @@ type ScratchItem = {
   version: number;
 };
 
-const targets = { task: "Task", note: "Note", review: "Review" } as const;
-type Target = keyof typeof targets;
-type Conversion = { target: Target; id: string };
+const actions = {
+  task: "Task",
+  note: "Note",
+  review: "Review",
+  delete: "Delete",
+} as const;
+type Action = keyof typeof actions;
+type Receipt = { action: Action; id: string };
 
-function destination({ target, id }: Conversion) {
+function destination({ action, id }: Receipt) {
   const key = encodeURIComponent(id);
-  if (target === "task") return `/tasks/${key}`;
-  if (target === "review") return `/movement/review?item=${key}`;
+  if (action === "task") return `/tasks/${key}`;
+  if (action === "review") return `/movement/review?item=${key}`;
   return `/library/${key}`;
 }
 
 export function ScratchItems({ items }: { items: ScratchItem[] }) {
   const busy = useRef(new Set<string>());
-  const [pending, setPending] = useState<Record<string, Target>>({});
+  const [pending, setPending] = useState<Record<string, Action>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [converted, setConverted] = useState<Record<string, number>>({});
-  const [latest, setLatest] = useState<Conversion | null>(null);
+  const [removed, setRemoved] = useState<Record<string, number>>({});
+  const [latest, setLatest] = useState<Receipt | null>(null);
   const link = useRef<HTMLAnchorElement>(null);
   const removedFocus = useRef<HTMLElement | null>(null);
 
-  const visible = items.filter((item) => converted[item.id] !== item.version);
+  const visible = items.filter((item) => removed[item.id] !== item.version);
 
   useLayoutEffect(() => {
     if (removedFocus.current && document.activeElement === document.body)
       link.current?.focus();
     removedFocus.current = null;
-  }, [converted]);
+  }, [removed]);
 
-  async function convert(
+  async function update(
     item: ScratchItem,
-    target: Target,
+    action: Action,
     control: HTMLButtonElement,
   ) {
     if (busy.current.has(item.id)) return;
     busy.current.add(item.id);
-    setPending((current) => ({ ...current, [item.id]: target }));
+    setPending((current) => ({ ...current, [item.id]: action }));
     setErrors((current) => ({ ...current, [item.id]: "" }));
     try {
-      const response = await fetch(`/api/library/${item.id}/scratch`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target, version: item.version }),
-      });
+      const deleting = action === "delete";
+      const response = await fetch(
+        `/api/library/${item.id}${deleting ? "" : "/scratch"}`,
+        {
+          method: deleting ? "DELETE" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            deleting
+              ? { version: item.version }
+              : { target: action, version: item.version },
+          ),
+        },
+      );
       const result = await response.json().catch(() => null);
-      if (
-        !response.ok ||
-        !result ||
-        result.target !== target ||
-        typeof result.id !== "string"
-      )
-        throw new Error(
-          result?.error || "Could not convert this Scratch item.",
-        );
+      const id = deleting
+        ? result?.item?.id
+        : result?.target === action && result.id;
+      if (!response.ok || typeof id !== "string")
+        throw new Error(result?.error || "Could not update this Scratch item.");
 
-      const conversion = { target, id: result.id } satisfies Conversion;
       if (control.closest("li")?.contains(document.activeElement))
         removedFocus.current = control;
-      setConverted((current) => ({ ...current, [item.id]: item.version }));
-      setLatest(conversion);
+      setRemoved((current) => ({ ...current, [item.id]: item.version }));
+      setLatest({ action, id });
       notifyLibraryCardsChanged();
     } catch (failure) {
       setErrors((current) => ({
@@ -78,7 +86,7 @@ export function ScratchItems({ items }: { items: ScratchItem[] }) {
         [item.id]:
           failure instanceof Error
             ? failure.message
-            : "Conversion failed. Try again.",
+            : "Could not update this Scratch item. Try again.",
       }));
     } finally {
       busy.current.delete(item.id);
@@ -95,9 +103,14 @@ export function ScratchItems({ items }: { items: ScratchItem[] }) {
       <div role="status" className={latest ? styles.receipt : undefined}>
         {latest && (
           <>
-            <span>Moved to {targets[latest.target]}.</span>{" "}
+            <span>
+              Moved to{" "}
+              {latest.action === "delete" ? "Archived" : actions[latest.action]}
+              .
+            </span>{" "}
             <Link ref={link} href={destination(latest)}>
-              Open {latest.target}
+              Open{" "}
+              {latest.action === "delete" ? "archived item" : latest.action}
             </Link>
           </>
         )}
@@ -118,17 +131,17 @@ export function ScratchItems({ items }: { items: ScratchItem[] }) {
                 role="group"
                 aria-labelledby={`scratch-title-${item.id}`}
               >
-                {(Object.keys(targets) as Target[]).map((target) => (
+                {(Object.keys(actions) as Action[]).map((action) => (
                   <button
-                    key={target}
+                    key={action}
                     type="button"
                     className="secondary-button"
                     aria-disabled={Boolean(pending[item.id])}
                     onClick={(event) =>
-                      void convert(item, target, event.currentTarget)
+                      void update(item, action, event.currentTarget)
                     }
                   >
-                    {pending[item.id] === target ? "Moving…" : targets[target]}
+                    {pending[item.id] === action ? "Moving…" : actions[action]}
                   </button>
                 ))}
               </div>

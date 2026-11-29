@@ -3,6 +3,8 @@
 Quick Capture now saves Scratch. Typed captures queued by earlier releases
 retain their original replay behavior. Scratch conversion clears the tag in the
 same transaction as Task creation, Note conversion, or Review enrollment.
+Scratch can also archive a capture using its current Library version. Restoring
+the capture returns it to Scratch with its original tag and context.
 
 The original M10 Quick Capture accepted Task, Note, Review, Project, and Quest. The action fixes
 the type and payload before the request is sent. Reconnect tests verify that

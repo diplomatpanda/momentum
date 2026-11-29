@@ -12,7 +12,7 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, enter text or a URL with optional context, and select **Save** to add it to Scratch. Offline captures queue on this device and sync when Momentum reconnects. The confirmation links to the Scratch entry. Undo archives a new capture.
 
-**Scratch** lists active items tagged `scratch`, newest first. Use **Task** to create a task linked to the capture, **Note** to keep it as a Library note, or **Review** to send it to the Review inbox. Each action clears the Scratch tag and links to the destination. Open **More** to reach Tasks, Quests, Projects, and Crew.
+**Scratch** lists active items tagged `scratch`, newest first. Use **Task** to create a task linked to the capture, **Note** to keep it as a Library note, or **Review** to send it to the Review inbox. Each conversion clears the Scratch tag and links to the destination. **Delete** moves the capture to Archived, where it can be restored. Open **More** to reach Tasks, Quests, Projects, and Crew.
 
 After converting a Scratch item to a Task, open the task to add it to This Week. Hideout shows how many directly listed tasks are complete.
 
@@ -84,7 +84,7 @@ Open **Quests** to browse the Tasks list grouped by Project and Quest, or switch
 
 Choose **Task** on a Scratch item or **Make task** on a Library item to create a task with a source link. Create projects and quests from **Planning tools** in their workspace views.
 
-Use **Edit week** on Hideout to add or reorder Tasks, Quests, and Reviews. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
+Use **+** next to **Edit week** on Hideout to create a task directly in This Week. Use **Edit week** to add existing work or reorder Tasks, Quests, and Reviews. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
 
 From a project, use **Save checkpoint** to keep your last decision and next action. Resume shows those notes, recent project events, and a ready or in-progress task. Use **Resume project** to return a paused project to Active.
 

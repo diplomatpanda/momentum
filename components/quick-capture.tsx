@@ -29,7 +29,7 @@ import {
   type QuickCaptureReceipt,
 } from "../lib/quick-capture";
 import type { useCaptureSync } from "./use-capture-sync";
-import { currentWeeklyUrl, weeklyChangeEvent } from "../lib/weekly-shortlist";
+import { refreshCurrentWeeklySelection } from "../lib/weekly-shortlist";
 
 const labels: Record<QuickCaptureType, string> = {
   task: "Task",
@@ -58,14 +58,6 @@ function receiptMessage(receipt: QuickCaptureReceipt) {
   if (receipt.type === "review") return "Added to Review inbox";
   if (receipt.type === "scratch") return "Added to Scratch";
   return `Saved ${receipt.type}`;
-}
-
-async function refreshWeeklyCapture() {
-  const response = await fetch(currentWeeklyUrl, { cache: "no-store" });
-  if (!response.ok) return;
-  const { week } = await response.json();
-  if (week)
-    window.dispatchEvent(new CustomEvent(weeklyChangeEvent, { detail: week }));
 }
 
 function receiptLink({ type, id }: QuickCaptureReceipt) {
@@ -126,7 +118,7 @@ export function QuickCapture({
       ]);
       setQueued(false);
       if (next.some((receipt) => receipt.addToThisWeek)) {
-        void refreshWeeklyCapture().catch(() => undefined);
+        void refreshCurrentWeeklySelection().catch(() => undefined);
       }
       if (
         next.some(
@@ -173,7 +165,7 @@ export function QuickCapture({
             setQueued(false);
             showNotice(receiptMessage(receipt));
             if (receipt.addToThisWeek) {
-              void refreshWeeklyCapture().catch(() => undefined);
+              void refreshCurrentWeeklySelection().catch(() => undefined);
             }
             if (
               receipt.libraryVersion === undefined ||

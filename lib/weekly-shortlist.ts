@@ -71,6 +71,14 @@ export type WeeklyWeek = {
   reviews?: WeeklyReview[];
 };
 
+export async function refreshCurrentWeeklySelection() {
+  const response = await fetch(currentWeeklyUrl, { cache: "no-store" });
+  if (!response.ok) throw new Error("This week could not be loaded.");
+  const { week } = (await response.json()) as { week?: WeeklyWeek };
+  if (!week) throw new Error("This week could not be loaded.");
+  window.dispatchEvent(new CustomEvent(weeklyChangeEvent, { detail: week }));
+}
+
 const CIVIL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** Validate a Gregorian civil date without applying the server timezone. */

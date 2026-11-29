@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import {
   currentWeeklyUrl,
@@ -89,6 +90,94 @@ test("current-week removal preserves work and rejects stale week and version", a
       expect.objectContaining({ contentItemId: note.id, state: "pending" }),
     ]),
   );
+});
+
+test("creates a task in this week with an idempotent retry", async ({
+  page,
+  request,
+}) => {
+  const title = `Task from This Week ${crypto.randomUUID().slice(0, 8)}`;
+  const notes = "Notes from the weekly task form.";
+  await page.goto("/");
+  await expect(page.getByText(/of \d+ tasks? complete/)).toBeVisible();
+  const edit = page.getByRole("button", { name: "Edit week", exact: true });
+  const add = page.getByRole("button", { name: "Add task to this week" });
+  const editBounds = (await edit.boundingBox())!;
+  const addBounds = (await add.boundingBox())!;
+  expect(addBounds.y + addBounds.height / 2).toBeCloseTo(
+    editBounds.y + editBounds.height / 2,
+  );
+  expect(addBounds.x).toBeGreaterThan(editBounds.x);
+  expect(addBounds.width).toBeGreaterThanOrEqual(44);
+  expect(addBounds.height).toBeGreaterThanOrEqual(44);
+
+  await add.click();
+  const dialog = page.getByRole("dialog", { name: "New task for this week" });
+  const titleField = dialog.getByRole("textbox", { name: "Task title" });
+  await expect(titleField).toBeFocused();
+  expect(
+    (await new AxeBuilder({ page }).include("dialog[open]").analyze())
+      .violations,
+  ).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(add).toBeFocused();
+  await edit.click();
+  const editor = page.getByRole("region", { name: "Weekly list" });
+  await expect(editor).toBeVisible();
+  await add.click();
+  await titleField.fill(title);
+  await dialog.getByLabel("Notes (optional)").fill(notes);
+
+  let taskId = "";
+  const requestIds: string[] = [];
+  await page.route("**/api/tasks", async (route) => {
+    const input = route.request().postDataJSON();
+    expect(input).toMatchObject({ title, notes, addToThisWeek: true });
+    requestIds.push(input.requestId);
+    const response = await route.fetch();
+    const { task } = await response.json();
+    if (requestIds.length === 1) {
+      expect(response.status()).toBe(201);
+      taskId = task.id;
+      await route.fulfill({
+        status: 503,
+        json: { error: "The connection was interrupted." },
+      });
+    } else {
+      expect(response.status()).toBe(200);
+      expect(task.id).toBe(taskId);
+      await route.fulfill({ response });
+    }
+  });
+  const submit = dialog.getByRole("button", {
+    name: "Create task",
+    exact: true,
+  });
+  await submit.click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "connection was interrupted",
+  );
+  await expect(titleField).toHaveValue(title);
+  await submit.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(add).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: `Mark ${title} done` }),
+  ).toHaveCount(1);
+  await expect(editor.getByText(title, { exact: true })).toBeVisible();
+  await expect(page).toHaveURL("/");
+  expect(requestIds).toEqual([requestIds[0], requestIds[0]]);
+  const week = await currentWeek(request);
+  expect(
+    week.items.filter((item: { id: string }) => item.id === taskId),
+  ).toHaveLength(1);
+  const saved = (await (await request.get(`/api/tasks/${taskId}`)).json()).task;
+  expect(saved).toMatchObject({ title, notes });
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: `Mark ${title} done` }),
+  ).toHaveCount(1);
 });
 
 test("a stale editor draft requires an explicit choice before saving to a new week", async ({

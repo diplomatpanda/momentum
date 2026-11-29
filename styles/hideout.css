@@ -324,8 +324,17 @@
   color: var(--muted);
 }
 
-.hideout-week-heading button {
+.hideout-week-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.hideout-add-task {
+  min-width: 44px;
+  padding-inline: 0;
 }
 
 .hideout-work #weekly-shortlist {

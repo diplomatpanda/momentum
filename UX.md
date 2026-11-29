@@ -26,7 +26,7 @@ the unfinished draft.
 
 ## Hideout
 
-1. Show the week in saved order. **Edit week** manages the list. Unfinished work carries into the next week automatically.
+1. Show the week in saved order. **Edit week** manages the list. The adjacent **+** opens a form for a task title and optional notes. Saving adds the new task to This Week immediately. Unfinished work carries into the next week automatically.
 2. A Task card offers a completion checkmark and an action to delegate to Crew. Expanded Weekly entries can be removed from the week. A quest expands into its member tasks and shows their completion count.
 3. Agent progress appears below its task and updates in place. Off-week activity has a separate section. Expand a card to see the run, proposal, or draft.
 4. Completed work goes into a collapsed section. An empty week offers the editor. Refreshes retain open cards and move focus to the week heading when a focused card leaves.
@@ -45,6 +45,7 @@ the unfinished draft.
 
 - List active Scratch captures newest first with their titles and optional context. Titles open the existing Library records.
 - Show Task, Note, and Review on every item. A successful conversion removes the Scratch entry and offers a link to its destination. Failures leave the entry available.
+- **Delete** moves the capture to Archived and offers a link to restore it from its Library record.
 
 ## Crew
 
