@@ -57,7 +57,7 @@ import {
 } from "../lib/quest-workspace-nav";
 
 type OpenForm = {
-  kind: "project" | "area" | "task";
+  kind: "project" | "area" | "task" | "group";
   opener: HTMLElement | null;
 };
 type SourceItem = SourceQuestItem;
@@ -295,19 +295,48 @@ export function QuestsWorkspace({
         <Link className="secondary-button" href="/quests/recurrence">
           Recurrence
         </Link>
-        {section.id === "projects" && (
+        {section.id === "quests" && (
           <button
             className="secondary-button"
             type="button"
             onClick={(event) =>
-              setForm({ kind: "area", opener: event.currentTarget })
+              setForm({ kind: "group", opener: event.currentTarget })
             }
           >
-            New area
+            New quest
           </button>
+        )}
+        {section.id === "projects" && (
+          <>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={(event) =>
+                setForm({ kind: "project", opener: event.currentTarget })
+              }
+            >
+              New project
+            </button>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={(event) =>
+                setForm({ kind: "area", opener: event.currentTarget })
+              }
+            >
+              New area
+            </button>
+          </>
         )}
         {planningVisited && <WorkspaceTemplates projects={active} />}
       </details>
+      {form?.kind === "group" && form.opener && (
+        <QuestGroupForm
+          projects={active}
+          opener={form.opener}
+          onClose={close}
+        />
+      )}
       {form?.kind === "project" && (
         <WorkspaceForm
           title="New project"

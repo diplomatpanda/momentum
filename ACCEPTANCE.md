@@ -4,9 +4,10 @@ Each shipped milestone needs repeatable automated tests and a short human walkth
 
 ## Critical user journeys
 
-- **A01 — One-step capture:** Press Capture from any page; enter "idea for a recipe app" with no category or title; save; see the exact raw text in Library after reload.
+- **A01 — One-step capture.** Press Capture from any page, enter "idea for a recipe app", and save. Confirm the exact raw text appears in Scratch and Library after reload.
 - **A02 — Cross-device persistence:** Capture a URL on phone; open the workspace on desktop over the private LAN; find it with universal search; opening item preserves original URL and comment.
 - **A03 — Idempotent linking:** Convert saved item into a quest; Library still contains one canonical item linked to exactly one new quest; repeated click doesn't create accidental duplicates.
+- **Scratch conversion.** Convert separate Scratch items to Task, Note, and Review. Verify each leaves Scratch only after saving, retains its Library source and context, and links to the destination. Repeat a stale conversion and verify it creates nothing.
 - **A04 — Archive/restore:** Archive item; it leaves active browse, remains in Archived, can be restored with same links and notes.
 - **A05 — Manual task:** Create a quest, move its status, complete it without an AI agent.
 - **A06 — Resume factuality:** Pause project, add last decision and next action, return after reload; recap uses stored activity. Unknown facts remain absent, not hallucinated.

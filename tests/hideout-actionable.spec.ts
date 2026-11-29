@@ -125,7 +125,7 @@ test("keeps progress under the task through multiple updates without a reload", 
   );
 });
 
-test("capturing a task updates weekly progress without reloading Hideout", async ({
+test("adding a task updates weekly progress without reloading Hideout", async ({
   page,
   request,
   baseURL,
@@ -149,30 +149,11 @@ test("capturing a task updates weekly progress without reloading Hideout", async
     await expect(heading).toContainText(
       progressLabel(taskProgress.completed, taskProgress.total),
     );
-    await page
-      .getByRole("button", { name: "Capture", exact: true })
-      .first()
-      .click();
-    const dialog = page.getByRole("dialog", { name: "Quick capture" });
-    await dialog.getByRole("radio", { name: "Task", exact: true }).check();
-    await dialog.getByLabel("Title").fill(title);
-    await dialog.getByRole("checkbox", { name: "Add to This Week" }).check();
-    await page.keyboard.press("Escape");
-    await page
-      .getByRole("button", { name: "Capture", exact: true })
-      .first()
-      .click();
-    await expect(
-      dialog.getByRole("checkbox", { name: "Add to This Week" }),
-    ).toBeChecked();
-    if (process.env.MOMENTUM_CAPTURE_SCREENSHOTS === "1") {
-      await dialog.screenshot({
-        path: testInfo.outputPath("capture-this-week.png"),
-      });
-    }
-    await dialog.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(dialog).toBeHidden();
-    await expect(page.getByRole("link", { name: "Open task" })).toBeVisible();
+    const created = await request.post("/api/tasks", {
+      data: { requestId: crypto.randomUUID(), title, addToThisWeek: true },
+    });
+    expect(created.status()).toBe(201);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(heading).toContainText(
       progressLabel(taskProgress.completed, taskProgress.total + 1),
     );

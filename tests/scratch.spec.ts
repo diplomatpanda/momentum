@@ -46,6 +46,11 @@ test("lists Scratch captures and existing tagged items using their Library recor
   const context = "A little context for later.";
   await page.getByRole("button", { name: "Capture", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Quick capture" });
+  await expect(dialog.getByRole("group", { name: "Type" })).toHaveCount(0);
+  for (const type of ["Scratch", "Task", "Note", "Review", "Quest", "Project"])
+    await expect(
+      dialog.getByRole("button", { name: type, exact: true }),
+    ).toHaveCount(0);
   await dialog.getByLabel("Text or URL").fill(captureText);
   await dialog.getByLabel("Context (optional)").fill(context);
   const pending = page.waitForResponse(
@@ -53,7 +58,6 @@ test("lists Scratch captures and existing tagged items using their Library recor
       candidate.request().method() === "POST" &&
       new URL(candidate.url()).pathname === "/api/library",
   );
-  await dialog.getByRole("radio", { name: "Scratch", exact: true }).check();
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   const saved = await pending;
   expect(saved.status()).toBe(201);
@@ -103,4 +107,171 @@ test("lists Scratch captures and existing tagged items using their Library recor
   await page.reload();
   await expect(entry).toHaveCount(0);
   await expect(existing).toBeVisible();
+});
+
+test("converts Scratch items into linked Tasks, Notes, and Review entries", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  test.skip(
+    !isLocalTestTarget(baseURL) ||
+      !process.env.TEST_DATABASE_URL ||
+      process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
+    "Use a disposable local database.",
+  );
+  const suffix = crypto.randomUUID();
+  const fixtures = await Promise.all(
+    [
+      ["Task", `Scratch follow-up ${suffix}\nThe task source is retained.`],
+      ["Note", `https://example.com/scratch-${suffix}`],
+      ["Review", `Scratch to review ${suffix}`],
+    ].map(async ([target, text]) => {
+      const saved = await request.post("/api/library", {
+        data: {
+          requestId: crypto.randomUUID(),
+          kind: "Scratch",
+          text,
+          context: "Context from Scratch",
+          tags: ["fixture"],
+        },
+      });
+      expect(saved.status()).toBe(201);
+      return { target, item: (await saved.json()).item };
+    }),
+  );
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto("/scratch");
+  const receipt = page.getByRole("status");
+  for (const { target, item } of fixtures) {
+    const row = page.locator(`#scratch-${item.id}`);
+    await expect(row.getByRole("button")).toHaveText([
+      "Task",
+      "Note",
+      "Review",
+    ]);
+    const button = row.getByRole("button", { name: target, exact: true });
+    const conversion = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `/api/library/${item.id}/scratch`,
+    );
+    await button.press("Enter");
+    const response = await conversion;
+    expect(response.status()).toBe(200);
+    const { id } = await response.json();
+    await expect(row).toHaveCount(0);
+    await expect(page).toHaveURL("/scratch");
+    const lower = target.toLowerCase();
+    const link = receipt.getByRole("link", { name: `Open ${lower}` });
+    await expect(link).toBeFocused();
+    const { item: source } = await (
+      await request.get(`/api/library/${item.id}`)
+    ).json();
+    expect(source).toMatchObject({
+      id: item.id,
+      originalUrl: item.originalUrl,
+      tags: ["fixture"],
+      body: item.body,
+      userComment: "Context from Scratch",
+    });
+    if (target === "Task") {
+      await expect(link).toHaveAttribute("href", `/tasks/${id}`);
+      const { task } = await (await request.get(`/api/tasks/${id}`)).json();
+      expect(task).toMatchObject({ title: item.title, sourceItemId: item.id });
+    } else if (target === "Review") {
+      await expect(link).toHaveAttribute("href", `/movement/review?item=${id}`);
+      const { item: review } = await (
+        await request.get(`/api/movement/review/${id}`)
+      ).json();
+      expect(review).toMatchObject({
+        contentItemId: item.id,
+        state: "pending",
+      });
+    } else {
+      await expect(link).toHaveAttribute("href", `/library/${item.id}`);
+      expect(id).toBe(item.id);
+      expect(source.kind).toBe("Note");
+    }
+    const replay = await request.post(`/api/library/${item.id}/scratch`, {
+      data: { target: lower, version: item.version },
+    });
+    expect(replay.status()).toBe(409);
+  }
+  await page.reload();
+  for (const { item } of fixtures)
+    await expect(page.locator(`#scratch-${item.id}`)).toHaveCount(0);
+});
+
+test("keeps an older submitted draft from creating a duplicate Scratch item", async ({
+  page,
+  baseURL,
+}) => {
+  test.skip(!isLocalTestTarget(baseURL), "Use a local browser fixture.");
+  const legacyId = crypto.randomUUID();
+  await page.addInitScript((requestId) => {
+    const key = "momentum:quick-capture-draft:v1";
+    localStorage.setItem(key, requestId);
+    localStorage.setItem(
+      `${key}:${requestId}`,
+      JSON.stringify({
+        requestId,
+        text: "An older submitted task",
+        context: "Older draft context",
+        selectedType: "task",
+        submissionType: "task",
+      }),
+    );
+  }, legacyId);
+  const submitted: {
+    kind: string;
+    requestId: string;
+    text: string;
+    context: string;
+  }[] = [];
+  await page.route("**/api/library", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const draft = route.request().postDataJSON();
+    submitted.push(draft);
+    await route.fulfill({
+      status: 201,
+      json: {
+        item: {
+          id: crypto.randomUUID(),
+          kind: "Note",
+          tags: ["scratch"],
+          body: draft.text,
+          title: draft.text,
+          userComment: draft.context,
+          version: 1,
+        },
+      },
+    });
+  });
+  await page.goto("/?capture=1");
+  const dialog = page.getByRole("dialog", { name: "Quick capture" });
+  await expect(dialog.getByLabel("Text or URL")).toHaveValue(
+    "An older submitted task",
+  );
+  await expect(dialog.getByLabel("Context (optional)")).toHaveValue(
+    "Older draft context",
+  );
+  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "This draft was already submitted.",
+  );
+  expect(submitted).toHaveLength(0);
+  await dialog.getByLabel("Text or URL").fill("A new Scratch entry");
+  await save.click();
+  await expect(
+    page.getByRole("link", { name: "Open Scratch", exact: true }),
+  ).toBeVisible();
+  expect(submitted).toHaveLength(1);
+  expect(submitted[0]).toMatchObject({
+    kind: "Scratch",
+    text: "A new Scratch entry",
+    context: "Older draft context",
+  });
+  expect(submitted[0].requestId).not.toBe(legacyId);
 });

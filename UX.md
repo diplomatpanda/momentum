@@ -6,15 +6,13 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Scratch, Library, Capture, and More. More opens Tasks, Quests, Projects, Review, Search, and Crew. Desktop keeps the Quests sidebar shortcut and also offers Workshop and Offline work in More. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
-`Ctrl/Cmd+K` → universal search; `Esc` closes dialogs; capture accessible from every screen. Capture requires text or a URL, or a title when the Task type is selected. Notes and context are optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path for reversible actions.
+`Ctrl/Cmd+K` opens universal search, and `Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Context is optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
 
 ## App-wide design rules
 
-Quick Capture starts with selectable type buttons. A fresh generic capture opens as Scratch.
-Show text and optional context for Scratch, Note, and Review, and a title or name
-plus optional details for Task, Quest, and Project. Tasks and Quests may include a
-project. Keep Save and Cancel reachable while typing. Cancel, Escape, and Back
-preserve the unfinished draft, including its selected type and project.
+Quick Capture saves Scratch items. Show text or a URL and optional context.
+Keep Save and Cancel reachable while typing. Cancel, Escape, and Back preserve
+the unfinished draft.
 
 1. Start with the task. Put the content or control people came for first.
 2. Give each screen a clear focus. Show one record at a time for a sequential decision and use status badges for meaningful states.
@@ -35,7 +33,7 @@ preserve the unfinished draft, including its selected type and project.
 
 ## Quests / Projects
 
-- The desktop Quests shortcut opens the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, icon-only Board/List switch, and expand or collapse action share one row. Projects and quests appear in the Tasks tree when they contain a Task. The Quests view opens with collapsed groups and shows their Tasks on expansion. The Projects view groups searchable, collapsible project trees by area. Lavender Project rows, blue subproject rows, gold Quest rows, and mint Task rows reinforce the hierarchy alongside indentation and disclosure icons. Task rows offer Add to this week and reversible Archive. More links to each view. The top bar shows its title. Capture creates new work. Project areas, templates, and recurrence are available under Planning tools.
+- The desktop Quests shortcut opens the Tasks list, with Projects, Quests, and Task details in collapsible rows. The project filter, icon-only Board/List switch, and expand or collapse action share one row. Projects and quests appear in the Tasks tree when they contain a Task. The Quests view opens with collapsed groups and shows their Tasks on expansion. The Projects view groups searchable, collapsible project trees by area. Lavender Project rows, blue subproject rows, gold Quest rows, and mint Task rows reinforce the hierarchy alongside indentation and disclosure icons. Task rows offer Add to this week and reversible Archive. More links to each view. The top bar shows its title. New Project and New Quest are available under Planning tools in their respective views.
 
 - Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button. Project areas start expanded and can be collapsed independently. Search reveals matching areas and projects while preserving the list's collapse state.
 - Tasks, Quests, and Projects share compact list rows, an icon-only List/Board switch, and the same card design. Task cards are grouped by status, Quest cards by member progress, and Project cards by project state. Project search works in both views. All three open in List.
@@ -46,6 +44,7 @@ preserve the unfinished draft, including its selected type and project.
 ## Scratch
 
 - List active Scratch captures newest first with their titles and optional context. Titles open the existing Library records.
+- Show Task, Note, and Review on every item. A successful conversion removes the Scratch entry and offers a link to its destination. Failures leave the entry available.
 
 ## Crew
 
@@ -81,7 +80,7 @@ the saved run before offering another decision.
 
 ## Movement Review
 
-Capture a Review item or send an existing Library item to the Review inbox.
+Send a Scratch or Library item to the Review inbox.
 Review opens directly on a single row of status filters for pending, deferred
 and archived items. Kept items remain available in Library. The queue shows
 one item at a time.

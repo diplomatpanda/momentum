@@ -1,6 +1,10 @@
 # M10 — Maintainable capture and workspace code
 
-Quick Capture accepts Task, Note, Review, Project, and Quest. The action fixes
+Quick Capture now saves Scratch. Typed captures queued by earlier releases
+retain their original replay behavior. Scratch conversion clears the tag in the
+same transaction as Task creation, Note conversion, or Review enrollment.
+
+The original M10 Quick Capture accepted Task, Note, Review, Project, and Quest. The action fixes
 the type and payload before the request is sent. Reconnect tests verify that
 each capture is saved once and that an acknowledgement leaves newer drafts intact.
 

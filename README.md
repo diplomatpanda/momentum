@@ -10,11 +10,11 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 ## Try a saved capture
 
-Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, choose a **Type**, fill in its fields, and select **Save**. A new capture defaults to **Scratch**. A standalone URL saved as a **Note** becomes a Library link. Tasks and Quests can be linked to a project. Captures and their selected links queue on this device when offline and sync when Momentum reconnects. The confirmation links to the saved record. Undo for a new Library capture archives it.
+Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, enter text or a URL with optional context, and select **Save** to add it to Scratch. Offline captures queue on this device and sync when Momentum reconnects. The confirmation links to the Scratch entry. Undo archives a new capture.
 
-**Scratch** lists captures tagged `scratch`, newest first. Choose **Capture → Scratch** for a new item or add the tag to an existing Library item. Open **More** to reach Tasks, Quests, Projects, and Crew.
+**Scratch** lists active items tagged `scratch`, newest first. Use **Task** to create a task linked to the capture, **Note** to keep it as a Library note, or **Review** to send it to the Review inbox. Each action clears the Scratch tag and links to the destination. Open **More** to reach Tasks, Quests, Projects, and Crew.
 
-When capturing a Task, choose **Add to This Week** to put it directly on Hideout. Queued tasks join the week in effect when they sync. Hideout shows how many directly listed tasks are complete.
+After converting a Scratch item to a Task, open the task to add it to This Week. Hideout shows how many directly listed tasks are complete.
 
 ## Search and tag saved items
 
@@ -57,7 +57,7 @@ the filter and returns later.
 ## Work through a review list
 
 Open **More → Review** or **Library → Review items
-→ Start reviewing**. Capture a note or link as **Review** to add it to the
+→ Start reviewing**. Choose **Review** on a Scratch item to add it to the
 queue. Review items also appear in Library and global Search.
 
 Read the item and its inline text preview, then defer it or turn it into a
@@ -82,7 +82,7 @@ On the private HTTPS address, open a project or task and choose **Pin for offlin
 
 Open **Quests** to browse the Tasks list grouped by Project and Quest, or switch to **Board**, **Quests**, or **Projects**. The top bar shows the current view. The Tasks toolbar combines the project filter, Board/List switch, and expand or collapse control. Expand a row to reveal its children or details. Use **+** to add a Task to This Week. **×** archives it and removes its direct entry from This Week. Use **Undo** or **Archived tasks** to restore it. Each task and quest can link to its own project. Open a quest to add or remove tasks and see how many are done. Add prerequisites on a task to see what needs to finish first.
 
-Choose **Task** in Capture to record a title, optional notes, and an optional project. When you paste multiple lines into the title, the remaining lines go into Notes. Use **Make task** on a Library item to create a task with a source link.
+Choose **Task** on a Scratch item or **Make task** on a Library item to create a task with a source link. Create projects and quests from **Planning tools** in their workspace views.
 
 Use **Edit week** on Hideout to add or reorder Tasks, Quests, and Reviews. Unfinished work carries forward on Monday in America/New_York. On a Task card, use the checkmark to complete it or the Crew icon to open the assignment dialog. Agent progress updates below its task. Runs for off-week tasks have a separate section. Expand a companion card to review its proposal or result.
 

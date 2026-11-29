@@ -19,12 +19,11 @@ test("Quick Capture keeps recovery actions after success feedback", async ({
   await dialog
     .getByLabel("Text or URL")
     .fill(`Synthetic capture with recovery ${crypto.randomUUID()}`);
-  await dialog.getByRole("radio", { name: "Note", exact: true }).check();
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   const toast = page.locator(".success-toast");
-  const receipt = page.getByRole("link", { name: "Open saved item" });
+  const receipt = page.getByRole("link", { name: "Open Scratch" });
   await expect(toast).toBeVisible();
-  await expect(receipt).toHaveAttribute("href", /^\/library\//);
+  await expect(receipt).toHaveAttribute("href", /^\/scratch#scratch-/);
   await expect(toast).toHaveCount(0);
   await expect(receipt).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -150,6 +149,12 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   ).toBeVisible();
   await expect(page).toHaveTitle("Momentum · Quests");
   await expect(newButtons).toHaveCount(0);
+  const questPlanning = page.getByText("Planning tools", { exact: true });
+  await questPlanning.click();
+  await page.getByRole("button", { name: "New quest", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "New quest" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await questPlanning.click();
   await page.goBack();
   await expect(board).toHaveAttribute("aria-pressed", "true");
   await list.press("Enter");
@@ -184,6 +189,9 @@ test("Quests opens on the task controls and keeps each view addressable", async 
   await expect(
     page.getByRole("button", { name: "New project template" }),
   ).toBeEnabled();
+  await page.getByRole("button", { name: "New project", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "New project" })).toBeVisible();
+  await page.keyboard.press("Escape");
   const newArea = page.getByRole("button", { name: "New area", exact: true });
   await newArea.click();
   await page

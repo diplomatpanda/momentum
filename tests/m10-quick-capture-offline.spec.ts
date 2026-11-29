@@ -53,6 +53,124 @@ async function queuedCaptureDatabases(page: Page) {
   });
 }
 
+async function seedLegacyQueuedTypes(
+  page: Page,
+  marker: string,
+  projectId: string,
+) {
+  await page.evaluate(
+    ({ marker, projectId }) =>
+      new Promise<void>((resolve, reject) => {
+        const requestId = () => crypto.randomUUID();
+        const open = indexedDB.open("momentum-capture-outbox", 2);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const database = open.result;
+          const transaction = database.transaction(
+            ["captures", "tasks"],
+            "readwrite",
+          );
+          transaction.objectStore("captures").put({
+            requestId: requestId(),
+            text: `https://example.test/${marker}`,
+            context: "A little context",
+            createdAt: Date.now(),
+            status: "pending",
+          });
+          transaction.objectStore("captures").put({
+            requestId: requestId(),
+            text: `Review ${marker}\nDetail`,
+            context: "A little context",
+            kind: "Review",
+            createdAt: Date.now() + 1,
+            status: "pending",
+          });
+          transaction.oncomplete = () => {
+            database.close();
+            const workspace = indexedDB.open(
+              "momentum-workspace-capture-outbox",
+              1,
+            );
+            workspace.onerror = () => reject(workspace.error);
+            workspace.onupgradeneeded = () => {
+              const store = workspace.result.createObjectStore("captures", {
+                keyPath: "requestId",
+              });
+              store.createIndex("status", "status", { unique: false });
+              store.createIndex("createdAt", "createdAt", { unique: false });
+            };
+            workspace.onsuccess = () => {
+              const db = workspace.result;
+              const tx = db.transaction("captures", "readwrite");
+              tx.objectStore("captures").put({
+                requestId: requestId(),
+                type: "task",
+                title: `Task ${marker}`,
+                notes: "Detail",
+                projectId,
+                projectName: "Offline link",
+                addToThisWeek: true,
+                createdAt: Date.now() + 2,
+                status: "pending",
+              });
+              tx.oncomplete = () => {
+                db.close();
+                const linked = indexedDB.open(
+                  "momentum-linked-capture-outbox",
+                  1,
+                );
+                linked.onerror = () => reject(linked.error);
+                linked.onupgradeneeded = () => {
+                  const store = linked.result.createObjectStore("captures", {
+                    keyPath: "requestId",
+                  });
+                  store.createIndex("status", "status", { unique: false });
+                  store.createIndex("createdAt", "createdAt", {
+                    unique: false,
+                  });
+                };
+                linked.onsuccess = () => {
+                  const linkedDb = linked.result;
+                  const linkedTx = linkedDb.transaction(
+                    "captures",
+                    "readwrite",
+                  );
+                  const store = linkedTx.objectStore("captures");
+                  store.put({
+                    requestId: requestId(),
+                    type: "project",
+                    title: `Project ${marker}`,
+                    notes: "Detail",
+                    createdAt: Date.now() + 3,
+                    status: "pending",
+                  });
+                  store.put({
+                    requestId: requestId(),
+                    type: "quest",
+                    title: `Quest ${marker}`,
+                    notes: "Detail",
+                    projectId,
+                    projectName: "Offline link",
+                    createdAt: Date.now() + 4,
+                    status: "pending",
+                  });
+                  linkedTx.oncomplete = () => {
+                    linkedDb.close();
+                    resolve();
+                  };
+                  linkedTx.onerror = () => reject(linkedTx.error);
+                };
+              };
+              tx.onerror = () => reject(tx.error);
+            };
+          };
+          transaction.onerror = () => reject(transaction.error);
+        };
+      }),
+    { marker, projectId },
+  );
+}
+
 test("replays all six offline types once without touching a newer draft", async ({
   page,
   baseURL,
@@ -104,37 +222,11 @@ test("replays all six offline types once without touching a newer draft", async 
     await page.clock.setFixedTime(new Date(priorWeek + "T12:00:00Z"));
     await page.goto("/");
     await page.context().setOffline(true);
-    for (const type of [
-      "Task",
-      "Note",
-      "Review",
-      "Project",
-      "Quest",
-      "Scratch",
-    ]) {
+    for (const type of ["Scratch"] as const) {
       const dialog = await capture(page);
-      await dialog.getByRole("radio", { name: type, exact: true }).check();
-      if (type === "Task" || type === "Quest") {
-        await dialog.getByLabel("Title").fill(title(type));
-        await dialog.getByLabel("Notes (optional)").fill("Detail");
-        await dialog
-          .getByLabel("Project (optional)")
-          .selectOption(linkedProjectId);
-        if (type === "Task") {
-          await dialog
-            .getByRole("checkbox", { name: "Add to This Week" })
-            .check();
-        }
-      } else if (type === "Project") {
-        await dialog.getByLabel("Name").fill(title(type));
-        await dialog.getByLabel("Description (optional)").fill("Detail");
-      } else {
-        await expect(dialog.getByLabel("Text or URL")).toBeEmpty();
-        await dialog
-          .getByLabel("Text or URL")
-          .fill(type === "Note" ? link : title(type) + "\nDetail");
-        await dialog.getByLabel("Context (optional)").fill("A little context");
-      }
+      await expect(dialog.getByLabel("Text or URL")).toBeEmpty();
+      await dialog.getByLabel("Text or URL").fill(title(type) + "\nDetail");
+      await dialog.getByLabel("Context (optional)").fill("A little context");
       await dialog.getByRole("button", { name: "Save", exact: true }).click();
       await expect(dialog).toBeHidden();
       await expect(
@@ -142,36 +234,29 @@ test("replays all six offline types once without touching a newer draft", async 
       ).toBeVisible();
     }
     expect(projectIds).toHaveLength(0);
+    await seedLegacyQueuedTypes(page, marker, linkedProjectId);
     const queued = await queuedCaptureDatabases(page);
     expect(queued.legacyCaptures).not.toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ title: title("Task") }),
-        expect.objectContaining({ title: title("Quest") }),
-      ]),
-    );
-    expect(queued.legacyTasks).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ title: title("Task") }),
-      ]),
-    );
-    expect(queued.workspaceCaptures).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ title: title("Task") }),
-        expect.objectContaining({ title: title("Quest") }),
+        expect.objectContaining({ text: title("Task") }),
       ]),
     );
     expect(queued.linkedCaptures).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "quest",
+          title: title("Quest"),
+          projectId: linkedProjectId,
+        }),
+      ]),
+    );
+    expect(queued.workspaceCaptures).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           type: "task",
           title: title("Task"),
           projectId: linkedProjectId,
           addToThisWeek: true,
-        }),
-        expect.objectContaining({
-          type: "quest",
-          title: title("Quest"),
-          projectId: linkedProjectId,
         }),
       ]),
     );
@@ -239,64 +324,62 @@ test("replays all six offline types once without touching a newer draft", async 
   }
 });
 
-test("restores a rejected queued workspace capture for editing", async ({
+test("restores a rejected queued Scratch capture for editing", async ({
   page,
 }) => {
   const writes: Array<{
     requestId: string;
     title: string;
-    projectId?: string;
   }> = [];
-  await page.route("**/api/projects**", async (route) => {
-    await route.fulfill({
-      status: 200,
-      json: { projects: [{ id: "project-reject", name: "Reject link" }] },
-    });
-  });
-  await page.route("**/api/quest-groups", async (route) => {
+  await page.route("**/api/library", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
-    const { requestId, title } = route.request().postDataJSON() as {
+    const { requestId, text } = route.request().postDataJSON() as {
       requestId: string;
-      title: string;
+      text: string;
     };
     writes.push({
       requestId,
-      title,
-      projectId: (route.request().postDataJSON() as { projectId?: string })
-        .projectId,
+      title: text,
     });
     if (writes.length === 1) return route.abort("connectionreset");
-    if (title === "Rejected quest")
+    if (text === "Rejected scratch")
       return route.fulfill({
         status: 400,
-        json: { error: "Please edit the title." },
+        json: { error: "Please edit the Scratch." },
       });
     return route.fulfill({
       status: 201,
-      json: { quest: { id: "326114b3-df18-4fb7-965e-829af91cff8a" } },
+      json: {
+        item: {
+          id: "326114b3-df18-4fb7-965e-829af91cff8a",
+          body: text,
+          title: text.split(/\r?\n/, 1)[0],
+          userComment: null,
+          kind: "Note",
+          version: 1,
+        },
+      },
     });
   });
   await page.goto("/");
   let dialog = await capture(page);
-  await dialog.getByRole("radio", { name: "Quest", exact: true }).check();
-  await dialog.getByLabel("Title").fill("Rejected quest");
-  await dialog.getByLabel("Project (optional)").selectOption("project-reject");
+  await dialog.getByLabel("Text or URL").fill("Rejected scratch");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   dialog = await capture(page);
   await dialog.getByText("Captures that need attention (1)").click();
-  await expect(dialog.getByText("Please edit the title.")).toBeVisible();
+  await expect(dialog.getByText("Please edit the Scratch.")).toBeVisible();
   await dialog.getByRole("button", { name: "Edit draft" }).click();
-  await expect(dialog.getByLabel("Title")).toHaveValue("Rejected quest");
-  await dialog.getByLabel("Title").fill("Recovered quest");
+  await expect(dialog.getByLabel("Text or URL")).toHaveValue(
+    "Rejected scratch",
+  );
+  await dialog.getByLabel("Text or URL").fill("Recovered scratch");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("link", { name: "Open quest" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Scratch" })).toBeVisible();
   expect(writes).toHaveLength(3);
   expect(writes[0].requestId).toBe(writes[1].requestId);
-  expect(writes[0].projectId).toBe("project-reject");
   expect(writes[2].requestId).not.toBe(writes[0].requestId);
-  expect(writes[2].projectId).toBe("project-reject");
   dialog = await capture(page);
   await expect(
     dialog.getByText("Captures that need attention", { exact: false }),

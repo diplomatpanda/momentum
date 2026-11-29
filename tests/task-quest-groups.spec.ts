@@ -196,37 +196,41 @@ test("groups tasks across projects and derives quest progress", async ({
   }
 });
 
-test("replays a committed task capture after losing the response", async ({
+test("replays a committed Scratch capture before making one linked task", async ({
   page,
   request,
 }) => {
   const title = `Recovered task ${randomUUID()}`;
   let taskId: string | undefined;
+  let itemId: string | undefined;
   let attempts = 0;
-  await page.route("**/api/tasks", async (route) => {
+  await page.route("**/api/library", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
     const response = await route.fetch();
     attempts += 1;
     if (attempts === 1 && response.status() === 201) {
-      taskId = (await response.json()).task.id;
+      itemId = (await response.json()).item.id;
       await route.abort("connectionreset");
     } else {
       await route.fulfill({ response });
     }
   });
   try {
-    await page.goto("/");
-    await page.getByRole("button", { name: "Capture", exact: true }).click();
+    await page.goto("/?capture=1");
     const capture = page.getByRole("dialog", { name: "Quick capture" });
-    await capture.getByRole("radio", { name: "Task", exact: true }).check();
-    await capture.getByLabel("Title").fill(title);
+    await capture.getByLabel("Text or URL").fill(title);
     await capture.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
       page.getByText("Queued on this device.", { exact: false }),
     ).toBeVisible();
-    expect(taskId).toBeDefined();
+    expect(itemId).toBeDefined();
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.getByRole("link", { name: "Open Scratch", exact: true }).click();
+    const row = page.locator(`#scratch-${itemId}`);
+    await row.getByRole("button", { name: "Task", exact: true }).click();
     const receipt = page.getByRole("link", { name: "Open task" });
-    await expect(receipt).toHaveAttribute("href", `/tasks/${taskId}`);
+    await expect(receipt).toHaveAttribute("href", /\/tasks\/[0-9a-f-]+$/);
+    taskId = (await receipt.getAttribute("href"))!.split("/").at(-1);
     const lookup = await request.get(
       `/api/search?type=task&q=${encodeURIComponent(title)}`,
     );
@@ -238,6 +242,14 @@ test("replays a committed task capture after losing the response", async ({
       const { task } = await (await request.get(`/api/tasks/${taskId}`)).json();
       await request.patch(`/api/tasks/${taskId}`, {
         data: { version: task.version, status: "done" },
+      });
+    }
+    if (itemId) {
+      const { item } = await (
+        await request.get(`/api/library/${itemId}`)
+      ).json();
+      await request.patch(`/api/library/${itemId}`, {
+        data: { version: item.version, status: "archived" },
       });
     }
   }

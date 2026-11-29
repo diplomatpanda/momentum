@@ -181,59 +181,68 @@ export async function setWorkspaceLinkInTransaction(
   return input.linked;
 }
 
-export async function convertLibraryItemToQuest(input: {
+type ConvertLibraryItemInput = {
   itemId: string;
   title: string;
   projectId?: string | null;
   expectedVersion?: number;
   markDiscoverKept?: boolean;
-}) {
+};
+
+export async function convertLibraryItemToQuest(
+  input: ConvertLibraryItemInput,
+) {
   const { sql } = getDb();
-  return sql.begin(async (tx) => {
-    const item = await lockLibraryItem(tx, input.itemId);
-    if (item.kind === "Review")
-      throw new WorkspaceError("Make this task from Movement Review.", 409);
-    if (
-      input.expectedVersion !== undefined &&
-      Number(item.version) !== input.expectedVersion
-    )
-      throw new WorkspaceError(
-        "This Library item changed. Reload Discover before acting.",
-        409,
-      );
-    const existing =
-      await tx`SELECT * FROM quests WHERE source_item_id=${input.itemId} FOR UPDATE`;
-    if (input.markDiscoverKept && item.status === "active")
-      await decideDiscoverItem(input.itemId, "kept", tx);
-    if (existing[0]) return { quest: mapQuestRow(existing[0]), created: false };
-    if (item.status === "archived")
-      throw new WorkspaceError(
-        "Restore the Library item before making a quest.",
-        409,
-      );
-    if (input.projectId) await lockDestination(tx, "project", input.projectId);
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    const rows =
-      await tx`INSERT INTO quests (id,request_id,project_id,source_item_id,title,notes,created_at,updated_at) VALUES (${id},${crypto.randomUUID()},${input.projectId ?? null},${input.itemId},${input.title},'',${now},${now}) RETURNING *`;
-    if (input.projectId) {
-      await recordProjectEvent(
-        tx,
-        input.projectId,
-        "quest_converted_from_library",
-        {
-          questId: id,
-          itemId: input.itemId,
-          itemTitle: item.title,
-          questTitle: input.title,
-        },
-      );
-    } else {
-      await recordQuestEvent(tx, id, "quest_created", {
-        title: input.title,
-        projectId: null,
-      });
-    }
-    return { quest: mapQuestRow(rows[0]), created: true };
-  });
+  return sql.begin((tx) => convertLibraryItemToQuestInTransaction(tx, input));
+}
+
+export async function convertLibraryItemToQuestInTransaction(
+  tx: Tx,
+  input: ConvertLibraryItemInput,
+) {
+  const item = await lockLibraryItem(tx, input.itemId);
+  if (item.kind === "Review")
+    throw new WorkspaceError("Make this task from Movement Review.", 409);
+  if (
+    input.expectedVersion !== undefined &&
+    Number(item.version) !== input.expectedVersion
+  )
+    throw new WorkspaceError(
+      "This Library item changed. Reload Discover before acting.",
+      409,
+    );
+  const existing =
+    await tx`SELECT * FROM quests WHERE source_item_id=${input.itemId} FOR UPDATE`;
+  if (input.markDiscoverKept && item.status === "active")
+    await decideDiscoverItem(input.itemId, "kept", tx);
+  if (existing[0]) return { quest: mapQuestRow(existing[0]), created: false };
+  if (item.status === "archived")
+    throw new WorkspaceError(
+      "Restore the Library item before making a quest.",
+      409,
+    );
+  if (input.projectId) await lockDestination(tx, "project", input.projectId);
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const rows =
+    await tx`INSERT INTO quests (id,request_id,project_id,source_item_id,title,notes,created_at,updated_at) VALUES (${id},${crypto.randomUUID()},${input.projectId ?? null},${input.itemId},${input.title},'',${now},${now}) RETURNING *`;
+  if (input.projectId) {
+    await recordProjectEvent(
+      tx,
+      input.projectId,
+      "quest_converted_from_library",
+      {
+        questId: id,
+        itemId: input.itemId,
+        itemTitle: item.title,
+        questTitle: input.title,
+      },
+    );
+  } else {
+    await recordQuestEvent(tx, id, "quest_created", {
+      title: input.title,
+      projectId: null,
+    });
+  }
+  return { quest: mapQuestRow(rows[0]), created: true };
 }
