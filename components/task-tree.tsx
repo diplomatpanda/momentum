@@ -38,7 +38,12 @@ import {
   type Quest,
   type QuestGroup,
 } from "../lib/workspace";
-import { field, WorkspaceForm, workspaceWrite } from "./workspace-form";
+import {
+  WorkspaceCreateForm,
+  type WorkspaceCreateChoices,
+  type WorkspaceCreation,
+  type WorkspaceParent,
+} from "./workspace-create-form";
 
 type Week = { weekStart: string; version: number; items: WeeklyItemRef[] };
 
@@ -50,8 +55,8 @@ type TaskTreeProps = {
   areas: ProjectArea[];
   defaultProject?: Project;
   controls: ReactNode;
-  showList: boolean;
-  children: ReactNode;
+  creationChoices: WorkspaceCreateChoices;
+  onCreated: (creation: WorkspaceCreation) => void;
 };
 
 type Branch = {
@@ -65,7 +70,6 @@ type Branch = {
   projectDone?: boolean;
 };
 type TaskTreeNode = Branch | { kind: "task"; id: string; task: Quest };
-type TaskTarget = { kind: "project" | "group"; id: string; title: string };
 
 function taskKey(id: string) {
   return `task:${id}`;
@@ -295,6 +299,14 @@ function countTasks(node: TaskTreeNode): number {
     : node.children.reduce((total, child) => total + countTasks(child), 0);
 }
 
+function withTasks(nodes: TaskTreeNode[]): TaskTreeNode[] {
+  return nodes.flatMap((node): TaskTreeNode[] => {
+    if (node.kind === "task") return [node];
+    const children = withTasks(node.children);
+    return children.length ? [{ ...node, children }] : [];
+  });
+}
+
 export function TaskTree({
   tasks,
   archivedTasks = [],
@@ -303,8 +315,8 @@ export function TaskTree({
   areas,
   defaultProject,
   controls,
-  showList,
-  children,
+  creationChoices,
+  onCreated,
 }: TaskTreeProps) {
   const [localMutations, setLocalMutations] = useState<Record<string, Quest>>(
     {},
@@ -322,19 +334,21 @@ export function TaskTree({
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [details, setDetails] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState("");
+  const [hideEmpty, setHideEmpty] = useState(false);
+  const [created, setCreated] = useState<WorkspaceCreation | null>(null);
   const [lastArchived, setLastArchived] = useState<Quest | null>(null);
   const [createForm, setCreateForm] = useState<{
     opener: HTMLElement;
-    target?: TaskTarget;
+    target?: WorkspaceParent;
   } | null>(null);
   const closeCreateForm = useCallback(() => setCreateForm(null), []);
   const focusPosition = useRef<number | null>(null);
   const weekly = useWeeklySelection();
   const router = useRouter();
-  const nodes = useMemo(
-    () => buildTree(activeTasks, projects, groups, areas),
-    [activeTasks, areas, groups, projects],
-  );
+  const nodes = useMemo(() => {
+    const tree = buildTree(activeTasks, projects, groups, areas);
+    return hideEmpty ? withTasks(tree) : tree;
+  }, [activeTasks, areas, groups, hideEmpty, projects]);
 
   useEffect(() => {
     if (focusPosition.current === null) return;
@@ -369,15 +383,20 @@ export function TaskTree({
   const collapseAll = () => {
     setOpen(
       Object.fromEntries(
-        nodes
-          .filter((node) => node.kind === "area")
-          .map((node) => [branchKey(node), false]),
+        areas.map(({ id }) => [branchKey({ kind: "area", id }), false]),
       ),
     );
     setDetails({});
   };
-  const anyExpanded = Object.values(open).some(Boolean);
-  const openCreateForm = (opener: HTMLElement, target?: TaskTarget) =>
+  function hasOpenBranch(node: TaskTreeNode): boolean {
+    return (
+      node.kind !== "task" &&
+      isExpanded(node, open) &&
+      (open[branchKey(node)] === true || node.children.some(hasOpenBranch))
+    );
+  }
+  const anyExpanded = nodes.some(hasOpenBranch);
+  const openCreateForm = (opener: HTMLElement, target?: WorkspaceParent) =>
     setCreateForm({ opener, target });
   const archive = async (task: Quest) => {
     focusPosition.current = [
@@ -457,152 +476,138 @@ export function TaskTree({
 
   return (
     <>
-      <div
-        className="workspace-toolbar workspace-task-controls"
-        role="group"
-        aria-label="Task controls"
-      >
+      <div className="workspace-toolbar workspace-task-controls">
         {controls}
-        {showList && (
-          <button
-            type="button"
-            className="secondary-button task-tree-expand"
-            disabled={!nodes.length}
-            onClick={anyExpanded ? collapseAll : expandAll}
-          >
-            {anyExpanded ? "Collapse all" : "Expand all"}
-          </button>
-        )}
+      </div>
+      <div className="task-action-rail" role="group" aria-label="Task actions">
         <button
           type="button"
-          className="secondary-button task-tree-new"
-          aria-label="New task"
+          className="secondary-button"
+          aria-label="Create item"
           aria-haspopup="dialog"
-          onClick={(event) =>
-            openCreateForm(
-              event.currentTarget,
-              defaultProject && {
-                kind: "project",
-                id: defaultProject.id,
-                title: defaultProject.name,
-              },
-            )
-          }
+          onClick={(event) => openCreateForm(event.currentTarget)}
         >
-          <Plus size={19} aria-hidden="true" />
+          <Plus size={20} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="secondary-button"
+          disabled={!nodes.length}
+          onClick={anyExpanded ? collapseAll : expandAll}
+        >
+          {anyExpanded ? "Collapse all" : "Expand all"}
+        </button>
+        <button
+          type="button"
+          className="secondary-button"
+          aria-pressed={hideEmpty}
+          onClick={() => setHideEmpty((current) => !current)}
+        >
+          Hide empty parents
         </button>
       </div>
       {createForm && (
-        <WorkspaceForm
-          title="New task"
+        <WorkspaceCreateForm
+          choices={creationChoices}
           opener={createForm.opener}
+          defaultProject={defaultProject}
+          taskParent={createForm.target}
           onClose={closeCreateForm}
-          submitLabel="Create task"
-          onSubmit={async (values, requestId) => {
-            const target = createForm.target;
-            await workspaceWrite("/api/tasks", "POST", {
-              requestId,
-              title: field(values, "title"),
-              notes: field(values, "notes"),
-              ...(target?.kind === "project" && { projectId: target.id }),
-              ...(target?.kind === "group" && { questGroupId: target.id }),
-            });
-            const path = target
-              ? findBranchPath(nodes, branchKey(target))
-              : ["project:none"];
+          onCreated={(creation) => {
+            const { areas, projects, groups } = creationChoices;
+            const path = creation.parent
+              ? findBranchPath(
+                  buildTree([], projects, groups, areas),
+                  branchKey(creation.parent),
+                )
+              : creation.kind === "quest" || creation.kind === "task"
+                ? ["project:none"]
+                : [];
             setOpen((current) => ({
               ...current,
               ...Object.fromEntries(path.map((key) => [key, true])),
             }));
+            setCreated(creation);
+            onCreated(creation);
             router.refresh();
           }}
-        >
-          {createForm.target && (
-            <p className="modal-lede">Add to {createForm.target.title}</p>
-          )}
-          <label>
-            Task title
-            <input name="title" required />
-          </label>
-          <label>
-            Notes (optional)
-            <textarea name="notes" rows={3} />
-          </label>
-        </WorkspaceForm>
+        />
       )}
-      {showList ? (
-        <section className="task-tree" aria-label="Tasks hierarchy">
-          {notice && (
-            <div className="task-tree-notice" role="status">
-              <span>{notice}</span>
-              {lastArchived && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  aria-label="Undo"
-                  onClick={() => void restore(lastArchived)}
-                >
-                  Undo
-                </button>
-              )}
-            </div>
-          )}
-          {(weekly.message ||
-            (weekly.week?.items.length ?? 0) >= WEEKLY_MANUAL_LIMIT) && (
-            <p className="task-tree-notice" role="status">
-              {weekly.message ||
-                "This Week is full. Remove an item before adding another."}
-            </p>
-          )}
-          {nodes.length ? (
-            <div className="task-tree-list">
-              {nodes.map((node) => (
-                <TreeNode
-                  key={`${node.kind}:${node.id}`}
-                  node={node}
-                  open={open}
-                  details={details}
-                  toggle={toggle}
-                  setDetails={setDetails}
-                  onArchive={archive}
-                  onCreate={openCreateForm}
-                  weekly={weekly}
-                />
+      <section className="task-tree" aria-label="Tasks hierarchy">
+        {created && (
+          <div className="task-tree-notice" role="status">
+            <span>Created “{created.title}”.</span>
+            <Link href={created.href}>Open {created.kind}</Link>
+          </div>
+        )}
+        {notice && (
+          <div className="task-tree-notice" role="status">
+            <span>{notice}</span>
+            {lastArchived && (
+              <button
+                type="button"
+                className="secondary-button"
+                aria-label="Undo"
+                onClick={() => void restore(lastArchived)}
+              >
+                Undo
+              </button>
+            )}
+          </div>
+        )}
+        {(weekly.message ||
+          (weekly.week?.items.length ?? 0) >= WEEKLY_MANUAL_LIMIT) && (
+          <p className="task-tree-notice" role="status">
+            {weekly.message ||
+              "This Week is full. Remove an item before adding another."}
+          </p>
+        )}
+        {nodes.length ? (
+          <div className="task-tree-list">
+            {nodes.map((node) => (
+              <TreeNode
+                key={`${node.kind}:${node.id}`}
+                node={node}
+                open={open}
+                details={details}
+                toggle={toggle}
+                setDetails={setDetails}
+                onArchive={archive}
+                onCreate={openCreateForm}
+                weekly={weekly}
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="workspace-empty">
+            <h2>No tasks yet</h2>
+            <p>Create a task when you’re ready.</p>
+          </div>
+        )}
+        {archived.length > 0 && (
+          <details className="task-tree-archived">
+            <summary>
+              <Archive size={16} aria-hidden="true" /> Archived tasks (
+              {archived.length})
+            </summary>
+            <ul>
+              {archived.map((task) => (
+                <li key={task.id}>
+                  <Link href={`/tasks/${task.id}`}>{task.title}</Link>
+                  <button
+                    type="button"
+                    className="secondary-button task-tree-restore"
+                    aria-label={`Restore ${task.title}`}
+                    onClick={() => restore(task)}
+                  >
+                    <RotateCcw size={15} aria-hidden="true" /> Restore
+                  </button>
+                </li>
               ))}
-            </div>
-          ) : (
-            <div className="workspace-empty">
-              <h2>No tasks yet</h2>
-              <p>Create a task when you’re ready.</p>
-            </div>
-          )}
-          {archived.length > 0 && (
-            <details className="task-tree-archived">
-              <summary>
-                <Archive size={16} aria-hidden="true" /> Archived tasks (
-                {archived.length})
-              </summary>
-              <ul>
-                {archived.map((task) => (
-                  <li key={task.id}>
-                    <Link href={`/tasks/${task.id}`}>{task.title}</Link>
-                    <button
-                      type="button"
-                      className="secondary-button task-tree-restore"
-                      aria-label={`Restore ${task.title}`}
-                      onClick={() => restore(task)}
-                    >
-                      <RotateCcw size={15} aria-hidden="true" /> Restore
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </section>
-      ) : (
-        children
-      )}
+            </ul>
+          </details>
+        )}
+      </section>
     </>
   );
 }
@@ -623,7 +628,7 @@ function TreeNode({
   toggle: (node: Branch) => void;
   setDetails: Dispatch<SetStateAction<Record<string, boolean>>>;
   onArchive: (task: Quest) => void;
-  onCreate: (opener: HTMLElement, target: TaskTarget) => void;
+  onCreate: (opener: HTMLElement, target: WorkspaceParent) => void;
   weekly: ReturnType<typeof useWeeklySelection>;
 }) {
   if (node.kind === "task") {
