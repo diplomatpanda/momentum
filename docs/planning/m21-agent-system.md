@@ -44,6 +44,10 @@ harness with simulated approval derives `draft` before preflight, while the
 server still validates the submitted scenario and stores it in the accepted
 scope. Existing attempts retain their recorded scenario for review and retry.
 
+The assignment form labels simulated runs and shows live runner details at
+confirmation. Companions without effective Draft writing permission have a
+disabled Review assignment button.
+
 ## Verified release
 
 M21 is complete on the private Unraid deployment at
