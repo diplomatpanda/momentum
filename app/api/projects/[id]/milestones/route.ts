@@ -19,7 +19,9 @@ export async function POST(
     !payload ||
     !isItemId(payload.requestId) ||
     typeof payload.title !== "string" ||
-    !payload.title.trim()
+    !payload.title.trim() ||
+    (payload.position !== undefined &&
+      (!Number.isInteger(payload.position) || payload.position < 0))
   )
     return Response.json(
       { error: "Provide a request ID and milestone title." },
@@ -29,6 +31,7 @@ export async function POST(
     const milestone = await createMilestone(id, {
       requestId: payload.requestId,
       title: payload.title.trim(),
+      position: payload.position,
     });
     return Response.json({ milestone }, { status: 201 });
   } catch (error) {

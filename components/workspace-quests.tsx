@@ -1120,12 +1120,18 @@ function MilestonePanel({
     opener: HTMLElement;
   } | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
+  const [insertAfterId, setInsertAfterId] = useState("");
+  const [savedMilestoneId, setSavedMilestoneId] = useState<string | null>(null);
   const close = useCallback(() => setEdit(null), []);
   const endpoint = `/api/projects/${project.id}/milestones`;
   const archived = project.state === "archived";
   const current = milestones.find(
     (milestone) => milestone.id === edit?.milestone?.id,
   );
+  useEffect(() => {
+    if (!savedMilestoneId) return;
+    document.getElementById("milestone-" + savedMilestoneId)?.focus();
+  }, [savedMilestoneId, milestones]);
   return (
     <section className="workspace-panel" aria-labelledby="milestones-heading">
       <div className="workspace-heading">
@@ -1144,6 +1150,7 @@ function MilestonePanel({
             type="button"
             onClick={(event) => {
               setDraftTitle("");
+              setInsertAfterId(milestones.at(-1)?.id ?? "");
               setEdit({ opener: event.currentTarget });
             }}
           >
@@ -1159,6 +1166,7 @@ function MilestonePanel({
             id={`milestone-${milestone.id}`}
             data-completed={milestone.completedAt ? "true" : undefined}
             key={milestone.id}
+            tabIndex={-1}
           >
             <label>
               <input
@@ -1209,6 +1217,20 @@ function MilestonePanel({
           {mutation.error}
         </p>
       )}
+      {savedMilestoneId && (
+        <p className="workspace-notice" role="status">
+          Milestone saved.{" "}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() =>
+              document.getElementById("milestone-" + savedMilestoneId)?.focus()
+            }
+          >
+            Focus milestone
+          </button>
+        </p>
+      )}
       {edit && (
         <WorkspaceForm
           title={current ? "Edit milestone" : "Add milestone"}
@@ -1223,8 +1245,18 @@ function MilestonePanel({
                 title,
                 version: current.version,
               });
+              setSavedMilestoneId(current.id);
             } else {
-              await workspaceWrite(endpoint, "POST", { title, requestId });
+              const position = insertAfterId
+                ? (milestones.find((item) => item.id === insertAfterId)
+                    ?.position ?? -1) + 1
+                : 0;
+              const result = await workspaceWrite(endpoint, "POST", {
+                title,
+                requestId,
+                position,
+              });
+              setSavedMilestoneId(result.milestone?.id ?? null);
             }
             router.refresh();
             if (!current) {
@@ -1249,6 +1281,24 @@ function MilestonePanel({
               ) &&
               " Another milestone in this project has this title."}
           </p>
+          {!current && milestones.length > 0 && (
+            <label>
+              Insert after
+              <select
+                value={insertAfterId}
+                onChange={(event) =>
+                  setInsertAfterId(event.currentTarget.value)
+                }
+              >
+                <option value="">Project start</option>
+                {milestones.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
             Milestone title
             <input

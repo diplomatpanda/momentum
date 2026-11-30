@@ -1064,7 +1064,14 @@ export async function updateProjectTx(
     `;
   const intentChanged = resumeQuestId !== previous.resumeQuestId;
   if (checkpointChanged || intentChanged)
-    await recordProjectEvent(tx, id, "checkpoint_saved", {});
+    await recordProjectEvent(tx, id, "checkpoint_saved", {
+      lastDecision:
+        input.checkpoint?.lastDecision ??
+        previous.checkpoint?.lastDecision ??
+        "",
+      nextAction:
+        input.checkpoint?.nextAction ?? previous.checkpoint?.nextAction ?? "",
+    });
   if (nextState !== previous.state || (!checkpointChanged && !intentChanged)) {
     const type =
       input.action === "restore"
@@ -1533,7 +1540,7 @@ export async function updateQuest(id: string, input: UpdateQuestInput) {
 
 export async function createMilestone(
   projectId: string,
-  input: { requestId: string; title: string },
+  input: { requestId: string; title: string; position?: number },
 ) {
   const { sql } = getDb();
   return sql.begin(async (tx) => {
@@ -1552,7 +1559,13 @@ export async function createMilestone(
       await tx`SELECT * FROM project_milestones WHERE request_id=${input.requestId}`;
     if (lockedExisting[0]) return milestone(lockedExisting[0]);
     const pos =
-      await tx`SELECT COALESCE(MAX(position), -1) + 1 AS position FROM project_milestones WHERE project_id=${projectId}`;
+      input.position === undefined
+        ? await tx`SELECT COALESCE(MAX(position), -1) + 1 AS position FROM project_milestones WHERE project_id=${projectId}`
+        : [{ position: input.position }];
+    await tx`
+      UPDATE project_milestones SET position = position + 1
+      WHERE project_id=${projectId} AND position >= ${Number(pos[0].position)}
+    `;
     const rows =
       await tx`INSERT INTO project_milestones (id, request_id, project_id, title, position) VALUES (${crypto.randomUUID()}, ${input.requestId}, ${projectId}, ${input.title}, ${Number(pos[0].position)}) RETURNING *`;
     await recordProjectEvent(tx, projectId, "milestone_created", {

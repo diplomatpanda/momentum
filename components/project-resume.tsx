@@ -194,6 +194,11 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
   const router = useRouter();
   const mutation = useWorkspaceWrite();
   const checkpoint = project.checkpoint;
+  const previousCheckpoints = events.filter(
+    (event) =>
+      event.type === "checkpoint_saved" &&
+      event.createdAt !== checkpoint?.savedAt,
+  );
   const activeSources = (linkedSources ?? [])
     .filter((source) => source.status === "active")
     .slice(0, 2);
@@ -298,10 +303,38 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           {checkpoint.nextAction && (
             <div>
               <dt>Your saved next action</dt>
-              <dd>{checkpoint.nextAction}</dd>
+              <dd>
+                {checkpoint.nextAction}
+                {resumeQuest && (
+                  <>
+                    {" "}
+                    <Link href={`/tasks/${resumeQuest.id}`}>
+                      Open linked task
+                    </Link>
+                  </>
+                )}
+              </dd>
             </div>
           )}
         </dl>
+      )}
+      {previousCheckpoints.length > 0 && (
+        <details className="workspace-history">
+          <summary>Earlier checkpoints</summary>
+          <ol>
+            {previousCheckpoints.map((event) => (
+              <li key={event.id}>
+                <time dateTime={event.createdAt}>
+                  {eventDate.format(new Date(event.createdAt))}
+                </time>
+                {typeof event.payload.nextAction === "string" &&
+                  event.payload.nextAction && (
+                    <span> · {event.payload.nextAction}</span>
+                  )}
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
       {project.state !== "archived" && (
         <div className="resume-next">
