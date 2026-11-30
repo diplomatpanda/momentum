@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, open, readFile, stat } from "node:fs/promises";
+import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -94,6 +94,13 @@ export async function readUploadBytes(uploadId: string, expectedSize: number) {
   return bytes;
 }
 
+export async function replaceUploadBytes(uploadId: string, bytes: Uint8Array) {
+  if (bytes.byteLength > assetMaxBytes())
+    throw new Error("Upload exceeds the configured limit.");
+  await ensureRoot();
+  await writeFile(uploadStagingPath(uploadId), bytes, { mode: 0o600 });
+}
+
 export async function publishThroughManagedWriter(input: {
   uploadId: string;
   bytes: Uint8Array;
@@ -102,6 +109,7 @@ export async function publishThroughManagedWriter(input: {
 }) {
   if (checksumForBytes(input.bytes) !== input.checksumSha256)
     throw new Error("Upload checksum does not match the declared checksum.");
+  await replaceUploadBytes(input.uploadId, input.bytes);
   if (process.env.MOMENTUM_ASSET_WRITER_SPOOL_ROOT?.trim()) {
     const job = await enqueueAssetPublication({
       ...input,

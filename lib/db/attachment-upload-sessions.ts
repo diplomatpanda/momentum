@@ -20,6 +20,9 @@ export type CreateAttachmentUploadSessionInput = {
   detectedMediaType: string;
   checksumSha256: string;
   byteSize: number;
+  originalChecksumSha256: string;
+  originalByteSize: number;
+  wireEncoding: "identity" | "gzip";
   position: number;
   caption?: string | null;
 };
@@ -32,9 +35,14 @@ function validate(input: CreateAttachmentUploadSessionInput) {
     !input.sourceKey ||
     !input.originalReference ||
     !/^[a-f0-9]{64}$/.test(input.checksumSha256) ||
+    !/^[a-f0-9]{64}$/.test(input.originalChecksumSha256) ||
     !Number.isSafeInteger(input.byteSize) ||
     input.byteSize < 0 ||
     input.byteSize > ATTACHMENT_UPLOAD_MAX_BYTES ||
+    !Number.isSafeInteger(input.originalByteSize) ||
+    input.originalByteSize < 0 ||
+    input.originalByteSize > ATTACHMENT_UPLOAD_MAX_BYTES ||
+    !["identity", "gzip"].includes(input.wireEncoding) ||
     !Number.isSafeInteger(input.position) ||
     input.position < 0
   )
@@ -82,7 +90,10 @@ export async function createOrGetAttachmentUploadSession(
       if (
         existing.contentItemId !== input.itemId ||
         existing.checksumSha256 !== input.checksumSha256 ||
-        existing.byteSize !== input.byteSize
+        existing.byteSize !== input.byteSize ||
+        existing.originalChecksumSha256 !== input.originalChecksumSha256 ||
+        existing.originalByteSize !== input.originalByteSize ||
+        existing.wireEncoding !== input.wireEncoding
       )
         throw new Error("This upload request already has a different payload.");
       return { session: existing, created: false };
@@ -100,6 +111,9 @@ export async function createOrGetAttachmentUploadSession(
         detectedMediaType: input.detectedMediaType,
         checksumSha256: input.checksumSha256,
         byteSize: input.byteSize,
+        originalChecksumSha256: input.originalChecksumSha256,
+        originalByteSize: input.originalByteSize,
+        wireEncoding: input.wireEncoding,
         position: input.position,
         caption: input.caption ?? null,
         receivedBytes: 0,

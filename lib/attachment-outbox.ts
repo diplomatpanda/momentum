@@ -33,6 +33,7 @@ export type AttachmentUploadRecord = AttachmentUploadMetadata & {
   originalChecksumSha256: string;
   originalByteSize: number;
   compressionApplied: boolean;
+  wireEncoding: "identity" | "gzip";
   createdAt: number;
   updatedAt: number;
   status: AttachmentUploadStatus;
@@ -141,9 +142,16 @@ async function packImage(file: File): Promise<{
   compressed: boolean;
 }> {
   const type = mediaType(file);
-  // Browser canvas/JPEG is lossy and changes EXIF, dimensions, and the
-  // canonical SHA-256. The managed publisher performs reversible storage
-  // compression after exact original bytes have been verified.
+  if (typeof CompressionStream === "undefined")
+    return { blob: file, mediaType: type, compressed: false };
+  try {
+    const stream = file.stream().pipeThrough(new CompressionStream("gzip"));
+    const packed = await new Response(stream).blob();
+    if (packed.size < file.size)
+      return { blob: packed, mediaType: type, compressed: true };
+  } catch {
+    /* Older installed browsers keep the identity wire format. */
+  }
   return { blob: file, mediaType: type, compressed: false };
 }
 
@@ -186,11 +194,14 @@ export async function createAttachmentUploadRecord(input: {
     caption: input.caption?.trim() || null,
     originalName: input.file.name,
     originalMediaType: originalType,
-    originalBlob: input.file,
+    // Gzip is reversible, so retaining the packed blob is sufficient for
+    // retries; do not persist two full copies in IndexedDB.
+    originalBlob: packed.compressed ? packed.blob : input.file,
     packedBlob: packed.blob,
     packedMediaType: packed.mediaType,
     packedByteSize: packed.blob.size,
     compressionApplied: packed.compressed,
+    wireEncoding: packed.compressed ? "gzip" : "identity",
     createdAt: now,
     updatedAt: now,
     status: "pending",
@@ -333,6 +344,7 @@ function defaultTransport(): AttachmentUploadTransport {
             byteSize: record.byteSize,
             originalChecksumSha256: record.originalChecksumSha256,
             originalByteSize: record.originalByteSize,
+            wireEncoding: record.wireEncoding,
             position: record.position,
             caption: record.caption,
           }),

@@ -20,6 +20,7 @@ import {
   detectMediaType,
   stagingNameForChecksum,
 } from "../../../../../../../lib/asset-storage";
+import { gunzipSync } from "node:zlib";
 import {
   CANONICAL_ASSET_OWNER,
   createContentItemAttachment,
@@ -221,10 +222,20 @@ export async function POST(
     );
   }
   try {
-    const bytes = await readUploadBytes(uploadId, session.byteSize);
-    if (checksumForBytes(bytes) !== session.checksumSha256)
+    const wireBytes = await readUploadBytes(uploadId, session.byteSize);
+    if (checksumForBytes(wireBytes) !== session.checksumSha256)
       return Response.json(
         { error: "Upload bytes failed checksum verification." },
+        { status: 422 },
+      );
+    const bytes =
+      session.wireEncoding === "gzip" ? gunzipSync(wireBytes) : wireBytes;
+    if (
+      bytes.byteLength !== session.originalByteSize ||
+      checksumForBytes(bytes) !== session.originalChecksumSha256
+    )
+      return Response.json(
+        { error: "Original bytes failed independent checksum verification." },
         { status: 422 },
       );
     const detected = detectMediaType(bytes);

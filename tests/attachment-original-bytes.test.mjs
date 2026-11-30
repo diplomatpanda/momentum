@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
 const { createJiti } = await import("jiti");
@@ -9,7 +10,7 @@ const { createAttachmentUploadRecord } = await jiti.import(
 
 test("browser upload record preserves exact original bytes and identity", async () => {
   const bytes = Buffer.from(
-    "synthetic png bytes with exif-like tail\0\u0001",
+    "synthetic png bytes with exif-like tail\0\u0001".repeat(100),
     "utf8",
   );
   const file = new File([bytes], "photo.png", { type: "image/png" });
@@ -19,9 +20,25 @@ test("browser upload record preserves exact original bytes and identity", async 
     position: 0,
     requestId: "11111111-1111-4111-8111-111111111111",
   });
-  assert.deepEqual(Buffer.from(await record.originalBlob.arrayBuffer()), bytes);
-  assert.deepEqual(Buffer.from(await record.packedBlob.arrayBuffer()), bytes);
-  assert.equal(record.originalChecksumSha256, record.checksumSha256);
-  assert.equal(record.originalByteSize, record.byteSize);
-  assert.equal(record.compressionApplied, false);
+  const packed = Buffer.from(await record.packedBlob.arrayBuffer());
+  assert.deepEqual(
+    Buffer.from(await record.originalBlob.arrayBuffer()),
+    packed,
+  );
+  const unpacked = record.compressionApplied
+    ? Buffer.from(
+        await new Response(
+          record.packedBlob
+            .stream()
+            .pipeThrough(new DecompressionStream("gzip")),
+        ).arrayBuffer(),
+      )
+    : packed;
+  assert.deepEqual(unpacked, bytes);
+  assert.equal(
+    record.originalChecksumSha256,
+    createHash("sha256").update(bytes).digest("hex"),
+  );
+  assert.equal(record.originalByteSize, bytes.length);
+  assert.equal(record.compressionApplied, packed.length < bytes.length);
 });

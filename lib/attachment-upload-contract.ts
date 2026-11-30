@@ -19,6 +19,7 @@ export type AttachmentUploadMetadata = {
   byteSize: number;
   originalChecksumSha256?: string;
   originalByteSize?: number;
+  wireEncoding?: "identity" | "gzip";
   position: number;
   caption: string | null;
 };
@@ -94,6 +95,9 @@ export function validateAttachmentUploadMetadata(
         Number.isSafeInteger(row.originalByteSize) &&
         (row.originalByteSize as number) >= 0 &&
         (row.originalByteSize as number) <= ATTACHMENT_UPLOAD_MAX_BYTES)) &&
+    (row.wireEncoding === undefined ||
+      row.wireEncoding === "identity" ||
+      row.wireEncoding === "gzip") &&
     Number.isSafeInteger(row.position) &&
     (row.position as number) >= 0 &&
     (row.position as number) <= 2_147_483_647 &&
