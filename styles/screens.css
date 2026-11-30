@@ -162,6 +162,19 @@
   background: var(--surface-2);
 }
 
+.library-note-link-tools,
+.library-note-link-tools ul,
+.library-note-link-tools li {
+  min-width: 0;
+}
+.library-note-link-tools .button {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: normal;
+}
+
 .library-note-outline summary {
   cursor: pointer;
   font-weight: 700;

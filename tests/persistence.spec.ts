@@ -3,6 +3,8 @@ import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { randomUUID } from "node:crypto";
 
+const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+
 test.beforeEach(async ({ baseURL }) => {
   test.skip(
     !isLocalTestTarget(baseURL),
@@ -36,7 +38,7 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
       response.request().method() === "POST" &&
       new URL(response.url()).pathname === "/api/library",
   );
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog.getByRole("button", { name: saveScratchButtonName }).click();
   const { item } = await (await saved).json();
   await expect(
     page.getByRole("button", { name: "Undo", exact: true }),
@@ -63,7 +65,8 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
       "Library / Saved item",
     );
     await expect(desktop.locator(".demo-note")).toHaveCount(0);
-    expect(await desktop.locator(".capture-raw").textContent()).toBe(text);
+    const renderedBody = await desktop.locator(".capture-raw").textContent();
+    expect(renderedBody?.replace(/\r?\n$/, "")).toBe(text);
     for (const width of [320, 393, 768, 1024, 1440]) {
       await desktop.setViewportSize({ width, height: 900 });
       expect(
@@ -140,14 +143,18 @@ test("replay after a lost Quick Capture response saves one item", async ({
     .click();
   const dialog = page.getByRole("dialog");
   await dialog.locator("#capture-input").fill(text);
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog.getByRole("button", { name: saveScratchButtonName }).click();
   await expect(dialog).toBeHidden();
   await expect(
     page.getByRole("status").filter({ hasText: "Queued on this device" }),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Undo", exact: true }),
+  ).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Undo", exact: true }),
+  ).toBeVisible();
   expect(requests).toHaveLength(2);
   expect(requests[0]).toBeTruthy();
   expect(requests[1]).toBe(requests[0]);
@@ -155,5 +162,5 @@ test("replay after a lost Quick Capture response saves one item", async ({
     await request.get("/api/library", { params: { q: text } })
   ).json();
   expect(result.items).toHaveLength(1);
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
 });

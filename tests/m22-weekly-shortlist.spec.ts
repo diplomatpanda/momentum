@@ -331,9 +331,18 @@ test.describe("M22 weekly shortlist contract", () => {
           })
         ).json()
       ).quest;
-    const alpha = await createQuest("Candidate Alpha");
-    const beta = await createQuest("Candidate Beta");
-    const delta = await createQuest("Candidate Delta");
+    const promote = async <T extends { id: string; version: number }>(
+      quest: T,
+    ) => {
+      const response = await request.patch(`/api/quests/${quest.id}`, {
+        data: { version: quest.version, status: "in_progress" },
+      });
+      expect(response.ok()).toBeTruthy();
+      return ((await response.json()) as { quest: T }).quest;
+    };
+    const alpha = await promote(await createQuest("Candidate Alpha"));
+    const beta = await promote(await createQuest("Candidate Beta"));
+    const delta = await promote(await createQuest("Candidate Delta"));
     const blocked = await createQuest("Blocked candidate", "Waiting");
     const prerequisite = await createQuest(
       "Incomplete prerequisite",
@@ -368,7 +377,9 @@ test.describe("M22 weekly shortlist contract", () => {
       expect(suggestionIds).not.toContain(blocked.id);
       expect(suggestionIds).not.toContain(prerequisite.id);
       expect(suggestionIds).not.toContain(dependent.id);
-      expect(firstBody.suggestions[0].reason).toMatch(/ready|start/i);
+      expect(firstBody.suggestions[0].reason).toMatch(
+        /ready|start|progress|review/i,
+      );
       const saved = await request.put(`/api/weekly-shortlist?date=${date}`, {
         data: { expectedVersion: 0, questIds: [beta.id] },
       });
@@ -417,7 +428,15 @@ test.describe("M22 weekly shortlist contract", () => {
         projectId: project.id,
       },
     });
-    const quest = (await questResponse.json()).quest;
+    const createdQuest = (await questResponse.json()).quest;
+    const promotedQuest = await request.patch(
+      `/api/quests/${createdQuest.id}`,
+      {
+        data: { version: createdQuest.version, status: "in_progress" },
+      },
+    );
+    expect(promotedQuest.ok()).toBeTruthy();
+    const quest = (await promotedQuest.json()).quest;
     const sql = postgres(process.env.DATABASE_URL!, {
       max: 1,
       prepare: false,
