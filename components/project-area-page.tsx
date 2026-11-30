@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
-import type { ProjectArea, QuestGroup } from "../lib/workspace";
+import type { ProjectArea, Quest, QuestGroup } from "../lib/workspace";
 import { WeeklyAddButton } from "./weekly-add-button";
 import { WorkspaceCreateForm } from "./workspace-create-form";
 
@@ -14,26 +14,51 @@ export function ProjectAreaPage({
   subtreeGroups,
 }: {
   area: ProjectArea;
-  projects: Array<{ id: string; name: string; state: string }>;
-  subtreeQuests: Array<{
+  projects: Array<{
     id: string;
-    title: string;
-    status: string;
-    projectId: string | null;
+    name: string;
+    state: string;
+    parentProjectId?: string | null;
+    directAreaId?: string | null;
   }>;
+  subtreeQuests: Array<Pick<Quest, "id" | "title" | "status" | "projectId" | "blockedReason" | "prerequisiteBlocked" | "updatedAt" | "prerequisites">>;
   subtreeGroups: QuestGroup[];
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [newProject, setNewProject] = useState<HTMLElement | null>(null);
   const [includeCompleted, setIncludeCompleted] = useState(false);
+  const [directOnly, setDirectOnly] = useState(false);
+  const [projectQuery, setProjectQuery] = useState("");
   const [name, setName] = useState(area.name);
   const [description, setDescription] = useState(area.description);
   const [saving, setSaving] = useState(false);
   const closeProject = useCallback(() => setNewProject(null), []);
-  const visibleTasks = includeCompleted
-    ? subtreeQuests
-    : subtreeQuests.filter((task) => task.status !== "done");
+  const normalizedProjectQuery = projectQuery.trim().toLocaleLowerCase();
+  const visibleProjects = projects.filter((project) => {
+    if (directOnly) {
+      // `directAreaId` is included by the workspace projection when available;
+      // fall back to the first-level project list for older payloads.
+      const candidate = project;
+      if (candidate.directAreaId
+        ? candidate.directAreaId !== area.id
+        : Boolean(project.parentProjectId)) return false;
+    }
+    return !normalizedProjectQuery || project.name.toLocaleLowerCase().includes(normalizedProjectQuery);
+  });
+  const visibleProjectIds = new Set(visibleProjects.map((project) => project.id));
+  const visibleTasks = (includeCompleted ? subtreeQuests : subtreeQuests.filter((task) => task.status !== "done"))
+    .filter((task) => !directOnly || visibleProjectIds.has(task.projectId ?? ""));
+  const tasksByProject = visibleTasks.reduce((map, task) => {
+    const key = task.projectId ?? "none";
+    const list = map.get(key) ?? [];
+    list.push(task);
+    map.set(key, list);
+    return map;
+  }, new Map<string, typeof visibleTasks>());
+  const oldestBlocked = [...subtreeQuests]
+    .filter((task) => task.status !== "done" && (task.blockedReason || task.prerequisiteBlocked))
+    .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setSaving(true);
@@ -102,8 +127,29 @@ export function ProjectAreaPage({
           )}
         </div>
         {projects.length ? (
+          <>
+            <label>
+              <span className="sr-only">Filter projects in this area</span>
+              <input
+                type="search"
+                value={projectQuery}
+                placeholder="Filter projects…"
+                onChange={(event) => setProjectQuery(event.currentTarget.value)}
+              />
+            </label>
+            <label className="workspace-inline-toggle">
+              <input
+                type="checkbox"
+                checked={directOnly}
+                onChange={(event) => setDirectOnly(event.currentTarget.checked)}
+              />
+              Direct children only
+            </label>
+          </>
+        ) : null}
+        {visibleProjects.length ? (
           <ul className="workspace-record-links">
-            {projects.map((project) => {
+            {visibleProjects.map((project) => {
               const tasks = subtreeQuests.filter(
                 (task) => task.projectId === project.id,
               );
@@ -124,7 +170,7 @@ export function ProjectAreaPage({
             })}
           </ul>
         ) : (
-          <p>No projects in this area yet.</p>
+          <p>{projects.length ? "No projects match this filter." : "No projects in this area yet."}</p>
         )}
       </section>
       <section className="workspace-panel">
@@ -140,21 +186,36 @@ export function ProjectAreaPage({
           </button>
         </div>
         {visibleTasks.length ? (
-          <ul className="workspace-record-links">
-            {visibleTasks.map((task) => (
-              <li key={task.id}>
-                <Link href={`/tasks/${task.id}`}>{task.title}</Link>
-                <span>
-                  {task.status} <WeeklyAddButton kind="task" id={task.id} />
-                </span>
-              </li>
-            ))}
-          </ul>
+          [...tasksByProject.entries()].map(([projectId, tasks]) => (
+            <div key={projectId} className="workspace-area-project-group">
+              <h3>{projects.find((project) => project.id === projectId)?.name ?? "No project"}</h3>
+              <ul className="workspace-record-links">
+                {tasks.map((task) => (
+                  <li key={task.id}>
+                    <Link href={`/tasks/${task.id}`}>{task.title}</Link>
+                    <span>
+                      {task.status} <WeeklyAddButton kind="task" id={task.id} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
         ) : (
           <p>
             {includeCompleted
               ? "No work in this area yet."
               : "No open tasks in this area."}
+          </p>
+        )}
+        {oldestBlocked && (
+          <p className="workspace-blocker">
+            Oldest blocked task: <Link href={`/tasks/${oldestBlocked.id}`}>{oldestBlocked.title}</Link>
+            {oldestBlocked.prerequisites.find((item) => item.prerequisiteStatus !== "done") && (
+              <> · waiting on <Link href={`/tasks/${oldestBlocked.prerequisites.find((item) => item.prerequisiteStatus !== "done")!.prerequisiteQuestId}`}>
+                {oldestBlocked.prerequisites.find((item) => item.prerequisiteStatus !== "done")!.prerequisiteTitle}
+              </Link></>
+            )}
           </p>
         )}
       </section>

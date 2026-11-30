@@ -46,6 +46,8 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
     projects: ProjectTemplate[];
     quests: QuestTemplate[];
   }>();
+  const [templateQuery, setTemplateQuery] = useState("");
+  const [templateKind, setTemplateKind] = useState<"all" | "project" | "quest">("all");
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [failedAttempt, setFailedAttempt] = useState<number>();
   const [form, setForm] = useState<OpenTemplateForm>(null);
@@ -195,13 +197,31 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
           No templates yet. Save an ordered starting point when it is useful.
         </p>
       ) : (
+        <>
+        <div className="workspace-toolbar template-filters">
+          <label>
+            <span className="sr-only">Filter templates</span>
+            <input type="search" placeholder="Filter templates…" value={templateQuery} onChange={(event) => setTemplateQuery(event.currentTarget.value)} />
+          </label>
+          <label>
+            <span className="sr-only">Template kind</span>
+            <select value={templateKind} onChange={(event) => setTemplateKind(event.currentTarget.value as typeof templateKind)}>
+              <option value="all">All work</option>
+              <option value="project">Projects</option>
+              <option value="quest">Quests</option>
+            </select>
+          </label>
+        </div>
         <div className="template-list">
-          {templateLists.projects.map((template) => (
+          {templateLists.projects.filter((template) =>
+            (templateKind === "all" || templateKind === "project") &&
+            template.name.toLocaleLowerCase().includes(templateQuery.trim().toLocaleLowerCase()),
+          ).map((template) => (
             <TemplateCard
               key={`project-${template.id}`}
               label="Project template"
               title={template.name}
-              detail={`${template.quests.length} ordered quest${template.quests.length === 1 ? "" : "s"}`}
+              detail={`${template.quests.length} ordered quest${template.quests.length === 1 ? "" : "s"} · ${template.quests.slice(0, 3).map((quest) => quest.title).join(" · ")}`}
               disabled={Boolean(
                 pendingIntent &&
                 (pendingIntent.mode !== "project" ||
@@ -224,12 +244,15 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
               }
             />
           ))}
-          {templateLists.quests.map((template) => (
+          {templateLists.quests.filter((template) =>
+            (templateKind === "all" || templateKind === "quest") &&
+            template.title.toLocaleLowerCase().includes(templateQuery.trim().toLocaleLowerCase()),
+          ).map((template) => (
             <TemplateCard
               key={`quest-${template.id}`}
               label="Quest template"
               title={template.title}
-              detail="Standalone or add to an active project"
+              detail={`Standalone or add to an active project · ${template.notes || "No notes"}`}
               disabled={Boolean(
                 pendingIntent &&
                 (pendingIntent.mode !== "quest" ||
@@ -253,6 +276,7 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
             />
           ))}
         </div>
+        </>
       )}
       {form?.kind === "project" && (
         <WorkspaceForm

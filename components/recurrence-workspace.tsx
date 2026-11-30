@@ -668,7 +668,7 @@ export function RecurrenceWorkspace({
         </div>
         <div className="workspace-actions">
           <Link className="secondary-button" href="/tasks">
-            Back to quests
+            Back to Tasks
           </Link>
           <button
             className="primary-button"
@@ -1138,6 +1138,22 @@ export function RecurrenceWorkspace({
                   Next date:{" "}
                   {readableDate(actionableDates[0].effectiveScheduledOn)}
                 </p>
+              )}
+              {actionableDates.length > 0 && (
+                <section className="recurrence-upcoming" aria-labelledby="recurrence-upcoming-title">
+                  <h3 id="recurrence-upcoming-title">Next three occurrences</h3>
+                  <ol>
+                    {actionableDates.slice(0, 3).map((row) => (
+                      <li key={row.occurrenceKey}>
+                        <time dateTime={row.effectiveScheduledOn}>{readableDate(row.effectiveScheduledOn)}</time>
+                        <span>due {readableDate(row.effectiveDueOn)}</span>
+                        {selected.recurrence.schedule.timezone !== Intl.DateTimeFormat().resolvedOptions().timeZone && (
+                          <span className="workspace-form-note">Local: {new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }).format(new Date(`${row.effectiveScheduledOn}T00:00:00Z`))}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                </section>
               )}
               <div className="recurrence-dates">
                 <h3>Actionable dates</h3>

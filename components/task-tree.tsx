@@ -68,7 +68,7 @@ type Branch = {
   isSubproject?: boolean;
   projectDone?: boolean;
 };
-type TaskTreeNode = Branch | { kind: "task"; id: string; task: Quest };
+type TaskTreeNode = Branch | { kind: "task"; id: string; task: Quest; path?: string };
 
 function taskKey(id: string) {
   return `task:${id}`;
@@ -302,6 +302,28 @@ function withTasks(nodes: TaskTreeNode[]): TaskTreeNode[] {
   });
 }
 
+function withParentPaths(
+  nodes: TaskTreeNode[],
+  parents: string[] = [],
+): TaskTreeNode[] {
+  return nodes.map((node) => {
+    if (node.kind === "task")
+      return { ...node, path: parents.length ? parents.join(" / ") : "No project" };
+    return {
+      ...node,
+      children: withParentPaths(node.children, [...parents, node.title]),
+    };
+  });
+}
+
+function highlighted(value: string, query: string) {
+  const normalized = query.trim();
+  if (!normalized) return value;
+  const index = value.toLocaleLowerCase().indexOf(normalized.toLocaleLowerCase());
+  if (index < 0) return value;
+  return <>{value.slice(0, index)}<mark>{value.slice(index, index + normalized.length)}</mark>{value.slice(index + normalized.length)}</>;
+}
+
 function filterTree(nodes: TaskTreeNode[], query: string): TaskTreeNode[] {
   const normalized = query.trim().toLocaleLowerCase();
   if (!normalized) return nodes;
@@ -381,7 +403,7 @@ export function TaskTree({
   const weekly = useWeeklySelection();
   const router = useRouter();
   const nodes = useMemo(() => {
-    const tree = buildTree(activeTasks, projects, groups, areas);
+    const tree = withParentPaths(buildTree(activeTasks, projects, groups, areas));
     const visible = hideEmpty ? withTasks(tree) : tree;
     return filterTree(visible, searchQuery);
   }, [activeTasks, areas, groups, hideEmpty, projects, searchQuery]);
@@ -463,6 +485,13 @@ export function TaskTree({
       [...collectBranchKeys(nodes)].map((key) => [key, true]),
     );
     (searchTerm ? setSearchOpen : setOpen)(next);
+  };
+  const expandBranchToTasks = (branch: Branch) => {
+    const keys = collectBranchKeys([branch]);
+    setOpen((current) => ({
+      ...current,
+      ...Object.fromEntries([...keys].map((key) => [key, true])),
+    }));
   };
   const collapseAll = () => {
     if (searchTerm) {
@@ -691,6 +720,8 @@ export function TaskTree({
                 onArchive={archive}
                 onCreate={openCreateForm}
                 weekly={weekly}
+                searchQuery={searchQuery}
+                expandBranchToTasks={expandBranchToTasks}
               />
             ))}
           </div>
@@ -741,6 +772,8 @@ function TreeNode({
   onArchive,
   onCreate,
   weekly,
+  searchQuery,
+  expandBranchToTasks,
 }: {
   node: TaskTreeNode;
   open: Record<string, boolean>;
@@ -750,6 +783,8 @@ function TreeNode({
   onArchive: (task: Quest) => void;
   onCreate: (opener: HTMLElement, target: WorkspaceParent) => void;
   weekly: ReturnType<typeof useWeeklySelection>;
+  searchQuery: string;
+  expandBranchToTasks: (branch: Branch) => void;
 }) {
   if (node.kind === "task") {
     const task = node.task;
@@ -778,7 +813,10 @@ function TreeNode({
             ) : (
               <ChevronRight size={17} aria-hidden="true" />
             )}
-            <span className="task-tree-task-title">{task.title}</span>
+            <span className="task-tree-task-title">{highlighted(task.title, searchQuery)}</span>
+            {searchQuery.trim() && node.path && (
+              <span className="task-tree-task-path">{node.path}</span>
+            )}
           </button>
           <div className="task-tree-actions">
             <button
@@ -906,6 +944,16 @@ function TreeNode({
             <Plus size={16} aria-hidden="true" />
           </button>
         )}
+        {node.kind !== "group" && node.children.some((child) => child.kind !== "task") && (
+          <button
+            type="button"
+            className="task-tree-icon-button"
+            aria-label={`Expand ${title} to tasks`}
+            onClick={() => expandBranchToTasks(node)}
+          >
+            <ChevronDown size={16} aria-hidden="true" />
+          </button>
+        )}
       </div>
       {expanded && (
         <div className="task-tree-children" id={`${key}-children`}>
@@ -921,6 +969,8 @@ function TreeNode({
                 onArchive={onArchive}
                 onCreate={onCreate}
                 weekly={weekly}
+                searchQuery={searchQuery}
+                expandBranchToTasks={expandBranchToTasks}
               />
             ))
           ) : (

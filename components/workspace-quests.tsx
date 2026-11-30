@@ -54,6 +54,22 @@ type OpenForm = {
 type SourceItem = SourceQuestItem;
 type SourceIssue = "archived" | "missing" | "unavailable";
 
+function projectPickerLabel(project: Project, projects: Project[]) {
+  const byId = new Map(projects.map((item) => [item.id, item]));
+  const names = [project.name];
+  const seen = new Set([project.id]);
+  let parentId = project.parentProjectId;
+  while (parentId && !seen.has(parentId)) {
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    names.unshift(parent.name);
+    seen.add(parentId);
+    parentId = parent.parentProjectId;
+  }
+  if (project.areaName) names.unshift(project.areaName);
+  return names.join(" / ");
+}
+
 const eventDate = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
   timeZone: "UTC",
@@ -120,6 +136,7 @@ export function TasksWorkspace({
     );
   }, [setForm]);
   const [selected, setSelected] = useState("");
+  const [projectFilterInput, setProjectFilterInput] = useState("");
   const active = workspace.projects.filter(
     (project) => project.state !== "archived",
   );
@@ -207,19 +224,46 @@ export function TasksWorkspace({
             setSelected("");
         }}
         controls={
-          <select
+          <label className="task-project-picker">
+            <span className="sr-only">Project filter</span>
+            <input
+            type="search"
             aria-label="Project filter"
-            value={selected}
-            onChange={(event) => setSelected(event.target.value)}
-          >
-            <option value="">All projects</option>
-            <option value="standalone">No project</option>
-            {active.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls="task-project-filter-options"
+            aria-expanded="false"
+            list="task-project-filter-options"
+            placeholder="All projects"
+            value={projectFilterInput}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setProjectFilterInput(value);
+              const normalized = value.trim().toLocaleLowerCase();
+              if (!normalized || normalized === "all projects") {
+                setSelected("");
+                return;
+              }
+              if (normalized === "no project") {
+                setSelected("standalone");
+                return;
+              }
+              const match = active.find(
+                (project) =>
+                  projectPickerLabel(project, active).toLocaleLowerCase() ===
+                  normalized,
+              );
+              setSelected(match?.id ?? "");
+            }}
+            />
+            <datalist id="task-project-filter-options">
+              <option value="All projects" />
+              <option value="No project" />
+              {active.map((project) => (
+                <option key={project.id} value={projectPickerLabel(project, active)} />
+              ))}
+            </datalist>
+          </label>
         }
       />
       <details
@@ -332,6 +376,7 @@ function QuestViews({
   milestones?: Milestone[];
 }) {
   const [view, setView] = useState<WorkspaceView>("board");
+  const [readyOnly, setReadyOnly] = useState(false);
   const milestoneTitleCounts = titleCounts(
     milestones.length
       ? milestones
@@ -352,14 +397,20 @@ function QuestViews({
     </>
   );
 
-  const content = !quests.length ? (
+  const visibleQuests = readyOnly
+    ? quests.filter((quest) =>
+        (quest.status === "ready" || quest.status === "in_progress") &&
+        !quest.blockedReason && !quest.prerequisiteBlocked,
+      )
+    : quests;
+  const content = !visibleQuests.length ? (
     <div className="workspace-empty">
       <h2>No tasks yet</h2>
       <p>Create a task when you’re ready.</p>
     </div>
   ) : view === "list" ? (
     <ul className="workspace-list">
-      {quests.map((quest) => (
+      {visibleQuests.map((quest) => (
         <li key={quest.id}>
           <QuestCard
             quest={quest}
@@ -375,7 +426,7 @@ function QuestViews({
       lanes={QUEST_STATUSES.map((id) => ({
         id,
         label: workspaceLabel(id),
-        items: quests.filter((quest) => quest.status === id),
+        items: visibleQuests.filter((quest) => quest.status === id),
       }))}
       renderCard={(quest) => (
         <QuestCard
@@ -389,7 +440,13 @@ function QuestViews({
 
   return (
     <>
-      <div className="workspace-toolbar">{controls}</div>
+      <div className="workspace-toolbar">
+        {controls}
+        <label className="workspace-inline-toggle">
+          <input type="checkbox" checked={readyOnly} onChange={(event) => setReadyOnly(event.currentTarget.checked)} />
+          Ready to start
+        </label>
+      </div>
       {content}
     </>
   );
@@ -763,6 +820,18 @@ export function ProjectPage({
         </p>
       </section>
       <ProjectResume view={view} />
+      <section className="workspace-panel project-next-actions" aria-labelledby="project-next-heading">
+        <h2 id="project-next-heading">Next actions</h2>
+        <div className="workspace-next-grid">
+          {milestones.find((milestone) => !milestone.completedAt) && (
+            <Link href={`#milestone-${milestones.find((milestone) => !milestone.completedAt)!.id}`}>
+              Next milestone: {milestones.find((milestone) => !milestone.completedAt)!.title}
+            </Link>
+          )}
+          {view.nextQuest && <Link href={`/tasks/${view.nextQuest.id}`}>Next task: {view.nextQuest.title}</Link>}
+          {!view.nextQuest && !milestones.find((milestone) => !milestone.completedAt) && <span>No unfinished next action.</span>}
+        </div>
+      </section>
       <nav className="workspace-section-links" aria-label="Project sections">
         <a href="#project-tasks">Tasks</a>
         <a href="#project-quests">Quests</a>
@@ -827,6 +896,7 @@ export function ProjectPage({
       <MilestonePanel
         project={project}
         milestones={milestones}
+        quests={quests}
         milestoneProgress={view.milestoneProgress}
         completionTrails={view.completionTrails}
       />
@@ -848,7 +918,7 @@ export function ProjectPage({
             </button>
           )}
         </div>
-        <QuestViews quests={quests} milestones={milestones} />
+        <QuestViews quests={quests} projects={[project]} milestones={milestones} />
       </section>
       <section
         className="workspace-panel"
@@ -935,11 +1005,13 @@ function titleCounts(items: Array<{ id: string; title: string }>) {
 function MilestonePanel({
   project,
   milestones,
+  quests,
   milestoneProgress,
   completionTrails,
 }: {
   project: Project;
   milestones: Milestone[];
+  quests: Quest[];
   milestoneProgress: ProjectOverview["milestoneProgress"];
   completionTrails?: ProjectOverview["completionTrails"];
 }) {
@@ -949,6 +1021,7 @@ function MilestonePanel({
     milestone?: Milestone;
     opener: HTMLElement;
   } | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
   const close = useCallback(() => setEdit(null), []);
   const endpoint = `/api/projects/${project.id}/milestones`;
   const archived = project.state === "archived";
@@ -971,7 +1044,10 @@ function MilestonePanel({
           <button
             className="secondary-button"
             type="button"
-            onClick={(event) => setEdit({ opener: event.currentTarget })}
+            onClick={(event) => {
+              setDraftTitle("");
+              setEdit({ opener: event.currentTarget });
+            }}
           >
             Add milestone
           </button>
@@ -982,6 +1058,7 @@ function MilestonePanel({
         {milestones.map((milestone) => (
           <li
             className="workspace-milestone"
+            id={`milestone-${milestone.id}`}
             data-completed={milestone.completedAt ? "true" : undefined}
             key={milestone.id}
           >
@@ -1011,9 +1088,10 @@ function MilestonePanel({
               <button
                 className="secondary-button"
                 type="button"
-                onClick={(event) =>
+                onClick={(event) => {
+                  setDraftTitle(milestone.title);
                   setEdit({ milestone, opener: event.currentTarget })
-                }
+                }}
               >
                 Edit<span className="sr-only"> {milestone.title}</span>
               </button>
@@ -1056,11 +1134,17 @@ function MilestonePanel({
             }
           }}
         >
+          <p className="workspace-form-note">
+            Position preview: {current ? `before ${milestones.find((item) => item.position > current.position)?.title ?? "the end"}` : `after ${milestones.at(-1)?.title ?? "the project start"}`}.
+            {current && ` ${quests.filter((quest) => quest.milestoneId === current.id).length} linked task${quests.filter((quest) => quest.milestoneId === current.id).length === 1 ? "" : "s"} will keep this milestone.`}
+            {draftTitle.trim() && milestones.some((item) => item.id !== current?.id && item.title.toLocaleLowerCase() === draftTitle.trim().toLocaleLowerCase()) && " Another milestone in this project has this title."}
+          </p>
           <label>
             Milestone title
             <input
               name="title"
-              defaultValue={current?.title}
+              value={draftTitle}
+              onChange={(event) => setDraftTitle(event.currentTarget.value)}
               required
               maxLength={200}
             />
@@ -1375,6 +1459,7 @@ export function QuestPage({
         candidates={prerequisiteChoices}
         editable={project?.state !== "archived" && !archivedTask}
       />
+      <TaskDependencySummary quest={quest} />
       <OfflineSnapshotControls kind="quest" id={quest.id} />
       {children}
       {edit && (
@@ -1386,6 +1471,28 @@ export function QuestPage({
         />
       )}
     </div>
+  );
+}
+
+function TaskDependencySummary({ quest }: { quest: Quest }) {
+  const unresolved = quest.prerequisites.find(
+    (item) => item.prerequisiteStatus !== "done" && !item.prerequisiteArchived,
+  );
+  return (
+    <section className="workspace-panel" aria-labelledby="task-dependency-summary">
+      <h2 id="task-dependency-summary">Dependency summary</h2>
+      {unresolved ? (
+        <p className="workspace-blocker">
+          First unresolved prerequisite: <Link href={`/tasks/${unresolved.prerequisiteQuestId}`}>{unresolved.prerequisiteTitle}</Link>
+        </p>
+      ) : (
+        <p>No unresolved prerequisites.</p>
+      )}
+      <h3>What this unblocks</h3>
+      <p className="workspace-subtitle">
+        Dependent tasks appear here when they are linked to this task. Completing this task will make any waiting dependents actionable.
+      </p>
+    </section>
   );
 }
 
