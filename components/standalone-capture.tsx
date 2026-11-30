@@ -113,6 +113,11 @@ export function StandaloneCapture({
   const [shareTitle, setShareTitle] = useState("");
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [shareSelectedText, setShareSelectedText] = useState("");
+  const [lastShareAttempt, setLastShareAttempt] = useState<Date | null>(null);
+  const [duplicateShare, setDuplicateShare] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
   const [showContext, setShowContext] = useState(false);
   const [selection, setSelection] = useState<[number, number]>([0, 0]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -133,6 +138,35 @@ export function StandaloneCapture({
     useState<CaptureOutboxRecord | null>(null);
   const { captureSyncResult, syncQueuedCaptures } = useCamp();
   const offlineShell = useOfflineShellReady();
+
+  useEffect(() => {
+    if (!sharedFromAndroid || !shareUrl) return;
+    const controller = new AbortController();
+    void fetch(`/api/library?q=${encodeURIComponent(shareUrl)}`, {
+      signal: controller.signal,
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then(
+        (
+          result: {
+            items?: Array<{
+              id: string;
+              title: string;
+              originalUrl?: string | null;
+            }>;
+          } | null,
+        ) => {
+          const match = result?.items?.find(
+            (item) => item.originalUrl === shareUrl,
+          );
+          setDuplicateShare(
+            match ? { id: match.id, title: match.title } : null,
+          );
+        },
+      )
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [shareUrl, sharedFromAndroid]);
 
   const ordinary = !sharedFromAndroid && !initialReview && !initialTask;
   const taskMode = initialTask;
@@ -458,6 +492,7 @@ export function StandaloneCapture({
   async function retryQueuedCapture() {
     if (!conflict || saving) return;
     setSaving(true);
+    if (sharedFromAndroid) setLastShareAttempt(new Date());
     setError(null);
     setStatus("Retrying queued capture…");
     try {
@@ -506,6 +541,20 @@ export function StandaloneCapture({
       ...current,
       text: current.text.replace(shareUrl, clean),
     }));
+  }
+
+  function appendShareContext() {
+    if (!duplicateShare) return;
+    const addition = shareSelectedText.trim();
+    if (!addition) return;
+    setDraft((current) => ({
+      ...current,
+      context: current.context.trim()
+        ? `${current.context.trim()}\n${addition}`
+        : addition,
+    }));
+    setShowContext(true);
+    setDuplicateShare(null);
   }
 
   async function retryQueuedTask() {
@@ -762,6 +811,24 @@ export function StandaloneCapture({
                 Strip tracking parameters
               </button>
             )}
+            {duplicateShare && (
+              <div className="standalone-share-duplicate">
+                <strong>Already saved</strong>
+                <span>{duplicateShare.title}</span>
+                <Link
+                  href={`/library/${encodeURIComponent(duplicateShare.id)}`}
+                >
+                  Open existing
+                </Link>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={appendShareContext}
+                >
+                  Append new context
+                </button>
+              </div>
+            )}
           </aside>
         )}
         <form className="capture-form" onSubmit={save}>
@@ -930,12 +997,12 @@ export function StandaloneCapture({
             }
           >
             <span role="status">{status}</span>
-            {sharedFromAndroid &&
-              outbox.some((record) => record.requestId === requestKey) && (
-                <small className="form-note">
-                  Last sync attempt: not yet · retry when Momentum reconnects.
-                </small>
-              )}
+            {sharedFromAndroid && lastShareAttempt && (
+              <small className="form-note">
+                Last sync attempt: {lastShareAttempt.toLocaleTimeString()} ·
+                next retry when Momentum reconnects.
+              </small>
+            )}
             {status && (
               <>
                 {savedCapture && (

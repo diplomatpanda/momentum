@@ -1176,6 +1176,17 @@ dialog.dialog.compact-capture-dialog[data-visual-viewport] {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
+.standalone-share-duplicate {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.standalone-share-duplicate a,
+.standalone-share-duplicate button {
+  width: fit-content;
+}
 .standalone-capture-status {
   display: grid;
   gap: 8px;

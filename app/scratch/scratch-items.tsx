@@ -38,10 +38,12 @@ export function ScratchItems({
   items,
   total,
   hasMore,
+  nextCursor,
 }: {
   items: ScratchItem[];
   total: number;
   hasMore: boolean;
+  nextCursor: string | null;
 }) {
   const busy = useRef(new Set<string>());
   const [pending, setPending] = useState<Record<string, boolean>>({});
@@ -54,7 +56,10 @@ export function ScratchItems({
   const [loaded, setLoaded] = useState(items);
   const [pageTotal, setPageTotal] = useState(total);
   const [pageHasMore, setPageHasMore] = useState(hasMore);
+  const [cursor, setCursor] = useState<string | null>(nextCursor);
   const [loadingPage, setLoadingPage] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [bulkSummary, setBulkSummary] = useState<string[]>([]);
   const link = useRef<HTMLAnchorElement>(null);
   const removedFocus = useRef<HTMLElement | null>(null);
 
@@ -77,6 +82,7 @@ export function ScratchItems({
       setLoaded(items);
       setPageTotal(total);
       setPageHasMore(hasMore);
+      setCursor(nextCursor);
       return;
     }
     const controller = new AbortController();
@@ -93,12 +99,14 @@ export function ScratchItems({
             items: ScratchItem[];
             total: number;
             hasMore: boolean;
+            nextCursor: string | null;
           };
         })
         .then((result) => {
           setLoaded(result.items);
           setPageTotal(result.total);
           setPageHasMore(result.hasMore);
+          setCursor(result.nextCursor);
         })
         .catch((error) => {
           if (error?.name !== "AbortError")
@@ -113,7 +121,7 @@ export function ScratchItems({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, sort, items, total, hasMore]);
+  }, [query, sort, items, total, hasMore, nextCursor]);
 
   async function loadMore() {
     if (loadingPage || !pageHasMore) return;
@@ -121,20 +129,22 @@ export function ScratchItems({
     try {
       const params = new URLSearchParams({
         limit: "25",
-        offset: String(loaded.length),
         q: normalizedQuery,
         sort,
       });
+      if (cursor) params.set("after", cursor);
       const response = await fetch(`/api/library/scratch?${params}`);
       if (!response.ok) throw new Error("Could not load more Scratch items.");
       const result = (await response.json()) as {
         items: ScratchItem[];
         total: number;
         hasMore: boolean;
+        nextCursor: string | null;
       };
       setLoaded((current) => [...current, ...result.items]);
       setPageTotal(result.total);
       setPageHasMore(result.hasMore);
+      setCursor(result.nextCursor);
     } catch (failure) {
       setErrors((current) => ({
         ...current,
@@ -157,9 +167,9 @@ export function ScratchItems({
   async function update(
     item: ScratchItem,
     action: Action,
-    control: HTMLButtonElement,
+    control?: HTMLButtonElement,
   ) {
-    if (busy.current.has(item.id)) return;
+    if (busy.current.has(item.id)) return false;
     busy.current.add(item.id);
     setPending((current) => ({ ...current, [item.id]: true }));
     setErrors((current) => ({ ...current, [item.id]: "" }));
@@ -184,7 +194,7 @@ export function ScratchItems({
       if (!response.ok || typeof id !== "string")
         throw new Error(result?.error || "Could not update this Scratch item.");
 
-      if (control.closest("li")?.contains(document.activeElement))
+      if (control?.closest("li")?.contains(document.activeElement))
         removedFocus.current = control;
       const archivedVersion = deleting ? result?.item?.version : undefined;
       const conversionVersion = deleting ? undefined : result?.sourceVersion;
@@ -203,6 +213,7 @@ export function ScratchItems({
         conversionVersion,
       });
       notifyLibraryCardsChanged();
+      return true;
     } catch (failure) {
       setErrors((current) => ({
         ...current,
@@ -211,6 +222,7 @@ export function ScratchItems({
             ? failure.message
             : "Could not update this Scratch item. Try again.",
       }));
+      return false;
     } finally {
       busy.current.delete(item.id);
       setPending((current) => {
@@ -219,6 +231,18 @@ export function ScratchItems({
         return next;
       });
     }
+  }
+
+  async function convertSelected(action: Exclude<Action, "delete">) {
+    const batch = currentItems.filter((item) => selected.has(item.id));
+    if (!batch.length) return;
+    const results: string[] = [];
+    for (const item of batch) {
+      const ok = await update(item, action);
+      results.push(`${item.title}: ${ok ? "converted" : "failed"}`);
+    }
+    setSelected(new Set());
+    setBulkSummary(results);
   }
 
   async function undoDelete() {
@@ -298,6 +322,54 @@ export function ScratchItems({
         {pageTotal} {pageTotal === 1 ? "item" : "items"}
         {normalizedQuery ? ` matching “${query.trim()}”` : ""}
       </p>
+      {selected.size > 0 && (
+        <div
+          className={styles.bulk}
+          role="toolbar"
+          aria-label="Bulk Scratch actions"
+        >
+          <strong>{selected.size} selected</strong>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => void convertSelected("task")}
+          >
+            Task
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => void convertSelected("note")}
+          >
+            Note
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => void convertSelected("review")}
+          >
+            Review
+          </button>
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => setSelected(new Set())}
+          >
+            Clear selection
+          </button>
+        </div>
+      )}
+      {bulkSummary.length > 0 && (
+        <ul
+          className={styles.bulkSummary}
+          role="status"
+          aria-label="Bulk conversion results"
+        >
+          {bulkSummary.map((result) => (
+            <li key={result}>{result}</li>
+          ))}
+        </ul>
+      )}
       <div role="status" className={latest ? styles.receipt : undefined}>
         {latest && (
           <>
@@ -328,6 +400,21 @@ export function ScratchItems({
         <ul className={styles.list} role="list">
           {visible.map((item) => (
             <li key={item.id} id={`scratch-${item.id}`} className={styles.item}>
+              <label className={styles.selectItem}>
+                <input
+                  type="checkbox"
+                  checked={selected.has(item.id)}
+                  onChange={(event) =>
+                    setSelected((current) => {
+                      const next = new Set(current);
+                      if (event.currentTarget.checked) next.add(item.id);
+                      else next.delete(item.id);
+                      return next;
+                    })
+                  }
+                />
+                <span className="sr-only">Select {item.title}</span>
+              </label>
               <Link
                 id={`scratch-title-${item.id}`}
                 href={`/library/${item.id}`}

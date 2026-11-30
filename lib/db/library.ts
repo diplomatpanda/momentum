@@ -283,28 +283,34 @@ export function listScratchItems(
 export async function listScratchPage(
   options: {
     query?: string;
-    offset?: number;
     limit?: number;
     sort?: "newest" | "oldest";
+    after?: { capturedAt: string; id: string };
   } = {},
 ) {
   const { db } = getDb();
   const limit = Math.min(Math.max(options.limit ?? 25, 1), 100);
-  const offset = Math.max(options.offset ?? 0, 0);
   const { conditions } = libraryMatch({
     statusFilter: "active",
     tag: scratchTag,
     query: options.query,
   });
+  const cursor = options.after
+    ? options.sort === "oldest"
+      ? sql`(${contentItems.capturedAt} > ${options.after.capturedAt}::timestamptz OR (${contentItems.capturedAt} = ${options.after.capturedAt}::timestamptz AND ${contentItems.id} < ${options.after.id}::uuid))`
+      : sql`(${contentItems.capturedAt} < ${options.after.capturedAt}::timestamptz OR (${contentItems.capturedAt} = ${options.after.capturedAt}::timestamptz AND ${contentItems.id} > ${options.after.id}::uuid))`
+    : undefined;
+  const pageConditions = [...conditions, cursor];
   const rows = await db
     .select({
       id: contentItems.id,
       title: contentItems.title,
       context: contentItems.userComment,
       version: contentItems.version,
+      capturedAt: contentItems.capturedAt,
     })
     .from(contentItems)
-    .where(and(eq(contentItems.ownerKey, "local"), ...conditions))
+    .where(and(eq(contentItems.ownerKey, "local"), ...pageConditions))
     .orderBy(
       options.sort === "oldest"
         ? contentItems.capturedAt
@@ -313,10 +319,19 @@ export async function listScratchPage(
         ? contentItems.id
         : sql`${contentItems.id} DESC`,
     )
-    .limit(limit + 1)
-    .offset(offset);
+    .limit(limit + 1);
   const total = await db.$count(contentItems, and(...conditions));
-  return { items: rows.slice(0, limit), total, hasMore: rows.length > limit };
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    items: page,
+    total,
+    hasMore: rows.length > limit,
+    nextCursor:
+      rows.length > limit && last
+        ? `${new Date(last.capturedAt).toISOString()}|${last.id}`
+        : null,
+  };
 }
 
 /** Search with database-side ranking and a small look-ahead for the cap flag. */
