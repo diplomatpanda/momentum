@@ -563,6 +563,9 @@ export function LibraryScreen({
   reviewResumeId,
   onRestoreLibraryCard,
   restoreLibraryCardPending = false,
+  cardsMode = "compact",
+  selectedCardIds = [],
+  onToggleCard,
 }: {
   onOpenItem?: (item: LibraryItem) => void;
   onOpenLibraryCard?: (item: LibraryCard) => void;
@@ -581,6 +584,9 @@ export function LibraryScreen({
   reviewResumeId?: string | null;
   onRestoreLibraryCard?: (card: LibraryCard) => void;
   restoreLibraryCardPending?: boolean;
+  cardsMode?: "compact" | "preview";
+  selectedCardIds?: string[];
+  onToggleCard?: (id: string) => void;
   capturesLoading?: boolean;
   capturesError?: string | null;
   onRetry?: () => void;
@@ -694,7 +700,6 @@ export function LibraryScreen({
           <nav aria-label="More Library destinations">
             <Link href="/collections">Collections</Link>
             <Link href="/library/memories">Memories</Link>
-            <Link href="/library/vault">Obsidian originals</Link>
             <Link href="/library/relations">Unresolved note links</Link>
             <Link href="/library?view=people#next-action-title">
               Follow-ups
@@ -763,9 +768,7 @@ export function LibraryScreen({
       )}
       {tab !== "Discover" && tab !== "People" && (
         <div
-          className={
-            realOnly ? "library-grid saved-library-grid" : "library-grid"
-          }
+          className={`${realOnly ? "library-grid saved-library-grid" : "library-grid"} library-grid-${cardsMode}`}
           id="library-panel"
           role="tabpanel"
           aria-labelledby={`library-tab-${tab}`}
@@ -898,6 +901,17 @@ export function LibraryScreen({
                 card.searchSnippet ?? readableLibraryExcerpt(card.excerpt, 360);
               return (
                 <article className="library-card-row" key={card.id}>
+                  {onToggleCard && (
+                    <label className="library-card-select">
+                      <input
+                        type="checkbox"
+                        checked={selectedCardIds.includes(card.id)}
+                        onChange={() => onToggleCard(card.id)}
+                        aria-label={`Select ${card.title}`}
+                      />
+                      <span>Select</span>
+                    </label>
+                  )}
                   <Link
                     className="library-card library-card-compact"
                     href={`/library/${encodeURIComponent(card.id)}`}
