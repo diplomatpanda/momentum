@@ -38,6 +38,7 @@ export async function GET(request: Request) {
   try {
     const targets = await lookupPeopleTargets({
       kind: rawKind as PeopleTargetKind,
+      notesOnly: params.get("notesOnly") === "1",
       query,
       ids: rawIds,
       limit,

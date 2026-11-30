@@ -224,6 +224,14 @@ export function PeopleFollowUpPanel() {
                   type="button"
                   className="secondary-button"
                   disabled={pendingId !== null || !dates[row.id]}
+                  onClick={() => void act(row, "snooze")}
+                >
+                  Snooze
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={pendingId !== null || !dates[row.id]}
                   onClick={() => void act(row, "reschedule")}
                 >
                   Reschedule

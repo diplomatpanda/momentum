@@ -310,7 +310,9 @@ test("recovers a failed canonical target picker", async ({ page, request }) => {
     .locator(".people-card")
     .filter({ hasText: `M25 picker person ${suffix}` });
   await expect(card).toBeVisible();
-  await page.route("**/api/projects", (route) => route.abort("failed"));
+  await page.route("**/api/people/targets?**", (route) =>
+    route.abort("failed"),
+  );
   await card
     .getByRole("button", { name: "Interactions and related work" })
     .click();
@@ -319,7 +321,7 @@ test("recovers a failed canonical target picker", async ({ page, request }) => {
       .getByRole("alert")
       .filter({ hasText: "Canonical targets could not be loaded." }),
   ).toBeVisible();
-  await page.unroute("**/api/projects");
+  await page.unroute("**/api/people/targets?**");
   await card.getByRole("button", { name: "Retry target list" }).click();
   await expect(
     card.getByRole("button", { name: "Retry target list" }),

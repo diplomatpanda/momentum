@@ -43,11 +43,13 @@ export async function lookupPeopleTargets({
   query = "",
   ids = [],
   limit = 30,
+  notesOnly = false,
 }: {
   kind: PeopleTargetKind;
   query?: string;
   ids?: string[];
   limit?: number;
+  notesOnly?: boolean;
 }): Promise<PeopleTarget[]> {
   const sql = getDb().sql;
   const needle = query.trim();
@@ -61,6 +63,7 @@ export async function lookupPeopleTargets({
         left(coalesce(nullif(trim(user_comment), ''), nullif(trim(body), ''), ''), 240) AS excerpt
       FROM content_items
       WHERE owner_key='local'
+        AND (${!notesOnly} OR kind='Note')
         AND (
           ${selectedIds.length ? sql`id = ANY(${sql.array(selectedIds, 2950)}::uuid[])` : sql`false`}
           OR ${

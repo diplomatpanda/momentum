@@ -1058,13 +1058,11 @@ function PersonDetailPanel({
                           {form.draft.sourceItemVersion ?? "?"}
                         </option>
                       )}
-                    {sources
-                      .filter((source) => source.kind === "Note")
-                      .map((source) => (
-                        <option key={source.id} value={source.id}>
-                          {source.title} · v{source.version ?? 1}
-                        </option>
-                      ))}
+                    {sources.map((source) => (
+                      <option key={source.id} value={source.id}>
+                        {source.title} · v{source.version ?? 1}
+                      </option>
+                    ))}
                   </select>
                   <div className="people-actions">
                     <button
@@ -1299,7 +1297,11 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
   );
 
   const fetchSourceOptions = useCallback(async (ids: string[] = []) => {
-    const params = new URLSearchParams({ kind: "library", limit: "30" });
+    const params = new URLSearchParams({
+      kind: "library",
+      limit: "30",
+      notesOnly: "1",
+    });
     if (ids.length)
       params.set("ids", [...new Set(ids.filter(Boolean))].join(","));
     const response = await fetch(`/api/people/targets?${params}`, {
