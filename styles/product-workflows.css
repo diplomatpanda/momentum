@@ -155,7 +155,7 @@
   cursor: pointer;
 }
 .product-workflow-shell .primary-button {
-  color: #fff;
+  color: #21172f;
   background: var(--plum);
   border: 1px solid var(--plum);
 }
@@ -165,7 +165,7 @@
   background: var(--surface);
   border: 1px solid var(--line);
 }
-.choice.selected {
+.product-workflow-shell .choice.selected {
   color: var(--ink);
   border-color: var(--plum);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--plum), transparent 70%);
