@@ -7,7 +7,7 @@ test.describe("workspace shell navigation", () => {
       ["/movement/review", "Movement / Review"],
       ["/collections", "Collections"],
       ["/library/memories", "Library / Memories"],
-      ["/library/vault", "Library / Originals"],
+      ["/library/vault", "Library"],
       ["/runs", "Runs"],
     ] as const;
 

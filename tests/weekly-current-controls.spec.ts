@@ -415,9 +415,9 @@ test("keeps the weekly task form open for same-week repeating creates", async ({
   await dialog
     .getByRole("button", { name: "Create task", exact: true })
     .click();
-  await expect(dialog.getByRole("status")).toContainText(
-    "Task added to this week",
-  );
+  await expect(
+    dialog.getByRole("status").filter({ hasText: /Task added to this week/ }),
+  ).toBeVisible();
   await expect(dialog).toBeVisible();
   await expect(title).toHaveValue("");
   await expect(title).toBeFocused();

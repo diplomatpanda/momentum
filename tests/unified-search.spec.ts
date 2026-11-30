@@ -433,15 +433,17 @@ test("search keeps project results on a Library failure and retries", async ({
     const opener = page.getByRole("button", { name: "More", exact: true });
     const search = await openSearch(page);
     await search.locator("#search-input").fill(title);
-    await expect(search.getByRole("alert")).toContainText(
-      /Library.*unavailable/i,
-    );
+    await expect(
+      search.getByText("Library results could not be loaded.", { exact: true }),
+    ).toBeVisible();
     await expect(
       search.getByRole("link", { name: new RegExp(title + ".*Project") }),
     ).toBeVisible();
     unavailable = false;
     await search.getByRole("button", { name: /retry/i }).click();
-    await expect(search.getByRole("alert")).toHaveCount(0);
+    await expect(
+      search.getByText("Library results could not be loaded.", { exact: true }),
+    ).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(opener).toBeFocused();
   } finally {

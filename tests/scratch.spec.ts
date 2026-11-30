@@ -65,7 +65,7 @@ test("lists Scratch captures and existing tagged items using their Library recor
       candidate.request().method() === "POST" &&
       new URL(candidate.url()).pathname === "/api/library",
   );
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog.getByRole("button", { name: /Save to Scratch/i }).click();
   const saved = await pending;
   expect(saved.status()).toBe(201);
   const { item } = await saved.json();
@@ -169,7 +169,7 @@ test("converts Scratch items into linked Tasks, Notes, and Review entries", asyn
       "Task",
       "Note",
       "Review",
-      "Delete",
+      "Archive",
     ]);
     const button = row.getByRole("button", { name: target, exact: true });
     const conversion = page.waitForResponse(
@@ -249,7 +249,7 @@ test("deletes a current Scratch capture and restores it from Archived", async ({
   const path = `/api/library/${item.id}`;
   await page.goto("/scratch");
   const row = page.locator(`#scratch-${item.id}`);
-  const remove = row.getByRole("button", { name: "Delete", exact: true });
+  const remove = row.getByRole("button", { name: "Archive", exact: true });
   const changed = await request.patch(path, {
     data: {
       version: item.version,
@@ -341,7 +341,7 @@ test("keeps an older submitted draft from creating a duplicate Scratch item", as
   await expect(dialog.getByLabel("Context (optional)")).toHaveValue(
     "Older draft context",
   );
-  const save = dialog.getByRole("button", { name: "Save", exact: true });
+  const save = dialog.getByRole("button", { name: /Save to Scratch/i });
   await save.click();
   await expect(dialog.getByRole("alert")).toContainText(
     "This draft was already submitted.",
