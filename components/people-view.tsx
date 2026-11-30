@@ -14,7 +14,6 @@ import type {
   FollowUpListRow,
   FollowUpListView,
 } from "../lib/db/people-follow-ups";
-import { readLibrary, type Capture } from "./camp";
 import { PeopleFollowUpPanel as FollowUpPanel } from "./people-follow-up-panel";
 
 type ContactChannel = { kind: string; value: string; label?: string };
@@ -60,6 +59,9 @@ type RelationshipGroups = {
 type TargetOption = {
   id: string;
   title: string;
+  kind?: string;
+  version?: number;
+  excerpt?: string;
   unavailableReason?: string;
 };
 type LinkRequest = {
@@ -502,6 +504,7 @@ function PersonDetailPanel({
   onRetryDraft,
   onLinkKindChange,
   onLinkTargetChange,
+  onTargetSearch,
   onLink,
   onRetryTargets,
   onRemoveRequest,
@@ -510,7 +513,7 @@ function PersonDetailPanel({
 }: {
   person: Person;
   detail: PersonDetail;
-  sources: Capture[];
+  sources: TargetOption[];
   targets: Record<"library" | "project" | "quest", TargetOption[]>;
   targetsError: string | null;
   onStartCreate: (opener: HTMLButtonElement) => void;
@@ -530,6 +533,7 @@ function PersonDetailPanel({
   onRetryDraft: () => void;
   onLinkKindChange: (kind: "library" | "project" | "quest") => void;
   onLinkTargetChange: (targetId: string) => void;
+  onTargetSearch: (kind: PersonDetail["linkKind"], query: string) => void;
   onLink: () => void;
   onRetryTargets: () => void;
   onRemoveRequest: (relationship: RelatedWork) => void;
@@ -538,8 +542,12 @@ function PersonDetailPanel({
 }) {
   const form = detail.form;
   const [targetQuery, setTargetQuery] = useState("");
-  const options = targets[detail.linkKind].filter((option) =>
-    !targetQuery.trim() || option.title.toLocaleLowerCase().includes(targetQuery.trim().toLocaleLowerCase()),
+  const options = targets[detail.linkKind].filter(
+    (option) =>
+      !targetQuery.trim() ||
+      option.title
+        .toLocaleLowerCase()
+        .includes(targetQuery.trim().toLocaleLowerCase()),
   );
   const [followUpDates, setFollowUpDates] = useState<Record<string, string>>(
     {},
@@ -980,13 +988,17 @@ function PersonDetailPanel({
                 <label htmlFor={`relationship-target-${person.id}`}>
                   Canonical target
                 </label>
-              <input
-                type="search"
-                value={targetQuery}
-                placeholder="Search targets by title"
-                onChange={(event) => setTargetQuery(event.target.value)}
-                aria-label="Search canonical targets"
-              />
+                <input
+                  type="search"
+                  value={targetQuery}
+                  placeholder="Search targets by title"
+                  onChange={(event) => {
+                    const query = event.target.value;
+                    setTargetQuery(query);
+                    onTargetSearch(detail.linkKind, query);
+                  }}
+                  aria-label="Search canonical targets"
+                />
                 <select
                   id={`relationship-target-${person.id}`}
                   value={detail.linkTargetId}
@@ -1424,7 +1436,7 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [expandedPersonId, setExpandedPersonId] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, PersonDetail>>({});
-  const [sources, setSources] = useState<Capture[]>([]);
+  const [sources, setSources] = useState<TargetOption[]>([]);
   const [targets, setTargets] = useState<
     Record<"library" | "project" | "quest", TargetOption[]>
   >({ library: [], project: [], quest: [] });
@@ -1477,53 +1489,88 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
     [],
   );
 
+  const fetchTargetOptions = useCallback(
+    async (
+      kind: "library" | "project" | "quest",
+      query = "",
+      ids: string[] = [],
+    ) => {
+      const params = new URLSearchParams({ kind, limit: "30" });
+      if (query.trim()) params.set("q", query.trim());
+      if (ids.length) params.set("ids", ids.join(","));
+      const response = await fetch(`/api/people/targets?${params}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Canonical targets unavailable.");
+      return ((await response.json()) as { targets: TargetOption[] }).targets;
+    },
+    [],
+  );
+
   const loadTargets = useCallback(async () => {
     const sequence = ++targetLoadSequence.current;
     try {
-      const [library, archivedLibrary, workspaceResponse] = await Promise.all([
-        readLibrary(),
-        readLibrary("", "archived"),
-        fetch("/api/projects", { cache: "no-store" }),
+      const [library, project, quest] = await Promise.all([
+        fetchTargetOptions("library"),
+        fetchTargetOptions("project"),
+        fetchTargetOptions("quest"),
       ]);
-      if (!workspaceResponse.ok)
-        throw new Error("Workspace targets unavailable.");
-      const workspace = (await workspaceResponse.json()) as {
-        projects: Array<{ id: string; name: string; state?: string }>;
-        quests: Array<{ id: string; title: string; projectId?: string | null }>;
-      };
       if (sequence !== targetLoadSequence.current) return;
-      const projectStates = new Map(
-        workspace.projects.map((project) => [project.id, project.state]),
-      );
-      setSources([...library, ...archivedLibrary]);
-      setTargets({
-        library: library.map((item) => ({
-          id: item.id,
-          title: item.title ?? item.text.slice(0, 80),
-        })),
-        project: workspace.projects.map((project) => ({
-          id: project.id,
-          title: project.name,
-          ...(project.state === "archived"
-            ? { unavailableReason: "Archived" }
-            : {}),
-        })),
-        quest: workspace.quests.map((quest) => ({
-          id: quest.id,
-          title: quest.title,
-          ...(quest.projectId &&
-          projectStates.get(quest.projectId) === "archived"
-            ? { unavailableReason: "Archived" }
-            : {}),
-        })),
-      });
+      setSources(library);
+      setTargets({ library, project, quest });
       setTargetsLoaded(true);
       setTargetsError(null);
     } catch {
       if (sequence !== targetLoadSequence.current) return;
       setTargetsError("Canonical targets could not be loaded.");
     }
-  }, []);
+  }, [fetchTargetOptions]);
+
+  const searchTargets = useCallback(
+    async (kind: "library" | "project" | "quest", query: string) => {
+      const sequence = ++targetLoadSequence.current;
+      try {
+        const results = await fetchTargetOptions(kind, query);
+        if (sequence !== targetLoadSequence.current) return;
+        setTargets((current) => ({ ...current, [kind]: results }));
+        if (kind === "library") setSources(results);
+        setTargetsError(null);
+      } catch {
+        if (sequence === targetLoadSequence.current)
+          setTargetsError("Canonical targets could not be loaded.");
+      }
+    },
+    [fetchTargetOptions],
+  );
+
+  const hydrateTargetIds = useCallback(
+    async (kind: "library" | "project" | "quest", ids: string[]) => {
+      const uniqueIds = [...new Set(ids.filter(Boolean))];
+      if (!uniqueIds.length) return;
+      try {
+        const results = await fetchTargetOptions(kind, "", uniqueIds);
+        setTargets((current) => ({
+          ...current,
+          [kind]: [
+            ...results,
+            ...current[kind].filter(
+              (option) => !results.some((result) => result.id === option.id),
+            ),
+          ],
+        }));
+        if (kind === "library")
+          setSources((current) => [
+            ...results,
+            ...current.filter(
+              (option) => !results.some((result) => result.id === option.id),
+            ),
+          ]);
+      } catch {
+        // A deleted or archived target remains represented by the relationship.
+      }
+    },
+    [fetchTargetOptions],
+  );
 
   const loadPersonDetails = useCallback(
     async (personId: string) => {
@@ -1561,6 +1608,28 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
           interactions: interactionsBody.interactions,
           relationships: relationshipsBody.relationships,
         }));
+        void hydrateTargetIds(
+          "library",
+          interactionsBody.interactions
+            .map((item) => item.sourceItemId)
+            .filter((id): id is string => Boolean(id)),
+        );
+        void Promise.all(
+          (
+            Object.entries(relationshipsBody.relationships) as Array<
+              ["library" | "projects" | "quests", RelatedWork[]]
+            >
+          ).map(([kind, rows]) =>
+            hydrateTargetIds(
+              kind === "projects"
+                ? "project"
+                : kind === "quests"
+                  ? "quest"
+                  : "library",
+              rows.map((row) => row.targetId),
+            ),
+          ),
+        );
         if (!targetsLoaded) void loadTargets();
       } catch {
         if (detailLoadSequence.current[personId] !== sequence) return;
@@ -1571,7 +1640,7 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
         }));
       }
     },
-    [loadTargets, targetsLoaded, updateDetail],
+    [hydrateTargetIds, loadTargets, targetsLoaded, updateDetail],
   );
 
   const toggleDetails = (personId: string) => {
@@ -2415,6 +2484,9 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
                           linkTargetId: targetId,
                           linkRequest: null,
                         }))
+                      }
+                      onTargetSearch={(kind, query) =>
+                        void searchTargets(kind, query)
                       }
                       onLink={() => void linkRelationship(person.id)}
                       onRetryTargets={() => void loadTargets()}
