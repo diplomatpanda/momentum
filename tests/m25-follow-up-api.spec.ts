@@ -69,14 +69,24 @@ test("lists overdue follow-ups and completes with replay and stale conflict", as
     version: item.version,
     expectedFollowUpOn: "2026-11-01",
     expectedSnoozedUntil: null,
+    resultingInteraction: {
+      occurredAt: "2026-11-23T16:00:00.000Z",
+      summary: "Sent the requested update",
+      channel: "email",
+    },
   };
   const completed = await request.patch(
     `/api/people/${owner.id}/interactions/${item.id}/follow-up`,
     { data: payload },
   );
   expect(completed.status()).toBe(200);
-  expect((await completed.json()).followUp.interaction.followUpStatus).toBe(
-    "completed",
+  const completedBody = await completed.json();
+  expect(completedBody.followUp.interaction.followUpStatus).toBe("completed");
+  expect(completedBody.followUp.resultingInteraction).toEqual(
+    expect.objectContaining({
+      summary: "Sent the requested update",
+      channel: "email",
+    }),
   );
   const history = await request.get("/api/people/follow-ups?view=completed");
   expect(history.status()).toBe(200);

@@ -151,3 +151,68 @@ test("status transitions preserve strict date boundaries", () => {
     (error) => code(error) === "invalid-date",
   );
 });
+
+test("completed follow-ups hash and preserve an optional resulting interaction", () => {
+  const completed = transitionFollowUp({
+    current: {
+      ...current,
+      occurredAt: "2026-11-23T12:00:00.000Z",
+      ownerKey: "local",
+    },
+    currentDate: "2026-11-23",
+    completedAt: "2026-11-23T13:00:00.000Z",
+    ownerKey: "local",
+    personId: "person-a",
+    interactionId: "interaction-a",
+    requestId: "request-result",
+    action: "complete",
+    expectedVersion: 4,
+    expectedFollowUpOn: "2026-11-23",
+    expectedSnoozedUntil: null,
+    requestedFollowUpOn: null,
+    requestedSnoozedUntil: null,
+    resultingInteraction: {
+      occurredAt: "2026-11-23T14:00:00.000Z",
+      summary: "Sent the requested update",
+      channel: "email",
+    },
+  });
+  assert.equal(completed.request.resultingInteraction.channel, "email");
+  assert.notEqual(
+    completed.payloadHash,
+    transitionFollowUp({
+      current: {
+        ...current,
+        occurredAt: "2026-11-23T12:00:00.000Z",
+        ownerKey: "local",
+      },
+      currentDate: "2026-11-23",
+      completedAt: "2026-11-23T13:00:00.000Z",
+      ownerKey: "local",
+      personId: "person-a",
+      interactionId: "interaction-a",
+      requestId: "request-result",
+      action: "complete",
+      expectedVersion: 4,
+      expectedFollowUpOn: "2026-11-23",
+      expectedSnoozedUntil: null,
+      requestedFollowUpOn: null,
+      requestedSnoozedUntil: null,
+      resultingInteraction: null,
+    }).payloadHash,
+  );
+  assert.throws(
+    () =>
+      transitionFollowUp({
+        current,
+        currentDate: "2026-11-23",
+        ...request,
+        resultingInteraction: {
+          occurredAt: "2026-11-23T14:00:00.000Z",
+          summary: "Not allowed while snoozing",
+          channel: "note",
+        },
+      }),
+    (error) => code(error) === "invalid-action",
+  );
+});

@@ -112,7 +112,14 @@ test("renders and completes an overdue next action at phone and desktop widths",
       .filter({ hasText: "Follow-up rescheduled." }),
   ).toBeFocused();
   await interactionCard
-    .getByRole("button", { name: "Complete", exact: true })
+    .getByRole("button", { name: "Complete with note", exact: true })
+    .click();
+  await interactionCard.getByLabel("Result channel").fill("email");
+  await interactionCard
+    .getByLabel("Result summary")
+    .fill("Sent the requested update");
+  await interactionCard
+    .getByRole("button", { name: "Complete and save note", exact: true })
     .click();
   await expect(interactionCard).toContainText("Follow-up: Completed");
   await expect(
@@ -121,6 +128,14 @@ test("renders and completes an overdue next action at phone and desktop widths",
   await expect(
     interactionCard.getByRole("button", { name: "Complete", exact: true }),
   ).toHaveCount(0);
+  const resultingInteractions = (
+    await (await request.get(`/api/people/${person.id}/interactions`)).json()
+  ).interactions as Array<{ summary: string }>;
+  expect(
+    resultingInteractions.filter(
+      ({ summary }) => summary === "Sent the requested update",
+    ),
+  ).toHaveLength(1);
   await page.getByRole("button", { name: "Completed" }).click();
   await expect(followUps.getByText(/Completed/).last()).toBeVisible();
   await expect(

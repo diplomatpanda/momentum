@@ -104,6 +104,7 @@ const FOLLOW_UP_KEYS = new Set([
   "expectedSnoozedUntil",
   "until",
   "followUpOn",
+  "resultingInteraction",
 ]);
 const TARGET_KINDS = new Set<RelationshipTargetKind>([
   "library",
@@ -129,7 +130,10 @@ export function parseFollowUpAction(value: unknown) {
     !Object.hasOwn(payload, "expectedFollowUpOn") ||
     !Object.hasOwn(payload, "expectedSnoozedUntil") ||
     (payload.action !== "reschedule" && payload.followUpOn != null) ||
-    (payload.action !== "snooze" && payload.until != null)
+    (payload.action !== "snooze" && payload.until != null) ||
+    (payload.resultingInteraction !== undefined &&
+      payload.resultingInteraction !== null &&
+      payload.action !== "complete")
   )
     return null;
   try {
@@ -146,6 +150,7 @@ export function parseFollowUpAction(value: unknown) {
         payload.action === "reschedule" ? (payload.followUpOn ?? null) : null,
       requestedSnoozedUntil:
         payload.action === "snooze" ? (payload.until ?? null) : null,
+      resultingInteraction: payload.resultingInteraction ?? null,
     });
     return {
       requestId: normalized.requestId,
@@ -155,6 +160,7 @@ export function parseFollowUpAction(value: unknown) {
       action: normalized.action,
       until: normalized.requestedSnoozedUntil,
       followUpOn: normalized.requestedFollowUpOn,
+      resultingInteraction: normalized.resultingInteraction,
     };
   } catch {
     return null;

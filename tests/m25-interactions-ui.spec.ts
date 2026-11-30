@@ -97,6 +97,7 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   await card.getByLabel("Occurred at").fill("2026-11-23T15:00");
   await card.getByLabel("Channel").fill("email");
   await card.getByLabel("Summary").fill("First synthetic interaction");
+  await card.getByLabel("Follow-up date (optional)").fill("2026-12-01");
   await card.getByLabel("Source note (optional)").selectOption(source.id);
   let firstCreate = true;
   await page.route("**/api/people/*/interactions", async (route) => {
@@ -142,6 +143,18 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
       ({ summary }) => summary === "First synthetic interaction",
     ),
   ).toHaveLength(1);
+  await card.getByRole("button", { name: "Add interaction" }).click();
+  await card.getByLabel("Occurred at").fill("2026-11-24T15:00");
+  await card.getByLabel("Channel").fill("email");
+  await card.getByLabel("Summary").fill("First synthetic interaction");
+  await card.getByLabel("Follow-up date (optional)").fill("2026-12-02");
+  await expect(card.getByRole("alert")).toContainText(
+    "same topic. Review it before creating another",
+  );
+  await card
+    .getByRole("button", { name: "Create another follow-up anyway" })
+    .click();
+  await card.getByRole("button", { name: "Cancel", exact: true }).click();
   const interaction = interactions[0];
   await card.getByRole("button", { name: "Edit interaction" }).click();
   await card.getByLabel("Summary").fill("My preserved draft");
