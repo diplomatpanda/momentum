@@ -85,6 +85,9 @@ test(
       );
       const { getLiveMovementDetail, commandLiveMovement, submitLiveMovement } =
         await jiti.import("../lib/db/movement-live.ts");
+      const { getWorkflowPrompt, updateWorkflowPrompt } = await jiti.import(
+        "../lib/db/prompts.ts",
+      );
       const { OPENCODE_GO_HARNESS, OPENCODE_GO_MODEL } =
         await jiti.import("../lib/harness.ts");
       const contextId = randomUUID();
@@ -105,6 +108,18 @@ test(
         await sql`INSERT INTO content_items(id,request_id,kind,title,body,captured_at,created_at,updated_at)
         VALUES(${contextId},${randomUUID()},'Note','Approved source',${context},now(),now(),now()),
         (${privateId},${randomUUID()},'Note','Other source',${contentMarker},now(),now(),now())`;
+        const guidePrompt = await getWorkflowPrompt("movement-guide");
+        const editedGuide = await updateWorkflowPrompt({
+          key: "movement-guide",
+          body: "Edited Guide answer for {{question}}.\n\n{{context}}",
+          version: guidePrompt.version,
+        });
+        const briefingPrompt = await getWorkflowPrompt("movement-briefing");
+        const editedBriefing = await updateWorkflowPrompt({
+          key: "movement-briefing",
+          body: "Edited briefing for {{question}}.\n\n{{context}}",
+          version: briefingPrompt.version,
+        });
         async function preview(mode, input) {
           const response = await movementPost(mode, "preflight")(post(input));
           const body = await response.json();
@@ -150,6 +165,28 @@ test(
           assert.equal(stored.status, "queued");
           assert.equal(stored.model, model);
           assert.deepEqual(stored.scope.items, []);
+          assert.equal(
+            stored.scope.workflowPrompt.key,
+            mode === "guide"
+              ? "movement-guide"
+              : mode === "briefing"
+                ? "movement-briefing"
+                : "movement-coordinator",
+          );
+          if (mode === "guide") {
+            assert.equal(stored.scope.workflowPrompt.body, editedGuide.body);
+            assert.equal(
+              stored.scope.workflowPrompt.version,
+              editedGuide.version,
+            );
+          }
+          if (mode === "briefing") {
+            assert.equal(stored.scope.workflowPrompt.body, editedBriefing.body);
+            assert.equal(
+              stored.scope.workflowPrompt.version,
+              editedBriefing.version,
+            );
+          }
           assert.deepEqual(
             stored.scope.guideSources.map(({ id }) => id),
             [contextId],
@@ -205,6 +242,12 @@ test(
           );
           const revisedDetail = await getLiveMovementDetail(revised.run.id);
           assert.equal(revisedDetail.run.previousRunId, created.run.id);
+          const [revisedScope] =
+            await sql`SELECT scope FROM agent_runs WHERE id=${revised.run.id}`;
+          assert.equal(
+            revisedScope.scope.workflowPrompt.body,
+            editedBriefing.body,
+          );
         }
         const staleInput = make();
         const old = await preview("guide", staleInput);
