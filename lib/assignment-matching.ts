@@ -51,6 +51,7 @@ function words(text: string) {
 export function bestCompanion(
   candidates: Profile[],
   context: { task: string; notes: string; related: string },
+  outcomeScores: ReadonlyMap<string, number> = new Map(),
 ) {
   const task = words(context.task);
   const notes = words(context.notes);
@@ -68,11 +69,16 @@ export function bestCompanion(
       task: terms.filter((term) => task.has(term)).length,
       notes: terms.filter((term) => notes.has(term)).length,
       related: terms.filter((term) => related.has(term)).length,
+      outcomeScore: outcomeScores.get(agent.id) ?? 0,
     };
   });
   // Stable ties follow the candidate order from the database.
   ranked.sort(
-    (a, b) => b.task - a.task || b.notes - a.notes || b.related - a.related,
+    (a, b) =>
+      b.task - a.task ||
+      b.notes - a.notes ||
+      b.related - a.related ||
+      b.outcomeScore - a.outcomeScore,
   );
   return ranked[0]?.agent;
 }

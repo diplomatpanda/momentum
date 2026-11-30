@@ -783,7 +783,29 @@ async function readAutoFit(
       ...items.flatMap(({ title, tags }) => [title, ...(tags as string[])]),
     ].join(" "),
   };
-  const companion = bestCompanion(candidates, context);
+  // Reviewed outcomes may influence Auto only after an explicit owner opt-in.
+  // Keep the influence a final tie-breaker after eligibility and context fit.
+  const [preference] = await tx`
+    SELECT payload
+    FROM product_workflows
+    WHERE owner_key='local' AND workflow_kind='outcomes'
+    ORDER BY updated_at DESC, id DESC
+    LIMIT 1
+  `;
+  const optedIn = preference?.payload?.useForAuto === true;
+  const outcomeScores = new Map<string, number>();
+  if (optedIn) {
+    const scores = await tx`
+      SELECT agent_id, count(*)::int AS score
+      FROM agent_runs
+      WHERE owner_key='local' AND run_kind='quest'
+        AND agent_id IS NOT NULL AND review_state='accepted'
+      GROUP BY agent_id
+    `;
+    for (const row of scores)
+      outcomeScores.set(String(row.agent_id), Number(row.score));
+  }
+  const companion = bestCompanion(candidates, context, outcomeScores);
   const preferred = bestCompanion(agents, context);
   if (!companion) return conflict("No available companion can write a draft.");
   return { companion, preferred };

@@ -77,7 +77,21 @@ export async function getQuestGroup(id: string) {
       }[]
     >`
       SELECT t.id, t.title, t.status, t.version, (t.archived_at IS NOT NULL) AS archived,
-        t.blocked_reason AS "blockedReason", p.name AS "projectName"
+        COALESCE(
+          NULLIF(t.blocked_reason, ''),
+          (
+            SELECT 'Waiting on ' || string_agg(prerequisite.title, ', ' ORDER BY prerequisite.title)
+            FROM quest_prerequisites qp
+            JOIN quests prerequisite
+              ON prerequisite.owner_key = qp.owner_key
+             AND prerequisite.id = qp.prerequisite_quest_id
+            WHERE qp.owner_key = t.owner_key
+              AND qp.quest_id = t.id
+              AND qp.removed_at IS NULL
+              AND prerequisite.status <> 'done'
+          )
+        ) AS "blockedReason",
+        p.name AS "projectName"
       FROM quests t
       LEFT JOIN projects p ON p.owner_key = t.owner_key AND p.id = t.project_id
       WHERE t.owner_key = ${OWNER} AND t.quest_group_id = ${id}
