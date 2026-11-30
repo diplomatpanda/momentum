@@ -12,6 +12,10 @@ import {
   stagingNameForChecksum,
   validateSourceKey,
 } from "../asset-storage";
+import {
+  type ManagedImageRepresentation,
+  verifyManagedImage,
+} from "../image-storage";
 import { getDb } from "./client";
 import { reservedGalleryPositions } from "./gallery-occurrences";
 import {
@@ -241,6 +245,58 @@ export async function markAssetBlobPublished(
   return row;
 }
 
+/** Record a representation written by the managed image publisher. */
+export async function markManagedImageBlobPublished(
+  representation: ManagedImageRepresentation,
+  ownerKey = CANONICAL_ASSET_OWNER,
+) {
+  validateOwner(ownerKey);
+  const { db } = getDb();
+  const [ledger] = await db
+    .select()
+    .from(contentAssetBlobs)
+    .where(
+      and(
+        eq(contentAssetBlobs.ownerKey, ownerKey),
+        eq(
+          contentAssetBlobs.checksumSha256,
+          representation.originalChecksumSha256,
+        ),
+      ),
+    )
+    .limit(1);
+  if (!ledger || ledger.byteSize !== representation.originalByteSize)
+    throw new AssetStorageError(
+      "asset-checksum-mismatch",
+      "Asset ledger does not match the published image.",
+    );
+  await verifyManagedImage(representation);
+  const [row] = await db
+    .update(contentAssetBlobs)
+    .set({
+      state: "published",
+      stagingName: null,
+      storageFormat: representation.storageFormat,
+      storedChecksumSha256: representation.storedChecksumSha256,
+      storedByteSize: representation.storedByteSize,
+      originalMediaType: representation.originalMediaType,
+      publishedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(contentAssetBlobs.ownerKey, ownerKey),
+        eq(
+          contentAssetBlobs.checksumSha256,
+          representation.originalChecksumSha256,
+        ),
+      ),
+    )
+    .returning();
+  if (!row) throw new Error("Asset ledger entry was not found.");
+  return row;
+}
+
 async function requirePublishedAssetLedger(
   checksumSha256: string,
   byteSize: number,
@@ -271,11 +327,25 @@ export async function createContentItemAttachment(
   validateOwner();
   await requirePublishedAssetLedger(valid.checksumSha256, valid.byteSize);
   try {
-    await verifyPublishedAsset(
+    const ledger = await requirePublishedAssetLedger(
       valid.checksumSha256,
       valid.byteSize,
-      valid.detectedMediaType,
     );
+    if (ledger.storageFormat === "raw")
+      await verifyPublishedAsset(
+        valid.checksumSha256,
+        valid.byteSize,
+        valid.detectedMediaType,
+      );
+    else
+      await verifyManagedImage({
+        originalChecksumSha256: valid.checksumSha256,
+        originalByteSize: valid.byteSize,
+        originalMediaType: ledger.originalMediaType ?? valid.detectedMediaType,
+        storageFormat: ledger.storageFormat as "jxl" | "gzip",
+        storedChecksumSha256: ledger.storedChecksumSha256,
+        storedByteSize: ledger.storedByteSize,
+      });
   } catch (error) {
     if (error instanceof AssetStorageError) throw error;
     throw new AssetStorageError(
@@ -473,6 +543,27 @@ export async function listContentItemAttachments(
       asc(contentItemAttachments.createdAt),
       asc(contentItemAttachments.id),
     );
+}
+
+export async function getContentItemAttachmentBySourceKey(
+  itemId: string,
+  sourceKey: string,
+  ownerKey = CANONICAL_ASSET_OWNER,
+) {
+  validateOwner(ownerKey);
+  const { db } = getDb();
+  const [row] = await db
+    .select()
+    .from(contentItemAttachments)
+    .where(
+      and(
+        eq(contentItemAttachments.contentItemId, itemId),
+        eq(contentItemAttachments.ownerKey, ownerKey),
+        eq(contentItemAttachments.sourceKey, sourceKey),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
 }
 
 function validateGalleryRows(
