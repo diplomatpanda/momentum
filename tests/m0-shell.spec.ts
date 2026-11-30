@@ -70,13 +70,7 @@ test("primary navigation, More destinations and disconnected Workshop", async ({
   await expect(
     panel.getByRole("link", { name: /Review queue/ }),
   ).toHaveAttribute("href", "/movement/review");
-  if ((page.viewportSize()?.width ?? 0) < 1100) {
-    await expect(panel.getByRole("button", { name: "Workshop" })).toHaveCount(
-      0,
-    );
-    return;
-  }
-  await panel.getByRole("button", { name: "Workshop" }).click();
+  await panel.getByRole("button", { name: "Workshop", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: /Scout/ }).click();
   await expect(
