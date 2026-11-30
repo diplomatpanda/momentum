@@ -1,4 +1,4 @@
-# ADR 0041 — Versioned editable workflow prompt catalog
+# ADR 0044 — Versioned editable workflow prompt catalog
 
 Accepted for the workflow prompt catalog built on the existing 0057 quest
 assignment setting.
@@ -18,6 +18,7 @@ coordinator apply path remain server-owned. Prompt text cannot grant tools or
 cause an external provider call by itself.
 
 The catalog covers quest assignment, Movement Guide/Briefing/Coordinator,
-imported Review answers and follow-ups, and Library enrichment. Existing
-assignment routes remain compatible, while `/api/prompts` exposes catalog
-editing and history for the Prompts screen.
+imported Review answers and follow-ups, Library enrichment, and optional
+owner-reviewed product-workflow previews. Existing assignment routes remain
+compatible, while `/api/prompts` exposes catalog editing and history for the
+Prompts screen.

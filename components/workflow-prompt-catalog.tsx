@@ -17,6 +17,11 @@ const labels: Record<WorkflowPromptKey, string> = {
   "review-answer": "Imported review answer",
   "review-follow-up": "Review follow-up",
   "library-enrichment": "Library enrichment",
+  "weekly-closeout": "Weekly closeout",
+  "project-handoff": "Project handoff",
+  "source-impact": "Source impact",
+  "work-session": "Focused work session",
+  "task-preview": "Task preview",
 };
 
 export function WorkflowPromptCatalog({
@@ -38,6 +43,9 @@ export function WorkflowPromptCatalog({
   const [draft, setDraft] = useState(prompt?.body ?? "");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [history, setHistory] = useState<
+    Array<{ version: number; body: string; action: string; createdAt: string }>
+  >([]);
 
   async function loadScope(nextCompanionId: string) {
     setCompanionId(nextCompanionId);
@@ -120,6 +128,46 @@ export function WorkflowPromptCatalog({
         ? "Companion now inherits the owner prompt."
         : "Default prompt restored.",
     );
+  }
+
+  async function loadHistory() {
+    const query = companionId
+      ? `?companionId=${encodeURIComponent(companionId)}`
+      : "";
+    const response = await fetch(
+      `/api/prompts/${selectedKey}/history${query}`,
+      { cache: "no-store" },
+    );
+    if (!response.ok) return setError("Prompt history is unavailable.");
+    const body = (await response.json()) as { history?: typeof history };
+    setHistory(body.history ?? []);
+  }
+
+  async function restoreVersion(version: number) {
+    if (!prompt) return;
+    const response = await fetch("/api/prompts", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        key: selectedKey,
+        companionId: companionId || null,
+        version: prompt.version,
+        historyVersion: version,
+      }),
+    });
+    const body = (await response.json()) as {
+      prompt?: WorkflowPrompt;
+      error?: string;
+    };
+    if (!response.ok || !body.prompt)
+      return setError(body.error ?? "Prompt could not be restored.");
+    setPrompts((current) =>
+      current.map((entry) =>
+        entry.key === selectedKey ? body.prompt! : entry,
+      ),
+    );
+    setDraft(body.prompt.body);
+    setNotice(`Restored version ${version}.`);
   }
 
   const preview = (() => {
@@ -229,7 +277,36 @@ export function WorkflowPromptCatalog({
             Use owner default
           </button>
         )}
+        <button
+          className="secondary-button"
+          type="button"
+          onClick={() => void loadHistory()}
+        >
+          Show history
+        </button>
       </div>
+      {history.length > 0 && (
+        <div className="prompt-history" aria-label="Prompt history">
+          <h3>Saved versions</h3>
+          {history.map((entry) => (
+            <div
+              className="prompt-history-row"
+              key={`${entry.version}-${entry.createdAt}`}
+            >
+              <span>
+                v{entry.version} · {entry.action}
+              </span>
+              <button
+                className="text-button"
+                type="button"
+                onClick={() => void restoreVersion(entry.version)}
+              >
+                Restore
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

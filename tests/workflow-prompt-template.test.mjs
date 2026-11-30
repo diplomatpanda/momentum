@@ -52,4 +52,24 @@ test("run kinds select the intended catalog workflow", () => {
     prompts.workflowPromptKeyForRun({ kind: "library_enrichment" }),
     "library-enrichment",
   );
+  assert.equal(
+    prompts.workflowPromptKeyForProductWorkflow("weekly-closeout"),
+    "weekly-closeout",
+  );
+  assert.equal(
+    prompts.workflowPromptKeyForProductWorkflow("handoff"),
+    "project-handoff",
+  );
+  assert.equal(
+    prompts.workflowPromptKeyForProductWorkflow("source-impact"),
+    "source-impact",
+  );
+  assert.equal(
+    prompts.workflowPromptKeyForProductWorkflow("work-session"),
+    "work-session",
+  );
+  assert.equal(
+    prompts.workflowPromptKeyForProductWorkflow("task-preview"),
+    "task-preview",
+  );
 });

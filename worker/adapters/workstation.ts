@@ -18,7 +18,10 @@ import {
   type ExecutionSession,
   type HarnessAdapter,
 } from "./contract";
-import { renderQuestAssignmentPromptParts } from "../../lib/prompt-template";
+import {
+  renderQuestAssignmentPromptParts,
+  renderWorkflowPromptParts,
+} from "../../lib/prompt-template";
 
 export class WorkstationAdapter implements HarnessAdapter {
   constructor(
@@ -96,7 +99,14 @@ export class WorkstationAdapter implements HarnessAdapter {
           companion_name: companion.name,
           companion_role: companion.role,
         })
-      : undefined;
+      : scope.workflowPrompt?.key === "quest-assignment"
+        ? renderWorkflowPromptParts(scope.workflowPrompt.body, {
+            quest_title: scope.questTitle,
+            goal: scope.goal,
+            companion_name: companion.name,
+            companion_role: companion.role,
+          })
+        : undefined;
     const snapshot = {
       companion,
       goal: scope.goal,
