@@ -35,6 +35,7 @@ test("presentation is a real, masked workspace preview with an explicit exit", a
   );
 
   await page.goto("/presentation");
+  await expect(page.getByRole("main")).toHaveCount(1);
   await expect(
     page.getByRole("heading", { name: "Private presentation mode" }),
   ).toBeVisible();
@@ -82,6 +83,7 @@ test("recovery reads the device outbox without rendering capture text", async ({
     }),
   );
   await page.goto("/recovery");
+  await expect(page.getByRole("main")).toHaveCount(1);
   await expect(page.getByText("Verified local receipt")).toBeVisible();
   await page.context().setOffline(true);
   await page.evaluate(async (id) => {

@@ -127,11 +127,11 @@ export function ProductWorkflow({ kind }: Props) {
   }
 
   const [title, subtitle] = titles[kind];
+  const Container = kind === "presentation" ? "main" : "div";
   return (
-    <main className="product-workflow-shell" aria-busy={loading}>
+    <Container className="product-workflow-shell" aria-busy={loading}>
       <div className="product-workflow-heading">
         <div>
-          <p className="eyebrow">Momentum workflow</p>
           <h1>{title}</h1>
           <p>{subtitle}</p>
         </div>
@@ -182,7 +182,7 @@ export function ProductWorkflow({ kind }: Props) {
       {kind === "review-digest" && <Digest data={data} save={save} />}
       {kind === "recovery" && <Recovery data={data} />}
       {kind === "presentation" && <Presentation data={data} save={save} />}
-    </main>
+    </Container>
   );
 }
 
