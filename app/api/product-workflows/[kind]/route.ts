@@ -159,6 +159,10 @@ export async function POST(
         typeof thought !== "string" ||
         !thought.trim() ||
         !isItemId(captureRequestId) ||
+        (workflowPayload.sourceId !== undefined &&
+          !isItemId(workflowPayload.sourceId)) ||
+        (workflowPayload.taskId !== undefined &&
+          !isItemId(workflowPayload.taskId)) ||
         ![1, 2, 3].includes(stepNumber)
       )
         return Response.json(
