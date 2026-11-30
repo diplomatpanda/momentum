@@ -201,6 +201,7 @@ type SearchReturn = {
   row: string;
   scroll: number;
   resultsScroll: number;
+  projectScope?: { id: string; name: string };
 };
 
 const searchReturnKey = "momentumSearchReturn";
@@ -300,7 +301,11 @@ export function CampProvider({
         (current) =>
           next ??
           (returnedToSource
-            ? { type: "search", restore: returnedToSource }
+            ? {
+                type: "search",
+                restore: returnedToSource,
+                projectScope: returnedToSource.projectScope,
+              }
             : current?.type === "capture" ||
                 (event && current?.type === "search")
               ? null
@@ -335,11 +340,14 @@ export function CampProvider({
       ) {
         try {
           const saved = window.sessionStorage.getItem(searchReturnKey);
-          if (saved)
+          if (saved) {
+            const restored = JSON.parse(saved) as SearchReturn;
             next = {
               type: "search",
-              restore: JSON.parse(saved) as SearchReturn,
+              restore: restored,
+              projectScope: restored.projectScope,
             };
+          }
         } catch {
           // A new search remains available if session storage is blocked.
         }
@@ -1281,6 +1289,7 @@ function SearchDialog({
       row,
       scroll: element.closest("dialog")?.scrollTop ?? 0,
       resultsScroll: element.closest(".search-results")?.scrollTop ?? 0,
+      projectScope,
     };
     saveSearchReturn(context);
     try {
