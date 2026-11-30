@@ -490,8 +490,15 @@ test("refreshes and removes one local snapshot without changing the server recor
   }
 
   await page.goto("/offline");
-  page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "Clear pinned copies" }).click();
+  const preview = page.getByRole("region", {
+    name: "Review pinned copies to remove",
+  });
+  await expect(
+    preview.getByRole("checkbox", { name: new RegExp(quest.title) }),
+  ).toBeChecked();
+  await preview.getByRole("button", { name: "Select largest three" }).click();
+  await preview.getByRole("button", { name: "Remove selected copies" }).click();
   await expect(page.getByText("No pinned offline copies")).toBeVisible();
 });
 

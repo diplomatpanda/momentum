@@ -378,10 +378,30 @@ export async function removeOfflineSnapshot(
   }
 }
 
-export async function clearOfflineSnapshots() {
+export async function removeSelectedOfflineSnapshots(
+  records: StoredOfflineSnapshot[],
+) {
   const database = await openDatabase();
+  let removed = 0;
   try {
-    await transaction(database, "readwrite", (store) => store.clear());
+    await transaction(database, "readwrite", (store) => {
+      for (const record of records) {
+        const id = key(record.kind, record.id);
+        nextOperation(id);
+        const read = store.get(id);
+        read.onsuccess = () => {
+          if (
+            isStoredOfflineSnapshot(read.result) &&
+            read.result.localRevision === record.localRevision
+          ) {
+            store.delete(id);
+            removed++;
+          }
+        };
+      }
+      return undefined;
+    });
+    return removed;
   } finally {
     database.close();
   }

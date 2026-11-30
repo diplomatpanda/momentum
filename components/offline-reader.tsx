@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
-  clearOfflineSnapshots,
+  removeSelectedOfflineSnapshots,
   listOfflineSnapshots,
   OfflineSnapshotClientError,
   refreshOfflineSnapshot,
@@ -44,6 +44,8 @@ export function OfflineReader() {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, showSuccess] = useSuccessToast();
   const [refreshing, setRefreshing] = useState(false);
+  const [removal, setRemoval] = useState<StoredOfflineSnapshot[] | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [largestFirst, setLargestFirst] = useState(false);
   const [results, setResults] = useState<Record<string, string>>({});
   const sizes = useMemo(
@@ -143,25 +145,21 @@ export function OfflineReader() {
   }
 
   async function clear() {
-    if (
-      !window.confirm(
-        "Clear " +
-          records.length +
-          " pinned offline copies from this device?\n\n" +
-          records.map(snapshotTitle).join("\n"),
-      )
-    )
-      return;
+    if (!removal?.length || removing) return;
+    setRemoving(true);
     try {
-      await clearOfflineSnapshots();
-      setRecords([]);
-      setSelectedKey(null);
-      setError(null);
+      const count = await removeSelectedOfflineSnapshots(removal);
+      await load();
+      setRemoval(null);
+      showSuccess(
+        "Removed " + count + " of " + removal.length + " selected copies.",
+      );
     } catch {
-      setError("Pinned offline copies could not be cleared.");
+      setError("Selected offline copies could not be removed.");
+    } finally {
+      setRemoving(false);
     }
   }
-
   async function removeCopy(record: StoredOfflineSnapshot) {
     try {
       await removeOfflineSnapshot(record.kind, record.id);
@@ -235,12 +233,81 @@ export function OfflineReader() {
             className="secondary-button"
             type="button"
             disabled={!records.length || refreshing}
-            onClick={() => void clear()}
+            onClick={() => setRemoval([...records])}
           >
             Clear pinned copies
           </button>
         </div>
       </header>
+      {removal && (
+        <section
+          className="workspace-panel"
+          aria-label="Review pinned copies to remove"
+        >
+          <h2>Choose copies to remove</h2>
+          <button
+            type="button"
+            disabled={removing}
+            onClick={() =>
+              setRemoval(
+                [...records].sort((a, b) => sizeOf(b) - sizeOf(a)).slice(0, 3),
+              )
+            }
+          >
+            Select largest three
+          </button>
+          <button
+            type="button"
+            disabled={removing}
+            onClick={() => setRemoval([...records])}
+          >
+            Select all copies
+          </button>
+          {records.map((record) => (
+            <label key={record.kind + record.id}>
+              <input
+                type="checkbox"
+                disabled={removing}
+                checked={removal.some(
+                  (item) => item.kind === record.kind && item.id === record.id,
+                )}
+                onChange={(e) =>
+                  setRemoval((list) =>
+                    e.target.checked
+                      ? [...(list ?? []), record]
+                      : (list ?? []).filter(
+                          (item) =>
+                            item.kind !== record.kind || item.id !== record.id,
+                        ),
+                  )
+                }
+              />
+              {snapshotTitle(record)} · {Math.ceil(sizeOf(record) / 1024)} KB
+            </label>
+          ))}
+          <p>
+            {removal.length} selected ·{" "}
+            {Math.ceil(
+              removal.reduce((total, item) => total + sizeOf(item), 0) / 1024,
+            )}{" "}
+            KB
+          </p>
+          <button
+            type="button"
+            disabled={!removal.length || removing}
+            onClick={() => void clear()}
+          >
+            Remove selected copies
+          </button>
+          <button
+            type="button"
+            disabled={removing}
+            onClick={() => setRemoval(null)}
+          >
+            Cancel
+          </button>
+        </section>
+      )}
       {error && (
         <p className="workspace-notice" role="alert">
           {error}
