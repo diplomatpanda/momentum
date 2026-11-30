@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useRouter } from "next/navigation";
 import { Dialog, requestId } from "./camp";
 
@@ -87,6 +93,59 @@ const repeatSelections = [
 ];
 const firstWritingField =
   ".workspace-form :is(input:not([type]), input[type='text'], textarea):not([data-repeat-skip-focus])";
+const pendingIntentStorageKey = "momentum:workspace-create-intent:v1";
+
+type PendingWorkspaceIntent = {
+  id: string;
+  input: string;
+  fields: Array<[string, FormDataEntryValue]>;
+};
+
+function readPendingWorkspaceIntent(): PendingWorkspaceIntent | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const parsed = JSON.parse(
+      window.localStorage.getItem(pendingIntentStorageKey) ?? "null",
+    ) as Partial<PendingWorkspaceIntent> | null;
+    if (
+      !parsed ||
+      typeof parsed.id !== "string" ||
+      typeof parsed.input !== "string" ||
+      !Array.isArray(parsed.fields)
+    )
+      return null;
+    const fields = parsed.fields.filter(
+      (entry): entry is [string, FormDataEntryValue] =>
+        Array.isArray(entry) &&
+        typeof entry[0] === "string" &&
+        (typeof entry[1] === "string" || entry[1] instanceof File),
+    );
+    return fields.length
+      ? { id: parsed.id, input: parsed.input, fields }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistPendingWorkspaceIntent(intent: PendingWorkspaceIntent) {
+  try {
+    window.localStorage.setItem(
+      pendingIntentStorageKey,
+      JSON.stringify(intent),
+    );
+  } catch {
+    // Browser storage is a recovery convenience, not a write dependency.
+  }
+}
+
+function clearPendingWorkspaceIntent() {
+  try {
+    window.localStorage.removeItem(pendingIntentStorageKey);
+  } catch {
+    // Ignore private browsing/storage quota failures.
+  }
+}
 
 export function WorkspaceForm({
   title,
@@ -120,7 +179,27 @@ export function WorkspaceForm({
   const [multiple, setMultiple] = useState(false);
   const [receipt, setReceipt] = useState<WorkspaceFormReceipt | null>(null);
   const operation = useRef<{ input: string; id: string } | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const restoredIntent = useRef<PendingWorkspaceIntent | null>(null);
+  const [recovered, setRecovered] = useState(false);
   const saving = useRef(false);
+  useEffect(() => {
+    const pendingIntent = readPendingWorkspaceIntent();
+    if (!pendingIntent || !formRef.current) return;
+    restoredIntent.current = pendingIntent;
+    operation.current = { input: pendingIntent.input, id: pendingIntent.id };
+    for (const [name, value] of pendingIntent.fields) {
+      const control = formRef.current.elements.namedItem(name);
+      if (
+        control instanceof HTMLInputElement ||
+        control instanceof HTMLTextAreaElement
+      )
+        control.value = String(value);
+      else if (control instanceof HTMLSelectElement)
+        control.value = String(value);
+    }
+    setRecovered(true);
+  }, []);
   const close = useCallback(() => {
     if (!saving.current) (onDismiss ?? onClose)();
   }, [onClose, onDismiss]);
@@ -138,6 +217,7 @@ export function WorkspaceForm({
     >
       <form
         className="workspace-form"
+        ref={formRef}
         onSubmit={(event) => {
           event.preventDefault();
           if (submitDisabled || saving.current) return;
@@ -148,11 +228,18 @@ export function WorkspaceForm({
             operation.current = { input, id: requestId() };
           }
           const id = operation.current.id;
+          persistPendingWorkspaceIntent({
+            id,
+            input,
+            fields: [...fields.entries()],
+          });
           void save(async () => {
             saving.current = true;
             try {
               const next = await onSubmit(fields, id);
               operation.current = null;
+              restoredIntent.current = null;
+              clearPendingWorkspaceIntent();
               if (repeatable && multiple) {
                 form.reset();
                 for (const name of repeatSelections) {
@@ -173,6 +260,11 @@ export function WorkspaceForm({
         }}
       >
         {children}
+        {recovered && (
+          <div className="workspace-notice" role="status">
+            A previous create is ready to retry with the same request ID.
+          </div>
+        )}
         {receipt && (
           <div className="workspace-notice" role="status">
             <span>{receipt.message}</span>{" "}
