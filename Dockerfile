@@ -42,6 +42,8 @@ COPY --from=dependencies --chown=node:node /app/node_modules ./node_modules
 COPY --from=dependencies --chown=node:node /app/package.json ./package.json
 COPY --from=build --chown=node:node /app/worker-dist ./worker-dist
 COPY --chown=node:node scripts/image-publisher.mjs ./scripts/image-publisher.mjs
+COPY --chown=node:node scripts/asset-writer-spool.mjs ./scripts/asset-writer-spool.mjs
+RUN mkdir -p /assets /upload-spool/incoming && chown -R node:node /assets /upload-spool
 USER node
 ENTRYPOINT ["node", "scripts/image-publisher.mjs"]
 

@@ -4,7 +4,7 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Tasks, Scratch, Library, Capture, and More. The desktop sidebar also links to Tasks. More opens Review, Search, and Crew, with Workshop and Offline work available on desktop. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Tasks, Scratch, Library, Capture, and More. The desktop sidebar also links to Tasks. More opens Review, Search, and Crew, with Workshop and Sync & storage available on phones and desktop. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
 `Ctrl/Cmd+K` opens universal search, and `Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Context is optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
 

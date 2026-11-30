@@ -1,5 +1,7 @@
 # M11 — Read-only offline projects and quests
 
+The [offline workspace decision](../adr/0046-offline-workspace-and-images.md) supersedes the original pin-only scope below. Existing pinned copies remain part of the upgrade path.
+
 ## Outcome
 
 On Android and desktop, the owner can deliberately keep selected project and

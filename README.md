@@ -71,9 +71,11 @@ independently saved records stay available.
 
 Use the private HTTPS address from the Unraid runbook and trust the verified public CA certificate on your phone. Install Momentum in Android Chrome and choose it when sharing text or a link. Review the draft before saving. **Queued on this device** means the browser has saved the capture in its outbox. Reopen Momentum after reconnecting to sync it with the Library. A queued share can reopen from the same share page. If the Library reports a conflict, the capture stays on this device and you can choose **Retry sync**. **Saved to Library** confirms the Library returned its stored item.
 
-## Read selected work offline
+## Work offline and sync
 
-On the private HTTPS address, open a project or task and choose **Pin for offline**. Choose **More → Offline work** to read the copy on that browser. A disconnected launch opens **Offline copies**, where **Capture** opens the same Quick Capture dialog. The reader shows when each copy was last checked. Reconnect and choose **Refresh copy** on the selected record for the latest data. If refresh fails, the existing copy is still readable. **Remove copy** and **Clear pinned copies** free local storage without changing workspace records or queued captures.
+Open Momentum on its private HTTPS address while connected to prepare this browser. **More → Sync & storage** shows download progress, pending edits and conflicts. Wait for the workspace and attachments to finish downloading before disconnecting. The installed app opens at Hideout and retains its existing share-target identity. Momentum retries when it is open and the server becomes reachable, including on the next launch. Resolve competing edits on the device that made them. Confirm permission changes, artifact approvals and recovery operations while connected.
+
+The [offline workspace decision](docs/adr/0046-offline-workspace-and-images.md) describes storage, queued assignment checks and original-image recovery.
 
 ## Work on tasks, quests, and projects
 
