@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { getHideoutWork } from "./hideout-work";
-import { getDb } from "./client";
+import { getDb, newEntityId } from "./client";
 import { followUpTimeZone } from "./people-follow-ups";
 import { currentWorkspaceWeek } from "../weekly-shortlist";
 
@@ -126,7 +126,7 @@ export async function saveWorkflow(input: {
     const [created] = await tx`
       INSERT INTO product_workflows
         (id, owner_key, workflow_kind, request_id, status, payload)
-      VALUES (${randomUUID()}, 'local', ${input.kind}, ${input.requestId}, ${status}, ${JSON.stringify(input.payload)}::jsonb)
+      VALUES (${newEntityId("workflow", input.requestId)}, 'local', ${input.kind}, ${input.requestId}, ${status}, ${JSON.stringify(input.payload)}::jsonb)
       RETURNING id, workflow_kind AS "workflowKind", request_id AS "requestId",
         status, payload, version, created_at AS "createdAt", updated_at AS "updatedAt"
     `;

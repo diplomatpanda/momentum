@@ -28,12 +28,14 @@ test(
           baseVersion: 0,
           changes,
         });
+        const [{ epoch }] =
+          await sql`SELECT epoch FROM offline_sync_state WHERE id=true`;
         async function send(...operations) {
           const res = await POST(
             new Request("http://localhost/api/sync/mutations", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ operations }),
+              body: JSON.stringify({ epoch, operations }),
             }),
           );
           assert.equal(res.status, 200);
@@ -175,6 +177,14 @@ test(
         const [runs] =
           await sql`SELECT count(*)::int AS n FROM agent_runs WHERE quest_id=${task.id}`;
         assert.equal(runs.n, 1);
+        const afterRestore = await POST(
+          new Request("http://localhost/api/sync/mutations", {
+            method: "POST",
+            body: JSON.stringify({ epoch: randomUUID(), operations: [area] }),
+          }),
+        );
+        assert.equal(afterRestore.status, 409);
+        assert.equal((await afterRestore.json()).bootstrapRequired, true);
         const unauthorized = await POST(
           new Request("http://localhost/api/sync/mutations", {
             method: "POST",

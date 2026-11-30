@@ -1,8 +1,10 @@
 import {
+  isItemId,
   readBoundedJson,
   rejectCrossOriginWrite,
 } from "../../../../lib/db/http";
 import {
+  OfflineEpochChanged,
   applyOfflineCommand,
   readOfflineCommand,
 } from "../../../../lib/db/offline-mutations";
@@ -20,6 +22,7 @@ export async function POST(request: Request) {
     );
   if (
     !isFields(payload) ||
+    !isItemId(payload.epoch) ||
     !Array.isArray(payload.operations) ||
     payload.operations.length > 64
   )
@@ -30,8 +33,22 @@ export async function POST(request: Request) {
   const results = [];
   for (const raw of payload.operations) {
     const op = readOfflineCommand(raw);
-    if (op) results.push(await applyOfflineCommand(op));
-    else
+    if (op) {
+      try {
+        results.push(await applyOfflineCommand(op, payload.epoch));
+      } catch (error) {
+        if (error instanceof OfflineEpochChanged)
+          return Response.json(
+            {
+              error:
+                "The workspace has been restored. Download its current state before syncing.",
+              bootstrapRequired: true,
+            },
+            { status: 409, headers: { "Cache-Control": "no-store" } },
+          );
+        throw error;
+      }
+    } else
       results.push({
         requestId:
           isFields(raw) && typeof raw.requestId === "string"

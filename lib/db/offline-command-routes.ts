@@ -13,6 +13,7 @@ import { POST as createPerson } from "../../app/api/people/route";
 import { PATCH as changePerson } from "../../app/api/people/[id]/route";
 import { POST as createCollection } from "../../app/api/collections/route";
 import { POST as changeCollection } from "../../app/api/collections/[id]/actions/route";
+import { POST as savePlanning } from "../../app/api/product-workflows/[kind]/route";
 import { PUT as changeWeek } from "../../app/api/weekly-shortlist/route";
 import { PATCH as changePrompt } from "../../app/api/prompts/route";
 import { currentWorkspaceWeek } from "../weekly-shortlist";
@@ -89,6 +90,31 @@ function targetFor(
 ): Target | null {
   const { kind, action, changes, requestId, id } = op;
   const version = record?.version ?? 0;
+  if (kind === "workflow" && (action === "create" || action === "update")) {
+    requireFields(changes, "workflowKind payload status");
+    const workflowKind = record?.data.workflowKind ?? changes.workflowKind;
+    if (
+      typeof workflowKind !== "string" ||
+      !["weekly-closeout", "work-session", "handoff"].includes(workflowKind)
+    )
+      return null;
+    // Workflow request IDs identify the whole draft across revisions. The
+    // enclosing sync receipt still identifies this individual edit.
+    const workflowRequest = record?.data.requestId ?? requestId;
+    return {
+      handler: (request) =>
+        savePlanning(request, {
+          params: Promise.resolve({ kind: workflowKind }),
+        }),
+      method: "POST",
+      fields: {
+        requestId: workflowRequest,
+        payload: changes.payload ?? record?.data.payload,
+        status: changes.status ?? record?.data.status,
+        ...(record && { expectedVersion: record.version }),
+      },
+    };
+  }
   if (action === "create" && Object.hasOwn(createRules, kind)) {
     const [handler, allowed] = createRules[kind];
     requireFields(changes, allowed);

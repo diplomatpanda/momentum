@@ -24,6 +24,7 @@ const domains: Record<string, string> = {
   review_collection: "collection",
   weekly_week: "week",
   prompt: "prompt",
+  product_workflow: "workflow",
 };
 const actions = new Set([
   "create",
@@ -86,8 +87,11 @@ class CommandError extends Error {
   }
 }
 
+export class OfflineEpochChanged extends Error {}
+
 export async function applyOfflineCommand(
   op: OfflineCommand,
+  epoch: string,
 ): Promise<OfflineResult> {
   const requestId = op.requestId;
   const digest = createHash("sha256").update(normalizedJson(op)).digest("hex");
@@ -98,6 +102,9 @@ export async function applyOfflineCommand(
         ? { kind: domain, id: op.id, requestId }
         : undefined,
       async (sql) => {
+        const [state] =
+          await sql`SELECT epoch FROM offline_sync_state WHERE id=TRUE`;
+        if (state?.epoch !== epoch) throw new OfflineEpochChanged();
         await sql`SELECT pg_advisory_xact_lock(hashtextextended(${"offline:" + requestId},0))`;
         const [receipt] =
           await sql`SELECT operation_hash,result FROM offline_operation_receipts WHERE owner_key='local' AND request_id=${requestId}`;
@@ -194,6 +201,7 @@ export async function applyOfflineCommand(
       },
     );
   } catch (error) {
+    if (error instanceof OfflineEpochChanged) throw error;
     if (error instanceof CommandError)
       return {
         requestId,
