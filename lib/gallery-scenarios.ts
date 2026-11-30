@@ -87,3 +87,85 @@ export type PreviewScreen = "Hideout" | "Quests" | "Crew" | "Library";
 export function findScenario(slug: string) {
   return galleryScenarios.find((entry) => entry.slug === slug);
 }
+
+export const scenarioChecks: Record<
+  Scenario["slug"],
+  {
+    state: string;
+    route: string;
+    expected: string;
+    keyboard: string;
+    offline?: boolean;
+  }
+> = {
+  full: {
+    state: "Populated",
+    route: "/",
+    expected: "Open a project and return to the same camp.",
+    keyboard: "Tab to a project, press Enter and use Escape to return.",
+  },
+  empty: {
+    state: "Empty",
+    route: "/",
+    expected: "Capture a first item from the empty camp.",
+    keyboard: "Tab to Capture, type an item and submit the form.",
+  },
+  attention: {
+    state: "Needs attention",
+    route: "/",
+    expected: "Expand the queue and inspect an actionable item.",
+    keyboard: "Focus the queue toggle and use Space to expand it.",
+  },
+  loading: {
+    state: "Loading",
+    route: "/library",
+    expected: "Reveal the shelf after its loading state.",
+    keyboard: "Tab to the reveal action and press Enter.",
+  },
+  error: {
+    state: "Failed",
+    route: "/library",
+    expected: "Retry the failed read and see the Library recover.",
+    keyboard: "Tab to Retry and press Enter.",
+  },
+  "missing-preview": {
+    state: "Unavailable preview",
+    route: "/library",
+    expected: "Read the saved source when its preview is unavailable.",
+    keyboard: "Tab to a saved source and open it with Enter.",
+  },
+  "offline-capture": {
+    state: "Offline",
+    route: "/share",
+    expected: "Keep the draft after a failed save and retry it.",
+    keyboard:
+      "Open Capture with Enter, edit the draft, then use the retry control.",
+    offline: true,
+  },
+  approval: {
+    state: "Needs approval",
+    route: "/runs",
+    expected: "Inspect the target before approving or rejecting the action.",
+    keyboard:
+      "Tab through the action and target to reach the decision buttons.",
+  },
+  review: {
+    state: "Needs review",
+    route: "/runs",
+    expected: "Inspect a finished draft before accepting it.",
+    keyboard: "Read the artifact and tab to its review actions.",
+  },
+  blocked: {
+    state: "Blocked",
+    route: "/runs",
+    expected: "Identify the missing capability for the blocked attempt.",
+    keyboard: "Tab to the blocked attempt and open its details.",
+  },
+  failed: {
+    state: "Failed",
+    route: "/runs",
+    expected:
+      "Retry the attempt while retaining access to its original result.",
+    keyboard: "Tab to Retry and press Enter, then inspect the earlier attempt.",
+  },
+};

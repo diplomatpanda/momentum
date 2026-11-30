@@ -43,15 +43,47 @@ async function run() {
     stopping.abort();
   };
   const purgeEnabled = process.env.MOMENTUM_ENABLE_REVIEW_PURGE === "1";
-  let rolloverRunning = false;
+  function maintenanceFailure(
+    job: string,
+    operationId: string,
+    cause: unknown,
+    retryAt: number,
+  ) {
+    const code =
+      cause && typeof cause === "object" && "code" in cause
+        ? String(cause.code)
+        : "";
+    const category = /^[0-9A-Z]{5}$/.test(code)
+      ? "database-" + code
+      : cause instanceof TypeError
+        ? "type-error"
+        : "operation-error";
+    console.error(
+      JSON.stringify({
+        job,
+        operationId,
+        category,
+        retryAt: new Date(retryAt).toISOString(),
+      }),
+    );
+  }
+  let rolloverRunning: Promise<void> | null = null;
   const rollover = () => {
     if (rolloverRunning || stopping.signal.aborted) return;
-    rolloverRunning = true;
-    void worker.sql
+    const operationId = crypto.randomUUID();
+    rolloverRunning = worker.sql
       .begin((tx) => rolloverInTransaction(tx, currentWorkspaceWeek()))
-      .catch(() => console.error("Weekly rollover will retry."))
+      .then(() => undefined)
+      .catch((cause) =>
+        maintenanceFailure(
+          "weekly-rollover",
+          operationId,
+          cause,
+          Date.now() + 60000,
+        ),
+      )
       .finally(() => {
-        rolloverRunning = false;
+        rolloverRunning = null;
       });
   };
   const rolloverTimer = setInterval(rollover, 60_000);
@@ -70,14 +102,32 @@ async function run() {
         nextReviewSweep = Date.now() + 60 * 60 * 1000;
         try {
           await worker.sql.begin((tx) => purgeMovementReviewInTransaction(tx));
-        } catch {
-          console.error("Movement Review retention sweep will retry.");
+        } catch (cause) {
+          maintenanceFailure(
+            "review-retention",
+            crypto.randomUUID(),
+            cause,
+            nextReviewSweep,
+          );
         }
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   } finally {
     clearInterval(rolloverTimer);
+    if (rolloverRunning) {
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          rolloverRunning,
+          new Promise<void>((resolve) => {
+            timeout = setTimeout(resolve, 5000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
     await worker.sql.end({ timeout: 5 }).catch(() => undefined);
   }
 }

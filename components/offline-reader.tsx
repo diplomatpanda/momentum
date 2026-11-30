@@ -19,8 +19,19 @@ const dateFormat = new Intl.DateTimeFormat("en", {
   timeStyle: "short",
 });
 
-function isStale(record: StoredOfflineSnapshot, online: boolean) {
-  return Boolean(record.lastRefreshFailedAt) || !online;
+function staleReason(record: StoredOfflineSnapshot, online: boolean) {
+  if (record.lastRefreshFailedAt)
+    return (
+      "Last refresh failed " + dateFormat.format(record.lastRefreshFailedAt)
+    );
+  if (!online) return "Offline · changes cannot be checked";
+  if (Date.now() - Date.parse(record.validatedAt) > 7 * 86400000)
+    return "Last checked over a week ago";
+  return null;
+}
+
+function snapshotTitle(record: StoredOfflineSnapshot) {
+  return record.selectedQuest?.title ?? record.project?.name ?? "Untitled copy";
 }
 
 export function OfflineReader() {
@@ -31,6 +42,26 @@ export function OfflineReader() {
   const [error, setError] = useState<string | null>(null);
   const [successMessage, showSuccess] = useSuccessToast();
   const [refreshing, setRefreshing] = useState(false);
+  const [largestFirst, setLargestFirst] = useState(false);
+  const [results, setResults] = useState<Record<string, string>>({});
+  const sizes = useMemo(
+    () =>
+      new Map(
+        records.map((record) => [
+          record.kind + record.id,
+          new Blob([JSON.stringify(record)]).size,
+        ]),
+      ),
+    [records],
+  );
+  const sizeOf = (record: StoredOfflineSnapshot) =>
+    sizes.get(record.kind + record.id) ?? 0;
+  const displayed = largestFirst
+    ? [...records].sort((a, b) => sizeOf(b) - sizeOf(a))
+    : records;
+  const totalKiB = Math.ceil(
+    [...sizes.values()].reduce((sum, size) => sum + size, 0) / 1024,
+  );
   const [online, setOnline] = useState(true);
 
   async function load() {
@@ -80,8 +111,44 @@ export function OfflineReader() {
     [records, selectedKey],
   );
 
+  async function refreshStale() {
+    if (refreshing || !online) return;
+    setRefreshing(true);
+    setResults({});
+    try {
+      for (const record of records.filter((record) =>
+        staleReason(record, online),
+      )) {
+        const key = record.kind + record.id;
+        setResults((old) => ({ ...old, [key]: "Refreshing…" }));
+        try {
+          const next = await refreshOfflineSnapshot(record.kind, record.id);
+          setResults((old) => ({
+            ...old,
+            [key]: next ? "Refreshed" : "No longer pinned",
+          }));
+        } catch {
+          setResults((old) => ({
+            ...old,
+            [key]: "Refresh failed · retry available",
+          }));
+        }
+      }
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   async function clear() {
-    if (!window.confirm("Clear all pinned offline copies from this device?"))
+    if (
+      !window.confirm(
+        "Clear " +
+          records.length +
+          " pinned offline copies from this device?\n\n" +
+          records.map(snapshotTitle).join("\n"),
+      )
+    )
       return;
     try {
       await clearOfflineSnapshots();
@@ -145,7 +212,7 @@ export function OfflineReader() {
           <p className="eyebrow">Read-only</p>
           <h1>Offline copies</h1>
           <p className="workspace-subtitle">
-            Only pinned project and quest copies appear here. Changes require a
+            Only pinned project and task copies appear here. Changes require a
             connection.
           </p>
         </div>
@@ -165,7 +232,7 @@ export function OfflineReader() {
           <button
             className="secondary-button"
             type="button"
-            disabled={!records.length}
+            disabled={!records.length || refreshing}
             onClick={() => void clear()}
           >
             Clear pinned copies
@@ -198,8 +265,29 @@ export function OfflineReader() {
         <div className="offline-reader-grid">
           <nav className="workspace-panel" aria-label="Pinned offline copies">
             <h2>Pinned copies</h2>
+            <p>Approximate saved data: {totalKiB} KiB</p>
+            <label>
+              <input
+                type="checkbox"
+                checked={largestFirst}
+                onChange={(event) => setLargestFirst(event.target.checked)}
+              />
+              Largest copies first
+            </label>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={
+                !online ||
+                refreshing ||
+                !records.some((record) => staleReason(record, online))
+              }
+              onClick={() => void refreshStale()}
+            >
+              Refresh stale copies
+            </button>
             <ul className="workspace-record-links">
-              {records.map((record) => {
+              {displayed.map((record) => {
                 const recordKey = `${record.kind}:${record.id}`;
                 const title =
                   record.selectedQuest?.title ??
@@ -215,10 +303,20 @@ export function OfflineReader() {
                     >
                       <strong>{title}</strong>
                       <span>
-                        {record.kind === "project" ? "Project" : "Quest"} ·{" "}
-                        {isStale(record, online) ? "Stale" : "Saved copy"}
+                        {record.kind === "project" ? "Project" : "Task"} ·{" "}
+                        {staleReason(record, online)
+                          ? "Stale · " + staleReason(record, online)
+                          : "Saved copy"}
                       </span>
-                      <span>Saved {dateFormat.format(record.capturedAt)}</span>
+                      <span>
+                        Saved {dateFormat.format(record.capturedAt)} ·{" "}
+                        {Math.ceil(sizeOf(record) / 1024)} KiB
+                      </span>
+                      {results[record.kind + record.id] && (
+                        <span role="status">
+                          {results[record.kind + record.id]}
+                        </span>
+                      )}
                       <span>
                         {record.kind === "project"
                           ? `Project overview, ${record.milestones.length} milestones and ${record.questSummaries.length} task summaries`
@@ -276,15 +374,17 @@ function OfflineCopyView({
       aria-labelledby="offline-copy-heading"
     >
       <p className="eyebrow">
-        {record.kind === "project" ? "Project copy" : "Quest copy"}
+        {record.kind === "project" ? "Project copy" : "Task copy"}
       </p>
       <h2 id="offline-copy-heading">
-        {record.selectedQuest?.title ?? project?.name ?? "Quest"}
+        {record.selectedQuest?.title ?? project?.name ?? "Task"}
       </h2>
       <p className="form-note">
         Last checked {dateFormat.format(new Date(record.validatedAt))} ·
         Captured {dateFormat.format(new Date(record.capturedAt))} ·{" "}
-        {isStale(record, online) ? "Stale" : "Saved copy"}
+        {staleReason(record, online)
+          ? "Stale · " + staleReason(record, online)
+          : "Saved copy"}
       </p>
       <div className="workspace-actions">
         <button
@@ -324,7 +424,7 @@ function OfflineCopyView({
       )}
       {record.selectedQuest && (
         <section>
-          <h3>Quest details</h3>
+          <h3>Task details</h3>
           <p>{record.selectedQuest.notes || "No notes yet."}</p>
           <p className="workspace-state">
             {workspaceLabel(record.selectedQuest.status)}
@@ -358,7 +458,7 @@ function OfflineCopyView({
       )}
       {record.questSummaries.length > 0 && (
         <section>
-          <h3>Quests</h3>
+          <h3>Tasks</h3>
           <ul className="workspace-record-links">
             {record.questSummaries.map((quest) => (
               <li key={quest.id}>
