@@ -1,7 +1,7 @@
 /* Only the stateless offline documents and their assets belong in this cache.
  * Android's POST share target stores an opaque draft in IndexedDB. */
 const CACHE_PREFIX = "momentum-capture-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v9`;
+const CACHE_NAME = `${CACHE_PREFIX}v10`;
 const OFFLINE_SYNC_TAG = "momentum-offline-workspace";
 const WORKSPACE_DATABASE = "momentum-offline-workspace";
 const WORKSPACE_DATABASE_VERSION = 2;
@@ -15,6 +15,38 @@ const WORKSPACE_STORES = [
   "bootstrap",
 ];
 const SHELL_DOCUMENTS = ["/share", "/offline"];
+// Restrict the private device fallback to owner-facing pages. Presentation,
+// fixture, health, and API URLs must never redirect into the owner workspace.
+const WORKSPACE_ROUTES = new Set([
+  "activity",
+  "capture",
+  "collections",
+  "crew",
+  "getting-started",
+  "handoff",
+  "library",
+  "movement",
+  "outcomes",
+  "prompts",
+  "quests",
+  "recovery",
+  "review-digest",
+  "runs",
+  "scratch",
+  "source-impact",
+  "tasks",
+  "weekly-closeout",
+  "work-session",
+]);
+
+function hasOfflineDocument(pathname) {
+  return (
+    pathname === "/" ||
+    SHELL_DOCUMENTS.includes(pathname) ||
+    WORKSPACE_ROUTES.has(pathname.split("/")[1])
+  );
+}
+
 const SHELL_ASSETS = [
   "/manifest.webmanifest",
   "/icons/momentum-192.png",
@@ -388,7 +420,7 @@ self.addEventListener("fetch", (event) => {
     request.method === "GET" &&
     request.mode === "navigate" &&
     url.origin === self.location.origin &&
-    ["/", "/capture", ...SHELL_DOCUMENTS].includes(url.pathname)
+    hasOfflineDocument(url.pathname)
   ) {
     const network = fetch(request);
     if (SHELL_DOCUMENTS.includes(url.pathname) && !url.search) {

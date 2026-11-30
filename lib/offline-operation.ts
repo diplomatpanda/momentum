@@ -47,18 +47,32 @@ export function offlineConflict(
   op: OfflineCommand,
   current: OperationRecord,
 ): boolean {
-  const same = (a: unknown, b: unknown) => normalizedJson(a ?? null) === normalizedJson(b ?? null);
+  const same = (a: unknown, b: unknown) =>
+    normalizedJson(a ?? null) === normalizedJson(b ?? null);
   if (op.action !== "update") {
     if (current.version !== op.baseVersion) return true;
     // A server restore can bring the same numeric version back with different content.
-    return Object.entries(op.base).some(([field,value]) =>
-      Object.hasOwn(current.data,field) && !same(value,current.data[field]));
+    return Object.entries(op.base).some(
+      ([field, value]) =>
+        Object.hasOwn(current.data, field) && !same(value, current.data[field]),
+    );
   }
-  const archived = (data:OfflineFields) => Boolean(data.archivedAt || data.archived || data.status === "archived" || data.state === "archived");
+  const archived = (data: OfflineFields) =>
+    Boolean(
+      data.archivedAt ||
+      data.archived ||
+      data.status === "archived" ||
+      data.state === "archived",
+    );
   if (archived(current.data) !== archived(op.base)) return true;
-  return Object.keys(op.changes).some(key => {
-    const field = key === "context" && current.kind === "library" ? "userComment" : key;
-    if (!Object.hasOwn(op.base, field)) return current.version !== op.baseVersion;
-    return !same(op.base[field],current.data[field]) && !same(op.changes[key],current.data[field]);
+  return Object.keys(op.changes).some((key) => {
+    const field =
+      key === "context" && current.kind === "library" ? "userComment" : key;
+    if (!Object.hasOwn(op.base, field))
+      return current.version !== op.baseVersion;
+    return (
+      !same(op.base[field], current.data[field]) &&
+      !same(op.changes[key], current.data[field])
+    );
   });
 }
