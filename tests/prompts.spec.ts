@@ -23,11 +23,14 @@ test("Crew opens Workshop and the responsive Prompts editor", async ({
   await expect(
     page.getByRole("heading", { name: "Prompts", exact: true }),
   ).toBeVisible();
+  const questEditor = page.getByRole("region", { name: "Quest assignment" });
   await expect(
-    page.getByRole("textbox", { name: "Prompt template" }),
+    questEditor.getByRole("textbox", { name: "Prompt template" }),
   ).toBeVisible();
-  await page.getByText("Template variables", { exact: true }).click();
-  await expect(page.getByText("{{context}}", { exact: true })).toBeVisible();
+  await questEditor.getByText("Template variables", { exact: true }).click();
+  await expect(
+    questEditor.getByText("{{context}}", { exact: true }),
+  ).toBeVisible();
   if (testInfo.project.name === "phone") {
     await page.setViewportSize({ width: 320, height: 740 });
   }
@@ -66,9 +69,9 @@ test("prompt edits persist, handle stale drafts and restore the default", async 
   const draft = "Explain how to reach {{goal}}.\n\n{{context}}";
   try {
     await page.goto("/prompts");
-    const input = page.getByRole("textbox", { name: "Prompt template" });
-    const save = page.getByRole("button", { name: "Save prompt" });
     const editor = page.getByRole("region", { name: "Quest assignment" });
+    const input = editor.getByRole("textbox", { name: "Prompt template" });
+    const save = editor.getByRole("button", { name: "Save prompt" });
     const alert = editor.getByRole("alert");
     const status = editor.getByRole("status");
     await input.fill("Missing all variables.");
@@ -97,7 +100,7 @@ test("prompt edits persist, handle stale drafts and restore the default", async 
     await expect(status).toHaveText("Prompt saved.");
     expect((await readPrompt()).body).toBe(draft);
 
-    await page.getByRole("button", { name: "Restore default" }).click();
+    await editor.getByRole("button", { name: "Restore default" }).click();
     await expect(
       page.getByRole("heading", { name: "Restore the default prompt?" }),
     ).toBeVisible();
