@@ -1220,6 +1220,10 @@ export function SimulationRun({
             : "Could not load the run.";
         setError(retainedError ? `${retainedError} ${readError}` : readError);
         return null;
+      } finally {
+        if (detailRequest.current?.sequence === sequence) {
+          detailRequest.current = null;
+        }
       }
     },
     [runId],
