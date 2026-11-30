@@ -60,7 +60,7 @@ test("managed image publisher keeps original identity and uses gzip only when sm
 });
 
 test("managed image publisher preserves raw representation when compression is not smaller", async (t) => {
-  const root = await withRoot(t);
+  await withRoot(t);
   const original = randomBytes(8192);
   const checksum = checksumForBytes(original);
   const published = await publishManagedImage(original, {

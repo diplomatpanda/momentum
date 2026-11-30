@@ -1,4 +1,9 @@
 import type postgres from "postgres";
+import {
+  DEFAULT_WORKFLOW_PROMPTS,
+  WORKFLOW_PROMPT_KEYS,
+  isWorkflowPromptKey,
+} from "../prompt-template";
 
 /** The only record kinds that may cross the offline read boundary. */
 export const OFFLINE_KINDS = [
@@ -273,6 +278,7 @@ function project(
             : [],
           defaultHarnessId: String(row.default_harness_id),
           enabled: boolValue(row.enabled),
+          canWriteDraft: boolValue(row.can_write_draft),
           createdAt: requiredIso(row.created_at),
           updatedAt: requiredIso(row.updated_at),
         };
@@ -579,7 +585,7 @@ function rowQuery(sql: SqlExecutor, kind: OfflineKind, id: string) {
     case "milestone":
       return sql`SELECT id,project_id,title,position,completed_at,version FROM project_milestones WHERE owner_key='local' AND id=${id}`;
     case "weekly_week":
-      return sql`SELECT w.week_start,w.version,coalesce(json_agg(json_build_object('position',m.position,'questId',m.quest_id,'questGroupId',m.quest_group_id) ORDER BY m.position) FILTER (WHERE m.position IS NOT NULL),'[]'::json) AS items FROM weekly_weeks w LEFT JOIN weekly_quest_memberships m ON m.owner_key=w.owner_key AND m.week_start=w.week_start WHERE w.owner_key='local' AND w.week_start=${id} GROUP BY w.week_start,w.version`;
+      return sql`SELECT w.week_start,w.version,coalesce(json_agg(json_build_object('kind', CASE WHEN m.review_item_id IS NOT NULL THEN 'review' WHEN m.quest_group_id IS NOT NULL THEN 'quest' ELSE 'task' END, 'id',coalesce(m.review_item_id,m.quest_group_id,m.quest_id)) ORDER BY m.position) FILTER (WHERE m.position IS NOT NULL),'[]'::json) AS items FROM weekly_weeks w LEFT JOIN weekly_quest_memberships m ON m.owner_key=w.owner_key AND m.week_start=w.week_start WHERE w.owner_key='local' AND w.week_start=${id} GROUP BY w.week_start,w.version`;
     case "weekly_membership": {
       const [weekStart, position, questId = "", questGroupId = ""] =
         id.split(":");
@@ -602,7 +608,7 @@ function rowQuery(sql: SqlExecutor, kind: OfflineKind, id: string) {
     case "prompt_history":
       return sql`SELECT id,prompt_key,companion_id,version,body,action,created_at FROM agent_prompt_history WHERE owner_key='local' AND id=${id}`;
     case "crew":
-      return sql`SELECT id,template_id,name,role,purpose,specialties,default_harness_id,enabled,created_at,updated_at,version FROM agents WHERE owner_key='local' AND id=${id}`;
+      return sql`SELECT id,template_id,name,role,purpose,specialties,default_harness_id,enabled,created_at,updated_at,version, EXISTS(SELECT 1 FROM agent_grants g WHERE g.agent_id=agents.id AND g.capability_id='write_draft' AND g.enabled) AS can_write_draft FROM agents WHERE owner_key='local' AND id=${id}`;
     case "run":
       return sql`SELECT id,quest_id,content_item_id,run_kind,scenario,status,review_state,adapter_id,model,harness_version,scope,started_at,finished_at,created_at,updated_at,version FROM agent_runs WHERE owner_key='local' AND id=${id}`;
     case "run_event":
@@ -646,6 +652,22 @@ function rowQuery(sql: SqlExecutor, kind: OfflineKind, id: string) {
   }
 }
 
+function defaultPrompt(id: string): OfflineRecord | null {
+  if (!isWorkflowPromptKey(id)) return null;
+  return {
+    kind: "prompt",
+    id,
+    version: 1,
+    data: {
+      id,
+      key: id,
+      companionId: null,
+      body: DEFAULT_WORKFLOW_PROMPTS[id],
+      updatedAt: null,
+    },
+  };
+}
+
 /** Read one owner-scoped, allowlisted record. Safe inside an existing tx. */
 export async function getOfflineRecord(
   sql: SqlExecutor,
@@ -654,7 +676,11 @@ export async function getOfflineRecord(
 ): Promise<OfflineRecord | null> {
   const kind = asKind(kindInput);
   const rows = await rowQuery(sql, kind, id);
-  return rows[0] ? project(kind, id, rows[0]) : null;
+  return rows[0]
+    ? project(kind, id, rows[0])
+    : kind === "prompt"
+      ? defaultPrompt(id)
+      : null;
 }
 
 function allRowsQuery(sql: SqlExecutor, kind: OfflineKind) {
@@ -672,7 +698,7 @@ function allRowsQuery(sql: SqlExecutor, kind: OfflineKind) {
     case "milestone":
       return sql`SELECT id,project_id,title,position,completed_at,version FROM project_milestones WHERE owner_key='local'`;
     case "weekly_week":
-      return sql`SELECT w.week_start AS id,w.week_start,w.version,coalesce(json_agg(json_build_object('position',m.position,'questId',m.quest_id,'questGroupId',m.quest_group_id) ORDER BY m.position) FILTER (WHERE m.position IS NOT NULL),'[]'::json) AS items FROM weekly_weeks w LEFT JOIN weekly_quest_memberships m ON m.owner_key=w.owner_key AND m.week_start=w.week_start WHERE w.owner_key='local' GROUP BY w.week_start,w.version`;
+      return sql`SELECT w.week_start AS id,w.week_start,w.version,coalesce(json_agg(json_build_object('kind', CASE WHEN m.review_item_id IS NOT NULL THEN 'review' WHEN m.quest_group_id IS NOT NULL THEN 'quest' ELSE 'task' END, 'id',coalesce(m.review_item_id,m.quest_group_id,m.quest_id)) ORDER BY m.position) FILTER (WHERE m.position IS NOT NULL),'[]'::json) AS items FROM weekly_weeks w LEFT JOIN weekly_quest_memberships m ON m.owner_key=w.owner_key AND m.week_start=w.week_start WHERE w.owner_key='local' GROUP BY w.week_start,w.version`;
     case "weekly_membership":
       return sql`SELECT concat_ws(':',week_start,position,coalesce(quest_id::text,''),coalesce(quest_group_id::text,'')) AS id,week_start,position,quest_id,quest_group_id,1 AS version FROM weekly_quest_memberships WHERE owner_key='local'`;
     case "prompt":
@@ -680,7 +706,7 @@ function allRowsQuery(sql: SqlExecutor, kind: OfflineKind) {
     case "prompt_history":
       return sql`SELECT id,prompt_key,companion_id,version,body,action,created_at FROM agent_prompt_history WHERE owner_key='local'`;
     case "crew":
-      return sql`SELECT id,template_id,name,role,purpose,specialties,default_harness_id,enabled,created_at,updated_at,version FROM agents WHERE owner_key='local'`;
+      return sql`SELECT id,template_id,name,role,purpose,specialties,default_harness_id,enabled,created_at,updated_at,version, EXISTS(SELECT 1 FROM agent_grants g WHERE g.agent_id=agents.id AND g.capability_id='write_draft' AND g.enabled) AS can_write_draft FROM agents WHERE owner_key='local'`;
     case "run":
       return sql`SELECT id,quest_id,content_item_id,run_kind,scenario,status,review_state,adapter_id,model,harness_version,scope,started_at,finished_at,created_at,updated_at,version FROM agent_runs WHERE owner_key='local'`;
     case "run_event":
@@ -735,6 +761,14 @@ export async function listOfflineRecords(
       const id = String(row.id);
       records.push(project(kind, id, row));
     }
+  }
+  const present = new Set(
+    records
+      .filter((record) => record.kind === "prompt")
+      .map((record) => record.id),
+  );
+  for (const key of WORKFLOW_PROMPT_KEYS) {
+    if (!present.has(key)) records.push(defaultPrompt(key)!);
   }
   return records.sort(
     (a, b) => a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id),

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { execFile as execFileCallback } from "node:child_process";
 import { gzipSync, gunzipSync } from "node:zlib";
 import {
@@ -14,7 +14,6 @@ import {
 import path from "node:path";
 import { promisify } from "node:util";
 import {
-  AssetStorageError,
   assetMaxBytes,
   assetRoot,
   checksumForBytes,
