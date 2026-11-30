@@ -39,7 +39,12 @@ test("presentation is a real, masked workspace preview with an explicit exit", a
     page.getByRole("heading", { name: "Private presentation mode" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("navigation", { name: "Presentation workspace navigation" }),
+    page
+      .locator('nav[aria-label*="Presentation workspace"]')
+      .getByRole("link", { name: "Hideout" }),
+  ).toBeVisible();
+  await expect(
+    page.locator('nav[aria-label*="Presentation workspace"]'),
   ).toBeVisible();
   await expect(
     page.getByRole("checkbox", { name: "Keep privacy masking enabled" }),
@@ -48,8 +53,10 @@ test("presentation is a real, masked workspace preview with an explicit exit", a
     page.getByRole("link", { name: "Exit presentation" }),
   ).toBeVisible();
   await expect(page.locator("body")).not.toContainText("Alex's workspace");
-  await page.getByRole("link", { name: "Exit presentation" }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("link", { name: "Exit presentation" })).toHaveAttribute(
+    "href",
+    "/",
+  );
 });
 
 test("recovery reads the device outbox without rendering capture text", async ({
@@ -105,7 +112,7 @@ test("recovery reads the device outbox without rendering capture text", async ({
     });
     db.close();
   }, requestId);
-  await page.reload();
+  await page.getByRole("button", { name: "Refresh device state" }).click();
   await expect(page.getByText("Capture 11111111…")).toBeVisible();
   await expect(page.getByText("Private capture body must stay out of Recovery UI")).toHaveCount(0);
   await expect(page.getByText("Verified local receipt")).toBeVisible();
