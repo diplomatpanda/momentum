@@ -942,7 +942,9 @@ export function TaskTree({
                 <ul>
                   {archived.map((task) => (
                     <li key={task.id}>
-                      <Link href={`/tasks/${task.id}`}>{task.title}</Link>
+                      <Link href={`/tasks/${task.id}?from=tasks`}>
+                        {task.title}
+                      </Link>
                       <button
                         type="button"
                         className="secondary-button task-tree-restore"
@@ -1102,7 +1104,11 @@ function TreeNode({
                   .join(", ")}
               </p>
             )}
-            <Link href={`/tasks/${task.id}`}>Open task</Link>
+            <Link
+              href={`/tasks/${task.id}?from=${searchQuery.trim() ? "search" : "tasks"}`}
+            >
+              Open task
+            </Link>
           </div>
         )}
       </div>

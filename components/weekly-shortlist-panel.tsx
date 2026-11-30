@@ -27,7 +27,7 @@ function sameRefs(left: WorkRef[], right: WorkRef[]) {
 }
 
 function itemHref(item: WeeklyWorkItem | WorkRef) {
-  if (item.kind === "task") return `/tasks/${item.id}`;
+  if (item.kind === "task") return `/tasks/${item.id}?from=weekly`;
   if (item.kind === "quest") return `/quests/${item.id}`;
   // Movement Review resolves both the canonical Note id and any historical
   // Review wrapper, so the weekly card always opens the real queue item.

@@ -609,17 +609,35 @@ function QuestForm({
   quest,
   defaultProjectId,
   projects,
+  projectQuests,
   opener,
   onClose,
 }: {
   quest?: Quest;
   defaultProjectId?: string;
   projects: Project[];
+  projectQuests: Quest[];
   opener: HTMLElement | null;
   onClose: () => void;
 }) {
   const router = useRouter();
   const [initial] = useState(quest);
+  const [projectId, setProjectId] = useState(
+    quest?.projectId ?? defaultProjectId ?? "",
+  );
+  const [parentQuestId, setParentQuestId] = useState(
+    quest?.parentQuestId ?? "",
+  );
+  const parentChoices = projectQuests.filter(
+    (candidate) =>
+      candidate.id !== quest?.id && candidate.projectId === (projectId || null),
+  );
+  const initialParent = projectQuests.find(
+    (candidate) => candidate.id === quest?.parentQuestId,
+  );
+  const selectedParent = parentChoices.find(
+    (candidate) => candidate.id === parentQuestId,
+  );
   return (
     <WorkspaceForm
       title={quest ? "Edit task" : "New task"}
@@ -634,6 +652,7 @@ function QuestForm({
         const fields = {
           title: field(values, "title"),
           projectId: field(values, "projectId") || null,
+          parentQuestId: field(values, "parentQuestId") || null,
           notes: field(values, "notes"),
           estimateMinutes: estimate ? Number(estimate) : null,
           blockedReason: field(values, "blockedReason").trim() || null,
@@ -674,7 +693,18 @@ function QuestForm({
         Project
         <select
           name="projectId"
-          defaultValue={initial?.projectId ?? defaultProjectId ?? ""}
+          value={projectId}
+          onChange={(event) => {
+            setProjectId(event.currentTarget.value);
+            if (
+              projectQuests.every(
+                (candidate) =>
+                  candidate.id !== parentQuestId ||
+                  candidate.projectId !== event.currentTarget.value,
+              )
+            )
+              setParentQuestId("");
+          }}
         >
           <option value="">No project</option>
           {projects
@@ -686,6 +716,29 @@ function QuestForm({
             ))}
         </select>
       </label>
+      {quest && projectId && (
+        <>
+          <label>
+            Parent task
+            <select
+              name="parentQuestId"
+              value={parentQuestId}
+              onChange={(event) => setParentQuestId(event.currentTarget.value)}
+            >
+              <option value="">No parent task</option>
+              {parentChoices.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="workspace-subtitle">
+            Before: {initialParent?.title ?? "No parent"} · After:{" "}
+            {selectedParent?.title ?? "No parent"}
+          </p>
+        </>
+      )}
       {quest && (
         <label>
           Status
@@ -928,7 +981,11 @@ export function ProjectPage({
           )}
         </section>
       )}
-      <OfflineSnapshotControls kind="project" id={project.id} />
+      <OfflineSnapshotControls
+        kind="project"
+        id={project.id}
+        sourceVersion={project.version}
+      />
       <MilestonePanel
         project={project}
         milestones={milestones}
@@ -1018,6 +1075,7 @@ export function ProjectPage({
       {quest && !archived && (
         <QuestForm
           projects={[project]}
+          projectQuests={quests}
           defaultProjectId={project.id}
           opener={quest}
           onClose={closeQuest}
@@ -1386,10 +1444,12 @@ export function QuestPage({
   view,
   group,
   prerequisiteChoices,
+  origin = "tasks",
   children,
 }: {
   view: QuestView;
   group: { id: string; title: string } | null;
+  origin?: "tasks" | "weekly" | "search";
   prerequisiteChoices: Array<
     Pick<Quest, "id" | "title"> & { projectName: string | null }
   >;
@@ -1413,7 +1473,21 @@ export function QuestPage({
     });
   return (
     <div className="workspace-shell">
-      <Link href="/tasks">All tasks</Link>
+      <Link
+        href={
+          origin === "weekly"
+            ? "/weekly"
+            : origin === "search"
+              ? "/tasks"
+              : "/tasks"
+        }
+      >
+        {origin === "weekly"
+          ? "Back to weekly"
+          : origin === "search"
+            ? "Back to task search"
+            : "All tasks"}
+      </Link>
       <header className="workspace-heading">
         <div>
           <p className="eyebrow">Task</p>
@@ -1512,12 +1586,17 @@ export function QuestPage({
         editable={project?.state !== "archived" && !archivedTask}
       />
       <TaskDependencySummary quest={quest} />
-      <OfflineSnapshotControls kind="quest" id={quest.id} />
+      <OfflineSnapshotControls
+        kind="quest"
+        id={quest.id}
+        sourceVersion={quest.version}
+      />
       {children}
       {edit && (
         <QuestForm
           quest={quest}
           projects={projects}
+          projectQuests={view.projectQuests}
           opener={edit}
           onClose={close}
         />

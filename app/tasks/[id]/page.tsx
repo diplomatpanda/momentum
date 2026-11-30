@@ -56,10 +56,14 @@ async function listQuestPeople(questId: string): Promise<QuestPerson[]> {
 
 export default async function TaskRoute({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ from?: string | string[] }>;
 }) {
   const { id } = await params;
+  const fromValue = (await searchParams)?.from;
+  const from = Array.isArray(fromValue) ? fromValue[0] : fromValue;
   if (!isItemId(id)) notFound();
   let view;
   try {
@@ -90,6 +94,7 @@ export default async function TaskRoute({
       key={id}
       view={view}
       group={group}
+      origin={from === "weekly" || from === "search" ? from : "tasks"}
       prerequisiteChoices={prerequisiteChoices}
     >
       {view.quest.archivedAt ? (
