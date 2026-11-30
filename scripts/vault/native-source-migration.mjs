@@ -46,6 +46,32 @@ function pathInside(root, candidate) {
   );
 }
 
+function deterministicUuid(...parts) {
+  const bytes = createHash("sha256").update(parts.join("\0"), "utf8").digest();
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+function nativeReviewNoteId(sourcePath, sourceChecksum) {
+  return deterministicUuid(
+    "momentum-native-review-note-v1",
+    sourcePath,
+    sourceChecksum,
+  );
+}
+
+function nativeReviewRequestId(noteId) {
+  return deterministicUuid("momentum-native-review-request-v1", noteId);
+}
+
+function nativeReviewTitle(sourcePath, sourceName) {
+  const name = String(sourceName ?? "").trim();
+  if (name) return path.posix.parse(path.posix.basename(name)).name;
+  return path.posix.parse(path.posix.basename(String(sourcePath))).name;
+}
+
 async function safeDirectory(value, label) {
   const resolved = path.resolve(String(value));
   const root = path.parse(resolved).root;
@@ -176,6 +202,11 @@ function normalizeEntry(entry, referenced) {
     originalReference: entry.originalReference ?? null,
     evidenceKind: entry.evidenceKind ?? (referenced ? "source" : "unresolved"),
     sourceKey: entry.sourceKey ?? null,
+    sourceVersion: Number.isSafeInteger(entry.sourceVersion)
+      ? entry.sourceVersion
+      : 1,
+    createNativeRecord: entry.createNativeRecord === true,
+    nativeTitle: entry.nativeTitle ?? null,
     sourceMediaType: entry.sourceMediaType ?? null,
     detectedMediaType: entry.detectedMediaType ?? null,
     position: Number.isSafeInteger(entry.position) ? entry.position : null,
@@ -236,6 +267,20 @@ export async function buildNativeSourceMigrationPlan({
         throw new Error(
           `Referenced source ${entry.path} must name a valid native content item ID.`,
         );
+    for (const occurrence of occurrences)
+      if (occurrence.createNativeRecord) {
+        const expectedId = nativeReviewNoteId(entry.path, occurrence.sha256);
+        if (occurrence.contentItemId !== expectedId)
+          throw new Error(
+            `Native review identity for ${entry.path} is not deterministic.`,
+          );
+        occurrence.nativeRecord = {
+          kind: "Note",
+          id: expectedId,
+          title: nativeReviewTitle(entry.path, occurrence.nativeTitle),
+          bodySha256: occurrence.sha256,
+        };
+      }
     entries.push(await fileEvidence(snapshot, entry));
     const evidence = entries.at(-1);
     for (const occurrence of occurrences)
@@ -243,6 +288,13 @@ export async function buildNativeSourceMigrationPlan({
         throw new Error(`Checksum mismatch for reviewed source ${entry.path}.`);
     Object.assign(evidence, entry, {
       ...(occurrences.length ? { references: occurrences } : {}),
+      ...(occurrences.some((occurrence) => occurrence.createNativeRecord)
+        ? {
+            nativeRecord: occurrences.find(
+              (occurrence) => occurrence.createNativeRecord,
+            ).nativeRecord,
+          }
+        : {}),
     });
   }
   for (const pathValue of references.keys())
@@ -282,7 +334,9 @@ export async function deriveReviewedReferencedPaths(sql) {
            e.destination_id::text AS content_item_id,
            NULL::text AS occurrence_locator, e.entry_kind,
            CASE WHEN e.entry_kind IN ('attachment') THEN 'attachment' ELSE 'source' END AS evidence_kind,
-           NULL::text AS original_reference, NULL::text AS source_key
+           NULL::text AS original_reference, NULL::text AS source_key,
+           FALSE AS create_native_record, NULL::text AS native_title,
+           1 AS source_version
     FROM hq_migration_entries e
     JOIN hq_migration_batches b ON b.id=e.batch_id AND b.owner_key='local'
     WHERE b.state='applied' AND e.status IN ('committed','unchanged')
@@ -295,7 +349,9 @@ export async function deriveReviewedReferencedPaths(sql) {
            l.occurrence_locator, l.entry_kind,
            CASE WHEN l.entry_kind='attachment' OR l.destination_kind='content-item-attachment'
              THEN 'attachment' ELSE 'source' END AS evidence_kind,
-           a.original_reference, NULL::text AS source_key
+           a.original_reference, NULL::text AS source_key,
+           FALSE AS create_native_record, NULL::text AS native_title,
+           COALESCE(l.observed_version, 1) AS source_version
     FROM import_ledger_entries l
     JOIN import_batches b ON b.id=l.batch_id AND b.owner_key='local'
     JOIN import_scope_acceptances accepted ON accepted.batch_id=b.id
@@ -308,7 +364,8 @@ export async function deriveReviewedReferencedPaths(sql) {
            r.canonical_source_item_id::text AS content_item_id,
            r.occurrence_key AS occurrence_locator, 'source' AS entry_kind,
            'source' AS evidence_kind, NULL::text AS original_reference,
-           s.source_id AS source_key
+           s.source_id AS source_key, FALSE AS create_native_record,
+           s.source_name AS native_title, s.source_version
     FROM movement_review_sources s
     JOIN movement_review_items r
       ON r.owner_key=s.owner_key AND r.source_id=s.source_id
@@ -319,23 +376,53 @@ export async function deriveReviewedReferencedPaths(sql) {
     WHERE s.owner_key='local' AND r.canonical_source_item_id IS NOT NULL
     UNION ALL
     SELECT s.source_path AS path, s.source_checksum AS sha256,
+           NULL::text AS content_item_id,
+           r.occurrence_key AS occurrence_locator, 'source' AS entry_kind,
+           'source' AS evidence_kind, NULL::text AS original_reference,
+           s.source_id AS source_key, TRUE AS create_native_record,
+           s.source_name AS native_title, s.source_version
+    FROM movement_review_sources s
+    JOIN movement_review_items r
+      ON r.owner_key=s.owner_key AND r.source_id=s.source_id
+      AND r.source_checksum=s.source_checksum AND r.source_version=s.source_version
+    WHERE s.owner_key='local' AND r.canonical_source_item_id IS NULL
+    UNION ALL
+    SELECT s.source_path AS path, s.source_checksum AS sha256,
            s.native_source_item_id::text AS content_item_id,
            NULL::text AS occurrence_locator, 'source' AS entry_kind,
            'source' AS evidence_kind, NULL::text AS original_reference,
-           s.source_id AS source_key
+           s.source_id AS source_key, FALSE AS create_native_record,
+           s.source_name AS native_title, s.source_version
     FROM movement_review_sources s
     WHERE s.owner_key='local' AND s.native_source_item_id IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1
+        FROM movement_review_items r
+        WHERE r.owner_key=s.owner_key AND r.source_id=s.source_id
+          AND r.source_checksum=s.source_checksum
+          AND r.source_version=s.source_version
+      )
     ORDER BY path, content_item_id`;
   const references = new Map();
   for (const row of rows) {
+    const pathValue = String(row.path);
+    const sourceChecksum = String(row.sha256).toLowerCase();
+    const createNativeRecord = row.create_native_record === true;
     const reference = {
-      path: String(row.path),
-      sha256: String(row.sha256).toLowerCase(),
-      contentItemId: row.content_item_id ? String(row.content_item_id) : null,
+      path: pathValue,
+      sha256: sourceChecksum,
+      contentItemId: row.content_item_id
+        ? String(row.content_item_id)
+        : createNativeRecord
+          ? nativeReviewNoteId(pathValue, sourceChecksum)
+          : null,
       occurrenceLocator: row.occurrence_locator
         ? String(row.occurrence_locator)
         : null,
       evidenceKind: String(row.evidence_kind),
+      createNativeRecord,
+      nativeTitle: row.native_title ? String(row.native_title) : null,
+      sourceVersion: Number(row.source_version ?? 1),
       ...(row.original_reference
         ? { originalReference: String(row.original_reference) }
         : {}),
@@ -352,19 +439,6 @@ export async function deriveReviewedReferencedPaths(sql) {
       prior.push({ identity, reference });
     references.set(reference.path, prior);
   }
-  const unlinked = await sql`
-    SELECT s.source_path AS path
-    FROM movement_review_sources s
-    JOIN movement_review_items r
-      ON r.owner_key=s.owner_key AND r.source_id=s.source_id
-      AND r.source_checksum=s.source_checksum AND r.source_version=s.source_version
-    WHERE s.owner_key='local' AND r.canonical_source_item_id IS NULL
-    ORDER BY s.source_path
-  `;
-  if (unlinked.length)
-    throw new Error(
-      `Reviewed source ${String(unlinked[0].path)} has no native canonical content item; refusing recovery-only classification.`,
-    );
   return [...references.values()].flatMap((entries) =>
     entries.map(({ reference }) => reference),
   );
@@ -487,6 +561,20 @@ function validatePlan(plan) {
         throw new Error(
           `Referenced source ${rel} must name a valid native content item ID.`,
         );
+      if (occurrence.createNativeRecord) {
+        const expectedId = nativeReviewNoteId(rel, entry.sha256);
+        if (occurrence.contentItemId !== expectedId)
+          throw new Error(
+            `Native review identity for ${rel} is not deterministic.`,
+          );
+        if (
+          !occurrence.nativeRecord ||
+          occurrence.nativeRecord.kind !== "Note" ||
+          occurrence.nativeRecord.id !== expectedId ||
+          occurrence.nativeRecord.bodySha256 !== entry.sha256
+        )
+          throw new Error(`Native review record for ${rel} is incomplete.`);
+      }
     }
   }
 }
@@ -590,13 +678,90 @@ const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /** Persist only reviewed, exact evidence links; repeated plans are no-ops. */
-export async function persistNativeSourceProvenance(sql, plan) {
+async function nativeRecordsFromSnapshot(snapshot, plan) {
+  const records = new Map();
+  for (const file of plan.referenced) {
+    const entries = Array.isArray(file.references) ? file.references : [file];
+    const pending = entries.filter((entry) => entry.createNativeRecord);
+    if (!pending.length) continue;
+    if (!snapshot)
+      throw new Error(
+        "Native review records require the verified source snapshot during apply.",
+      );
+    const verified = await readVerifiedSource(snapshot, file);
+    let body;
+    try {
+      body = new TextDecoder("utf-8", { fatal: true }).decode(verified.bytes);
+    } catch {
+      throw new Error(`Native review source is not valid UTF-8: ${file.path}`);
+    }
+    if (body.includes("\0"))
+      throw new Error(
+        `Native review source contains an unsupported NUL byte: ${file.path}`,
+      );
+    for (const entry of pending) {
+      const record = entry.nativeRecord;
+      if (!record || record.bodySha256 !== verified.sha256)
+        throw new Error(
+          `Native review record does not match verified bytes: ${file.path}`,
+        );
+      const prior = records.get(record.id);
+      if (prior && (prior.body !== body || prior.title !== record.title))
+        throw new Error(
+          `Native review identity maps to conflicting source bytes: ${file.path}`,
+        );
+      records.set(record.id, {
+        id: record.id,
+        title: String(record.title || nativeReviewTitle(file.path, null)),
+        body,
+        bodySha256: verified.sha256,
+      });
+    }
+  }
+  return records;
+}
+
+export async function persistNativeSourceProvenance(
+  sql,
+  plan,
+  { snapshot } = {},
+) {
   if (!sql || !plan || plan.format !== NATIVE_SOURCE_MIGRATION_FORMAT)
     throw new Error(
       "Provide a native source migration plan and database client.",
     );
+  validatePlan(plan);
+  const nativeRecords = await nativeRecordsFromSnapshot(snapshot, plan);
   return sql.begin(async (tx) => {
     let inserted = 0;
+    let createdNativeRecords = 0;
+    for (const record of nativeRecords.values()) {
+      const [existing] = await tx`
+        SELECT kind, title, body, status
+        FROM content_items
+        WHERE owner_key='local' AND id=${record.id}
+        FOR UPDATE`;
+      if (existing) {
+        if (
+          String(existing.kind) !== "Note" ||
+          String(existing.title) !== record.title ||
+          String(existing.body) !== record.body
+        )
+          throw new Error(
+            `Native review identity conflicts with existing content: ${record.id}`,
+          );
+      } else {
+        await tx`
+          INSERT INTO content_items
+            (id, owner_key, request_id, kind, title, body, status,
+             captured_at, created_at, updated_at, version)
+          VALUES
+            (${record.id}, 'local', ${nativeReviewRequestId(record.id)}, 'Note',
+             ${record.title}, ${record.body}, 'active', now(), now(), now(), 1)
+        `;
+        createdNativeRecords += 1;
+      }
+    }
     for (const file of plan.referenced) {
       const entries = Array.isArray(file.references) ? file.references : [file];
       for (const entry of entries) {
@@ -604,6 +769,40 @@ export async function persistNativeSourceProvenance(sql, plan) {
           throw new Error(
             `Referenced source ${entry.path} must name a valid native content item ID.`,
           );
+        if (entry.createNativeRecord) {
+          if (!entry.sourceKey || !entry.occurrenceLocator)
+            throw new Error(
+              `Native review occurrence is incomplete: ${entry.path}`,
+            );
+          const linked = await tx`
+            UPDATE movement_review_items
+            SET canonical_source_item_id=${entry.contentItemId}, updated_at=now(), version=version+1
+            WHERE owner_key='local' AND source_id=${entry.sourceKey}
+              AND source_checksum=${entry.sha256}
+              AND source_version=${entry.sourceVersion}
+              AND occurrence_key=${entry.occurrenceLocator}
+              AND canonical_source_item_id IS NULL
+            RETURNING id`;
+          if (!linked.length) {
+            const [existing] = await tx`
+              SELECT canonical_source_item_id
+              FROM movement_review_items
+              WHERE owner_key='local' AND source_id=${entry.sourceKey}
+                AND source_checksum=${entry.sha256}
+                AND source_version=${entry.sourceVersion}
+                AND occurrence_key=${entry.occurrenceLocator}`;
+            if (!existing)
+              throw new Error(
+                `Native review occurrence is missing: ${entry.path}`,
+              );
+            if (
+              String(existing.canonical_source_item_id) !== entry.contentItemId
+            )
+              throw new Error(
+                `Native review occurrence points to another content item: ${entry.path}`,
+              );
+          }
+        }
         const occurrenceLocator = entry.occurrenceLocator ?? "";
         const rows = await tx`
         INSERT INTO native_source_provenance
@@ -647,7 +846,7 @@ export async function persistNativeSourceProvenance(sql, plan) {
             AND native_source_item_id IS NULL`;
       }
     }
-    return { inserted };
+    return { inserted, createdNativeRecords };
   });
 }
 
@@ -869,7 +1068,9 @@ async function main(argv) {
         output: values.output,
       });
       if (sql) {
-        result.provenance = await persistNativeSourceProvenance(sql, plan);
+        result.provenance = await persistNativeSourceProvenance(sql, plan, {
+          snapshot: values.snapshot,
+        });
         if (values.assets)
           result.attachments = await persistNativeAttachments(sql, plan, {
             snapshot: values.snapshot,

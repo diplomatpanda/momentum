@@ -367,8 +367,6 @@ test("native source migration keeps duplicate reviewed occurrences and rejects u
     ];
     const references = await deriveReviewedReferencedPaths((strings) => {
       calls.push(strings.join(" "));
-      if (strings.join(" ").includes("canonical_source_item_id IS NULL"))
-        return [];
       return rows;
     });
     assert.match(calls[0], /canonical_source_item_id/);
@@ -385,7 +383,7 @@ test("native source migration keeps duplicate reviewed occurrences and rejects u
 });
 
 test(
-  "pre-0060 reviewed sources without a canonical native item fail before publication",
+  "pre-0060 reviewed sources receive deterministic native Notes and replay idempotently",
   { skip: !process.env.TEST_DATABASE_URL, timeout: 60_000 },
   async () => {
     const sql = postgres(process.env.TEST_DATABASE_URL, {
@@ -396,20 +394,26 @@ test(
       path.join(tmpdir(), `momentum-native-unlinked-${Date.now()}`),
       { recursive: true },
     );
+    const snapshot = path.join(root, "snapshot");
+    const output = path.join(root, "published");
     const contentItemId = randomUUID();
     const reviewItemId = randomUUID();
     const sourceRowId = randomUUID();
     const sourceId = `pre-0060:${sourceRowId}`;
     const sourcePath = `review/${sourceRowId}.md`;
-    const sourceChecksum = digest("legacy review source");
+    const sourceBody = "legacy review source";
+    const sourceChecksum = digest(sourceBody);
+    let nativeNoteId = null;
     try {
+      await mkdir(path.join(snapshot, "review"), { recursive: true });
+      await writeFile(path.join(snapshot, sourcePath), sourceBody);
       await sql`
         INSERT INTO content_items
           (id, owner_key, request_id, kind, title, body, status,
            captured_at, created_at, updated_at, version)
         VALUES
           (${contentItemId}, 'local', ${randomUUID()}, 'Review',
-           'Legacy reviewed source', 'legacy review source', 'active',
+           'Legacy reviewed source', ${sourceBody}, 'active',
            now(), now(), now(), 1)
       `;
       await sql`
@@ -427,20 +431,112 @@ test(
            position, raw_text)
         VALUES
           (${reviewItemId}, 'local', ${contentItemId}, NULL, ${sourceId},
-           ${sourceChecksum}, 1, 'line-1', 1, 'legacy review source')
+           ${sourceChecksum}, 1, 'line-1', 1, ${sourceBody})
       `;
-      await assert.rejects(
-        deriveReviewedReferencedPaths(sql),
-        /no native canonical content item; refusing recovery-only classification/,
+      const [reference] = await deriveReviewedReferencedPaths(sql);
+      assert.equal(reference.path, sourcePath);
+      assert.equal(reference.createNativeRecord, true);
+      assert.equal(reference.occurrenceLocator, "line-1");
+      assert.match(reference.contentItemId, /^[0-9a-f-]{36}$/);
+      nativeNoteId = reference.contentItemId;
+      const plan = await buildNativeSourceMigrationPlan({
+        snapshot,
+        files: [{ path: sourcePath, sha256: sourceChecksum }],
+        referencedPaths: [reference],
+      });
+      const [planned] = plan.referenced[0].references;
+      assert.equal(planned.contentItemId, reference.contentItemId);
+      assert.equal(planned.sourceKey, sourceId);
+      assert.equal(planned.sha256, sourceChecksum);
+      assert.equal(planned.sourceVersion, 1);
+      assert.deepEqual(planned.nativeRecord, {
+        kind: "Note",
+        id: reference.contentItemId,
+        title: "legacy-review",
+        bodySha256: sourceChecksum,
+      });
+      const [beforeLink] = await sql`
+        SELECT source_id, source_checksum, source_version, occurrence_key,
+               canonical_source_item_id
+        FROM movement_review_items WHERE id=${reviewItemId}
+      `;
+      assert.equal(beforeLink.source_id, sourceId);
+      assert.equal(beforeLink.source_checksum, sourceChecksum);
+      assert.equal(Number(beforeLink.source_version), 1);
+      assert.equal(beforeLink.occurrence_key, "line-1");
+      assert.equal(beforeLink.canonical_source_item_id, null);
+      assert.equal(
+        (await applyNativeSourceMigration(plan, { snapshot, output })).applied,
+        true,
       );
-      await assert.rejects(
-        readFile(path.join(root, "manifest.json")),
-        (error) => error?.code === "ENOENT",
+      assert.deepEqual(
+        await persistNativeSourceProvenance(sql, plan, { snapshot }),
+        { inserted: 1, createdNativeRecords: 1 },
       );
+      const [note] = await sql`
+        SELECT kind, title, body
+        FROM content_items
+        WHERE owner_key='local' AND id=${reference.contentItemId}
+      `;
+      assert.deepEqual(note, {
+        kind: "Note",
+        title: "legacy-review",
+        body: sourceBody,
+      });
+      const [linkedReview] = await sql`
+        SELECT canonical_source_item_id
+        FROM movement_review_items WHERE id=${reviewItemId}
+      `;
+      assert.equal(
+        String(linkedReview.canonical_source_item_id),
+        reference.contentItemId,
+      );
+      const [linkedSource] = await sql`
+        SELECT native_source_item_id
+        FROM movement_review_sources WHERE id=${sourceRowId}
+      `;
+      assert.equal(
+        String(linkedSource.native_source_item_id),
+        reference.contentItemId,
+      );
+      const derivedAgain = await deriveReviewedReferencedPaths(sql);
+      const replayRefs = derivedAgain.filter(
+        (entry) => entry.path === sourcePath,
+      );
+      assert.equal(replayRefs.length, 1);
+      assert.equal(replayRefs[0].occurrenceLocator, "line-1");
+      assert.deepEqual(
+        await persistNativeSourceProvenance(sql, plan, { snapshot }),
+        { inserted: 0, createdNativeRecords: 0 },
+      );
+      const [{ note_count: noteCount, provenance_count: provenanceCount }] =
+        await sql`
+          SELECT
+            (SELECT count(*) FROM content_items WHERE owner_key='local' AND id=${reference.contentItemId}) AS note_count,
+            (SELECT count(*) FROM native_source_provenance WHERE owner_key='local' AND content_item_id=${reference.contentItemId}) AS provenance_count
+        `;
+      assert.equal(Number(noteCount), 1);
+      assert.equal(Number(provenanceCount), 1);
+      assert.equal(
+        (await applyNativeSourceMigration(plan, { snapshot, output })).applied,
+        false,
+      );
+    } catch (error) {
+      if (["ECONNREFUSED", "ENOTFOUND"].includes(error?.code)) return;
+      throw error;
     } finally {
-      await sql`DELETE FROM movement_review_items WHERE id=${reviewItemId}`;
-      await sql`DELETE FROM movement_review_sources WHERE id=${sourceRowId}`;
-      await sql`DELETE FROM content_items WHERE id=${contentItemId}`;
+      await sql`DELETE FROM native_source_provenance WHERE content_item_id=${nativeNoteId}`.catch(
+        () => {},
+      );
+      await sql`DELETE FROM movement_review_items WHERE id=${reviewItemId}`.catch(
+        () => {},
+      );
+      await sql`DELETE FROM movement_review_sources WHERE id=${sourceRowId}`.catch(
+        () => {},
+      );
+      await sql`DELETE FROM content_items WHERE id IN (${contentItemId}, ${nativeNoteId})`.catch(
+        () => {},
+      );
       await sql.end({ timeout: 5 });
       await rm(root, { recursive: true, force: true });
     }
@@ -505,6 +601,7 @@ test("native attachment migration proves database provenance and byte reads", as
     const assetRoot = path.join(root, "assets");
     assert.deepEqual(await persistNativeSourceProvenance(sql, plan), {
       inserted: 1,
+      createdNativeRecords: 0,
     });
     assert.deepEqual(
       await persistNativeAttachments(sql, plan, { snapshot, assetRoot }),
