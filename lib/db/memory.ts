@@ -20,6 +20,7 @@ export type MemoryReason = {
 
 export type MemoryResult = {
   id: string;
+  version: number;
   title: string;
   body: string;
   userComment: string | null;
@@ -29,12 +30,16 @@ export type MemoryResult = {
   updatedAt: string;
   memoryDate: string | null;
   dateReview: "valid" | "unset" | "invalid-or-multiple";
+  matchingPassage: string | null;
+  relatedProjects: Array<{ id: string; name: string }>;
+  relatedPeople: Array<{ id: string; name: string }>;
   reasons: MemoryReason[];
 };
 
 export type MemoryResponse = {
   items: MemoryResult[];
   limited: boolean;
+  years: number[];
 };
 
 export async function listMemoryTargetChoices() {
@@ -117,8 +122,30 @@ function reasonList(
   return reasons;
 }
 
+function relatedLinks(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+    const row = entry as Record<string, unknown>;
+    return typeof row.id === "string" && typeof row.name === "string"
+      ? [{ id: row.id, name: row.name }]
+      : [];
+  });
+}
+
+export function matchingMemoryPassage(body: string, query: string) {
+  const needle = query.trim();
+  if (!needle || body.length <= 360) return null;
+  const index = body.toLocaleLowerCase().indexOf(needle.toLocaleLowerCase());
+  if (index < 0) return null;
+  const start = Math.max(0, index - 150);
+  const end = Math.min(body.length, index + needle.length + 210);
+  return `${start > 0 ? "…" : ""}${body.slice(start, end)}${end < body.length ? "…" : ""}`;
+}
+
 type MemoryRow = {
   id: string;
+  version: number;
   title: string;
   body: string;
   user_comment: string | null;
@@ -132,6 +159,8 @@ type MemoryRow = {
   quest_match: boolean;
   person_match: boolean;
   text_match: boolean;
+  project_links: unknown;
+  person_links: unknown;
 };
 
 type MemoryReasonRow = Pick<MemoryRow, "tags"> & {
@@ -184,7 +213,7 @@ export async function retrieveMemories(
       ELSE false END
   `;
   const rows = await sql<MemoryRow[]>`
-    SELECT c.id, c.title, c.body, c.user_comment, c.original_url, c.tags,
+    SELECT c.id, c.version, c.title, c.body, c.user_comment, c.original_url, c.tags,
       c.captured_at, c.updated_at,
       ARRAY(
         SELECT memory_tag
@@ -233,7 +262,22 @@ export async function retrieveMemories(
         )
       ) AS quest_match,
       ${Boolean(filters.person)} AS person_match,
-      ${Boolean(query)} AND ${textMatch} AS text_match
+      ${Boolean(query)} AND ${textMatch} AS text_match,
+      COALESCE((
+        SELECT jsonb_agg(DISTINCT jsonb_build_object('id', p.id, 'name', p.display_name))
+        FROM people p
+        JOIN person_relationships pr ON pr.person_id=p.id AND pr.owner_key='local'
+        WHERE p.owner_key='local' AND pr.library_item_id=c.id AND pr.removed_at IS NULL
+      ), '[]'::jsonb) AS person_links,
+      COALESCE((
+        SELECT jsonb_agg(DISTINCT jsonb_build_object('id', p.id, 'name', p.name))
+        FROM projects p
+        WHERE p.owner_key='local' AND (
+          EXISTS (SELECT 1 FROM project_library_items pl WHERE pl.project_id=p.id AND pl.item_id=c.id)
+          OR EXISTS (SELECT 1 FROM quests q WHERE q.owner_key='local' AND q.project_id=p.id AND q.source_item_id=c.id)
+          OR EXISTS (SELECT 1 FROM quest_library_items ql JOIN quests q ON q.id=ql.quest_id AND q.owner_key='local' WHERE q.project_id=p.id AND ql.item_id=c.id)
+        )
+      ), '[]'::jsonb) AS project_links
     FROM content_items c
     WHERE c.owner_key = 'local' AND c.status = 'active' AND c.kind = 'Note'
       AND 'memory' = ANY(c.tags)
@@ -315,8 +359,19 @@ export async function retrieveMemories(
     LIMIT ${MEMORY_RESULT_LIMIT + 1}`;
 
   const limited = rows.length > MEMORY_RESULT_LIMIT;
+  const yearRows = await sql<{ year: number }[]>`
+    SELECT DISTINCT substring(memory_tag, 13, 4)::int AS year
+    FROM content_items c, unnest(c.tags) AS memory_tag
+    WHERE c.owner_key='local' AND c.status='active' AND c.kind='Note'
+      AND 'memory'=ANY(c.tags)
+      AND memory_tag ~ '^memory/date/[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      AND pg_input_is_valid(substring(memory_tag, 13), 'date')
+      AND to_char(substring(memory_tag, 13)::date, 'YYYY-MM-DD')=substring(memory_tag, 13)
+    ORDER BY year DESC
+  `;
   return {
     limited,
+    years: yearRows.map((row) => Number(row.year)),
     items: rows.slice(0, MEMORY_RESULT_LIMIT).map((row) => {
       const review = dateReview(
         row.memory_dates ?? [],
@@ -324,6 +379,7 @@ export async function retrieveMemories(
       );
       const mapped = {
         id: String(row.id),
+        version: Number(row.version),
         title: String(row.title),
         body: String(row.body),
         userComment: row.user_comment,
@@ -336,6 +392,9 @@ export async function retrieveMemories(
       };
       return {
         ...mapped,
+        matchingPassage: matchingMemoryPassage(mapped.body, filters.q),
+        relatedProjects: relatedLinks(row.project_links),
+        relatedPeople: relatedLinks(row.person_links),
         reasons: reasonList(
           {
             ...row,

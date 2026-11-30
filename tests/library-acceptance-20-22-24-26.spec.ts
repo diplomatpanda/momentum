@@ -26,14 +26,16 @@ test("Library Notes and Archived filters expose seeded acceptance fields", async
   const item = (await created.json()).item as { id: string; version: number };
 
   const all = await request.get("/api/library/cards", {
-    params: { kind: "note", tag: "alpha", tag2: "beta" },
+    params: { kind: "note", tag: "alpha,beta" },
   });
   expect(all.status()).toBe(200);
   const counts = (await all.json()).subtypeCounts as Record<string, number>;
   expect(counts.resource).toBeGreaterThanOrEqual(1);
 
   const matched = await request.get("/api/library/cards", {
-    params: { kind: "note", tag: ["alpha", "beta"], tagMode: "all", q: title },
+    params: new URLSearchParams(
+      `kind=note&tag=alpha&tag=beta&tagMode=all&q=${encodeURIComponent(title)}`,
+    ),
   });
   expect(matched.status()).toBe(200);
   const matchedBody = await matched.json();
