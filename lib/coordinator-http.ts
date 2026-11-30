@@ -121,6 +121,7 @@ function reviewDto(review: CoordinatorHttpReview): CoordinatorReviewDto {
     selection: review.selection,
     artifact: review.artifact,
     proposal: review.proposal,
+    targetLabels: review.targetLabels,
     ...(review.applyResult ? { applyResult: review.applyResult } : {}),
   };
 }

@@ -52,7 +52,8 @@ async function readSource(
   options: { allowReview?: boolean } = {},
 ) {
   if (ref.kind === "library") {
-    const [row] = await tx`SELECT id,version,title,body,updated_at FROM content_items
+    const [row] =
+      await tx`SELECT id,version,title,body,updated_at FROM content_items
       WHERE id=${ref.id} AND owner_key='local' AND status='active'
         AND (${options.allowReview === true} OR kind <> 'Review')
         AND octet_length(body)<=${MOVEMENT_MAX_BYTES}`;
@@ -131,7 +132,8 @@ async function readSource(
     return source(ref, row, String(row.title), body, `/tasks/${row.id}`);
   }
   if (ref.kind === "run") {
-    const [row] = await tx`SELECT r.id,r.version,r.status,r.review_state,r.updated_at,
+    const [row] =
+      await tx`SELECT r.id,r.version,r.status,r.review_state,r.updated_at,
       COALESCE(q.title,c.title,'Movement run') AS title
       FROM agent_runs r
       LEFT JOIN quests q ON q.id=r.quest_id AND q.owner_key=r.owner_key
@@ -190,17 +192,17 @@ export async function readMovementTarget(
 
 export async function listMovementSources(tx: Tx, mode: MovementMode) {
   const [library, projects, quests, runs] = await Promise.all([
-    tx`SELECT id,title FROM content_items
+    tx`SELECT id,title,version,updated_at FROM content_items
       WHERE owner_key='local' AND status='active' AND kind <> 'Review'
       ORDER BY updated_at DESC,id LIMIT 25`,
-    tx`SELECT id,name,state,checkpoint_at FROM projects
+    tx`SELECT id,name,state,checkpoint_at,version,updated_at FROM projects
       WHERE owner_key='local' AND state<>'archived' ORDER BY updated_at DESC,id LIMIT 25`,
-    tx`SELECT q.id,q.title FROM quests q LEFT JOIN projects p ON p.id=q.project_id
+    tx`SELECT q.id,q.title,q.version,q.updated_at FROM quests q LEFT JOIN projects p ON p.id=q.project_id
       AND p.owner_key=q.owner_key WHERE q.owner_key='local'
       AND (q.project_id IS NULL OR p.state<>'archived') ORDER BY q.updated_at DESC,q.id LIMIT 25`,
     mode === "coordinator"
       ? []
-      : tx`SELECT r.id,
+      : tx`SELECT r.id,r.version,r.updated_at,
       COALESCE(q.title,c.title,'Movement run') AS title
       FROM agent_runs r
       LEFT JOIN quests q ON q.id=r.quest_id AND q.owner_key=r.owner_key
@@ -216,16 +218,20 @@ export async function listMovementSources(tx: Tx, mode: MovementMode) {
     id: unknown,
     title: unknown,
     prefix: string,
+    version: unknown,
   ) => ({
     kind,
     id: String(id),
     title: String(title),
     href: prefix + String(id),
+    version: Number(version),
   });
   const options = [
-    ...library.map((row) => picker("library", row.id, row.title, "/library/")),
+    ...library.map((row) =>
+      picker("library", row.id, row.title, "/library/", row.version),
+    ),
     ...projects.map((row) =>
-      picker("project", row.id, row.name, "/quests/projects/"),
+      picker("project", row.id, row.name, "/quests/projects/", row.version),
     ),
     ...projects
       .filter((row) => row.checkpoint_at)
@@ -235,15 +241,62 @@ export async function listMovementSources(tx: Tx, mode: MovementMode) {
           row.id,
           `${row.name} checkpoint`,
           "/quests/projects/",
+          row.version,
         ),
       ),
-    ...quests.map((row) => picker("quest", row.id, row.title, "/quests/")),
-    ...runs.map((row) => picker("run", row.id, row.title, "/runs/")),
+    ...quests.map((row) =>
+      picker("quest", row.id, row.title, "/quests/", row.version),
+    ),
+    ...runs.map((row) =>
+      picker("run", row.id, row.title, "/runs/", row.version),
+    ),
   ];
+  let briefingScope = {
+    available: false,
+    lastBriefingAt: null as string | null,
+    changedSourceKeys: [] as string[],
+  };
+  if (mode === "briefing") {
+    const [last] = await tx`
+      SELECT finished_at, scope
+      FROM agent_runs
+      WHERE owner_key='local' AND run_kind='assistant_briefing'
+        AND status='completed' AND review_state='accepted'
+      ORDER BY finished_at DESC NULLS LAST, id DESC
+      LIMIT 1
+    `;
+    const saved = last?.scope as { guideSources?: unknown } | undefined;
+    const previous = Array.isArray(saved?.guideSources)
+      ? saved.guideSources
+      : [];
+    const previousVersions = new Map(
+      previous.flatMap((value) => {
+        if (!value || typeof value !== "object") return [];
+        const item = value as Record<string, unknown>;
+        return typeof item.kind === "string" &&
+          typeof item.id === "string" &&
+          Number.isSafeInteger(Number(item.version))
+          ? [[`${item.kind}:${item.id}`, Number(item.version)] as const]
+          : [];
+      }),
+    );
+    const changedSourceKeys = options
+      .filter(({ kind, id, version }) => {
+        const previousVersion = previousVersions.get(`${kind}:${id}`);
+        return previousVersion !== undefined && version > previousVersion;
+      })
+      .map(({ kind, id }) => `${kind}:${id}`);
+    briefingScope = {
+      available: Boolean(last),
+      lastBriefingAt: last?.finished_at ? String(last.finished_at) : null,
+      changedSourceKeys,
+    };
+  }
   return {
     sources: options.filter(({ kind }) => movementSourceKind(mode, kind)),
     projects: projects
       .filter((row) => row.state === "active")
       .map((row) => ({ id: String(row.id), name: String(row.name) })),
+    ...(mode === "briefing" ? { briefingScope } : {}),
   };
 }

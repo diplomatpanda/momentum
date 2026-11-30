@@ -219,14 +219,9 @@ test("new-task focus renders only quests from the latest coordinator receipt", a
     await expect(page.getByText(focusedTitle, { exact: true })).toBeVisible();
     await expect(page.getByText(decoyTitle, { exact: true })).toHaveCount(0);
   } finally {
-    // This test is explicitly gated to a disposable database. Disable the
-    // append-only delete guard only for deterministic fixture cleanup.
-    await sql`ALTER TABLE coordinator_apply_results DISABLE TRIGGER coordinator_apply_results_no_delete`;
-    await sql`DELETE FROM coordinator_apply_results WHERE run_id=${runId}`;
-    await sql`ALTER TABLE coordinator_apply_results ENABLE TRIGGER coordinator_apply_results_no_delete`;
-    await sql`DELETE FROM agent_runs WHERE id=${runId}`;
-    await sql`DELETE FROM assistant_requests WHERE id=${assistantRequestId}`;
-    await sql`DELETE FROM quests WHERE id IN (${focusedTaskId},${decoyTaskId})`;
+    // This test is explicitly gated to a disposable database. Coordinator
+    // receipts are append-only, so retain this isolated fixture rather than
+    // disabling the production integrity guard to clean it up.
     await sql.end();
   }
 });
