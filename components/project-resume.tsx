@@ -260,6 +260,17 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
           </div>
         )}
       </div>
+      {project.state !== "archived" && nextQuest && (
+        <div className="resume-next">
+          <h3>Suggested from the quest queue</h3>
+          <Link className="primary-button" href={`/tasks/${nextQuest.id}`}>
+            Continue {nextQuest.title}
+          </Link>
+          <span className="workspace-state">
+            {workspaceLabel(nextQuest.status)}
+          </span>
+        </div>
+      )}
       <p className={resumedHere ? "form-note" : "sr-only"} role="status">
         {resumedHere ? "Project is now active." : ""}
       </p>
@@ -303,16 +314,11 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
               </span>
             </>
           )}
-          <h3>Suggested from the quest queue</h3>
-          {nextQuest ? (
+          {!nextQuest && (
             <>
-              <Link href={`/tasks/${nextQuest.id}`}>{nextQuest.title}</Link>
-              <span className="workspace-state">
-                {workspaceLabel(nextQuest.status)}
-              </span>
+              <h3>Suggested from the quest queue</h3>
+              <p>No actionable quest right now.</p>
             </>
-          ) : (
-            <p>No actionable quest right now.</p>
           )}
         </div>
       )}
@@ -332,7 +338,7 @@ export function ProjectResume({ view }: { view: ProjectOverview }) {
         )}
       {events.length > 0 && (
         <>
-          <h3>Recent activity</h3>
+          <h3 id="project-activity">Recent activity</h3>
           <ol className="resume-events">
             {events.map((event) => (
               <li key={event.id}>

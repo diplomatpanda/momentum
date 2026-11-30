@@ -255,6 +255,7 @@ export function TasksWorkspace({
           opener={form.opener}
           submitLabel="Create project"
           repeatable
+          onSingleCreated={({ href }) => href && router.push(href)}
           onSubmit={async (values, requestId) => {
             const { project } = await workspaceWrite("/api/projects", "POST", {
               ...projectFields(values),
@@ -557,6 +558,7 @@ function QuestForm({
       onClose={onClose}
       submitLabel={quest ? "Save task" : "Create task"}
       repeatable={!quest}
+      onSingleCreated={({ href }) => href && router.push(href)}
       onSubmit={async (values, requestId) => {
         const estimate = field(values, "estimateMinutes");
         const fields = {
@@ -679,7 +681,6 @@ export function ProjectPage({
   const closeProject = useCallback(() => setEdit(null), []);
   const closeQuest = useCallback(() => setQuest(null), []);
   const mutation = useWorkspaceWrite();
-  const continueQuest = view.quests.find((item) => item.status !== "done");
   return (
     <div className="workspace-shell">
       <Link href="/tasks">All tasks</Link>
@@ -715,14 +716,6 @@ export function ProjectPage({
           )}
         </div>
         <div className="workspace-actions">
-          {continueQuest && (
-            <Link
-              className="primary-button"
-              href={`/tasks/${continueQuest.id}`}
-            >
-              Continue
-            </Link>
-          )}
           {!archived && (
             <button
               type="button"
@@ -771,10 +764,9 @@ export function ProjectPage({
       </section>
       <ProjectResume view={view} />
       <nav className="workspace-section-links" aria-label="Project sections">
-        <a href="#project-goal">Goal</a>
-        <a href="#project-hierarchy">Hierarchy</a>
         <a href="#project-tasks">Tasks</a>
         <a href="#project-quests">Quests</a>
+        {view.events.length > 0 && <a href="#project-activity">Activity</a>}
       </nav>
       {(view.children.length > 0 ||
         view.subtreeQuests.length > 0 ||
@@ -1293,6 +1285,7 @@ export function QuestPage({
         </div>
         <div className="workspace-actions">
           {!archivedTask &&
+            project?.state !== "archived" &&
             quest.status !== "done" &&
             (blocked ? (
               <a className="secondary-button" href="#task-notes">
@@ -1330,19 +1323,29 @@ export function QuestPage({
         {quest.estimateMinutes !== null && (
           <span>{quest.estimateMinutes} minutes</span>
         )}
+        {project?.state === "archived" && <span>Archived project</span>}
+      </div>
+      <nav aria-label="Task hierarchy" className="workspace-project-meta">
         {project?.areaId && project.areaName && (
-          <Link href={`/quests/areas/${project.areaId}`}>
-            {project.areaName}
-          </Link>
+          <>
+            <Link href={`/quests/areas/${project.areaId}`}>
+              {project.areaName}
+            </Link>
+            <span aria-hidden="true">›</span>
+          </>
         )}
         {project ? (
           <Link href={`/quests/projects/${project.id}`}>{project.name}</Link>
         ) : (
           <span>No project</span>
         )}
-        {group && <Link href={`/quests/${group.id}`}>{group.title}</Link>}
-        {project?.state === "archived" && <span>Archived project</span>}
-      </div>
+        {group && (
+          <>
+            <span aria-hidden="true">›</span>
+            <Link href={`/quests/${group.id}`}>{group.title}</Link>
+          </>
+        )}
+      </nav>
       <section className="workspace-panel" id="task-notes">
         <h2>Notes</h2>
         <p className="workspace-subtitle">{quest.notes || "No notes yet."}</p>

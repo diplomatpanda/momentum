@@ -62,6 +62,14 @@ export function HideoutHome({
   const [editor, setEditor] = useState<"open" | "closed" | null>(null);
   const [taskOpener, setTaskOpener] = useState<HTMLButtonElement | null>(null);
   const [taskNotice, showTaskNotice] = useSuccessToast();
+  const [completedTask, setCompletedTask] = useState<{
+    id: string;
+    version: number;
+    previousStatus: string;
+    title: string;
+  } | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [highlightTaskId, setHighlightTaskId] = useState<string | null>(null);
   const closeTaskForm = useCallback(() => setTaskOpener(null), []);
   const request = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -154,10 +162,62 @@ export function HideoutHome({
     focusedCardControl.current = null;
   }, [work]);
 
+  useEffect(() => {
+    if (!highlightTaskId || !work) return;
+    let clear: number | undefined;
+    const timer = window.setTimeout(() => {
+      const card = document.querySelector<HTMLElement>(
+        `[data-hideout-task-id="${CSS.escape(highlightTaskId)}"]`,
+      );
+      if (!card) return;
+      card.scrollIntoView({
+        block: "nearest",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
+      });
+      card.focus({ preventScroll: true });
+      clear = window.setTimeout(() => setHighlightTaskId(null), 1_800);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      if (clear !== undefined) window.clearTimeout(clear);
+    };
+  }, [highlightTaskId, work]);
+
   const weeklyItems = work?.items ?? [];
   const completed = weeklyItems.filter(isComplete);
   const remaining = weeklyItems.filter((item) => !isComplete(item));
   const unmatched = work?.agents ?? [];
+
+  async function undoCompletion() {
+    if (!completedTask || undoing) return;
+    setUndoing(true);
+    try {
+      const response = await fetch(`/api/tasks/${completedTask.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          version: completedTask.version,
+          status: completedTask.previousStatus,
+        }),
+      });
+      const result = (await response.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      if (!response.ok)
+        throw new Error(result?.error ?? "Could not undo completion.");
+      setCompletedTask(null);
+      showTaskNotice(`Restored “${completedTask.title}”.`);
+      await refresh();
+    } catch (cause) {
+      showTaskNotice(
+        cause instanceof Error ? cause.message : "Could not undo completion.",
+      );
+    } finally {
+      setUndoing(false);
+    }
+  }
 
   return (
     <>
@@ -169,9 +229,13 @@ export function HideoutHome({
             </h2>
             {work && (
               <p>
-                {formatWeek(work.weekStart)} · {work.taskProgress.completed} of{" "}
-                {work.taskProgress.total}{" "}
-                {work.taskProgress.total === 1 ? "task" : "tasks"} complete
+                <span className="hideout-week-date">
+                  {formatWeek(work.weekStart)}
+                </span>
+                <span className="hideout-week-progress">
+                  {work.taskProgress.completed} of {work.taskProgress.total}{" "}
+                  {work.taskProgress.total === 1 ? "task" : "tasks"} complete
+                </span>
               </p>
             )}
           </div>
@@ -232,6 +296,19 @@ export function HideoutHome({
             </button>
           </div>
         )}
+        {completedTask && (
+          <div className="hideout-work-message" role="status">
+            <span>Marked “{completedTask.title}” complete.</span>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={() => void undoCompletion()}
+              disabled={undoing}
+            >
+              {undoing ? "Restoring…" : "Undo"}
+            </button>
+          </div>
+        )}
         {!work && !error && <p role="status">Loading this week…</p>}
         <div className="hideout-work-items" ref={list}>
           {(unmatched.length > 0 || remaining.length > 0) && (
@@ -243,6 +320,8 @@ export function HideoutHome({
                     refresh={refresh}
                     weekStart={work?.weekStart}
                     expectedVersion={work?.weekVersion}
+                    onCompleted={setCompletedTask}
+                    highlightTaskId={highlightTaskId}
                   />
                 </li>
               ))}
@@ -282,6 +361,8 @@ export function HideoutHome({
                       refresh={refresh}
                       weekStart={work?.weekStart}
                       expectedVersion={work?.weekVersion}
+                      onCompleted={setCompletedTask}
+                      highlightTaskId={highlightTaskId}
                     />
                   </li>
                 ))}
@@ -296,18 +377,25 @@ export function HideoutHome({
           opener={taskOpener}
           onClose={closeTaskForm}
           submitLabel="Create task"
+          repeatable
           onSubmit={async (fields, requestId) => {
-            await workspaceWrite("/api/tasks", "POST", {
+            const result = await workspaceWrite("/api/tasks", "POST", {
               requestId,
               title: field(fields, "title"),
               notes: field(fields, "notes"),
               addToThisWeek: true,
+              expectedWeekStart: work?.weekStart,
             });
+            if (result?.task?.id) setHighlightTaskId(result.task.id);
             showTaskNotice("Task added to this week");
             router.refresh();
             void refreshCurrentWeeklySelection().catch(refresh);
+            return { message: "Task added to this week." };
           }}
         >
+          {work && (
+            <p className="modal-lede">Adds to {formatWeek(work.weekStart)}.</p>
+          )}
           <label>
             Task title
             <input name="title" required />

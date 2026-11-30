@@ -41,6 +41,13 @@ test("lists Scratch captures and existing tagged items using their Library recor
   await page.reload();
   await expect(existing).toHaveAttribute("href", `/library/${note.id}`);
 
+  await scratch
+    .getByRole("searchbox", { name: "Search Scratch" })
+    .fill(noteText);
+  await expect(scratch.getByText(/1 item matching/)).toBeVisible();
+  await expect(scratch.getByRole("listitem")).toHaveCount(1);
+  await scratch.getByRole("searchbox", { name: "Search Scratch" }).fill("");
+
   const captureTitle = `Scratch thought ${suffix}`;
   const captureText = `${captureTitle}\nKeep the exact second line.`;
   const context = "A little context for later.";
@@ -261,6 +268,9 @@ test("deletes a current Scratch capture and restores it from Archived", async ({
   await expect(row).toHaveCount(0);
   const archived = page.getByRole("link", { name: "Open archived item" });
   await expect(archived).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: "Undo", exact: true }),
+  ).toBeVisible();
   await expect(page).toHaveURL("/scratch");
   const saved = (await (await request.get(path)).json()).item;
   expect(saved).toMatchObject({

@@ -300,6 +300,10 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
                     />
                   </label>
                   <div className="live-workshop-status">
+                    <span className="form-note">
+                      {grant.requested ? "Requested" : "Not requested"}
+                      {grant.effective ? " · Effective" : " · Not effective"}
+                    </span>
                     {grant.approvalRequired ? (
                       <span className="status-chip status-gold">
                         Requires approval
@@ -322,6 +326,10 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
             {data?.liveHarness
               ? "The local runner can use selected Library context and return a draft. Native tools are disabled."
               : "The simulation can read selected Library context and save drafts."}
+          </p>
+          <p className="tiny-note">
+            Requested access is saved per companion. Effective access is still
+            checked by the server when a run starts.
           </p>
         </>
       )}

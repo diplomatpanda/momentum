@@ -271,6 +271,7 @@ export async function supportsBundleMigrations(source) {
   // Editable assignment prompts are configuration-only. A bundle recorded
   // before 0057 remains valid and keeps the destination's saved configuration.
   if (isPreAgentPromptsMigrationSet(source, expected)) return true;
+  if (isPreNoteRelationResolutionsMigrationSet(source, expected)) return true;
   // The task/quest migration suffix is additive to the portable recovery
   // contract. A bundle written before it remains valid against a newer
   // database after the destination has applied the suffix.
@@ -334,6 +335,14 @@ function isPreAgentPromptsMigrationSet(source, expected) {
   return (
     promptIndex !== -1 &&
     canonicalJson(source) === canonicalJson(expected.slice(0, promptIndex))
+  );
+}
+
+function isPreNoteRelationResolutionsMigrationSet(source, expected) {
+  const index = expected.indexOf("0058_note_relation_resolutions");
+  return (
+    index !== -1 &&
+    canonicalJson(source) === canonicalJson(expected.slice(0, index))
   );
 }
 
@@ -507,6 +516,10 @@ export async function validateSelectedBundle(bundleDirectory) {
       canonicalJson(manifest.sourceMigrations) !== canonicalJson(expected) &&
       !isPreCompanionHarnessMigrationSet(manifest.sourceMigrations, expected) &&
       !isPreAgentPromptsMigrationSet(manifest.sourceMigrations, expected) &&
+      !isPreNoteRelationResolutionsMigrationSet(
+        manifest.sourceMigrations,
+        expected,
+      ) &&
       !(await isPreMovementMigrationSet(manifest.sourceMigrations))
     )
       throw new Error(

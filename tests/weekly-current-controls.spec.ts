@@ -265,6 +265,9 @@ test("creates a task in this week with an idempotent retry", async ({
     page.getByRole("button", { name: `Mark ${title} done` }),
   ).toHaveCount(1);
   await expect(editor.getByText(title, { exact: true })).toBeVisible();
+  const createdCard = page.locator(`[data-hideout-task-id="${taskId}"]`);
+  await expect(createdCard).toHaveClass(/hideout-card-highlight/);
+  await expect(createdCard).toBeFocused();
   await expect(page).toHaveURL("/");
   expect(requestIds).toEqual([requestIds[0], requestIds[0]]);
   const week = await currentWeek(request);
@@ -277,6 +280,146 @@ test("creates a task in this week with an idempotent retry", async ({
   await expect(
     page.getByRole("button", { name: `Mark ${title} done` }),
   ).toHaveCount(1);
+});
+
+test("rejects a weekly task create when the expected week is stale", async ({
+  request,
+}) => {
+  const staleWeek = previousMondayForWeekStart(currentWorkspaceWeek());
+  const title = `Stale weekly task ${crypto.randomUUID().slice(0, 8)}`;
+  const response = await request.post("/api/tasks", {
+    data: {
+      requestId: crypto.randomUUID(),
+      title,
+      addToThisWeek: true,
+      expectedWeekStart: staleWeek,
+    },
+  });
+  expect(response.status()).toBe(409);
+  expect(await response.json()).toMatchObject({
+    error: expect.stringContaining("week changed"),
+  });
+  const week = await currentWeek(request);
+  expect(week.items).not.toEqual(
+    expect.arrayContaining([expect.objectContaining({ title })]),
+  );
+});
+
+test("filters the weekly list and supports drag and keyboard reorder", async ({
+  page,
+  request,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name === "phone",
+    "Native drag-and-drop is not supported by the touch emulation project.",
+  );
+  const firstTitle = `Searchable first ${crypto.randomUUID().slice(0, 8)}`;
+  const secondTitle = `Searchable second ${crypto.randomUUID().slice(0, 8)}`;
+  const created = await Promise.all(
+    [firstTitle, secondTitle].map((title) =>
+      request.post("/api/tasks", {
+        data: { requestId: crypto.randomUUID(), title },
+      }),
+    ),
+  );
+  await Promise.all(
+    created.map(async (response) => {
+      expect(response.status()).toBe(201);
+      await response.json();
+    }),
+  );
+  const initial = await currentWeek(request);
+  const initialRefs: WeeklyItemRef[] = initial.items.map(
+    (item: { kind: WeeklyItemRef["kind"]; id: string }) => ({
+      kind: item.kind,
+      id: item.id,
+    }),
+  );
+  try {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Edit week", exact: true }).click();
+    const editor = page.getByRole("region", {
+      name: "Weekly list",
+      exact: true,
+    });
+    await editor.getByLabel("Search tasks and quests").fill("Searchable first");
+    // Native <option> elements are not exposed as visible in Chromium even
+    // when they are present in the filtered select; presence is the behavior
+    // we need to verify here.
+    await expect(editor.getByRole("option", { name: firstTitle })).toHaveCount(
+      1,
+    );
+    await expect(editor.getByRole("option", { name: secondTitle })).toHaveCount(
+      0,
+    );
+    await editor.getByLabel("Add work").selectOption({ label: firstTitle });
+    await editor.getByRole("button", { name: "Add", exact: true }).click();
+    await editor
+      .getByLabel("Search tasks and quests")
+      .fill("Searchable second");
+    await editor.getByLabel("Add work").selectOption({ label: secondTitle });
+    await editor.getByRole("button", { name: "Add", exact: true }).click();
+    const rows = editor.locator(".weekly-shortlist-item");
+    await expect(rows).toHaveCount(initial.items.length + 2);
+    const firstRow = rows.filter({ hasText: firstTitle });
+    const secondRow = rows.filter({ hasText: secondTitle });
+    await expect(firstRow).toHaveAttribute("draggable", "true");
+    const beforeKeyboard = await rows.allTextContents();
+    const firstIndex = beforeKeyboard.findIndex((text) =>
+      text.includes(firstTitle),
+    );
+    await firstRow.getByRole("button", { name: "Move down" }).press("Enter");
+    const afterKeyboard = await rows.allTextContents();
+    expect(afterKeyboard.findIndex((text) => text.includes(firstTitle))).toBe(
+      firstIndex + 1,
+    );
+    await secondRow.dragTo(firstRow);
+    const afterDrag = await rows.allTextContents();
+    expect(
+      afterDrag.findIndex((text) => text.includes(secondTitle)),
+    ).toBeGreaterThan(afterDrag.findIndex((text) => text.includes(firstTitle)));
+    await editor
+      .getByRole("button", { name: "Save list", exact: true })
+      .click();
+    await expect(editor.getByText("Weekly list saved.")).toBeVisible();
+  } finally {
+    const latest = await currentWeek(request);
+    await request.put(currentWeeklyUrl, {
+      data: {
+        weekStart: latest.weekStart,
+        expectedVersion: latest.version,
+        items: initialRefs,
+      },
+    });
+  }
+});
+
+test("keeps the weekly task form open for same-week repeating creates", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const add = page.getByRole("button", { name: "Add task to this week" });
+  await add.click();
+  const dialog = page.getByRole("dialog", { name: "New task for this week" });
+  const title = dialog.getByRole("textbox", { name: "Task title" });
+  await dialog.getByRole("checkbox", { name: "Create multiple" }).check();
+  await title.fill(`Repeat one ${crypto.randomUUID().slice(0, 8)}`);
+  await dialog
+    .getByRole("button", { name: "Create task", exact: true })
+    .click();
+  await expect(dialog.getByRole("status")).toContainText(
+    "Task added to this week",
+  );
+  await expect(dialog).toBeVisible();
+  await expect(title).toHaveValue("");
+  await expect(title).toBeFocused();
+  await dialog.getByRole("checkbox", { name: "Create multiple" }).uncheck();
+  await title.fill(`Repeat two ${crypto.randomUUID().slice(0, 8)}`);
+  await dialog
+    .getByRole("button", { name: "Create task", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  await expect(add).toBeFocused();
 });
 
 test("a stale editor draft requires an explicit choice before saving to a new week", async ({

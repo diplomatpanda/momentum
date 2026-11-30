@@ -70,10 +70,12 @@ export async function getQuestGroup(id: string) {
         id: string;
         title: string;
         status: TaskStatus;
+        version: number;
+        archived: boolean;
         projectName: string | null;
       }[]
     >`
-      SELECT t.id, t.title, t.status, p.name AS "projectName"
+      SELECT t.id, t.title, t.status, t.version, (t.archived_at IS NOT NULL) AS archived, p.name AS "projectName"
       FROM quests t
       LEFT JOIN projects p ON p.owner_key = t.owner_key AND p.id = t.project_id
       WHERE t.owner_key = ${OWNER} AND t.quest_group_id = ${id}

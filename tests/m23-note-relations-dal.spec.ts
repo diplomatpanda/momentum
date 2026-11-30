@@ -246,6 +246,154 @@ test("triages a source reference, then replays an explicit fixture resolution", 
   }
 });
 
+test("relation resolution and undo use the relation version", async ({
+  request,
+}) => {
+  const { createNoteRelation, retireNoteRelation } =
+    await loadNoteRelationDal();
+  const marker = randomUUID().slice(0, 8);
+  const source = await createItem(request, `Unresolved source ${marker}`);
+  const target = await createItem(request, `Canonical target ${marker}`);
+  const relation = await createNoteRelation({
+    requestId: randomUUID(),
+    callerId: `fixture:${randomUUID()}`,
+    sourceItemId: source.id,
+    sourceVersion: source.version,
+    sourceChecksum: sha256(source.body),
+    occurrenceLocator: "line:1:0",
+    rawTarget: `Canonical target ${marker}`,
+    relationType: "link",
+    targetStatus: "unresolved",
+    anchorStatus: "none",
+  });
+  try {
+    const resolvedResponse = await request.post(
+      `/api/library/relations/${relation.id}`,
+      {
+        data: {
+          action: "resolve",
+          version: relation.version,
+          targetItemId: target.id,
+        },
+      },
+    );
+    expect(resolvedResponse.ok()).toBeTruthy();
+    const resolved = (await resolvedResponse.json()).relation;
+    expect(resolved.target_item_id ?? resolved.targetItemId).toBe(target.id);
+    const stale = await request.post(`/api/library/relations/${relation.id}`, {
+      data: { action: "restore", version: relation.version },
+    });
+    expect(stale.status()).toBe(409);
+    const restoredResponse = await request.post(
+      `/api/library/relations/${relation.id}`,
+      { data: { action: "restore", version: resolved.version } },
+    );
+    expect(restoredResponse.ok()).toBeTruthy();
+    expect((await restoredResponse.json()).relation.targetStatus).toBe(
+      "unresolved",
+    );
+  } finally {
+    const { getNoteRelationContext } = await loadNoteRelationDal();
+    const current = await getNoteRelationContext(relation.id);
+    if (current)
+      await retireNoteRelation(relation.id, current.relation.version);
+    await request.delete(`/api/library/${source.id}`);
+    await request.delete(`/api/library/${target.id}`);
+  }
+});
+
+test("manual resolution restores an ambiguous candidate set and rejects stale sources", async ({
+  request,
+}) => {
+  const { createNoteRelation, getNoteRelationContext, retireNoteRelation } =
+    await loadNoteRelationDal();
+  const marker = randomUUID().slice(0, 8);
+  const source = await createItem(request, `Ambiguous source ${marker}`);
+  const targetA = await createItem(request, `Candidate A ${marker}`);
+  const targetB = await createItem(request, `Candidate B ${marker}`);
+  const relation = await createNoteRelation({
+    requestId: randomUUID(),
+    callerId: `fixture:${randomUUID()}`,
+    sourceItemId: source.id,
+    sourceVersion: source.version,
+    sourceChecksum: sha256(source.body),
+    occurrenceLocator: "line:1:0",
+    rawTarget: `Candidate ${marker}`,
+    relationType: "link",
+    targetStatus: "ambiguous",
+    anchorStatus: "none",
+    targetCandidateIds: [targetA.id, targetB.id],
+  });
+  try {
+    const resolvedResponse = await request.post(
+      `/api/library/relations/${relation.id}`,
+      {
+        data: {
+          action: "resolve",
+          version: relation.version,
+          targetItemId: targetA.id,
+        },
+      },
+    );
+    expect(resolvedResponse.ok()).toBeTruthy();
+    const resolved = (await resolvedResponse.json()).relation;
+    expect(resolved.targetCandidateIds).toEqual([]);
+
+    const restoredResponse = await request.post(
+      `/api/library/relations/${relation.id}`,
+      { data: { action: "restore", version: resolved.version } },
+    );
+    expect(restoredResponse.ok()).toBeTruthy();
+    const restored = (await restoredResponse.json()).relation;
+    expect(restored.targetStatus).toBe("ambiguous");
+    expect(restored.targetCandidateIds).toEqual([targetA.id, targetB.id]);
+
+    const changedSource = await request.patch(`/api/library/${source.id}`, {
+      data: {
+        version: source.version,
+        title: source.title,
+        context: null,
+        body: `${source.body}\nChanged before resolution.`,
+      },
+    });
+    expect(changedSource.ok()).toBeTruthy();
+    const staleRelation = await createNoteRelation({
+      requestId: randomUUID(),
+      callerId: `fixture:${randomUUID()}`,
+      sourceItemId: source.id,
+      sourceVersion: source.version,
+      sourceChecksum: sha256(source.body),
+      occurrenceLocator: "line:1:0",
+      rawTarget: `Candidate ${marker}`,
+      relationType: "link",
+      targetStatus: "ambiguous",
+      anchorStatus: "none",
+      targetCandidateIds: [targetA.id, targetB.id],
+    });
+    const staleResponse = await request.post(
+      `/api/library/relations/${staleRelation.id}`,
+      {
+        data: {
+          action: "resolve",
+          version: staleRelation.version,
+          targetItemId: targetA.id,
+        },
+      },
+    );
+    expect(staleResponse.status()).toBe(400);
+    const staleContext = await getNoteRelationContext(staleRelation.id);
+    if (staleContext)
+      await retireNoteRelation(staleRelation.id, staleContext.relation.version);
+  } finally {
+    const current = await getNoteRelationContext(relation.id);
+    if (current)
+      await retireNoteRelation(relation.id, current.relation.version);
+    await request.delete(`/api/library/${source.id}`);
+    await request.delete(`/api/library/${targetA.id}`);
+    await request.delete(`/api/library/${targetB.id}`);
+  }
+});
+
 test("browser note graph navigates forward links and backlinks with truthful state", async ({
   page,
   request,

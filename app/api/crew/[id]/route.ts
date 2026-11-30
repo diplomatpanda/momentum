@@ -38,21 +38,31 @@ export async function PATCH(
   if (!isItemId(id))
     return Response.json({ error: "Agent not found." }, { status: 404 });
   const payload = await request.json().catch(() => null);
+  const instructions =
+    typeof payload?.instructions === "string"
+      ? payload.instructions.trim()
+      : "";
   if (
     !payload ||
     !Number.isInteger(payload.version) ||
     payload.version < 1 ||
     !(
       (typeof payload.enabled === "boolean" &&
-        payload.defaultHarnessId === undefined) ||
+        payload.defaultHarnessId === undefined &&
+        payload.instructions === undefined) ||
       (payload.enabled === undefined &&
-        isCompanionHarnessId(payload.defaultHarnessId))
+        isCompanionHarnessId(payload.defaultHarnessId) &&
+        payload.instructions === undefined) ||
+      (payload.enabled === undefined &&
+        payload.defaultHarnessId === undefined &&
+        instructions.length > 0 &&
+        instructions.length <= 10000)
     )
   )
     return Response.json(
       {
         error:
-          "Provide the current version and an enabled state or supported harness type.",
+          "Provide the current version and one setting. Instructions must contain 1 to 10,000 characters.",
       },
       { status: 400 },
     );
@@ -61,7 +71,9 @@ export async function PATCH(
       version: payload.version,
       ...(typeof payload.enabled === "boolean"
         ? { enabled: payload.enabled }
-        : { defaultHarnessId: payload.defaultHarnessId }),
+        : instructions
+          ? { instructions }
+          : { defaultHarnessId: payload.defaultHarnessId }),
     });
     if (!result)
       return Response.json({ error: "Agent not found." }, { status: 404 });

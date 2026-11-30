@@ -35,6 +35,7 @@ test("creates standalone, project, and quest tasks from the Tasks hierarchy", as
 
   await page.goto("/tasks");
   const tree = page.getByRole("region", { name: "Tasks hierarchy" });
+  await page.getByRole("button", { name: "Hide empty parents" }).click();
   const newTask = page.getByRole("button", {
     name: "Create item",
     exact: true,

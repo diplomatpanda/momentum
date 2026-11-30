@@ -98,6 +98,33 @@ textarea:focus-visible {
   border-radius: 12px;
   background: var(--surface);
 }
+.memory-presets,
+.memory-active-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: -0.75rem 0 1rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.memory-presets a,
+.memory-active-filters a {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.25rem 0.6rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+.memory-presets a.active,
+.memory-presets a:hover,
+.memory-active-filters a:hover {
+  border-color: var(--plum);
+  background: var(--surface-2);
+}
+.memory-active-filters {
+  margin: 0 0 1rem;
+}
 .memory-filters label {
   display: grid;
   gap: 0.3rem;
@@ -190,6 +217,24 @@ textarea:focus-visible {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
   gap: 1rem;
+}
+
+.people-search {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.people-search input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: #111327;
 }
 .people-card {
   display: grid;
@@ -857,6 +902,39 @@ dialog.dialog.compact-capture-dialog {
   overflow: hidden;
   padding: 12px 14px;
 }
+dialog.dialog.compact-capture-dialog[data-visual-viewport] {
+  position: fixed;
+  inset-block: var(--capture-viewport-top) auto;
+  margin-block: 8px 0;
+  height: min(560px, calc(var(--capture-viewport-height) - 16px));
+}
+.workspace-form label.repeat-create-toggle,
+.capture-form label.repeat-create-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  width: fit-content;
+}
+.repeat-create-toggle input[type="checkbox"] {
+  width: 18px;
+  min-height: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--plum);
+}
+.compact-capture-footer {
+  display: grid;
+  gap: 4px;
+}
+.more-panel .more-count {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  margin-inline-start: 8px;
+  padding: 1px 6px;
+}
 .compact-capture-dialog .dialog-header {
   gap: 8px;
   margin-bottom: 6px;
@@ -1004,6 +1082,35 @@ dialog.dialog.compact-capture-dialog {
 .standalone-capture-card > p {
   margin: 0 0 25px;
 }
+.standalone-share-preview {
+  display: grid;
+  gap: 5px;
+  margin: 0 0 18px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.standalone-share-preview .eyebrow {
+  color: var(--gold);
+  font-size: 11px;
+}
+.standalone-share-preview strong {
+  overflow-wrap: anywhere;
+}
+.standalone-share-preview p {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.standalone-capture-status {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
 .standalone-capture-card .dialog-actions {
   flex-wrap: wrap;
 }
@@ -1022,6 +1129,20 @@ dialog.dialog.compact-capture-dialog {
 }
 .standalone-capture-card .button {
   text-decoration: none;
+}
+@media (max-width: 600px) {
+  .standalone-capture.android-share {
+    min-height: 0;
+    place-items: start center;
+    padding: 12px;
+  }
+  .android-share .standalone-capture-card {
+    padding: 16px;
+  }
+  .android-share .standalone-capture-card > p,
+  .android-share .standalone-share-preview {
+    margin-bottom: 12px;
+  }
 }
 .search-field {
   display: flex;
@@ -1239,6 +1360,12 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
 @media (max-width: 640px) {
   .sticky-decision-bar {
     top: 39px;
+  }
+
+  .live-workshop-list {
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
   }
 }
 
@@ -1482,6 +1609,9 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
   border-bottom: 1px solid var(--line);
 }
 .movement-mode {
+  display: inline-grid;
+  gap: 2px;
+  text-align: left;
   min-height: 44px;
   border: 1px solid transparent;
   border-radius: 10px 10px 0 0;
@@ -1489,6 +1619,11 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
   background: transparent;
   color: var(--muted);
   font-weight: 700;
+}
+.movement-mode small {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 500;
 }
 .movement-mode:hover,
 .movement-mode.is-active {
@@ -1695,6 +1830,46 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
   padding: 0;
   list-style: none;
 }
+.note-context-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 190px auto;
+  align-items: end;
+  gap: 10px;
+  margin-top: 14px;
+}
+.note-context-filters label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.note-context-filters input,
+.note-context-filters select {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  background: #111327;
+}
+.note-context-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 18px;
+  color: var(--muted);
+}
+.note-context-pagination a {
+  color: var(--plum);
+  font-weight: 700;
+}
+.note-context-pagination a[aria-disabled="true"] {
+  pointer-events: none;
+  opacity: 0.45;
+}
 .note-graph-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -1766,7 +1941,57 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
   color: var(--ink);
   background: #111327;
 }
+.note-context-actions {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+}
+.note-context-next {
+  display: inline-block;
+  margin-top: 12px;
+  font-weight: 700;
+}
+.note-context-resolve-list {
+  display: grid;
+  gap: 8px;
+}
+.note-context-candidate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.note-context-candidate a {
+  overflow-wrap: anywhere;
+}
+.note-context-excerpt,
+.note-context-candidate-evidence {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.note-context-excerpt {
+  white-space: pre-wrap;
+}
+.note-context-candidate-evidence {
+  display: grid;
+  gap: 8px;
+  padding-left: 20px;
+}
+.note-context-candidate-evidence li {
+  display: grid;
+  gap: 3px;
+}
+.note-context-candidate-evidence span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 640px) {
+  .note-context-filters {
+    grid-template-columns: 1fr;
+  }
   .note-graph-row {
     grid-template-columns: 1fr auto;
   }

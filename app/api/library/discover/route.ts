@@ -1,4 +1,7 @@
-import { decideDiscoverItem } from "../../../../lib/db/discover";
+import {
+  decideDiscoverItem,
+  undoDiscoverSkip,
+} from "../../../../lib/db/discover";
 import { getCurrentDiscoverItem } from "../../../../lib/db/hideout";
 import {
   isItemId,
@@ -73,8 +76,25 @@ export async function POST(request: Request) {
           },
           { status: 409 },
         );
-      await decideDiscoverItem(payload.itemId, action);
-      return Response.json({ item: await getCurrentDiscoverItem() });
+      const skippedUntil = await decideDiscoverItem(payload.itemId, action);
+      return Response.json({
+        item: await getCurrentDiscoverItem(),
+        ...(skippedUntil ? { skippedUntil } : {}),
+      });
+    }
+    if (action === "undo-skipped") {
+      if (payload.version === undefined)
+        return Response.json(
+          { error: "Reload Discover before undoing this skip." },
+          { status: 409 },
+        );
+      const restored = await undoDiscoverSkip(payload.itemId, payload.version);
+      if (!restored)
+        return Response.json(
+          { error: "This skip is no longer available to undo." },
+          { status: 409 },
+        );
+      return Response.json({ restored: true });
     }
     if (action === "archive") {
       if (payload.version === undefined)

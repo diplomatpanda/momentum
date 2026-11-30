@@ -242,9 +242,7 @@ test.describe("M10 capture recovery", () => {
     );
     await page.getByLabel("What did you find?").fill("Corrected share");
     await page.getByRole("button", { name: "Retry save" }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Queued on this device",
-    );
+    await expect(page.getByRole("status")).toContainText("Queued offline");
     expect(new Set(requestIds).size).toBe(2);
     expect(await outboxRecords(page)).toMatchObject([
       {
@@ -457,9 +455,7 @@ test.describe("M10 capture recovery", () => {
     await page.getByRole("button", { name: "Details", exact: true }).click();
     await page.getByLabel("Why it matters").fill("Shared context");
     await page.getByRole("button", { name: "Save to Library" }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Queued on this device",
-    );
+    await expect(page.getByRole("status")).toContainText("Queued offline");
     expect(await outboxRecords(page)).toMatchObject([
       {
         requestId: redirect.location.split("=")[1],

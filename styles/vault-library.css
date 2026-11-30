@@ -102,6 +102,11 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.vault-folder {
+  margin: 0 0 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
 .vault-meta,
 .vault-result-count {
   margin: 7px 0 0;
@@ -164,6 +169,32 @@
   color: var(--muted);
   font-size: 12px;
 }
+.vault-preview-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px 0;
+}
+.vault-preview-tabs [aria-selected="true"] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.vault-find {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.vault-find input {
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  background: #111327;
+}
 .vault-preview pre {
   max-height: 640px;
   margin: 0;
@@ -177,6 +208,28 @@
     monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.vault-markdown-preview {
+  max-height: 640px;
+  overflow: auto;
+  padding: 16px;
+  color: var(--ink);
+  line-height: 1.6;
+}
+.vault-markdown-preview h3 {
+  margin: 0.8em 0 0.35em;
+}
+.vault-markdown-preview p,
+.vault-markdown-preview blockquote {
+  margin: 0 0 0.75em;
+}
+.vault-markdown-preview blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--line);
+  color: var(--muted);
+}
+.vault-markdown-preview li {
+  margin-left: 20px;
 }
 .text-button {
   min-height: 40px;

@@ -174,6 +174,12 @@ test.describe("M5 durable capture shell", () => {
     await expect(page.getByLabel("What did you find?")).toHaveValue(
       "An exact private body\nhttps://example.test/private",
     );
+    await expect(
+      page.getByRole("complementary", { name: "Shared content preview" }),
+    ).toContainText("example.test");
+    await expect(
+      page.getByRole("button", { name: "Save to Library" }),
+    ).toBeInViewport();
     await page.reload();
     await expect(page.getByLabel("What did you find?")).toHaveValue(
       "An exact private body\nhttps://example.test/private",

@@ -1,5 +1,10 @@
 import { readVaultSourceQuery } from "../../../../lib/vault-source-query";
-import { VAULT_PAGE_SIZE, loadVaultArchive, publicFile } from "./_archive";
+import {
+  VAULT_PAGE_SIZE,
+  loadVaultArchive,
+  publicFile,
+  readableLibraryIds,
+} from "./_archive";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +43,11 @@ export async function GET(request: Request) {
       })
       .sort((left, right) => left.path.localeCompare(right.path));
     const start = (page - 1) * VAULT_PAGE_SIZE;
-    const items = files.slice(start, start + VAULT_PAGE_SIZE).map(publicFile);
+    const pageFiles = files.slice(start, start + VAULT_PAGE_SIZE);
+    const readableIds = await readableLibraryIds(
+      pageFiles.flatMap((file) => (file.libraryId ? [file.libraryId] : [])),
+    );
+    const items = pageFiles.map((file) => publicFile(file, readableIds));
     return Response.json(
       {
         available: true,

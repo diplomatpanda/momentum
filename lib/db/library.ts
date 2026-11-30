@@ -122,6 +122,7 @@ function matchesText(pattern: string) {
 
 type LibraryMatch = {
   query?: string;
+  sort?: "relevance" | "recent";
   statusFilter?: ContentItemStatusFilter;
   kind?: LibraryContentKind;
   tag?: string;
@@ -133,6 +134,7 @@ function libraryMatch(options: LibraryMatch) {
   const pattern = literalPattern(query);
   return {
     conditions: [
+      eq(contentItems.ownerKey, "local"),
       options.statusFilter && options.statusFilter !== "all"
         ? eq(contentItems.status, options.statusFilter)
         : undefined,
@@ -169,16 +171,25 @@ function libraryMatch(options: LibraryMatch) {
 
 export type LibraryCardPosition = { rank: number; updated: string; id: string };
 
+export async function countLibraryCards(options: LibraryMatch) {
+  const { db } = getDb();
+  return db.$count(contentItems, and(...libraryMatch(options).conditions));
+}
+
 export async function listLibraryCardRows(
   options: LibraryMatch,
   after?: LibraryCardPosition,
 ) {
   const { db } = getDb();
   const { conditions, rank } = libraryMatch(options);
-  const ranked = Boolean(options.query);
+  const ranked = Boolean(options.query && options.sort !== "recent");
+  const cursorDate =
+    options.statusFilter === "archived"
+      ? sql`coalesce(${contentItems.archivedAt}, ${contentItems.updatedAt})`
+      : contentItems.updatedAt;
   const older = after
-    ? sql`(${contentItems.updatedAt} < ${after.updated}::timestamptz OR
-      (${contentItems.updatedAt} = ${after.updated}::timestamptz AND ${contentItems.id} > ${after.id}::uuid))`
+    ? sql`(${cursorDate} < ${after.updated}::timestamptz OR
+      (${cursorDate} = ${after.updated}::timestamptz AND ${contentItems.id} > ${after.id}::uuid))`
     : undefined;
   return db
     .select({
@@ -188,9 +199,12 @@ export async function listLibraryCardRows(
       status: contentItems.status,
       tags: contentItems.tags,
       updatedAt: contentItems.updatedAt,
-      updated: sql<string>`to_char(${contentItems.updatedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+      archivedAt: contentItems.archivedAt,
+      version: contentItems.version,
+      updated: sql<string>`to_char(${cursorDate} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       rank,
       body: sql<string>`coalesce(${contentItems.userComment}, ${contentItems.body})`,
+      searchBody: options.query ? contentItems.body : sql<string>`''`,
       source: sql<string | null>`left(${contentItems.originalUrl}, 512)`,
       noteSubtype: sql<string>`CASE
         WHEN ${contentItems.kind} = 'Link' THEN 'link'
@@ -216,11 +230,7 @@ export async function listLibraryCardRows(
           : older,
       ),
     )
-    .orderBy(
-      ...(ranked ? [rank] : []),
-      desc(contentItems.updatedAt),
-      contentItems.id,
-    )
+    .orderBy(...(ranked ? [rank] : []), desc(cursorDate), contentItems.id)
     .limit(26);
 }
 

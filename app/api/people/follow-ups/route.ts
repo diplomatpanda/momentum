@@ -51,7 +51,12 @@ export async function GET(request: Request) {
       view,
       limit,
     });
-    return noStore(Response.json({ followUps }));
+    return noStore(
+      Response.json({
+        followUps,
+        total: followUps[0]?.totalCount ?? 0,
+      }),
+    );
   } catch (error) {
     if (
       error instanceof InteractionInputError ||

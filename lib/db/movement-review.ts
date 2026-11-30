@@ -232,6 +232,41 @@ export async function listMovementReview(
   return rows.map(mapItem);
 }
 
+export async function getMovementReviewCounts() {
+  const { sql } = getDb();
+  const rows = await sql`
+    SELECT CASE
+      WHEN m.member_status='removed' THEN 'deleted'
+      WHEN m.member_status='active' AND m.decision='deferred' THEN 'deferred'
+      WHEN m.member_status='active' AND m.decision='pending' THEN 'pending'
+      ELSE NULL
+    END AS lane, COUNT(*)::int AS count
+    FROM movement_review_items r
+    JOIN content_items c
+      ON c.owner_key=r.owner_key AND c.id=r.content_item_id
+    JOIN movement_review_sources s
+      ON s.owner_key=r.owner_key AND s.source_id=r.source_id
+      AND s.source_checksum=r.source_checksum AND s.source_version=r.source_version
+    LEFT JOIN review_collections mc
+      ON mc.owner_key=r.owner_key AND mc.request_id=${REVIEW_COLLECTION_REQUEST_ID}
+      AND mc.status='active'
+    LEFT JOIN review_collection_members m
+      ON m.owner_key=r.owner_key AND m.collection_id=mc.id
+      AND m.item_id=r.content_item_id
+    WHERE r.owner_key=${OWNER}
+    GROUP BY lane
+  `;
+  return rows.reduce(
+    (counts, row) => {
+      const lane = String(row.lane);
+      if (lane in counts)
+        counts[lane as keyof typeof counts] = Number(row.count);
+      return counts;
+    },
+    { pending: 0, deferred: 0, deleted: 0 },
+  );
+}
+
 export async function getMovementReviewItem(id: string, includeDeleted = true) {
   const { sql } = getDb();
   const rows =

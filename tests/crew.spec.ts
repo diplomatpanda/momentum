@@ -21,7 +21,9 @@ test("live Crew shows truthful profiles and direct details", async ({
   await page.getByRole("link", { name: "View profile" }).first().click();
   await expect(page).toHaveURL(/\/crew\/[0-9a-f-]+$/);
   await expect(page.getByRole("heading", { name: "Scout" })).toBeVisible();
-  await expect(page.getByText("No runs yet.", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Runs", exact: true }),
+  ).toBeVisible();
 });
 
 test("companion profile opens its resolved history without another companion", async ({
@@ -96,6 +98,67 @@ test("companion profile opens its resolved history without another companion", a
     await sql`DELETE FROM agent_runs WHERE id IN (${scoutRunId},${patchRunId})`;
     await sql`DELETE FROM quests WHERE id IN (${scoutQuestId},${patchQuestId})`;
     await sql.end();
+  }
+});
+
+test("edits companion instructions and preserves the draft after a conflict", async ({
+  page,
+  request,
+  baseURL,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "desktop" ||
+      !isLocalTestTarget(baseURL) ||
+      !process.env.TEST_DATABASE_URL ||
+      process.env.TEST_DATABASE_URL !== process.env.DATABASE_URL,
+    "Use a disposable local database.",
+  );
+  const { agents } = await (await request.get("/api/crew")).json();
+  const scout = agents.find(
+    (agent: { templateId: string }) => agent.templateId === "scout",
+  );
+  const endpoint = `/api/crew/${scout.id}`;
+  const savedElsewhere = `Edited elsewhere ${crypto.randomUUID()}`;
+  const draft = `Keep draft ${crypto.randomUUID()}`;
+  try {
+    await page.goto(`/crew/${scout.id}`);
+    await page.getByText("Instructions", { exact: true }).click();
+    await page.getByRole("button", { name: "Edit instructions" }).click();
+    const editor = page.getByRole("textbox", {
+      name: "Companion instructions",
+    });
+    await expect(editor).toHaveValue(scout.instructions);
+    await editor.fill(draft);
+    expect(
+      (
+        await request.patch(endpoint, {
+          data: { version: scout.version, instructions: savedElsewhere },
+        })
+      ).ok(),
+    ).toBe(true);
+    const save = page.getByRole("button", { name: "Save instructions" });
+    await save.click();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "changed elsewhere" }),
+    ).toBeVisible();
+    await expect(editor).toHaveValue(draft);
+    await expect(page.getByText(savedElsewhere)).toBeVisible();
+    await save.click();
+    await expect(page.getByText("Instructions saved.")).toBeVisible();
+    await page.reload();
+    await page.getByText("Instructions", { exact: true }).click();
+    await expect(page.getByText(draft, { exact: true })).toBeVisible();
+  } finally {
+    const { agent } = await (await request.get(endpoint)).json();
+    if (agent.instructions !== scout.instructions) {
+      expect(
+        (
+          await request.patch(endpoint, {
+            data: { version: agent.version, instructions: scout.instructions },
+          })
+        ).ok(),
+      ).toBe(true);
+    }
   }
 });
 

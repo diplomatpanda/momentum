@@ -170,8 +170,14 @@ test("finds an older link after returning to a capped search", async ({
       .getByLabel("Title")
       .fill(`Compare mounting options ${key}`);
     await conversion.getByRole("button", { name: "Create task" }).click();
-    await expect(page).toHaveURL(/\/tasks\/[a-f0-9-]+$/);
-    const taskPath = new URL(page.url()).pathname;
+    await expect(page).toHaveURL(new RegExp(`/library/${old}$`));
+    const taskPath = await page
+      .getByRole("status")
+      .filter({ hasText: "Task created" })
+      .getByRole("link", { name: "Open task" })
+      .getAttribute("href");
+    if (!taskPath) throw new Error("Created task link was not rendered.");
+    expect(taskPath).toMatch(/^\/tasks\/[a-f0-9-]+$/);
     await page.goto(`/library/${old}`);
     const link = page.getByRole("link", {
       name: `Compare mounting options ${key}`,

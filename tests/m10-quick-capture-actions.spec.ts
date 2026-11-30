@@ -147,6 +147,64 @@ test("Cancel and Escape preserve an unfinished Quick Capture draft", async ({
   );
 });
 
+test("repeat capture resets the entry and refocuses it after each save", async ({
+  page,
+}) => {
+  const writes: Array<{ action: Action; payload: Record<string, unknown> }> =
+    [];
+  await mockCaptureWrites(page, writes);
+  const dialog = await openQuickCapture(page);
+  await expect(dialog.getByText("Saves to Scratch")).toBeVisible();
+  const multiple = dialog.getByRole("checkbox", { name: "Create multiple" });
+  const input = dialog.getByLabel("Text or URL");
+  await multiple.check();
+  for (let index = 0; index < 2; index += 1) {
+    await input.fill("Repeat this Scratch item");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(input).toHaveValue("");
+    await expect(input).toBeFocused();
+    await expect(multiple).toBeChecked();
+    await expect(
+      dialog.getByRole("link", { name: "Open Scratch" }),
+    ).toBeVisible();
+  }
+  expect(writes).toHaveLength(2);
+  expect(writes[0].payload.requestId).not.toBe(writes[1].payload.requestId);
+});
+
+test("repeat capture keeps two durable offline entries and syncs each once", async ({
+  page,
+  context,
+}) => {
+  const writes: Array<{ action: Action; payload: Record<string, unknown> }> =
+    [];
+  await mockCaptureWrites(page, writes);
+  const dialog = await openQuickCapture(page);
+  await dialog.getByRole("checkbox", { name: "Create multiple" }).check();
+  const disconnected = (route: Route) => route.abort("internetdisconnected");
+  await page.route("**/api/library", disconnected);
+  await context.setOffline(true);
+  try {
+    for (const text of ["First offline capture", "Second offline capture"]) {
+      await dialog.getByLabel("Text or URL").fill(text);
+      await dialog.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(dialog.getByLabel("Text or URL")).toHaveValue("");
+      await expect(dialog.getByText(/Queued offline/)).toBeVisible();
+    }
+    await expect(dialog.getByText("Queued captures (2)")).toBeVisible();
+    expect(writes).toHaveLength(0);
+  } finally {
+    await page.unroute("**/api/library", disconnected);
+    await context.setOffline(false);
+  }
+  await expect.poll(() => writes.length).toBe(2);
+  expect(new Set(writes.map(({ payload }) => payload.requestId)).size).toBe(2);
+  await expect(dialog.getByText("Queued captures (2)")).toHaveCount(0);
+  await expect(
+    dialog.getByRole("link", { name: "Open Scratch" }),
+  ).toBeVisible();
+});
+
 test("each Quick Capture action freezes its type and payload", async ({
   page,
 }) => {

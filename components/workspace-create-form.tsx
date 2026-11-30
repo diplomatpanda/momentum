@@ -33,11 +33,27 @@ export type WorkspaceCreation = {
 
 const parentKey = ({ kind, id }: WorkspaceParent) => `${kind}:${id}`;
 
+function projectPath(project: Project, projects: Map<string, Project>) {
+  const names = [project.name];
+  const seen = new Set([project.id]);
+  let parentId = project.parentProjectId;
+  while (parentId && !seen.has(parentId)) {
+    const parent = projects.get(parentId);
+    if (!parent) break;
+    names.unshift(parent.name);
+    seen.add(parentId);
+    parentId = parent.parentProjectId;
+  }
+  if (project.areaName) names.unshift(project.areaName);
+  return names.join(" / ");
+}
+
 export function WorkspaceCreateForm({
   choices,
   opener,
   defaultProject,
   taskParent,
+  scope,
   onClose,
   onCreated,
 }: {
@@ -45,17 +61,25 @@ export function WorkspaceCreateForm({
   opener: HTMLElement;
   defaultProject?: Project;
   taskParent?: WorkspaceParent;
+  scope?: { kind: Exclude<Kind, "area">; parent: WorkspaceParent };
   onClose: () => void;
   onCreated: (creation: WorkspaceCreation) => void;
 }) {
-  const [kind, setKind] = useState<Kind>("task");
+  const fixedParent = scope?.parent ?? taskParent;
+  const [kind, setKind] = useState<Kind>(scope?.kind ?? "task");
+  const [parentQuery, setParentQuery] = useState("");
+  const allProjects = new Map(
+    choices.projects.map((project) => [project.id, project]),
+  );
   const projects = choices.projects.filter(
     (project) =>
       project.state !== "archived" &&
       (kind !== "task" || project.state !== "done"),
   );
   const defaultParent =
-    defaultProject && defaultProject.state !== "done"
+    defaultProject &&
+    defaultProject.state !== "done" &&
+    defaultProject.state !== "archived"
       ? `project:${defaultProject.id}`
       : "";
   const [selection, setSelection] = useState(defaultParent);
@@ -66,10 +90,10 @@ export function WorkspaceCreateForm({
       id,
       title: name,
     }));
-  const projectParents = projects.map(({ id, name }): WorkspaceParent => ({
+  const projectParents = projects.map((project): WorkspaceParent => ({
     kind: "project",
-    id,
-    title: name,
+    id: project.id,
+    title: projectPath(project, allProjects),
   }));
   const projectIds = new Set(projects.map(({ id }) => id));
   const questParents = choices.groups
@@ -78,33 +102,47 @@ export function WorkspaceCreateForm({
         !group.archived &&
         (!group.projectId || projectIds.has(group.projectId)),
     )
-    .map((group): WorkspaceParent => ({
-      kind: "group",
-      id: group.id,
-      title: group.projectName
-        ? `${group.projectName} / ${group.title}`
-        : group.title,
-    }));
+    .map((group): WorkspaceParent => {
+      const project = group.projectId
+        ? allProjects.get(group.projectId)
+        : undefined;
+      const path = project
+        ? projectPath(project, allProjects)
+        : group.projectName;
+      return {
+        kind: "group",
+        id: group.id,
+        title: path ? `${path} / ${group.title}` : group.title,
+      };
+    });
   const parentGroups = [
     { label: "Areas", entries: kind === "project" ? areaParents : [] },
     { label: "Projects", entries: projectParents },
     { label: "Quests", entries: kind === "task" ? questParents : [] },
   ];
-  const parent =
-    taskParent ??
-    parentGroups
-      .flatMap(({ entries }) => entries)
-      .find((entry) => parentKey(entry) === selection);
+  const selectedKey = fixedParent ? parentKey(fixedParent) : selection;
+  const parent = parentGroups
+    .flatMap(({ entries }) => entries)
+    .find((entry) => parentKey(entry) === selectedKey);
+  const parentUnavailable = Boolean(selectedKey && !parent);
+  const normalizedQuery = parentQuery.trim().toLocaleLowerCase();
+  const parentMatches = (entry: WorkspaceParent) =>
+    entry.title.toLocaleLowerCase().includes(normalizedQuery);
+  const hasMatches = parentGroups.some(({ entries }) =>
+    entries.some(parentMatches),
+  );
   const type = types[kind];
   const isNamed = kind === "area" || kind === "project";
 
   return (
     <WorkspaceForm
-      title={taskParent ? "New task" : "Create item"}
+      title={fixedParent ? `New ${type.toLowerCase()}` : "Create item"}
       opener={opener}
       onClose={onClose}
+      repeatable
+      initialFocus={fixedParent ? 'input[name="title"]' : 'select[name="type"]'}
       submitLabel={`Create ${type.toLowerCase()}`}
-      submitDisabled={Boolean(!taskParent && selection && !parent)}
+      submitDisabled={parentUnavailable}
       onSubmit={async (values, requestId) => {
         const title = field(values, "title").trim();
         const notes = field(values, "notes");
@@ -157,11 +195,20 @@ export function WorkspaceCreateForm({
             break;
           }
         }
+        setParentQuery("");
         onCreated({ kind, title, parent, href });
+        return {
+          message: `Created “${title}”.`,
+          href,
+          linkLabel: `Open ${type.toLowerCase()}`,
+        };
       }}
     >
-      {taskParent ? (
-        <p className="modal-lede">Add to {taskParent.title}</p>
+      {fixedParent ? (
+        <p className="modal-lede">
+          Add to {fixedParent.title}
+          {parentUnavailable && " · Parent unavailable"}
+        </p>
       ) : (
         <label>
           Type
@@ -171,6 +218,7 @@ export function WorkspaceCreateForm({
             onChange={(event) => {
               const next = event.target.value as Kind;
               setKind(next);
+              setParentQuery("");
               setSelection(
                 next === "task" || next === "quest" ? defaultParent : "",
               );
@@ -192,34 +240,56 @@ export function WorkspaceCreateForm({
           maxLength={kind === "task" ? undefined : 200}
         />
       </label>
-      {!taskParent && kind !== "area" && (
-        <label>
-          Parent
-          <select
-            name="parent"
-            value={selection}
-            onChange={(event) => setSelection(event.target.value)}
-          >
-            <option value="">No parent</option>
-            {selection && !parent && (
-              <option value={selection} disabled>
-                Parent unavailable
-              </option>
-            )}
-            {parentGroups.map(
-              ({ label, entries }) =>
-                entries.length > 0 && (
+      {!fixedParent && kind !== "area" && (
+        <>
+          <label>
+            Find a parent
+            <input
+              type="search"
+              value={parentQuery}
+              onChange={(event) => setParentQuery(event.target.value)}
+            />
+          </label>
+          <label>
+            {kind === "task"
+              ? "Parent project or quest"
+              : kind === "project"
+                ? "Parent area or project"
+                : "Parent project"}
+            <select
+              name="parent"
+              value={selection}
+              onChange={(event) => setSelection(event.target.value)}
+            >
+              <option value="">No parent</option>
+              {parentUnavailable && (
+                <option value={selection} disabled>
+                  Parent unavailable
+                </option>
+              )}
+              {parentGroups.map(({ label, entries }) => {
+                const visible = entries.filter(
+                  (entry) =>
+                    parentKey(entry) === selection || parentMatches(entry),
+                );
+                return visible.length ? (
                   <optgroup key={label} label={label}>
-                    {entries.map((entry) => (
+                    {visible.map((entry) => (
                       <option key={parentKey(entry)} value={parentKey(entry)}>
                         {entry.title}
                       </option>
                     ))}
                   </optgroup>
-                ),
-            )}
-          </select>
-        </label>
+                ) : null;
+              })}
+            </select>
+          </label>
+          {normalizedQuery && !hasMatches && (
+            <p role="status" className="form-note">
+              No matching parents.
+            </p>
+          )}
+        </>
       )}
       <label>
         {isNamed ? "Description (optional)" : "Notes (optional)"}

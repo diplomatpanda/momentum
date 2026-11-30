@@ -8,10 +8,19 @@ import { rolloverInTransaction } from "./weekly-rollover";
 
 export type CreateTaskInput = CreateQuestInput & {
   addToThisWeek?: boolean;
+  expectedWeekStart?: string;
 };
 
-async function prepareCurrentWeek(tx: ReturnType<typeof getDb>["sql"]) {
+async function prepareCurrentWeek(
+  tx: ReturnType<typeof getDb>["sql"],
+  expectedWeekStart?: string,
+) {
   const weekStart = currentWorkspaceWeek();
+  if (expectedWeekStart && expectedWeekStart !== weekStart)
+    throw new WorkspaceError(
+      "This week changed while the form was open. Review the current week before creating the task.",
+      409,
+    );
   await rolloverInTransaction(tx, weekStart);
   await lockWeeklyWrite(tx, weekStart);
   const [week] = await tx`
@@ -54,11 +63,13 @@ async function addTaskToCurrentWeek(
 
 export async function createTask(input: CreateTaskInput) {
   const { sql } = getDb();
-  const { addToThisWeek, ...questInput } = input;
+  const { addToThisWeek, expectedWeekStart, ...questInput } = input;
   const digest = createHash("sha256")
     .update(
       JSON.stringify(
-        addToThisWeek ? { ...questInput, addToThisWeek } : questInput,
+        addToThisWeek
+          ? { ...questInput, addToThisWeek, expectedWeekStart }
+          : questInput,
       ),
     )
     .digest("hex");
@@ -79,7 +90,9 @@ export async function createTask(input: CreateTaskInput) {
       return { task: insert.entity, created: false };
     }
 
-    const currentWeek = addToThisWeek ? await prepareCurrentWeek(tx) : null;
+    const currentWeek = addToThisWeek
+      ? await prepareCurrentWeek(tx, expectedWeekStart)
+      : null;
 
     const insert = await insertQuestTx(tx, questInput);
     if (!insert.created)

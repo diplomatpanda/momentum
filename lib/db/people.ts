@@ -59,6 +59,8 @@ export type PersonView = {
   version: number;
   createdAt: string;
   updatedAt: string;
+  /** Earliest still-pending follow-up, when one exists. */
+  nextFollowUpOn?: string | null;
   aliases: Array<{
     id: string;
     alias: string;
@@ -509,10 +511,28 @@ export async function listPeople(ownerKey = "local") {
   const { sql } = getDb();
   const rows =
     await sql`SELECT id FROM people WHERE owner_key=${ownerKey} ORDER BY updated_at DESC, id`;
+  const followUps = await sql<{ person_id: string; follow_up_on: string }[]>`
+    SELECT DISTINCT ON (person_id) person_id, follow_up_on
+      FROM person_interactions
+     WHERE owner_key=${ownerKey}
+       AND follow_up_status IN ('pending', 'snoozed')
+       AND follow_up_on IS NOT NULL
+     ORDER BY person_id, follow_up_on, id
+  `;
+  const nextByPerson = new Map(
+    followUps.map((followUp) => [
+      String(followUp.person_id),
+      String(followUp.follow_up_on),
+    ]),
+  );
   const people: PersonView[] = [];
   for (const row of rows) {
     const person = await readPerson(sql, String(row.id), ownerKey);
-    if (person) people.push(person);
+    if (person)
+      people.push({
+        ...person,
+        nextFollowUpOn: nextByPerson.get(person.id) ?? null,
+      });
   }
   return people;
 }

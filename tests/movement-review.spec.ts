@@ -306,7 +306,7 @@ test.describe("Movement review", () => {
       }),
     );
     await page.goto("/movement/review");
-    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
     await expect(page.getByText("Next garden note")).toBeVisible();
     const toast = page.locator(".success-toast");
     const completion = page.getByRole("status");
@@ -385,7 +385,7 @@ test.describe("Movement review", () => {
       route.fulfill({ json: { state: "pending", action: "restore" } }),
     );
     await page.goto("/movement/review");
-    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Pending is clear" }),
     ).toBeVisible();
@@ -551,7 +551,7 @@ test.describe("Movement review", () => {
       ).toBeVisible();
       await expect(page.locator("#review-item-position")).toHaveText("2 of 2");
 
-      const actionName = lane === "deleted" ? "Restore" : "Delete";
+      const actionName = lane === "deleted" ? "Restore" : "Archive";
       await page.getByRole("button", { name: actionName, exact: true }).click();
       await expect.poll(() => requests.length).toBeGreaterThan(0);
       expect(requests.at(-1)).toMatchObject({
@@ -628,6 +628,9 @@ test.describe("Movement review", () => {
     page,
     isMobile,
   }) => {
+    await page.addInitScript(() => {
+      sessionStorage.removeItem("momentum:movement-review-current");
+    });
     const items = [
       item,
       {

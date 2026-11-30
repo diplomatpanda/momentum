@@ -107,8 +107,15 @@ test.describe("Obsidian originals UI", () => {
       page.getByRole("link", { name: "← Source copy" }),
     ).toHaveAttribute("href", "/library/vault");
     await expect(
-      page.getByRole("link", { name: "Download original bytes" }),
+      page.getByRole("link", { name: "Download original file" }),
     ).toHaveAttribute("download", "");
+    await expect(
+      page.getByRole("link", { name: "Open Library item" }),
+    ).toHaveAttribute("href", /\/library\//);
+    await page.getByRole("tab", { name: "Rendered Markdown" }).click();
+    await expect(page.locator(".vault-markdown-preview")).toBeVisible();
+    await expect(page.locator(".vault-markdown-preview img")).toHaveCount(0);
+    await expect(page.locator("pre")).toHaveCount(0);
   });
 
   test("preserves source search context through detail, back, and reload", async ({

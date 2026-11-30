@@ -67,10 +67,9 @@ test("primary navigation, More destinations and disconnected Workshop", async ({
     await page.goBack();
   }
   const panel = await openMore(page);
-  await expect(panel.getByRole("link", { name: "Review" })).toHaveAttribute(
-    "href",
-    "/movement/review",
-  );
+  await expect(
+    panel.getByRole("link", { name: /Review queue/ }),
+  ).toHaveAttribute("href", "/movement/review");
   if ((page.viewportSize()?.width ?? 0) < 1100) {
     await expect(panel.getByRole("button", { name: "Workshop" })).toHaveCount(
       0,

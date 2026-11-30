@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import type { ReviewCollectionSummary } from "../lib/collections";
 
@@ -12,6 +12,10 @@ export function ReviewCollectionsIndex({
 }) {
   const [collections, setCollections] = useState(initial);
   const [name, setName] = useState("");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "active" | "archived"
+  >("all");
+  const [sort, setSort] = useState<"recent" | "name">("recent");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -41,6 +45,18 @@ export function ReviewCollectionsIndex({
       setBusy(false);
     }
   }
+
+  const visibleCollections = useMemo(() => {
+    const filtered = collections.filter(
+      (collection) =>
+        statusFilter === "all" || collection.status === statusFilter,
+    );
+    return [...filtered].sort((left, right) =>
+      sort === "name"
+        ? left.name.localeCompare(right.name)
+        : right.updatedAt.localeCompare(left.updatedAt),
+    );
+  }, [collections, sort, statusFilter]);
 
   return (
     <section className="collection-index" aria-labelledby="collections-title">
@@ -77,25 +93,75 @@ export function ReviewCollectionsIndex({
           {error}
         </p>
       )}
-      {collections.length ? (
+      <div
+        className="collection-index-controls"
+        aria-label="Collection filters"
+      >
+        <label>
+          Status
+          <select
+            value={statusFilter}
+            onChange={(event) =>
+              setStatusFilter(
+                event.target.value as "all" | "active" | "archived",
+              )
+            }
+          >
+            <option value="all">All collections</option>
+            <option value="active">Active</option>
+            <option value="archived">Archived</option>
+          </select>
+        </label>
+        <label>
+          Sort
+          <select
+            value={sort}
+            onChange={(event) =>
+              setSort(event.target.value as "recent" | "name")
+            }
+          >
+            <option value="recent">Recent activity</option>
+            <option value="name">Name</option>
+          </select>
+        </label>
+      </div>
+      {visibleCollections.length ? (
         <ul className="collection-index-list">
-          {collections.map((collection) => (
+          {visibleCollections.map((collection) => (
             <li key={collection.id}>
               <Link href={`/collections/${collection.id}`}>
                 <strong>{collection.name}</strong>
                 <span>
-                  {collection.status} · updated{" "}
-                  {new Date(collection.updatedAt).toLocaleString()}
+                  {collection.status} · {collection.itemCount}{" "}
+                  {collection.itemCount === 1 ? "item" : "items"}
+                  {collection.archivedItemCount > 0
+                    ? ` · ${collection.archivedItemCount} archived`
+                    : ""}
+                  · updated {new Date(collection.updatedAt).toLocaleString()}
                 </span>
               </Link>
+              {collection.status === "active" && collection.itemCount === 0 && (
+                <Link
+                  className="collection-first-item-link"
+                  href={`/collections/${collection.id}`}
+                >
+                  Add first item
+                </Link>
+              )}
             </li>
           ))}
         </ul>
       ) : (
         <div className="empty-note">
-          <strong>No collections yet</strong>
+          <strong>
+            {collections.length
+              ? "No matching collections"
+              : "No collections yet"}
+          </strong>
           <span>
-            Create one to review saved Library items in a deliberate order.
+            {collections.length
+              ? "Try a different status or sort option."
+              : "Create one to review saved Library items in a deliberate order."}
           </span>
         </div>
       )}

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type {
   ReviewCollectionActionResult,
@@ -95,7 +95,10 @@ export function ReviewCollection({
   candidates: ReviewCollectionCandidate[];
 }) {
   const [view, setView] = useState<CollectionWithGenerated>(initial);
-  const [selectedItemId, setSelectedItemId] = useState("");
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+  const [candidateQuery, setCandidateQuery] = useState("");
+  const [candidateCatalog, setCandidateCatalog] = useState(candidates);
+  const [candidateSearchBusy, setCandidateSearchBusy] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sourceNoteId, setSourceNoteId] = useState(
@@ -123,6 +126,55 @@ export function ReviewCollection({
   const isMovementCollection = view.managed === "movement";
   const isGeneratedCollection = Boolean(view.generated);
   const sourceNotes = candidates.filter((item) => item.kind === "Note");
+  const availableCandidates = candidateCatalog
+    .filter((item) => !members.some((member) => member.itemId === item.id))
+    .filter((item) => {
+      const query = candidateQuery.trim().toLowerCase();
+      return (
+        !query ||
+        item.title.toLowerCase().includes(query) ||
+        item.kind.toLowerCase().includes(query)
+      );
+    });
+
+  useEffect(() => {
+    const query = candidateQuery.trim();
+    if (!query) return;
+    const controller = new AbortController();
+    void Promise.resolve()
+      .then(() => {
+        if (controller.signal.aborted) return null;
+        setCandidateSearchBusy(true);
+        return fetch(
+          `/api/collections/${encodeURIComponent(view.id)}/candidates?query=${encodeURIComponent(query)}`,
+          { signal: controller.signal },
+        );
+      })
+      .then(async (response) => {
+        if (!response) return;
+        if (!response.ok) throw new Error("Could not search saved items.");
+        const result = (await response.json()) as {
+          candidates?: ReviewCollectionCandidate[];
+        };
+        if (!Array.isArray(result.candidates)) return;
+        setCandidateCatalog((current) => {
+          const byId = new Map(current.map((item) => [item.id, item]));
+          result.candidates?.forEach((item) => byId.set(item.id, item));
+          return [...byId.values()];
+        });
+      })
+      .catch((caught: unknown) => {
+        if (caught instanceof DOMException && caught.name === "AbortError")
+          return;
+        setError(
+          caught instanceof Error
+            ? caught.message
+            : "Could not search saved items.",
+        );
+      })
+      .finally(() => setCandidateSearchBusy(false));
+    return () => controller.abort();
+  }, [candidateQuery, view.id]);
 
   function invalidatePreview() {
     previewSequence.current += 1;
@@ -255,7 +307,8 @@ export function ReviewCollection({
     actionName:
       "add" | "reorder" | "decision" | "remove" | "archive" | "restore",
     details: Record<string, unknown> = {},
-  ) {
+    collectionVersion = view.version,
+  ): Promise<CollectionWithGenerated | null> {
     invalidatePreview();
     const requestId = crypto.randomUUID();
     setBusy(actionName);
@@ -267,7 +320,7 @@ export function ReviewCollection({
         body: JSON.stringify({
           requestId,
           action: actionName,
-          collectionVersion: view.version,
+          collectionVersion,
           ...details,
         }),
       });
@@ -277,11 +330,14 @@ export function ReviewCollection({
         throw new Error(
           "error" in result ? result.error : "Collection update failed.",
         );
-      setView(result.collection);
+      const next = result.collection as CollectionWithGenerated;
+      setView(next);
+      return next;
     } catch (caught) {
       setError(
         caught instanceof Error ? caught.message : "Collection update failed.",
       );
+      return null;
     } finally {
       setBusy(null);
     }
@@ -317,14 +373,39 @@ export function ReviewCollection({
 
   async function addSelected(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const candidate = candidates.find((item) => item.id === selectedItemId);
-    if (!candidate) return;
-    await action("add", {
-      itemId: candidate.id,
-      itemVersion: candidate.version,
-      position: members.length + 1,
-    });
-    setSelectedItemId("");
+    const ids = [...selectedItemIds];
+    if (!ids.length) return;
+    const failedIds: string[] = [];
+    let collectionVersion = view.version;
+    let position = members.length + 1;
+    for (const itemId of ids) {
+      const candidate = candidateCatalog.find((item) => item.id === itemId);
+      if (!candidate) {
+        failedIds.push(itemId);
+        continue;
+      }
+      const next = await action(
+        "add",
+        {
+          itemId: candidate.id,
+          itemVersion: candidate.version,
+          position,
+        },
+        collectionVersion,
+      );
+      if (!next) {
+        failedIds.push(itemId);
+        continue;
+      }
+      collectionVersion = next.version;
+      position = activeMembers(next).length + 1;
+    }
+    setSelectedItemIds(failedIds);
+    if (failedIds.length) {
+      setError(
+        `${failedIds.length} item${failedIds.length === 1 ? "" : "s"} could not be added. They remain selected so you can retry.`,
+      );
+    }
   }
 
   const generatedRule = (
@@ -555,31 +636,67 @@ export function ReviewCollection({
       {!isMovementCollection && (
         <form className="collection-add" onSubmit={addSelected}>
           <label htmlFor="collection-item">Add a Library item</label>
-          <div>
-            <select
-              id="collection-item"
-              value={selectedItemId}
-              disabled={archived || busy !== null}
-              onChange={(event) => setSelectedItemId(event.target.value)}
+          <input
+            id="collection-item"
+            className="collection-add-search"
+            type="search"
+            value={candidateQuery}
+            placeholder="Search saved items"
+            autoComplete="off"
+            disabled={archived || busy !== null}
+            onChange={(event) => setCandidateQuery(event.target.value)}
+          />
+          {candidateSearchBusy && (
+            <span className="collection-search-status" role="status">
+              Searching saved items…
+            </span>
+          )}
+          {availableCandidates.length ? (
+            <ul
+              className="collection-candidate-list"
+              aria-label="Saved items to add"
             >
-              <option value="">Choose a saved item</option>
-              {candidates
-                .filter(
-                  (item) =>
-                    !members.some((member) => member.itemId === item.id),
-                )
-                .map((item) => (
-                  <option value={item.id} key={item.id}>
-                    {item.title}
-                  </option>
-                ))}
-            </select>
+              {availableCandidates.map((item) => (
+                <li key={item.id}>
+                  <label className="collection-candidate-option">
+                    <input
+                      type="checkbox"
+                      checked={selectedItemIds.includes(item.id)}
+                      disabled={archived || busy !== null}
+                      onChange={(event) =>
+                        setSelectedItemIds((current) =>
+                          event.target.checked
+                            ? [...current, item.id]
+                            : current.filter((id) => id !== item.id),
+                        )
+                      }
+                    />
+                    <span>
+                      <strong>{item.title}</strong>
+                      <small>
+                        {item.kind} · saved version {item.version}
+                      </small>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="collection-candidate-empty">
+              {candidateQuery.trim()
+                ? "No saved items match this search."
+                : "All available saved items are already in this collection."}
+            </p>
+          )}
+          <div>
             <button
               type="submit"
               className="button button-primary"
-              disabled={archived || busy !== null || !selectedItemId}
+              disabled={archived || busy !== null || !selectedItemIds.length}
             >
-              Add item
+              {selectedItemIds.length
+                ? `Add selected (${selectedItemIds.length})`
+                : "Add selected items"}
             </button>
           </div>
         </form>

@@ -257,6 +257,7 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
       {form?.kind === "project" && (
         <WorkspaceForm
           title="New project template"
+          repeatable
           opener={form.opener}
           onClose={closeForm}
           submitLabel="Save template"
@@ -282,6 +283,7 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
                   ],
                 },
             );
+            return { message: `Created “${template.name}”.` };
           }}
         >
           <label>
@@ -310,6 +312,7 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
       {form?.kind === "quest" && (
         <WorkspaceForm
           title="New quest template"
+          repeatable
           opener={form.opener}
           onClose={closeForm}
           submitLabel="Save template"
@@ -330,6 +333,7 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
                   ],
                 },
             );
+            return { message: `Created “${template.title}”.` };
           }}
         >
           <label>

@@ -178,18 +178,24 @@ type MovementDraft = {
   legacyGuide: boolean;
 };
 
-const modeCopy: Record<MovementMode, { label: string; description: string }> = {
+const modeCopy: Record<
+  MovementMode,
+  { label: string; short: string; description: string }
+> = {
   guide: {
     label: "Guide",
+    short: "Ask",
     description: "Ask a grounded question using only the records you select.",
   },
   briefing: {
     label: "Briefing",
+    short: "Summarize",
     description:
       "Draft a source-linked briefing from a bounded workspace scope.",
   },
   coordinator: {
     label: "Coordinator",
+    short: "Plan",
     description: "Turn a goal into a reviewable project and quest proposal.",
   },
 };
@@ -277,6 +283,7 @@ export function MovementWorkspace({
     new Set(),
   );
   const [sourceOptions, setSourceOptions] = useState<SourceOption[]>([]);
+  const [sourceQuery, setSourceQuery] = useState("");
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [targetKind, setTargetKind] = useState("new_project");
@@ -330,6 +337,13 @@ export function MovementWorkspace({
     () => sourceOptions.filter((source) => selectedKeys.has(keyFor(source))),
     [selectedKeys, sourceOptions],
   );
+  const visibleSourceOptions = useMemo(() => {
+    const query = sourceQuery.trim().toLocaleLowerCase();
+    if (!query) return sourceOptions;
+    return sourceOptions.filter((source) =>
+      source.title.toLocaleLowerCase().includes(query),
+    );
+  }, [sourceQuery, sourceOptions]);
   const draftFingerprint = useMemo(
     () =>
       JSON.stringify({
@@ -881,7 +895,8 @@ export function MovementWorkspace({
             aria-current={entry === mode ? "page" : undefined}
             onClick={() => chooseMode(entry)}
           >
-            {modeCopy[entry].label}
+            <span>{modeCopy[entry].label}</span>
+            <small>{modeCopy[entry].short}</small>
           </button>
         ))}
       </nav>
@@ -974,7 +989,15 @@ export function MovementWorkspace({
                 <legend>
                   Available bounded context · {selectedSources.length} selected
                 </legend>
-                {sourceOptions.map((source) => {
+                {sourceOptions.length > 6 && (
+                  <input
+                    aria-label="Search bounded context"
+                    value={sourceQuery}
+                    onChange={(event) => setSourceQuery(event.target.value)}
+                    placeholder="Search selected context…"
+                  />
+                )}
+                {visibleSourceOptions.map((source) => {
                   const key = keyFor(source);
                   return (
                     <label key={key}>
@@ -1000,6 +1023,9 @@ export function MovementWorkspace({
                     </label>
                   );
                 })}
+                {visibleSourceOptions.length === 0 && (
+                  <p className="empty-note">No matching context records.</p>
+                )}
               </fieldset>
             )}
             <details className="movement-advanced-sources">
@@ -1127,6 +1153,24 @@ export function MovementWorkspace({
               Only selected, active records are sent. Review the bounded scope
               before anything is queued.
             </p>
+            {selectedSources.length > 0 && (
+              <section
+                className="movement-selection-summary"
+                aria-label="Selected context summary"
+              >
+                <strong>
+                  Ready to send {selectedSources.length} record
+                  {selectedSources.length === 1 ? "" : "s"}
+                </strong>
+                <span>
+                  {selectedSources
+                    .slice(0, 3)
+                    .map((source) => source.title)
+                    .join(" · ")}
+                  {selectedSources.length > 3 ? " …" : ""}
+                </span>
+              </section>
+            )}
             {mode !== "briefing" && (
               <>
                 <label htmlFor="movement-revision">

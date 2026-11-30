@@ -1,7 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getNoteRelationContext } from "../../../../lib/db/note-relations";
+import {
+  getNoteRelationContext,
+  listUnresolvedNoteRelations,
+} from "../../../../lib/db/note-relations";
 import { isItemId } from "../../../../lib/db/http";
+import { NoteRelationActions } from "../../../../components/note-relation-actions";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Note relation" };
@@ -25,6 +29,20 @@ export default async function NoteRelationContextPage({
     targetContext,
   } = result;
   const resolved = relation.targetStatus === "resolved" && target;
+  const unresolved = !resolved
+    ? await listUnresolvedNoteRelations({ limit: 200 }).catch(() => null)
+    : null;
+  const unresolvedIndex = unresolved?.links.findIndex(
+    (link) => link.id === relation.id,
+  );
+  const currentListing =
+    unresolvedIndex !== undefined && unresolvedIndex >= 0
+      ? unresolved?.links[unresolvedIndex]
+      : null;
+  const nextUnresolved =
+    unresolved && unresolved.links.length > 1 && unresolvedIndex !== undefined
+      ? unresolved.links[(unresolvedIndex + 1) % unresolved.links.length]
+      : null;
   return (
     <main className="library-detail note-context-page">
       <Link className="back-link" href={`/library/${source.id}`}>
@@ -74,7 +92,46 @@ export default async function NoteRelationContextPage({
                 ))}
               </ul>
             )}
+            {currentListing?.candidates.length ? (
+              <ul className="note-context-candidate-evidence">
+                {currentListing.candidates.map((candidate) => (
+                  <li key={candidate.id}>
+                    <Link href={`/library/${candidate.id}`}>
+                      {candidate.title}
+                    </Link>
+                    {candidate.status !== "active" && " · Inactive"}
+                    <span>{candidate.excerpt}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <NoteRelationActions
+              relationId={relation.id}
+              version={relation.version}
+              status={
+                relation.targetStatus as "resolved" | "ambiguous" | "unresolved"
+              }
+              candidates={candidates}
+            />
+            {nextUnresolved && (
+              <Link
+                className="note-context-next"
+                href={`/library/relations/${nextUnresolved.id}`}
+              >
+                Next unresolved link →
+              </Link>
+            )}
           </>
+        )}
+        {resolved && (
+          <NoteRelationActions
+            relationId={relation.id}
+            version={relation.version}
+            status={
+              relation.targetStatus as "resolved" | "ambiguous" | "unresolved"
+            }
+            candidates={candidates}
+          />
         )}
         {resolved && targetContext && (
           <div className="note-context-result">

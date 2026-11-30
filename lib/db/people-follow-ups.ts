@@ -79,6 +79,7 @@ export type FollowUpListRow = {
   followUpSnoozedUntil: string | null;
   followUpCompletedAt: string | null;
   bucket: FollowUpBucket;
+  totalCount: number;
 };
 
 function timestamp(value: unknown) {
@@ -453,7 +454,7 @@ export async function listFollowUps({
         AND (i.follow_up_status IN ('pending', 'completed')
              OR (i.follow_up_status = 'snoozed' AND i.follow_up_snoozed_until <= clock.today))
     )
-    SELECT * FROM follow_ups
+    SELECT *, count(*) OVER ()::int AS total_count FROM follow_ups
     WHERE bucket = ${view} OR (${view} = 'all' AND bucket <> 'completed')
     ORDER BY follow_up_completed_at DESC NULLS LAST, follow_up_on, person_id, id
     LIMIT ${limit}
@@ -470,5 +471,6 @@ export async function listFollowUps({
       ? timestamp(row.follow_up_completed_at)
       : null,
     bucket: row.bucket as FollowUpBucket,
+    totalCount: Number(row.total_count ?? 0),
   }));
 }

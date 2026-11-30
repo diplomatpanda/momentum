@@ -23,6 +23,31 @@
   gap: 8px;
 }
 
+.collection-index-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  margin: 18px 0;
+}
+
+.collection-index-controls label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.collection-index-controls select {
+  min-height: 40px;
+  padding: 6px 32px 6px 9px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
 .collection-add {
   display: grid;
   gap: 8px;
@@ -30,6 +55,68 @@
   padding: 12px;
   background: var(--surface-2);
   border-radius: 10px;
+}
+
+.collection-add-search {
+  width: 100%;
+  min-height: 42px;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.collection-candidate-list {
+  display: grid;
+  gap: 6px;
+  max-height: 280px;
+  overflow: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.collection-candidate-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 6px;
+}
+
+.collection-candidate-option:hover,
+.collection-candidate-option:has(input:focus-visible) {
+  background: var(--surface-2);
+}
+
+.collection-candidate-option input {
+  margin-top: 3px;
+}
+
+.collection-candidate-option span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.collection-candidate-option small {
+  color: var(--muted);
+}
+
+.collection-candidate-empty {
+  margin: 0;
+  padding: 10px;
+  color: var(--muted);
+}
+
+.collection-search-status {
+  color: var(--muted);
+  font-size: 0.84rem;
 }
 
 .collection-members-heading {
@@ -210,6 +297,7 @@
 }
 
 .collection-index-list li {
+  display: grid;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -219,6 +307,14 @@
   display: grid;
   gap: 4px;
   padding: 14px;
+}
+
+.collection-index-list .collection-first-item-link {
+  display: block;
+  padding-top: 0;
+  color: var(--plum);
+  font-size: 0.86rem;
+  font-weight: 700;
 }
 
 .collection-index-list span,

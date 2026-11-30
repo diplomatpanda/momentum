@@ -93,10 +93,9 @@ export function OfflineReader() {
     }
   }
 
-  async function removeSelected() {
-    if (!selected) return;
+  async function removeCopy(record: StoredOfflineSnapshot) {
     try {
-      await removeOfflineSnapshot(selected.kind, selected.id);
+      await removeOfflineSnapshot(record.kind, record.id);
       await load();
     } catch {
       setError(
@@ -187,9 +186,13 @@ export function OfflineReader() {
         <div className="workspace-empty">
           <h2>No pinned offline copies</h2>
           <p>
-            Pin a project or quest while connected. Browser storage may also
-            remove copies when space is low.
+            Open a project or task while connected and choose Pin for offline.
           </p>
+          {online && (
+            <Link href="/tasks" prefetch={false}>
+              Browse tasks and projects
+            </Link>
+          )}
         </div>
       ) : (
         <div className="offline-reader-grid">
@@ -215,6 +218,23 @@ export function OfflineReader() {
                         {record.kind === "project" ? "Project" : "Quest"} ·{" "}
                         {isStale(record, online) ? "Stale" : "Saved copy"}
                       </span>
+                      <span>Saved {dateFormat.format(record.capturedAt)}</span>
+                      <span>
+                        {record.kind === "project"
+                          ? `Project overview, ${record.milestones.length} milestones and ${record.questSummaries.length} task summaries`
+                          : record.project
+                            ? "Task notes and project overview"
+                            : "Task notes"}
+                      </span>
+                    </button>
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      aria-label={`Remove offline copy of ${title}`}
+                      disabled={refreshing}
+                      onClick={() => void removeCopy(record)}
+                    >
+                      Remove
                     </button>
                   </li>
                 );
@@ -227,7 +247,7 @@ export function OfflineReader() {
               online={online}
               refreshing={refreshing}
               onRefresh={refreshSelected}
-              onRemove={removeSelected}
+              onRemove={() => removeCopy(selected)}
             />
           )}
         </div>

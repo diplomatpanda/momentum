@@ -109,12 +109,16 @@ function Card({
   title,
   meta,
   kind,
+  taskId,
+  highlight,
   action,
   children,
 }: {
   title: string;
   meta: string;
   kind: "task" | "quest" | "review" | "agent";
+  taskId?: string;
+  highlight?: boolean;
   action?: ReactNode;
   children: ReactNode;
 }) {
@@ -122,7 +126,11 @@ function Card({
   const [open, setOpen] = useState(false);
 
   return (
-    <article className={`hideout-card hideout-card-${kind}`}>
+    <article
+      className={`hideout-card hideout-card-${kind}${highlight ? " hideout-card-highlight" : ""}`}
+      data-hideout-task-id={taskId}
+      tabIndex={highlight ? -1 : undefined}
+    >
       <div className="hideout-card-heading">
         <button
           type="button"
@@ -247,7 +255,13 @@ function ReviewCard({
       ? "Needs review"
       : workspaceLabel(review.status),
     review.dueOn ? `Due ${review.dueOn}` : null,
-    review.outcome ? `Last outcome: ${review.outcome}` : null,
+    review.outcome
+      ? review.outcome === "requeue"
+        ? "Ready to review"
+        : review.outcome === "defer"
+          ? "Deferred previously"
+          : workspaceLabel(review.outcome)
+      : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -319,11 +333,20 @@ function TaskCard({
   refresh,
   weekStart,
   expectedVersion,
+  onCompleted,
+  highlightTaskId,
 }: {
   task: HideoutWorkTask;
   refresh: () => Promise<void>;
   weekStart?: string;
   expectedVersion?: number;
+  onCompleted?: (task: {
+    id: string;
+    version: number;
+    previousStatus: string;
+    title: string;
+  }) => void;
+  highlightTaskId?: string | null;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -361,7 +384,7 @@ function TaskCard({
       });
       const result = (await response.json().catch(() => null)) as {
         error?: string;
-        task?: { status: string };
+        task?: { status: string; version?: number };
       } | null;
       if (!response.ok || result?.task?.status !== "done") {
         throw new Error(
@@ -369,6 +392,14 @@ function TaskCard({
             ? "This task changed. Review the current state and try again."
             : (result?.error ?? "Could not confirm task completion."),
         );
+      }
+      if (result.task && typeof result.task.version === "number") {
+        onCompleted?.({
+          id: task.id,
+          version: result.task.version,
+          previousStatus: task.status,
+          title: task.title,
+        });
       }
     } catch (cause) {
       setError(
@@ -389,6 +420,8 @@ function TaskCard({
         kind="task"
         title={task.title}
         meta={meta}
+        taskId={task.id}
+        highlight={highlightTaskId === task.id}
         action={
           <div className="hideout-card-actions">
             {task.status === "done" ? (
@@ -472,11 +505,20 @@ export function HideoutWorkCard({
   refresh,
   weekStart,
   expectedVersion,
+  onCompleted,
+  highlightTaskId,
 }: {
   item: HideoutWorkItem;
   refresh: () => Promise<void>;
   weekStart?: string;
   expectedVersion?: number;
+  onCompleted?: (task: {
+    id: string;
+    version: number;
+    previousStatus: string;
+    title: string;
+  }) => void;
+  highlightTaskId?: string | null;
 }) {
   if (item.kind === "review")
     return (
@@ -494,6 +536,8 @@ export function HideoutWorkCard({
         refresh={refresh}
         weekStart={weekStart}
         expectedVersion={expectedVersion}
+        onCompleted={onCompleted}
+        highlightTaskId={highlightTaskId}
       />
     );
 
@@ -503,6 +547,7 @@ export function HideoutWorkCard({
       refresh={refresh}
       weekStart={weekStart}
       expectedVersion={expectedVersion}
+      onCompleted={onCompleted}
     />
   );
 }
@@ -512,11 +557,20 @@ function QuestCard({
   refresh,
   weekStart,
   expectedVersion,
+  onCompleted,
+  highlightTaskId,
 }: {
   item: Extract<HideoutWorkItem, { kind: "quest" }>;
   refresh: () => Promise<void>;
   weekStart?: string;
   expectedVersion?: number;
+  onCompleted?: (task: {
+    id: string;
+    version: number;
+    previousStatus: string;
+    title: string;
+  }) => void;
+  highlightTaskId?: string | null;
 }) {
   const meta = [
     item.project?.name,
@@ -534,7 +588,12 @@ function QuestCard({
         <ul className="hideout-card-list">
           {item.tasks.map((task) => (
             <li key={task.id}>
-              <TaskCard task={task} refresh={refresh} />
+              <TaskCard
+                task={task}
+                refresh={refresh}
+                onCompleted={onCompleted}
+                highlightTaskId={highlightTaskId}
+              />
             </li>
           ))}
         </ul>

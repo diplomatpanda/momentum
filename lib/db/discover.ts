@@ -86,13 +86,39 @@ export async function decideDiscoverItem(
   decision: "kept" | "skipped",
   sql: SqlExecutor = getDb().sql,
 ) {
-  await sql`INSERT INTO library_discover_decisions (item_id, decision, skipped_until, updated_at)
+  const rows = await sql<
+    { skipped_until: Date | null }[]
+  >`INSERT INTO library_discover_decisions (item_id, decision, skipped_until, updated_at)
     SELECT id,${decision},CASE WHEN ${decision}='skipped' THEN now()+interval '7 days' END,now()
     FROM content_items WHERE id=${itemId} AND status='active'
     ON CONFLICT (item_id) DO UPDATE SET decision = EXCLUDED.decision,
       skipped_until=EXCLUDED.skipped_until,updated_at=now()
     WHERE library_discover_decisions.decision <> 'kept'
-      AND (EXCLUDED.decision='kept' OR library_discover_decisions.skipped_until<=now())`;
+      AND (EXCLUDED.decision='kept' OR library_discover_decisions.skipped_until<=now())
+    RETURNING skipped_until`;
+  return rows[0]?.skipped_until
+    ? new Date(String(rows[0].skipped_until)).toISOString()
+    : null;
+}
+
+/** Remove only the still-active skip created for this exact item version. */
+export async function undoDiscoverSkip(
+  itemId: string,
+  expectedVersion: number,
+  sql: SqlExecutor = getDb().sql,
+) {
+  const rows = await sql`
+    DELETE FROM library_discover_decisions d
+    USING content_items c
+    WHERE d.item_id = ${itemId}
+      AND d.item_id = c.id
+      AND c.owner_key = 'local'
+      AND c.version = ${expectedVersion}
+      AND d.decision = 'skipped'
+      AND d.skipped_until > now()
+    RETURNING d.item_id
+  `;
+  return rows.length > 0;
 }
 
 export { selectDiscoverItem };

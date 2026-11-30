@@ -270,6 +270,7 @@ export function LibraryItemLinks({
   canConvert?: boolean;
 }) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const [createdTaskHref, setCreatedTaskHref] = useState<string | null>(null);
   const close = useCallback(() => setOpener(null), []);
   const converted = destinations?.quests.find((quest) => quest.source);
   const hasUses = Boolean(
@@ -285,7 +286,8 @@ export function LibraryItemLinks({
         {canConvert &&
           item.status === "active" &&
           destinations &&
-          !converted && (
+          !converted &&
+          !createdTaskHref && (
             <button
               className="secondary-button"
               type="button"
@@ -295,6 +297,11 @@ export function LibraryItemLinks({
             </button>
           )}
       </div>
+      {createdTaskHref && (
+        <p className="workspace-form-note" role="status">
+          Task created. <Link href={createdTaskHref}>Open task</Link>
+        </p>
+      )}
       {!destinations && (
         <p role="status">
           Linked destinations are unavailable. Reload to try again.
@@ -332,6 +339,10 @@ export function LibraryItemLinks({
           projects={projects}
           opener={opener}
           onClose={close}
+          onCreated={(href) => {
+            setCreatedTaskHref(href);
+            close();
+          }}
         />
       )}
     </section>

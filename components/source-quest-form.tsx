@@ -20,6 +20,7 @@ export function SourceQuestForm({
   opener,
   onClose,
   onDismiss,
+  onCreated,
   dialogTitle = "Make task",
 }: {
   sourceItem: SourceQuestItem;
@@ -29,6 +30,7 @@ export function SourceQuestForm({
   opener: HTMLElement | null;
   onClose: () => void;
   onDismiss?: () => void;
+  onCreated?: (href: string) => void;
   dialogTitle?: string;
 }) {
   const router = useRouter();
@@ -51,7 +53,9 @@ export function SourceQuestForm({
               : { fromDiscover: true, version: discoverVersion }),
           },
         );
-        router.push(`/tasks/${quest.id}`);
+        const href = `/tasks/${quest.id}`;
+        if (onCreated) onCreated(href);
+        else router.push(href);
       }}
     >
       <label>

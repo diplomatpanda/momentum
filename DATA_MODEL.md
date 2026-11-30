@@ -38,7 +38,7 @@ Use UUID/ULID identifiers, `created_at`/`updated_at` timestamps, owner ID (even 
 - A **tool grant is not an approval**. Grants bound available action classes; each high-impact action requires its own review.
 - An **output is not accepted work**. Run finished → review pending → approved/revised; quest only completes after owner acceptance.
 - A **Library item is canonical**. Creating a quest from a saved link adds an association; never copies the content into a second item.
-- A **note relation is provenance, not a resolver**. M26 supplies explicit target status and canonical candidates; M23 only reads bounded forward/backlink views and current target context.
+- A **note relation** preserves the authored reference, source version, and import provenance. The Library reads bounded forward and back links and allows the owner to select an active canonical target for an unresolved reference. A separate versioned receipt records the prior target and anchor state for Undo. The source text and import proofs retain their original form.
 - **Source capture vs AI enrichment** must be distinguishable. Store source metadata, capture time, enrichment time/model, and confidence or reason.
 - **Companion identity vs harness identity** must remain separate. Harness selection belongs to an attempt and can change between quests.
 - **Native session IDs** are provider metadata, never canonical Momentum IDs. Store them for continuation and diagnostics only.

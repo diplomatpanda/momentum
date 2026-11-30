@@ -19,6 +19,12 @@ type DiscoverItem = {
   reason: "linked" | "recent";
 };
 
+type SkippedItem = {
+  item: DiscoverItem;
+  version: number;
+  skippedUntil: string | null;
+};
+
 export function LibraryDiscover() {
   const router = useRouter();
   const [item, setItem] = useState<DiscoverItem | null>(null);
@@ -28,6 +34,7 @@ export function LibraryDiscover() {
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState<SkippedItem | null>(null);
   const [success, showSuccess] = useSuccessToast();
 
   async function load() {
@@ -42,6 +49,7 @@ export function LibraryDiscover() {
         item: DiscoverItem | null;
         projects?: SourceQuestProject[];
       };
+      setSkipped(null);
       setItem(result.item);
       setProjects(result.projects ?? []);
       setNeedsRefresh(false);
@@ -49,6 +57,35 @@ export function LibraryDiscover() {
       setMessage("Discover is unavailable. Try again in a moment.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function undoSkip() {
+    if (!skipped || pending) return;
+    setPending(true);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/library/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemId: skipped.item.id,
+          version: skipped.version,
+          action: "undo-skipped",
+        }),
+      });
+      const result = (await response.json()) as { error?: string };
+      if (!response.ok)
+        throw new Error(result.error ?? "Skip could not be undone.");
+      setItem(skipped.item);
+      setSkipped(null);
+      showSuccess("Skip undone.");
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : "Skip could not be undone.",
+      );
+    } finally {
+      setPending(false);
     }
   }
 
@@ -74,6 +111,7 @@ export function LibraryDiscover() {
       });
       const result = (await response.json()) as {
         item: DiscoverItem | null;
+        skippedUntil?: string;
         error?: string;
       };
       if (!response.ok) {
@@ -81,6 +119,13 @@ export function LibraryDiscover() {
         throw new Error(result.error ?? "That action could not be saved.");
       }
       setItem(result.item);
+      if (name === "skipped")
+        setSkipped({
+          item,
+          version: item.version,
+          skippedUntil: result.skippedUntil ?? null,
+        });
+      else setSkipped(null);
       showSuccess(
         name === "archive"
           ? "Archived."
@@ -147,6 +192,16 @@ export function LibraryDiscover() {
               >
                 Skip 7 days
               </button>
+              {skipped && (
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => void undoSkip()}
+                  disabled={pending || needsRefresh}
+                >
+                  Undo skip
+                </button>
+              )}
               {item.kind !== "Review" && (
                 <details className="discover-more-actions">
                   <summary>More actions</summary>
@@ -173,10 +228,42 @@ export function LibraryDiscover() {
             </div>
           </>
         ) : (
-          <p>
-            No suggestions yet. Capture a note or link to give Discover a
-            thread.
-          </p>
+          <div className="discover-empty">
+            {skipped ? (
+              <>
+                <strong>Skipped “{skipped.item.title}”.</strong>
+                <p>
+                  Undo this skip to keep it in your Discover queue.
+                  {skipped.skippedUntil && (
+                    <>
+                      {" "}
+                      It will return on{" "}
+                      <time dateTime={skipped.skippedUntil}>
+                        {new Date(skipped.skippedUntil).toLocaleDateString()}
+                      </time>
+                      .
+                    </>
+                  )}
+                </p>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => void undoSkip()}
+                  disabled={pending || needsRefresh}
+                >
+                  Undo skip
+                </button>
+              </>
+            ) : (
+              <>
+                <strong>You’re caught up</strong>
+                <p>Capture a note or link to give Discover a new thread.</p>
+                <Link className="secondary-button" href="/library">
+                  Browse Library
+                </Link>
+              </>
+            )}
+          </div>
         )}
         {item && questOpener && (
           <SourceQuestForm

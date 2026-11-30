@@ -134,10 +134,14 @@ test(
             .click();
           await expect(page).toHaveURL(base + runPath);
           await expect(
-            page.getByText("Capabilities · Not recorded"),
-          ).toBeVisible();
-          await expect(
             page.getByText(/Accepted recovery draft based on/).first(),
+          ).toBeVisible();
+          await page
+            .locator("summary")
+            .filter({ hasText: "Technical details" })
+            .click();
+          await expect(
+            page.getByText("Capabilities · Not recorded"),
           ).toBeVisible();
           const response = await page.request.get(base + "/api" + runPath);
           assert.equal(response.status(), 200);

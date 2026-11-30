@@ -45,7 +45,7 @@ export type QuestSimulationAssignmentProps = {
   liveAvailable?: boolean;
   label?: string;
   iconOnly?: boolean;
-  onSaved?: (runId: string) => void;
+  onSaved?: (runId: string, companionName?: string) => void;
 };
 
 export type CrewSimulationAssignmentProps = {
@@ -219,7 +219,7 @@ function AssignmentDialog({
   commandRunId?: string;
   commandVersion?: number;
   commandAction?: "revise" | "retry";
-  onSaved?: (runId: string) => void;
+  onSaved?: (runId: string, companionName?: string) => void;
   onConflict?: (
     message: string,
     previousControl: HTMLElement | null,
@@ -508,8 +508,13 @@ function AssignmentDialog({
           ),
         },
       );
+      const savedRunId = result.run?.id ?? commandRunId ?? "";
+      const chosenCompanion =
+        options.agents.find(
+          (agent) => agent.id === confirmedAssignment?.agentId,
+        )?.name ?? selectedAgent?.name;
       onClose();
-      if (onSaved) onSaved(result.run?.id ?? commandRunId ?? "");
+      if (onSaved) onSaved(savedRunId, chosenCompanion);
       else
         router.push(
           `/runs/${encodeURIComponent(result.run?.id ?? commandRunId ?? "")}`,
@@ -663,17 +668,21 @@ function AssignmentDialog({
               </label>
             )}
             {freshAssignment &&
+              options.workerAvailable &&
               selectedHarness &&
               !selectedHarness.available && (
                 <p className="simulation-notice" role="status">
                   {selectedHarness.reason ?? "This harness is unavailable."}
                 </p>
               )}
-            {freshAssignment && selectedAgent && !selectedHarness && (
-              <p className="simulation-notice" role="status">
-                This companion&apos;s default harness is unavailable.
-              </p>
-            )}
+            {freshAssignment &&
+              options.workerAvailable &&
+              selectedAgent &&
+              !selectedHarness && (
+                <p className="simulation-notice" role="status">
+                  This companion&apos;s default harness is unavailable.
+                </p>
+              )}
             {!freshAssignment && cursorStatus?.reason && (
               <details className="simulation-muted">
                 <summary>Runner diagnostics</summary>
@@ -820,6 +829,13 @@ function AssignmentDialog({
                 ))}
               </select>
             </label>
+            {freshAssignment && (
+              <p className="simulation-muted" role="status">
+                Auto matches the task goal and selected context to the best
+                eligible companion. The server confirms the final choice when
+                you start.
+              </p>
+            )}
             {autoSelected && options.workerAvailable && !autoMode && (
               <p className="simulation-notice" role="status">
                 No available companion can write a draft.
@@ -930,6 +946,7 @@ export function QuestSimulationAssignment({
   onSaved,
 }: QuestSimulationAssignmentProps) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const [successMessage, setSuccessMessage] = useState("");
   return (
     <>
       <button
@@ -946,6 +963,11 @@ export function QuestSimulationAssignment({
           (label ?? (liveAvailable ? "Assign quest" : "Assign simulation"))
         )}
       </button>
+      {successMessage && (
+        <span className="simulation-success-note" role="status">
+          {successMessage}
+        </span>
+      )}
       {disabledReason && !iconOnly && (
         <span className="simulation-disabled-note">{disabledReason}</span>
       )}
@@ -954,7 +976,14 @@ export function QuestSimulationAssignment({
           opener={opener}
           onClose={() => setOpener(null)}
           initialQuestId={questId}
-          onSaved={onSaved}
+          onSaved={(runId, companionName) => {
+            setSuccessMessage(
+              companionName
+                ? `Started with ${companionName}.`
+                : "Assignment started.",
+            );
+            onSaved?.(runId, companionName);
+          }}
         />
       )}
     </>
@@ -966,6 +995,7 @@ export function CrewSimulationAssignment({
   quests,
 }: CrewSimulationAssignmentProps) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
+  const [successMessage, setSuccessMessage] = useState("");
   return (
     <>
       <button
@@ -976,6 +1006,11 @@ export function CrewSimulationAssignment({
       >
         Assign to quest
       </button>
+      {successMessage && (
+        <span className="simulation-success-note" role="status">
+          {successMessage}
+        </span>
+      )}
       {!quests.length && (
         <span className="simulation-disabled-note">
           No ready quests available.
@@ -987,6 +1022,9 @@ export function CrewSimulationAssignment({
           onClose={() => setOpener(null)}
           initialAgentId={agentId}
           quests={quests}
+          onSaved={() =>
+            setSuccessMessage("Quest started with this companion.")
+          }
         />
       )}
     </>
@@ -1550,6 +1588,21 @@ export function SimulationRun({
             {run.harnessVersion ? ` Â· v${run.harnessVersion}` : ""} Â· Run{" "}
             {run.id}
           </p>
+          <p className="simulation-muted">
+            Created{" "}
+            <time dateTime={run.createdAt}>
+              {new Date(run.createdAt).toLocaleString()}
+            </time>
+            {run.updatedAt !== run.createdAt && (
+              <>
+                {" "}
+                · Updated{" "}
+                <time dateTime={run.updatedAt}>
+                  {new Date(run.updatedAt).toLocaleString()}
+                </time>
+              </>
+            )}
+          </p>
           {run.previousRunId && (
             <Link
               className="simulation-previous-link"
@@ -1562,6 +1615,7 @@ export function SimulationRun({
         {runStatus}
       </div>
       {notice}
+      {!isReview && artifactCard}
       {!isReview && (
         <>
           <p className="simulation-disclaimer">
@@ -1650,36 +1704,41 @@ export function SimulationRun({
       )}
       {approvalCard}
       <div className="simulation-run-card">
-        <h2>Run phases</h2>
-        {events.length ? (
-          <ol className="simulation-events" aria-live="polite">
-            {events.map((event) => {
-              const details = eventText(event);
-              return (
-                <li key={event.sequence}>
-                  <span>{event.type.replaceAll("_", " ")}</span>
-                  <time dateTime={event.createdAt}>
-                    {new Date(event.createdAt).toLocaleTimeString()}
-                  </time>
-                  {details && <p>{details}</p>}
-                </li>
-              );
-            })}
-          </ol>
-        ) : (
-          <p className="simulation-muted">No events recorded yet.</p>
-        )}
+        <details open>
+          <summary>
+            <strong>Execution events</strong>
+          </summary>
+          <h2 className="sr-only">Run phases</h2>
+          {events.length ? (
+            <ol className="simulation-events" aria-live="polite">
+              {events.map((event) => {
+                const details = eventText(event);
+                return (
+                  <li key={event.sequence}>
+                    <span>{event.type.replaceAll("_", " ")}</span>
+                    <time dateTime={event.createdAt}>
+                      {new Date(event.createdAt).toLocaleTimeString()}
+                    </time>
+                    {details && <p>{details}</p>}
+                  </li>
+                );
+              })}
+            </ol>
+          ) : (
+            <p className="simulation-muted">No events recorded yet.</p>
+          )}
+        </details>
       </div>
       {!run.simulated && run.nativeSessionId && (
         <p className="simulation-muted">
           Native session Â· <code>{run.nativeSessionId}</code>
         </p>
       )}
-      <div className="simulation-run-card">
-        <div className="simulation-card-heading">
-          <h2>Saved assignment</h2>
+      <details className="simulation-run-card">
+        <summary className="simulation-card-heading">
+          <h2>Technical details</h2>
           <span className="simulation-readonly">Read-only scope</span>
-        </div>
+        </summary>
         <p className="simulation-muted">
           Scenario:{" "}
           {run.scenario === "approval"
@@ -1770,8 +1829,7 @@ export function SimulationRun({
             ))}
           </div>
         )}
-      </div>
-      {!isReview && artifactCard}
+      </details>
       {errorMessage}
       {revisionDialog}
       {retryOpener && assignment && (

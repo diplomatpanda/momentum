@@ -51,6 +51,16 @@ const undoStorageKey = "momentum:standalone-capture-undo";
 
 type CaptureUndoTarget = { id: string; version: number; kind?: CaptureKind };
 
+function sharedDomain(value: string) {
+  const match = value.match(/https?:\/\/[^\s]+/i);
+  if (!match) return null;
+  try {
+    return new URL(match[0]).hostname;
+  } catch {
+    return null;
+  }
+}
+
 function readUndoTarget(): CaptureUndoTarget | null {
   try {
     const raw = window.sessionStorage.getItem(undoStorageKey);
@@ -619,7 +629,11 @@ export function StandaloneCapture({
       } else {
         if (transition.durable) await handOffShare(id).catch(() => undefined);
         if (transition.kind === "queued") {
-          setStatus(transition.message);
+          setStatus(
+            sharedFromAndroid
+              ? "Queued offline. Momentum will sync it when you reconnect."
+              : transition.message,
+          );
         } else if (transition.kind === "conflict") {
           setStatus(
             "The server reports a request conflict. Retry sync after checking the draft.",
@@ -682,7 +696,7 @@ export function StandaloneCapture({
 
   return (
     <section
-      className="standalone-capture"
+      className={`standalone-capture${sharedFromAndroid ? " android-share" : ""}`}
       aria-labelledby="standalone-capture-title"
     >
       <div className="standalone-capture-card">
@@ -697,6 +711,16 @@ export function StandaloneCapture({
             ? "Capture one actionable task. Add it to a quest or project after saving."
             : "Keep the exact text or link now. Organize it from Library when you are ready."}
         </p>
+        {sharedFromAndroid && text.trim() && (
+          <aside
+            className="standalone-share-preview"
+            aria-label="Shared content preview"
+          >
+            <span className="eyebrow">Shared content</span>
+            {sharedDomain(text) && <strong>{sharedDomain(text)}</strong>}
+            <p>{text.trim()}</p>
+          </aside>
+        )}
         <form className="capture-form" onSubmit={save}>
           <label htmlFor="standalone-capture-input">
             {taskMode ? "Task title" : "What did you find?"}
@@ -857,7 +881,11 @@ export function StandaloneCapture({
               This browser could not keep the draft on this device.
             </p>
           )}
-          <div className={status ? "form-note" : "sr-only"}>
+          <div
+            className={
+              status ? "standalone-capture-status form-note" : "sr-only"
+            }
+          >
             <span role="status">{status}</span>
             {status && (
               <>

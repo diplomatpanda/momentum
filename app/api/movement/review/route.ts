@@ -1,6 +1,7 @@
 import { readExactReviewSource } from "./_source";
 import {
   getMovementReviewByContentId,
+  getMovementReviewCounts,
   getMovementReviewItem,
   importMovementReview,
   listMovementReview,
@@ -42,10 +43,13 @@ export async function GET(request: Request) {
       state: selected?.state ?? state,
       limit: 500,
     });
+    // Keep the lane totals available for deep links and lane switches too, so
+    // the archive never looks empty merely because the current lane is scoped.
+    const counts = await getMovementReviewCounts();
     if (selected && !items.some(({ id }) => selected.id === id))
       items.push(selected);
     return Response.json(
-      { items },
+      { items, counts },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {

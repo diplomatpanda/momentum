@@ -53,6 +53,33 @@
   background: var(--surface-2);
 }
 
+.runs-filter-panel > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.runs-filter-summary-count {
+  color: var(--plum);
+}
+
+.runs-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.65rem;
+}
+
+.runs-filter-chip {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.3rem 0.6rem;
+  color: var(--ink);
+  background: var(--surface-2);
+  font-size: 0.78rem;
+  text-decoration: none;
+}
+
 .runs-filters label {
   display: grid;
   gap: 5px;

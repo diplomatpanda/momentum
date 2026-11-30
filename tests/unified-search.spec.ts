@@ -73,6 +73,54 @@ async function openSearchFilters(dialog: Locator) {
   return disclosure;
 }
 
+test("search excerpts, filter chips, and keyboard results are usable", async ({
+  page,
+}) => {
+  const id = randomUUID();
+  await page.route("**/api/search?*", async (route) => {
+    await route.fulfill({
+      json: {
+        library: [
+          {
+            id,
+            title: "Saved garden notes",
+            kind: "Note",
+            status: "active",
+            tags: ["garden"],
+            updatedAt: "2026-11-29T00:00:00.000Z",
+            searchSnippet: "Use the volunteer checklist before planting.",
+          },
+        ],
+        projects: [],
+        quests: [],
+        tasks: [],
+      },
+    });
+  });
+  await page.goto("/");
+  const search = await openSearch(page);
+  await openSearchFilters(search);
+  await search.getByLabel("Type", { exact: true }).selectOption("note");
+  const input = search.locator("#search-input");
+  await input.fill("volunteer");
+  const row = search.getByRole("link", { name: /Saved garden notes/ });
+  await expect(row.locator("mark")).toHaveText("volunteer");
+  const chip = search.getByRole("button", {
+    name: "Remove filter Type: Notes",
+  });
+  await chip.click();
+  await expect(chip).toBeHidden();
+  await expect(input).toBeFocused();
+  await expect(row).toBeVisible();
+  await input.press("ArrowDown");
+  await expect(row).toBeFocused();
+  await row.press("ArrowUp");
+  await expect(input).toBeFocused();
+  await input.press("ArrowDown");
+  await row.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/library/${id}$`));
+});
+
 test("restores Library search context after opening a saved item", async ({
   page,
   request,

@@ -40,7 +40,7 @@ test.describe("M2-04 live Hideout", () => {
     await more.press("Enter");
     const destinations = page.getByRole("group", { name: "More destinations" });
     await expect(
-      destinations.getByRole("link", { name: "Review" }),
+      destinations.getByRole("link", { name: /Review queue/ }),
     ).toHaveAttribute("href", "/movement/review");
     if ((page.viewportSize()?.width ?? 0) < 1100) {
       await expect(

@@ -3,15 +3,21 @@ import {
   retrieveMemories,
   parseMemoryDate,
   normalizeMemoryTag,
+  listMemoryTargetChoices,
 } from "../../../lib/db/memory";
 import { isItemId } from "../../../lib/db/http";
 import { listPersonOptions } from "../../../lib/db/people";
+import { MemoryTargetPicker } from "../../../components/memory-target-picker";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Memories" };
 
 function valueOf(value: string | string[] | undefined) {
   return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+}
+
+function dateString(date: Date) {
+  return date.toISOString().slice(0, 10);
 }
 
 export default async function MemoriesPage({
@@ -27,6 +33,20 @@ export default async function MemoriesPage({
   const person = valueOf(params.person).trim();
   const from = valueOf(params.from).trim();
   const to = valueOf(params.to).trim();
+  let choices: Awaited<ReturnType<typeof listMemoryTargetChoices>> = {
+    projects: [],
+    quests: [],
+  };
+  try {
+    choices = await listMemoryTargetChoices();
+  } catch {
+    // Keep text and date filters usable if workspace choices are unavailable.
+  }
+  const { projects, quests } = choices;
+  const selectedProject = projects.find((option) => option.id === project);
+  const selectedQuest = quests.find((option) => option.id === quest);
+  const projectFilter = selectedProject?.id ?? project;
+  const questFilter = selectedQuest?.id ?? quest;
   let normalizedTag: string | undefined;
   try {
     normalizedTag = tag ? normalizeMemoryTag(tag) : undefined;
@@ -50,8 +70,8 @@ export default async function MemoriesPage({
       result = await retrieveMemories({
         q,
         tag: normalizedTag,
-        project,
-        quest,
+        project: projectFilter,
+        quest: questFilter,
         person,
         from,
         to,
@@ -76,6 +96,23 @@ export default async function MemoriesPage({
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
   }).toString();
+  const thisMonthStart = new Date();
+  thisMonthStart.setUTCDate(1);
+  const previousMonthStart = new Date(thisMonthStart);
+  previousMonthStart.setUTCMonth(previousMonthStart.getUTCMonth() - 1);
+  const removeFilterHref = (name: string | string[]) => {
+    const next = new URLSearchParams(query);
+    for (const key of Array.isArray(name) ? name : [name]) next.delete(key);
+    const encoded = next.toString();
+    return encoded ? `/library/memories?${encoded}` : "/library/memories";
+  };
+  const presetHref = (presetFrom: string, presetTo: string) => {
+    const next = new URLSearchParams(query);
+    next.set("from", presetFrom);
+    next.set("to", presetTo);
+    return `/library/memories?${next.toString()}`;
+  };
+  const clearHref = "/library/memories";
   return (
     <main className="memory-page">
       <div className="screen-heading">
@@ -99,14 +136,23 @@ export default async function MemoriesPage({
           Exact tag
           <input name="tag" defaultValue={tag} placeholder="memory" />
         </label>
-        <label>
-          Project ID
-          <input name="project" defaultValue={project} />
-        </label>
-        <label>
-          Quest ID
-          <input name="quest" defaultValue={quest} />
-        </label>
+        <MemoryTargetPicker
+          key={`project:${project}`}
+          name="project"
+          label="Project"
+          value={project}
+          options={projects.map(({ id, name }) => ({ id, label: name }))}
+        />
+        <MemoryTargetPicker
+          key={`quest:${quest}`}
+          name="quest"
+          label="Quest"
+          value={quest}
+          options={quests.map(({ id, title, projectName }) => ({
+            id,
+            label: projectName ? `${title} · ${projectName}` : title,
+          }))}
+        />
         <label>
           Person
           <select name="person" defaultValue={person}>
@@ -135,15 +181,92 @@ export default async function MemoriesPage({
           Filter memories
         </button>
         {query && (
-          <Link className="link-button" href="/library/memories">
-            Clear
+          <Link className="link-button" href={clearHref}>
+            Clear all filters
           </Link>
         )}
       </form>
+      <nav className="memory-presets" aria-label="Memory date presets">
+        <span>Presets</span>
+        <Link
+          className={from === dateString(thisMonthStart) ? "active" : ""}
+          href={presetHref(dateString(thisMonthStart), dateString(new Date()))}
+        >
+          This month
+        </Link>
+        <Link
+          className={from === dateString(previousMonthStart) ? "active" : ""}
+          href={presetHref(
+            dateString(previousMonthStart),
+            dateString(new Date(thisMonthStart.getTime() - 86400000)),
+          )}
+        >
+          Last month
+        </Link>
+      </nav>
+      {query && (
+        <div
+          className="memory-active-filters"
+          aria-label="Active memory filters"
+        >
+          <span>Active filters</span>
+          {q && (
+            <Link href={removeFilterHref("q")} aria-label="Remove text filter">
+              Text: {q} ×
+            </Link>
+          )}
+          {tag && (
+            <Link href={removeFilterHref("tag")} aria-label="Remove tag filter">
+              Tag: #{tag} ×
+            </Link>
+          )}
+          {project && (
+            <Link
+              href={removeFilterHref("project")}
+              aria-label="Remove project filter"
+            >
+              Project: {selectedProject?.name ?? "Unavailable"} ×
+            </Link>
+          )}
+          {quest && (
+            <Link
+              href={removeFilterHref("quest")}
+              aria-label="Remove quest filter"
+            >
+              Quest: {selectedQuest?.title ?? "Unavailable"} ×
+            </Link>
+          )}
+          {person && (
+            <Link
+              href={removeFilterHref("person")}
+              aria-label="Remove person filter"
+            >
+              Person:{" "}
+              {people.find((option) => option.id === person)?.displayName ??
+                "Unavailable"}{" "}
+              ×
+            </Link>
+          )}
+          {(from || to) && (
+            <Link
+              href={removeFilterHref(["from", "to"])}
+              aria-label="Remove date filter"
+            >
+              Date: {from || "Any"} – {to || "Any"} ×
+            </Link>
+          )}
+        </div>
+      )}
+      {valid && !unavailable && result.items.length > 0 && (
+        <p className="form-note" role="status">
+          {result.items.length}{" "}
+          {result.items.length === 1 ? "memory" : "memories"} shown
+        </p>
+      )}
       {!valid && (
         <p className="workspace-notice" role="alert">
-          Use valid project, quest, or person IDs and inclusive YYYY-MM-DD
-          dates.
+          Choose a project or quest from the searchable suggestions and use
+          inclusive YYYY-MM-DD dates.
         </p>
       )}
       {unavailable && (

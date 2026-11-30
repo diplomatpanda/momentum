@@ -1066,6 +1066,44 @@ export const noteRelations = pgTable(
 
 export type NoteRelation = typeof noteRelations.$inferSelect;
 
+export const noteRelationResolutions = pgTable(
+  "note_relation_resolutions",
+  {
+    ownerKey: text("owner_key").notNull().default("local"),
+    relationId: uuid("relation_id")
+      .notNull()
+      .references(() => noteRelations.id, { onDelete: "cascade" }),
+    resolvedVersion: integer("resolved_version").notNull(),
+    sourceItemId: uuid("source_item_id")
+      .notNull()
+      .references(() => contentItems.id, { onDelete: "restrict" }),
+    sourceVersion: integer("source_version").notNull(),
+    sourceChecksum: text("source_checksum").notNull(),
+    occurrenceLocator: text("occurrence_locator").notNull(),
+    rawTarget: text("raw_target").notNull(),
+    priorTargetItemId: uuid("prior_target_item_id"),
+    priorTargetStatus: text("prior_target_status").notNull(),
+    priorAnchorStatus: text("prior_anchor_status").notNull(),
+    priorTargetCandidateIds: uuid("prior_target_candidate_ids")
+      .array()
+      .notNull()
+      .default([]),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    primaryKey: primaryKey({ columns: [table.ownerKey, table.relationId] }),
+    relationVersionIdx: index("note_relation_resolutions_version_idx").on(
+      table.relationId,
+      table.resolvedVersion,
+    ),
+  }),
+);
+
+export type NoteRelationResolution =
+  typeof noteRelationResolutions.$inferSelect;
+
 export const importBatches = pgTable(
   "import_batches",
   {

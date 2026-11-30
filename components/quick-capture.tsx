@@ -266,13 +266,48 @@ function QuickCaptureDialog({
   const [storageError, setStorageError] = useState(false);
   const [queue, setQueue] = useState<QueuedQuickCapture[]>([]);
   const [retrying, setRetrying] = useState(false);
+  const [multiple, setMultiple] = useState(false);
+  const [lastSave, setLastSave] = useState<{
+    requestId: string;
+    receipt?: QuickCaptureReceipt;
+  } | null>(null);
   const current = useRef(draft);
   const textArea = useRef<HTMLTextAreaElement>(null);
   const pending = useRef(false);
+  const lastSavedRequestId = lastSave?.requestId;
 
   const close = useCallback(() => {
     if (!pending.current) onClose();
   }, [onClose]);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const dialog = textArea.current?.closest("dialog");
+    if (!viewport || !dialog) return;
+    const update = () => {
+      const reduced = viewport.height < document.documentElement.clientHeight;
+      dialog.toggleAttribute("data-visual-viewport", reduced);
+      dialog.style.setProperty(
+        "--capture-viewport-height",
+        `${viewport.height}px`,
+      );
+      dialog.style.setProperty(
+        "--capture-viewport-top",
+        `${viewport.offsetTop}px`,
+      );
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (lastSavedRequestId) textArea.current?.focus();
+  }, [lastSavedRequestId]);
 
   useEffect(() => {
     const field = textArea.current;
@@ -305,6 +340,17 @@ function QuickCaptureDialog({
     void listQueuedQuickCaptures().then((records) => {
       if (!live) return;
       setQueue(records);
+      if (replay?.acknowledged.length) {
+        setLastSave((current) => {
+          if (!current || current.receipt) return current;
+          const acknowledged = replay.acknowledged.find(
+            (entry) => entry.requestId === current.requestId,
+          );
+          return acknowledged
+            ? { ...current, receipt: acknowledged.receipt }
+            : current;
+        });
+      }
       const id = current.current.requestId;
       const acknowledged =
         replay?.acknowledged.some((item) => item.requestId === id) ||
@@ -434,7 +480,15 @@ function QuickCaptureDialog({
         clearQuickCaptureDraft(submitted.requestId);
         if (receipt) onSaved(receipt);
         else onQueued();
-        onClose();
+        if (multiple) {
+          const next = emptyDraft();
+          current.current = next;
+          setDraft(next);
+          setStorageError(false);
+          setLastSave({ requestId: submitted.requestId, receipt });
+        } else {
+          onClose();
+        }
       } else if (result.status !== "saved") {
         if (result.status === "rejected" && result.durable)
           write(
@@ -483,6 +537,7 @@ function QuickCaptureDialog({
         }}
       >
         <div className="compact-capture-body">
+          <p className="form-note">Saves to Scratch</p>
           <div className="compact-capture-field">
             <label htmlFor="capture-input">Text or URL</label>
             <textarea
@@ -569,22 +624,50 @@ function QuickCaptureDialog({
             </details>
           )}
         </div>
-        <div className="compact-capture-actions">
-          <button
-            type="submit"
-            className="primary-button"
-            disabled={!draft.text.trim() || Boolean(saving)}
-          >
-            {saving ? "Saving Scratch…" : "Save"}
-          </button>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={Boolean(saving)}
-            onClick={close}
-          >
-            Cancel
-          </button>
+        <div className="compact-capture-footer">
+          {lastSave && (
+            <p className="form-note" role="status" key={lastSave.requestId}>
+              {lastSave.receipt ? (
+                <>
+                  Added to Scratch.{" "}
+                  <Link
+                    href={receiptLink(lastSave.receipt).href}
+                    onClick={close}
+                  >
+                    Open Scratch
+                  </Link>
+                </>
+              ) : (
+                "Queued offline. Ready for another capture."
+              )}
+            </p>
+          )}
+          <label className="repeat-create-toggle">
+            <input
+              type="checkbox"
+              checked={multiple}
+              disabled={saving}
+              onChange={(event) => setMultiple(event.target.checked)}
+            />
+            Create multiple
+          </label>
+          <div className="compact-capture-actions">
+            <button
+              type="submit"
+              className="primary-button"
+              disabled={!draft.text.trim() || Boolean(saving)}
+            >
+              {saving ? "Saving Scratch…" : "Save"}
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={Boolean(saving)}
+              onClick={close}
+            >
+              Cancel
+            </button>
+          </div>
         </div>
         {saving && (
           <p className="sr-only" role="status">

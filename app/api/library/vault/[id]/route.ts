@@ -3,6 +3,7 @@ import {
   isOpaqueVaultId,
   loadVaultArchive,
   publicFile,
+  readableLibraryIds,
   readTextPreview,
 } from "../_archive";
 
@@ -26,11 +27,14 @@ export async function GET(
         { error: "Vault source not found." },
         { status: 404, headers: { "Cache-Control": "no-store" } },
       );
+    const readableIds = await readableLibraryIds(
+      file.libraryId ? [file.libraryId] : [],
+    );
     const preview = await readTextPreview(loaded.root, file);
     return Response.json(
       {
         item: {
-          ...publicFile(file),
+          ...publicFile(file, readableIds),
           preview: preview ? { kind: "text", ...preview } : null,
         },
       },

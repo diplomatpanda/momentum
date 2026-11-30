@@ -32,6 +32,7 @@ test.describe("Runs history", () => {
       "aria-current",
       "page",
     );
+    await page.locator(".runs-filter-panel > summary").click();
     await expect(
       page.getByRole("combobox", { name: "Companion" }),
     ).toBeVisible();
@@ -102,7 +103,7 @@ test("opens canonical Library review and the preserved earlier attempt", async (
     ).toBeVisible();
     const row = page.getByRole("listitem").filter({ hasText: title });
     await expect(row).toHaveCount(1);
-    await row.getByRole("link", { name: "Open run" }).click();
+    await row.getByRole("link", { name: "Review result" }).click();
     await expect(page).toHaveURL(new RegExp(latest + "$"));
     await expect(page.getByText("Latest synthetic draft")).toBeVisible();
     await expect(page.locator(".crumb strong")).toHaveText("Runs / Run detail");

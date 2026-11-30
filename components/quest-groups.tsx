@@ -16,10 +16,7 @@ import {
   WorkspaceForm,
   workspaceWrite,
 } from "./workspace-form";
-import {
-  WorkspaceCreateForm,
-  type WorkspaceCreation,
-} from "./workspace-create-form";
+import { WorkspaceCreateForm } from "./workspace-create-form";
 
 export function QuestGroupList({ groups }: { groups: QuestGroup[] }) {
   return groups.length ? (
@@ -61,6 +58,7 @@ export function QuestGroupForm({
       onClose={onClose}
       submitLabel={group ? "Save quest" : "Create quest"}
       repeatable={!group}
+      onSingleCreated={({ href }) => href && router.push(href)}
       onSubmit={async (values, requestId) => {
         const fields = {
           title: field(values, "title"),
@@ -127,13 +125,18 @@ export function QuestGroupForm({
 }
 
 type TaskChoice = { id: string; title: string; projectName: string | null };
+type QuestTask = TaskChoice & {
+  status: TaskStatus;
+  version: number;
+  archived: boolean;
+};
 
 export function QuestGroupPage({
   group,
   projects,
   choices,
 }: {
-  group: QuestGroup & { tasks: (TaskChoice & { status: TaskStatus })[] };
+  group: QuestGroup & { tasks: QuestTask[] };
   projects: Project[];
   choices: TaskChoice[] | null;
 }) {
@@ -143,6 +146,7 @@ export function QuestGroupPage({
   const [selected, setSelected] = useState("");
   const [taskQuery, setTaskQuery] = useState("");
   const close = useCallback(() => setEditing(null), []);
+  const closeTask = useCallback(() => setNewTask(null), []);
   const { save, error, pending } = useWorkspaceWrite();
   const changeTask = (taskId: string, action: "add" | "remove") =>
     void save(async () => {
@@ -153,23 +157,18 @@ export function QuestGroupPage({
       setSelected("");
       router.refresh();
     });
-  const toggleTask = (task: TaskChoice & { status: TaskStatus }) =>
+  const completeTask = (task: QuestTask) =>
     void save(async () => {
-      const response = await fetch("/api/tasks/" + task.id, {
-        cache: "no-store",
-      });
-      const body = await response.json();
-      if (!response.ok || !body.task)
-        throw new Error(body.error ?? "Task could not be updated.");
       await workspaceWrite("/api/tasks/" + task.id, "PATCH", {
-        version: body.task.version,
-        status: task.status === "done" ? "ready" : "done",
+        version: task.version,
+        status: "done",
       });
       router.refresh();
     });
   const visibleChoices = (choices ?? []).filter((task) => {
     const query = taskQuery.trim().toLocaleLowerCase();
     return (
+      task.id === selected ||
       !query ||
       task.title.toLocaleLowerCase().includes(query) ||
       (task.projectName ?? "").toLocaleLowerCase().includes(query)
@@ -244,22 +243,31 @@ export function QuestGroupPage({
                 </span>
                 {!group.archived && (
                   <span className="workspace-actions">
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      disabled={pending}
-                      onClick={() => toggleTask(task)}
-                    >
-                      {task.status === "done" ? "Reopen" : "Mark done"}
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      disabled={pending}
-                      onClick={() => changeTask(task.id, "remove")}
-                    >
-                      Remove <span className="sr-only">{task.title}</span>
-                    </button>
+                    {!task.archived && task.status !== "done" && (
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={pending}
+                        aria-label={`Mark ${task.title} done`}
+                        onClick={() => completeTask(task)}
+                      >
+                        Mark done
+                      </button>
+                    )}
+                    <details>
+                      <summary>
+                        Actions{" "}
+                        <span className="sr-only"> for {task.title}</span>
+                      </summary>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={pending}
+                        onClick={() => changeTask(task.id, "remove")}
+                      >
+                        Remove <span className="sr-only">{task.title}</span>
+                      </button>
+                    </details>
                   </span>
                 )}
               </li>
@@ -310,7 +318,7 @@ export function QuestGroupPage({
           </form>
         )}
         {!group.archived && choices?.length === 0 && (
-          <Link href="/tasks">Open the task board</Link>
+          <Link href="/tasks">Open Tasks</Link>
         )}
         {!group.archived && !choices && (
           <p role="status">Task choices are unavailable.</p>
@@ -334,11 +342,8 @@ export function QuestGroupPage({
           choices={{ areas: [], projects, groups: [group] }}
           taskParent={{ kind: "group", id: group.id, title: group.title }}
           opener={newTask}
-          onClose={() => setNewTask(null)}
-          onCreated={(creation: WorkspaceCreation) => {
-            router.refresh();
-            if (!creation.href) setNewTask(null);
-          }}
+          onClose={closeTask}
+          onCreated={() => router.refresh()}
         />
       )}
     </div>

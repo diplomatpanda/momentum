@@ -57,6 +57,8 @@ export type ReviewCollectionView = {
   status: ReviewCollectionStatus;
   version: number;
   updatedAt: string;
+  itemCount: number;
+  archivedItemCount: number;
   generated: GeneratedCollectionMetadataView | null;
   members: ReviewCollectionMemberView[];
 };

@@ -68,6 +68,43 @@ test("Discover archive rejects a stale item version", async ({ request }) => {
   }
 });
 
+test("Discover skip undo is version-safe and single-use", async ({
+  request,
+}) => {
+  const created = await request.post("/api/library", {
+    data: {
+      text: "Discover undo " + crypto.randomUUID(),
+      requestId: crypto.randomUUID(),
+    },
+  });
+  expect(created.status()).toBe(201);
+  const { item } = await created.json();
+  try {
+    const skipped = await request.post("/api/library/discover", {
+      data: { itemId: item.id, version: item.version, action: "skipped" },
+    });
+    expect(skipped.status()).toBe(200);
+    const undone = await request.post("/api/library/discover", {
+      data: {
+        itemId: item.id,
+        version: item.version,
+        action: "undo-skipped",
+      },
+    });
+    expect(undone.status()).toBe(200);
+    const replay = await request.post("/api/library/discover", {
+      data: {
+        itemId: item.id,
+        version: item.version,
+        action: "undo-skipped",
+      },
+    });
+    expect(replay.status()).toBe(409);
+  } finally {
+    await request.delete(`/api/library/${item.id}`);
+  }
+});
+
 test("Discover draft cancels without writes and saves the source task and decision together", async ({
   baseURL,
   page,
