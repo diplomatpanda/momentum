@@ -68,7 +68,8 @@ type Branch = {
   isSubproject?: boolean;
   projectDone?: boolean;
 };
-type TaskTreeNode = Branch | { kind: "task"; id: string; task: Quest; path?: string };
+type TaskTreeNode =
+  Branch | { kind: "task"; id: string; task: Quest; path?: string };
 
 function taskKey(id: string) {
   return `task:${id}`;
@@ -107,8 +108,12 @@ function useWeeklySelection() {
   const [week, setWeek] = useState<Week | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const weekRef = useRef<Week | null>(null);
+  const etag = useRef<string | null>(null);
+  const refreshing = useRef(false);
 
   const acceptWeek = useCallback((next: Week) => {
+    weekRef.current = next;
     setWeek((current) =>
       current &&
       (current.weekStart > next.weekStart ||
@@ -120,8 +125,20 @@ function useWeeklySelection() {
   }, []);
 
   const refresh = useCallback(async () => {
-    const response = await fetch(currentWeeklyUrl, { cache: "no-store" });
+    if (refreshing.current) return weekRef.current;
+    refreshing.current = true;
+    let response: Response;
+    try {
+      response = await fetch(currentWeeklyUrl, {
+        cache: "no-store",
+        headers: etag.current ? { "If-None-Match": etag.current } : undefined,
+      });
+    } finally {
+      refreshing.current = false;
+    }
+    if (response.status === 304) return weekRef.current;
     if (!response.ok) throw new Error("Weekly list unavailable");
+    etag.current = response.headers.get("etag");
     const value = (await response.json()).week as Week;
     acceptWeek(value);
     return value;
@@ -217,6 +234,22 @@ function buildTree(
   }
   const activeGroups = groups.filter((group) => !group.archived);
   const projectMap = new Map(projects.map((project) => [project.id, project]));
+  const groupsByProject = new Map<string | null, QuestGroup[]>();
+  for (const group of activeGroups) {
+    const list = groupsByProject.get(group.projectId) ?? [];
+    list.push(group);
+    groupsByProject.set(group.projectId, list);
+  }
+  const projectsByParent = new Map<string | null, Project[]>();
+  for (const project of projects) {
+    const parent =
+      project.parentProjectId && projectMap.has(project.parentProjectId)
+        ? project.parentProjectId
+        : null;
+    const list = projectsByParent.get(parent) ?? [];
+    list.push(project);
+    projectsByParent.set(parent, list);
+  }
   const taskNodes = (tasks: Quest[]): TaskTreeNode[] =>
     treeOrder(tasks, (task) => task.title).map((task) => ({
       kind: "task",
@@ -224,29 +257,24 @@ function buildTree(
       task,
     }));
   const groupsForProject = (projectId: string | null) =>
-    treeOrder(
-      activeGroups.filter((group) => group.projectId === projectId),
-      (group) => group.title,
-    ).map((group): Branch => ({
-      kind: "group",
-      id: group.id,
-      title: group.title,
-      href: `/quests/${group.id}`,
-      projectDone: projectMap.get(projectId ?? "")?.state === "done",
-      children: taskNodes(taskByGroup.get(group.id) ?? []),
-    }));
+    treeOrder(groupsByProject.get(projectId) ?? [], (group) => group.title).map(
+      (group): Branch => ({
+        kind: "group",
+        id: group.id,
+        title: group.title,
+        href: `/quests/${group.id}`,
+        projectDone: projectMap.get(projectId ?? "")?.state === "done",
+        children: taskNodes(taskByGroup.get(group.id) ?? []),
+      }),
+    );
   const projectChildren = (
     parentId: string | null,
     stack = new Set<string>(),
   ): Branch[] =>
     treeOrder(
-      projects.filter((project) => {
-        const parent =
-          project.parentProjectId && projectMap.has(project.parentProjectId)
-            ? project.parentProjectId
-            : null;
-        return parent === parentId && !stack.has(project.id);
-      }),
+      (projectsByParent.get(parentId) ?? []).filter(
+        (project) => !stack.has(project.id),
+      ),
       (project) => project.name,
     ).map((project) => ({
       kind: "project" as const,
@@ -308,7 +336,10 @@ function withParentPaths(
 ): TaskTreeNode[] {
   return nodes.map((node) => {
     if (node.kind === "task")
-      return { ...node, path: parents.length ? parents.join(" / ") : "No project" };
+      return {
+        ...node,
+        path: parents.length ? parents.join(" / ") : "No project",
+      };
     return {
       ...node,
       children: withParentPaths(node.children, [...parents, node.title]),
@@ -319,9 +350,17 @@ function withParentPaths(
 function highlighted(value: string, query: string) {
   const normalized = query.trim();
   if (!normalized) return value;
-  const index = value.toLocaleLowerCase().indexOf(normalized.toLocaleLowerCase());
+  const index = value
+    .toLocaleLowerCase()
+    .indexOf(normalized.toLocaleLowerCase());
   if (index < 0) return value;
-  return <>{value.slice(0, index)}<mark>{value.slice(index, index + normalized.length)}</mark>{value.slice(index + normalized.length)}</>;
+  return (
+    <>
+      {value.slice(0, index)}
+      <mark>{value.slice(index, index + normalized.length)}</mark>
+      {value.slice(index + normalized.length)}
+    </>
+  );
 }
 
 function filterTree(nodes: TaskTreeNode[], query: string): TaskTreeNode[] {
@@ -403,7 +442,9 @@ export function TaskTree({
   const weekly = useWeeklySelection();
   const router = useRouter();
   const nodes = useMemo(() => {
-    const tree = withParentPaths(buildTree(activeTasks, projects, groups, areas));
+    const tree = withParentPaths(
+      buildTree(activeTasks, projects, groups, areas),
+    );
     const visible = hideEmpty ? withTasks(tree) : tree;
     return filterTree(visible, searchQuery);
   }, [activeTasks, areas, groups, hideEmpty, projects, searchQuery]);
@@ -813,7 +854,9 @@ function TreeNode({
             ) : (
               <ChevronRight size={17} aria-hidden="true" />
             )}
-            <span className="task-tree-task-title">{highlighted(task.title, searchQuery)}</span>
+            <span className="task-tree-task-title">
+              {highlighted(task.title, searchQuery)}
+            </span>
             {searchQuery.trim() && node.path && (
               <span className="task-tree-task-path">{node.path}</span>
             )}
@@ -944,16 +987,17 @@ function TreeNode({
             <Plus size={16} aria-hidden="true" />
           </button>
         )}
-        {node.kind !== "group" && node.children.some((child) => child.kind !== "task") && (
-          <button
-            type="button"
-            className="task-tree-icon-button"
-            aria-label={`Expand ${title} to tasks`}
-            onClick={() => expandBranchToTasks(node)}
-          >
-            <ChevronDown size={16} aria-hidden="true" />
-          </button>
-        )}
+        {node.kind !== "group" &&
+          node.children.some((child) => child.kind !== "task") && (
+            <button
+              type="button"
+              className="task-tree-icon-button"
+              aria-label={`Expand ${title} to tasks`}
+              onClick={() => expandBranchToTasks(node)}
+            >
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
+          )}
       </div>
       {expanded && (
         <div className="task-tree-children" id={`${key}-children`}>

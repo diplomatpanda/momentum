@@ -21,7 +21,19 @@ export function ProjectAreaPage({
     parentProjectId?: string | null;
     directAreaId?: string | null;
   }>;
-  subtreeQuests: Array<Pick<Quest, "id" | "title" | "status" | "projectId" | "blockedReason" | "prerequisiteBlocked" | "updatedAt" | "prerequisites">>;
+  subtreeQuests: Array<
+    Pick<
+      Quest,
+      | "id"
+      | "title"
+      | "status"
+      | "projectId"
+      | "blockedReason"
+      | "prerequisiteBlocked"
+      | "updatedAt"
+      | "prerequisites"
+    >
+  >;
   subtreeGroups: QuestGroup[];
 }) {
   const router = useRouter();
@@ -40,15 +52,28 @@ export function ProjectAreaPage({
       // `directAreaId` is included by the workspace projection when available;
       // fall back to the first-level project list for older payloads.
       const candidate = project;
-      if (candidate.directAreaId
-        ? candidate.directAreaId !== area.id
-        : Boolean(project.parentProjectId)) return false;
+      if (
+        candidate.directAreaId
+          ? candidate.directAreaId !== area.id
+          : Boolean(project.parentProjectId)
+      )
+        return false;
     }
-    return !normalizedProjectQuery || project.name.toLocaleLowerCase().includes(normalizedProjectQuery);
+    return (
+      !normalizedProjectQuery ||
+      project.name.toLocaleLowerCase().includes(normalizedProjectQuery)
+    );
   });
-  const visibleProjectIds = new Set(visibleProjects.map((project) => project.id));
-  const visibleTasks = (includeCompleted ? subtreeQuests : subtreeQuests.filter((task) => task.status !== "done"))
-    .filter((task) => !directOnly || visibleProjectIds.has(task.projectId ?? ""));
+  const visibleProjectIds = new Set(
+    visibleProjects.map((project) => project.id),
+  );
+  const visibleTasks = (
+    includeCompleted
+      ? subtreeQuests
+      : subtreeQuests.filter((task) => task.status !== "done")
+  ).filter(
+    (task) => !directOnly || visibleProjectIds.has(task.projectId ?? ""),
+  );
   const tasksByProject = visibleTasks.reduce((map, task) => {
     const key = task.projectId ?? "none";
     const list = map.get(key) ?? [];
@@ -57,8 +82,24 @@ export function ProjectAreaPage({
     return map;
   }, new Map<string, typeof visibleTasks>());
   const oldestBlocked = [...subtreeQuests]
-    .filter((task) => task.status !== "done" && (task.blockedReason || task.prerequisiteBlocked))
+    .filter(
+      (task) =>
+        task.status !== "done" &&
+        (task.blockedReason || task.prerequisiteBlocked),
+    )
     .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))[0];
+  const countsByProject = subtreeQuests
+    .filter(
+      (task) => !directOnly || visibleProjectIds.has(task.projectId ?? ""),
+    )
+    .reduce((map, task) => {
+      const key = task.projectId ?? "none";
+      const current = map.get(key) ?? { open: 0, completed: 0 };
+      if (task.status === "done") current.completed += 1;
+      else current.open += 1;
+      map.set(key, current);
+      return map;
+    }, new Map<string, { open: number; completed: number }>());
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setSaving(true);
@@ -150,27 +191,29 @@ export function ProjectAreaPage({
         {visibleProjects.length ? (
           <ul className="workspace-record-links">
             {visibleProjects.map((project) => {
-              const tasks = subtreeQuests.filter(
-                (task) => task.projectId === project.id,
-              );
-              const completed = tasks.filter(
-                (task) => task.status === "done",
-              ).length;
+              const counts = countsByProject.get(project.id) ?? {
+                open: 0,
+                completed: 0,
+              };
               return (
                 <li key={project.id}>
                   <Link href={`/quests/projects/${project.id}`}>
                     {project.name}
                   </Link>
                   <span>
-                    {project.state} · {tasks.length - completed} open ·{" "}
-                    {completed} completed
+                    {project.state} · {counts.open} open · {counts.completed}{" "}
+                    completed
                   </span>
                 </li>
               );
             })}
           </ul>
         ) : (
-          <p>{projects.length ? "No projects match this filter." : "No projects in this area yet."}</p>
+          <p>
+            {projects.length
+              ? "No projects match this filter."
+              : "No projects in this area yet."}
+          </p>
         )}
       </section>
       <section className="workspace-panel">
@@ -188,7 +231,10 @@ export function ProjectAreaPage({
         {visibleTasks.length ? (
           [...tasksByProject.entries()].map(([projectId, tasks]) => (
             <div key={projectId} className="workspace-area-project-group">
-              <h3>{projects.find((project) => project.id === projectId)?.name ?? "No project"}</h3>
+              <h3>
+                {projects.find((project) => project.id === projectId)?.name ??
+                  "No project"}
+              </h3>
               <ul className="workspace-record-links">
                 {tasks.map((task) => (
                   <li key={task.id}>
@@ -210,11 +256,26 @@ export function ProjectAreaPage({
         )}
         {oldestBlocked && (
           <p className="workspace-blocker">
-            Oldest blocked task: <Link href={`/tasks/${oldestBlocked.id}`}>{oldestBlocked.title}</Link>
-            {oldestBlocked.prerequisites.find((item) => item.prerequisiteStatus !== "done") && (
-              <> · waiting on <Link href={`/tasks/${oldestBlocked.prerequisites.find((item) => item.prerequisiteStatus !== "done")!.prerequisiteQuestId}`}>
-                {oldestBlocked.prerequisites.find((item) => item.prerequisiteStatus !== "done")!.prerequisiteTitle}
-              </Link></>
+            Oldest blocked task:{" "}
+            <Link href={`/tasks/${oldestBlocked.id}`}>
+              {oldestBlocked.title}
+            </Link>
+            {oldestBlocked.prerequisites.find(
+              (item) => item.prerequisiteStatus !== "done",
+            ) && (
+              <>
+                {" "}
+                · waiting on{" "}
+                <Link
+                  href={`/tasks/${oldestBlocked.prerequisites.find((item) => item.prerequisiteStatus !== "done")!.prerequisiteQuestId}`}
+                >
+                  {
+                    oldestBlocked.prerequisites.find(
+                      (item) => item.prerequisiteStatus !== "done",
+                    )!.prerequisiteTitle
+                  }
+                </Link>
+              </>
             )}
           </p>
         )}
