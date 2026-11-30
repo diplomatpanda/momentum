@@ -1,4 +1,3 @@
-import { VaultOrigins } from "../../../components/vault-origins";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { LibrarySuggestionPanel } from "../../../components/library-suggestion-panel";
@@ -66,17 +65,34 @@ export default async function LibraryItemPage({
     status: item.status === "archived" ? "archived" : "active",
     version: item.version,
   };
-  const [destinations, projects, preview, attachments, forward, backlinks] =
-    await Promise.all([
-      getLibraryDestinations(id).catch(() => null),
-      getLibraryProjectOptions().catch(() => null),
-      item.noteSubtypes.includes("link")
-        ? getLibraryPreview(id).catch(() => null)
-        : Promise.resolve(null),
-      listContentItemAttachments(id).catch(() => []),
-      listForwardNoteRelations(id).catch(() => []),
-      listBacklinkNoteRelations(id).catch(() => []),
-    ]);
+  const [
+    destinations,
+    projects,
+    preview,
+    attachmentResult,
+    forwardResult,
+    backlinkResult,
+  ] = await Promise.all([
+    getLibraryDestinations(id).catch(() => null),
+    getLibraryProjectOptions().catch(() => null),
+    item.noteSubtypes.includes("link")
+      ? getLibraryPreview(id).catch(() => null)
+      : Promise.resolve(null),
+    listContentItemAttachments(id)
+      .then((items) => ({ items, failed: false }))
+      .catch(() => ({ items: [], failed: true })),
+    listForwardNoteRelations(id)
+      .then((items) => ({ items, failed: false }))
+      .catch(() => ({ items: [], failed: true })),
+    listBacklinkNoteRelations(id)
+      .then((items) => ({ items, failed: false }))
+      .catch(() => ({ items: [], failed: true })),
+  ]);
+  const attachments = attachmentResult.items;
+  const attachmentReadError = attachmentResult.failed;
+  const forward = forwardResult.items;
+  const backlinks = backlinkResult.items;
+  const relationReadError = forwardResult.failed || backlinkResult.failed;
   let occurrences: GalleryOccurrenceView[] = [];
   let occurrenceReadError = false;
   try {
@@ -105,7 +121,6 @@ export default async function LibraryItemPage({
           editable={item.status === "active"}
         />
       )}
-      <VaultOrigins id={id} kind="note" />
       <LibraryMediaGallery
         key={id}
         itemId={id}
@@ -147,12 +162,17 @@ export default async function LibraryItemPage({
               }
             : null,
         }))}
+        attachmentReadError={attachmentReadError}
         occurrenceReadError={occurrenceReadError}
       />
       {item.status === "active" && item.kind !== "Review" && (
         <LibrarySuggestionPanel itemId={id} />
       )}
-      <LibraryNoteGraph forward={forward} backlinks={backlinks} />
+      <LibraryNoteGraph
+        forward={forward}
+        backlinks={backlinks}
+        readError={relationReadError}
+      />
     </>
   );
 }

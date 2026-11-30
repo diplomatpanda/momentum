@@ -10,6 +10,19 @@ import { NoteRelationActions } from "../../../../components/note-relation-action
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Note relation" };
 
+function sourceExcerpt(context: string[], needle: string) {
+  const text = context.join("\n");
+  const index = text.toLocaleLowerCase().indexOf(needle.toLocaleLowerCase());
+  if (index < 0) return text;
+  return (
+    <>
+      {text.slice(0, index)}
+      <mark>{text.slice(index, index + needle.length)}</mark>
+      {text.slice(index + needle.length)}
+    </>
+  );
+}
+
 export default async function NoteRelationContextPage({
   params,
 }: {
@@ -70,7 +83,10 @@ export default async function NoteRelationContextPage({
               : " · occurrence not found"}
           </p>
           <pre aria-label="Original source context">
-            {sourceContext.context.join("\n")}
+            {sourceExcerpt(
+              sourceContext.context,
+              relation.rawLabel || relation.rawTarget,
+            )}
           </pre>
         </details>
         {!resolved && (
@@ -81,13 +97,20 @@ export default async function NoteRelationContextPage({
                 : "This reference is not resolved to a canonical target."}
             </p>
             {candidates.length > 0 && (
-              <ul className="note-context-candidates">
+              <ul
+                className="note-context-candidates"
+                aria-label="Candidate comparisons"
+              >
                 {candidates.map((candidate) => (
                   <li key={candidate.id}>
                     <Link href={`/library/${candidate.id}`}>
                       {candidate.title}
                     </Link>
                     {candidate.status === "archived" && " · Archived"}
+                    <span className="note-context-candidate-meta">
+                      {" "}
+                      · folder and heading retained with source copy
+                    </span>
                   </li>
                 ))}
               </ul>

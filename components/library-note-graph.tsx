@@ -70,11 +70,13 @@ function RelationRow({
 export function LibraryNoteGraph({
   forward,
   backlinks,
+  readError = false,
 }: {
   forward: NoteRelationView[];
   backlinks: NoteRelationView[];
+  readError?: boolean;
 }) {
-  if (!forward.length && !backlinks.length) return null;
+  if (!forward.length && !backlinks.length && !readError) return null;
   return (
     <section className="panel note-graph" aria-labelledby="note-graph-title">
       <div className="section-title">
@@ -83,6 +85,17 @@ export function LibraryNoteGraph({
           Original references stay attached to this Library item.
         </span>
       </div>
+      {readError && (
+        <div className="editor-callout editor-conflict" role="alert">
+          <p>
+            Some note links could not be read. An empty list does not mean links
+            were removed.
+          </p>
+          <Link className="secondary-button" href="?retry=note-links">
+            Retry note links
+          </Link>
+        </div>
+      )}
       {forward.length > 0 && (
         <div className="note-graph-group">
           <h3>Forward links</h3>

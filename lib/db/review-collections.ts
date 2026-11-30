@@ -57,6 +57,7 @@ function collection(row: Row) {
     updatedAt: date(row.updated_at),
     itemCount: Number(row.item_count ?? 0),
     archivedItemCount: Number(row.archived_item_count ?? 0),
+    pendingCount: Number(row.pending_count ?? 0),
   };
 }
 
@@ -111,7 +112,10 @@ export async function readCollection(
               AND m.member_status='active') AS item_count,
            (SELECT COUNT(*)::int FROM review_collection_members m
             WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
-              AND m.member_status='active' AND m.item_status='archived') AS archived_item_count
+              AND m.member_status='active' AND m.item_status='archived') AS archived_item_count,
+           (SELECT COUNT(*)::int FROM review_collection_members m
+            WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
+              AND m.member_status='active' AND m.decision='pending') AS pending_count
            ${metadataSql}
     FROM review_collections rc
     WHERE rc.owner_key=${OWNER} AND rc.id=${id}${lockSql}
@@ -147,7 +151,10 @@ export async function listReviewCollections() {
               AND m.member_status='active') AS item_count,
            (SELECT COUNT(*)::int FROM review_collection_members m
             WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
-              AND m.member_status='active' AND m.item_status='archived') AS archived_item_count
+              AND m.member_status='active' AND m.item_status='archived') AS archived_item_count,
+           (SELECT COUNT(*)::int FROM review_collection_members m
+            WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
+              AND m.member_status='active' AND m.decision='pending') AS pending_count
     FROM review_collections rc
     WHERE rc.owner_key=${OWNER}
     ORDER BY CASE WHEN status='active' THEN 0 ELSE 1 END, updated_at DESC,id

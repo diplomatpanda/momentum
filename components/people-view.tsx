@@ -592,474 +592,541 @@ function PersonDetailPanel({
         </p>
       )}
       {!detail.loading && !detail.error && (
-        <div className="people-detail-grid">
-          <section
-            className="people-detail-section"
-            aria-labelledby={`person-detail-title-${person.id}`}
-          >
-            <div className="people-detail-heading">
-              <div>
-                <span className="eyebrow">RECENT</span>
-                <h4 id={`person-detail-title-${person.id}`}>Interactions</h4>
+        <>
+          <div className="people-detail-grid">
+            <section
+              className="people-detail-section"
+              aria-labelledby={`person-detail-title-${person.id}`}
+            >
+              <div className="people-detail-heading">
+                <div>
+                  <span className="eyebrow">RECENT</span>
+                  <h4 id={`person-detail-title-${person.id}`}>Interactions</h4>
+                </div>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={(event) => onStartCreate(event.currentTarget)}
+                >
+                  Add interaction
+                </button>
               </div>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={(event) => onStartCreate(event.currentTarget)}
-              >
-                Add interaction
-              </button>
-            </div>
-            {detail.interactions.length === 0 && !form && (
-              <p className="empty-note">No interactions recorded yet.</p>
-            )}
-            <div className="interaction-list">
-              {detail.interactions.map((interaction) => (
-                <article className="interaction-card" key={interaction.id}>
-                  <div className="interaction-card-heading">
-                    <strong>{formatDateTime(interaction.occurredAt)}</strong>
-                    <span className="item-kind">{interaction.channel}</span>
-                  </div>
-                  <p>{interaction.summary}</p>
-                  {interaction.followUpStatus !== "none" && (
+              {detail.interactions.length === 0 && !form && (
+                <p className="empty-note">No interactions recorded yet.</p>
+              )}
+              <div className="interaction-list">
+                {detail.interactions.map((interaction) => (
+                  <article className="interaction-card" key={interaction.id}>
+                    <div className="interaction-card-heading">
+                      <strong>{formatDateTime(interaction.occurredAt)}</strong>
+                      <span className="item-kind">{interaction.channel}</span>
+                    </div>
+                    <p>{interaction.summary}</p>
+                    {interaction.followUpStatus !== "none" && (
+                      <div className="interaction-follow-up-state">
+                        <span className="form-note">
+                          Follow-up:{" "}
+                          {followUpStatusLabel(interaction.followUpStatus)}
+                          {interaction.followUpOn
+                            ? ` · ${interaction.followUpOn}`
+                            : ""}
+                        </span>
+                        {interaction.followUpStatus === "snoozed" &&
+                          interaction.followUpSnoozedUntil && (
+                            <span className="form-note">
+                              Snoozed until{" "}
+                              <time dateTime={interaction.followUpSnoozedUntil}>
+                                {interaction.followUpSnoozedUntil}
+                              </time>
+                            </span>
+                          )}
+                        {interaction.followUpStatus === "completed" &&
+                          interaction.followUpCompletedAt && (
+                            <span className="form-note">
+                              Completed{" "}
+                              {formatDateTime(interaction.followUpCompletedAt)}
+                            </span>
+                          )}
+                        {interaction.followUpStatus !== "completed" && (
+                          <>
+                            <label
+                              className="form-note"
+                              htmlFor={`person-follow-up-date-${interaction.id}`}
+                            >
+                              New action date
+                            </label>
+                            <input
+                              id={`person-follow-up-date-${interaction.id}`}
+                              type="date"
+                              value={
+                                followUpDates[interaction.id] ??
+                                interaction.followUpSnoozedUntil ??
+                                ""
+                              }
+                              disabled={
+                                detail.followUpPendingId === interaction.id
+                              }
+                              onChange={(event) =>
+                                setFollowUpDates((current) => ({
+                                  ...current,
+                                  [interaction.id]: event.target.value,
+                                }))
+                              }
+                            />
+                            <div className="people-actions">
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={detail.followUpPendingId !== null}
+                                onClick={() =>
+                                  onFollowUpAction(interaction, "complete")
+                                }
+                              >
+                                Complete
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={
+                                  detail.followUpPendingId !== null ||
+                                  !followUpDates[interaction.id]
+                                }
+                                onClick={() =>
+                                  onFollowUpAction(
+                                    interaction,
+                                    "snooze",
+                                    followUpDates[interaction.id],
+                                  )
+                                }
+                              >
+                                Snooze
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                disabled={
+                                  detail.followUpPendingId !== null ||
+                                  !followUpDates[interaction.id]
+                                }
+                                onClick={() =>
+                                  onFollowUpAction(
+                                    interaction,
+                                    "reschedule",
+                                    followUpDates[interaction.id],
+                                  )
+                                }
+                              >
+                                Reschedule
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {interaction.sourceItemId && (
+                      <Link
+                        className="people-source-link"
+                        href={`/library/${interaction.sourceItemId}`}
+                      >
+                        Source note: {sourceTitle(interaction.sourceItemId)}
+                      </Link>
+                    )}
+                    {interaction.provenanceCount > 0 && (
+                      <span className="form-note">
+                        {interaction.provenanceCount} source evidence item
+                        {interaction.provenanceCount === 1 ? "" : "s"}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={(event) =>
+                        onStartEdit(interaction, event.currentTarget)
+                      }
+                    >
+                      Edit interaction
+                    </button>
+                  </article>
+                ))}
+              </div>
+              {form && (
+                <form
+                  className="interaction-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    onSave();
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onCancel();
+                    }
+                  }}
+                >
+                  <h5>
+                    {form.mode === "create"
+                      ? "New interaction"
+                      : "Edit interaction"}
+                  </h5>
+                  {form.error && !form.conflict && (
+                    <div className="demo-callout" role="alert">
+                      {form.error}
+                    </div>
+                  )}
+                  {form.conflict && (
+                    <div
+                      className="editor-callout editor-conflict"
+                      role="alert"
+                    >
+                      <p>
+                        This interaction changed elsewhere (version{" "}
+                        {form.conflict.version}). Your draft is preserved.
+                      </p>
+                      <div className="people-actions">
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={onLoadLatest}
+                        >
+                          Load latest
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          onClick={onRetryDraft}
+                        >
+                          Retry my draft
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <label htmlFor={`interaction-date-${person.id}`}>
+                    Occurred at
+                  </label>
+                  <input
+                    id={`interaction-date-${person.id}`}
+                    type="datetime-local"
+                    value={form.draft.occurredAt}
+                    onChange={(event) =>
+                      onDraftChange("occurredAt", event.target.value)
+                    }
+                    required
+                  />
+                  <label htmlFor={`interaction-channel-${person.id}`}>
+                    Channel
+                  </label>
+                  <input
+                    id={`interaction-channel-${person.id}`}
+                    value={form.draft.channel}
+                    onChange={(event) =>
+                      onDraftChange("channel", event.target.value)
+                    }
+                    placeholder="Call, email, note…"
+                    maxLength={80}
+                    required
+                  />
+                  <label htmlFor={`interaction-summary-${person.id}`}>
+                    Summary
+                  </label>
+                  <textarea
+                    id={`interaction-summary-${person.id}`}
+                    value={form.draft.summary}
+                    onChange={(event) =>
+                      onDraftChange("summary", event.target.value)
+                    }
+                    rows={3}
+                    maxLength={10000}
+                    required
+                  />
+                  {form.mode === "create" ? (
+                    <>
+                      <label htmlFor={`interaction-follow-up-${person.id}`}>
+                        Follow-up date (optional)
+                      </label>
+                      <input
+                        id={`interaction-follow-up-${person.id}`}
+                        type="date"
+                        value={form.draft.followUpOn}
+                        onChange={(event) =>
+                          onDraftChange("followUpOn", event.target.value)
+                        }
+                      />
+                    </>
+                  ) : (
                     <div className="interaction-follow-up-state">
                       <span className="form-note">
                         Follow-up:{" "}
-                        {followUpStatusLabel(interaction.followUpStatus)}
-                        {interaction.followUpOn
-                          ? ` · ${interaction.followUpOn}`
+                        {editingInteraction
+                          ? followUpStatusLabel(
+                              editingInteraction.followUpStatus,
+                            )
+                          : "Current state unavailable"}
+                        {editingInteraction?.followUpOn
+                          ? ` · ${editingInteraction.followUpOn}`
                           : ""}
                       </span>
-                      {interaction.followUpStatus === "snoozed" &&
-                        interaction.followUpSnoozedUntil && (
-                          <span className="form-note">
-                            Snoozed until{" "}
-                            <time dateTime={interaction.followUpSnoozedUntil}>
-                              {interaction.followUpSnoozedUntil}
-                            </time>
-                          </span>
-                        )}
-                      {interaction.followUpStatus === "completed" &&
-                        interaction.followUpCompletedAt && (
-                          <span className="form-note">
-                            Completed{" "}
-                            {formatDateTime(interaction.followUpCompletedAt)}
-                          </span>
-                        )}
-                      {interaction.followUpStatus !== "completed" && (
-                        <>
-                          <label
-                            className="form-note"
-                            htmlFor={`person-follow-up-date-${interaction.id}`}
-                          >
-                            New action date
-                          </label>
-                          <input
-                            id={`person-follow-up-date-${interaction.id}`}
-                            type="date"
-                            value={
-                              followUpDates[interaction.id] ??
-                              interaction.followUpSnoozedUntil ??
-                              ""
-                            }
-                            disabled={
-                              detail.followUpPendingId === interaction.id
-                            }
-                            onChange={(event) =>
-                              setFollowUpDates((current) => ({
-                                ...current,
-                                [interaction.id]: event.target.value,
-                              }))
-                            }
-                          />
-                          <div className="people-actions">
-                            <button
-                              type="button"
-                              className="secondary-button"
-                              disabled={detail.followUpPendingId !== null}
-                              onClick={() =>
-                                onFollowUpAction(interaction, "complete")
-                              }
-                            >
-                              Complete
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary-button"
-                              disabled={
-                                detail.followUpPendingId !== null ||
-                                !followUpDates[interaction.id]
-                              }
-                              onClick={() =>
-                                onFollowUpAction(
-                                  interaction,
-                                  "snooze",
-                                  followUpDates[interaction.id],
-                                )
-                              }
-                            >
-                              Snooze
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary-button"
-                              disabled={
-                                detail.followUpPendingId !== null ||
-                                !followUpDates[interaction.id]
-                              }
-                              onClick={() =>
-                                onFollowUpAction(
-                                  interaction,
-                                  "reschedule",
-                                  followUpDates[interaction.id],
-                                )
-                              }
-                            >
-                              Reschedule
-                            </button>
-                          </div>
-                        </>
+                      <span className="form-note">
+                        Use the follow-up controls on this interaction card.
+                      </span>
+                    </div>
+                  )}
+                  <label htmlFor={`interaction-source-${person.id}`}>
+                    Source note (optional)
+                  </label>
+                  <select
+                    id={`interaction-source-${person.id}`}
+                    value={form.draft.sourceItemId}
+                    onChange={(event) => {
+                      const sourceItemId = event.target.value;
+                      onDraftChange("sourceItemId", sourceItemId);
+                      onDraftChange(
+                        "sourceItemVersion",
+                        sourceItemId
+                          ? (sources.find((item) => item.id === sourceItemId)
+                              ?.version ?? null)
+                          : null,
+                      );
+                    }}
+                  >
+                    <option value="">No source note</option>
+                    {form.draft.sourceItemId &&
+                      !sources.some(
+                        (source) => source.id === form.draft.sourceItemId,
+                      ) && (
+                        <option value={form.draft.sourceItemId}>
+                          Selected source unavailable · v
+                          {form.draft.sourceItemVersion ?? "?"}
+                        </option>
                       )}
-                    </div>
-                  )}
-                  {interaction.sourceItemId && (
-                    <Link
-                      className="people-source-link"
-                      href={`/library/${interaction.sourceItemId}`}
+                    {sources
+                      .filter((source) => source.kind === "Note")
+                      .map((source) => (
+                        <option key={source.id} value={source.id}>
+                          {source.title} · v{source.version ?? 1}
+                        </option>
+                      ))}
+                  </select>
+                  <div className="people-actions">
+                    <button
+                      type="submit"
+                      className="primary-button"
+                      disabled={form.saving}
                     >
-                      Source note: {sourceTitle(interaction.sourceItemId)}
-                    </Link>
-                  )}
-                  {interaction.provenanceCount > 0 && (
-                    <span className="form-note">
-                      {interaction.provenanceCount} source evidence item
-                      {interaction.provenanceCount === 1 ? "" : "s"}
-                    </span>
-                  )}
+                      {form.saving
+                        ? "Saving…"
+                        : form.mode === "create"
+                          ? "Save interaction"
+                          : "Save changes"}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={onCancel}
+                      disabled={form.saving}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+            </section>
+            <section
+              className="people-detail-section"
+              aria-labelledby={`related-work-title-${person.id}`}
+            >
+              <div className="people-detail-heading">
+                <div>
+                  <span className="eyebrow">CANONICAL LINKS</span>
+                  <h4 id={`related-work-title-${person.id}`}>Related work</h4>
+                </div>
+              </div>
+              <p className="muted">
+                Link this person to existing Library notes, projects, or quests.
+              </p>
+              {targetsError && (
+                <div className="form-note" role="alert">
+                  {targetsError}
                   <button
                     type="button"
-                    className="secondary-button"
-                    onClick={(event) =>
-                      onStartEdit(interaction, event.currentTarget)
-                    }
+                    className="text-button"
+                    onClick={onRetryTargets}
                   >
-                    Edit interaction
-                  </button>
-                </article>
-              ))}
-            </div>
-            {form && (
-              <form
-                className="interaction-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  onSave();
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onCancel();
-                  }
-                }}
-              >
-                <h5>
-                  {form.mode === "create"
-                    ? "New interaction"
-                    : "Edit interaction"}
-                </h5>
-                {form.error && !form.conflict && (
-                  <div className="demo-callout" role="alert">
-                    {form.error}
-                  </div>
-                )}
-                {form.conflict && (
-                  <div className="editor-callout editor-conflict" role="alert">
-                    <p>
-                      This interaction changed elsewhere (version{" "}
-                      {form.conflict.version}). Your draft is preserved.
-                    </p>
-                    <div className="people-actions">
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        onClick={onLoadLatest}
-                      >
-                        Load latest
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        onClick={onRetryDraft}
-                      >
-                        Retry my draft
-                      </button>
-                    </div>
-                  </div>
-                )}
-                <label htmlFor={`interaction-date-${person.id}`}>
-                  Occurred at
-                </label>
-                <input
-                  id={`interaction-date-${person.id}`}
-                  type="datetime-local"
-                  value={form.draft.occurredAt}
-                  onChange={(event) =>
-                    onDraftChange("occurredAt", event.target.value)
-                  }
-                  required
-                />
-                <label htmlFor={`interaction-channel-${person.id}`}>
-                  Channel
-                </label>
-                <input
-                  id={`interaction-channel-${person.id}`}
-                  value={form.draft.channel}
-                  onChange={(event) =>
-                    onDraftChange("channel", event.target.value)
-                  }
-                  placeholder="Call, email, note…"
-                  maxLength={80}
-                  required
-                />
-                <label htmlFor={`interaction-summary-${person.id}`}>
-                  Summary
-                </label>
-                <textarea
-                  id={`interaction-summary-${person.id}`}
-                  value={form.draft.summary}
-                  onChange={(event) =>
-                    onDraftChange("summary", event.target.value)
-                  }
-                  rows={3}
-                  maxLength={10000}
-                  required
-                />
-                {form.mode === "create" ? (
-                  <>
-                    <label htmlFor={`interaction-follow-up-${person.id}`}>
-                      Follow-up date (optional)
-                    </label>
-                    <input
-                      id={`interaction-follow-up-${person.id}`}
-                      type="date"
-                      value={form.draft.followUpOn}
-                      onChange={(event) =>
-                        onDraftChange("followUpOn", event.target.value)
-                      }
-                    />
-                  </>
-                ) : (
-                  <div className="interaction-follow-up-state">
-                    <span className="form-note">
-                      Follow-up:{" "}
-                      {editingInteraction
-                        ? followUpStatusLabel(editingInteraction.followUpStatus)
-                        : "Current state unavailable"}
-                      {editingInteraction?.followUpOn
-                        ? ` · ${editingInteraction.followUpOn}`
-                        : ""}
-                    </span>
-                    <span className="form-note">
-                      Use the follow-up controls on this interaction card.
-                    </span>
-                  </div>
-                )}
-                <label htmlFor={`interaction-source-${person.id}`}>
-                  Source note (optional)
-                </label>
-                <select
-                  id={`interaction-source-${person.id}`}
-                  value={form.draft.sourceItemId}
-                  onChange={(event) => {
-                    const sourceItemId = event.target.value;
-                    onDraftChange("sourceItemId", sourceItemId);
-                    onDraftChange(
-                      "sourceItemVersion",
-                      sourceItemId
-                        ? (sources.find((item) => item.id === sourceItemId)
-                            ?.version ?? null)
-                        : null,
-                    );
-                  }}
-                >
-                  <option value="">No source note</option>
-                  {form.draft.sourceItemId &&
-                    !sources.some(
-                      (source) => source.id === form.draft.sourceItemId,
-                    ) && (
-                      <option value={form.draft.sourceItemId}>
-                        Selected source unavailable · v
-                        {form.draft.sourceItemVersion ?? "?"}
-                      </option>
-                    )}
-                  {sources
-                    .filter((source) => source.kind === "Note")
-                    .map((source) => (
-                      <option key={source.id} value={source.id}>
-                        {source.title} · v{source.version ?? 1}
-                      </option>
-                    ))}
-                </select>
-                <div className="people-actions">
-                  <button
-                    type="submit"
-                    className="primary-button"
-                    disabled={form.saving}
-                  >
-                    {form.saving
-                      ? "Saving…"
-                      : form.mode === "create"
-                        ? "Save interaction"
-                        : "Save changes"}
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={onCancel}
-                    disabled={form.saving}
-                  >
-                    Cancel
+                    Retry target list
                   </button>
                 </div>
-              </form>
-            )}
-          </section>
+              )}
+              <div className="people-link-form">
+                <label htmlFor={`relationship-kind-${person.id}`}>
+                  Link type
+                </label>
+                <select
+                  id={`relationship-kind-${person.id}`}
+                  value={detail.linkKind}
+                  onChange={(event) =>
+                    onLinkKindChange(
+                      event.target.value as PersonDetail["linkKind"],
+                    )
+                  }
+                >
+                  <option value="library">Library</option>
+                  <option value="project">Project</option>
+                  <option value="quest">Quest</option>
+                </select>
+                <label htmlFor={`relationship-target-${person.id}`}>
+                  Canonical target
+                </label>
+                <select
+                  id={`relationship-target-${person.id}`}
+                  value={detail.linkTargetId}
+                  onChange={(event) => onLinkTargetChange(event.target.value)}
+                  disabled={options.length === 0 || detail.linking}
+                >
+                  <option value="">Choose a target</option>
+                  {options.map((option) => (
+                    <option
+                      key={option.id}
+                      value={option.id}
+                      disabled={Boolean(option.unavailableReason)}
+                    >
+                      {option.title}
+                      {option.unavailableReason
+                        ? ` · ${option.unavailableReason}`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={onLink}
+                  disabled={!detail.linkTargetId || detail.linking}
+                >
+                  {detail.linking ? "Linking…" : "Add canonical link"}
+                </button>
+              </div>
+              {detail.linkError && (
+                <p className="form-note" role="alert">
+                  {detail.linkError}
+                </p>
+              )}
+              {(["library", "projects", "quests"] as const).map((kind) => (
+                <div className="relationship-group" key={kind}>
+                  <h5>
+                    {kind === "library"
+                      ? "Library"
+                      : kind[0].toUpperCase() + kind.slice(1)}
+                  </h5>
+                  {detail.relationships[kind].length === 0 ? (
+                    <p className="form-note">No linked {kind}.</p>
+                  ) : (
+                    <ul>
+                      {detail.relationships[kind].map((relationship) => (
+                        <li key={relationship.id}>
+                          <Link
+                            href={relationshipHref(kind, relationship.targetId)}
+                          >
+                            {relationship.title}
+                          </Link>
+                          {detail.removingId === relationship.id ? (
+                            <span className="relationship-remove-actions">
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                ref={removeConfirmRef}
+                                disabled={detail.removingBusy}
+                                onClick={() => onRemoveConfirm(relationship)}
+                              >
+                                {detail.removingBusy
+                                  ? "Removing…"
+                                  : "Confirm remove"}
+                              </button>
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                onClick={onRemoveCancel}
+                              >
+                                Cancel
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="text-button"
+                              onClick={() => onRemoveRequest(relationship)}
+                            >
+                              Remove link
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </section>
+          </div>
           <section
-            className="people-detail-section"
-            aria-labelledby={`related-work-title-${person.id}`}
+            className="people-timeline"
+            aria-labelledby={`person-timeline-${person.id}`}
           >
             <div className="people-detail-heading">
               <div>
-                <span className="eyebrow">CANONICAL LINKS</span>
-                <h4 id={`related-work-title-${person.id}`}>Related work</h4>
+                <span className="eyebrow">HISTORY</span>
+                <h4 id={`person-timeline-${person.id}`}>Timeline</h4>
               </div>
+              <span className="form-note">
+                Interactions and linked material
+              </span>
             </div>
-            <p className="muted">
-              Link this person to existing Library notes, projects, or quests.
-            </p>
-            {targetsError && (
-              <div className="form-note" role="alert">
-                {targetsError}
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={onRetryTargets}
-                >
-                  Retry target list
-                </button>
-              </div>
-            )}
-            <div className="people-link-form">
-              <label htmlFor={`relationship-kind-${person.id}`}>
-                Link type
-              </label>
-              <select
-                id={`relationship-kind-${person.id}`}
-                value={detail.linkKind}
-                onChange={(event) =>
-                  onLinkKindChange(
-                    event.target.value as PersonDetail["linkKind"],
-                  )
-                }
-              >
-                <option value="library">Library</option>
-                <option value="project">Project</option>
-                <option value="quest">Quest</option>
-              </select>
-              <label htmlFor={`relationship-target-${person.id}`}>
-                Canonical target
-              </label>
-              <select
-                id={`relationship-target-${person.id}`}
-                value={detail.linkTargetId}
-                onChange={(event) => onLinkTargetChange(event.target.value)}
-                disabled={options.length === 0 || detail.linking}
-              >
-                <option value="">Choose a target</option>
-                {options.map((option) => (
-                  <option
-                    key={option.id}
-                    value={option.id}
-                    disabled={Boolean(option.unavailableReason)}
-                  >
-                    {option.title}
-                    {option.unavailableReason
-                      ? ` · ${option.unavailableReason}`
-                      : ""}
-                  </option>
+            <ol>
+              {[
+                ...detail.interactions.map((interaction) => ({
+                  id: `interaction:${interaction.id}`,
+                  date: interaction.occurredAt,
+                  label: "Interaction",
+                  text: interaction.summary,
+                  href: interaction.sourceItemId
+                    ? `/library/${interaction.sourceItemId}`
+                    : undefined,
+                })),
+                ...Object.entries(detail.relationships).flatMap(
+                  ([kind, rows]) =>
+                    rows.map((row) => ({
+                      id: `relationship:${row.id}`,
+                      date: row.createdAt,
+                      label:
+                        kind === "library"
+                          ? "Library link"
+                          : kind === "projects"
+                            ? "Project link"
+                            : "Quest link",
+                      text: row.title,
+                      href: relationshipHref(
+                        kind as "library" | "projects" | "quests",
+                        row.targetId,
+                      ),
+                    })),
+                ),
+              ]
+                .sort((left, right) => right.date.localeCompare(left.date))
+                .slice(0, 20)
+                .map((entry) => (
+                  <li key={entry.id}>
+                    <time dateTime={entry.date}>
+                      {formatDateTime(entry.date)}
+                    </time>
+                    <strong>{entry.label}</strong>
+                    {entry.href ? (
+                      <Link href={entry.href}>{entry.text}</Link>
+                    ) : (
+                      <span>{entry.text}</span>
+                    )}
+                  </li>
                 ))}
-              </select>
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={onLink}
-                disabled={!detail.linkTargetId || detail.linking}
-              >
-                {detail.linking ? "Linking…" : "Add canonical link"}
-              </button>
-            </div>
-            {detail.linkError && (
-              <p className="form-note" role="alert">
-                {detail.linkError}
-              </p>
-            )}
-            {(["library", "projects", "quests"] as const).map((kind) => (
-              <div className="relationship-group" key={kind}>
-                <h5>
-                  {kind === "library"
-                    ? "Library"
-                    : kind[0].toUpperCase() + kind.slice(1)}
-                </h5>
-                {detail.relationships[kind].length === 0 ? (
-                  <p className="form-note">No linked {kind}.</p>
-                ) : (
-                  <ul>
-                    {detail.relationships[kind].map((relationship) => (
-                      <li key={relationship.id}>
-                        <Link
-                          href={relationshipHref(kind, relationship.targetId)}
-                        >
-                          {relationship.title}
-                        </Link>
-                        {detail.removingId === relationship.id ? (
-                          <span className="relationship-remove-actions">
-                            <button
-                              type="button"
-                              className="secondary-button"
-                              ref={removeConfirmRef}
-                              disabled={detail.removingBusy}
-                              onClick={() => onRemoveConfirm(relationship)}
-                            >
-                              {detail.removingBusy
-                                ? "Removing…"
-                                : "Confirm remove"}
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary-button"
-                              onClick={onRemoveCancel}
-                            >
-                              Cancel
-                            </button>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="text-button"
-                            onClick={() => onRemoveRequest(relationship)}
-                          >
-                            Remove link
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ))}
+            </ol>
           </section>
-        </div>
+        </>
       )}
     </section>
   );
@@ -1069,6 +1136,12 @@ function relationshipHref(kind: "library" | "projects" | "quests", id: string) {
   if (kind === "library") return `/library/${id}`;
   if (kind === "projects") return `/quests/projects/${id}`;
   return `/tasks/${id}`;
+}
+
+function dateAfterDays(days: number) {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  return date.toISOString().slice(0, 10);
 }
 
 const followUpViews = ["overdue", "today", "upcoming", "completed"] as const;
@@ -1141,9 +1214,13 @@ function FollowUpPanel() {
     result?.view === view && result.refresh === refresh ? result : null;
   const rows = current?.rows ?? [];
 
-  async function act(row: FollowUpListRow, action: FollowUpAction) {
+  async function act(
+    row: FollowUpListRow,
+    action: FollowUpAction,
+    overrideDate?: string,
+  ) {
     if (pendingId) return;
-    const date = dates[row.id];
+    const date = overrideDate ?? dates[row.id];
     if (action !== "complete" && !date) {
       setMessage("Choose a date before changing this follow-up.");
       return;
@@ -1301,6 +1378,14 @@ function FollowUpPanel() {
                   onClick={() => void act(row, "reschedule")}
                 >
                   Reschedule
+                </button>
+                <button
+                  type="button"
+                  className="link-button"
+                  disabled={pendingId !== null}
+                  onClick={() => void act(row, "reschedule", dateAfterDays(7))}
+                >
+                  In 1 week
                 </button>
               </div>
             </>
@@ -2184,149 +2269,167 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
                 .filter(Boolean)
                 .some((value) => value!.toLocaleLowerCase().includes(needle));
             })
-            .map((person) => (
-              <article
-                className="people-card panel"
-                id={`person-${person.id}`}
-                key={person.id}
-                tabIndex={-1}
-              >
-                <div className="people-card-heading">
-                  <div>
-                    <span className="eyebrow">PERSON</span>
-                    <h3>{person.displayName}</h3>
+            .map((person) => {
+              const matchedAlias = peopleQuery.trim()
+                ? person.aliases.find((alias) =>
+                    alias.alias
+                      .toLocaleLowerCase()
+                      .includes(peopleQuery.trim().toLocaleLowerCase()),
+                  )?.alias
+                : undefined;
+              return (
+                <article
+                  className="people-card panel"
+                  id={`person-${person.id}`}
+                  key={person.id}
+                  tabIndex={-1}
+                >
+                  <div className="people-card-heading">
+                    <div>
+                      <span className="eyebrow">PERSON</span>
+                      <h3>{person.displayName}</h3>
+                    </div>
+                    {person.organization && (
+                      <span className="item-project">
+                        {person.organization}
+                      </span>
+                    )}
                   </div>
-                  {person.organization && (
-                    <span className="item-project">{person.organization}</span>
+                  {matchedAlias && (
+                    <p className="people-search-match" role="status">
+                      Matched alias: <strong>{matchedAlias}</strong>
+                    </p>
                   )}
-                </div>
-                {person.aliases.length > 0 && (
-                  <p>
-                    <strong>Also known as:</strong>{" "}
-                    {person.aliases.map((alias) => alias.alias).join(", ")}
+                  {person.aliases.length > 0 && (
+                    <p>
+                      <strong>Also known as:</strong>{" "}
+                      {person.aliases.map((alias) => alias.alias).join(", ")}
+                    </p>
+                  )}
+                  <p className="people-private-context">
+                    <strong>Private notes</strong>
+                    <span>Not shared unless selected for an agent.</span>
+                    {person.notes || "None"}
                   </p>
-                )}
-                <p>
-                  <strong>Private notes:</strong> {person.notes || "None"}
-                </p>
-                {person.nextFollowUpOn && (
-                  <p className="form-note">
-                    <strong>Next follow-up:</strong>{" "}
-                    <time dateTime={person.nextFollowUpOn}>
-                      {person.nextFollowUpOn}
-                    </time>
-                  </p>
-                )}
-                {person.contactChannels.length > 0 && (
-                  <div>
-                    <strong>Contact details</strong>
-                    <ul>
-                      {person.contactChannels.map((channel) => (
-                        <li key={`${channel.kind}:${channel.value}`}>
-                          {channel.label
-                            ? `${channel.label}: `
-                            : `${channel.kind}: `}
-                          {channel.value}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => beginEdit(person)}
-                >
-                  Edit person
-                </button>
-                <button
-                  type="button"
-                  className="people-disclosure"
-                  aria-expanded={expandedPersonId === person.id}
-                  aria-controls={`person-detail-${person.id}`}
-                  onClick={() => toggleDetails(person.id)}
-                >
-                  {expandedPersonId === person.id
-                    ? "Hide interactions and related work"
-                    : "Interactions and related work"}
-                </button>
-                {editor?.mode === "edit" && editor.personId === person.id && (
-                  <span className="form-note" role="status">
-                    Editing version {person.version}
-                  </span>
-                )}
-                {expandedPersonId === person.id && (
-                  <PersonDetailPanel
-                    person={person}
-                    detail={details[person.id] ?? emptyPersonDetail()}
-                    sources={sources}
-                    targets={targets}
-                    targetsError={targetsError}
-                    onStartCreate={(opener) => {
-                      interactionOpeners.current[person.id] = opener;
-                      startInteraction(person.id);
-                    }}
-                    onCancel={() => cancelInteraction(person.id)}
-                    onStartEdit={(interaction, opener) => {
-                      interactionOpeners.current[person.id] = opener;
-                      startInteraction(person.id, interaction);
-                    }}
-                    onDraftChange={(field, value) =>
-                      changeInteractionDraft(person.id, field, value)
-                    }
-                    onSave={() => void saveInteraction(person.id)}
-                    onFollowUpAction={(interaction, action, date) =>
-                      void applyFollowUpAction(
-                        person.id,
-                        interaction,
-                        action,
-                        date,
-                      )
-                    }
-                    onLoadLatest={() => loadLatestInteraction(person.id)}
-                    onRetryDraft={() => retryInteractionDraft(person.id)}
-                    onLinkKindChange={(kind) =>
-                      updateDetail(person.id, (current) => ({
-                        ...current,
-                        linkKind: kind,
-                        linkTargetId: "",
-                        linkRequest: null,
-                      }))
-                    }
-                    onLinkTargetChange={(targetId) =>
-                      updateDetail(person.id, (current) => ({
-                        ...current,
-                        linkTargetId: targetId,
-                        linkRequest: null,
-                      }))
-                    }
-                    onLink={() => void linkRelationship(person.id)}
-                    onRetryTargets={() => void loadTargets()}
-                    onRemoveRequest={(relationship) =>
-                      updateDetail(person.id, (current) => ({
-                        ...current,
-                        removingId: relationship.id,
-                        removingBusy: false,
-                        removalRequest: null,
-                        linkError: null,
-                        status: null,
-                      }))
-                    }
-                    onRemoveCancel={() =>
-                      updateDetail(person.id, (current) => ({
-                        ...current,
-                        removingId: null,
-                        removingBusy: false,
-                        removalRequest: null,
-                      }))
-                    }
-                    onRemoveConfirm={(relationship) =>
-                      void removeRelationship(person.id, relationship)
-                    }
-                  />
-                )}
-              </article>
-            ))}
+                  {person.nextFollowUpOn && (
+                    <p className="form-note">
+                      <strong>Next follow-up:</strong>{" "}
+                      <time dateTime={person.nextFollowUpOn}>
+                        {person.nextFollowUpOn}
+                      </time>
+                    </p>
+                  )}
+                  {person.contactChannels.length > 0 && (
+                    <div>
+                      <strong>Contact details</strong>
+                      <ul>
+                        {person.contactChannels.map((channel) => (
+                          <li key={`${channel.kind}:${channel.value}`}>
+                            {channel.label
+                              ? `${channel.label}: `
+                              : `${channel.kind}: `}
+                            {channel.value}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => beginEdit(person)}
+                  >
+                    Edit person
+                  </button>
+                  <button
+                    type="button"
+                    className="people-disclosure"
+                    aria-expanded={expandedPersonId === person.id}
+                    aria-controls={`person-detail-${person.id}`}
+                    onClick={() => toggleDetails(person.id)}
+                  >
+                    {expandedPersonId === person.id
+                      ? "Hide interactions and related work"
+                      : "Interactions and related work"}
+                  </button>
+                  {editor?.mode === "edit" && editor.personId === person.id && (
+                    <span className="form-note" role="status">
+                      Editing version {person.version}
+                    </span>
+                  )}
+                  {expandedPersonId === person.id && (
+                    <PersonDetailPanel
+                      person={person}
+                      detail={details[person.id] ?? emptyPersonDetail()}
+                      sources={sources}
+                      targets={targets}
+                      targetsError={targetsError}
+                      onStartCreate={(opener) => {
+                        interactionOpeners.current[person.id] = opener;
+                        startInteraction(person.id);
+                      }}
+                      onCancel={() => cancelInteraction(person.id)}
+                      onStartEdit={(interaction, opener) => {
+                        interactionOpeners.current[person.id] = opener;
+                        startInteraction(person.id, interaction);
+                      }}
+                      onDraftChange={(field, value) =>
+                        changeInteractionDraft(person.id, field, value)
+                      }
+                      onSave={() => void saveInteraction(person.id)}
+                      onFollowUpAction={(interaction, action, date) =>
+                        void applyFollowUpAction(
+                          person.id,
+                          interaction,
+                          action,
+                          date,
+                        )
+                      }
+                      onLoadLatest={() => loadLatestInteraction(person.id)}
+                      onRetryDraft={() => retryInteractionDraft(person.id)}
+                      onLinkKindChange={(kind) =>
+                        updateDetail(person.id, (current) => ({
+                          ...current,
+                          linkKind: kind,
+                          linkTargetId: "",
+                          linkRequest: null,
+                        }))
+                      }
+                      onLinkTargetChange={(targetId) =>
+                        updateDetail(person.id, (current) => ({
+                          ...current,
+                          linkTargetId: targetId,
+                          linkRequest: null,
+                        }))
+                      }
+                      onLink={() => void linkRelationship(person.id)}
+                      onRetryTargets={() => void loadTargets()}
+                      onRemoveRequest={(relationship) =>
+                        updateDetail(person.id, (current) => ({
+                          ...current,
+                          removingId: relationship.id,
+                          removingBusy: false,
+                          removalRequest: null,
+                          linkError: null,
+                          status: null,
+                        }))
+                      }
+                      onRemoveCancel={() =>
+                        updateDetail(person.id, (current) => ({
+                          ...current,
+                          removingId: null,
+                          removingBusy: false,
+                          removalRequest: null,
+                        }))
+                      }
+                      onRemoveConfirm={(relationship) =>
+                        void removeRelationship(person.id, relationship)
+                      }
+                    />
+                  )}
+                </article>
+              );
+            })}
           {peopleQuery.trim() &&
             !people.some((person) => {
               const needle = peopleQuery.trim().toLocaleLowerCase();

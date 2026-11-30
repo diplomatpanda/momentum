@@ -113,6 +113,34 @@ export default async function MemoriesPage({
     return `/library/memories?${next.toString()}`;
   };
   const clearHref = "/library/memories";
+  const memoryGroups = result.items.reduce<
+    Array<{ key: string; label: string; items: typeof result.items }>
+  >((groups, item) => {
+    const date = item.memoryDate ? new Date(item.memoryDate) : null;
+    const key =
+      date && !Number.isNaN(date.getTime())
+        ? `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`
+        : "undated";
+    const label =
+      key === "undated"
+        ? "Date not set"
+        : new Intl.DateTimeFormat("en", {
+            month: "long",
+            year: "numeric",
+            timeZone: "UTC",
+          }).format(date!);
+    const group = groups.find((candidate) => candidate.key === key);
+    if (group) group.items.push(item);
+    else groups.push({ key, label, items: [item] });
+    return groups;
+  }, []);
+  memoryGroups.sort((left, right) =>
+    left.key === "undated"
+      ? 1
+      : right.key === "undated"
+        ? -1
+        : right.key.localeCompare(left.key),
+  );
   return (
     <main className="memory-page">
       <div className="screen-heading">
@@ -288,44 +316,61 @@ export default async function MemoriesPage({
         </p>
       )}
       <div className="memory-list">
-        {result.items.map((item) => (
-          <article className="panel memory-card" key={item.id}>
-            <div className="memory-card-heading">
-              <div>
-                <div className="eyebrow">
-                  Memory · {item.memoryDate ?? "Date not set"}
+        {memoryGroups.map((group) => (
+          <section
+            className="memory-month"
+            key={group.key}
+            aria-labelledby={`memory-month-${group.key}`}
+          >
+            <h2 id={`memory-month-${group.key}`}>{group.label}</h2>
+            {group.items.map((item) => (
+              <article className="panel memory-card" key={item.id}>
+                <div className="memory-card-heading">
+                  <div>
+                    <div className="eyebrow">
+                      Memory · {item.memoryDate ?? "Date not set"}
+                    </div>
+                    <h2>
+                      <Link href={`/library/${item.id}`}>{item.title}</Link>
+                    </h2>
+                  </div>
+                  <Link
+                    className="secondary-button"
+                    href={`/library/${item.id}`}
+                  >
+                    Open original
+                  </Link>
                 </div>
-                <h2>
-                  <Link href={`/library/${item.id}`}>{item.title}</Link>
-                </h2>
-              </div>
-              <Link className="secondary-button" href={`/library/${item.id}`}>
-                Open original
-              </Link>
-            </div>
-            {item.dateReview === "invalid-or-multiple" && (
-              <p className="workspace-notice">
-                Date needs review: multiple or invalid memory/date tags.
-              </p>
-            )}
-            <p className="memory-body">{item.body}</p>
-            {item.userComment && (
-              <p className="memory-context">
-                <strong>Original context:</strong> {item.userComment}
-              </p>
-            )}
-            {item.originalUrl && (
-              <p className="memory-context">
-                <strong>Original source:</strong>{" "}
-                <a href={item.originalUrl}>{item.originalUrl}</a>
-              </p>
-            )}
-            <ul className="memory-reasons" aria-label="Why this memory matched">
-              {item.reasons.map((reason) => (
-                <li key={`${reason.kind}:${reason.label}`}>{reason.label}</li>
-              ))}
-            </ul>
-          </article>
+                {item.dateReview === "invalid-or-multiple" && (
+                  <p className="workspace-notice">
+                    Date needs review: multiple or invalid memory/date tags.
+                  </p>
+                )}
+                <p className="memory-body">{item.body}</p>
+                {item.userComment && (
+                  <p className="memory-context">
+                    <strong>Original context:</strong> {item.userComment}
+                  </p>
+                )}
+                {item.originalUrl && (
+                  <p className="memory-context">
+                    <strong>Original source:</strong>{" "}
+                    <a href={item.originalUrl}>{item.originalUrl}</a>
+                  </p>
+                )}
+                <ul
+                  className="memory-reasons"
+                  aria-label="Why this memory matched"
+                >
+                  {item.reasons.map((reason) => (
+                    <li key={`${reason.kind}:${reason.label}`}>
+                      {reason.label}
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            ))}
+          </section>
         ))}
       </div>
     </main>

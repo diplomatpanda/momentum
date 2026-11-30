@@ -15,6 +15,9 @@ export default async function UnresolvedNoteLinksPage({
     params.status === "ambiguous" || params.status === "unresolved"
       ? params.status
       : undefined;
+  const targetQuery =
+    typeof params.target === "string" ? params.target.trim() : "";
+  const order = params.order === "unambiguous" ? "unambiguous" : "recent";
   const parsedPage = Number(params.page);
   const page =
     Number.isSafeInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
@@ -23,10 +26,35 @@ export default async function UnresolvedNoteLinksPage({
     status,
     page,
   }).catch(() => null);
+  const filteredLinks =
+    result?.links.filter((link) =>
+      targetQuery
+        ? (link.rawLabel || link.rawTarget)
+            .toLocaleLowerCase()
+            .includes(targetQuery.toLocaleLowerCase())
+        : true,
+    ) ?? [];
+  if (order === "unambiguous")
+    filteredLinks.sort(
+      (left, right) => right.candidates.length - left.candidates.length,
+    );
+  const groupedTargets = filteredLinks.reduce<
+    Array<{ target: string; count: number; links: typeof filteredLinks }>
+  >((groups, link) => {
+    const target = link.rawLabel || link.rawTarget;
+    const group = groups.find((candidate) => candidate.target === target);
+    if (group) {
+      group.count += 1;
+      group.links.push(link);
+    } else groups.push({ target, count: 1, links: [link] });
+    return groups;
+  }, []);
   const href = (next: number) => {
     const nextParams = new URLSearchParams();
     if (query) nextParams.set("q", query);
     if (status) nextParams.set("status", status);
+    if (targetQuery) nextParams.set("target", targetQuery);
+    if (order !== "recent") nextParams.set("order", order);
     if (next > 1) nextParams.set("page", String(next));
     const suffix = nextParams.toString();
     return suffix ? `/library/relations?${suffix}` : "/library/relations";
@@ -52,6 +80,22 @@ export default async function UnresolvedNoteLinksPage({
               <option value="unresolved">No candidate</option>
             </select>
           </label>
+          <label>
+            Target
+            <input
+              name="target"
+              type="search"
+              defaultValue={targetQuery}
+              placeholder="Literal target"
+            />
+          </label>
+          <label>
+            Order
+            <select name="order" defaultValue={order}>
+              <option value="recent">Recent first</option>
+              <option value="unambiguous">Candidates first</option>
+            </select>
+          </label>
           <button className="secondary-button" type="submit">
             Filter links
           </button>
@@ -60,36 +104,49 @@ export default async function UnresolvedNoteLinksPage({
           <p role="status">
             Unresolved note links are unavailable. Reload to try again.
           </p>
-        ) : result.links.length === 0 ? (
+        ) : filteredLinks.length === 0 ? (
           <p>No unresolved note links in the workspace.</p>
         ) : (
           <ul className="note-context-candidates">
-            {result.links.map((link) => (
-              <li key={link.id}>
-                <Link href={`/library/relations/${link.id}`}>
-                  {link.sourceTitle} → {link.rawLabel || link.rawTarget}
-                </Link>
-                {" · "}
-                {link.targetStatus === "ambiguous"
-                  ? "Multiple candidates"
-                  : "Unresolved"}
-                {link.likelyMatch && " · Likely match"}
-                {link.sourceExcerpt && (
-                  <p className="note-context-excerpt">{link.sourceExcerpt}</p>
-                )}
-                {link.candidates.length > 0 && (
-                  <ul className="note-context-candidate-evidence">
-                    {link.candidates.map((candidate) => (
-                      <li key={candidate.id}>
-                        <Link href={`/library/${candidate.id}`}>
-                          {candidate.title}
-                        </Link>
-                        {candidate.status !== "active" && " · Inactive"}
-                        <span>{candidate.excerpt}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+            {groupedTargets.map((group) => (
+              <li key={group.target}>
+                <strong>{group.target}</strong>
+                <span className="form-note">
+                  {" "}
+                  · {group.count} source note{group.count === 1 ? "" : "s"}
+                </span>
+                <ul>
+                  {group.links.map((link) => (
+                    <li key={link.id}>
+                      <Link href={`/library/relations/${link.id}`}>
+                        {link.sourceTitle} → {link.rawLabel || link.rawTarget}
+                      </Link>
+                      {" · "}
+                      {link.targetStatus === "ambiguous"
+                        ? "Multiple candidates"
+                        : "Unresolved"}
+                      {link.likelyMatch && " · Likely match"}
+                      {link.sourceExcerpt && (
+                        <p className="note-context-excerpt">
+                          {link.sourceExcerpt}
+                        </p>
+                      )}
+                      {link.candidates.length > 0 && (
+                        <ul className="note-context-candidate-evidence">
+                          {link.candidates.map((candidate) => (
+                            <li key={candidate.id}>
+                              <Link href={`/library/${candidate.id}`}>
+                                {candidate.title}
+                              </Link>
+                              {candidate.status !== "active" && " · Inactive"}
+                              <span>{candidate.excerpt}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>

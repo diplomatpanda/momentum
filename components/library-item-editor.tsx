@@ -76,6 +76,17 @@ function sameTags(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && a.every((tag, index) => tag === b[index]);
 }
 
+function noteOutline(body: string) {
+  return body
+    .split(/\r?\n/)
+    .map((line) => line.match(/^#{1,3}\s+(.+?)\s*#*$/))
+    .filter((match): match is RegExpMatchArray => Boolean(match?.[1]))
+    .map((match, index) => ({
+      id: `note-heading-${index + 1}`,
+      label: match[1].trim(),
+    }));
+}
+
 function parseFields(
   value: unknown,
   fallbackTags: string[],
@@ -213,6 +224,7 @@ export default function LibraryItemEditor({
   const [recovered, setRecovered] = useState(false);
   const [tagInput, setTagInput] = useState("");
   const [tagMessage, setTagMessage] = useState<string | null>(null);
+  const [readingMode, setReadingMode] = useState(false);
   const savedLibraryReturn = useSyncExternalStore(
     libraryReturnSubscribe,
     () => readLibraryReturn("/library"),
@@ -241,6 +253,7 @@ export default function LibraryItemEditor({
       Number(draft.fields.reviewPriority) > 999);
   const blocked = feedback.state === "conflict" || feedback.state === "saving";
   const conflict = feedback.state === "conflict" ? feedback.current : null;
+  const outline = noteOutline(item.body);
 
   const updateDraft = useCallback(
     (next: Draft | null) => {
@@ -592,6 +605,16 @@ export default function LibraryItemEditor({
             {editing ? "Edit saved item" : item.title}
           </h1>
         </div>
+        {!editing && note && (
+          <button
+            type="button"
+            className="secondary-button"
+            aria-pressed={readingMode}
+            onClick={() => setReadingMode((current) => !current)}
+          >
+            {readingMode ? "Exit reading mode" : "Reading mode"}
+          </button>
+        )}
       </div>
 
       {conflict && (
@@ -824,10 +847,24 @@ export default function LibraryItemEditor({
         </div>
       ) : (
         <>
-          <pre className="capture-raw">
+          {outline.length > 0 && (
+            <details className="library-note-outline" open={!readingMode}>
+              <summary>Note outline</summary>
+              <nav aria-label="Note headings">
+                <ol>
+                  {outline.map((heading) => (
+                    <li key={heading.id}>
+                      <a href="#note-body">{heading.label}</a>
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+            </details>
+          )}
+          <pre id="note-body" className="capture-raw">
             <span>{item.body}</span>
           </pre>
-          {item.originalUrl && (
+          {!readingMode && item.originalUrl && (
             <p>
               <a
                 className="detail-link"
@@ -839,13 +876,13 @@ export default function LibraryItemEditor({
               </a>
             </p>
           )}
-          {item.userComment && (
+          {!readingMode && item.userComment && (
             <>
               <h2>Context</h2>
               <p className="capture-context">{item.userComment}</p>
             </>
           )}
-          {item.tags && item.tags.length > 0 && (
+          {!readingMode && item.tags && item.tags.length > 0 && (
             <section className="saved-tags">
               <h2>Tags</h2>
               <div className="tag-chips">
@@ -857,33 +894,35 @@ export default function LibraryItemEditor({
               </div>
             </section>
           )}
-          <div className="editor-actions">
-            {!archived && (
+          {!readingMode && (
+            <div className="editor-actions">
+              {!archived && (
+                <button
+                  type="button"
+                  className="button button-primary"
+                  disabled={blocked}
+                  onClick={beginEdit}
+                >
+                  Edit
+                </button>
+              )}
               <button
                 type="button"
-                className="button button-primary"
+                className="button button-ghost"
                 disabled={blocked}
-                onClick={beginEdit}
+                onClick={() =>
+                  void changeStatus(archived ? "active" : "archived")
+                }
               >
-                Edit
+                {archived ? (
+                  <RotateCcw size={16} aria-hidden="true" />
+                ) : (
+                  <Archive size={16} aria-hidden="true" />
+                )}
+                {archived ? "Restore" : "Archive"}
               </button>
-            )}
-            <button
-              type="button"
-              className="button button-ghost"
-              disabled={blocked}
-              onClick={() =>
-                void changeStatus(archived ? "active" : "archived")
-              }
-            >
-              {archived ? (
-                <RotateCcw size={16} aria-hidden="true" />
-              ) : (
-                <Archive size={16} aria-hidden="true" />
-              )}
-              {archived ? "Restore" : "Archive"}
-            </button>
-          </div>
+            </div>
+          )}
           {feedback.state === "saved" && feedback.text && (
             <p className="form-note" role="status">
               {feedback.text}
@@ -897,12 +936,14 @@ export default function LibraryItemEditor({
           {feedback.text}
         </p>
       )}
-      <LibraryItemLinks
-        item={item}
-        destinations={destinations}
-        projects={projects}
-        canConvert={!review}
-      />
+      {!readingMode && (
+        <LibraryItemLinks
+          item={item}
+          destinations={destinations}
+          projects={projects}
+          canConvert={!review}
+        />
+      )}
     </article>
   );
 }

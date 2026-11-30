@@ -119,6 +119,10 @@ export function ReviewCollection({
   const [preview, setPreview] = useState<GeneratedPreview | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewConfirmed, setPreviewConfirmed] = useState(false);
+  const [sessionDecisions, setSessionDecisions] = useState(0);
+  const [positionDrafts, setPositionDrafts] = useState<Record<string, string>>(
+    {},
+  );
   const [ruleEditorOpen, setRuleEditorOpen] = useState(false);
   const previewSequence = useRef(0);
   const members = activeMembers(view);
@@ -351,12 +355,13 @@ export function ReviewCollection({
   ) {
     const member = view.members.find((candidate) => candidate.id === memberId);
     if (!member) return;
-    await action("decision", {
+    const next = await action("decision", {
       itemId: member.itemId,
       itemVersion,
       memberVersion,
       decision,
     });
+    if (next) setSessionDecisions((count) => count + 1);
   }
 
   async function move(memberId: string, direction: -1 | 1) {
@@ -369,6 +374,32 @@ export function ReviewCollection({
       orderedItemIds[index],
     ];
     await action("reorder", { orderedItemIds });
+  }
+
+  async function moveToPosition(memberId: string) {
+    const index = members.findIndex((member) => member.id === memberId);
+    const requested = Number(positionDrafts[memberId]);
+    if (
+      index < 0 ||
+      !Number.isSafeInteger(requested) ||
+      requested < 1 ||
+      requested > members.length
+    )
+      return;
+    const orderedItemIds = members.map((member) => member.itemId);
+    const [itemId] = orderedItemIds.splice(index, 1);
+    orderedItemIds.splice(requested - 1, 0, itemId);
+    await action("reorder", { orderedItemIds });
+    setPositionDrafts((current) => ({ ...current, [memberId]: "" }));
+  }
+
+  function resumeFirstUnreviewed() {
+    const first = members.find((member) => member.decision === "pending");
+    if (!first) return;
+    document
+      .getElementById(`collection-member-${first.id}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    document.getElementById(`collection-accept-${first.id}`)?.focus();
   }
 
   async function addSelected(event: FormEvent<HTMLFormElement>) {
@@ -529,6 +560,29 @@ export function ReviewCollection({
                     : ""}
                   .
                 </p>
+                <div
+                  className="collection-diff-groups"
+                  aria-label="Generated collection changes"
+                >
+                  <div>
+                    <strong>Added</strong>
+                    <span>
+                      {preview.preview.diff.add.length} matching items
+                    </span>
+                  </div>
+                  <div>
+                    <strong>Retained</strong>
+                    <span>
+                      {preview.preview.diff.retain.length} matching items
+                    </span>
+                  </div>
+                  <div>
+                    <strong>Removed</strong>
+                    <span>
+                      {preview.preview.diff.remove.length} no longer match
+                    </span>
+                  </div>
+                </div>
                 {preview.preview.limited && (
                   <p role="status">
                     Only the first 100 matching items are shown.
@@ -607,6 +661,24 @@ export function ReviewCollection({
             </button>
           )}
         </div>
+      </div>
+      <div
+        className="collection-session-tools"
+        role="group"
+        aria-label="Collection review session"
+      >
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={resumeFirstUnreviewed}
+          disabled={!members.some((member) => member.decision === "pending")}
+        >
+          Resume at first unreviewed
+        </button>
+        <span className="form-note">
+          {members.filter((member) => member.decision === "pending").length}{" "}
+          awaiting review · {sessionDecisions} decided this visit
+        </span>
       </div>
       {error && (
         <p className="form-error" role="alert">
@@ -721,7 +793,11 @@ export function ReviewCollection({
               member.item.status !== member.itemStatus;
             const generatedMember = member.origin === "generated";
             return (
-              <li className="collection-member" key={member.id}>
+              <li
+                className="collection-member"
+                id={`collection-member-${member.id}`}
+                key={member.id}
+              >
                 <div
                   className="collection-member-order"
                   aria-label={`Position ${index + 1}`}
@@ -798,6 +874,7 @@ export function ReviewCollection({
                           member.version,
                         )
                       }
+                      id={`collection-accept-${member.id}`}
                     >
                       Accept
                     </button>
@@ -852,6 +929,34 @@ export function ReviewCollection({
                     {generatedMember && (
                       <span className="collection-member-origin">
                         Rule-controlled order
+                      </span>
+                    )}
+                    {!generatedMember && (
+                      <span className="collection-position-editor">
+                        <label htmlFor={`collection-position-${member.id}`}>
+                          Move to position
+                        </label>
+                        <input
+                          id={`collection-position-${member.id}`}
+                          type="number"
+                          min={1}
+                          max={members.length}
+                          value={positionDrafts[member.id] ?? ""}
+                          onChange={(event) =>
+                            setPositionDrafts((current) => ({
+                              ...current,
+                              [member.id]: event.target.value,
+                            }))
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="link-button"
+                          disabled={!positionDrafts[member.id] || busy !== null}
+                          onClick={() => void moveToPosition(member.id)}
+                        >
+                          Move
+                        </button>
                       </span>
                     )}
                   </div>

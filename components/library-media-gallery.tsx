@@ -164,6 +164,7 @@ export function LibraryMediaGallery({
   itemTitle,
   attachments,
   occurrences = [],
+  attachmentReadError = false,
   occurrenceReadError = false,
   canReorder = true,
 }: {
@@ -171,6 +172,7 @@ export function LibraryMediaGallery({
   itemTitle: string;
   attachments: LibraryGalleryAttachment[];
   occurrences?: LibraryGalleryOccurrence[];
+  attachmentReadError?: boolean;
   occurrenceReadError?: boolean;
   canReorder?: boolean;
 }) {
@@ -489,10 +491,13 @@ export function LibraryMediaGallery({
         {orderedAttachments.length === 1 ? "item" : "items"} in gallery order
         for {itemTitle}.
       </p>
-      {occurrenceReadError && (
+      {(attachmentReadError || occurrenceReadError) && (
         <p className="media-gallery-order-status" role="alert">
-          Imported gallery references are temporarily unavailable. The saved
-          attachments remain visible; reload to try again.
+          {attachmentReadError && occurrenceReadError
+            ? "Attachments and imported gallery references are temporarily unavailable. Saved note content remains visible; reload to try again."
+            : attachmentReadError
+              ? "Attachments are temporarily unavailable. Saved note content remains visible; reload to try again."
+              : "Imported gallery references are temporarily unavailable. The saved attachments remain visible; reload to try again."}
         </p>
       )}
       <div className="media-gallery-stage" aria-live="polite">
