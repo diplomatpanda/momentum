@@ -41,7 +41,7 @@ function escapeRegExp(value: string) {
 }
 
 /**
- * Match an authored Obsidian-style block (`^id`) or heading fragment without
+ * Match an authored block (`^id`) or heading fragment without
  * guessing. Duplicate anchors are explicitly ambiguous. The returned strings
  * are plain text; callers must render them as text, never as HTML.
  */

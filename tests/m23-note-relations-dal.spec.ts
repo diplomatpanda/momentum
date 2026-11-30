@@ -303,6 +303,7 @@ test("relation resolution and undo use the relation version", async ({
 });
 
 test("manual resolution restores an ambiguous candidate set and rejects stale sources", async ({
+  page,
   request,
 }) => {
   const { createNoteRelation, getNoteRelationContext, retireNoteRelation } =
@@ -325,6 +326,42 @@ test("manual resolution restores an ambiguous candidate set and rejects stale so
     targetCandidateIds: [targetA.id, targetB.id],
   });
   try {
+    await page.goto(
+      "/library/relations?candidates=with&target=" +
+        encodeURIComponent("Candidate " + marker),
+    );
+    const row = page
+      .getByRole("listitem")
+      .filter({
+        has: page.locator('a[href="/library/relations/' + relation.id + '"]'),
+      })
+      .last();
+    await row.getByRole("button", { name: "Defer until next session" }).click();
+    await expect(
+      page.locator('a[href="/library/relations/' + relation.id + '"]'),
+    ).toHaveCount(0);
+    await page
+      .getByRole("button", { name: /Start next repair session/ })
+      .click();
+    await page
+      .locator('a[href="/library/relations/' + relation.id + '"]')
+      .click();
+    await page
+      .getByRole("checkbox", { name: "Compare " + targetA.title })
+      .check();
+    await page
+      .getByRole("checkbox", { name: "Compare " + targetB.title })
+      .check();
+    const comparison = page.getByRole("region", {
+      name: "Compare source and candidates",
+    });
+    await expect(
+      comparison.getByRole("heading", { name: targetA.title }),
+    ).toBeVisible();
+    await expect(
+      comparison.getByRole("heading", { name: targetB.title }),
+    ).toBeVisible();
+    await expectNoHorizontalOverflow(page);
     const resolvedResponse = await request.post(
       `/api/library/relations/${relation.id}`,
       {
