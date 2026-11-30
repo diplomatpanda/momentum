@@ -143,80 +143,107 @@ async function replayWorkspaceOutbox() {
         .filter((row) => row.key.startsWith("applied:"))
         .map((row) => row.key.slice("applied:".length)),
     );
-    const entries = (await readWorkspaceStore(database, "outbox"))
+    let entries = (await readWorkspaceStore(database, "outbox"))
       .filter((entry) => entry.status === "pending" || entry.status === "retry")
       .filter((entry) =>
         (entry.dependencies || []).every((id) => applied.has(id)),
       );
-    if (!entries.length) return;
-    const response = await fetch("/api/sync/mutations", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        ...(meta.get("deviceId")
-          ? { "X-Momentum-Device-ID": meta.get("deviceId") }
-          : {}),
-      },
-      body: JSON.stringify({
-        epoch,
-        operations: entries.map(wireWorkspaceOperation),
-      }),
-    });
-    if (!response.ok)
-      throw new Error(`workspace mutation replay failed (${response.status})`);
-    const body = await response.json();
-    await new Promise((resolve, reject) => {
-      const tx = database.transaction(
-        ["outbox", "records", "pending", "archives", "meta"],
-        "readwrite",
-      );
-      const outbox = tx.objectStore("outbox");
-      for (const result of body.results || []) {
-        const read = outbox.get(result.requestId);
-        read.onsuccess = () => {
-          const entry = read.result;
-          if (!entry) return;
-          if (result.status === "applied") {
-            outbox.delete(result.requestId);
-            tx.objectStore("meta").put({
-              key: `applied:${result.requestId}`,
-              value: Date.now(),
-            });
-            if (result.record && typeof result.record.id === "string") {
-              const record = result.record;
-              tx.objectStore("records").put({
-                key: `${record.kind}:${record.id}`,
-                id: record.id,
-                kind: record.kind,
-                version: record.version,
-                payload: record.data ?? record.payload ?? null,
-                localRevision: Date.now(),
-                optimistic: false,
+    while (entries.length) {
+      // The server caps a mutation request at 64 operations. Re-read after
+      // each receipt batch so dependency chains can advance while the worker
+      // remains headless.
+      const batch = entries.slice(0, 64);
+      const response = await fetch("/api/sync/mutations", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          ...(meta.get("deviceId")
+            ? { "X-Momentum-Device-ID": meta.get("deviceId") }
+            : {}),
+        },
+        body: JSON.stringify({
+          epoch,
+          operations: batch.map(wireWorkspaceOperation),
+        }),
+      });
+      if (!response.ok)
+        throw new Error(
+          `workspace mutation replay failed (${response.status})`,
+        );
+      const body = await response.json();
+      for (const result of body.results || [])
+        if (result.status === "applied") applied.add(result.requestId);
+      await new Promise((resolve, reject) => {
+        const tx = database.transaction(
+          ["outbox", "records", "pending", "archives", "meta"],
+          "readwrite",
+        );
+        const outbox = tx.objectStore("outbox");
+        for (const result of body.results || []) {
+          const read = outbox.get(result.requestId);
+          read.onsuccess = () => {
+            const entry = read.result;
+            if (!entry) return;
+            if (result.status === "applied") {
+              outbox.delete(result.requestId);
+              tx.objectStore("meta").put({
+                key: `applied:${result.requestId}`,
+                value: Date.now(),
               });
+              if (result.record && typeof result.record.id === "string") {
+                const record = result.record;
+                tx.objectStore("records").put({
+                  key: `${record.kind}:${record.id}`,
+                  id: record.id,
+                  kind: record.kind,
+                  version: record.version,
+                  payload: record.data ?? record.payload ?? null,
+                  localRevision: Date.now(),
+                  optimistic: false,
+                });
+              }
+            } else {
+              outbox.put({
+                ...entry,
+                status: result.status,
+                attempts: (entry.attempts || 0) + 1,
+                lastError: result.message,
+              });
+              if (result.status === "conflict" && result.record)
+                tx.objectStore("archives").put({
+                  ...result.record,
+                  key: `${result.record.kind}:${result.record.id}`,
+                  payload: result.record.data ?? result.record.payload ?? null,
+                });
+              if (result.status === "blocked" || result.status === "conflict")
+                tx.objectStore("pending").put({
+                  ...entry,
+                  key: entry.requestId,
+                });
             }
-          } else {
-            outbox.put({
-              ...entry,
-              status: result.status,
-              attempts: (entry.attempts || 0) + 1,
-              lastError: result.message,
-            });
-            if (result.status === "conflict" && result.record)
-              tx.objectStore("archives").put({
-                ...result.record,
-                key: `${result.record.kind}:${result.record.id}`,
-                payload: result.record.data ?? result.record.payload ?? null,
-              });
-            if (result.status === "blocked" || result.status === "conflict")
-              tx.objectStore("pending").put({ ...entry, key: entry.requestId });
-          }
-        };
-      }
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    });
+          };
+        }
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      });
+      entries = (await readWorkspaceStore(database, "outbox"))
+        .filter(
+          (entry) => entry.status === "pending" || entry.status === "retry",
+        )
+        .filter((entry) =>
+          (entry.dependencies || []).every((id) => applied.has(id)),
+        );
+      if (
+        entries.length &&
+        entries.length === batch.length &&
+        entries.every(
+          (entry, index) => entry.requestId === batch[index].requestId,
+        )
+      )
+        break;
+    }
   } finally {
     database?.close();
   }
