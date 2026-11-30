@@ -73,7 +73,7 @@ field. Closing the dialog ends the batch.
 - Search + filters by tag/type/status, note edits with autosave, and project link picker.
 - Archive and Restore are reversible; deletion asks for confirmation and is not present in the basic review queue.
 - Discover shows one item, a relevance reason, and Keep / Explore / Make task / Skip / Archive.
-- Obsidian originals keeps the submitted search, family, and page when you open an original and return to the list.
+- Library shows the saved source passage and linked tasks. The repair queue groups unresolved links by their literal target.
 - Returning to a saved-item list restores its visible card within that view.
   Returning to a Library search restores its query, filters and last result.
 

@@ -19,6 +19,6 @@ cause an external provider call by itself.
 
 The catalog covers quest assignment, Movement Guide/Briefing/Coordinator,
 imported Review answers and follow-ups, Library enrichment, and optional
-owner-reviewed product-workflow previews. Existing assignment routes remain
+owner-requested weekly closeout, work session, project handoff, source impact, and task-preview assistance. Owners can preview the effective prompt locally, choose a real task, and explicitly request a suggestion through the existing preflight and run-admission path. Existing assignment routes remain
 compatible, while `/api/prompts` exposes catalog editing and history for the
 Prompts screen.

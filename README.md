@@ -35,15 +35,12 @@ Use **Suggest tags and projects** to review the information sent to DeepSeek thr
 Reviewed source evidence and attachments are migrated into native Library and
 Review records with their original path, occurrence and SHA-256 provenance.
 Unresolved references remain readable plain text, while approved public URLs
-remain ordinary saved links. The former Obsidian browser and source-import
-endpoints are retired; historical source-copy ledgers and recovery scripts stay
-available for audit and restore.
+remain ordinary saved links. The reviewed migration keeps a recovery copy of files outside the native selection.
 
 Use **Library → More in Library → Unresolved note links** to inspect an authored
 reference and its known candidates before deciding how it should be mapped.
 
-The [vault operator guide](scripts/vault/README.md#publish-a-complete-source-copy)
-describes publication and recovery.
+Open Recovery to check verified backup contents, the last successful restore drill and captures still held on this device.
 
 ## Review a saved collection
 
@@ -67,7 +64,7 @@ Item status appears above its title. Actions and
 Previous / Next stay in two sticky rails at the bottom of the Review page.
 Archive moves a Review item to Archived with Undo. Restore it before the
 displayed 30-day deadline. The review retention sweep removes expired items
-and their review-only assistant history. Linked Obsidian originals and
+and their review-only assistant history. Linked native source notes and
 independently saved records stay available.
 
 ## Capture from Android
