@@ -486,7 +486,7 @@ export async function getContentItemAttachment(
   }
   const { db } = getDb();
   const [row] = await db
-    .select({ attachment: contentItemAttachments })
+    .select({ attachment: contentItemAttachments, blob: contentAssetBlobs })
     .from(contentItemAttachments)
     .innerJoin(
       contentItems,
@@ -515,7 +515,17 @@ export async function getContentItemAttachment(
       ),
     )
     .limit(1);
-  return row?.attachment ?? null;
+  if (!row) return null;
+  // Keep the attachment shape source-compatible while exposing the verified
+  // representation metadata to the read/export boundary. The original
+  // checksum and byte size remain the canonical identity.
+  return {
+    ...row.attachment,
+    storageFormat: row.blob.storageFormat,
+    storedChecksumSha256: row.blob.storedChecksumSha256,
+    storedByteSize: row.blob.storedByteSize,
+    originalMediaType: row.blob.originalMediaType,
+  };
 }
 
 /** Return every attachment record in source order, including unavailable bytes. */
