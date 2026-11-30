@@ -18,10 +18,10 @@ test("presentation is a real, masked workspace preview with an explicit exit", a
       body: JSON.stringify({
         workflows: [],
         navigation: [
-          { href: "/", label: "Hideout" },
-          { href: "/tasks", label: "Tasks" },
-          { href: "/library", label: "Library" },
-          { href: "/movement/review", label: "Review" },
+          { href: "#this-week", label: "Hideout" },
+          { href: "#tasks", label: "Tasks" },
+          { href: "#library", label: "Library" },
+          { href: "#review", label: "Review" },
         ],
         sections: [
           {
@@ -52,11 +52,12 @@ test("presentation is a real, masked workspace preview with an explicit exit", a
   await expect(
     page.getByRole("link", { name: "Exit presentation" }),
   ).toBeVisible();
+  await page.getByRole("link", { name: "Hideout", exact: true }).click();
+  await expect(page).toHaveURL(/\/presentation#this-week$/);
   await expect(page.locator("body")).not.toContainText("Alex's workspace");
-  await expect(page.getByRole("link", { name: "Exit presentation" })).toHaveAttribute(
-    "href",
-    "/",
-  );
+  await expect(
+    page.getByRole("link", { name: "Exit presentation" }),
+  ).toHaveAttribute("href", "/");
 });
 
 test("recovery reads the device outbox without rendering capture text", async ({
@@ -81,6 +82,8 @@ test("recovery reads the device outbox without rendering capture text", async ({
     }),
   );
   await page.goto("/recovery");
+  await expect(page.getByText("Verified local receipt")).toBeVisible();
+  await page.context().setOffline(true);
   await page.evaluate(async (id) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const open = indexedDB.open("momentum-capture-outbox", 2);
@@ -114,6 +117,8 @@ test("recovery reads the device outbox without rendering capture text", async ({
   }, requestId);
   await page.getByRole("button", { name: "Refresh device state" }).click();
   await expect(page.getByText("Capture 11111111…")).toBeVisible();
-  await expect(page.getByText("Private capture body must stay out of Recovery UI")).toHaveCount(0);
+  await expect(
+    page.getByText("Private capture body must stay out of Recovery UI"),
+  ).toHaveCount(0);
   await expect(page.getByText("Verified local receipt")).toBeVisible();
 });
