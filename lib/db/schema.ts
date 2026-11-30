@@ -265,6 +265,16 @@ export const contentAssetBlobs = pgTable(
     byteSize: bigint("byte_size", { mode: "number" }).notNull(),
     state: text("state").notNull(),
     stagingName: text("staging_name"),
+    storageFormat: text("storage_format").notNull().default("raw"),
+    // SQL migration 0066 fills these for legacy raw rows in a trigger. The
+    // Drizzle defaults keep old raw writers source-compatible during rollout.
+    storedChecksumSha256: text("stored_checksum_sha256")
+      .notNull()
+      .default(""),
+    storedByteSize: bigint("stored_byte_size", { mode: "number" })
+      .notNull()
+      .default(0),
+    originalMediaType: text("original_media_type"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

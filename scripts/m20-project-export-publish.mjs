@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { gunzipSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 import {
   access,
@@ -7,6 +8,8 @@ import {
   lstat,
   rm,
   writeFile,
+  readFile,
+  mkdtemp,
 } from "node:fs/promises";
 import { dirname, join, resolve, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -94,6 +97,64 @@ async function publishedAssetPath(assetRoot, attachment) {
   return source;
 }
 
+async function materializePublishedAsset(assetRoot, attachment) {
+  let format = attachment.storageFormat;
+  if (!format) {
+    try {
+      return { source: await publishedAssetPath(assetRoot, attachment), cleanup: null };
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      // Reclaimed originals are discoverable by the managed representation
+      // suffix; the portable bundle still contains the original bytes.
+      for (const candidate of ["jxl", "gzip"]) {
+        const candidatePath = join(
+          assetRoot,
+          ".representations",
+          attachment.sha256.slice(0, 2),
+          `${attachment.sha256}${candidate === "jxl" ? ".jxl" : ".gz"}`,
+        );
+        try {
+          await assertConfinedFile(assetRoot, candidatePath);
+          format = candidate;
+          break;
+        } catch (candidateError) {
+          if (candidateError?.code !== "ENOENT") throw candidateError;
+        }
+      }
+      if (!format) throw error;
+    }
+  }
+  if (format === "raw") return { source: await publishedAssetPath(assetRoot, attachment), cleanup: null };
+  const extension = format === "jxl" ? ".jxl" : ".gz";
+  const stored = join(
+    assetRoot,
+    ".representations",
+    attachment.sha256.slice(0, 2),
+    `${attachment.sha256}${extension}`,
+  );
+  if (!isWithin(assetRoot, stored)) fail("asset_outside_root", "asset escapes root");
+  await assertConfinedFile(assetRoot, stored);
+  const encoded = await readFile(stored);
+  if (encoded.byteLength > 512 * 1024 * 1024)
+    fail("asset_integrity_mismatch", "stored representation exceeds the byte limit");
+  const directory = await mkdtemp(join(assetRoot, ".staging", "export-decode-"));
+  const output = join(directory, "decoded.jpg");
+  try {
+    if (format === "gzip") await writeFile(output, gunzipSync(encoded), { flag: "wx", mode: 0o600 });
+    else {
+      await execute(process.env.MOMENTUM_DJXL_PATH?.trim() || "djxl", [stored, output, "--quiet"], {
+        maxBuffer: 16 * 1024,
+        timeout: Number(process.env.MOMENTUM_IMAGE_TOOL_TIMEOUT_MS ?? 30_000),
+        windowsHide: true,
+      });
+    }
+    return { source: output, cleanup: async () => rm(directory, { recursive: true, force: true }) };
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 function assetVerification(attachment, label) {
   return {
     expectedSha256: attachment.sha256,
@@ -113,14 +174,16 @@ function publishedAssetMismatch(error, attachment) {
 }
 
 export async function verifyPublishedAssetFile(assetRoot, attachment) {
-  const source = await publishedAssetPath(assetRoot, attachment);
+  const materialized = await materializePublishedAsset(assetRoot, attachment);
   try {
     await streamFileDigest(
-      source,
+      materialized.source,
       assetVerification(attachment, "published asset"),
     );
   } catch (error) {
     publishedAssetMismatch(error, attachment);
+  } finally {
+    await materialized.cleanup?.();
   }
 }
 
@@ -130,15 +193,17 @@ export async function copyPublishedAsset(
   destination,
   { label = "published asset" } = {},
 ) {
-  const source = await publishedAssetPath(assetRoot, attachment);
+  const materialized = await materializePublishedAsset(assetRoot, attachment);
   try {
     return await copyFileVerified(
-      source,
+      materialized.source,
       destination,
       assetVerification(attachment, label),
     );
   } catch (error) {
     publishedAssetMismatch(error, attachment);
+  } finally {
+    await materialized.cleanup?.();
   }
 }
 
