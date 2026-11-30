@@ -207,6 +207,7 @@ try {
     }
     node([
       "--test",
+      "tests/offline-owner-actions.test.mjs",
       "tests/catalogue-31-33-contract.test.mjs",
       "tests/product-workflows-contract.test.mjs",
       "tests/product-workflows-57gh-contract.test.mjs",

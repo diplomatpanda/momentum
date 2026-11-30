@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { usePathname } from "next/navigation";
 import { startOfflineWorkspaceClient } from "../lib/offline-workspace-client";
 
 export async function requestOfflineWorkspaceSync() {
@@ -19,6 +20,7 @@ export async function requestOfflineWorkspaceSync() {
 }
 
 export function ServiceWorkerRegistration() {
+  const ownerWorkspace = usePathname() !== "/presentation";
   useEffect(() => {
     // Service workers and installable share targets require a secure context.
     // localhost/127.0.0.1 are treated as secure by browsers for development;
@@ -26,6 +28,7 @@ export function ServiceWorkerRegistration() {
     // Do not register against Next's development HMR graph: it changes hashed
     // chunks while running and would make an offline dev reload misleading.
     if (
+      !ownerWorkspace ||
       process.env.NODE_ENV !== "production" ||
       !window.isSecureContext ||
       !("serviceWorker" in navigator)
@@ -42,6 +45,6 @@ export function ServiceWorkerRegistration() {
     return () => {
       disposed = true;
     };
-  }, []);
+  }, [ownerWorkspace]);
   return null;
 }
