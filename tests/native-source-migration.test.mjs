@@ -45,16 +45,21 @@ test("native source migration is deterministic and keeps unreferenced files reco
   const snapshot = root;
   const output = path.join(root, "published");
   try {
-    await mkdir(path.join(snapshot, "notes"), { recursive: true });
+    await mkdir(path.join(snapshot, "notes", "nested", "review"), {
+      recursive: true,
+    });
     await mkdir(path.join(snapshot, "attachments"), { recursive: true });
-    await writeFile(path.join(snapshot, "notes", "source.md"), "# source\n");
+    await writeFile(
+      path.join(snapshot, "notes", "nested", "review", "source.md"),
+      "# source\n",
+    );
     await writeFile(
       path.join(snapshot, "attachments", "image.bin"),
       Buffer.from([1, 2, 3]),
     );
     const files = [
       {
-        path: "notes/source.md",
+        path: "notes/nested/review/source.md",
         sha256: digest("# source\n"),
         contentItemId: "00000000-0000-4000-8000-000000000001",
         evidenceKind: "source",
@@ -64,17 +69,17 @@ test("native source migration is deterministic and keeps unreferenced files reco
     const first = await buildNativeSourceMigrationPlan({
       snapshot,
       files,
-      referencedPaths: ["notes/source.md"],
+      referencedPaths: ["notes/nested/review/source.md"],
     });
     const second = await buildNativeSourceMigrationPlan({
       snapshot,
       files,
-      referencedPaths: ["notes/source.md"],
+      referencedPaths: ["notes/nested/review/source.md"],
     });
     assert.equal(first.planChecksum, second.planChecksum);
     assert.deepEqual(
       first.referenced.map((entry) => entry.path),
-      ["notes/source.md"],
+      ["notes/nested/review/source.md"],
     );
     assert.deepEqual(
       first.recovery.map((entry) => entry.path),
@@ -95,7 +100,10 @@ test("native source migration is deterministic and keeps unreferenced files reco
     });
     assert.equal(replay.applied, false);
     assert.equal(
-      await readFile(path.join(output, "native", "notes", "source.md"), "utf8"),
+      await readFile(
+        path.join(output, "native", "notes", "nested", "review", "source.md"),
+        "utf8",
+      ),
       "# source\n",
     );
     assert.deepEqual(await readdir(path.join(output, "native")), ["notes"]);
@@ -318,13 +326,13 @@ test("native source migration keeps duplicate reviewed occurrences and rejects u
       referencedPaths: [
         {
           path: "shared.md",
-          contentItemId: "00000000-0000-4000-8000-000000000001",
-          occurrenceLocator: "review-a",
+          contentItemId: "00000000-0000-4000-8000-000000000002",
+          occurrenceLocator: "review-b",
         },
         {
           path: "shared.md",
-          contentItemId: "00000000-0000-4000-8000-000000000002",
-          occurrenceLocator: "review-b",
+          contentItemId: "00000000-0000-4000-8000-000000000001",
+          occurrenceLocator: "review-a",
         },
       ],
     });
@@ -433,8 +441,17 @@ test(
           (${reviewItemId}, 'local', ${contentItemId}, NULL, ${sourceId},
            ${sourceChecksum}, 1, 'line-1', 1, ${sourceBody})
       `;
-      const [reference] = await deriveReviewedReferencedPaths(sql);
-      assert.equal(reference.path, sourcePath);
+      const libraryIdentity = "library:" + contentItemId;
+      await sql`INSERT INTO movement_review_sources
+        (id, owner_key, source_id, source_checksum, source_version, source_path, source_name, native_source_item_id)
+        VALUES (${randomUUID()}, 'local', ${libraryIdentity}, ${sourceChecksum}, 1, ${libraryIdentity}, 'Library item', ${contentItemId})`;
+      const references = await deriveReviewedReferencedPaths(sql);
+      assert.equal(
+        references.some((entry) => entry.path === libraryIdentity),
+        false,
+      );
+      const reference = references.find((entry) => entry.path === sourcePath);
+      assert.ok(reference);
       assert.equal(reference.createNativeRecord, true);
       assert.equal(reference.occurrenceLocator, "line-1");
       assert.match(reference.contentItemId, /^[0-9a-f-]{36}$/);
@@ -505,6 +522,17 @@ test(
       );
       assert.equal(replayRefs.length, 1);
       assert.equal(replayRefs[0].occurrenceLocator, "line-1");
+      const rebuilt = await buildNativeSourceMigrationPlan({
+        snapshot,
+        files: [{ path: sourcePath, sha256: sourceChecksum }],
+        referencedPaths: replayRefs,
+      });
+      assert.equal(rebuilt.planChecksum, plan.planChecksum);
+      assert.equal(
+        (await applyNativeSourceMigration(rebuilt, { snapshot, output }))
+          .applied,
+        false,
+      );
       assert.deepEqual(
         await persistNativeSourceProvenance(sql, plan, { snapshot }),
         { inserted: 0, createdNativeRecords: 0 },
@@ -525,6 +553,9 @@ test(
       if (["ECONNREFUSED", "ENOTFOUND"].includes(error?.code)) return;
       throw error;
     } finally {
+      await sql`DELETE FROM movement_review_sources WHERE source_id=${"library:" + contentItemId}`.catch(
+        () => undefined,
+      );
       await sql`DELETE FROM native_source_provenance WHERE content_item_id=${nativeNoteId}`.catch(
         () => {},
       );
@@ -599,6 +630,22 @@ test("native attachment migration proves database provenance and byte reads", as
       true,
     );
     const assetRoot = path.join(root, "assets");
+    const blobDirectory = path.join(assetRoot, digest(bytes).slice(0, 2));
+    const blobFile = path.join(blobDirectory, digest(bytes));
+    await mkdir(blobDirectory, { recursive: true });
+    await writeFile(blobFile, "incomplete backup");
+    await assert.rejects(
+      persistNativeAttachments(sql, plan, { snapshot, assetRoot }),
+      /Checksum mismatch/,
+    );
+    assert.equal(await readFile(blobFile, "utf8"), "incomplete backup");
+    assert.equal(
+      (
+        await sql`SELECT id FROM content_item_attachments WHERE content_item_id=${itemId}`
+      ).length,
+      0,
+    );
+    await rm(blobFile);
     assert.deepEqual(await persistNativeSourceProvenance(sql, plan), {
       inserted: 1,
       createdNativeRecords: 0,

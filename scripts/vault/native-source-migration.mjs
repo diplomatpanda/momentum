@@ -244,6 +244,11 @@ export async function buildNativeSourceMigrationPlan({
     prior.push({ identity, value: { ...value, path: pathValue } });
     references.set(pathValue, prior);
   }
+  for (const occurrences of references.values()) {
+    occurrences.sort((a, b) =>
+      a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0,
+    );
+  }
   const entries = [];
   const seen = new Set();
   for (const item of files) {
@@ -406,15 +411,25 @@ export async function deriveReviewedReferencedPaths(sql) {
   const references = new Map();
   for (const row of rows) {
     const pathValue = String(row.path);
+    // Native review captures store their Library identity in the path column.
+    if (
+      pathValue === row.source_key &&
+      pathValue.startsWith("library:") &&
+      UUID.test(pathValue.slice("library:".length))
+    )
+      continue;
     const sourceChecksum = String(row.sha256).toLowerCase();
-    const createNativeRecord = row.create_native_record === true;
+    const derivedId = nativeReviewNoteId(pathValue, sourceChecksum);
+    const createNativeRecord =
+      row.create_native_record === true ||
+      (row.entry_kind === "source" && row.content_item_id === derivedId);
     const reference = {
       path: pathValue,
       sha256: sourceChecksum,
       contentItemId: row.content_item_id
         ? String(row.content_item_id)
         : createNativeRecord
-          ? nativeReviewNoteId(pathValue, sourceChecksum)
+          ? derivedId
           : null,
       occurrenceLocator: row.occurrence_locator
         ? String(row.occurrence_locator)
@@ -482,7 +497,7 @@ async function ensureDestinationParent(destination, rel, create = true) {
   }
   const root = await safeDirectory(rootPath, "Staging directory");
   let current = root;
-  const parts = path.dirname(rel).split("/").filter(Boolean);
+  const parts = rel.split("/").slice(0, -1);
   for (const part of parts) {
     current = path.join(current, part);
     if (create) {
@@ -871,6 +886,8 @@ export async function persistNativeAttachments(
     throw new Error(
       "Attachment migration requires a database, snapshot and asset root.",
     );
+  validatePlan(plan);
+  await safeOutputTarget(assetRoot, true);
   return sql.begin(async (tx) => {
     let inserted = 0;
     for (const [index, file] of plan.referenced.entries()) {
@@ -885,29 +902,29 @@ export async function persistNativeAttachments(
           throw new Error(
             `Attachment ${entry.path} must preserve its original reference.`,
           );
-        const bytes = await readFile(
-          path.resolve(snapshot, ...entry.path.split("/")),
+        const { bytes, sha256: digest } = await readVerifiedSource(
+          snapshot,
+          file,
         );
-        const digest = sha256(bytes);
-        if (digest !== entry.sha256)
-          throw new Error(`Attachment checksum mismatch for ${entry.path}.`);
-        const blobDirectory = path.join(assetRoot, digest.slice(0, 2));
-        const blobPath = path.join(blobDirectory, digest);
-        await mkdir(blobDirectory, { recursive: true, mode: 0o700 });
+        const relativeBlob = digest.slice(0, 2) + "/" + digest;
+        await ensureDestinationParent(assetRoot, relativeBlob);
+        const blob = { path: relativeBlob, sha256: digest };
+        const blobPath = path.join(assetRoot, ...relativeBlob.split("/"));
         try {
-          const existing = await readFile(blobPath);
-          if (sha256(existing) !== digest)
-            throw new Error(
-              `Managed attachment bytes differ for ${entry.path}.`,
-            );
+          await readVerifiedSource(assetRoot, blob);
         } catch (error) {
-          if (error?.code !== "ENOENT") throw error;
+          if (!missing(error)) throw error;
           const temporary = path.join(
-            blobDirectory,
-            `.native-${digest}-${process.pid}-${index}.partial`,
+            path.dirname(blobPath),
+            `.native-${randomUUID()}.partial`,
           );
-          await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
-          await rename(temporary, blobPath);
+          try {
+            await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+            await rename(temporary, blobPath);
+            await readVerifiedSource(assetRoot, blob);
+          } finally {
+            await rm(temporary, { force: true });
+          }
         }
         const detected = entry.detectedMediaType ?? mediaType(bytes);
         await tx`
