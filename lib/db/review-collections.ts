@@ -52,6 +52,12 @@ function collection(row: Row) {
       text(row.request_id) === MOVEMENT_REVIEW_COLLECTION_REQUEST_ID
         ? ("movement" as const)
         : null,
+    kind:
+      row.collection_kind === "managed"
+        ? ("managed" as const)
+        : row.collection_kind === "generated"
+          ? ("generated" as const)
+          : ("manual" as const),
     status: text(row.status) as ReviewCollectionStatus,
     version: Number(row.version),
     updatedAt: date(row.updated_at),
@@ -107,6 +113,11 @@ export async function readCollection(
     : tx``;
   const rows = await tx`
     SELECT rc.id,rc.name,rc.request_id,rc.status,rc.version,rc.updated_at,
+           CASE WHEN rc.request_id=${MOVEMENT_REVIEW_COLLECTION_REQUEST_ID} THEN 'managed'
+                WHEN EXISTS (SELECT 1 FROM review_collection_members gm
+                             WHERE gm.owner_key=rc.owner_key AND gm.collection_id=rc.id
+                               AND gm.member_status='active' AND gm.origin='generated') THEN 'generated'
+                ELSE 'manual' END AS collection_kind,
            (SELECT COUNT(*)::int FROM review_collection_members m
             WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
               AND m.member_status='active') AS item_count,
@@ -146,6 +157,11 @@ export async function listReviewCollections() {
   const { sql } = getDb();
   const rows = await sql`
     SELECT rc.id,rc.name,rc.request_id,rc.status,rc.version,rc.updated_at,
+           CASE WHEN rc.request_id=${MOVEMENT_REVIEW_COLLECTION_REQUEST_ID} THEN 'managed'
+                WHEN EXISTS (SELECT 1 FROM review_collection_members gm
+                             WHERE gm.owner_key=rc.owner_key AND gm.collection_id=rc.id
+                               AND gm.member_status='active' AND gm.origin='generated') THEN 'generated'
+                ELSE 'manual' END AS collection_kind,
            (SELECT COUNT(*)::int FROM review_collection_members m
             WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
               AND m.member_status='active') AS item_count,

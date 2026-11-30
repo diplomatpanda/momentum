@@ -38,7 +38,12 @@ type GeneratedPreview = {
     sourceEvidenceChecksum: string;
     candidateFingerprint: string;
     previewFingerprint: string;
-    candidates: { items: Array<Record<string, unknown>> };
+    candidates: {
+      items: Array<{
+        itemId: string;
+        explanation?: string;
+      }>;
+    };
     diff: {
       add: string[];
       retain: string[];
@@ -569,18 +574,59 @@ export function ReviewCollection({
                     <span>
                       {preview.preview.diff.add.length} matching items
                     </span>
+                    {preview.preview.diff.add.length > 0 && (
+                      <ul>
+                        {preview.preview.diff.add.slice(0, 8).map((id) => {
+                          const candidate =
+                            preview.preview.candidates.items.find(
+                              (item) => item.itemId === id,
+                            );
+                          const item = candidateCatalog.find(
+                            (entry) => entry.id === id,
+                          );
+                          return (
+                            <li key={id}>
+                              {item?.title ?? id}
+                              {candidate?.explanation && (
+                                <small>{candidate.explanation}</small>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
                   </div>
                   <div>
                     <strong>Retained</strong>
                     <span>
                       {preview.preview.diff.retain.length} matching items
                     </span>
+                    {preview.preview.diff.retain.length > 0 && (
+                      <ul>
+                        {preview.preview.diff.retain.slice(0, 8).map((id) => (
+                          <li key={id}>
+                            {candidateCatalog.find((entry) => entry.id === id)
+                              ?.title ?? id}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                   <div>
                     <strong>Removed</strong>
                     <span>
                       {preview.preview.diff.remove.length} no longer match
                     </span>
+                    {preview.preview.diff.remove.length > 0 && (
+                      <ul>
+                        {preview.preview.diff.remove.slice(0, 8).map((id) => (
+                          <li key={id}>
+                            {candidateCatalog.find((entry) => entry.id === id)
+                              ?.title ?? id}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 </div>
                 {preview.preview.limited && (
@@ -680,6 +726,29 @@ export function ReviewCollection({
           awaiting review · {sessionDecisions} decided this visit
         </span>
       </div>
+      {sessionDecisions > 0 && (
+        <div className="collection-session-summary" role="status">
+          <strong>Session summary</strong>
+          <span>
+            {sessionDecisions} decision{sessionDecisions === 1 ? "" : "s"}{" "}
+            recorded this visit;{" "}
+            {members.filter((member) => member.decision === "pending").length}{" "}
+            remain.
+          </span>
+          {members.some((member) => member.decision === "pending") && (
+            <nav aria-label="Members still needing review">
+              {members
+                .filter((member) => member.decision === "pending")
+                .slice(0, 8)
+                .map((member) => (
+                  <a href={`#collection-member-${member.id}`} key={member.id}>
+                    {member.item.title}
+                  </a>
+                ))}
+            </nav>
+          )}
+        </div>
+      )}
       {error && (
         <p className="form-error" role="alert">
           {error}

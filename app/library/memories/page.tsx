@@ -8,6 +8,7 @@ import {
 import { isItemId } from "../../../lib/db/http";
 import { listPersonOptions } from "../../../lib/db/people";
 import { MemoryTargetPicker } from "../../../components/memory-target-picker";
+import { MemoryDateRepair } from "../../../components/memory-date-repair";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Memories" };
@@ -61,7 +62,7 @@ export default async function MemoriesPage({
     (!to || Boolean(parseMemoryDate(to))) &&
     (!from || !to || from <= to) &&
     (!tag || Boolean(normalizedTag));
-  let result = { items: [], limited: false } as Awaited<
+  let result = { items: [], limited: false, years: [] } as Awaited<
     ReturnType<typeof retrieveMemories>
   >;
   let unavailable = false;
@@ -113,6 +114,21 @@ export default async function MemoriesPage({
     return `/library/memories?${next.toString()}`;
   };
   const clearHref = "/library/memories";
+  const yearHref = (year: number) =>
+    `/library/memories?${new URLSearchParams({
+      ...(q ? { q } : {}),
+      ...(tag ? { tag } : {}),
+      ...(project ? { project } : {}),
+      ...(quest ? { quest } : {}),
+      ...(person ? { person } : {}),
+      from: `${year}-01-01`,
+      to: `${year}-12-31`,
+    }).toString()}`;
+  const relatedHref = (name: "project" | "person", id: string) => {
+    const next = new URLSearchParams(query);
+    next.set(name, id);
+    return `/library/memories?${next.toString()}`;
+  };
   const memoryGroups = result.items.reduce<
     Array<{ key: string; label: string; items: typeof result.items }>
   >((groups, item) => {
@@ -232,6 +248,16 @@ export default async function MemoriesPage({
           Last month
         </Link>
       </nav>
+      {result.years.length > 0 && (
+        <nav className="memory-years" aria-label="Memory years">
+          <span>Years</span>
+          {result.years.map((year) => (
+            <Link key={year} href={yearHref(year)}>
+              {year}
+            </Link>
+          ))}
+        </nav>
+      )}
       {query && (
         <div
           className="memory-active-filters"
@@ -346,6 +372,12 @@ export default async function MemoriesPage({
                     Date needs review: multiple or invalid memory/date tags.
                   </p>
                 )}
+                {item.matchingPassage && (
+                  <details className="memory-passage">
+                    <summary>Show matching passage</summary>
+                    <p>{item.matchingPassage}</p>
+                  </details>
+                )}
                 <p className="memory-body">{item.body}</p>
                 {item.userComment && (
                   <p className="memory-context">
@@ -357,6 +389,41 @@ export default async function MemoriesPage({
                     <strong>Original source:</strong>{" "}
                     <a href={item.originalUrl}>{item.originalUrl}</a>
                   </p>
+                )}
+                {(item.relatedProjects.length > 0 ||
+                  item.relatedPeople.length > 0) && (
+                  <nav
+                    className="memory-related"
+                    aria-label="Related memory filters"
+                  >
+                    <strong>Related</strong>
+                    {item.relatedProjects.map((related) => (
+                      <Link
+                        key={`project:${related.id}`}
+                        href={relatedHref("project", related.id)}
+                      >
+                        Project: {related.name}
+                      </Link>
+                    ))}
+                    {item.relatedPeople.map((related) => (
+                      <Link
+                        key={`person:${related.id}`}
+                        href={relatedHref("person", related.id)}
+                      >
+                        Person: {related.name}
+                      </Link>
+                    ))}
+                  </nav>
+                )}
+                {item.dateReview !== "valid" && (
+                  <MemoryDateRepair
+                    id={item.id}
+                    version={item.version}
+                    title={item.title}
+                    body={item.body}
+                    context={item.userComment}
+                    tags={item.tags}
+                  />
                 )}
                 <ul
                   className="memory-reasons"
