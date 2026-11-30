@@ -54,57 +54,35 @@ export function splitReviewedImportMigrations(migrations) {
   const taskSuffix = hasProjectResumeIntent
     ? migrations.slice(projectResumeIndex + 1)
     : [];
-  const hasWorkflowPromptCatalog =
-    taskSuffix.at(-1) === WORKFLOW_PROMPT_CATALOG_MIGRATION;
-  const suffixBeforeCatalog = hasWorkflowPromptCatalog
-    ? taskSuffix.slice(0, -1)
-    : taskSuffix;
-  const hasRelationResolutions =
-    suffixBeforeCatalog.at(-1) === NOTE_RELATION_RESOLUTIONS_MIGRATION;
-  const suffixBeforeResolutions = hasRelationResolutions
-    ? suffixBeforeCatalog.slice(0, -1)
-    : suffixBeforeCatalog;
-  const hasAgentPrompts =
-    suffixBeforeResolutions.at(-1) === AGENT_PROMPTS_MIGRATION;
-  const suffixBeforePrompts = hasAgentPrompts
-    ? suffixBeforeResolutions.slice(0, -1)
-    : suffixBeforeResolutions;
-  const hasCompanionHarness =
-    suffixBeforePrompts.at(-1) === COMPANION_HARNESS_MIGRATION;
-  const suffixBeforeCompanion = hasCompanionHarness
-    ? suffixBeforePrompts.slice(0, -1)
-    : suffixBeforePrompts;
-  const hasWeeklyRollover =
-    suffixBeforeCompanion.at(-1) === WEEKLY_ROLLOVER_MIGRATION;
-  const hasTaskArchive =
-    suffixBeforeCompanion.at(hasWeeklyRollover ? -2 : -1) ===
-    TASK_ARCHIVE_MIGRATION;
-  const trailingMigrationCount =
-    (hasTaskArchive ? 1 : 0) +
-    (hasWeeklyRollover ? 1 : 0) +
-    (hasCompanionHarness ? 1 : 0) +
-    (hasAgentPrompts ? 1 : 0) +
-    (hasRelationResolutions ? 1 : 0) +
-    (hasWorkflowPromptCatalog ? 1 : 0);
-  const hqSuffix = taskSuffix.slice(
-    TASK_MIGRATIONS.length,
-    trailingMigrationCount ? -trailingMigrationCount : undefined,
-  );
-  const hasHqMigration = hqSuffix.length > 0;
-  if (
-    hasProjectResumeIntent &&
-    taskSuffix.length > 0 &&
-    ((hasCompanionHarness && !hasWeeklyRollover) ||
-      (hasAgentPrompts && !hasCompanionHarness) ||
-      (hasRelationResolutions && !hasAgentPrompts) ||
-      (hasWeeklyRollover && !hasTaskArchive) ||
-      (hasTaskArchive && !hasHqMigration) ||
-      taskSuffix.length < TASK_MIGRATIONS.length ||
-      canonicalJson(taskSuffix.slice(0, TASK_MIGRATIONS.length)) !==
-        canonicalJson(TASK_MIGRATIONS) ||
-      (hasHqMigration &&
-        canonicalJson(hqSuffix) !== canonicalJson(HQ_MIGRATIONS)))
-  )
+  const milestones = [
+    [TASK_MIGRATIONS, "taskPlanning"],
+    [HQ_MIGRATIONS, "hqMigration"],
+    [[TASK_ARCHIVE_MIGRATION], "taskArchive"],
+    [[WEEKLY_ROLLOVER_MIGRATION], "weeklyRollover"],
+    [[COMPANION_HARNESS_MIGRATION], "companionHarness"],
+    [[AGENT_PROMPTS_MIGRATION], "agentPrompts"],
+    [[NOTE_RELATION_RESOLUTIONS_MIGRATION], "noteRelationResolutions"],
+    [[WORKFLOW_PROMPT_CATALOG_MIGRATION], "workflowPromptCatalog"],
+    [["0060_native_source_provenance"], "nativeSources"],
+    [["0061_scratch_conversion_undo"], "scratchUndo"],
+    [["0062_product_workflows"], "productWorkflows"],
+    [["0063_workflow_prompt_extensions"], "workflowPromptExtensions"],
+  ];
+  const applied = {};
+  let offset = 0;
+  for (const [ids, name] of milestones) {
+    if (offset === taskSuffix.length) break;
+    if (
+      canonicalJson(taskSuffix.slice(offset, offset + ids.length)) !==
+      canonicalJson(ids)
+    )
+      throw new Error(
+        "reviewed import migration ledger is incomplete or unavailable",
+      );
+    applied[name] = true;
+    offset += ids.length;
+  }
+  if (offset !== taskSuffix.length)
     throw new Error(
       "reviewed import migration ledger is incomplete or unavailable",
     );
@@ -132,13 +110,6 @@ export function splitReviewedImportMigrations(migrations) {
     base: migrations.slice(0, first),
     reviewed: true,
     movementReview: movementReviewed,
-    ...(taskSuffix.length && { taskPlanning: true }),
-    ...(hasHqMigration && { hqMigration: true }),
-    ...(hasTaskArchive && { taskArchive: true }),
-    ...(hasWeeklyRollover && { weeklyRollover: true }),
-    ...(hasCompanionHarness && { companionHarness: true }),
-    ...(hasAgentPrompts && { agentPrompts: true }),
-    ...(hasRelationResolutions && { noteRelationResolutions: true }),
-    ...(hasWorkflowPromptCatalog && { workflowPromptCatalog: true }),
+    ...applied,
   };
 }

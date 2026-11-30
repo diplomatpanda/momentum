@@ -399,6 +399,11 @@ test(
           "0056_companion_default_harness",
           "0057_agent_prompts",
           "0058_note_relation_resolutions",
+          "0059_workflow_prompt_catalog",
+          "0060_native_source_provenance",
+          "0061_scratch_conversion_undo",
+          "0062_product_workflows",
+          "0063_workflow_prompt_extensions",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

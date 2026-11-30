@@ -264,6 +264,21 @@ export async function assertRecoveryMigrations(tx) {
 export async function supportsBundleMigrations(source) {
   const expected = await expectedMigrations();
   if (canonicalJson(source) === canonicalJson(expected)) return true;
+  // Each of these additive releases can restore a bundle at the preceding boundary.
+  for (const migration of [
+    "0059_workflow_prompt_catalog",
+    "0060_native_source_provenance",
+    "0061_scratch_conversion_undo",
+    "0062_product_workflows",
+    "0063_workflow_prompt_extensions",
+  ]) {
+    const index = expected.indexOf(migration);
+    if (
+      index >= 0 &&
+      canonicalJson(source) === canonicalJson(expected.slice(0, index))
+    )
+      return true;
+  }
   // The companion harness preference is additive. Bundles exported before
   // 0056 remain restorable; the destination migration supplies the Go default
   // for companions that have no recorded preference.

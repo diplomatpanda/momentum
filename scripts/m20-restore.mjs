@@ -18,7 +18,6 @@ import {
 import {
   MOVEMENT_REVIEW_TABLES,
   REVIEWED_IMPORT_TABLES,
-  HQ_MIGRATIONS,
   splitReviewedImportMigrations,
 } from "./vault/reviewed-migrations.mjs";
 import { randomUUID } from "node:crypto";
@@ -1008,6 +1007,10 @@ export async function assertDisposableDestination(
     companionHarness: hasCompanionHarness,
     agentPrompts: hasAgentPrompts,
     noteRelationResolutions: hasNoteRelationResolutions,
+    workflowPromptCatalog,
+    nativeSources,
+    scratchUndo,
+    productWorkflows,
   } = splitReviewedImportMigrations(migrationLedger);
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
@@ -1019,23 +1022,7 @@ export async function assertDisposableDestination(
   const baseMigrationIds = migrationIds.filter(
     (id) => id !== FOLLOW_UP_MIGRATION,
   );
-  if (
-    hasHqSchema &&
-    canonicalJson(
-      (() => {
-        const trailing =
-          (hasTaskArchive ? 1 : 0) +
-          (hasWeeklyRollover ? 1 : 0) +
-          (hasCompanionHarness ? 1 : 0) +
-          (hasAgentPrompts ? 1 : 0) +
-          (hasNoteRelationResolutions ? 1 : 0);
-        return trailing
-          ? migrationLedger.slice(-HQ_MIGRATIONS.length - trailing, -trailing)
-          : migrationLedger.slice(-HQ_MIGRATIONS.length);
-      })(),
-    ) !== canonicalJson(HQ_MIGRATIONS)
-  )
-    throw new Error("HQ migration ledger is not the exact supported suffix");
+  // splitReviewedImportMigrations checks the complete ordered HQ and later suffix.
   if (hasTaskArchive) {
     const [archiveColumn] = await tx`
       SELECT 1 FROM information_schema.columns
@@ -1259,6 +1246,16 @@ export async function assertDisposableDestination(
     ...(hasWeeklyRollover ? ["weekly_rollover_receipts"] : []),
     ...(hasAgentPrompts ? ["agent_prompts"] : []),
     ...(hasNoteRelationResolutions ? ["note_relation_resolutions"] : []),
+    ...(workflowPromptCatalog ? ["agent_prompt_history"] : []),
+    ...(nativeSources ? ["native_source_provenance"] : []),
+    ...(scratchUndo ? ["scratch_conversions"] : []),
+    ...(productWorkflows
+      ? [
+          "product_workflows",
+          "product_activity_events",
+          "verified_backup_receipts",
+        ]
+      : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
