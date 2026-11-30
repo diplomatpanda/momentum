@@ -90,7 +90,17 @@ const repeatSelections = [
   "areaId",
   "parentProjectId",
   "questGroupId",
+  "notes",
 ];
+const repeatFieldLabels: Record<string, string> = {
+  type: "Type",
+  parent: "Parent",
+  projectId: "Project",
+  areaId: "Area",
+  parentProjectId: "Parent project",
+  questGroupId: "Quest",
+  notes: "Notes",
+};
 const firstWritingField =
   ".workspace-form :is(input:not([type]), input[type='text'], textarea):not([data-repeat-skip-focus])";
 const pendingIntentStorageKey = "momentum:workspace-create-intent:v1";
@@ -177,6 +187,14 @@ export function WorkspaceForm({
 }) {
   const { save, pending, error } = useWorkspaceWrite();
   const [multiple, setMultiple] = useState(false);
+  const [repeatFields, setRepeatFields] = useState<string[]>([
+    "type",
+    "parent",
+    "projectId",
+    "areaId",
+    "parentProjectId",
+    "questGroupId",
+  ]);
   const [receipt, setReceipt] = useState<WorkspaceFormReceipt | null>(null);
   const operation = useRef<{ input: string; id: string } | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -242,7 +260,7 @@ export function WorkspaceForm({
               clearPendingWorkspaceIntent();
               if (repeatable && multiple) {
                 form.reset();
-                for (const name of repeatSelections) {
+                for (const name of repeatFields) {
                   const control = form.elements.namedItem(name);
                   if (control instanceof HTMLSelectElement)
                     control.value = String(fields.get(name) ?? "");
@@ -290,6 +308,36 @@ export function WorkspaceForm({
             />
             Create multiple
           </label>
+        )}
+        {repeatable && multiple && (
+          <fieldset className="repeat-create-fields">
+            <legend>Repeat fields</legend>
+            <div className="repeat-create-options">
+              {repeatSelections.map((name) => (
+                <label key={name}>
+                  <input
+                    type="checkbox"
+                    checked={repeatFields.includes(name)}
+                    disabled={pending}
+                    onChange={(event) =>
+                      setRepeatFields((current) =>
+                        event.currentTarget.checked
+                          ? [...new Set([...current, name])]
+                          : current.filter((fieldName) => fieldName !== name),
+                      )
+                    }
+                  />
+                  {repeatFieldLabels[name]}
+                </label>
+              ))}
+            </div>
+            <span className="workspace-form-note" role="status">
+              Repeats:{" "}
+              {repeatFields.length
+                ? repeatFields.map((name) => repeatFieldLabels[name]).join(", ")
+                : "none"}
+            </span>
+          </fieldset>
         )}
         <div className="dialog-actions">
           <button

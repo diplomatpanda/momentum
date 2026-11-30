@@ -1669,6 +1669,33 @@ ul.task-tree-list,
   border-radius: 9px;
 }
 
+.repeat-create-fields {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.repeat-create-fields legend {
+  padding-inline: 4px;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.repeat-create-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.repeat-create-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .task-tree-search {
   flex: 1 1 14rem;
   min-width: 0;
