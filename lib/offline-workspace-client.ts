@@ -1402,23 +1402,38 @@ export class OfflineWorkspaceClient {
           typeof feedCursor === "string" ? feedCursor.split(":", 1)[0] : "";
       }
       if (!epoch) return { ...empty, skipped: true };
-      const outbox = (await this.listOutbox()).filter(
-        (entry) => entry.status === "pending" || entry.status === "retry",
-      );
       const appliedIds = new Set(
         metaRows
           .filter((row) => row.key.startsWith("applied:"))
           .map((row) => row.key.slice("applied:".length)),
       );
-      // A dependency is a receipt barrier, not merely an ordering hint. This
-      // keeps child writes from reaching the server before their parent ID is
-      // durably acknowledged.
-      const eligible = outbox.filter((entry) =>
-        (entry.dependencies ?? []).every((dependency) =>
-          appliedIds.has(dependency),
-        ),
-      );
-      if (eligible.length) {
+      for (;;) {
+        const outbox = (await this.listOutbox()).filter(
+          (entry) => entry.status === "pending" || entry.status === "retry",
+        );
+        // A dependency is a receipt barrier, not merely an ordering hint.
+        const candidates = outbox.filter((entry) =>
+          (entry.dependencies ?? []).every((dependency) =>
+            appliedIds.has(dependency),
+          ),
+        );
+        const eligible: OfflineOutboxEntry[] = [];
+        let encodedBytes = 32;
+        for (const entry of candidates) {
+          if (eligible.length >= 64) break;
+          const operation = wireOperation(entry);
+          const operationBytes = new TextEncoder().encode(
+            JSON.stringify(operation),
+          ).byteLength;
+          if (
+            eligible.length &&
+            encodedBytes + operationBytes > 7 * 1024 * 1024
+          )
+            break;
+          eligible.push(entry);
+          encodedBytes += operationBytes;
+        }
+        if (!eligible.length) break;
         const response = await this.fetcher()(
           this.url(this.options.mutationPath),
           {
@@ -1473,6 +1488,8 @@ export class OfflineWorkspaceClient {
             .filter((r) => r.status === "retry")
             .map((r) => r.requestId),
         );
+        if (!(body.results ?? []).some((result) => result.status === "applied"))
+          break;
       }
       const meta = await transaction<{ key: string; value: unknown }[]>(
         ["meta"],

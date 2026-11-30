@@ -1,4 +1,9 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type APIResponse,
+} from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { isLocalTestTarget } from "./local-test-target";
 
@@ -6,12 +11,18 @@ async function allBootstrapRecords(request: APIRequestContext) {
   const records: unknown[] = [];
   let cursor: string | null = null;
   for (;;) {
-    const suffix = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
-    const response = await request.get(
+    const suffix: string = cursor
+      ? `&cursor=${encodeURIComponent(cursor)}`
+      : "";
+    const response: APIResponse = await request.get(
       `/api/sync/bootstrap?limit=250${suffix}`,
     );
     expect(response.status()).toBe(200);
-    const body = await response.json();
+    const body: {
+      records?: unknown[];
+      hasMore?: boolean;
+      nextCursor?: string | null;
+    } = await response.json();
     records.push(...(body.records ?? []));
     if (!body.hasMore || !body.nextCursor) return records;
     cursor = body.nextCursor;
@@ -321,7 +332,7 @@ test.describe("M28 offline workspace against the real sync routes", () => {
     await expect(
       page.getByRole("heading", { name: "Device status" }),
     ).toBeVisible();
-    await expect.poll(() => interrupted).toBe(true, { timeout: 20_000 });
+    await expect.poll(() => interrupted, { timeout: 20_000 }).toBe(true);
     await page.reload();
     await expect(page.getByText(/Projection available/)).toBeVisible({
       timeout: 30_000,
