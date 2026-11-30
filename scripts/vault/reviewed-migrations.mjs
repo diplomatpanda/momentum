@@ -59,12 +59,19 @@ export function splitReviewedImportMigrations(migrations) {
     ...REVIEWED_IMPORT_MIGRATIONS,
     ...MOVEMENT_REVIEW_MIGRATIONS,
   ];
-  const reviewedOnlyPrefix = migrations.slice(first, first + REVIEWED_IMPORT_MIGRATIONS.length);
-  const movementPrefix = migrations.slice(first, first + reviewedWithMovement.length);
+  const reviewedOnlyPrefix = migrations.slice(
+    first,
+    first + REVIEWED_IMPORT_MIGRATIONS.length,
+  );
+  const movementPrefix = migrations.slice(
+    first,
+    first + reviewedWithMovement.length,
+  );
   const reviewedPrefixLength =
     canonicalJson(movementPrefix) === canonicalJson(reviewedWithMovement)
       ? reviewedWithMovement.length
-      : canonicalJson(reviewedOnlyPrefix) === canonicalJson(REVIEWED_IMPORT_MIGRATIONS)
+      : canonicalJson(reviewedOnlyPrefix) ===
+          canonicalJson(REVIEWED_IMPORT_MIGRATIONS)
         ? REVIEWED_IMPORT_MIGRATIONS.length
         : 0;
   const reviewedTailStart = first + reviewedPrefixLength;

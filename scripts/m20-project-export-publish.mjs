@@ -101,7 +101,10 @@ async function materializePublishedAsset(assetRoot, attachment) {
   let format = attachment.storageFormat;
   if (!format) {
     try {
-      return { source: await publishedAssetPath(assetRoot, attachment), cleanup: null };
+      return {
+        source: await publishedAssetPath(assetRoot, attachment),
+        cleanup: null,
+      };
     } catch (error) {
       if (error?.code !== "ENOENT") throw error;
       // Reclaimed originals are discoverable by the managed representation
@@ -124,7 +127,11 @@ async function materializePublishedAsset(assetRoot, attachment) {
       if (!format) throw error;
     }
   }
-  if (format === "raw") return { source: await publishedAssetPath(assetRoot, attachment), cleanup: null };
+  if (format === "raw")
+    return {
+      source: await publishedAssetPath(assetRoot, attachment),
+      cleanup: null,
+    };
   const extension = format === "jxl" ? ".jxl" : ".gz";
   const stored = join(
     assetRoot,
@@ -132,23 +139,37 @@ async function materializePublishedAsset(assetRoot, attachment) {
     attachment.sha256.slice(0, 2),
     `${attachment.sha256}${extension}`,
   );
-  if (!isWithin(assetRoot, stored)) fail("asset_outside_root", "asset escapes root");
+  if (!isWithin(assetRoot, stored))
+    fail("asset_outside_root", "asset escapes root");
   await assertConfinedFile(assetRoot, stored);
   const encoded = await readFile(stored);
   if (encoded.byteLength > 512 * 1024 * 1024)
-    fail("asset_integrity_mismatch", "stored representation exceeds the byte limit");
-  const directory = await mkdtemp(join(assetRoot, ".staging", "export-decode-"));
+    fail(
+      "asset_integrity_mismatch",
+      "stored representation exceeds the byte limit",
+    );
+  const directory = await mkdtemp(
+    join(assetRoot, ".staging", "export-decode-"),
+  );
   const output = join(directory, "decoded.jpg");
   try {
-    if (format === "gzip") await writeFile(output, gunzipSync(encoded), { flag: "wx", mode: 0o600 });
+    if (format === "gzip")
+      await writeFile(output, gunzipSync(encoded), { flag: "wx", mode: 0o600 });
     else {
-      await execute(process.env.MOMENTUM_DJXL_PATH?.trim() || "djxl", [stored, output, "--quiet"], {
-        maxBuffer: 16 * 1024,
-        timeout: Number(process.env.MOMENTUM_IMAGE_TOOL_TIMEOUT_MS ?? 30_000),
-        windowsHide: true,
-      });
+      await execute(
+        process.env.MOMENTUM_DJXL_PATH?.trim() || "djxl",
+        [stored, output, "--quiet"],
+        {
+          maxBuffer: 16 * 1024,
+          timeout: Number(process.env.MOMENTUM_IMAGE_TOOL_TIMEOUT_MS ?? 30_000),
+          windowsHide: true,
+        },
+      );
     }
-    return { source: output, cleanup: async () => rm(directory, { recursive: true, force: true }) };
+    return {
+      source: output,
+      cleanup: async () => rm(directory, { recursive: true, force: true }),
+    };
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
     throw error;

@@ -1315,7 +1315,9 @@ export async function assertDisposableDestination(
       ? await tx`SELECT count(*) AS count FROM offline_operation_receipts`
       : [{ count: 0 }];
     if (Number(uploadRows.count) !== 0 || Number(receiptRows.count) !== 0)
-      throw new Error("destination contains noncanonical offline operational rows");
+      throw new Error(
+        "destination contains noncanonical offline operational rows",
+      );
   }
   if (attachmentUploadWireIdentity) {
     const wireColumns = await tx`
@@ -1325,7 +1327,9 @@ export async function assertDisposableDestination(
         AND column_name IN ('original_checksum_sha256','original_byte_size','wire_encoding')
     `;
     if (wireColumns.length !== 3)
-      throw new Error("destination attachment upload wire schema is incomplete");
+      throw new Error(
+        "destination attachment upload wire schema is incomplete",
+      );
   }
   if (recurrence) return;
   if (hasRecurrenceSchema) {

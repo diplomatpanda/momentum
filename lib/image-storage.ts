@@ -115,7 +115,10 @@ async function assertNoSymlinkAncestors(target: string) {
   const absolute = path.resolve(target);
   const parsed = path.parse(absolute);
   let current = parsed.root;
-  for (const segment of absolute.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
+  for (const segment of absolute
+    .slice(parsed.root.length)
+    .split(path.sep)
+    .filter(Boolean)) {
     current = path.join(current, segment);
     try {
       if ((await lstat(current)).isSymbolicLink())
@@ -136,7 +139,10 @@ export function managedRepresentationPath(
   root = requireImageRoot(),
 ) {
   if (!SHA256.test(checksum))
-    throw new ImageStorageError("image-storage-invalid", "Invalid image checksum.");
+    throw new ImageStorageError(
+      "image-storage-invalid",
+      "Invalid image checksum.",
+    );
   if (format === "raw") return path.join(root, checksum.slice(0, 2), checksum);
   return path.join(
     representationDirectory(root, checksum),
@@ -259,15 +265,23 @@ async function tryLosslessJxl(bytes: Uint8Array, checksum: string) {
  * JXL is used only after a byte-for-byte reconstruction check; gzip is a
  * deterministic fallback and is retained only when it is smaller.
  */
-export async function publishManagedImage(input: Uint8Array, metadata?: {
-  originalChecksumSha256?: string;
-  originalMediaType?: string;
-}): Promise<ManagedImageRepresentation> {
+export async function publishManagedImage(
+  input: Uint8Array,
+  metadata?: {
+    originalChecksumSha256?: string;
+    originalMediaType?: string;
+  },
+): Promise<ManagedImageRepresentation> {
   const originalChecksumSha256 =
     metadata?.originalChecksumSha256 ?? checksumForBytes(input);
-  const originalMediaType = metadata?.originalMediaType ?? detectMediaType(input);
+  const originalMediaType =
+    metadata?.originalMediaType ?? detectMediaType(input);
   const originalByteSize = input.byteLength;
-  validateOriginal({ originalChecksumSha256, originalByteSize, originalMediaType });
+  validateOriginal({
+    originalChecksumSha256,
+    originalByteSize,
+    originalMediaType,
+  });
   if (checksumForBytes(input) !== originalChecksumSha256)
     throw new ImageStorageError(
       "image-storage-corrupt",
@@ -317,27 +331,35 @@ export async function publishManagedImage(input: Uint8Array, metadata?: {
 /** Compute a representation choice without publishing it. JXL tooling may
  * use bounded private staging, but this function never changes the managed
  * representation namespace. */
-export async function estimateManagedImage(input: Uint8Array, metadata?: {
-  originalChecksumSha256?: string;
-  originalMediaType?: string;
-}) {
+export async function estimateManagedImage(
+  input: Uint8Array,
+  metadata?: {
+    originalChecksumSha256?: string;
+    originalMediaType?: string;
+  },
+) {
   const originalChecksumSha256 =
     metadata?.originalChecksumSha256 ?? checksumForBytes(input);
-  const originalMediaType = metadata?.originalMediaType ?? detectMediaType(input);
+  const originalMediaType =
+    metadata?.originalMediaType ?? detectMediaType(input);
   validateOriginal({
     originalChecksumSha256,
     originalByteSize: input.byteLength,
     originalMediaType,
   });
   if (checksumForBytes(input) !== originalChecksumSha256)
-    throw new ImageStorageError("image-storage-corrupt", "The supplied bytes do not match the original checksum.");
+    throw new ImageStorageError(
+      "image-storage-corrupt",
+      "The supplied bytes do not match the original checksum.",
+    );
   const jxl = await tryLosslessJxl(input, originalChecksumSha256);
   const gzipped = gzipSync(input, { level: 9 });
-  const choice = jxl && jxl.byteLength < gzipped.byteLength
-    ? { storageFormat: "jxl" as const, storedByteSize: jxl.byteLength }
-    : gzipped.byteLength < input.byteLength
-      ? { storageFormat: "gzip" as const, storedByteSize: gzipped.byteLength }
-      : { storageFormat: "raw" as const, storedByteSize: input.byteLength };
+  const choice =
+    jxl && jxl.byteLength < gzipped.byteLength
+      ? { storageFormat: "jxl" as const, storedByteSize: jxl.byteLength }
+      : gzipped.byteLength < input.byteLength
+        ? { storageFormat: "gzip" as const, storedByteSize: gzipped.byteLength }
+        : { storageFormat: "raw" as const, storedByteSize: input.byteLength };
   return {
     originalChecksumSha256,
     originalByteSize: input.byteLength,
@@ -425,7 +447,8 @@ export async function readManagedImage(
       "The stored image representation checksum changed.",
     );
   let original: Buffer;
-  if (representation.storageFormat === "jxl") original = await decodeJxl(pathName);
+  if (representation.storageFormat === "jxl")
+    original = await decodeJxl(pathName);
   else if (representation.storageFormat === "gzip") {
     original = gunzipSync(stored);
     if (original.byteLength > decodeLimit())

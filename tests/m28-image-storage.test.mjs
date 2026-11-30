@@ -47,7 +47,10 @@ test("managed image publisher keeps original identity and uses gzip only when sm
   assert.equal(published.originalByteSize, original.byteLength);
   assert.equal(published.storageFormat, "gzip");
   assert.ok(published.storedByteSize < published.originalByteSize);
-  assert.equal(published.path, managedRepresentationPath(checksum, "gzip", root));
+  assert.equal(
+    published.path,
+    managedRepresentationPath(checksum, "gzip", root),
+  );
   assert.deepEqual(await readManagedImage(published), original);
   assert.deepEqual(await verifyManagedImage(published), {
     checksumSha256: checksum,
@@ -67,13 +70,22 @@ test("managed image publisher preserves raw representation when compression is n
   assert.equal(published.storageFormat, "raw");
   assert.equal(published.storedChecksumSha256, checksum);
   assert.deepEqual(await readManagedImage(published), original);
-  assert.match(published.path, new RegExp(`${checksum.slice(0, 2)}[\\\\/]${checksum}$`));
+  assert.match(
+    published.path,
+    new RegExp(`${checksum.slice(0, 2)}[\\\\/]${checksum}$`),
+  );
 });
 
 test("publisher rejects a mismatched original hash before writing", async (t) => {
   await withRoot(t);
   await assert.rejects(
-    () => publishManagedImage(Buffer.from("bytes"), { originalChecksumSha256: "0".repeat(64), originalMediaType: "text/plain" }),
-    (error) => error instanceof ImageStorageError && error.code === "image-storage-corrupt",
+    () =>
+      publishManagedImage(Buffer.from("bytes"), {
+        originalChecksumSha256: "0".repeat(64),
+        originalMediaType: "text/plain",
+      }),
+    (error) =>
+      error instanceof ImageStorageError &&
+      error.code === "image-storage-corrupt",
   );
 });

@@ -65,8 +65,7 @@ export async function resetOfflineSyncState(tx) {
       to_regclass('public.attachment_upload_sessions') AS uploads,
       to_regclass('public.offline_operation_receipts') AS receipts
   `;
-  if (optionalTables?.uploads)
-    await tx`DELETE FROM attachment_upload_sessions`;
+  if (optionalTables?.uploads) await tx`DELETE FROM attachment_upload_sessions`;
   if (optionalTables?.receipts)
     await tx`DELETE FROM offline_operation_receipts`;
   await tx`
@@ -195,7 +194,9 @@ export async function captureRecoveryBaseline(tx) {
     if (!data.length) continue;
     if (name === OFFLINE_STATE_TABLE) {
       if (!isCanonicalOfflineSyncState(data))
-        throw new Error("disposable recovery baseline contains non-canonical offline sync state");
+        throw new Error(
+          "disposable recovery baseline contains non-canonical offline sync state",
+        );
       seeded.set(name, data);
       continue;
     }
@@ -272,8 +273,12 @@ async function inspectDestination(tx, registry, state, records, hasFollowUps) {
     const seeded = state.baseline.seeded.get(table) ?? [];
     if (!profile) {
       if (table === OFFLINE_STATE_TABLE) {
-        if (!isCanonicalOfflineSyncState(await readRecoveryTableRows(tx, table)))
-          throw new Error("disposable recovery destination contains non-canonical offline sync state");
+        if (
+          !isCanonicalOfflineSyncState(await readRecoveryTableRows(tx, table))
+        )
+          throw new Error(
+            "disposable recovery destination contains non-canonical offline sync state",
+          );
         continue;
       }
       if (

@@ -268,9 +268,7 @@ export const contentAssetBlobs = pgTable(
     storageFormat: text("storage_format").notNull().default("raw"),
     // SQL migration 0066 fills these for legacy raw rows in a trigger. The
     // Drizzle defaults keep old raw writers source-compatible during rollout.
-    storedChecksumSha256: text("stored_checksum_sha256")
-      .notNull()
-      .default(""),
+    storedChecksumSha256: text("stored_checksum_sha256").notNull().default(""),
     storedByteSize: bigint("stored_byte_size", { mode: "number" })
       .notNull()
       .default(0),
@@ -390,7 +388,8 @@ export const attachmentUploadSessions = pgTable(
   }),
 );
 
-export type AttachmentUploadSession = typeof attachmentUploadSessions.$inferSelect;
+export type AttachmentUploadSession =
+  typeof attachmentUploadSessions.$inferSelect;
 
 export const contentItemGalleryOccurrences = pgTable(
   "content_item_gallery_occurrences",

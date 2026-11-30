@@ -168,9 +168,15 @@ export async function GET(request: Request) {
         INSERT INTO offline_sync_bootstraps (id, owner_key, epoch, snapshot_sequence, expires_at)
         VALUES (${id}, 'local', ${state.epoch}, ${snapshotSeq}, now() + ${SESSION_TTL_MINUTES} * interval '1 minute')`;
         for (let start = 0; start < records.length; start += 500) {
-          const batch = records.slice(start, start + 500).map((record, offset) => ({
-            ordinal: start + offset, kind: record.kind, entity_id: record.id, version: record.version, data: record.data
-          }));
+          const batch = records
+            .slice(start, start + 500)
+            .map((record, offset) => ({
+              ordinal: start + offset,
+              kind: record.kind,
+              entity_id: record.id,
+              version: record.version,
+              data: record.data,
+            }));
           await executor`
             INSERT INTO offline_sync_bootstrap_records (bootstrap_id, ordinal, kind, entity_id, version, data)
             SELECT ${id}, ordinal, kind, entity_id, version, data

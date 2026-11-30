@@ -13,8 +13,18 @@ test("offline route uses the standalone workspace shell", () => {
 
 test("offline shell exposes truthful local-work controls", () => {
   const source = read("components/offline-workspace.tsx");
-  for (const label of ["Queue start", "Archive", "Add to week", "Sync now", "Review online", "Read-only offline view"]) {
-    assert.match(source, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  for (const label of [
+    "Queue start",
+    "Archive",
+    "Add to week",
+    "Sync now",
+    "Review online",
+    "Read-only offline view",
+  ]) {
+    assert.match(
+      source,
+      new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+    );
   }
   assert.match(source, /action as OfflineMutationAction/);
   assert.match(source, /kind === "weekly_week"/);
