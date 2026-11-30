@@ -11,6 +11,8 @@ import {
 import Link from "next/link";
 import { createBrowserRequestId } from "../lib/browser-request-id";
 import { PeopleFollowUpPanel as FollowUpPanel } from "./people-follow-up-panel";
+import { PeopleRelationshipTargetPicker } from "./people-relationship-target-picker";
+import { projectHref, taskHref } from "../lib/workspace-destinations";
 
 type ContactChannel = { kind: string; value: string; label?: string };
 type Person = {
@@ -493,8 +495,6 @@ function PersonDetailPanel({
   person,
   detail,
   sources,
-  targets,
-  targetsError,
   onStartCreate,
   onCancel,
   onStartEdit,
@@ -503,11 +503,7 @@ function PersonDetailPanel({
   onFollowUpAction,
   onLoadLatest,
   onRetryDraft,
-  onLinkKindChange,
-  onLinkTargetChange,
-  onTargetSearch,
   onLink,
-  onRetryTargets,
   onRemoveRequest,
   onRemoveCancel,
   onRemoveConfirm,
@@ -515,8 +511,6 @@ function PersonDetailPanel({
   person: Person;
   detail: PersonDetail;
   sources: TargetOption[];
-  targets: Record<"library" | "project" | "quest", TargetOption[]>;
-  targetsError: string | null;
   onStartCreate: (opener: HTMLButtonElement) => void;
   onCancel: () => void;
   onStartEdit: (interaction: Interaction, opener: HTMLButtonElement) => void;
@@ -533,24 +527,12 @@ function PersonDetailPanel({
   ) => void;
   onLoadLatest: () => void;
   onRetryDraft: () => void;
-  onLinkKindChange: (kind: "library" | "project" | "quest") => void;
-  onLinkTargetChange: (targetId: string) => void;
-  onTargetSearch: (kind: PersonDetail["linkKind"], query: string) => void;
-  onLink: () => void;
-  onRetryTargets: () => void;
+  onLink: (kind: PersonDetail["linkKind"], targetId: string) => void;
   onRemoveRequest: (relationship: RelatedWork) => void;
   onRemoveCancel: () => void;
   onRemoveConfirm: (relationship: RelatedWork) => void;
 }) {
   const form = detail.form;
-  const [targetQuery, setTargetQuery] = useState("");
-  const options = targets[detail.linkKind].filter(
-    (option) =>
-      !targetQuery.trim() ||
-      option.title
-        .toLocaleLowerCase()
-        .includes(targetQuery.trim().toLocaleLowerCase()),
-  );
   const [followUpDates, setFollowUpDates] = useState<Record<string, string>>(
     {},
   );
@@ -649,7 +631,11 @@ function PersonDetailPanel({
               )}
               <div className="interaction-list">
                 {detail.interactions.map((interaction) => (
-                  <article className="interaction-card" key={interaction.id}>
+                  <article
+                    className="interaction-card"
+                    id={"interaction-" + interaction.id}
+                    key={interaction.id}
+                  >
                     <div className="interaction-card-heading">
                       <strong>{formatDateTime(interaction.occurredAt)}</strong>
                       <span className="item-kind">{interaction.channel}</span>
@@ -1117,78 +1103,12 @@ function PersonDetailPanel({
               <p className="muted">
                 Link this person to existing Library notes, projects, or quests.
               </p>
-              {targetsError && (
-                <div className="form-note" role="alert">
-                  {targetsError}
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={onRetryTargets}
-                  >
-                    Retry target list
-                  </button>
-                </div>
-              )}
-              <div className="people-link-form">
-                <label htmlFor={`relationship-kind-${person.id}`}>
-                  Link type
-                </label>
-                <select
-                  id={`relationship-kind-${person.id}`}
-                  value={detail.linkKind}
-                  onChange={(event) =>
-                    onLinkKindChange(
-                      event.target.value as PersonDetail["linkKind"],
-                    )
-                  }
-                >
-                  <option value="library">Library</option>
-                  <option value="project">Project</option>
-                  <option value="quest">Quest</option>
-                </select>
-                <label htmlFor={`relationship-target-${person.id}`}>
-                  Canonical target
-                </label>
-                <input
-                  type="search"
-                  value={targetQuery}
-                  placeholder="Search targets by title"
-                  onChange={(event) => {
-                    const query = event.target.value;
-                    setTargetQuery(query);
-                    onTargetSearch(detail.linkKind, query);
-                  }}
-                  aria-label="Search canonical targets"
-                />
-                <select
-                  id={`relationship-target-${person.id}`}
-                  value={detail.linkTargetId}
-                  onChange={(event) => onLinkTargetChange(event.target.value)}
-                  disabled={options.length === 0 || detail.linking}
-                >
-                  <option value="">Choose a target</option>
-                  {options.map((option) => (
-                    <option
-                      key={option.id}
-                      value={option.id}
-                      disabled={Boolean(option.unavailableReason)}
-                    >
-                      {option.title}
-                      {option.unavailableReason
-                        ? ` · ${option.unavailableReason}`
-                        : ""}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={onLink}
-                  disabled={!detail.linkTargetId || detail.linking}
-                >
-                  {detail.linking ? "Linking…" : "Add canonical link"}
-                </button>
-              </div>
+              <PeopleRelationshipTargetPicker
+                personId={person.id}
+                initialKind={detail.linkKind}
+                linking={detail.linking}
+                onLink={onLink}
+              />
               {detail.linkError && (
                 <p className="form-note" role="alert">
                   {detail.linkError}
@@ -1318,8 +1238,8 @@ function PersonDetailPanel({
 
 function relationshipHref(kind: "library" | "projects" | "quests", id: string) {
   if (kind === "library") return `/library/${id}`;
-  if (kind === "projects") return `/quests/projects/${id}`;
-  return `/tasks/${id}`;
+  if (kind === "projects") return projectHref(id);
+  return taskHref(id);
 }
 
 export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
@@ -1332,12 +1252,6 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
   const [expandedPersonId, setExpandedPersonId] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, PersonDetail>>({});
   const [sources, setSources] = useState<TargetOption[]>([]);
-  const [targets, setTargets] = useState<
-    Record<"library" | "project" | "quest", TargetOption[]>
-  >({ library: [], project: [], quest: [] });
-  const [targetsLoaded, setTargetsLoaded] = useState(false);
-  const [targetsError, setTargetsError] = useState<string | null>(null);
-  const targetLoadSequence = useRef(0);
   const detailLoadSequence = useRef<Record<string, number>>({});
   const interactionOpeners = useRef<Record<string, HTMLButtonElement | null>>(
     {},
@@ -1384,88 +1298,24 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
     [],
   );
 
-  const fetchTargetOptions = useCallback(
-    async (
-      kind: "library" | "project" | "quest",
-      query = "",
-      ids: string[] = [],
-    ) => {
-      const params = new URLSearchParams({ kind, limit: "30" });
-      if (query.trim()) params.set("q", query.trim());
-      if (ids.length) params.set("ids", ids.join(","));
-      const response = await fetch(`/api/people/targets?${params}`, {
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error("Canonical targets unavailable.");
-      return ((await response.json()) as { targets: TargetOption[] }).targets;
-    },
-    [],
-  );
+  const fetchSourceOptions = useCallback(async (ids: string[] = []) => {
+    const params = new URLSearchParams({ kind: "library", limit: "30" });
+    if (ids.length)
+      params.set("ids", [...new Set(ids.filter(Boolean))].join(","));
+    const response = await fetch(`/api/people/targets?${params}`, {
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error("Canonical targets unavailable.");
+    return ((await response.json()) as { targets: TargetOption[] }).targets;
+  }, []);
 
-  const loadTargets = useCallback(async () => {
-    const sequence = ++targetLoadSequence.current;
+  const loadSources = useCallback(async () => {
     try {
-      const [library, project, quest] = await Promise.all([
-        fetchTargetOptions("library"),
-        fetchTargetOptions("project"),
-        fetchTargetOptions("quest"),
-      ]);
-      if (sequence !== targetLoadSequence.current) return;
-      setSources(library);
-      setTargets({ library, project, quest });
-      setTargetsLoaded(true);
-      setTargetsError(null);
+      setSources(await fetchSourceOptions());
     } catch {
-      if (sequence !== targetLoadSequence.current) return;
-      setTargetsError("Canonical targets could not be loaded.");
+      // The relationship picker owns its own target read/error state.
     }
-  }, [fetchTargetOptions]);
-
-  const searchTargets = useCallback(
-    async (kind: "library" | "project" | "quest", query: string) => {
-      const sequence = ++targetLoadSequence.current;
-      try {
-        const results = await fetchTargetOptions(kind, query);
-        if (sequence !== targetLoadSequence.current) return;
-        setTargets((current) => ({ ...current, [kind]: results }));
-        if (kind === "library") setSources(results);
-        setTargetsError(null);
-      } catch {
-        if (sequence === targetLoadSequence.current)
-          setTargetsError("Canonical targets could not be loaded.");
-      }
-    },
-    [fetchTargetOptions],
-  );
-
-  const hydrateTargetIds = useCallback(
-    async (kind: "library" | "project" | "quest", ids: string[]) => {
-      const uniqueIds = [...new Set(ids.filter(Boolean))];
-      if (!uniqueIds.length) return;
-      try {
-        const results = await fetchTargetOptions(kind, "", uniqueIds);
-        setTargets((current) => ({
-          ...current,
-          [kind]: [
-            ...results,
-            ...current[kind].filter(
-              (option) => !results.some((result) => result.id === option.id),
-            ),
-          ],
-        }));
-        if (kind === "library")
-          setSources((current) => [
-            ...results,
-            ...current.filter(
-              (option) => !results.some((result) => result.id === option.id),
-            ),
-          ]);
-      } catch {
-        // A deleted or archived target remains represented by the relationship.
-      }
-    },
-    [fetchTargetOptions],
-  );
+  }, [fetchSourceOptions]);
 
   const loadPersonDetails = useCallback(
     async (personId: string) => {
@@ -1503,29 +1353,18 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
           interactions: interactionsBody.interactions,
           relationships: relationshipsBody.relationships,
         }));
-        void hydrateTargetIds(
-          "library",
-          interactionsBody.interactions
-            .map((item) => item.sourceItemId)
-            .filter((id): id is string => Boolean(id)),
-        );
-        void Promise.all(
-          (
-            Object.entries(relationshipsBody.relationships) as Array<
-              ["library" | "projects" | "quests", RelatedWork[]]
-            >
-          ).map(([kind, rows]) =>
-            hydrateTargetIds(
-              kind === "projects"
-                ? "project"
-                : kind === "quests"
-                  ? "quest"
-                  : "library",
-              rows.map((row) => row.targetId),
-            ),
-          ),
-        );
-        if (!targetsLoaded) void loadTargets();
+        const sourceIds = interactionsBody.interactions
+          .map((item) => item.sourceItemId)
+          .filter((id): id is string => Boolean(id));
+        if (sourceIds.length)
+          void fetchSourceOptions(sourceIds).then((results) =>
+            setSources((current) => [
+              ...results,
+              ...current.filter(
+                (option) => !results.some((result) => result.id === option.id),
+              ),
+            ]),
+          );
       } catch {
         if (detailLoadSequence.current[personId] !== sequence) return;
         updateDetail(personId, (current) => ({
@@ -1535,7 +1374,7 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
         }));
       }
     },
-    [hydrateTargetIds, loadTargets, targetsLoaded, updateDetail],
+    [fetchSourceOptions, updateDetail],
   );
 
   const toggleDetails = (personId: string) => {
@@ -1546,7 +1385,7 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
     setExpandedPersonId(personId);
     const detail = details[personId];
     if (!detail || detail.error) void loadPersonDetails(personId);
-    if (!targetsLoaded && !targetsError) void loadTargets();
+    void loadSources();
   };
 
   useEffect(() => {
@@ -1564,18 +1403,16 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
       document.getElementById(`person-${personId}`)?.focus();
       if (!details[personId] || details[personId].error)
         void loadPersonDetails(personId);
-      if (!targetsLoaded && !targetsError) void loadTargets();
+      void loadSources();
     });
     return () => window.cancelAnimationFrame(frame);
   }, [
     details,
     initialPersonId,
     loadPersonDetails,
-    loadTargets,
+    loadSources,
     loading,
     people,
-    targetsError,
-    targetsLoaded,
   ]);
 
   const startInteraction = (personId: string, interaction?: Interaction) => {
@@ -1715,7 +1552,7 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
       return;
     }
     if (response.status === 409 && body.error === "source_stale")
-      void loadTargets();
+      void loadSources();
     let latestConflict = body.interaction;
     if (
       response.status === 409 &&
@@ -1873,18 +1710,22 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
         : current,
     );
 
-  const linkRelationship = async (personId: string) => {
+  const linkRelationship = async (
+    personId: string,
+    targetKind: PersonDetail["linkKind"],
+    targetId: string,
+  ) => {
     const detail = details[personId];
-    if (!detail?.linkTargetId) return;
+    if (!detail?.linkTargetId && !targetId) return;
     const request =
       detail.linkRequest &&
-      detail.linkRequest.targetKind === detail.linkKind &&
-      detail.linkRequest.targetId === detail.linkTargetId
+      detail.linkRequest.targetKind === targetKind &&
+      detail.linkRequest.targetId === targetId
         ? detail.linkRequest
         : {
             requestId: createBrowserRequestId(),
-            targetKind: detail.linkKind,
-            targetId: detail.linkTargetId,
+            targetKind,
+            targetId,
           };
     updateDetail(personId, (current) => ({
       ...current,
@@ -2342,8 +2183,6 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
                       person={person}
                       detail={details[person.id] ?? emptyPersonDetail()}
                       sources={sources}
-                      targets={targets}
-                      targetsError={targetsError}
                       onStartCreate={(opener) => {
                         interactionOpeners.current[person.id] = opener;
                         startInteraction(person.id);
@@ -2373,26 +2212,15 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
                       }
                       onLoadLatest={() => loadLatestInteraction(person.id)}
                       onRetryDraft={() => retryInteractionDraft(person.id)}
-                      onLinkKindChange={(kind) =>
+                      onLink={(kind, targetId) => {
                         updateDetail(person.id, (current) => ({
                           ...current,
                           linkKind: kind,
-                          linkTargetId: "",
-                          linkRequest: null,
-                        }))
-                      }
-                      onLinkTargetChange={(targetId) =>
-                        updateDetail(person.id, (current) => ({
-                          ...current,
                           linkTargetId: targetId,
                           linkRequest: null,
-                        }))
-                      }
-                      onTargetSearch={(kind, query) =>
-                        void searchTargets(kind, query)
-                      }
-                      onLink={() => void linkRelationship(person.id)}
-                      onRetryTargets={() => void loadTargets()}
+                        }));
+                        void linkRelationship(person.id, kind, targetId);
+                      }}
                       onRemoveRequest={(relationship) =>
                         updateDetail(person.id, (current) => ({
                           ...current,
