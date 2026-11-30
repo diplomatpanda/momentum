@@ -622,6 +622,7 @@ function QuestForm({
 }) {
   const router = useRouter();
   const [initial] = useState(quest);
+  const [conflictTask, setConflictTask] = useState<Quest | null>(null);
   const [projectId, setProjectId] = useState(
     quest?.projectId ?? defaultProjectId ?? "",
   );
@@ -643,6 +644,10 @@ function QuestForm({
       title={quest ? "Edit task" : "New task"}
       opener={opener}
       onClose={onClose}
+      onConflict={(failure) => {
+        const task = (failure.body as { task?: Quest } | null)?.task;
+        if (task) setConflictTask(task);
+      }}
       submitLabel={quest ? "Save task" : "Create task"}
       repeatable={!quest}
       pendingIntentKey={!quest ? "workspace-task" : undefined}
@@ -680,6 +685,34 @@ function QuestForm({
         }
       }}
     >
+      {conflictTask && initial && (
+        <section className="workspace-notice" role="alert">
+          <strong>This task changed in another tab.</strong>
+          <dl>
+            {(
+              [
+                "title",
+                "projectId",
+                "parentQuestId",
+                "notes",
+                "status",
+              ] as const
+            ).map((name) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>
+                  {String(initial[name] ?? "None")} →{" "}
+                  {String(conflictTask[name] ?? "None")}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p>
+            Review the changed fields, then close and reopen the editor to
+            continue.
+          </p>
+        </section>
+      )}
       <label>
         Title
         <input

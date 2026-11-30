@@ -170,6 +170,7 @@ export function WorkspaceForm({
   repeatable = false,
   pendingIntentKey,
   onRecovered,
+  onConflict,
   initialFocus,
   onSingleCreated,
   onSubmit,
@@ -184,6 +185,7 @@ export function WorkspaceForm({
   repeatable?: boolean;
   pendingIntentKey?: string;
   onRecovered?: (fields: FormData) => void;
+  onConflict?: (failure: WorkspaceWriteError) => void;
   initialFocus?: string;
   onSingleCreated?: (receipt: WorkspaceFormReceipt) => void;
   onSubmit: (
@@ -290,6 +292,13 @@ export function WorkspaceForm({
                 onClose();
                 if (next) onSingleCreated?.(next);
               }
+            } catch (failure) {
+              if (
+                failure instanceof WorkspaceWriteError &&
+                failure.status === 409
+              )
+                onConflict?.(failure);
+              throw failure;
             } finally {
               saving.current = false;
             }
