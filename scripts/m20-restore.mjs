@@ -20,6 +20,7 @@ import {
   REVIEWED_IMPORT_TABLES,
   splitReviewedImportMigrations,
 } from "./vault/reviewed-migrations.mjs";
+import { resetOfflineSyncState } from "./m20-selection-restore.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir, lstat, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -198,6 +199,12 @@ const EMPTY_OPERATIONAL_TABLES = [
   "workstation_events",
   "weekly_weeks",
   "weekly_quest_memberships",
+];
+const OFFLINE_SYNC_TABLES = [
+  "offline_sync_bootstrap_records",
+  "offline_sync_bootstraps",
+  "offline_sync_changes",
+  "offline_sync_state",
 ];
 
 function rowKey(row) {
@@ -1011,6 +1018,10 @@ export async function assertDisposableDestination(
     nativeSources,
     scratchUndo,
     productWorkflows,
+    offlineSync,
+    attachmentUploadSessions,
+    offlineOperationReceipts,
+    attachmentUploadWireIdentity,
   } = splitReviewedImportMigrations(migrationLedger);
   const followUpMarkers = migrationIds.filter(
     (id) => id === FOLLOW_UP_MIGRATION,
@@ -1256,6 +1267,9 @@ export async function assertDisposableDestination(
           "verified_backup_receipts",
         ]
       : []),
+    ...(offlineSync ? OFFLINE_SYNC_TABLES : []),
+    ...(attachmentUploadSessions ? ["attachment_upload_sessions"] : []),
+    ...(offlineOperationReceipts ? ["offline_operation_receipts"] : []),
   ].sort();
   if (canonicalJson(actualTables) !== canonicalJson(expectedTables))
     throw new Error(
@@ -1275,6 +1289,43 @@ export async function assertDisposableDestination(
       Number(guards.constraint_count) !== FOLLOW_UP_GUARD_CONSTRAINTS.length
     )
       throw new Error("destination People follow-up guards are not canonical");
+  }
+  if (offlineSync) {
+    const stateRows = await tx`
+      SELECT id, epoch, next_sequence, retention_started_at
+      FROM offline_sync_state
+      ORDER BY id
+    `;
+    if (
+      stateRows.length !== 1 ||
+      stateRows[0].id !== true ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
+        String(stateRows[0].epoch),
+      ) ||
+      Number(stateRows[0].next_sequence) < 1 ||
+      Number.isNaN(Date.parse(String(stateRows[0].retention_started_at)))
+    )
+      throw new Error("destination offline sync state is not canonical");
+  }
+  if (attachmentUploadSessions || offlineOperationReceipts) {
+    const [uploadRows] = attachmentUploadSessions
+      ? await tx`SELECT count(*) AS count FROM attachment_upload_sessions`
+      : [{ count: 0 }];
+    const [receiptRows] = offlineOperationReceipts
+      ? await tx`SELECT count(*) AS count FROM offline_operation_receipts`
+      : [{ count: 0 }];
+    if (Number(uploadRows.count) !== 0 || Number(receiptRows.count) !== 0)
+      throw new Error("destination contains noncanonical offline operational rows");
+  }
+  if (attachmentUploadWireIdentity) {
+    const wireColumns = await tx`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='attachment_upload_sessions'
+        AND column_name IN ('original_checksum_sha256','original_byte_size','wire_encoding')
+    `;
+    if (wireColumns.length !== 3)
+      throw new Error("destination attachment upload wire schema is incomplete");
   }
   if (recurrence) return;
   if (hasRecurrenceSchema) {
@@ -2052,6 +2103,7 @@ export async function restoreToDisposable({
         hashtextextended(${`momentum:m20:restore:${state.name}`}, 0)
       )
     `;
+    await tx`SET LOCAL momentum.offline_sync_restore = '1'`;
     const destination = await assertDisposableDestination(
       tx,
       state,
@@ -2120,6 +2172,7 @@ export async function restoreToDisposable({
         // locked destination has been proven equal. Divergent state fails
         // before any filesystem publication.
         const provisionedMedia = await provisionMedia(plan, assetRoot);
+        await resetOfflineSyncState(tx);
         return {
           mode: "replay",
           counts: plan.counts,
@@ -2155,6 +2208,7 @@ export async function restoreToDisposable({
       });
     for (const row of galleryOccurrences ?? [])
       await insertGalleryOccurrenceRow(tx, row);
+    await resetOfflineSyncState(tx);
     return {
       mode: "restored",
       counts: plan.counts,

@@ -51,9 +51,26 @@ export function splitReviewedImportMigrations(migrations) {
   if (first === -1) return { base: migrations, reviewed: false };
   const projectResumeIndex = migrations.indexOf(PROJECT_RESUME_MIGRATION);
   const hasProjectResumeIntent = projectResumeIndex !== -1;
+  // Historical disposable schemas can remove the promoted 0044 marker while
+  // retaining later additive migrations. Identify the reviewed prefix before
+  // validating that later tail instead of treating the entire suffix as the
+  // reviewed import ledger.
+  const reviewedWithMovement = [
+    ...REVIEWED_IMPORT_MIGRATIONS,
+    ...MOVEMENT_REVIEW_MIGRATIONS,
+  ];
+  const reviewedOnlyPrefix = migrations.slice(first, first + REVIEWED_IMPORT_MIGRATIONS.length);
+  const movementPrefix = migrations.slice(first, first + reviewedWithMovement.length);
+  const reviewedPrefixLength =
+    canonicalJson(movementPrefix) === canonicalJson(reviewedWithMovement)
+      ? reviewedWithMovement.length
+      : canonicalJson(reviewedOnlyPrefix) === canonicalJson(REVIEWED_IMPORT_MIGRATIONS)
+        ? REVIEWED_IMPORT_MIGRATIONS.length
+        : 0;
+  const reviewedTailStart = first + reviewedPrefixLength;
   const taskSuffix = hasProjectResumeIntent
     ? migrations.slice(projectResumeIndex + 1)
-    : [];
+    : migrations.slice(reviewedTailStart);
   const milestones = [
     [TASK_MIGRATIONS, "taskPlanning"],
     [HQ_MIGRATIONS, "hqMigration"],
@@ -68,6 +85,12 @@ export function splitReviewedImportMigrations(migrations) {
     [["0062_product_workflows"], "productWorkflows"],
     [["0063_workflow_prompt_extensions"], "workflowPromptExtensions"],
     [["0064_m17_live_scope_compatibility"], "movementScopeCompatibility"],
+    [["0065_offline_sync"], "offlineSync"],
+    [["0066_image_storage_representations"], "imageStorageRepresentations"],
+    [["0067_attachment_upload_sessions"], "attachmentUploadSessions"],
+    [["0068_offline_operation_receipts"], "offlineOperationReceipts"],
+    // M28's wire-identity extension is additive to the upload session.
+    [["0069_attachment_upload_wire_identity"], "attachmentUploadWireIdentity"],
   ];
   const applied = {};
   let offset = 0;
@@ -89,12 +112,8 @@ export function splitReviewedImportMigrations(migrations) {
     );
   const suffix = migrations.slice(
     first,
-    hasProjectResumeIntent ? projectResumeIndex : undefined,
+    hasProjectResumeIntent ? projectResumeIndex : reviewedTailStart,
   );
-  const reviewedWithMovement = [
-    ...REVIEWED_IMPORT_MIGRATIONS,
-    ...MOVEMENT_REVIEW_MIGRATIONS,
-  ];
   const reviewedOnly =
     canonicalJson(suffix) === canonicalJson(REVIEWED_IMPORT_MIGRATIONS);
   const movementReviewed =

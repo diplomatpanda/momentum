@@ -272,6 +272,11 @@ export async function supportsBundleMigrations(source) {
     "0062_product_workflows",
     "0063_workflow_prompt_extensions",
     "0064_m17_live_scope_compatibility",
+    "0065_offline_sync",
+    "0066_image_storage_representations",
+    "0067_attachment_upload_sessions",
+    "0068_offline_operation_receipts",
+    "0069_attachment_upload_wire_identity",
   ]) {
     const index = expected.indexOf(migration);
     if (

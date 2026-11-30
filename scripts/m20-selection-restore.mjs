@@ -31,6 +31,52 @@ const identity = (profile, value) =>
   canonicalJson(profile.key.map((key) => value[key]));
 const sortRows = (rows) => rows.map(canonicalJson).sort();
 const same = (left, right) => canonicalJson(left) === canonicalJson(right);
+const OFFLINE_STATE_TABLE = "offline_sync_state";
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+function isCanonicalOfflineSyncState(rows) {
+  if (rows.length !== 1) return false;
+  const [row] = rows;
+  return (
+    Object.keys(row).sort().join(",") ===
+      "epoch,id,next_sequence,retention_started_at" &&
+    row.id === true &&
+    UUID.test(String(row.epoch)) &&
+    Number(row.next_sequence) === 1 &&
+    typeof row.retention_started_at === "string" &&
+    !Number.isNaN(Date.parse(row.retention_started_at))
+  );
+}
+
+export async function resetOfflineSyncState(tx) {
+  const [schema] = await tx`
+    SELECT to_regclass('public.offline_sync_state') AS state
+  `;
+  if (!schema?.state) return;
+  // Restore writes are authoritative workspace state, not new device changes.
+  // The migration trigger checks this local guard before allocating a cursor.
+  await tx`SET LOCAL momentum.offline_sync_restore = '1'`;
+  await tx`DELETE FROM offline_sync_bootstrap_records`;
+  await tx`DELETE FROM offline_sync_bootstraps`;
+  await tx`DELETE FROM offline_sync_changes`;
+  const [optionalTables] = await tx`
+    SELECT
+      to_regclass('public.attachment_upload_sessions') AS uploads,
+      to_regclass('public.offline_operation_receipts') AS receipts
+  `;
+  if (optionalTables?.uploads)
+    await tx`DELETE FROM attachment_upload_sessions`;
+  if (optionalTables?.receipts)
+    await tx`DELETE FROM offline_operation_receipts`;
+  await tx`
+    UPDATE offline_sync_state
+    SET epoch = gen_random_uuid(), next_sequence = 1,
+        retention_started_at = clock_timestamp()
+    WHERE id = TRUE
+  `;
+}
+
 function applyRecoveryCompatibility(records, compatibility) {
   const defaultHarness = compatibility?.defaultCompanionHarness;
   if (!defaultHarness) return records;
@@ -147,6 +193,12 @@ export async function captureRecoveryBaseline(tx) {
   for (const name of inventory) {
     const data = await readRecoveryTableRows(tx, name);
     if (!data.length) continue;
+    if (name === OFFLINE_STATE_TABLE) {
+      if (!isCanonicalOfflineSyncState(data))
+        throw new Error("disposable recovery baseline contains non-canonical offline sync state");
+      seeded.set(name, data);
+      continue;
+    }
     if (
       !protectedBaselines.has(name) &&
       name !== "agent_prompts" &&
@@ -219,6 +271,11 @@ async function inspectDestination(tx, registry, state, records, hasFollowUps) {
     const profile = registry.get(table);
     const seeded = state.baseline.seeded.get(table) ?? [];
     if (!profile) {
+      if (table === OFFLINE_STATE_TABLE) {
+        if (!isCanonicalOfflineSyncState(await readRecoveryTableRows(tx, table)))
+          throw new Error("disposable recovery destination contains non-canonical offline sync state");
+        continue;
+      }
       if (
         !same(
           sortRows(await readRecoveryTableRows(tx, table)),
@@ -482,6 +539,7 @@ export async function restoreRecoveryBundle({
   return state.begin(async (tx) => {
     await tx`SET LOCAL TIME ZONE 'UTC'`;
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${"momentum:m20:restore:" + state.name}, 0))`;
+    await tx`SET LOCAL momentum.offline_sync_restore = '1'`;
     const hasFollowUps = await assertRecoverySandbox(tx, state);
     const destination = await inspectDestination(
       tx,
@@ -510,6 +568,7 @@ export async function restoreRecoveryBundle({
       for (const { profile, data } of acceptedScopeRows)
         await insertRecoveryRow(tx, profile, data);
     }
+    await resetOfflineSyncState(tx);
     await tx`SET CONSTRAINTS ALL IMMEDIATE`;
     if (validated.manifest.profileId === ACCEPTED_IMPORT_PROFILE_ID) {
       const readback = await inspectDestination(
