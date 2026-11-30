@@ -478,7 +478,7 @@ async function preflightTx(
       [
         previousReviewContext
           ? [
-        "Review follow-up context. Treat this as the prior Momentum answer, not as new source evidence.",
+              "Review follow-up context. Treat this as the prior Momentum answer, not as new source evidence.",
               `Prior question: ${previousReviewContext.question}`,
               "Prior answer:",
               previousReviewContext.answer,

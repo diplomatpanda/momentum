@@ -46,7 +46,10 @@ test("Enrichment run leads with proposed metadata and actionable recovery", asyn
 });
 
 test("Briefing scope accepts bounded date range and detail choices", async () => {
-  const { readLiveMovementInput } = await createJiti(import.meta.url).import("../lib/movement-live-input.ts", { default: false });
+  const { readLiveMovementInput } = await createJiti(import.meta.url).import(
+    "../lib/movement-live-input.ts",
+    { default: false },
+  );
   const valid = readLiveMovementInput("briefing", {
     destination: "opencode",
     requestId: "00000000-0000-4000-8000-000000000001",
@@ -60,14 +63,20 @@ test("Briefing scope accepts bounded date range and detail choices", async () =>
   });
   assert.equal(valid.outputDetail, "detailed");
   assert.deepEqual(valid.dateRange, { from: "2026-11-01", to: "2026-11-30" });
-  assert.throws(() => readLiveMovementInput("briefing", {
-    destination: "opencode",
-    requestId: "00000000-0000-4000-8000-000000000001",
-    question: "What changed?",
-    sources: [{ kind: "library", id: "00000000-0000-4000-8000-000000000002" }],
-    target: null,
-    previousRunId: null,
-    revisionNote: null,
-    dateRange: { from: "2026-12-01", to: "2026-11-01" },
-  }), /valid briefing date range/);
+  assert.throws(
+    () =>
+      readLiveMovementInput("briefing", {
+        destination: "opencode",
+        requestId: "00000000-0000-4000-8000-000000000001",
+        question: "What changed?",
+        sources: [
+          { kind: "library", id: "00000000-0000-4000-8000-000000000002" },
+        ],
+        target: null,
+        previousRunId: null,
+        revisionNote: null,
+        dateRange: { from: "2026-12-01", to: "2026-11-01" },
+      }),
+    /valid briefing date range/,
+  );
 });

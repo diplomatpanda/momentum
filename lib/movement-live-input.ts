@@ -137,7 +137,11 @@ export function readLiveMovementInput(
     const range = record(input.dateRange, ["from", "to"]);
     const from = range.from == null ? null : String(range.from);
     const to = range.to == null ? null : String(range.to);
-    if ((from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) || (to && !/^\d{4}-\d{2}-\d{2}$/.test(to)) || (from && to && from > to))
+    if (
+      (from && !/^\d{4}-\d{2}-\d{2}$/.test(from)) ||
+      (to && !/^\d{4}-\d{2}-\d{2}$/.test(to)) ||
+      (from && to && from > to)
+    )
       return invalid("Choose a valid briefing date range.");
     dateRange = { from, to };
   }
