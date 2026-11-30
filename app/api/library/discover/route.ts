@@ -1,3 +1,4 @@
+import {readJsonBody} from "../../../../lib/db/http";
 import {
   decideDiscoverItem,
   undoDiscoverSkip,
@@ -20,10 +21,13 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const requestedProject = new URL(request.url).searchParams.get("projectId");
+    if (requestedProject !== null && !isItemId(requestedProject))
+      return Response.json({ error: "Choose a valid project." }, { status: 400 });
     const [item, projects] = await Promise.all([
-      getCurrentDiscoverItem(),
+      getCurrentDiscoverItem(requestedProject ?? undefined),
       getLibraryProjectOptions(),
     ]);
     return Response.json(
@@ -46,7 +50,8 @@ export async function POST(request: Request) {
       { error: "Send a JSON Discover decision." },
       { status: 415 },
     );
-  const payload = await request.json().catch(() => null);
+  const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   if (
     !payload ||
     !isItemId(payload.itemId) ||

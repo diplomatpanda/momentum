@@ -1083,6 +1083,47 @@
   gap: 8px;
 }
 
+.discover-target-picker {
+  display: grid;
+  gap: 5px;
+  margin: 10px 0;
+}
+
+.discover-target-picker select {
+  min-height: 42px;
+  padding: 8px 10px;
+}
+
+.discover-history {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.discover-history summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.discover-history ul {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.discover-history li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.discover-history small {
+  color: var(--muted);
+}
+
 .discover-empty strong {
   font-family: var(--serif);
   font-size: 22px;

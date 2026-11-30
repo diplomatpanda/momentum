@@ -267,9 +267,10 @@ export async function getHideoutView(): Promise<HideoutView> {
   });
 }
 
-export async function getCurrentDiscoverItem() {
+export async function getCurrentDiscoverItem(projectId?: string | null) {
   const { sql } = getDb();
   return sql.begin("isolation level repeatable read read only", async (tx) => {
+    if (projectId !== undefined) return selectDiscoverItem(tx, projectId);
     const next = await loadNext(tx);
     return selectDiscoverItem(tx, next?.projectId ?? null);
   });

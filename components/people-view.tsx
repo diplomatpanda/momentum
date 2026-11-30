@@ -15,6 +15,7 @@ import type {
   FollowUpListView,
 } from "../lib/db/people-follow-ups";
 import { readLibrary, type Capture } from "./camp";
+import { PeopleFollowUpPanel as FollowUpPanel } from "./people-follow-up-panel";
 
 type ContactChannel = { kind: string; value: string; label?: string };
 type Person = {
@@ -536,7 +537,10 @@ function PersonDetailPanel({
   onRemoveConfirm: (relationship: RelatedWork) => void;
 }) {
   const form = detail.form;
-  const options = targets[detail.linkKind];
+  const [targetQuery, setTargetQuery] = useState("");
+  const options = targets[detail.linkKind].filter((option) =>
+    !targetQuery.trim() || option.title.toLocaleLowerCase().includes(targetQuery.trim().toLocaleLowerCase()),
+  );
   const [followUpDates, setFollowUpDates] = useState<Record<string, string>>(
     {},
   );
@@ -976,6 +980,13 @@ function PersonDetailPanel({
                 <label htmlFor={`relationship-target-${person.id}`}>
                   Canonical target
                 </label>
+              <input
+                type="search"
+                value={targetQuery}
+                placeholder="Search targets by title"
+                onChange={(event) => setTargetQuery(event.target.value)}
+                aria-label="Search canonical targets"
+              />
                 <select
                   id={`relationship-target-${person.id}`}
                   value={detail.linkTargetId}
@@ -1148,7 +1159,10 @@ const followUpViews = ["overdue", "today", "upcoming", "completed"] as const;
 type FollowUpView = Exclude<FollowUpListView, "all">;
 type FollowUpAction = "complete" | "snooze" | "reschedule";
 
-function FollowUpPanel() {
+// Kept temporarily for backwards-compatible review snapshots while the split
+// panel owns the rendered workflow.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+function LegacyFollowUpPanel() {
   const [view, setView] = useState<FollowUpView>("overdue");
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<{

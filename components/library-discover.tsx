@@ -25,6 +25,8 @@ type SkippedItem = {
   skippedUntil: string | null;
 };
 
+type DiscoverHistoryEntry = Pick<DiscoverItem, "id" | "title" | "reason">;
+
 export function LibraryDiscover() {
   const router = useRouter();
   const [item, setItem] = useState<DiscoverItem | null>(null);
@@ -36,12 +38,15 @@ export function LibraryDiscover() {
   const [message, setMessage] = useState<string | null>(null);
   const [skipped, setSkipped] = useState<SkippedItem | null>(null);
   const [success, showSuccess] = useSuccessToast();
+  const [projectId, setProjectId] = useState("");
+  const [history, setHistory] = useState<DiscoverHistoryEntry[]>([]);
 
-  async function load() {
+  async function load(nextProjectId = projectId) {
     setLoading(true);
     setMessage(null);
     try {
-      const response = await fetch("/api/library/discover", {
+      const query = nextProjectId ? `?projectId=${encodeURIComponent(nextProjectId)}` : "";
+      const response = await fetch(`/api/library/discover${query}`, {
         cache: "no-store",
       });
       if (!response.ok) throw new Error();
@@ -50,7 +55,7 @@ export function LibraryDiscover() {
         projects?: SourceQuestProject[];
       };
       setSkipped(null);
-      setItem(result.item);
+    setItem(result.item);
       setProjects(result.projects ?? []);
       setNeedsRefresh(false);
     } catch {
@@ -92,6 +97,8 @@ export function LibraryDiscover() {
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timer);
+  // The loader intentionally reads the selected target from current state.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function action(name: "archive" | "kept" | "skipped") {
@@ -100,6 +107,10 @@ export function LibraryDiscover() {
     setMessage(null);
     showSuccess(null);
     try {
+      setHistory((current) => [
+        { id: item.id, title: item.title, reason: item.reason },
+        ...current.filter((entry) => entry.id !== item.id),
+      ].slice(0, 8));
       const response = await fetch("/api/library/discover", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -150,14 +161,32 @@ export function LibraryDiscover() {
       <SuccessToast message={success} />
       <div>
         <h2 id="discover-title">Suggested item</h2>
+        <div className="discover-target-picker">
+          <label htmlFor="discover-project">Guide Discover by project</label>
+          <select
+            id="discover-project"
+            value={projectId}
+            onChange={(event) => {
+              const value = event.target.value;
+              setProjectId(value);
+              void load(value);
+            }}
+            disabled={loading || pending}
+          >
+            <option value="">Current workspace</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>{project.title}</option>
+            ))}
+          </select>
+        </div>
         {loading ? (
           <p role="status">Finding a saved source…</p>
         ) : item ? (
           <>
             <p className="item-kind">
               {item.reason === "linked"
-                ? "Linked to your current project"
-                : "Recently captured"}
+                ? "Signal: linked to the selected project"
+                : "Signal: recently captured and not filed"}
             </p>
             <h3>{item.title}</h3>
             <p>
@@ -183,6 +212,14 @@ export function LibraryDiscover() {
                 disabled={pending || needsRefresh}
               >
                 Keep
+              </button>
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={() => void action("kept")}
+                disabled={pending || needsRefresh}
+              >
+                Already used this
               </button>
               <button
                 className="secondary-button"
@@ -287,6 +324,16 @@ export function LibraryDiscover() {
           <p role="alert" className="form-note">
             {message}
           </p>
+        )}
+        {history.length > 0 && (
+          <details className="discover-history">
+            <summary>Recently reviewed ({history.length})</summary>
+            <ul>
+              {history.map((entry) => (
+                <li key={entry.id}><span>{entry.title}</span><small>{entry.reason === "linked" ? "Project signal" : "Recent capture"}</small></li>
+              ))}
+            </ul>
+          </details>
         )}
       </div>
     </section>

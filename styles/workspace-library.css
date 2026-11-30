@@ -85,6 +85,14 @@
   font-size: 0.78rem;
 }
 
+.workspace-library-picker .workspace-library-match {
+  max-width: 38rem;
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .workspace-library-uses .workspace-heading {
   flex-wrap: wrap;
 }

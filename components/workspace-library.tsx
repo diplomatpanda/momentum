@@ -167,9 +167,13 @@ function LibraryPicker({
           if (!response.ok)
             throw new Error("Library items could not be loaded.");
           const { items } = (await response.json()) as {
-            items: LibraryReference[];
+            items: Array<LibraryReference & { body?: string; userComment?: string | null }>;
           };
-          if (!controller.signal.aborted) setResult({ query, items });
+          const withExcerpts = items.map((item) => ({
+            ...item,
+            excerpt: (item.userComment || item.body || "").trim().slice(0, 240),
+          }));
+          if (!controller.signal.aborted) setResult({ query, items: withExcerpts });
         })
         .catch(() => {
           if (!controller.signal.aborted)
@@ -244,6 +248,7 @@ function LibraryPicker({
               <span>
                 {item.title}
                 <small>{item.kind}</small>
+                {item.excerpt && <small className="workspace-library-match">{item.excerpt}</small>}
               </span>
             </label>
           ))}

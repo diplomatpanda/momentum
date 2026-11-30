@@ -3,6 +3,7 @@ export type LibraryReference = {
   title: string;
   kind: string;
   status: "active" | "archived";
+  excerpt?: string;
 };
 
 export type WorkspaceLibrary = {
