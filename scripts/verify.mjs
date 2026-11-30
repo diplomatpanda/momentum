@@ -81,6 +81,7 @@ async function integrationChecks() {
         "tests/movement-sources-db.test.mjs",
         "tests/movement-briefing-scope-db.test.mjs",
         "tests/coordinator-task-focus-db.test.mjs",
+        "tests/m17-live-scope-compatibility.test.mjs",
         "tests/native-source-migration.test.mjs",
         "tests/product-workflows-57af-db.test.mjs",
         "tests/product-workflows-57gj-db.test.mjs",
