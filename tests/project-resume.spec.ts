@@ -69,7 +69,9 @@ test("recovers an exact checkpoint and ranks actionable quests after a pause", a
     const nextAction = "  Compare two source links.  ";
     await expect(dialog.getByLabel("Last decision")).toBeFocused();
     await dialog.getByLabel("Last decision").fill(lastDecision);
-    await dialog.getByLabel("Next action").fill(nextAction);
+    await dialog
+      .getByRole("textbox", { name: "Next action", exact: true })
+      .fill(nextAction);
     await dialog
       .getByRole("button", { name: "Save checkpoint", exact: true })
       .click();
@@ -190,7 +192,10 @@ test("shows the latest checkpoint beside a stale draft before an explicit retry"
     await opener.press("Enter");
     const stale = page.getByRole("dialog", { name: "Project checkpoint" });
     const decision = stale.getByLabel("Last decision");
-    const action = stale.getByLabel("Next action");
+    const action = stale.getByRole("textbox", {
+      name: "Next action",
+      exact: true,
+    });
     await expect(decision).toBeFocused();
     await decision.fill(draft.lastDecision);
     await action.fill(draft.nextAction);
@@ -200,7 +205,9 @@ test("shows the latest checkpoint beside a stale draft before an explicit retry"
       .click();
     const editor = first.getByRole("dialog", { name: "Project checkpoint" });
     await editor.getByLabel("Last decision").fill(savedCheckpoint.lastDecision);
-    await editor.getByLabel("Next action").fill(savedCheckpoint.nextAction);
+    await editor
+      .getByRole("textbox", { name: "Next action", exact: true })
+      .fill(savedCheckpoint.nextAction);
     await editor
       .getByRole("button", { name: "Save checkpoint", exact: true })
       .click();

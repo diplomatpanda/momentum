@@ -1982,7 +1982,7 @@ export function AppChrome({ children }: { children: ReactNode }) {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") closeMore();
     };
-    const closeOutside = (event: PointerEvent) => {
+    const closeOutside = (event: MouseEvent) => {
       if (
         event.target instanceof Element &&
         !event.target.closest("[data-more-nav]")
@@ -1991,11 +1991,11 @@ export function AppChrome({ children }: { children: ReactNode }) {
     };
     const closeForHistory = () => setMoreOpen(false);
     window.addEventListener("keydown", closeOnEscape);
-    window.addEventListener("pointerdown", closeOutside);
+    window.addEventListener("click", closeOutside);
     window.addEventListener("popstate", closeForHistory);
     return () => {
       window.removeEventListener("keydown", closeOnEscape);
-      window.removeEventListener("pointerdown", closeOutside);
+      window.removeEventListener("click", closeOutside);
       window.removeEventListener("popstate", closeForHistory);
     };
   }, [closeMore, moreOpen]);
@@ -2060,7 +2060,6 @@ export function AppChrome({ children }: { children: ReactNode }) {
             </button>
             <MoreMenu
               id="more-desktop-destinations"
-              mobile={false}
               crewActive={crewActive}
               reviewActive={reviewActive}
               runsActive={runsActive}
@@ -2142,7 +2141,6 @@ export function AppChrome({ children }: { children: ReactNode }) {
           </button>
           <MoreMenu
             id="more-mobile-destinations"
-            mobile
             crewActive={crewActive}
             reviewActive={reviewActive}
             runsActive={runsActive}
@@ -2176,7 +2174,6 @@ function NavigationCount({ count, label }: { count?: number; label: string }) {
 
 function MoreMenu({
   id,
-  mobile,
   crewActive,
   reviewActive,
   runsActive,
@@ -2187,7 +2184,6 @@ function MoreMenu({
   onWorkshop,
 }: {
   id: string;
-  mobile?: boolean;
   crewActive: boolean;
   reviewActive: boolean;
   runsActive: boolean;
@@ -2200,7 +2196,6 @@ function MoreMenu({
   return open ? (
     <Destinations
       id={id}
-      mobile={mobile}
       counts={counts}
       crewActive={crewActive}
       reviewActive={reviewActive}

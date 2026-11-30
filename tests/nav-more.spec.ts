@@ -95,7 +95,9 @@ test.describe("production More navigation", () => {
     ).toHaveAttribute("aria-current", "page");
   });
 
-  test("keeps Review, Search, and Crew in mobile More", async ({ page }) => {
+  test("keeps full More destinations reachable in mobile navigation", async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 393, height: 844 });
     await page.goto("/");
     await page.getByRole("button", { name: "More", exact: true }).click();
@@ -112,10 +114,10 @@ test.describe("production More navigation", () => {
     ).toHaveCount(0);
     await expect(
       panel.getByRole("button", { name: "Workshop", exact: true }),
-    ).toHaveCount(0);
+    ).toBeVisible();
     await expect(
-      panel.getByRole("link", { name: "Offline copies" }),
-    ).toHaveCount(0);
+      panel.getByRole("link", { name: "Offline copies", exact: true }),
+    ).toHaveAttribute("href", "/offline");
     const tasks = page
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Tasks", exact: true });
