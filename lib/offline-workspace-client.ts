@@ -448,8 +448,11 @@ async function readLegacyState() {
   let attachmentBytes = 0;
   for (const [name, stores] of [
     ["momentum-capture-outbox", ["captures", "tasks"]],
+    ["momentum-workspace-capture-outbox", ["captures"]],
+    ["momentum-linked-capture-outbox", ["captures"]],
     ["momentum-offline-snapshots", ["snapshots"]],
     ["momentum-attachment-outbox", ["uploads"]],
+    ["momentum-share-drafts", ["drafts"]],
   ] as const) {
     try {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -762,8 +765,11 @@ export class OfflineWorkspaceClient {
     if (options.includeLegacyQueues) {
       for (const name of [
         "momentum-capture-outbox",
+        "momentum-workspace-capture-outbox",
+        "momentum-linked-capture-outbox",
         "momentum-offline-snapshots",
         "momentum-attachment-outbox",
+        "momentum-share-drafts",
       ]) {
         const status = await deleteDatabase(name);
         (status === "blocked"
@@ -814,33 +820,69 @@ export class OfflineWorkspaceClient {
 
   async bootstrap() {
     if (!this.state.online) return false;
-    await transaction(["bootstrap", "meta"], "readwrite", (tx) => {
-      tx.objectStore("bootstrap").clear();
-      tx.objectStore("meta").put({
-        key: "bootstrapInProgress",
-        value: { owner: TAB_ID, startedAt: Date.now() },
+    const priorSession = await transaction<{ key: string; value: unknown }>(
+      ["meta"],
+      "readonly",
+      (tx) => tx.objectStore("meta").get("bootstrapSession"),
+    );
+    const prior = objectRecord(priorSession?.value);
+    let cursor: string | null =
+      typeof prior?.cursor === "string" ? prior.cursor : null;
+    const startedAt =
+      typeof prior?.startedAt === "number" ? prior.startedAt : Date.now();
+    if (!prior) {
+      await transaction(["bootstrap", "meta"], "readwrite", (tx) => {
+        tx.objectStore("bootstrap").clear();
+        tx.objectStore("meta").put({
+          key: "bootstrapInProgress",
+          value: { owner: TAB_ID, startedAt },
+        });
+        tx.objectStore("meta").put({
+          key: "bootstrapSession",
+          value: { owner: TAB_ID, startedAt, cursor: null },
+        });
       });
-    });
-    let cursor: string | null = null;
+    }
     let last: OfflineSyncEnvelope & {
       epoch?: string;
       snapshotSeq?: string;
       nextCursor?: string | null;
     } = {};
-    do {
+    for (;;) {
       const suffix = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
       const response = await this.fetcher()(
         this.url(`${this.options.bootstrapPath}${suffix}`),
         { headers: this.headers(), cache: "no-store" },
       );
-      if (!response.ok)
+      if (!response.ok) {
+        if (response.status === 410 && cursor) {
+          // A compacted bootstrap is the only safe reason to discard staged
+          // pages. Network failures retain them for resume on the next start.
+          await transaction(["bootstrap", "meta"], "readwrite", (tx) => {
+            tx.objectStore("bootstrap").clear();
+            tx.objectStore("meta").put({
+              key: "bootstrapSession",
+              value: { owner: TAB_ID, startedAt: Date.now(), cursor: null },
+            });
+          });
+          cursor = null;
+          continue;
+        }
         throw new Error(
           `Offline workspace bootstrap failed (${response.status}).`,
         );
+      }
       last = (await response.json()) as typeof last;
-      await this.mergeEnvelope(last, true);
       cursor = last.nextCursor ?? null;
-    } while (cursor && last.hasMore);
+      await this.mergeEnvelope(last, true, {
+        owner: TAB_ID,
+        startedAt,
+        cursor,
+        epoch: last.epoch,
+        snapshotSeq: last.snapshotSeq,
+      });
+      if (!cursor || !last.hasMore) break;
+    }
     await transaction(
       ["bootstrap", "records", "outbox", "meta"],
       "readwrite",
@@ -881,6 +923,7 @@ export class OfflineWorkspaceClient {
         };
         tx.objectStore("meta").put({ key: "bootstrapped", value: true });
         tx.objectStore("meta").delete("bootstrapInProgress");
+        tx.objectStore("meta").delete("bootstrapSession");
         if (last.epoch && last.snapshotSeq)
           tx.objectStore("meta").put({
             key: "feedCursor",
@@ -1076,6 +1119,13 @@ export class OfflineWorkspaceClient {
   private async mergeEnvelope(
     envelope: OfflineSyncEnvelope,
     bootstrap = false,
+    bootstrapProgress?: {
+      owner: string;
+      startedAt: number;
+      cursor: string | null;
+      epoch?: string;
+      snapshotSeq?: string;
+    },
   ): Promise<{ records: number; downloadedAttachments: number }> {
     const records = (envelope.records ?? [])
       .map((value) => normalizeRecord(value))
@@ -1130,10 +1180,18 @@ export class OfflineWorkspaceClient {
         const nextCursor = (
           envelope as OfflineSyncEnvelope & { nextCursor?: string | null }
         ).nextCursor;
-        if (envelope.cursor !== undefined || nextCursor !== undefined)
+        if (
+          !bootstrap &&
+          (envelope.cursor !== undefined || nextCursor !== undefined)
+        )
           tx.objectStore("meta").put({
             key: "feedCursor",
             value: nextCursor ?? envelope.cursor,
+          });
+        if (bootstrap && bootstrapProgress)
+          tx.objectStore("meta").put({
+            key: "bootstrapSession",
+            value: bootstrapProgress,
           });
         if (envelope.serverVersion !== undefined)
           tx.objectStore("meta").put({
@@ -1352,20 +1410,10 @@ export class OfflineWorkspaceClient {
       (tx) => tx.objectStore("meta").get("bootstrapInProgress"),
     );
     const markerValue = marker?.value;
-    if (markerValue && typeof markerValue === "object") {
-      const startedAt = Number(
-        (markerValue as { startedAt?: unknown }).startedAt,
-      );
-      // Another tab may be filling the staging store. Its active lease owns
-      // the marker; clearing it here would turn a valid bootstrap into a
-      // partial read model.
-      if (Number.isFinite(startedAt) && Date.now() - startedAt < LEASE_MS * 2)
-        return;
-    } else if (markerValue !== true) return;
-    await transaction(["bootstrap", "meta"], "readwrite", (tx) => {
-      tx.objectStore("bootstrap").clear();
-      tx.objectStore("meta").delete("bootstrapInProgress");
-    });
+    // Staging is intentionally retained. bootstrap() resumes from the
+    // persisted cursor, and only a server-issued 410 discards it. This also
+    // avoids one tab clearing another tab's active bootstrap.
+    if (markerValue === undefined) return;
   }
 
   private async applyMutationResult(result: OfflineMutationResult) {
