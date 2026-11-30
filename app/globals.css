@@ -2172,4 +2172,15 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
   justify-content: center;
 }
 
-.note-evidence-comparison {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(16rem,100%),1fr));gap:1rem}.note-evidence-comparison article {min-width:0}.note-evidence-comparison pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.note-evidence-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: 1rem;
+}
+.note-evidence-comparison article {
+  min-width: 0;
+}
+.note-evidence-comparison pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
