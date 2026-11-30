@@ -3,6 +3,17 @@
 const CACHE_PREFIX = "momentum-capture-shell-";
 const CACHE_NAME = `${CACHE_PREFIX}v9`;
 const OFFLINE_SYNC_TAG = "momentum-offline-workspace";
+const WORKSPACE_DATABASE = "momentum-offline-workspace";
+const WORKSPACE_DATABASE_VERSION = 2;
+const WORKSPACE_STORES = [
+  "records",
+  "pending",
+  "archives",
+  "attachments",
+  "outbox",
+  "meta",
+  "bootstrap",
+];
 const SHELL_DOCUMENTS = ["/share", "/offline"];
 const SHELL_ASSETS = [
   "/manifest.webmanifest",
@@ -30,6 +41,153 @@ function openShareDatabase() {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+
+function openWorkspaceDatabase() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(
+      WORKSPACE_DATABASE,
+      WORKSPACE_DATABASE_VERSION,
+    );
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      for (const store of WORKSPACE_STORES) {
+        if (!database.objectStoreNames.contains(store))
+          database.createObjectStore(store, {
+            keyPath: store === "outbox" ? "requestId" : "key",
+          });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function readWorkspaceStore(database, storeName) {
+  return new Promise((resolve, reject) => {
+    const request = database
+      .transaction(storeName, "readonly")
+      .objectStore(storeName)
+      .getAll();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function readWorkspaceMeta(database) {
+  return readWorkspaceStore(database, "meta").then(
+    (rows) => new Map(rows.map((row) => [row.key, row.value])),
+  );
+}
+
+function wireWorkspaceOperation(entry) {
+  return {
+    requestId: entry.requestId,
+    kind: entry.kind,
+    id: entry.id,
+    action: entry.action,
+    baseVersion: entry.baseVersion,
+    base: entry.base && typeof entry.base === "object" ? entry.base : {},
+    changes:
+      entry.changes && typeof entry.changes === "object" ? entry.changes : {},
+    ...(entry.dependencies?.length ? { dependencies: entry.dependencies } : {}),
+  };
+}
+
+async function replayWorkspaceOutbox() {
+  let database;
+  try {
+    database = await openWorkspaceDatabase();
+    const meta = await readWorkspaceMeta(database);
+    if (meta.get("syncPaused") === true) return;
+    const feedCursor = meta.get("feedCursor");
+    const epoch =
+      typeof feedCursor === "string" ? feedCursor.split(":", 1)[0] : "";
+    // A closed worker cannot safely perform a bootstrap. Leave the durable
+    // queue untouched; the next controlled page will bootstrap and replay.
+    if (!epoch) return;
+    const applied = new Set(
+      (await readWorkspaceStore(database, "meta"))
+        .filter((row) => row.key.startsWith("applied:"))
+        .map((row) => row.key.slice("applied:".length)),
+    );
+    const entries = (await readWorkspaceStore(database, "outbox"))
+      .filter((entry) => entry.status === "pending" || entry.status === "retry")
+      .filter((entry) =>
+        (entry.dependencies || []).every((id) => applied.has(id)),
+      );
+    if (!entries.length) return;
+    const response = await fetch("/api/sync/mutations", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...(meta.get("deviceId")
+          ? { "X-Momentum-Device-ID": meta.get("deviceId") }
+          : {}),
+      },
+      body: JSON.stringify({
+        epoch,
+        operations: entries.map(wireWorkspaceOperation),
+      }),
+    });
+    if (!response.ok)
+      throw new Error(`workspace mutation replay failed (${response.status})`);
+    const body = await response.json();
+    await new Promise((resolve, reject) => {
+      const tx = database.transaction(
+        ["outbox", "records", "pending", "archives", "meta"],
+        "readwrite",
+      );
+      const outbox = tx.objectStore("outbox");
+      for (const result of body.results || []) {
+        const read = outbox.get(result.requestId);
+        read.onsuccess = () => {
+          const entry = read.result;
+          if (!entry) return;
+          if (result.status === "applied") {
+            outbox.delete(result.requestId);
+            tx.objectStore("meta").put({
+              key: `applied:${result.requestId}`,
+              value: Date.now(),
+            });
+            if (result.record && typeof result.record.id === "string") {
+              const record = result.record;
+              tx.objectStore("records").put({
+                key: `${record.kind}:${record.id}`,
+                id: record.id,
+                kind: record.kind,
+                version: record.version,
+                payload: record.data ?? record.payload ?? null,
+                localRevision: Date.now(),
+                optimistic: false,
+              });
+            }
+          } else {
+            outbox.put({
+              ...entry,
+              status: result.status,
+              attempts: (entry.attempts || 0) + 1,
+              lastError: result.message,
+            });
+            if (result.status === "conflict" && result.record)
+              tx.objectStore("archives").put({
+                ...result.record,
+                key: `${result.record.kind}:${result.record.id}`,
+                payload: result.record.data ?? result.record.payload ?? null,
+              });
+            if (result.status === "blocked" || result.status === "conflict")
+              tx.objectStore("pending").put({ ...entry, key: entry.requestId });
+          }
+        };
+      }
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    database?.close();
+  }
 }
 
 self.addEventListener("install", (event) => {
@@ -100,10 +258,12 @@ self.addEventListener("message", (event) => {
   const port = event.ports[0];
   if (event.data === "momentum-offline-sync") {
     event.waitUntil(
-      (self.registration.sync
-        ? self.registration.sync.register(OFFLINE_SYNC_TAG)
-        : Promise.resolve()
-      ).catch(() => undefined),
+      Promise.all([
+        self.registration.sync
+          ? self.registration.sync.register(OFFLINE_SYNC_TAG)
+          : Promise.resolve(),
+        replayWorkspaceOutbox().catch(() => undefined),
+      ]),
     );
     return;
   }
@@ -121,12 +281,16 @@ self.addEventListener("message", (event) => {
 self.addEventListener("sync", (event) => {
   if (event.tag !== OFFLINE_SYNC_TAG) return;
   event.waitUntil(
-    self.clients
-      .matchAll({ type: "window", includeUncontrolled: true })
-      .then((clients) =>
-        clients.forEach((client) =>
-          client.postMessage({ type: "momentum-offline-sync" }),
-        ),
+    replayWorkspaceOutbox()
+      .catch(() => undefined)
+      .then(() =>
+        self.clients
+          .matchAll({ type: "window", includeUncontrolled: true })
+          .then((clients) =>
+            clients.forEach((client) =>
+              client.postMessage({ type: "momentum-offline-sync" }),
+            ),
+          ),
       ),
   );
 });

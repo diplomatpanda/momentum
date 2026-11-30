@@ -116,6 +116,7 @@ export type OfflineWorkspaceState = {
   enrolled: boolean;
   bootstrapped: boolean;
   syncing: boolean;
+  paused?: boolean;
   pending: number;
   lastSyncedAt: number | null;
 };
@@ -128,6 +129,18 @@ export type OfflineSyncResult = {
   feedRecords: number;
   downloadedAttachments: number;
   skipped: boolean;
+};
+
+export type OfflineClearResult = {
+  records: number;
+  pending: number;
+  archives: number;
+  attachments: number;
+  attachmentBytes: number;
+  legacyRecords: number;
+  legacyAttachmentBytes: number;
+  legacyDatabasesCleared: string[];
+  blockedDatabases: string[];
 };
 
 const DEFAULTS = {
@@ -429,6 +442,60 @@ function releaseLease() {
   }
 }
 
+async function readLegacyState() {
+  if (!browserAvailable()) return { records: 0, attachmentBytes: 0 };
+  let records = 0;
+  let attachmentBytes = 0;
+  for (const [name, stores] of [
+    ["momentum-capture-outbox", ["captures", "tasks"]],
+    ["momentum-offline-snapshots", ["snapshots"]],
+    ["momentum-attachment-outbox", ["uploads"]],
+  ] as const) {
+    try {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = window.indexedDB.open(name);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      for (const store of stores) {
+        if (!db.objectStoreNames.contains(store)) continue;
+        const rows = await new Promise<unknown[]>((resolve, reject) => {
+          const request = db
+            .transaction(store, "readonly")
+            .objectStore(store)
+            .getAll();
+          request.onsuccess = () => resolve(request.result as unknown[]);
+          request.onerror = () => reject(request.error);
+        });
+        records += rows.length;
+        for (const value of rows) {
+          const row = objectRecord(value);
+          for (const key of ["packedByteSize", "byteSize", "size"]) {
+            if (typeof row?.[key] === "number") {
+              attachmentBytes += row[key] as number;
+              break;
+            }
+          }
+        }
+      }
+      db.close();
+    } catch {
+      // A legacy store may not have been created on this profile.
+    }
+  }
+  return { records, attachmentBytes };
+}
+
+function deleteDatabase(name: string): Promise<"deleted" | "blocked"> {
+  if (!browserAvailable()) return Promise.resolve("deleted");
+  return new Promise((resolve) => {
+    const request = window.indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve("deleted");
+    request.onerror = () => resolve("deleted");
+    request.onblocked = () => resolve("blocked");
+  });
+}
+
 export class OfflineWorkspaceClient {
   readonly options: Required<
     Pick<
@@ -451,6 +518,7 @@ export class OfflineWorkspaceClient {
     enrolled: false,
     bootstrapped: false,
     syncing: false,
+    paused: false,
     pending: 0,
     lastSyncedAt: null,
   };
@@ -516,6 +584,11 @@ export class OfflineWorkspaceClient {
   async start() {
     if (this.started || !browserAvailable()) return;
     this.started = true;
+    const paused = await this.isPaused();
+    this.patchState({ paused });
+    await transaction(["meta"], "readwrite", (tx) =>
+      tx.objectStore("meta").put({ key: "deviceId", value: this.deviceId() }),
+    );
     this.channel =
       typeof BroadcastChannel !== "undefined"
         ? new BroadcastChannel("momentum-offline-workspace")
@@ -533,7 +606,7 @@ export class OfflineWorkspaceClient {
     );
     await this.recoverInterruptedBootstrap();
     await this.refreshPendingCount();
-    if (this.state.online) {
+    if (this.state.online && !paused) {
       await this.enroll().catch((error) => this.report(error));
       await this.sync().catch((error) => this.report(error));
     }
@@ -560,6 +633,7 @@ export class OfflineWorkspaceClient {
 
   private onOnline = () => {
     this.patchState({ online: true });
+    if (this.state.paused) return;
     void this.enroll()
       .catch((error) => this.report(error))
       .then(() => this.sync().catch((error) => this.report(error)));
@@ -585,6 +659,130 @@ export class OfflineWorkspaceClient {
         (entry) => entry.status === "pending" || entry.status === "retry",
       ).length,
     });
+  }
+
+  async pause() {
+    await transaction(["meta"], "readwrite", (tx) =>
+      tx.objectStore("meta").put({ key: "syncPaused", value: true }),
+    );
+    this.patchState({ paused: true });
+  }
+
+  async resume() {
+    await transaction(["meta"], "readwrite", (tx) =>
+      tx.objectStore("meta").delete("syncPaused"),
+    );
+    this.patchState({ paused: false });
+    if (this.started && this.state.online) await this.sync();
+  }
+
+  /**
+   * Explicitly clear local state with accounting. Queues are retained unless
+   * the caller opts in; this prevents a routine storage cleanup from silently
+   * losing captures or uploads that have not reached the server.
+   */
+  async clearLocalData(
+    options: {
+      confirm?: boolean;
+      includeLegacyQueues?: boolean;
+    } = {},
+  ): Promise<OfflineClearResult> {
+    if (options.confirm !== true)
+      throw new Error(
+        "Confirm local-data removal before clearing this device.",
+      );
+    const rows = await Promise.all(
+      [
+        "records",
+        "pending",
+        "archives",
+        "attachments",
+        "outbox",
+        "bootstrap",
+      ].map(
+        async (store) =>
+          [
+            store,
+            (await transaction<unknown[]>([store], "readonly", (tx) =>
+              tx.objectStore(store).getAll(),
+            ).catch(() => [])) ?? [],
+          ] as const,
+      ),
+    );
+    const values = new Map(rows);
+    const records = values.get("records") ?? [];
+    const pending = values.get("pending") ?? [];
+    const archives = values.get("archives") ?? [];
+    const attachmentsRows = values.get("attachments") ?? [];
+    const attachments = attachmentsRows.filter((value) => {
+      const row = objectRecord(value);
+      return Boolean(row && "blob" in row);
+    });
+    const legacy = options.includeLegacyQueues
+      ? await readLegacyState()
+      : { records: 0, attachmentBytes: 0 };
+    await transaction(
+      [
+        "records",
+        "pending",
+        "archives",
+        "attachments",
+        "outbox",
+        "bootstrap",
+        "meta",
+      ],
+      "readwrite",
+      (tx) => {
+        for (const store of [
+          "records",
+          "pending",
+          "archives",
+          "attachments",
+          "outbox",
+          "bootstrap",
+          "meta",
+        ])
+          tx.objectStore(store).clear();
+      },
+    );
+    const result: OfflineClearResult = {
+      records: records.length,
+      pending: pending.length,
+      archives: archives.length,
+      attachments: attachments.length,
+      attachmentBytes: attachments.reduce<number>((total, value) => {
+        const blob = objectRecord(value)?.blob;
+        return total + (blob instanceof Blob ? blob.size : 0);
+      }, 0),
+      legacyRecords: legacy.records,
+      legacyAttachmentBytes: legacy.attachmentBytes,
+      legacyDatabasesCleared: [],
+      blockedDatabases: [],
+    };
+    if (options.includeLegacyQueues) {
+      for (const name of [
+        "momentum-capture-outbox",
+        "momentum-offline-snapshots",
+        "momentum-attachment-outbox",
+      ]) {
+        const status = await deleteDatabase(name);
+        (status === "blocked"
+          ? result.blockedDatabases
+          : result.legacyDatabasesCleared
+        ).push(name);
+      }
+    }
+    this.patchState({ pending: 0, bootstrapped: false, lastSyncedAt: null });
+    return result;
+  }
+
+  private async isPaused() {
+    const marker = await transaction<{ key: string; value: unknown }>(
+      ["meta"],
+      "readonly",
+      (tx) => tx.objectStore("meta").get("syncPaused"),
+    );
+    return marker?.value === true;
   }
 
   async enroll() {
@@ -643,24 +841,53 @@ export class OfflineWorkspaceClient {
       await this.mergeEnvelope(last, true);
       cursor = last.nextCursor ?? null;
     } while (cursor && last.hasMore);
-    await transaction(["bootstrap", "records", "meta"], "readwrite", (tx) => {
-      const staging = tx.objectStore("bootstrap");
-      const records = tx.objectStore("records");
-      const read = staging.getAll();
-      read.onsuccess = () => {
-        records.clear();
-        for (const value of read.result as OfflineWorkspaceRecord[])
-          records.put(value);
-        staging.clear();
-      };
-      tx.objectStore("meta").put({ key: "bootstrapped", value: true });
-      tx.objectStore("meta").delete("bootstrapInProgress");
-      if (last.epoch && last.snapshotSeq)
-        tx.objectStore("meta").put({
-          key: "feedCursor",
-          value: `${last.epoch}:${last.snapshotSeq}`,
-        });
-    });
+    await transaction(
+      ["bootstrap", "records", "outbox", "meta"],
+      "readwrite",
+      (tx) => {
+        const staging = tx.objectStore("bootstrap");
+        const records = tx.objectStore("records");
+        const stagedRead = staging.getAll();
+        const outboxRead = tx.objectStore("outbox").getAll();
+        let stagedRows: OfflineWorkspaceRecord[] | null = null;
+        let outboxRows: OfflineOutboxEntry[] | null = null;
+        const commit = () => {
+          if (!stagedRows || !outboxRows) return;
+          const byKey = new Map(
+            stagedRows.map((record) => [record.key, record]),
+          );
+          records.clear();
+          for (const value of stagedRows) records.put(value);
+          // Reapply local intents after the authoritative snapshot swap. A
+          // resync must never make a queued create/edit disappear from the UI.
+          for (const entry of outboxRows) {
+            if (entry.status === "blocked") continue;
+            const key = recordKey(entry.kind, entry.id);
+            const projected = optimisticRecord(entry, byKey.get(key) ?? null);
+            if (entry.action !== "start" || byKey.has(key)) {
+              records.put(projected);
+              byKey.set(key, projected);
+            }
+          }
+          staging.clear();
+        };
+        stagedRead.onsuccess = () => {
+          stagedRows = stagedRead.result as OfflineWorkspaceRecord[];
+          commit();
+        };
+        outboxRead.onsuccess = () => {
+          outboxRows = outboxRead.result as OfflineOutboxEntry[];
+          commit();
+        };
+        tx.objectStore("meta").put({ key: "bootstrapped", value: true });
+        tx.objectStore("meta").delete("bootstrapInProgress");
+        if (last.epoch && last.snapshotSeq)
+          tx.objectStore("meta").put({
+            key: "feedCursor",
+            value: `${last.epoch}:${last.snapshotSeq}`,
+          });
+      },
+    );
     this.patchState({ bootstrapped: true });
     return true;
   }
@@ -730,6 +957,27 @@ export class OfflineWorkspaceClient {
       dependencies: previous.dependencies,
       ...resolution,
     });
+  }
+
+  async retryMutation(entry: OfflineOutboxEntry) {
+    return this.enqueueMutation({
+      requestId: entry.requestId,
+      kind: entry.kind,
+      id: entry.id,
+      action: entry.action,
+      baseVersion: entry.baseVersion,
+      base: entry.base,
+      changes: entry.changes,
+      dependencies: entry.dependencies,
+    });
+  }
+
+  async cancelMutation(requestId: string) {
+    await transaction(["outbox", "pending"], "readwrite", (tx) => {
+      tx.objectStore("outbox").delete(requestId);
+      tx.objectStore("pending").delete(requestId);
+    });
+    await this.refreshPendingCount();
   }
 
   async listOutbox(): Promise<OfflineOutboxEntry[]> {
@@ -931,7 +1179,7 @@ export class OfflineWorkspaceClient {
     return promise;
   }
 
-  private async performSync(): Promise<OfflineSyncResult> {
+  private async performSync(resynced = false): Promise<OfflineSyncResult> {
     const empty: OfflineSyncResult = {
       applied: [],
       conflicts: [],
@@ -941,21 +1189,37 @@ export class OfflineWorkspaceClient {
       downloadedAttachments: 0,
       skipped: false,
     };
-    if (!this.state.online || !acquireLease())
+    if (!this.state.online || this.state.paused || !acquireLease())
       return { ...empty, skipped: true };
     this.patchState({ syncing: true });
     try {
-      const outbox = (await this.listOutbox()).filter(
-        (entry) => entry.status === "pending" || entry.status === "retry",
-      );
-      const appliedIds = new Set(
-        (
+      let metaRows =
+        (await transaction<{ key: string; value: unknown }[]>(
+          ["meta"],
+          "readonly",
+          (tx) => tx.objectStore("meta").getAll(),
+        )) ?? [];
+      let feedCursor = metaRows.find((row) => row.key === "feedCursor")?.value;
+      let epoch =
+        typeof feedCursor === "string" ? feedCursor.split(":", 1)[0] : "";
+      if (!epoch) {
+        await this.bootstrap();
+        metaRows =
           (await transaction<{ key: string; value: unknown }[]>(
             ["meta"],
             "readonly",
             (tx) => tx.objectStore("meta").getAll(),
-          )) ?? []
-        )
+          )) ?? [];
+        feedCursor = metaRows.find((row) => row.key === "feedCursor")?.value;
+        epoch =
+          typeof feedCursor === "string" ? feedCursor.split(":", 1)[0] : "";
+      }
+      if (!epoch) return { ...empty, skipped: true };
+      const outbox = (await this.listOutbox()).filter(
+        (entry) => entry.status === "pending" || entry.status === "retry",
+      );
+      const appliedIds = new Set(
+        metaRows
           .filter((row) => row.key.startsWith("applied:"))
           .map((row) => row.key.slice("applied:".length)),
       );
@@ -973,13 +1237,28 @@ export class OfflineWorkspaceClient {
           {
             method: "POST",
             headers: { ...this.headers(), "Content-Type": "application/json" },
-            body: JSON.stringify({ operations: eligible.map(wireOperation) }),
+            body: JSON.stringify({
+              epoch,
+              operations: eligible.map(wireOperation),
+            }),
           },
         );
-        if (!response.ok)
+        if (!response.ok) {
+          const errorBody = (await response.json().catch(() => null)) as {
+            bootstrapRequired?: unknown;
+          } | null;
+          if (
+            !resynced &&
+            (response.status === 409 || response.status === 410) &&
+            errorBody?.bootstrapRequired === true
+          ) {
+            await this.bootstrap();
+            return this.performSync(true);
+          }
           throw new Error(
             `Offline workspace mutations failed (${response.status}).`,
           );
+        }
         const body = (await response.json()) as {
           results?: OfflineMutationResult[];
         };
