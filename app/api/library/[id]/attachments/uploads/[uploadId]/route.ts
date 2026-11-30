@@ -246,15 +246,15 @@ export async function POST(
       );
     await markAttachmentUploadSession(uploadId, "publishing");
     await stageAssetBlob({
-      checksumSha256: session.checksumSha256,
-      byteSize: session.byteSize,
-      stagingName: stagingNameForChecksum(session.checksumSha256),
+      checksumSha256: session.originalChecksumSha256,
+      byteSize: session.originalByteSize,
+      stagingName: stagingNameForChecksum(session.originalChecksumSha256),
       ownerKey: CANONICAL_ASSET_OWNER,
     });
     const representation = await publishThroughManagedWriter({
       uploadId,
       bytes,
-      checksumSha256: session.checksumSha256,
+      checksumSha256: session.originalChecksumSha256,
       mediaType: session.detectedMediaType,
     });
     await markManagedImageBlobPublished(representation, CANONICAL_ASSET_OWNER);
@@ -264,8 +264,8 @@ export async function POST(
       originalReference: session.originalReference,
       sourceMediaType: session.sourceMediaType,
       detectedMediaType: session.detectedMediaType,
-      checksumSha256: session.checksumSha256,
-      byteSize: session.byteSize,
+      checksumSha256: session.originalChecksumSha256,
+      byteSize: session.originalByteSize,
       position: session.position,
       caption: session.caption,
     });
