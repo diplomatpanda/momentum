@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
   type Dispatch,
+  type KeyboardEvent,
   type ReactNode,
   type SetStateAction,
 } from "react";
@@ -363,6 +364,19 @@ function highlighted(value: string, query: string) {
   );
 }
 
+function navigateTree(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  const rows = [
+    ...document.querySelectorAll<HTMLElement>("[data-tree-focusable]"),
+  ];
+  const index = rows.indexOf(event.currentTarget);
+  const next = index + (event.key === "ArrowDown" ? 1 : -1);
+  if (rows[next]) {
+    event.preventDefault();
+    rows[next].focus();
+  }
+}
+
 function filterTree(nodes: TaskTreeNode[], query: string): TaskTreeNode[] {
   const normalized = query.trim().toLocaleLowerCase();
   if (!normalized) return nodes;
@@ -474,6 +488,9 @@ export function TaskTree({
     opener: HTMLElement;
     target?: WorkspaceParent;
   } | null>(null);
+  const [filing, setFiling] = useState<Record<string, boolean>>({});
+  const [filingParent, setFilingParent] = useState("");
+  const [filingBusy, setFilingBusy] = useState(false);
   const closeCreateForm = useCallback(() => setCreateForm(null), []);
   const focusPosition = useRef<number | null>(null);
   const weekly = useWeeklySelection();
@@ -485,6 +502,18 @@ export function TaskTree({
     const visible = hideEmpty ? withTasks(tree) : tree;
     return filterTree(visible, searchQuery);
   }, [activeTasks, areas, groups, hideEmpty, projects, searchQuery]);
+  const noProjectTaskIds = useMemo(
+    () =>
+      new Set(
+        activeTasks
+          .filter((task) => !task.projectId && !task.questGroupId)
+          .map((task) => task.id),
+      ),
+    [activeTasks],
+  );
+  const selectedFilingTasks = activeTasks.filter(
+    (task) => noProjectTaskIds.has(task.id) && filing[task.id],
+  );
 
   const searchTerm = searchQuery.trim().toLocaleLowerCase();
   const expandedOpen = searchTerm
@@ -601,6 +630,38 @@ export function TaskTree({
   const anyExpanded = nodes.some((node) => hasOpenBranch(node, expandedOpen));
   const openCreateForm = (opener: HTMLElement, target?: WorkspaceParent) =>
     setCreateForm({ opener, target });
+  const fileSelectedTasks = async () => {
+    const projectId = filingParent.trim();
+    if (!projectId || !selectedFilingTasks.length || filingBusy) return;
+    setFilingBusy(true);
+    setNotice("");
+    try {
+      for (const task of selectedFilingTasks) {
+        const response = await fetch(`/api/tasks/${task.id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ version: task.version, projectId }),
+        });
+        const body = await response.json().catch(() => null);
+        if (!response.ok || !body?.task)
+          throw new Error(body?.error ?? "Some tasks could not be filed.");
+      }
+      setFiling({});
+      setFilingParent("");
+      setNotice(
+        `Filed ${selectedFilingTasks.length} task${selectedFilingTasks.length === 1 ? "" : "s"}.`,
+      );
+      router.refresh();
+    } catch (failure) {
+      setNotice(
+        failure instanceof Error
+          ? failure.message
+          : "Some tasks could not be filed.",
+      );
+    } finally {
+      setFilingBusy(false);
+    }
+  };
   const archive = async (task: Quest) => {
     focusPosition.current = [
       ...document.querySelectorAll<HTMLElement>("[data-task-row]"),
@@ -800,6 +861,11 @@ export function TaskTree({
                 weekly={weekly}
                 searchQuery={searchQuery}
                 expandBranchToTasks={expandBranchToTasks}
+                selectableTaskIds={noProjectTaskIds}
+                selectedTaskIds={filing}
+                onSelectTask={(id, checked) =>
+                  setFiling((current) => ({ ...current, [id]: checked }))
+                }
               />
             ))}
           </div>
@@ -812,6 +878,45 @@ export function TaskTree({
                 : "Create a task when you’re ready."}
             </p>
           </div>
+        )}
+        {selectedFilingTasks.length > 0 && (
+          <section
+            className="task-tree-bulk-file"
+            aria-labelledby="bulk-file-title"
+          >
+            <h2 id="bulk-file-title">File selected tasks</h2>
+            <p>
+              {selectedFilingTasks.length} direct No project task
+              {selectedFilingTasks.length === 1 ? "" : "s"} selected.
+            </p>
+            <label>
+              Parent project
+              <select
+                value={filingParent}
+                onChange={(event) => setFilingParent(event.currentTarget.value)}
+              >
+                <option value="">Choose a project</option>
+                {projects
+                  .filter(
+                    (project) =>
+                      project.state !== "archived" && project.state !== "done",
+                  )
+                  .map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="primary-button"
+              disabled={!filingParent || filingBusy}
+              onClick={() => void fileSelectedTasks()}
+            >
+              {filingBusy ? "Filing…" : "File selected tasks"}
+            </button>
+          </section>
         )}
         {(remoteArchivedTasks !== null || archivedTasks === undefined) && (
           <details
@@ -870,6 +975,9 @@ function TreeNode({
   weekly,
   searchQuery,
   expandBranchToTasks,
+  selectableTaskIds,
+  selectedTaskIds,
+  onSelectTask,
 }: {
   node: TaskTreeNode;
   open: Record<string, boolean>;
@@ -881,6 +989,9 @@ function TreeNode({
   weekly: ReturnType<typeof useWeeklySelection>;
   searchQuery: string;
   expandBranchToTasks: (branch: Branch) => void;
+  selectableTaskIds: Set<string>;
+  selectedTaskIds: Record<string, boolean>;
+  onSelectTask: (id: string, checked: boolean) => void;
 }) {
   if (node.kind === "task") {
     const task = node.task;
@@ -891,9 +1002,20 @@ function TreeNode({
     return (
       <div className="task-tree-task">
         <div className="task-tree-row task-tree-task-row">
+          {selectableTaskIds.has(task.id) && (
+            <input
+              type="checkbox"
+              aria-label={`Select ${task.title} for filing`}
+              checked={Boolean(selectedTaskIds[task.id])}
+              onChange={(event) =>
+                onSelectTask(task.id, event.currentTarget.checked)
+              }
+            />
+          )}
           <button
             type="button"
             className="task-tree-toggle task-tree-task-toggle"
+            data-tree-focusable
             data-task-row={task.id}
             aria-expanded={expanded}
             aria-controls={`task-details-${task.id}`}
@@ -903,6 +1025,7 @@ function TreeNode({
                 [taskKey(task.id)]: !expanded,
               }))
             }
+            onKeyDown={navigateTree}
           >
             {expanded ? (
               <ChevronDown size={17} aria-hidden="true" />
@@ -999,10 +1122,21 @@ function TreeNode({
         <button
           type="button"
           className="task-tree-toggle"
+          data-tree-focusable
           data-tree-toggle={node.id}
           aria-expanded={expanded}
           aria-controls={`${key}-children`}
           onClick={() => toggle(node)}
+          onKeyDown={(event) => {
+            navigateTree(event);
+            if (event.key === "ArrowRight" && !expanded) {
+              event.preventDefault();
+              toggle(node);
+            } else if (event.key === "ArrowLeft" && expanded) {
+              event.preventDefault();
+              toggle(node);
+            }
+          }}
         >
           {expanded ? (
             <ChevronDown size={18} aria-hidden="true" />
@@ -1070,6 +1204,9 @@ function TreeNode({
                 weekly={weekly}
                 searchQuery={searchQuery}
                 expandBranchToTasks={expandBranchToTasks}
+                selectableTaskIds={selectableTaskIds}
+                selectedTaskIds={selectedTaskIds}
+                onSelectTask={onSelectTask}
               />
             ))
           ) : (

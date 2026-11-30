@@ -1383,6 +1383,21 @@ ul.task-tree-list,
   white-space: nowrap;
 }
 
+.task-tree-bulk-file {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.task-tree-bulk-file h2,
+.task-tree-bulk-file p {
+  margin: 0;
+}
+
 .task-tree-task-title mark {
   color: inherit;
   background: color-mix(in srgb, var(--gold) 35%, transparent);
