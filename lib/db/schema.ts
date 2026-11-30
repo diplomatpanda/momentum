@@ -353,6 +353,9 @@ export const attachmentUploadSessions = pgTable(
     detectedMediaType: text("detected_media_type").notNull(),
     checksumSha256: text("checksum_sha256").notNull(),
     byteSize: bigint("byte_size", { mode: "number" }).notNull(),
+    originalChecksumSha256: text("original_checksum_sha256"),
+    originalByteSize: bigint("original_byte_size", { mode: "number" }),
+    wireEncoding: text("wire_encoding").notNull().default("identity"),
     position: integer("position").notNull(),
     caption: text("caption"),
     receivedBytes: bigint("received_bytes", { mode: "number" })
