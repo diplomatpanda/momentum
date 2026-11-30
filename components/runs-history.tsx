@@ -204,7 +204,7 @@ export function RunsHistory({ data }: { data: RunHistoryResult }) {
           returnQuery={pageHref(data, data.page).split("?")[1]}
         />
       )}
-      {data.page * data.pageSize < data.total && (
+      {data.hasOlder && (
         <Link
           className="secondary-button runs-next"
           href={pageHref(data, data.page + 1)}
@@ -235,19 +235,7 @@ function RunRecords({
       </div>
     );
   }
-  const parents = new Map(records.map((run) => [run.id, run.previousRunId]));
-  const groups = new Map<string, RunHistoryRecord[]>();
-  for (const run of records) {
-    let root = run.id;
-    const seen = new Set<string>();
-    while (parents.get(root) && !seen.has(root)) {
-      seen.add(root);
-      root = parents.get(root)!;
-    }
-    const members = groups.get(root) ?? [];
-    members.push(run);
-    groups.set(root, members);
-  }
+  const groups = Map.groupBy(records, (run) => run.rootId);
   const row = (run: RunHistoryRecord) => (
     <>
       <div className="runs-record-main">

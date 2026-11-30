@@ -23,6 +23,7 @@ export type RunHistoryRecord = {
   runKind: "quest" | "library_enrichment" | "assistant_guide";
   targetId: string;
   targetTitle: string;
+  rootId: string;
   targetHref: string;
   agentId: string;
   agentName: string;
@@ -44,6 +45,7 @@ export type RunHistoryResult = {
   total: number;
   page: number;
   pageSize: number;
+  hasOlder: boolean;
   lane: RunHistoryLane;
   filters: Pick<
     RunHistoryFilters,
@@ -78,6 +80,7 @@ function rowToRecord(row: Row): RunHistoryRecord {
   );
   return {
     id: String(row.id),
+    rootId: String(row.root_id ?? row.id),
     runKind,
     targetId,
     targetTitle: String(row.target_title ?? "Untitled run"),
@@ -144,8 +147,7 @@ export async function getRunHistory(
   `;
   const where = sql`${countsWhere} ${laneWhere(sql, lane)}`;
   const offset = (page - 1) * PAGE_SIZE;
-  const [rows, countRows, agentRows] = await Promise.all([
-    sql`
+  const matches = sql`
       SELECT r.id,r.run_kind,r.quest_id,r.content_item_id,r.assistant_request_id,r.agent_id,a.name AS agent_name,
              r.adapter_id,r.model,r.status,r.review_state,r.scope,r.previous_run_id,
              r.created_at,r.started_at,r.finished_at,
@@ -156,9 +158,23 @@ export async function getRunHistory(
       LEFT JOIN content_items c ON c.id=r.content_item_id
       LEFT JOIN assistant_requests ar ON ar.id=r.assistant_request_id
       ${where}
-      ORDER BY r.created_at DESC,r.id DESC
-      LIMIT ${PAGE_SIZE} OFFSET ${offset}
-    `,
+`;
+  const pageRows =
+    lane === "review"
+      ? sql`${matches} ORDER BY r.created_at DESC,r.id DESC LIMIT ${PAGE_SIZE} OFFSET ${offset}`
+      : sql`
+    WITH RECURSIVE lineage(id,root_id) AS (
+      SELECT id,id FROM agent_runs WHERE owner_key='local' AND previous_run_id IS NULL
+      UNION ALL SELECT r.id,p.root_id FROM agent_runs r JOIN lineage p ON p.id=r.previous_run_id WHERE r.owner_key='local'
+    ), matches AS (${matches}), grouped AS (
+      SELECT m.*,COALESCE(l.root_id,m.id) AS root_id FROM matches m LEFT JOIN lineage l ON l.id=m.id
+    ), page_roots AS (
+      SELECT root_id,MAX(created_at) AS newest,COUNT(*) OVER() AS group_count FROM grouped
+      GROUP BY root_id ORDER BY newest DESC,root_id DESC LIMIT ${PAGE_SIZE} OFFSET ${offset}
+    ) SELECT g.*,p.group_count FROM page_roots p JOIN grouped g ON g.root_id=p.root_id
+      ORDER BY p.newest DESC,p.root_id DESC,g.created_at DESC,g.id DESC`;
+  const [rows, countRows, agentRows] = await Promise.all([
+    pageRows,
     sql`
       SELECT COUNT(*)::int AS history,
         (COUNT(*) FILTER (WHERE r.status='completed' AND r.review_state='pending'))::int AS review
@@ -180,6 +196,13 @@ export async function getRunHistory(
     total: Number(countRows[0]?.[lane] ?? 0),
     page,
     pageSize: PAGE_SIZE,
+    hasOlder:
+      page * PAGE_SIZE <
+      Number(
+        lane === "history"
+          ? (rows[0]?.group_count ?? 0)
+          : (countRows[0]?.review ?? 0),
+      ),
     lane,
     filters: {
       query: filters.query,

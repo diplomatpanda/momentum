@@ -168,6 +168,13 @@ test("keeps review results and pagination stable across the legacy status query"
         VALUES(${runId},${agentId},${crypto.randomUUID()},'draft','completed','{}','opencode-go',
         'opencode-go/deepseek-v4.1-flash','library_enrichment',${itemId},'pending',now())`;
     }
+    const history = "/runs?lane=history&agentId=" + agentId;
+    await sql`UPDATE agent_runs SET previous_run_id=${runIds[0]} WHERE id=${runIds[25]}`;
+    await page.goto(history);
+    await expect(
+      page.getByText("Earlier attempts (1)", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Older runs" })).toHaveCount(0);
     const agentFilter = `agentId=${agentId}`;
     const cleanPath = `/runs?lane=review&${agentFilter}&harnessId=opencode-go`;
     const legacyPath = `/runs?lane=review&status=completed&${agentFilter}&harnessId=opencode-go`;
