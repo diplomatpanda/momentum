@@ -33,7 +33,7 @@ import {
 import { ProjectResume } from "./project-resume";
 import { OfflineSnapshotControls } from "./offline-snapshot-controls";
 import { QuestGroupForm, QuestGroupList } from "./quest-groups";
-import { requestId } from "./camp";
+import { requestId, useCamp } from "./camp";
 import { WorkspaceTemplates } from "./workspace-templates";
 import { SourceQuestForm, type SourceQuestItem } from "./source-quest-form";
 import { WeeklyAddButton } from "./weekly-add-button";
@@ -180,9 +180,11 @@ export function TasksWorkspace({
   const treeTasks = availableTasks.filter((task) =>
     matchesProject(taskTreeProject(task)),
   );
-  const archivedTasks = (workspace.archivedTasks ?? []).filter((task) =>
-    matchesProject(taskTreeProject(task)),
-  );
+  const archivedTasks = workspace.archivedTasks
+    ? workspace.archivedTasks.filter((task) =>
+        matchesProject(taskTreeProject(task)),
+      )
+    : undefined;
   const selectedProject = active.find((project) => project.id === selected);
   const areas = workspace.areas ?? [];
   return (
@@ -227,40 +229,43 @@ export function TasksWorkspace({
           <label className="task-project-picker">
             <span className="sr-only">Project filter</span>
             <input
-            type="search"
-            aria-label="Project filter"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-controls="task-project-filter-options"
-            aria-expanded="false"
-            list="task-project-filter-options"
-            placeholder="All projects"
-            value={projectFilterInput}
-            onChange={(event) => {
-              const value = event.currentTarget.value;
-              setProjectFilterInput(value);
-              const normalized = value.trim().toLocaleLowerCase();
-              if (!normalized || normalized === "all projects") {
-                setSelected("");
-                return;
-              }
-              if (normalized === "no project") {
-                setSelected("standalone");
-                return;
-              }
-              const match = active.find(
-                (project) =>
-                  projectPickerLabel(project, active).toLocaleLowerCase() ===
-                  normalized,
-              );
-              setSelected(match?.id ?? "");
-            }}
+              type="search"
+              aria-label="Project filter"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-controls="task-project-filter-options"
+              aria-expanded="false"
+              list="task-project-filter-options"
+              placeholder="All projects"
+              value={projectFilterInput}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setProjectFilterInput(value);
+                const normalized = value.trim().toLocaleLowerCase();
+                if (!normalized || normalized === "all projects") {
+                  setSelected("");
+                  return;
+                }
+                if (normalized === "no project") {
+                  setSelected("standalone");
+                  return;
+                }
+                const match = active.find(
+                  (project) =>
+                    projectPickerLabel(project, active).toLocaleLowerCase() ===
+                    normalized,
+                );
+                setSelected(match?.id ?? "");
+              }}
             />
             <datalist id="task-project-filter-options">
               <option value="All projects" />
               <option value="No project" />
               {active.map((project) => (
-                <option key={project.id} value={projectPickerLabel(project, active)} />
+                <option
+                  key={project.id}
+                  value={projectPickerLabel(project, active)}
+                />
               ))}
             </datalist>
           </label>
@@ -299,6 +304,7 @@ export function TasksWorkspace({
           opener={form.opener}
           submitLabel="Create project"
           repeatable
+          pendingIntentKey="workspace-project"
           onSingleCreated={({ href }) => href && router.push(href)}
           onSubmit={async (values, requestId) => {
             const { project } = await workspaceWrite("/api/projects", "POST", {
@@ -398,9 +404,11 @@ function QuestViews({
   );
 
   const visibleQuests = readyOnly
-    ? quests.filter((quest) =>
-        (quest.status === "ready" || quest.status === "in_progress") &&
-        !quest.blockedReason && !quest.prerequisiteBlocked,
+    ? quests.filter(
+        (quest) =>
+          (quest.status === "ready" || quest.status === "in_progress") &&
+          !quest.blockedReason &&
+          !quest.prerequisiteBlocked,
       )
     : quests;
   const content = !visibleQuests.length ? (
@@ -443,7 +451,11 @@ function QuestViews({
       <div className="workspace-toolbar">
         {controls}
         <label className="workspace-inline-toggle">
-          <input type="checkbox" checked={readyOnly} onChange={(event) => setReadyOnly(event.currentTarget.checked)} />
+          <input
+            type="checkbox"
+            checked={readyOnly}
+            onChange={(event) => setReadyOnly(event.currentTarget.checked)}
+          />
           Ready to start
         </label>
       </div>
@@ -615,6 +627,7 @@ function QuestForm({
       onClose={onClose}
       submitLabel={quest ? "Save task" : "Create task"}
       repeatable={!quest}
+      pendingIntentKey={!quest ? "workspace-task" : undefined}
       onSingleCreated={({ href }) => href && router.push(href)}
       onSubmit={async (values, requestId) => {
         const estimate = field(values, "estimateMinutes");
@@ -738,6 +751,7 @@ export function ProjectPage({
   const closeProject = useCallback(() => setEdit(null), []);
   const closeQuest = useCallback(() => setQuest(null), []);
   const mutation = useWorkspaceWrite();
+  const { openSearch } = useCamp();
   return (
     <div className="workspace-shell">
       <Link href="/tasks">All tasks</Link>
@@ -787,6 +801,15 @@ export function ProjectPage({
           <button
             type="button"
             className="secondary-button"
+            onClick={() =>
+              openSearch({ projectId: project.id, projectName: project.name })
+            }
+          >
+            Search within this project
+          </button>
+          <button
+            type="button"
+            className="secondary-button"
             disabled={mutation.pending}
             onClick={() =>
               void mutation.save(async () => {
@@ -820,16 +843,29 @@ export function ProjectPage({
         </p>
       </section>
       <ProjectResume view={view} />
-      <section className="workspace-panel project-next-actions" aria-labelledby="project-next-heading">
+      <section
+        className="workspace-panel project-next-actions"
+        aria-labelledby="project-next-heading"
+      >
         <h2 id="project-next-heading">Next actions</h2>
         <div className="workspace-next-grid">
           {milestones.find((milestone) => !milestone.completedAt) && (
-            <Link href={`#milestone-${milestones.find((milestone) => !milestone.completedAt)!.id}`}>
-              Next milestone: {milestones.find((milestone) => !milestone.completedAt)!.title}
+            <Link
+              href={`#milestone-${milestones.find((milestone) => !milestone.completedAt)!.id}`}
+            >
+              Next milestone:{" "}
+              {milestones.find((milestone) => !milestone.completedAt)!.title}
             </Link>
           )}
-          {view.nextQuest && <Link href={`/tasks/${view.nextQuest.id}`}>Next task: {view.nextQuest.title}</Link>}
-          {!view.nextQuest && !milestones.find((milestone) => !milestone.completedAt) && <span>No unfinished next action.</span>}
+          {view.nextQuest && (
+            <Link href={`/tasks/${view.nextQuest.id}`}>
+              Next task: {view.nextQuest.title}
+            </Link>
+          )}
+          {!view.nextQuest &&
+            !milestones.find((milestone) => !milestone.completedAt) && (
+              <span>No unfinished next action.</span>
+            )}
         </div>
       </section>
       <nav className="workspace-section-links" aria-label="Project sections">
@@ -918,7 +954,11 @@ export function ProjectPage({
             </button>
           )}
         </div>
-        <QuestViews quests={quests} projects={[project]} milestones={milestones} />
+        <QuestViews
+          quests={quests}
+          projects={[project]}
+          milestones={milestones}
+        />
       </section>
       <section
         className="workspace-panel"
@@ -1090,7 +1130,7 @@ function MilestonePanel({
                 type="button"
                 onClick={(event) => {
                   setDraftTitle(milestone.title);
-                  setEdit({ milestone, opener: event.currentTarget })
+                  setEdit({ milestone, opener: event.currentTarget });
                 }}
               >
                 Edit<span className="sr-only"> {milestone.title}</span>
@@ -1135,9 +1175,21 @@ function MilestonePanel({
           }}
         >
           <p className="workspace-form-note">
-            Position preview: {current ? `before ${milestones.find((item) => item.position > current.position)?.title ?? "the end"}` : `after ${milestones.at(-1)?.title ?? "the project start"}`}.
-            {current && ` ${quests.filter((quest) => quest.milestoneId === current.id).length} linked task${quests.filter((quest) => quest.milestoneId === current.id).length === 1 ? "" : "s"} will keep this milestone.`}
-            {draftTitle.trim() && milestones.some((item) => item.id !== current?.id && item.title.toLocaleLowerCase() === draftTitle.trim().toLocaleLowerCase()) && " Another milestone in this project has this title."}
+            Position preview:{" "}
+            {current
+              ? `before ${milestones.find((item) => item.position > current.position)?.title ?? "the end"}`
+              : `after ${milestones.at(-1)?.title ?? "the project start"}`}
+            .
+            {current &&
+              ` ${quests.filter((quest) => quest.milestoneId === current.id).length} linked task${quests.filter((quest) => quest.milestoneId === current.id).length === 1 ? "" : "s"} will keep this milestone.`}
+            {draftTitle.trim() &&
+              milestones.some(
+                (item) =>
+                  item.id !== current?.id &&
+                  item.title.toLocaleLowerCase() ===
+                    draftTitle.trim().toLocaleLowerCase(),
+              ) &&
+              " Another milestone in this project has this title."}
           </p>
           <label>
             Milestone title
@@ -1479,18 +1531,25 @@ function TaskDependencySummary({ quest }: { quest: Quest }) {
     (item) => item.prerequisiteStatus !== "done" && !item.prerequisiteArchived,
   );
   return (
-    <section className="workspace-panel" aria-labelledby="task-dependency-summary">
+    <section
+      className="workspace-panel"
+      aria-labelledby="task-dependency-summary"
+    >
       <h2 id="task-dependency-summary">Dependency summary</h2>
       {unresolved ? (
         <p className="workspace-blocker">
-          First unresolved prerequisite: <Link href={`/tasks/${unresolved.prerequisiteQuestId}`}>{unresolved.prerequisiteTitle}</Link>
+          First unresolved prerequisite:{" "}
+          <Link href={`/tasks/${unresolved.prerequisiteQuestId}`}>
+            {unresolved.prerequisiteTitle}
+          </Link>
         </p>
       ) : (
         <p>No unresolved prerequisites.</p>
       )}
       <h3>What this unblocks</h3>
       <p className="workspace-subtitle">
-        Dependent tasks appear here when they are linked to this task. Completing this task will make any waiting dependents actionable.
+        Dependent tasks appear here when they are linked to this task.
+        Completing this task will make any waiting dependents actionable.
       </p>
     </section>
   );

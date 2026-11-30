@@ -5,6 +5,7 @@ import {
 } from "../../../lib/search";
 import { normalizeTags, TagValidationError } from "../../../lib/tags";
 import { withServerTiming } from "../../../lib/server-timing";
+import { isItemId } from "../../../lib/db/http";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,12 @@ async function search(request: Request) {
       );
   }
   const includeArchived = params.get("includeArchived") === "true";
+  const projectId = params.get("projectId") ?? undefined;
+  if (projectId && !isItemId(projectId))
+    return Response.json(
+      { error: "Project scope is invalid." },
+      { status: 400 },
+    );
   const workspaceType =
     type === "project" || type === "quest" || type === "task";
   const [library, workspace] = await Promise.allSettled([
@@ -54,7 +61,7 @@ async function search(request: Request) {
       ? searchLibrary({ query, type, tag, includeArchived })
       : { library: [], limited: false },
     (workspaceType || type === "all") && query && !tag
-      ? searchWorkspace({ query, type, includeArchived })
+      ? searchWorkspace({ query, type, includeArchived, projectId })
       : { projects: [], quests: [], tasks: [] },
   ]);
   return Response.json(

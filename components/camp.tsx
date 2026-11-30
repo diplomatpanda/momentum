@@ -145,7 +145,7 @@ type CampContextValue = {
   syncQueuedCaptures: () => Promise<CaptureOutboxSyncResult>;
   persistCapture: (text: string, context?: string) => Capture;
   openCapture: () => void;
-  openSearch: () => void;
+  openSearch: (scope?: { projectId: string; projectName: string }) => void;
   showRecord: (kind: RecordKind, id: string) => void;
   openWorkshop: () => void;
   openCompanionWorkshop: (agentId: string, agentName: string) => void;
@@ -183,7 +183,11 @@ type CaptureOverlay = {
 
 type Overlay =
   | CaptureOverlay
-  | { type: "search"; restore?: SearchReturn }
+  | {
+      type: "search";
+      restore?: SearchReturn;
+      projectScope?: { id: string; name: string };
+    }
   | { type: "workshop"; agentId?: string; agentName?: string }
   | { type: "record"; kind: RecordKind; id: string };
 
@@ -368,7 +372,13 @@ export function CampProvider({
         return capture;
       },
       openCapture: () => openOverlay({ type: "capture" }),
-      openSearch: () => openOverlay({ type: "search" }),
+      openSearch: (scope) =>
+        openOverlay({
+          type: "search",
+          projectScope: scope
+            ? { id: scope.projectId, name: scope.projectName }
+            : undefined,
+        }),
       showRecord: (kind, id) => openOverlay({ type: "record", kind, id }),
       openWorkshop: () => openOverlay({ type: "workshop" }),
       openCompanionWorkshop: (agentId, agentName) =>
@@ -461,6 +471,7 @@ function OverlayLayer({
           onClose={onClose}
           captures={captures}
           restore={overlay.restore}
+          projectScope={overlay.projectScope}
         />
       )}
       {overlay?.type === "workshop" && (
@@ -698,6 +709,7 @@ type SearchResult = {
   updatedAt?: string;
   tags?: string[];
   searchSnippet?: string;
+  parentPath?: string;
 };
 type PeopleOption = { id: string; displayName: string };
 type PeopleSearchResult = PeopleOption & {
@@ -731,6 +743,7 @@ function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
     label: row.title,
     meta: `Project · ${workspaceStatus(row.status)}`,
     searchSnippet: row.searchSnippet,
+    parentPath: row.parentPath,
   }));
   const tasks = (payload.tasks ?? []).map((row) => ({
     id: row.id,
@@ -738,6 +751,7 @@ function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
     label: row.title,
     meta: `Task · ${workspaceStatus(row.status)}`,
     searchSnippet: row.searchSnippet,
+    parentPath: row.parentPath,
   }));
   const quests = payload.quests.map((row) => ({
     id: row.id,
@@ -745,6 +759,7 @@ function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
     label: row.title,
     meta: `Quest · ${workspaceStatus(row.status)}`,
     searchSnippet: row.searchSnippet,
+    parentPath: row.parentPath,
   }));
   return [...library, ...projects, ...tasks, ...quests];
 }
@@ -778,6 +793,7 @@ function SearchResultRow({
   selected?: boolean;
   onNavigate: (row: string, element: HTMLAnchorElement) => void;
 }) {
+  const [showContext, setShowContext] = useState(false);
   const content = (
     <>
       <span>
@@ -794,15 +810,11 @@ function SearchResultRow({
             <HighlightedSearchText text={result.source} query={query} />
           </small>
         )}
-        {result.searchSnippet &&
-          !literalSearchMatch(query).test(result.label) && (
-            <small className="search-result-excerpt">
-              <HighlightedSearchText
-                text={result.searchSnippet}
-                query={query}
-              />
-            </small>
-          )}
+        {result.parentPath && (
+          <small className="search-result-path">
+            Path: {result.parentPath}
+          </small>
+        )}
         {result.tags?.length ? (
           <small className="search-result-tags">
             {result.tags.map((tag) => `#${tag}`).join("  ")}
@@ -821,19 +833,42 @@ function SearchResultRow({
           ? "/tasks"
           : "/library";
   return (
-    <Link
-      href={`${prefix}/${encodeURIComponent(result.id)}`}
-      className="search-result"
-      aria-current={selected ? "true" : undefined}
-      data-search-record={`${result.kind}-${result.id}`}
-      onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-          return;
-        onNavigate(`${result.kind}-${result.id}`, event.currentTarget);
-      }}
-    >
-      {content}
-    </Link>
+    <div className="search-result-wrap">
+      <Link
+        href={`${prefix}/${encodeURIComponent(result.id)}`}
+        className="search-result"
+        aria-current={selected ? "true" : undefined}
+        data-search-record={`${result.kind}-${result.id}`}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+            return;
+          onNavigate(`${result.kind}-${result.id}`, event.currentTarget);
+        }}
+      >
+        {content}
+      </Link>
+      {result.searchSnippet &&
+        !literalSearchMatch(query).test(result.label) && (
+          <div className="search-result-context">
+            <button
+              type="button"
+              className="link-button"
+              aria-expanded={showContext}
+              onClick={() => setShowContext((value) => !value)}
+            >
+              {showContext ? "Hide context" : "Show context"}
+            </button>
+            {showContext && (
+              <small className="search-result-excerpt">
+                <HighlightedSearchText
+                  text={result.searchSnippet}
+                  query={query}
+                />
+              </small>
+            )}
+          </div>
+        )}
+    </div>
   );
 }
 
@@ -955,11 +990,13 @@ function SearchDialog({
   captures,
   opener,
   restore,
+  projectScope,
 }: {
   onClose: () => void;
   captures: Capture[];
   opener: HTMLElement | null;
   restore?: SearchReturn;
+  projectScope?: { id: string; name: string };
 }) {
   const { showRecord, gallery } = useCamp();
   const fixtureData = useFixtureData();
@@ -1045,6 +1082,7 @@ function SearchDialog({
     filter,
     tagFilter,
     includeArchived,
+    projectScope?.id,
     retry,
   ]);
   const restoreRow = useRef(restore);
@@ -1067,6 +1105,7 @@ function SearchDialog({
   const pageFailed = pageFailure === searchKey;
   const loadingCards =
     searchScope === "workspace" &&
+    !projectScope &&
     desiredPages > (cards?.pages ?? 0) &&
     (!cards || cards.nextCursor !== null) &&
     !pageFailed;
@@ -1126,6 +1165,7 @@ function SearchDialog({
       if (term) params.set("q", term);
       params.set("type", filter);
       if (tagFilter) params.set("tag", tagFilter);
+      if (projectScope?.id) params.set("projectId", projectScope.id);
       if (includeArchived) params.set("includeArchived", "true");
       void fetch(`/api/search?${params}`, {
         cache: "no-store",
@@ -1171,6 +1211,7 @@ function SearchDialog({
     gallery,
     hasCriteria,
     includeArchived,
+    projectScope?.id,
     searchKey,
     searchScope,
     tagFilter,
@@ -1270,16 +1311,33 @@ function SearchDialog({
       results: normalResults.filter((result) => result.kind === "quest"),
     },
   ].filter((group) => group.results.length);
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (!event.altKey || !/^[1-4]$/.test(event.key)) return;
+      const group = groups[Number(event.key) - 1];
+      if (!group) return;
+      event.preventDefault();
+      const dialog = scopeInput.current?.closest("dialog");
+      const first = dialog?.querySelector<HTMLAnchorElement>(
+        `[data-search-record^="${group.kind}-"]`,
+      );
+      if (!first) return;
+      setSelectedRow(first.dataset.searchRecord);
+      first.focus();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [groups]);
   const searchError =
     page?.error ??
     (page?.libraryUnavailable && page.workspaceUnavailable
       ? "Search is temporarily unavailable."
-      : page?.libraryUnavailable
-        ? "Library search is temporarily unavailable."
-        : page?.workspaceUnavailable
-          ? "Workspace search is temporarily unavailable."
-          : null);
+      : null);
   const retrySearch = () => setRetry((value) => value + 1);
+  const unavailableGroups = [
+    page?.libraryUnavailable ? "Library" : null,
+    page?.workspaceUnavailable ? "Workspace" : null,
+  ].filter((value): value is string => Boolean(value));
   const clearPeopleResult = () => {
     peopleSearchSequence.current += 1;
     setPeopleResult(null);
@@ -1617,17 +1675,15 @@ function SearchDialog({
                     }}
                   />
                 </div>
-                <Link
-                  className="link-button search-source-link"
-                  href={
-                    term
-                      ? `/library/vault?q=${encodeURIComponent(term)}`
-                      : "/library/vault"
-                  }
-                  onClick={closeSearch}
-                >
-                  Search Obsidian originals
-                </Link>
+                {projectScope && (
+                  <p className="search-scope-note" role="status">
+                    Searching within project:{" "}
+                    <strong>{projectScope.name}</strong>
+                  </p>
+                )}
+                <p className="search-keyboard-hint">
+                  Alt+1–4 jumps to Library, Projects, Tasks, or Quests.
+                </p>
                 <details
                   className="search-filters-disclosure"
                   open={filtersOpen}
@@ -1740,6 +1796,22 @@ function SearchDialog({
                       </button>
                     </div>
                   )}
+                  {unavailableGroups.map((label) => (
+                    <section
+                      className="search-group search-group-unavailable"
+                      key={`${label}-unavailable`}
+                    >
+                      <h3>{label}</h3>
+                      <p role="status">{label} results could not be loaded.</p>
+                      <button
+                        type="button"
+                        className="button button-ghost"
+                        onClick={retrySearch}
+                      >
+                        Retry {label}
+                      </button>
+                    </section>
+                  ))}
                   {!isSearching && groups.length
                     ? groups.map((group) => (
                         <section
@@ -1835,7 +1907,6 @@ const utilitySections = new Map([
   ["/collections", "Collections"],
   ["/quests/recurrence", "Tasks / Recurrence"],
   ["/library/memories", "Library / Memories"],
-  ["/library/vault", "Library / Originals"],
   ["/library/relations", "Library / Unresolved note links"],
 ]);
 
@@ -1846,7 +1917,6 @@ const detailSections = [
   ["/tasks/", "Task"],
   ["/quests/areas/", "Project area"],
   ["/quests/", "Quest"],
-  ["/library/vault/", "Library / Original detail"],
   ["/library/relations/", "Library / Note relation"],
   ["/library/", "Library / Saved item"],
   ["/crew/", "Crew / Companion"],
@@ -2109,7 +2179,73 @@ function MoreMenu({
   onSearch: () => void;
   onWorkshop: () => void;
 }) {
-  if (!open) return null;
+  return open ? (
+    <Destinations
+      id={id}
+      mobile={mobile}
+      counts={counts}
+      crewActive={crewActive}
+      reviewActive={reviewActive}
+      runsActive={runsActive}
+      onClose={onClose}
+      onSearch={onSearch}
+      onWorkshop={onWorkshop}
+    />
+  ) : null;
+}
+
+const destinations = [
+  ["Find and capture", "Search", "search", "find"],
+  ["Find and capture", "Scratch", "/scratch", "inbox captures"],
+  ["Find and capture", "Offline copies", "/offline", "pins downloads"],
+  ["Crew and review", "Crew", "/crew", "agents companions"],
+  ["Crew and review", "Workshop", "workshop", "permissions capabilities"],
+  ["Crew and review", "Runs", "/runs", "agent drafts history"],
+  ["Crew and review", "Review queue", "/movement/review", "imported records"],
+  ["Plan and focus", "Weekly closeout", "/weekly-closeout", "carry over"],
+  ["Plan and focus", "Work session", "/work-session", "focus timer"],
+  ["Plan and focus", "Getting started", "/getting-started", "onboarding"],
+  ["Review and share", "Activity", "/activity", "ledger history"],
+  ["Review and share", "Project handoff", "/handoff", "packet"],
+  ["Review and share", "Source impact", "/source-impact", "evidence"],
+  ["Review and share", "Assignment outcomes", "/outcomes", "scorecard"],
+  ["Review and share", "Review digest", "/review-digest", "waiting"],
+  ["Workspace", "Recovery", "/recovery", "backup restore"],
+  ["Workspace", "Presentation", "/presentation", "private sharing"],
+] as const;
+function Destinations({
+  id,
+  counts,
+  crewActive,
+  reviewActive,
+  runsActive,
+  onClose,
+  onSearch,
+  onWorkshop,
+}: Omit<Parameters<typeof MoreMenu>[0], "open">) {
+  const [term, setTerm] = useState("");
+  const [pinned, setPinned] = useState(() => {
+    try {
+      return window.localStorage.getItem("momentum.more.pinned") || "";
+    } catch {
+      return "";
+    }
+  });
+  function pin(value: string) {
+    setPinned(value);
+    try {
+      if (value) window.localStorage.setItem("momentum.more.pinned", value);
+      else window.localStorage.removeItem("momentum.more.pinned");
+    } catch {}
+  }
+  const filtered = destinations.filter((entry) =>
+    entry.join(" ").toLowerCase().includes(term.trim().toLowerCase()),
+  );
+  const groups = [
+    ...new Set(
+      filtered.map((entry) => (entry[2] === pinned ? "Pinned" : entry[0])),
+    ),
+  ].sort((a, b) => Number(b === "Pinned") - Number(a === "Pinned"));
   return (
     <div
       id={id}
@@ -2117,57 +2253,77 @@ function MoreMenu({
       role="group"
       aria-label="More destinations"
     >
-      <Link
-        href="/movement/review"
-        aria-current={reviewActive ? "page" : undefined}
-        onClick={onClose}
-      >
-        Review queue
-        <NavigationCount count={counts.pendingReview} label="pending" />
-      </Link>
-      <button
-        type="button"
-        onClick={() => {
-          onClose();
-          onSearch();
-        }}
-      >
-        Search
-      </button>
-      <Link
-        href="/crew"
-        aria-current={crewActive ? "page" : undefined}
-        onClick={onClose}
-      >
-        Crew
-      </Link>
-      <Link
-        href="/runs"
-        aria-current={runsActive ? "page" : undefined}
-        onClick={onClose}
-      >
-        Runs
-        <NavigationCount
-          count={counts.runsAwaitingReview}
-          label="awaiting review"
-        />
-      </Link>
-      {!mobile && (
-        <button
-          type="button"
-          onClick={() => {
-            onClose();
-            onWorkshop();
-          }}
-        >
-          Workshop
-        </button>
-      )}
-      {!mobile && (
-        <a href="/offline" onClick={onClose}>
-          Offline work
-        </a>
-      )}
+      <input
+        type="search"
+        aria-label="Find a destination"
+        placeholder="Find a destination"
+        value={term}
+        onChange={(event) => setTerm(event.target.value)}
+      />
+      {groups.map((group) => (
+        <section aria-label={group} key={group}>
+          <h3>{group}</h3>
+          {filtered
+            .filter(
+              (entry) => (entry[2] === pinned ? "Pinned" : entry[0]) === group,
+            )
+            .map(([, label, href]) => {
+              const count =
+                href === "/runs" ? (
+                  <NavigationCount
+                    count={counts.runsAwaitingReview}
+                    label="agent drafts to review"
+                  />
+                ) : href === "/movement/review" ? (
+                  <NavigationCount
+                    count={counts.pendingReview}
+                    label="imported records to review"
+                  />
+                ) : null;
+              const active =
+                (href === "/crew" && crewActive) ||
+                (href === "/runs" && runsActive) ||
+                (href === "/movement/review" && reviewActive);
+              return (
+                <div className="more-destination" key={href}>
+                  {href === "search" || href === "workshop" ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        (href === "search" ? onSearch : onWorkshop)();
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ) : href === "/offline" ? (
+                    <a href={href} onClick={onClose}>
+                      {label}
+                    </a>
+                  ) : (
+                    <Link
+                      href={href}
+                      onClick={onClose}
+                      aria-current={active ? "page" : undefined}
+                    >
+                      {label}
+                      {count}
+                    </Link>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={(pinned === href ? "Unpin " : "Pin ") + label}
+                    aria-pressed={pinned === href}
+                    onClick={() => pin(pinned === href ? "" : href)}
+                  >
+                    {pinned === href ? "★" : "☆"}
+                  </button>
+                </div>
+              );
+            })}
+        </section>
+      ))}
+      {!filtered.length && <p>No matching destinations.</p>}
     </div>
   );
 }
