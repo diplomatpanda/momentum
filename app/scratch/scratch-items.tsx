@@ -404,14 +404,15 @@ export function ScratchItems({
                 <input
                   type="checkbox"
                   checked={selected.has(item.id)}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
                     setSelected((current) => {
                       const next = new Set(current);
-                      if (event.currentTarget.checked) next.add(item.id);
+                      if (checked) next.add(item.id);
                       else next.delete(item.id);
                       return next;
-                    })
-                  }
+                    });
+                  }}
                 />
                 <span className="sr-only">Select {item.title}</span>
               </label>
