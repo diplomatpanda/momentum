@@ -735,7 +735,6 @@ function QuickCaptureDialog({
             <button
               type="submit"
               className="primary-button"
-              aria-label="Save"
               disabled={!draft.text.trim() || Boolean(saving)}
             >
               {saving ? "Saving Scratch…" : "Save to Scratch"}{" "}
