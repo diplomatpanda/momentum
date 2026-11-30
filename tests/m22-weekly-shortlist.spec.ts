@@ -898,9 +898,8 @@ test.describe("M22 weekly shortlist contract", () => {
       await secondWeek.getByRole("button", { name: "Remove" }).last().click();
       await secondWeek.getByRole("button", { name: "Save list" }).click();
       await expect(secondWeek.getByRole("alert")).toContainText(
-        "draft is preserved",
+        "This week changed elsewhere. Review your edits against the latest saved list before saving.",
       );
-      await expect(secondWeek.getByText("Saved version 2")).toBeVisible();
       await expect(
         secondWeek.getByRole("button", { name: "Add UI Gamma", exact: true }),
       ).toBeVisible();
@@ -909,7 +908,18 @@ test.describe("M22 weekly shortlist contract", () => {
       ).toBeVisible();
       await expect(
         secondWeek.getByRole("link", { name: "UI Alpha", exact: true }),
+      ).toBeVisible();
+      const conflict = secondWeek.getByRole("region", {
+        name: "Conflicting weekly edits",
+      });
+      await expect(
+        conflict.getByText(/UI Alpha · Saved position 1/),
+      ).toBeVisible();
+      await conflict.getByRole("button", { name: "Reapply removal" }).click();
+      await expect(
+        secondWeek.getByRole("link", { name: "UI Alpha", exact: true }),
       ).toHaveCount(0);
+      await expect(secondWeek.getByText("Saved version 2")).toBeVisible();
 
       holdRefresh = true;
       await secondWeek.getByRole("button", { name: "Refresh" }).click();
