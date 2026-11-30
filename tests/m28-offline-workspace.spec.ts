@@ -260,4 +260,57 @@ test.describe("M28 offline workspace against the real sync routes", () => {
       timeout: 15_000,
     });
   });
+
+  test("resumes a bootstrap interrupted on its second page", async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    test.skip(
+      (page.viewportSize()?.width ?? 0) < 500 ||
+        !isLocalTestTarget(baseURL) ||
+        !process.env.TEST_DATABASE_URL,
+      "Runs as a desktop interruption rehearsal against the disposable database.",
+    );
+    const epochResponse = await request.get("/api/sync/bootstrap?limit=1");
+    expect(epochResponse.status()).toBe(200);
+    const { epoch } = await epochResponse.json();
+    const seed = Array.from({ length: 101 }, () => {
+      const id = randomUUID();
+      return {
+        requestId: randomUUID(),
+        kind: "project",
+        id,
+        action: "create",
+        baseVersion: 0,
+        base: {},
+        changes: { name: `M28 resume ${id.slice(0, 8)}` },
+      };
+    });
+    for (let offset = 0; offset < seed.length; offset += 64) {
+      const response = await request.post("/api/sync/mutations", {
+        data: { epoch, operations: seed.slice(offset, offset + 64) },
+      });
+      expect(response.status()).toBe(200);
+    }
+    let interrupted = false;
+    await page.route("**/api/sync/bootstrap**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.has("cursor") && !interrupted) {
+        interrupted = true;
+        await route.abort("internetdisconnected");
+        return;
+      }
+      await route.continue();
+    });
+    await page.goto("/offline?view=device");
+    await expect(
+      page.getByRole("heading", { name: "Device status" }),
+    ).toBeVisible();
+    await expect.poll(() => interrupted).toBe(true, { timeout: 20_000 });
+    await page.reload();
+    await expect(page.getByText(/Projection available/)).toBeVisible({
+      timeout: 30_000,
+    });
+  });
 });
