@@ -314,7 +314,7 @@ test.describe("Movement review", () => {
     await page.getByRole("button", { name: "Archive", exact: true }).click();
     await expect(page.getByText("Next garden note")).toBeVisible();
     const toast = page.locator(".success-toast");
-    const completion = page.getByRole("status");
+    const completion = page.locator('span.sr-only[role="status"]');
     await expect(toast).toBeVisible();
     await expect(completion).toHaveText("Archived.");
     await expect(completion).toHaveClass("sr-only");
