@@ -10,6 +10,7 @@ import { WorkspaceCreateForm } from "./workspace-create-form";
 export function ProjectAreaPage({
   area,
   projects,
+  availableProjects,
   subtreeQuests,
   subtreeGroups,
 }: {
@@ -21,6 +22,13 @@ export function ProjectAreaPage({
     parentProjectId?: string | null;
     directAreaId?: string | null;
   }>;
+  availableProjects: Array<{
+    id: string;
+    name: string;
+    state: string;
+    version: number;
+    areaId?: string | null;
+  }>;
   subtreeQuests: Array<
     Pick<
       Quest,
@@ -28,6 +36,7 @@ export function ProjectAreaPage({
       | "title"
       | "status"
       | "projectId"
+      | "questGroupId"
       | "blockedReason"
       | "prerequisiteBlocked"
       | "updatedAt"
@@ -45,7 +54,15 @@ export function ProjectAreaPage({
   const [name, setName] = useState(area.name);
   const [description, setDescription] = useState(area.description);
   const [saving, setSaving] = useState(false);
+  const [movingProjectId, setMovingProjectId] = useState("");
+  const [moving, setMoving] = useState(false);
   const closeProject = useCallback(() => setNewProject(null), []);
+  const movableProjects = availableProjects.filter(
+    (project) =>
+      project.state !== "archived" &&
+      project.areaId !== area.id &&
+      !projects.some((current) => current.id === project.id),
+  );
   const normalizedProjectQuery = projectQuery.trim().toLocaleLowerCase();
   const visibleProjects = projects.filter((project) => {
     if (directOnly) {
@@ -92,14 +109,34 @@ export function ProjectAreaPage({
     .filter(
       (task) => !directOnly || visibleProjectIds.has(task.projectId ?? ""),
     )
-    .reduce((map, task) => {
-      const key = task.projectId ?? "none";
-      const current = map.get(key) ?? { open: 0, completed: 0 };
-      if (task.status === "done") current.completed += 1;
-      else current.open += 1;
-      map.set(key, current);
-      return map;
-    }, new Map<string, { open: number; completed: number }>());
+    .reduce(
+      (map, task) => {
+        const key = task.projectId ?? "none";
+        const current = map.get(key) ?? {
+          open: 0,
+          completed: 0,
+          groupedOpen: 0,
+          groupedCompleted: 0,
+        };
+        const bucket = task.questGroupId ? "grouped" : "direct";
+        if (task.status === "done") {
+          if (bucket === "grouped") current.groupedCompleted += 1;
+          else current.completed += 1;
+        } else if (bucket === "grouped") current.groupedOpen += 1;
+        else current.open += 1;
+        map.set(key, current);
+        return map;
+      },
+      new Map<
+        string,
+        {
+          open: number;
+          completed: number;
+          groupedOpen: number;
+          groupedCompleted: number;
+        }
+      >(),
+    );
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setSaving(true);
@@ -111,6 +148,22 @@ export function ProjectAreaPage({
     setSaving(false);
     if (response.ok) {
       setEditing(false);
+      router.refresh();
+    }
+  }
+  async function moveProject(event: React.FormEvent) {
+    event.preventDefault();
+    const project = movableProjects.find((item) => item.id === movingProjectId);
+    if (!project) return;
+    setMoving(true);
+    const response = await fetch(`/api/projects/${project.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ version: project.version, areaId: area.id }),
+    });
+    setMoving(false);
+    if (response.ok) {
+      setMovingProjectId("");
       router.refresh();
     }
   }
@@ -194,6 +247,8 @@ export function ProjectAreaPage({
               const counts = countsByProject.get(project.id) ?? {
                 open: 0,
                 completed: 0,
+                groupedOpen: 0,
+                groupedCompleted: 0,
               };
               return (
                 <li key={project.id}>
@@ -201,7 +256,9 @@ export function ProjectAreaPage({
                     {project.name}
                   </Link>
                   <span>
-                    {project.state} · {counts.open} open · {counts.completed}{" "}
+                    {project.state} · {counts.open} direct open ·{" "}
+                    {counts.completed} direct completed · {counts.groupedOpen}{" "}
+                    in quests open · {counts.groupedCompleted} in quests
                     completed
                   </span>
                 </li>
@@ -214,6 +271,32 @@ export function ProjectAreaPage({
               ? "No projects match this filter."
               : "No projects in this area yet."}
           </p>
+        )}
+        {movableProjects.length > 0 && (
+          <form className="workspace-inline-form" onSubmit={moveProject}>
+            <label>
+              Move existing project here
+              <select
+                value={movingProjectId}
+                onChange={(event) =>
+                  setMovingProjectId(event.currentTarget.value)
+                }
+              >
+                <option value="">Choose a project…</option>
+                {movableProjects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="secondary-button"
+              disabled={!movingProjectId || moving}
+            >
+              {moving ? "Moving…" : "Move here"}
+            </button>
+          </form>
         )}
       </section>
       <section className="workspace-panel">

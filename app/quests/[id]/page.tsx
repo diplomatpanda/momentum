@@ -30,7 +30,7 @@ export default async function QuestRoute({
   if (!group) notFound();
   const [workspace, choices] = await Promise.all([
     getWorkspace().catch(() => null),
-    group.archived ? [] : listQuestGroupChoices().catch(() => null),
+    group.archived ? [] : listQuestGroupChoices(group.id).catch(() => null),
   ]);
   return (
     <>

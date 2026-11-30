@@ -125,7 +125,14 @@ export function QuestGroupForm({
   );
 }
 
-type TaskChoice = { id: string; title: string; projectName: string | null };
+type TaskChoice = {
+  id: string;
+  title: string;
+  projectName: string | null;
+  groupId?: string | null;
+  groupTitle?: string | null;
+  blockedReason?: string | null;
+};
 type QuestTask = TaskChoice & {
   status: TaskStatus;
   version: number;
@@ -144,7 +151,7 @@ export function QuestGroupPage({
   const router = useRouter();
   const [editing, setEditing] = useState<HTMLElement | null>(null);
   const [newTask, setNewTask] = useState<HTMLElement | null>(null);
-  const [selected, setSelected] = useState("");
+  const [selectedMany, setSelectedMany] = useState<Set<string>>(new Set());
   const [taskQuery, setTaskQuery] = useState("");
   const close = useCallback(() => setEditing(null), []);
   const closeTask = useCallback(() => setNewTask(null), []);
@@ -155,7 +162,22 @@ export function QuestGroupPage({
         version: group.version,
         membership: { taskId, action },
       });
-      setSelected("");
+      router.refresh();
+    });
+  const addSelected = () =>
+    void save(async () => {
+      let version = group.version;
+      for (const taskId of selectedMany) {
+        const result = await workspaceWrite(
+          `/api/quest-groups/${group.id}`,
+          "PATCH",
+          { version, membership: { taskId, action: "add" } },
+        );
+        version = Number(
+          result.quest?.version ?? result.version ?? version + 1,
+        );
+      }
+      setSelectedMany(new Set());
       router.refresh();
     });
   const completeTask = (task: QuestTask) =>
@@ -169,7 +191,6 @@ export function QuestGroupPage({
   const visibleChoices = (choices ?? []).filter((task) => {
     const query = taskQuery.trim().toLocaleLowerCase();
     return (
-      task.id === selected ||
       !query ||
       task.title.toLocaleLowerCase().includes(query) ||
       (task.projectName ?? "").toLocaleLowerCase().includes(query)
@@ -229,6 +250,28 @@ export function QuestGroupPage({
         <p>
           {group.progress.completed} of {group.progress.total} tasks done
         </p>
+        {(() => {
+          const blocked = group.tasks.filter(
+            (task) => task.status !== "done" && task.blockedReason?.trim(),
+          );
+          const byReason = blocked.reduce((map, task) => {
+            const reason = task.blockedReason!.trim();
+            const list = map.get(reason) ?? [];
+            list.push(task);
+            map.set(reason, list);
+            return map;
+          }, new Map<string, QuestTask[]>());
+          return byReason.size ? (
+            <div className="workspace-notice" aria-label="Blocked task groups">
+              <strong>Blocked tasks by shared prerequisite</strong>
+              {[...byReason.entries()].map(([reason, tasks]) => (
+                <p key={reason}>
+                  {reason} · {tasks.map((task) => task.title).join(", ")}
+                </p>
+              ))}
+            </div>
+          ) : null;
+        })()}
         {group.tasks.length ? (
           <ul className="workspace-prerequisite-list">
             {group.tasks.map((task) => (
@@ -282,7 +325,7 @@ export function QuestGroupPage({
             className="workspace-prerequisite-form"
             onSubmit={(event) => {
               event.preventDefault();
-              if (selected) changeTask(selected, "add");
+              if (selectedMany.size) addSelected();
             }}
           >
             <label>
@@ -294,26 +337,37 @@ export function QuestGroupPage({
                 placeholder="Search by title or project"
               />
             </label>
-            <label>
-              Task to add
-              <select
-                value={selected}
-                onChange={(event) => setSelected(event.currentTarget.value)}
-              >
-                <option value="">Choose a task</option>
-                {visibleChoices.map((task) => (
-                  <option key={task.id} value={task.id}>
+            <fieldset>
+              <legend>Tasks to add or move</legend>
+              {visibleChoices.map((task) => (
+                <label key={task.id} className="workspace-inline-toggle">
+                  <input
+                    type="checkbox"
+                    checked={selectedMany.has(task.id)}
+                    onChange={(event) =>
+                      setSelectedMany((current) => {
+                        const next = new Set(current);
+                        if (event.currentTarget.checked) next.add(task.id);
+                        else next.delete(task.id);
+                        return next;
+                      })
+                    }
+                  />
+                  <span>
                     {task.title} · {task.projectName ?? "No project"}
-                  </option>
-                ))}
-              </select>
-            </label>
+                    {task.groupTitle
+                      ? ` · ${task.groupTitle} → ${group.title}`
+                      : ""}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
             <button
               type="submit"
               className="primary-button"
-              disabled={!selected || pending}
+              disabled={!selectedMany.size || pending}
             >
-              Add task
+              Add selected tasks
             </button>
             {!visibleChoices.length && <p role="status">No matching tasks.</p>}
           </form>

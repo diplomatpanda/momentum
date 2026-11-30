@@ -73,9 +73,11 @@ export async function getQuestGroup(id: string) {
         version: number;
         archived: boolean;
         projectName: string | null;
+        blockedReason: string | null;
       }[]
     >`
-      SELECT t.id, t.title, t.status, t.version, (t.archived_at IS NOT NULL) AS archived, p.name AS "projectName"
+      SELECT t.id, t.title, t.status, t.version, (t.archived_at IS NOT NULL) AS archived,
+        t.blocked_reason AS "blockedReason", p.name AS "projectName"
       FROM quests t
       LEFT JOIN projects p ON p.owner_key = t.owner_key AND p.id = t.project_id
       WHERE t.owner_key = ${OWNER} AND t.quest_group_id = ${id}
@@ -95,14 +97,31 @@ export async function getTaskQuest(id: string) {
   return group ?? null;
 }
 
-export async function listQuestGroupChoices() {
+export async function listQuestGroupChoices(excludeGroupId?: string) {
   const { sql } = getDb();
-  return sql<{ id: string; title: string; projectName: string | null }[]>`
-    SELECT t.id, t.title, p.name AS "projectName" FROM quests t
+  const excluded = excludeGroupId
+    ? sql`AND (t.quest_group_id IS NULL OR t.quest_group_id <> ${excludeGroupId})`
+    : sql``;
+  return sql<
+    {
+      id: string;
+      title: string;
+      projectName: string | null;
+      groupId: string | null;
+      groupTitle: string | null;
+      blockedReason: string | null;
+    }[]
+  >`
+    SELECT t.id, t.title, p.name AS "projectName",
+      t.quest_group_id AS "groupId", source_group.title AS "groupTitle",
+      t.blocked_reason AS "blockedReason"
+    FROM quests t
     LEFT JOIN projects p ON p.owner_key = t.owner_key AND p.id = t.project_id
-    WHERE t.owner_key = ${OWNER} AND t.quest_group_id IS NULL
+    LEFT JOIN quest_groups source_group ON source_group.owner_key = t.owner_key AND source_group.id = t.quest_group_id
+    WHERE t.owner_key = ${OWNER}
       AND t.archived_at IS NULL
       AND p.state IS DISTINCT FROM 'archived'
+      ${excluded}
     ORDER BY lower(t.title), t.id
   `;
 }
@@ -197,12 +216,7 @@ export async function updateQuestGroup(
           "Restore the task before adding it to a quest.",
           409,
         );
-      if (
-        (membership.action === "add" &&
-          task.quest_group_id !== null &&
-          task.quest_group_id !== id) ||
-        (membership.action === "remove" && task.quest_group_id !== id)
-      ) {
+      if (membership.action === "remove" && task.quest_group_id !== id) {
         throw new WorkspaceError(
           "This task’s quest changed. Refresh and try again.",
         );
@@ -220,6 +234,12 @@ export async function updateQuestGroup(
     if (membership && task) {
       const next = membership.action === "add" ? id : null;
       if (task.quest_group_id === next) return { id, version: fields.version };
+      if (task.quest_group_id && task.quest_group_id !== id) {
+        await tx`
+          UPDATE quest_groups SET version = version + 1, updated_at = now()
+          WHERE owner_key = ${OWNER} AND id = ${task.quest_group_id}
+        `;
+      }
       await tx`
         UPDATE quests SET quest_group_id = ${next}, version = version + 1
         WHERE owner_key = ${OWNER} AND id = ${membership.taskId}
