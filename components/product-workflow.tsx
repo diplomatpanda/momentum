@@ -266,10 +266,11 @@ function WorkflowAssist({ kind, data }: { kind: Kind; data: Json }) {
     }
     try {
       const scope = body.preflight.scope as Json;
+      const approvedContext = String(
+        scope.questNotes ?? "No additional task notes were approved.",
+      );
       const parts = renderWorkflowPromptParts(snapshot.body, {
-        context: String(
-          scope.questNotes ?? "No additional task notes were approved.",
-        ),
+        context: approvedContext,
         week_start: String(data.weekStart ?? "current week"),
         project_name: String(quest.projectName ?? "Task project"),
         source_title: String(quest.sourceTitle ?? "Linked source"),
@@ -284,7 +285,7 @@ function WorkflowAssist({ kind, data }: { kind: Kind; data: Json }) {
         ),
       });
       setPreview(
-        `Task ${quest.title} · ${snapshot.key} v${snapshot.version}\n\n${parts.beforeContext}[approved task notes]\n${parts.afterContext}`,
+        `Task ${quest.title} · ${snapshot.key} v${snapshot.version}\n\n${parts.beforeContext}${approvedContext}${parts.afterContext}`,
       );
       setAssignment(body.assignment);
       setFingerprint(String(body.preflight.fingerprint ?? ""));
@@ -757,7 +758,10 @@ function Handoff({
             " (v" +
             s.version +
             ") " +
-            new URL(String(s.href || "/library/" + s.id), window.location.origin).href +
+            new URL(
+              String(s.href || "/library/" + s.id),
+              window.location.origin,
+            ).href +
             (s.context ? "\n  Context: " + s.context : "") +
             (s.excerpt ? "\n  Note: " + s.excerpt : ""),
         ),

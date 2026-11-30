@@ -98,19 +98,31 @@ test(
         }
 
         const payloads = [
-          ["weekly-closeout", { weekStart, decisions: {} }, "reviewed"],
-          ["work-session", { minutes: 25, taskIds: [], startedAt: null, stoppedAt: new Date().toISOString() }, "stopped"],
-          ["handoff", { projectId, pendingDecisions: "", sources: [], packet: "" }, "reviewed"],
-          ["source-impact", { sourceId, decisions: {} }, "reviewed"],
-          ["outcomes", { useForAuto: false, reason: "local test" }, "reviewed"],
+          ["weekly-closeout", { weekStart, decisions: {} }, "reviewed", randomUUID()],
+          ["work-session", { minutes: 25, taskIds: [], startedAt: null, stoppedAt: new Date().toISOString() }, "stopped", randomUUID()],
+          ["handoff", { projectId, pendingDecisions: "", sources: [], packet: "" }, "reviewed", randomUUID()],
+          ["source-impact", { sourceId, decisions: {} }, "reviewed", randomUUID()],
+          ["outcomes", { useForAuto: false, reason: "local test" }, "reviewed", randomUUID()],
         ];
-        for (const [kind, payload, status] of payloads) {
-          const response = await post(route, kind, {
-            requestId: randomUUID(),
-            payload,
-            status,
-          });
+        for (const [kind, payload, status, requestId] of payloads) {
+          const body = { requestId, payload, status };
+          const response = await post(route, kind, body);
           assert.ok(response.status === 200 || response.status === 201, `${kind} POST`);
+          const before = await sql`
+            SELECT count(*)::int AS count FROM product_activity_events
+            WHERE event_kind=${kind + ".updated"}
+          `;
+          const retry = await post(route, kind, body);
+          assert.equal(retry.status, 200, `${kind} retry`);
+          const after = await sql`
+            SELECT count(*)::int AS count FROM product_activity_events
+            WHERE event_kind=${kind + ".updated"}
+          `;
+          assert.equal(Number(after[0].count), Number(before[0].count), `${kind} retry event count`);
+          const workflows = await sql`
+            SELECT count(*)::int AS count FROM product_workflows WHERE request_id=${requestId}
+          `;
+          assert.equal(Number(workflows[0].count), 1, `${kind} retry row count`);
         }
 
         const step1 = await post(route, "getting-started", {
