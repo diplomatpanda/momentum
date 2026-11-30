@@ -46,7 +46,13 @@ export function WorkflowPromptCatalog({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [history, setHistory] = useState<
-    Array<{ version: number; body: string; action: string; createdAt: string }>
+    Array<{
+      version: number;
+      body: string;
+      action: string;
+      createdAt: string;
+      runIds?: string[];
+    }>
   >([]);
   const [tasks, setTasks] = useState<
     Array<{ id: string; title: string; version: number; status: string }>
@@ -59,6 +65,7 @@ export function WorkflowPromptCatalog({
     fingerprint: string;
   } | null>(null);
   const [suggestionRunId, setSuggestionRunId] = useState("");
+  const [recoveredDraft, setRecoveredDraft] = useState(false);
   const promptInput = useRef<HTMLTextAreaElement>(null);
 
   async function loadScope(nextCompanionId: string) {
@@ -80,7 +87,22 @@ export function WorkflowPromptCatalog({
     setDraft(next?.body ?? DEFAULT_WORKFLOW_PROMPTS[nextKey]);
     setNotice("");
     setError("");
+    setRecoveredDraft(false);
   }
+
+  const draftStorageKey = `momentum:workflow-prompt-draft:${selectedKey}:${companionId || "owner"}:v${prompt?.version ?? "new"}`;
+  useEffect(() => {
+    const saved = window.localStorage.getItem(draftStorageKey);
+    if (saved && saved !== prompt?.body) {
+      setDraft(saved);
+      setRecoveredDraft(true);
+    }
+  }, [draftStorageKey, prompt?.body]);
+  useEffect(() => {
+    if (!prompt) return;
+    if (draft === prompt.body) window.localStorage.removeItem(draftStorageKey);
+    else window.localStorage.setItem(draftStorageKey, draft);
+  }, [draft, draftStorageKey, prompt]);
 
   useEffect(() => {
     if (selectedKey !== "task-preview") return;
@@ -393,6 +415,11 @@ export function WorkflowPromptCatalog({
           ? "Using the owner default."
           : "Companion-specific override."}
       </p>
+      {recoveredDraft && (
+        <p className="form-note" role="status">
+          Recovered an unpublished local draft for this workflow.
+        </p>
+      )}
       <label htmlFor="workflow-prompt-body">Prompt template</label>
       <textarea
         id="workflow-prompt-body"
@@ -530,6 +557,15 @@ export function WorkflowPromptCatalog({
               <span>
                 v{entry.version} · {entry.action}
               </span>
+              {entry.runIds?.map((runId) => (
+                <Link
+                  className="text-button"
+                  href={`/runs/${runId}`}
+                  key={runId}
+                >
+                  Run {runId.slice(0, 8)}
+                </Link>
+              ))}
               <button
                 className="text-button"
                 type="button"

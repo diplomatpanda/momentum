@@ -188,16 +188,23 @@ export async function listWorkflowPromptHistory(
   companionId?: string | null,
 ) {
   const rows = await getDb().sql`
-    SELECT version, body, action, created_at FROM agent_prompt_history
-    WHERE owner_key='local' AND prompt_key=${key}
-      AND companion_id IS NOT DISTINCT FROM ${companionId ?? null}
-    ORDER BY version DESC, created_at DESC LIMIT 50
+    SELECT version, body, action, created_at,
+      COALESCE((SELECT json_agg(r.id ORDER BY r.created_at DESC)
+        FROM agent_runs r
+        WHERE r.owner_key='local'
+          AND r.scope->'workflowPrompt'->>'key'=h.prompt_key
+          AND r.scope->'workflowPrompt'->>'version'=h.version::text), '[]'::json) AS run_ids
+    FROM agent_prompt_history h
+    WHERE h.owner_key='local' AND h.prompt_key=${key}
+      AND h.companion_id IS NOT DISTINCT FROM ${companionId ?? null}
+    ORDER BY h.version DESC, h.created_at DESC LIMIT 50
   `;
   return rows.map((row) => ({
     version: Number(row.version),
     body: String(row.body),
     action: String(row.action),
     createdAt: new Date(String(row.created_at)).toISOString(),
+    runIds: Array.isArray(row.run_ids) ? row.run_ids.map(String) : [],
   }));
 }
 
