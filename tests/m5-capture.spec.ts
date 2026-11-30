@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+
 async function outboxCount(page: import("@playwright/test").Page) {
   return page.evaluate(
     () =>
@@ -72,7 +74,7 @@ test.describe("M5 durable capture shell", () => {
     const draft =
       "https://example.test/a?one=1&two=2\nremember this exact line";
     await page.locator("#capture-input").fill(draft);
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: saveScratchButtonName }).click();
     await expect(
       page.getByText("Queued on this device", { exact: false }).first(),
     ).toBeVisible();
@@ -115,7 +117,7 @@ test.describe("M5 durable capture shell", () => {
       .click();
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
     await dialog.locator("#capture-input").fill("a queued draft");
-    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await dialog.getByRole("button", { name: saveScratchButtonName }).click();
     await expect(
       page.getByText("Queued on this device", { exact: false }).first(),
     ).toBeVisible();
@@ -127,8 +129,9 @@ test.describe("M5 durable capture shell", () => {
       page.getByText("Added to Scratch", { exact: true }).first(),
     ).toBeVisible();
     expect(await outboxCount(page)).toBe(0);
-    await page.getByRole("button", { name: "Undo" }).click();
-    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    const receipt = page.locator(".quick-capture-receipts");
+    await receipt.getByRole("button", { name: "Undo" }).click();
+    await expect(receipt.getByRole("button", { name: "Undo" })).toHaveCount(0);
   });
 
   test("prefills a share draft without saving it", async ({ page }) => {
@@ -220,7 +223,7 @@ test.describe("M5 durable capture shell", () => {
     const dialog = page.getByRole("dialog", { name: "Quick capture" });
     await dialog.locator("#capture-input").fill("warmup");
     await expect(
-      dialog.getByRole("button", { name: "Save", exact: true }),
+      dialog.getByRole("button", { name: saveScratchButtonName }),
     ).toBeEnabled();
     await page.evaluate(() => navigator.serviceWorker?.ready);
     await page.context().setOffline(true);
@@ -232,12 +235,12 @@ test.describe("M5 durable capture shell", () => {
     const offlineDialog = page.getByRole("dialog", { name: "Quick capture" });
     await expect(offlineDialog.locator("#capture-input")).toBeVisible();
     await expect(
-      offlineDialog.getByRole("button", { name: "Save", exact: true }),
+      offlineDialog.getByRole("button", { name: saveScratchButtonName }),
     ).toBeVisible();
     await offlineDialog;
     await offlineDialog.locator("#capture-input").fill("typed while offline");
     await offlineDialog
-      .getByRole("button", { name: "Save", exact: true })
+      .getByRole("button", { name: saveScratchButtonName })
       .click();
     await expect(page.getByRole("status")).toContainText(
       "Queued on this device",
