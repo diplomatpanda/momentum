@@ -226,11 +226,16 @@ async function main(options) {
         }
         if (!entry.isFile() || entry.isSymbolicLink() || entry.nlink !== 1)
           fail(`raw asset is not a private regular file: ${checksum}`);
+        phaseState.releasedBytes = (phaseState.releasedBytes ?? 0) + entry.size;
         if (!options.dryRun) {
           const rollbackPath = resolve(root, ".rollback", checksum.slice(0, 2), checksum);
           await mkdir(resolve(root, ".rollback", checksum.slice(0, 2)), { recursive: true, mode: 0o700 });
           await rename(rawPath, rollbackPath);
         }
+        // The original is archived on the same volume for rollback, so no
+        // physical bytes are freed by this phase. Report this explicitly;
+        // a later, separately attested rollback purge can reclaim space.
+        phaseState.freedBytes = phaseState.freedBytes ?? 0;
         increment(phaseState, options.dryRun ? "wouldReclaim" : "reclaimed");
       }
     }

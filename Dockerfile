@@ -12,7 +12,7 @@ FROM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3 \
+  && apt-get install -y --no-install-recommends python3 libjxl-tools \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=dependencies --chown=node:node /app/node_modules/postgres ./node_modules/postgres
 COPY --from=dependencies --chown=node:node /app/package.json ./package.json
@@ -48,6 +48,9 @@ ENTRYPOINT ["node", "scripts/image-publisher.mjs"]
 FROM node:22-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS runtime
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends libjxl-tools \
+  && rm -rf /var/lib/apt/lists/*
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
