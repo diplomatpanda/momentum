@@ -187,9 +187,10 @@ test("restores filtered search after Hideout-origin item navigation", async ({
 });
 
 test("restores the Library card after Back and reload", async ({
-  page,
+  context,
   request,
 }) => {
+  test.setTimeout(60_000);
   const items = await Promise.all(
     Array.from({ length: 30 }, (_, index) =>
       createItem(request, `Scroll continuity ${index} ${randomUUID()}`),
@@ -200,6 +201,7 @@ test("restores the Library card after Back and reload", async ({
       { width: 393, height: 844 },
       { width: 320, height: 640 },
     ]) {
+      const page = await context.newPage();
       await page.setViewportSize(viewport);
       await page.goto("/library");
       const cards = page.locator("[data-library-card-id]");
@@ -261,6 +263,7 @@ test("restores the Library card after Back and reload", async ({
         .toBeCloseTo(before, -1);
       await reloadedCard.click();
       await expect(page).toHaveURL(new RegExp("/library/" + targetId + "$"));
+      await page.close();
     }
   } finally {
     await Promise.all(items.map((item) => archiveItem(request, item)));

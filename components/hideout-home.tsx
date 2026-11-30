@@ -170,19 +170,22 @@ export function HideoutHome({
         `[data-hideout-task-id="${CSS.escape(highlightTaskId)}"]`,
       );
       if (!card) return;
-      card.scrollIntoView({
-        block: "nearest",
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "instant"
-          : "smooth",
-      });
+      if (editor !== "open") {
+        card.scrollIntoView({
+          block: "nearest",
+          behavior: window.matchMedia("(prefers-reduced-motion: reduce)")
+            .matches
+            ? "instant"
+            : "smooth",
+        });
+      }
       clear = window.setTimeout(() => setHighlightTaskId(null), 1_800);
     }, 0);
     return () => {
       window.clearTimeout(timer);
       if (clear !== undefined) window.clearTimeout(clear);
     };
-  }, [highlightTaskId, taskOpener, work]);
+  }, [editor, highlightTaskId, taskOpener, work]);
 
   const weeklyItems = work?.items ?? [];
   const completed = weeklyItems.filter(isComplete);

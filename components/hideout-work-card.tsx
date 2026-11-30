@@ -129,7 +129,6 @@ function Card({
     <article
       className={`hideout-card hideout-card-${kind}${highlight ? " hideout-card-highlight" : ""}`}
       data-hideout-task-id={taskId}
-      tabIndex={highlight ? -1 : undefined}
     >
       <div className="hideout-card-heading">
         <button

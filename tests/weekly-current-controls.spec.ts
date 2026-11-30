@@ -267,7 +267,7 @@ test("creates a task in this week with an idempotent retry", async ({
   await expect(editor.getByText(title, { exact: true })).toBeVisible();
   const createdCard = page.locator(`[data-hideout-task-id="${taskId}"]`);
   await expect(createdCard).toHaveClass(/hideout-card-highlight/);
-  await expect(createdCard).toBeFocused();
+  await expect(add).toBeFocused();
   await expect(page).toHaveURL("/");
   expect(requestIds).toEqual([requestIds[0], requestIds[0]]);
   const week = await currentWeek(request);
@@ -373,11 +373,19 @@ test("filters the weekly list and supports drag and keyboard reorder", async ({
     expect(afterKeyboard.findIndex((text) => text.includes(firstTitle))).toBe(
       firstIndex + 1,
     );
-    await secondRow.dragTo(firstRow);
-    const afterDrag = await rows.allTextContents();
-    expect(
-      afterDrag.findIndex((text) => text.includes(secondTitle)),
-    ).toBeGreaterThan(afterDrag.findIndex((text) => text.includes(firstTitle)));
+    await secondRow.dragTo(firstRow, {
+      sourcePosition: { x: 8, y: 8 },
+      targetPosition: { x: 8, y: 8 },
+    });
+    await expect
+      .poll(async () => {
+        const afterDrag = await rows.allTextContents();
+        return (
+          afterDrag.findIndex((text) => text.includes(secondTitle)) -
+          afterDrag.findIndex((text) => text.includes(firstTitle))
+        );
+      })
+      .toBe(1);
     await editor
       .getByRole("button", { name: "Save list", exact: true })
       .click();
