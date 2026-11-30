@@ -290,6 +290,10 @@ export function RecurrenceWorkspace({
   const [error, setError] = useState("");
   const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [overdue, setOverdue] = useState<
+    Array<{ recurrence: Recurrence; dates: DateRow[] }>
+  >([]);
+  const [overdueBusy, setOverdueBusy] = useState(false);
   const templates = form.mode === "project" ? projectTemplates : questTemplates;
 
   async function loadRecurrences() {
@@ -304,6 +308,33 @@ export function RecurrenceWorkspace({
       setError(message);
       setUnavailable((reason as { status?: number })?.status === 503);
       setStatus("Schedules are not available in this environment.");
+    }
+  }
+
+  async function loadOverdue() {
+    setOverdueBusy(true);
+    setError("");
+    try {
+      const results = await Promise.all(
+        recurrences.map(async (recurrence) => {
+          const body = (await jsonRequest(
+            "/api/recurrences/" + recurrence.id,
+          )) as History;
+          return {
+            recurrence,
+            dates: body.dates.filter((date) => date.timing === "missed"),
+          };
+        }),
+      );
+      setOverdue(results.filter((result) => result.dates.length > 0));
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "Could not load overdue occurrences.",
+      );
+    } finally {
+      setOverdueBusy(false);
     }
   }
 
@@ -776,6 +807,46 @@ export function RecurrenceWorkspace({
               Quest routine
             </button>
           </div>
+          <div className="workspace-panel recurrence-overdue-panel">
+            <div className="recurrence-section-heading">
+              <h3>Overdue across routines</h3>
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={() => void loadOverdue()}
+                disabled={overdueBusy || recurrences.length === 0}
+              >
+                {overdueBusy ? "Checking…" : "View overdue occurrences"}
+              </button>
+            </div>
+            {overdue.length > 0 && (
+              <ul>
+                {overdue.map((result) => (
+                  <li key={result.recurrence.id}>
+                    <button
+                      className="text-button"
+                      type="button"
+                      onClick={() => void loadHistory(result.recurrence.id)}
+                    >
+                      {templateLabel(
+                        result.recurrence.mode,
+                        result.recurrence.templateId,
+                        projectTemplates,
+                        questTemplates,
+                      )}
+                    </button>
+                    <span>
+                      {result.dates.length} missed · latest{" "}
+                      {readableDate(result.dates[0]?.effectiveDueOn)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {overdue.length === 0 && !overdueBusy && (
+              <p className="muted">No overdue occurrences loaded.</p>
+            )}
+          </div>
         </section>
 
         {(formOpen || editing) && (
@@ -1140,15 +1211,31 @@ export function RecurrenceWorkspace({
                 </p>
               )}
               {actionableDates.length > 0 && (
-                <section className="recurrence-upcoming" aria-labelledby="recurrence-upcoming-title">
+                <section
+                  className="recurrence-upcoming"
+                  aria-labelledby="recurrence-upcoming-title"
+                >
                   <h3 id="recurrence-upcoming-title">Next three occurrences</h3>
                   <ol>
                     {actionableDates.slice(0, 3).map((row) => (
                       <li key={row.occurrenceKey}>
-                        <time dateTime={row.effectiveScheduledOn}>{readableDate(row.effectiveScheduledOn)}</time>
+                        <time dateTime={row.effectiveScheduledOn}>
+                          {readableDate(row.effectiveScheduledOn)}
+                        </time>
                         <span>due {readableDate(row.effectiveDueOn)}</span>
-                        {selected.recurrence.schedule.timezone !== Intl.DateTimeFormat().resolvedOptions().timeZone && (
-                          <span className="workspace-form-note">Local: {new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }).format(new Date(`${row.effectiveScheduledOn}T00:00:00Z`))}</span>
+                        {selected.recurrence.schedule.timezone !==
+                          Intl.DateTimeFormat().resolvedOptions().timeZone && (
+                          <span className="workspace-form-note">
+                            Local:{" "}
+                            {new Intl.DateTimeFormat(undefined, {
+                              dateStyle: "medium",
+                              timeZone:
+                                Intl.DateTimeFormat().resolvedOptions()
+                                  .timeZone,
+                            }).format(
+                              new Date(`${row.effectiveScheduledOn}T00:00:00Z`),
+                            )}
+                          </span>
                         )}
                       </li>
                     ))}
