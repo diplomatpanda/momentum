@@ -286,6 +286,7 @@ export default function LibraryItemEditor({
   const conflict = feedback.state === "conflict" ? feedback.current : null;
   const outline = noteOutline(item.body);
   const anchors = noteAnchors(item.body);
+  const bodyLines = item.body.split(/\r?\n/);
   const pendingFields = draft
     ? changedFieldLabels(draft.fields, draft.base)
     : [];
@@ -961,7 +962,7 @@ export default function LibraryItemEditor({
             </nav>
           )}
           <pre id="note-body" className="capture-raw">
-            {item.body.split(/\r?\n/).map((line, index) => {
+            {bodyLines.map((line, index) => {
               const headingMatch = line.match(/^#{1,3}\s+(.+?)\s*#*$/);
               return (
                 <span
@@ -975,7 +976,7 @@ export default function LibraryItemEditor({
                   }
                 >
                   {line}
-                  {"\n"}
+                  {index < bodyLines.length - 1 ? "\n" : ""}
                 </span>
               );
             })}
