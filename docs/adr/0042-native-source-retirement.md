@@ -1,4 +1,4 @@
-# ADR 0042 — Retire the Obsidian source-copy runtime
+# ADR 0042 — Retire the external source-copy runtime
 
 Accepted for native source migration and Movement Review.
 
@@ -11,11 +11,11 @@ same deterministic plan checksum and can be repeated safely.
 
 `native_source_provenance` retains the source path, checksum, occurrence and
 reference metadata. `movement_review_sources.native_source_item_id` links a
-review source to its native Library record when one exists. Review readers read
+review source to its native Library record when one exists. For an unlinked reviewed occurrence, the dry run records its prospective Note ID. Apply creates that Note from verified UTF-8 bytes and links every matching occurrence in one database transaction. Review readers read
 the stored native text and expose a validated saved URL as a normal link; they
-never load the Obsidian archive or execute/render source content.
+keep the retired archive offline and treat imported content as data.
 
-The former Obsidian browser, origin panels and source-import/preview APIs are
+The former source browser, origin panels and source-import/preview APIs are
 retired. Old pages redirect to Library and old APIs return `410 Gone`. The
 archive publication scripts and historical migration ledgers remain available
 for recovery and audit, but are not runtime dependencies.
