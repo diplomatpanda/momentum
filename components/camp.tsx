@@ -810,6 +810,15 @@ function SearchResultRow({
             <HighlightedSearchText text={result.source} query={query} />
           </small>
         )}
+        {result.searchSnippet &&
+          !literalSearchMatch(query).test(result.label) && (
+            <small className="search-result-excerpt">
+              <HighlightedSearchText
+                text={result.searchSnippet}
+                query={query}
+              />
+            </small>
+          )}
         {result.parentPath && (
           <small className="search-result-path">
             Path: {result.parentPath}
