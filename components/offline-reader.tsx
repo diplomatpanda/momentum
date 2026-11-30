@@ -10,7 +10,7 @@ import {
   removeOfflineSnapshot,
 } from "../lib/offline-snapshots";
 import type { StoredOfflineSnapshot } from "../lib/offline-snapshot-contract";
-import { workspaceLabel } from "../lib/workspace";
+import { workspaceLabel, storedWorkspaceKindLabel } from "../lib/workspace";
 import { SuccessToast, useSuccessToast } from "./success-toast";
 import { useCamp } from "./camp";
 
@@ -24,6 +24,8 @@ function staleReason(record: StoredOfflineSnapshot, online: boolean) {
     return (
       "Last refresh failed " + dateFormat.format(record.lastRefreshFailedAt)
     );
+  if (record.knownSourceVersion)
+    return "Source changed since this copy was pinned";
   if (!online) return "Offline · changes cannot be checked";
   if (Date.now() - Date.parse(record.validatedAt) > 7 * 86400000)
     return "Last checked over a week ago";
@@ -303,7 +305,7 @@ export function OfflineReader() {
                     >
                       <strong>{title}</strong>
                       <span>
-                        {record.kind === "project" ? "Project" : "Task"} ·{" "}
+                        {storedWorkspaceKindLabel(record.kind)} ·{" "}
                         {staleReason(record, online)
                           ? "Stale · " + staleReason(record, online)
                           : "Saved copy"}
@@ -373,9 +375,7 @@ function OfflineCopyView({
       className="workspace-panel offline-copy-view"
       aria-labelledby="offline-copy-heading"
     >
-      <p className="eyebrow">
-        {record.kind === "project" ? "Project copy" : "Task copy"}
-      </p>
+      <p className="eyebrow">{storedWorkspaceKindLabel(record.kind)} copy</p>
       <h2 id="offline-copy-heading">
         {record.selectedQuest?.title ?? project?.name ?? "Task"}
       </h2>

@@ -410,8 +410,16 @@ test("refreshes and removes one local snapshot without changing the server recor
     data: { version: current.project.version, name: renamed },
   });
   expect(update.ok()).toBeTruthy();
-
+  await page.goto("/quests/projects/" + project.id);
+  await expect(page.locator(".offline-snapshot-controls")).toContainText(
+    "Source changed",
+  );
   await page.goto("/offline");
+  await expect(
+    page
+      .getByText("Source changed since this copy was pinned", { exact: false })
+      .first(),
+  ).toBeVisible();
   await offlineCopy(page, project.name).click();
   const snapshotPath = `**/api/offline-snapshots/project/${project.id}`;
   await page.route(snapshotPath, (route) => route.fulfill({ status: 503 }), {

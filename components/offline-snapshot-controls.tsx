@@ -22,9 +22,11 @@ const dateFormat = new Intl.DateTimeFormat("en", {
 export function OfflineSnapshotControls({
   kind,
   id,
+  sourceVersion,
 }: {
   kind: OfflineSnapshotKind;
   id: string;
+  sourceVersion?: number;
 }) {
   const [record, setRecord] = useState<StoredOfflineSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -38,7 +40,7 @@ export function OfflineSnapshotControls({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setRecord(await getOfflineSnapshot(kind, id));
+      setRecord(await getOfflineSnapshot(kind, id, sourceVersion));
       setError(null);
     } catch (cause) {
       setError(
@@ -49,7 +51,7 @@ export function OfflineSnapshotControls({
     } finally {
       setLoading(false);
     }
-  }, [kind, id]);
+  }, [kind, id, sourceVersion]);
 
   useEffect(() => {
     const task = window.setTimeout(() => void load(), 0);
@@ -132,9 +134,11 @@ export function OfflineSnapshotControls({
             {dateFormat.format(new Date(record.validatedAt))}
             {record.lastRefreshFailedAt
               ? " · Refresh failed; showing the previous copy"
-              : stale
-                ? " · Stale until refreshed"
-                : ""}
+              : record.knownSourceVersion
+                ? " · Source changed since this copy was pinned"
+                : stale
+                  ? " · Stale until refreshed"
+                  : ""}
           </p>
         ) : (
           <p className="form-note">Not pinned on this device.</p>
