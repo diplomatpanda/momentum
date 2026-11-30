@@ -73,6 +73,7 @@ async function integrationChecks() {
     node(
       [
         "--experimental-strip-types",
+        "--test-concurrency=2",
         "--test",
         "tests/project-hierarchy.test.mjs",
         "tests/assignment-eligibility.test.mjs",
