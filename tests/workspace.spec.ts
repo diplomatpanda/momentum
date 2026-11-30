@@ -237,7 +237,9 @@ test.describe("M2 persisted workspace", () => {
     expect(archived.ok()).toBeTruthy();
     try {
       await page.goto(`/quests/projects/${project.id}`);
-      await expect(page.getByText(project.name, { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: project.name, level: 1 }),
+      ).toBeVisible();
       await expect(
         page.getByRole("link", { name: quest.title, exact: true }),
       ).toBeVisible();

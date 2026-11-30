@@ -86,12 +86,13 @@ test("groups tasks across projects and derives quest progress", async ({
     await form.getByRole("button", { name: "Create quest" }).click();
     await expect(page.getByRole("heading", { name: questTitle })).toBeVisible();
     await expect(page.getByText("0 of 0 tasks done")).toBeVisible();
-    await page.getByLabel("Task to add").selectOption(task.id);
-    await page.getByRole("button", { name: "Add task" }).click();
+    await page.getByPlaceholder("Search by title or project").fill(title);
+    await page.getByRole("checkbox", { name: new RegExp(title) }).check();
+    await page.getByRole("button", { name: "Add selected tasks" }).click();
     await expect(page.getByText("0 of 1 tasks done")).toBeVisible();
     await expect(page.getByRole("link", { name: title })).toHaveAttribute(
       "href",
-      `/tasks/${task.id}`,
+      new RegExp(`^/tasks/${task.id}(?:\\?|$)`),
     );
     const questPath = new URL(page.url()).pathname;
     await page.goto("/tasks");
@@ -107,7 +108,7 @@ test("groups tasks across projects and derives quest progress", async ({
     await taskToggle.press("Enter");
     await expect(
       questBranch.getByRole("link", { name: "Open task" }),
-    ).toHaveAttribute("href", `/tasks/${task.id}`);
+    ).toHaveAttribute("href", new RegExp(`^/tasks/${task.id}(?:\\?|$)`));
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth === window.innerWidth,
@@ -204,7 +205,7 @@ test("replays a committed Scratch capture before making one linked task", async 
     await page.goto("/?capture=1");
     const capture = page.getByRole("dialog", { name: "Quick capture" });
     await capture.getByLabel("Text or URL").fill(title);
-    await capture.getByRole("button", { name: "Save", exact: true }).click();
+    await capture.getByRole("button", { name: /^Save to Scratch/ }).click();
     await expect(
       page.getByText("Queued on this device.", { exact: false }),
     ).toBeVisible();

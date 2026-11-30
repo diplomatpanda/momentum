@@ -347,14 +347,15 @@ export function QuestGroupPage({
                   <input
                     type="checkbox"
                     checked={selectedMany.has(task.id)}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
                       setSelectedMany((current) => {
                         const next = new Set(current);
-                        if (event.currentTarget.checked) next.add(task.id);
+                        if (checked) next.add(task.id);
                         else next.delete(task.id);
                         return next;
-                      })
-                    }
+                      });
+                    }}
                   />
                   <span>
                     {task.title} · {task.projectName ?? "No project"}
