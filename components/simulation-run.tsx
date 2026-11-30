@@ -69,7 +69,7 @@ const recoveryActionText = {
     "Reconnect the runner so it can confirm cleanup. Retry will be available after cleanup is confirmed.",
   wait_for_worker: "Wait for the worker to reconnect before retrying.",
   retry: "Review the assignment and confirm a new attempt when youâ€™re ready.",
-  open_quest: "Open the quest to see its latest attempt.",
+  open_quest: "Open the task to see its latest attempt.",
 };
 
 function defaultCapabilities(agent: AgentOption, selectedItemCount: number) {
@@ -148,7 +148,7 @@ function AssignmentPreflightDetails({
           <dd>
             {approvals.scenario
               ? "Simulated approval checkpoint and owner review"
-              : "Owner review before the quest is done"}
+              : "Owner review before the task is done"}
           </dd>
         </div>
       </dl>
@@ -587,13 +587,13 @@ function AssignmentDialog({
           : options?.harnesses.some(
                 (harness) => harness.available && !harness.simulated,
               )
-            ? "Assign quest"
+            ? "Assign task"
             : "Assign simulation"
       }
       opener={opener}
       onClose={onClose}
       wide
-      initialFocus={quests ? 'select[aria-label="Quest"]' : undefined}
+      initialFocus={quests ? 'select[aria-label="Task"]' : undefined}
     >
       <form className="simulation-form" onSubmit={submit}>
         {(selectedHarness?.simulated || autoMode === "simulated") && (
@@ -608,9 +608,9 @@ function AssignmentDialog({
         )}
         {!preflight && quests && !options && (
           <label className="simulation-field">
-            Quest
+            Task
             <select
-              aria-label="Quest"
+              aria-label="Task"
               value={questId}
               onChange={(event) => {
                 setQuestId(event.target.value);
@@ -620,7 +620,7 @@ function AssignmentDialog({
                 void loadOptions(event.target.value);
               }}
             >
-              <option value="">Choose a quest</option>
+              <option value="">Choose a task</option>
               {quests.map((quest) => (
                 <option key={quest.id} value={quest.id}>
                   {quest.title}
@@ -799,12 +799,12 @@ function AssignmentDialog({
                     setIncludeQuestNotes(event.target.checked)
                   }
                 />{" "}
-                Include quest notes
+                Include task notes
               </label>
             )}
             {!freshAssignment && includeQuestNotes && options.quest.notes && (
               <div className="simulation-context-preview">
-                <strong>Quest notes included exactly as saved</strong>
+                <strong>Task notes included exactly as saved</strong>
                 <pre>{options.quest.notes}</pre>
               </div>
             )}
@@ -1000,6 +1000,7 @@ export function QuestSimulationAssignment({
 }: QuestSimulationAssignmentProps) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [successMessage, setSuccessMessage] = useState("");
+  const [startedRun, setStartedRun] = useState("");
   return (
     <>
       <button
@@ -1013,12 +1014,13 @@ export function QuestSimulationAssignment({
         {iconOnly ? (
           <Bot size={17} aria-hidden="true" />
         ) : (
-          (label ?? (liveAvailable ? "Assign quest" : "Assign simulation"))
+          (label ?? (liveAvailable ? "Assign task" : "Assign simulation"))
         )}
       </button>
       {successMessage && (
         <span className="simulation-success-note" role="status">
-          {successMessage}
+          {successMessage}{" "}
+          {startedRun && <Link href={"/runs/" + startedRun}>Open run</Link>}
         </span>
       )}
       {disabledReason && !iconOnly && (
@@ -1029,18 +1031,15 @@ export function QuestSimulationAssignment({
           opener={opener}
           onClose={() => setOpener(null)}
           initialQuestId={questId}
-          onSaved={
-            onSaved
-              ? (runId, companionName) => {
-                  setSuccessMessage(
-                    companionName
-                      ? `Started with ${companionName}.`
-                      : "Assignment started.",
-                  );
-                  onSaved(runId, companionName);
-                }
-              : undefined
-          }
+          onSaved={(runId, companionName) => {
+            setStartedRun(runId);
+            setSuccessMessage(
+              companionName
+                ? "Started with " + companionName + "."
+                : "Assignment started.",
+            );
+            onSaved?.(runId, companionName);
+          }}
         />
       )}
     </>
@@ -1060,11 +1059,11 @@ export function CrewSimulationAssignment({
         disabled={!quests.length}
         onClick={(event) => setOpener(event.currentTarget)}
       >
-        Assign to quest
+        Assign to task
       </button>
       {!quests.length && (
         <span className="simulation-disabled-note">
-          No ready quests available.
+          No ready tasks available.
         </span>
       )}
       {opener && (
@@ -1144,12 +1143,23 @@ function ActionButton({
 }
 
 export function SimulationRun({
+  list,
   runId,
   onReviewed,
 }: {
   runId: string;
   onReviewed?: () => void;
+  list?: string;
 }) {
+  const nextQueue = new URLSearchParams(list);
+  nextQueue.set("lane", "review");
+  nextQueue.set("next", "1");
+  if (nextQueue.get("status") !== "completed") nextQueue.delete("status");
+  const nextDraft = (
+    <Link prefetch={false} href={"/runs?" + nextQueue}>
+      Open next waiting draft
+    </Link>
+  );
   const router = useRouter();
   const inline = Boolean(onReviewed);
   const localId = useId();
@@ -1699,9 +1709,7 @@ export function SimulationRun({
             )}
           </p>
         )}
-        {run.reviewState === "accepted" && (
-          <Link href="/runs?lane=review">Continue to waiting drafts</Link>
-        )}
+        {run.reviewState === "accepted" && nextDraft}
         {!isReview && statusCheckRequired && (
           <ActionButton
             label="Check status"
@@ -1721,7 +1729,7 @@ export function SimulationRun({
       aria-labelledby="simulation-run-title"
     >
       <Link href={`/tasks/${run.questId}`} className="simulation-previous-link">
-        Back to quest
+        Back to task
       </Link>
       <div className="simulation-run-heading">
         <div>
@@ -1824,6 +1832,7 @@ export function SimulationRun({
         </div>
       )}
       {reviewActions}
+      {run.reviewState === "accepted" && nextDraft}
       {!payload.workerAvailable && isActive && (
         <p className="simulation-notice" role="status">
           Worker unavailable. Showing the last saved status.

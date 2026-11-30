@@ -235,81 +235,107 @@ function RunRecords({
       </div>
     );
   }
+  const parents = new Map(records.map((run) => [run.id, run.previousRunId]));
+  const groups = new Map<string, RunHistoryRecord[]>();
+  for (const run of records) {
+    let root = run.id;
+    const seen = new Set<string>();
+    while (parents.get(root) && !seen.has(root)) {
+      seen.add(root);
+      root = parents.get(root)!;
+    }
+    const members = groups.get(root) ?? [];
+    members.push(run);
+    groups.set(root, members);
+  }
+  const row = (run: RunHistoryRecord) => (
+    <>
+      <div className="runs-record-main">
+        <span className="eyebrow">
+          {run.runKind === "quest"
+            ? "Quest run"
+            : run.runKind === "library_enrichment"
+              ? "Library enrichment"
+              : "Movement guide"}
+        </span>
+        <h2>
+          <Link href={run.targetHref}>{run.targetTitle}</Link>
+        </h2>
+        <p>{run.goal}</p>
+        <div className="runs-record-meta">
+          <span>{run.agentName}</span>
+          <span>
+            {run.harnessName}
+            {run.model ? ` · ${run.model}` : ""}
+          </span>
+          {run.finishedAt && run.startedAt && (
+            <span>
+              Execution{" "}
+              {Math.max(
+                0,
+                Math.round(
+                  (Date.parse(run.finishedAt) - Date.parse(run.startedAt)) /
+                    1000,
+                ),
+              )}
+              s
+            </span>
+          )}
+          {run.finishedAt && run.reviewState === "pending" && (
+            <span>
+              Waiting for review{" "}
+              {Math.max(
+                0,
+                Math.floor((observedAt - Date.parse(run.finishedAt)) / 60000),
+              )}{" "}
+              min
+            </span>
+          )}
+          <time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>
+        </div>
+      </div>
+      <div className="runs-record-state">
+        <span
+          className={`status-pill status-${run.status === "failed" || run.status === "blocked" ? "red" : run.reviewState === "accepted" ? "green" : "purple"}`}
+        >
+          {runStatusLabel(run.status, run.reviewState)}
+        </span>
+        <Link
+          className="secondary-button"
+          href={`/runs/${run.id}?list=${encodeURIComponent(returnQuery)}`}
+        >
+          {lane === "review"
+            ? "Review result"
+            : run.status === "failed" || run.status === "blocked"
+              ? "View failure"
+              : "Open run"}
+        </Link>
+        {run.previousRunId && (
+          <Link
+            className="runs-revision"
+            href={`/runs/${run.previousRunId}?list=${encodeURIComponent(returnQuery)}`}
+          >
+            Previous attempt
+          </Link>
+        )}
+      </div>
+    </>
+  );
   return (
     <ul className="runs-record-list" aria-label="Runs">
-      {records.map((run) => (
-        <li className="runs-record" key={run.id}>
-          <div className="runs-record-main">
-            <span className="eyebrow">
-              {run.runKind === "quest"
-                ? "Quest run"
-                : run.runKind === "library_enrichment"
-                  ? "Library enrichment"
-                  : "Movement guide"}
-            </span>
-            <h2>
-              <Link href={run.targetHref}>{run.targetTitle}</Link>
-            </h2>
-            <p>{run.goal}</p>
-            <div className="runs-record-meta">
-              <span>{run.agentName}</span>
-              <span>
-                {run.harnessName}
-                {run.model ? ` · ${run.model}` : ""}
-              </span>
-              {run.finishedAt && run.startedAt && (
-                <span>
-                  Execution{" "}
-                  {Math.max(
-                    0,
-                    Math.round(
-                      (Date.parse(run.finishedAt) - Date.parse(run.startedAt)) /
-                        1000,
-                    ),
-                  )}
-                  s
-                </span>
-              )}
-              {run.finishedAt && run.reviewState === "pending" && (
-                <span>
-                  Waiting for review{" "}
-                  {Math.max(
-                    0,
-                    Math.floor(
-                      (observedAt - Date.parse(run.finishedAt)) / 60000,
-                    ),
-                  )}{" "}
-                  min
-                </span>
-              )}
-              <time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>
-            </div>
-          </div>
-          <div className="runs-record-state">
-            <span
-              className={`status-pill status-${run.status === "failed" || run.status === "blocked" ? "red" : run.reviewState === "accepted" ? "green" : "purple"}`}
-            >
-              {runStatusLabel(run.status, run.reviewState)}
-            </span>
-            <Link
-              className="secondary-button"
-              href={`/runs/${run.id}?list=${encodeURIComponent(returnQuery)}`}
-            >
-              {lane === "review"
-                ? "Review result"
-                : run.status === "failed" || run.status === "blocked"
-                  ? "View failure"
-                  : "Open run"}
-            </Link>
-            {run.previousRunId && (
-              <Link
-                className="runs-revision"
-                href={`/runs/${run.previousRunId}?list=${encodeURIComponent(returnQuery)}`}
-              >
-                Previous attempt
-              </Link>
-            )}
-          </div>
+      {[...groups].map(([id, members]) => (
+        <li className="runs-record" key={id}>
+          {row(members[0])}
+          {members.length > 1 && (
+            <details>
+              <summary>Earlier attempts ({members.length - 1})</summary>
+              <ul>
+                {members.slice(1).map((run) => (
+                  <li key={run.id}>{row(run)}</li>
+                ))}
+              </ul>
+            </details>
+          )}
         </li>
       ))}
     </ul>

@@ -104,7 +104,7 @@ test("opens canonical Library review and the preserved earlier attempt", async (
     const row = page.getByRole("listitem").filter({ hasText: title });
     await expect(row).toHaveCount(1);
     await row.getByRole("link", { name: "Review result" }).click();
-    await expect(page).toHaveURL(new RegExp(latest + "$"));
+    await expect(page).toHaveURL(new RegExp(latest + "\\?list="));
     await expect(page.getByText("Latest synthetic draft")).toBeVisible();
     await expect(page.locator(".crumb strong")).toHaveText("Runs / Run detail");
     await expect(
@@ -113,11 +113,14 @@ test("opens canonical Library review and the preserved earlier attempt", async (
     const returnToRuns = page
       .getByRole("navigation", { name: "Run navigation" })
       .getByRole("link", { name: "All runs" });
-    await expect(returnToRuns).toHaveAttribute("href", "/runs");
+    await expect(returnToRuns).toHaveAttribute("href", listPath + "&page=1");
     await page.goBack();
     await expect(page).toHaveURL(
       new RegExp("/runs\\?lane=review&harnessId=opencode-go$"),
     );
+    await page.goto(listPath + "&q=" + encodeURIComponent(title) + "&next=1");
+    await expect(page).toHaveURL(new RegExp(latest + "\\?list="));
+    await expect(returnToRuns).toHaveAttribute("href", /q=Enrichment/);
     await page.goto(`/runs/${latest}`);
     await expect(
       page.getByRole("link", { name: "Review suggestion" }),

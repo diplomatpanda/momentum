@@ -62,7 +62,7 @@ export default async function RunPage({
       ) : kind === "library_enrichment" ? (
         <LibraryEnrichmentRun runId={id} />
       ) : (
-        <SimulationRun runId={id} />
+        <SimulationRun runId={id} list={list} />
       )}
     </>
   );

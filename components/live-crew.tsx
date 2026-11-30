@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import {matchingSpecialties} from "../lib/companion-specialty";
+import { matchingSpecialties } from "../lib/companion-specialty";
 import { Avatar } from "./art";
 import { useCamp } from "./camp";
 import type { AgentProfile } from "../lib/crew";
@@ -17,19 +17,28 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
   const [busy, setBusy] = useState(new Set<string>());
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  const [choices,setChoices]=useState<{id:string;title:string}[]|null>(null);
-  const [compareError,setCompareError]=useState("");
-  const [compareTask,setCompareTask]=useState("");
-  const [first,setFirst]=useState(agents[0]?.id??"");
-  const [second,setSecond]=useState(agents[1]?.id??"");
-  const currentTask=choices?.find(item=>item.id===compareTask);
-  async function loadTasks(){
-    try{
-      const response=await fetch("/api/hideout/task-choices",{cache:"no-store"});
-      if(!response.ok)throw new Error();
-      const body=await response.json();
-      setChoices(body.tasks.filter((t:{status:string})=>t.status==="ready"));setCompareError("");
-    }catch{setCompareError("Ready tasks could not be loaded.");}
+  const [choices, setChoices] = useState<
+    { id: string; title: string }[] | null
+  >(null);
+  const [compareError, setCompareError] = useState("");
+  const [compareTask, setCompareTask] = useState("");
+  const [first, setFirst] = useState(agents[0]?.id ?? "");
+  const [second, setSecond] = useState(agents[1]?.id ?? "");
+  const currentTask = choices?.find((item) => item.id === compareTask);
+  async function loadTasks() {
+    try {
+      const response = await fetch("/api/hideout/task-choices", {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error();
+      const body = await response.json();
+      setChoices(
+        body.tasks.filter((t: { status: string }) => t.status === "ready"),
+      );
+      setCompareError("");
+    } catch {
+      setCompareError("Ready tasks could not be loaded.");
+    }
   }
   async function toggle(agent: AgentProfile) {
     if (activeWrites.current.has(agent.id)) return;
@@ -116,17 +125,74 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
         </nav>
       </div>
 
-      {agents.length>1 && <details className="panel" onToggle={event=>{if(event.currentTarget.open && !choices)void loadTasks();}}>
-        <summary>Compare companions for a task</summary>
-        {compareError && <p role="alert">{compareError} <button onClick={()=>void loadTasks()}>Retry</button></p>}
-        <label>Ready task<select value={compareTask} onChange={event=>setCompareTask(event.target.value)}><option value="">Choose task</option>
-        {choices?.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select></label>
-        {[first,second].map((id,index)=>{const agent=agents.find(a=>a.id===id);const fits=matchingSpecialties(currentTask?.title??"",agent?.specialties??[]);
-          return <div key={index}><label>{index?"Second companion":"First companion"}<select value={id} onChange={event=>(index?setSecond:setFirst)(event.target.value)}>
-            {agents.map(a=><option key={a.id} disabled={a.id===(index?first:second)} value={a.id}>{a.name}</option>)}</select></label>
-            <p>{agent?.specialties.join(" · ")}</p>{currentTask&&<p>{fits.length?"Matching specialties: "+fits.join(", "):"No specialty terms in the task title."}</p>}</div>;
-        })}
-      </details>}
+      {agents.length > 1 && (
+        <details
+          className="panel"
+          onToggle={(event) => {
+            if (event.currentTarget.open && !choices) void loadTasks();
+          }}
+        >
+          <summary>Compare companions for a task</summary>
+          {compareError && (
+            <p role="alert">
+              {compareError}{" "}
+              <button onClick={() => void loadTasks()}>Retry</button>
+            </p>
+          )}
+          <label>
+            Ready task
+            <select
+              value={compareTask}
+              onChange={(event) => setCompareTask(event.target.value)}
+            >
+              <option value="">Choose task</option>
+              {choices?.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          {[first, second].map((id, index) => {
+            const agent = agents.find((a) => a.id === id);
+            const fits = matchingSpecialties(
+              currentTask?.title ?? "",
+              agent?.specialties ?? [],
+            );
+            return (
+              <div key={index}>
+                <label>
+                  {index ? "Second companion" : "First companion"}
+                  <select
+                    value={id}
+                    onChange={(event) =>
+                      (index ? setSecond : setFirst)(event.target.value)
+                    }
+                  >
+                    {agents.map((a) => (
+                      <option
+                        key={a.id}
+                        disabled={a.id === (index ? first : second)}
+                        value={a.id}
+                      >
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p>{agent?.specialties.join(" · ")}</p>
+                {currentTask && (
+                  <p>
+                    {fits.length
+                      ? "Matching specialties: " + fits.join(", ")
+                      : "No specialty terms in the task title."}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </details>
+      )}
       <div className="crew-grid live-crew-grid">
         <div className="crew-filter" role="group" aria-label="Crew filters">
           <button

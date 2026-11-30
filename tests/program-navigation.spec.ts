@@ -33,6 +33,8 @@ test("change the fixture surface state and reset its starting focus", async ({
   ).toBeVisible();
   await page.getByRole("button", { name: "Retry example" }).click();
   await page.getByRole("button", { name: "Reset example" }).click();
-  await expect(page.getByRole("combobox", {name:"Scenario",exact:true})).toBeFocused();
+  await expect(
+    page.getByRole("combobox", { name: "Scenario", exact: true }),
+  ).toBeFocused();
   await expect(page.getByLabel("Surface state")).toHaveValue("scenario");
 });

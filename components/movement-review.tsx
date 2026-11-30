@@ -112,10 +112,13 @@ export function MovementReviewWorkspace({
     token?: string;
     bulkIds?: string[];
   } | null>(null);
-  const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(
+    new Set(),
+  );
   const [archivedItem, setArchivedItem] = useState<MovementReviewItem | null>(
     null,
   );
+  const [nextItemId, setNextItemId] = useState<string | null>(null);
   const [actionRequestIds, setActionRequestIds] = useState<
     Record<string, string>
   >({});
@@ -363,7 +366,8 @@ export function MovementReviewWorkspace({
     setPreview({
       action: "defer",
       title: `Defer ${ids.length} review item${ids.length === 1 ? "" : "s"}`,
-      description: "Review the selected records once. Each item is sent with its current version; a stale item stops the batch without hiding the remaining queue.",
+      description:
+        "Review the selected records once. Each item is sent with its current version; a stale item stops the batch without hiding the remaining queue.",
       target: item,
       bulkIds: ids,
     });
@@ -388,12 +392,18 @@ export function MovementReviewWorkspace({
           }),
         });
       }
-      setNotice(`Deferred ${ids.length} selected item${ids.length === 1 ? "" : "s"}.`);
+      setNotice(
+        `Deferred ${ids.length} selected item${ids.length === 1 ? "" : "s"}.`,
+      );
       setBulkSelectedIds(new Set());
       setPreview(null);
       await loadItems();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Bulk defer stopped on a stale item.");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Bulk defer stopped on a stale item.",
+      );
     } finally {
       actionInFlight.current = false;
       setApplying(false);
@@ -476,7 +486,7 @@ export function MovementReviewWorkspace({
             ? "/library/"
             : kind === "project"
               ? "/quests/projects/"
-              : "/quests/";
+              : "/tasks/";
         setConversionTarget({
           href: base + encodeURIComponent(id),
           label: kind === "quest" ? "Open task" : "Open " + kind,
@@ -495,6 +505,9 @@ export function MovementReviewWorkspace({
       );
       const removedIndex = items.findIndex(
         (entry) => entry.id === activeItem.id,
+      );
+      setNextItemId(
+        items[removedIndex + 1]?.id ?? items[removedIndex - 1]?.id ?? null,
       );
       const nextLength = Math.max(0, items.length - 1);
       setIndex((current) => {
@@ -606,6 +619,24 @@ export function MovementReviewWorkspace({
           {error}
         </p>
       )}
+      {nextItemId && !error && (
+        <p className="movement-review-next" role="status">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => {
+              const nextIndex = items.findIndex(
+                (entry) => entry.id === nextItemId,
+              );
+              if (nextIndex >= 0) goTo(nextIndex);
+              setNextItemId(null);
+            }}
+          >
+            Next item
+          </button>{" "}
+          The next item uses the same review lane and Library filters.
+        </p>
+      )}
       {!error && conversionTarget && (
         <p className="movement-review-conversion-link">
           <Link href={conversionTarget.href}>{conversionTarget.label}</Link>
@@ -693,12 +724,14 @@ export function MovementReviewWorkspace({
                 <input
                   type="checkbox"
                   checked={bulkSelectedIds.has(item.id)}
-                  onChange={() => setBulkSelectedIds((current) => {
-                    const next = new Set(current);
-                    if (next.has(item.id)) next.delete(item.id);
-                    else next.add(item.id);
-                    return next;
-                  })}
+                  onChange={() =>
+                    setBulkSelectedIds((current) => {
+                      const next = new Set(current);
+                      if (next.has(item.id)) next.delete(item.id);
+                      else next.add(item.id);
+                      return next;
+                    })
+                  }
                 />
                 Select for bulk defer
               </label>
@@ -730,7 +763,11 @@ export function MovementReviewWorkspace({
                     type="button"
                     className="primary-button"
                     disabled={applying}
-                    onClick={() => preview.bulkIds ? void applyBulkDefer(preview.bulkIds) : void apply(preview.action, preview.target)}
+                    onClick={() =>
+                      preview.bulkIds
+                        ? void applyBulkDefer(preview.bulkIds)
+                        : void apply(preview.action, preview.target)
+                    }
                   >
                     Confirm {preview.action}
                   </button>
@@ -758,7 +795,12 @@ export function MovementReviewWorkspace({
                         </button>
                       )}
                       {bulkSelectedIds.size > 0 && lane === "pending" && (
-                        <button type="button" className="secondary-button" disabled={applying} onClick={prepareBulkDefer}>
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={applying}
+                          onClick={prepareBulkDefer}
+                        >
                           Preview defer ({bulkSelectedIds.size})
                         </button>
                       )}

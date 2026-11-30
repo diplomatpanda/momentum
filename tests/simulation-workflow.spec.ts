@@ -678,10 +678,10 @@ test.describe("M3 simulation workflow", () => {
         expect(setting.ok()).toBeTruthy();
       }
       await page.goto(`/crew/${companion.id}`);
-      await page.getByRole("button", { name: "Assign to quest" }).click();
+      await page.getByRole("button", { name: "Assign to task" }).click();
       const crewDialog = page.getByRole("dialog");
       await crewDialog
-        .getByRole("combobox", { name: "Quest" })
+        .getByRole("combobox", { name: "Task" })
         .selectOption(fixture.quest.id);
       await expect(
         crewDialog.getByRole("combobox", { name: "Companion" }),
