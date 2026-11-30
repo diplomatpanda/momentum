@@ -131,6 +131,7 @@ type LibraryMatch = {
   unresolved?: boolean;
   archiveMonth?: string;
   outstanding?: boolean;
+  unfiled?: boolean;
   subtype?: LibraryNoteSubtype | LibraryNoteSubtype[];
 };
 
@@ -179,6 +180,19 @@ function libraryMatch(options: LibraryMatch) {
             WHERE rcm.owner_key='local' AND rcm.item_id=${contentItems.id}
               AND rcm.member_status='active' AND rcm.decision='pending'
           )`
+        : undefined,
+      options.unfiled
+        ? sql`coalesce(array_length(${contentItems.tags}, 1), 0) = 0
+            AND NOT EXISTS (
+              SELECT 1 FROM project_library_items pli
+              JOIN projects p ON p.id = pli.project_id
+              WHERE pli.item_id=${contentItems.id} AND p.owner_key='local'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM review_collection_members rcm
+              WHERE rcm.owner_key='local' AND rcm.item_id=${contentItems.id}
+                AND rcm.member_status='active'
+            )`
         : undefined,
       ...(options.subtype
         ? (Array.isArray(options.subtype)

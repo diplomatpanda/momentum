@@ -99,6 +99,24 @@ function noteOutline(body: string) {
     }));
 }
 
+function noteAnchors(body: string) {
+  return body
+    .split(/\r?\n/)
+    .map((line, index) => {
+      const trimmed = line.trim();
+      if (!trimmed) return null;
+      const headingMatch = line.match(/^#{1,3}\s+(.+?)\s*#*$/);
+      return {
+        id: headingMatch
+          ? `note-heading-${index + 1}`
+          : `source-line-${index + 1}`,
+        label: (headingMatch?.[1] ?? trimmed).trim(),
+        kind: headingMatch ? ("heading" as const) : ("paragraph" as const),
+      };
+    })
+    .filter((anchor): anchor is NonNullable<typeof anchor> => Boolean(anchor));
+}
+
 function parseFields(
   value: unknown,
   fallbackTags: string[],
@@ -237,6 +255,7 @@ export default function LibraryItemEditor({
   const [tagInput, setTagInput] = useState("");
   const [tagMessage, setTagMessage] = useState<string | null>(null);
   const [readingMode, setReadingMode] = useState(false);
+  const [copyAnchorStatus, setCopyAnchorStatus] = useState("");
   const savedLibraryReturn = useSyncExternalStore(
     libraryReturnSubscribe,
     () => readLibraryReturn("/library"),
@@ -266,6 +285,7 @@ export default function LibraryItemEditor({
   const blocked = feedback.state === "conflict" || feedback.state === "saving";
   const conflict = feedback.state === "conflict" ? feedback.current : null;
   const outline = noteOutline(item.body);
+  const anchors = noteAnchors(item.body);
   const pendingFields = draft
     ? changedFieldLabels(draft.fields, draft.base)
     : [];
@@ -893,6 +913,52 @@ export default function LibraryItemEditor({
                 </ol>
               </nav>
             </details>
+          )}
+          {anchors.length > 0 && (
+            <nav
+              className="library-note-link-tools"
+              aria-label="Copy note links"
+            >
+              <span>Copy a direct link:</span>
+              <ul>
+                {anchors.map((anchor) => (
+                  <li key={anchor.id}>
+                    <button
+                      type="button"
+                      className="button button-ghost"
+                      onClick={() => {
+                        const url = new URL(window.location.href);
+                        url.hash = anchor.id;
+                        const copy = navigator.clipboard?.writeText(
+                          url.toString(),
+                        );
+                        if (!copy) {
+                          setCopyAnchorStatus(
+                            "Copy is unavailable. Select the link from the address bar.",
+                          );
+                          return;
+                        }
+                        void copy.then(
+                          () =>
+                            setCopyAnchorStatus(
+                              `${anchor.kind === "heading" ? "Heading" : "Paragraph"} link copied.`,
+                            ),
+                          () =>
+                            setCopyAnchorStatus(
+                              "Copy is unavailable. Select the link from the address bar.",
+                            ),
+                        );
+                      }}
+                    >
+                      Copy {anchor.kind} link: {anchor.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {copyAnchorStatus && (
+                <span role="status">{copyAnchorStatus}</span>
+              )}
+            </nav>
           )}
           <pre id="note-body" className="capture-raw">
             {item.body.split(/\r?\n/).map((line, index) => {

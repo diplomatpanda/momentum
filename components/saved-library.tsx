@@ -79,6 +79,7 @@ function pageFilter(
   unresolved: boolean,
   archiveMonth: string,
   outstanding: boolean,
+  unfiled: boolean,
   archiveKind: string,
 ): LibraryCardsFilter {
   return {
@@ -89,6 +90,7 @@ function pageFilter(
     ...(unresolved ? { unresolved: true } : {}),
     ...(archiveMonth ? { archiveMonth } : {}),
     ...(outstanding ? { outstanding: true } : {}),
+    ...(unfiled ? { unfiled: true } : {}),
     ...(tab === "Archived" && archiveKind
       ? { kind: archiveKind as LibraryCardsFilter["kind"] }
       : {}),
@@ -136,6 +138,7 @@ export function SavedLibrary() {
   const unresolved = searchParams.get("unresolved") === "true";
   const archiveMonth = searchParams.get("archiveMonth")?.trim() ?? "";
   const outstanding = searchParams.get("outstanding") === "true";
+  const unfiled = searchParams.get("unfiled") === "true";
   const archiveKind = searchParams.get("kind")?.trim().toLowerCase() ?? "";
   const subtype = searchParams.get("subtype")?.trim().toLowerCase() ?? "";
   const sort =
@@ -153,6 +156,7 @@ export function SavedLibrary() {
         unresolved,
         archiveMonth,
         outstanding,
+        unfiled,
         archiveKind,
       ),
     [
@@ -166,6 +170,7 @@ export function SavedLibrary() {
       unresolved,
       archiveMonth,
       outstanding,
+      unfiled,
       archiveKind,
     ],
   );
@@ -189,10 +194,12 @@ export function SavedLibrary() {
     Array<{ id: string; name: string; version: number }>
   >([]);
   const [collectionBusy, setCollectionBusy] = useState(false);
+  const [newCollectionName, setNewCollectionName] = useState(
+    "Selected Library items",
+  );
   const [collectionMessage, setCollectionMessage] = useState<string | null>(
     null,
   );
-  const [unfiledOnly, setUnfiledOnly] = useState(false);
   const viewPath =
     pathname + (searchParams.size ? "?" + searchParams.toString() : "");
   const restoring = useRef(true);
@@ -234,13 +241,7 @@ export function SavedLibrary() {
       );
   }, [collections.length, selectionMode]);
 
-  const visibleCards = useMemo(
-    () =>
-      unfiledOnly
-        ? page.items.filter((card) => card.tags.length === 0)
-        : page.items,
-    [page.items, unfiledOnly],
-  );
+  const visibleCards = page.items;
 
   useEffect(() => {
     if (tab !== "Review") return;
@@ -591,7 +592,7 @@ export function SavedLibrary() {
   }
 
   function applyBooleanFilter(
-    name: "unresolved" | "outstanding",
+    name: "unresolved" | "outstanding" | "unfiled",
     value: boolean,
   ) {
     const params = new URLSearchParams(searchParams.toString());
@@ -730,6 +731,73 @@ export function SavedLibrary() {
         cause instanceof Error
           ? cause.message
           : "The collection could not be updated.",
+      );
+    } finally {
+      setCollectionBusy(false);
+    }
+  }
+
+  async function createCollectionFromSelection() {
+    if (!selectedCardIds.length || collectionBusy || !newCollectionName.trim())
+      return;
+    setCollectionBusy(true);
+    setCollectionMessage(null);
+    try {
+      const createdResponse = await fetch("/api/collections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestId: crypto.randomUUID(),
+          name: newCollectionName.trim(),
+        }),
+      });
+      const created = (await createdResponse.json()) as {
+        collection?: { id: string; name: string; version: number };
+        error?: string;
+      };
+      if (!createdResponse.ok || !created.collection)
+        throw new Error(
+          created.error ?? "The collection could not be created.",
+        );
+      let version = created.collection.version;
+      for (const itemId of selectedCardIds) {
+        const item = page.items.find((card) => card.id === itemId);
+        if (!item || item.version === undefined) continue;
+        const response = await fetch(
+          `/api/collections/${encodeURIComponent(created.collection.id)}/actions`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              requestId: crypto.randomUUID(),
+              action: "add",
+              collectionVersion: version,
+              itemId,
+              itemVersion: item.version,
+            }),
+          },
+        );
+        const body = (await response.json().catch(() => null)) as {
+          collection?: { version?: number };
+          error?: string;
+        } | null;
+        if (!response.ok || !body?.collection)
+          throw new Error(
+            body?.error ?? "The collection could not be updated.",
+          );
+        version = body.collection.version ?? version;
+      }
+      setCollectionMessage(
+        `${selectedCardIds.length} item${selectedCardIds.length === 1 ? "" : "s"} added to ${created.collection.name}.`,
+      );
+      setSelectedCardIds([]);
+      setSelectionMode(false);
+      setNewCollectionName("Selected Library items");
+    } catch (cause) {
+      setCollectionMessage(
+        cause instanceof Error
+          ? cause.message
+          : "The collection could not be created.",
       );
     } finally {
       setCollectionBusy(false);
@@ -929,10 +997,12 @@ export function SavedLibrary() {
                 <label className="library-filter-check">
                   <input
                     type="checkbox"
-                    checked={unfiledOnly}
-                    onChange={(event) => setUnfiledOnly(event.target.checked)}
+                    checked={unfiled}
+                    onChange={(event) =>
+                      applyBooleanFilter("unfiled", event.target.checked)
+                    }
                   />
-                  Needs filing (no tags)
+                  Needs filing (no project, tags, or collection)
                 </label>
                 <button
                   type="button"
@@ -997,6 +1067,30 @@ export function SavedLibrary() {
                     {collectionBusy
                       ? "Adding…"
                       : `Add selected (${selectedCardIds.length})`}
+                  </button>
+                  <label htmlFor="library-selection-new-collection">
+                    Proposed name
+                  </label>
+                  <input
+                    id="library-selection-new-collection"
+                    value={newCollectionName}
+                    maxLength={200}
+                    onChange={(event) =>
+                      setNewCollectionName(event.target.value)
+                    }
+                    disabled={collectionBusy}
+                  />
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={
+                      !selectedCardIds.length ||
+                      !newCollectionName.trim() ||
+                      collectionBusy
+                    }
+                    onClick={() => void createCollectionFromSelection()}
+                  >
+                    {collectionBusy ? "Creating…" : "Create from selection"}
                   </button>
                 </>
               )}

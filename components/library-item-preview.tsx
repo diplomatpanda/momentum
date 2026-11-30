@@ -25,12 +25,20 @@ export function LibraryItemPreview({
   editable: boolean;
 }) {
   const [preview, setPreview] = useState(initialPreview);
-  const [previousPreview, setPreviousPreview] = useState<LibraryItemPreviewData | null>(null);
+  const [previousPreview, setPreviousPreview] =
+    useState<LibraryItemPreviewData | null>(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(() => {
     if (typeof window === "undefined") return true;
-    try { return window.localStorage.getItem(`momentum:preview-expanded:${itemId}`) !== "false"; } catch { return true; }
+    try {
+      return (
+        window.localStorage.getItem(`momentum:preview-expanded:${itemId}`) !==
+        "false"
+      );
+    } catch {
+      return true;
+    }
   });
 
   async function change(method: "POST" | "DELETE") {
@@ -64,7 +72,14 @@ export function LibraryItemPreview({
 
   function setExpandedPreference(value: boolean) {
     setExpanded(value);
-    try { window.localStorage.setItem(`momentum:preview-expanded:${itemId}`, String(value)); } catch { /* optional preference */ }
+    try {
+      window.localStorage.setItem(
+        `momentum:preview-expanded:${itemId}`,
+        String(value),
+      );
+    } catch {
+      /* optional preference */
+    }
   }
 
   async function copySource() {
@@ -107,10 +122,21 @@ export function LibraryItemPreview({
         )}
       </div>
       <div className="library-preview-meta">
-        <button type="button" className="link-button" onClick={() => setExpandedPreference(!expanded)} aria-expanded={expanded}>
+        <button
+          type="button"
+          className="link-button"
+          onClick={() => setExpandedPreference(!expanded)}
+          aria-expanded={expanded}
+        >
           {expanded ? "Collapse preview" : "Expand preview"}
         </button>
-        <button type="button" className="link-button" onClick={() => void copySource()}>Copy original URL</button>
+        <button
+          type="button"
+          className="link-button"
+          onClick={() => void copySource()}
+        >
+          Copy original URL
+        </button>
       </div>
       {loading && <p role="status">Updating preview…</p>}
       {expanded && preview?.fetchedAt ? (
@@ -134,18 +160,28 @@ export function LibraryItemPreview({
             </time>
           </p>
           {preview.finalUrl && preview.finalUrl !== sourceUrl && (
-            <p className="form-note">Redirected to the final destination shown above.</p>
+            <p className="form-note">
+              Redirected to the final destination shown above.
+            </p>
           )}
-          {previousPreview && previousPreview.fetchedAt && previousPreview.title !== preview.title && (
-            <details className="library-preview-diff">
-              <summary>Compare with previous preview</summary>
-              <p><strong>Previous title:</strong> {previousPreview.title || "(none)"}</p>
-              <p>{previousPreview.excerpt || "No previous excerpt."}</p>
-            </details>
-          )}
+          {previousPreview &&
+            previousPreview.fetchedAt &&
+            (previousPreview.title !== preview.title ||
+              previousPreview.excerpt !== preview.excerpt) && (
+              <details className="library-preview-diff">
+                <summary>Compare with previous preview</summary>
+                <p>
+                  <strong>Previous title:</strong>{" "}
+                  {previousPreview.title || "(none)"}
+                </p>
+                <p>{previousPreview.excerpt || "No previous excerpt."}</p>
+              </details>
+            )}
         </div>
       ) : preview?.fetchedAt && !expanded ? (
-        <p className="form-note">Preview collapsed. Expand preview to read the saved excerpt.</p>
+        <p className="form-note">
+          Preview collapsed. Expand preview to read the saved excerpt.
+        </p>
       ) : (
         <p className="form-note">
           No preview is stored yet. Momentum only fetches approved HTTPS

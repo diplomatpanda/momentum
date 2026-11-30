@@ -67,6 +67,7 @@ export async function GET(request: Request) {
   const unresolved = params.get("unresolved") === "true";
   const archiveMonth = params.get("archiveMonth")?.trim() || undefined;
   const outstanding = params.get("outstanding") === "true";
+  const unfiled = params.get("unfiled") === "true";
   const kinds = new Map<string, LibraryContentKind>([
     ["note", "Note"],
     ["link", "Link"],
@@ -123,6 +124,7 @@ export async function GET(request: Request) {
           unresolved,
           archiveMonth,
           outstanding,
+          unfiled,
           subtype,
           requestedSort,
         ]),
@@ -145,6 +147,7 @@ export async function GET(request: Request) {
       unresolved,
       archiveMonth,
       outstanding,
+      unfiled,
       sort: requestedSort,
       subtype: subtype ?? undefined,
     } as const;

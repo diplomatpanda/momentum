@@ -40,6 +40,7 @@ export type LibraryCardsFilter = {
   unresolved?: boolean;
   archiveMonth?: string;
   outstanding?: boolean;
+  unfiled?: boolean;
   sort?: "relevance" | "recent";
   cursor?: string;
 };
@@ -61,6 +62,7 @@ export function libraryCardsQuery(filter: LibraryCardsFilter) {
   if (filter.unresolved) params.set("unresolved", "true");
   if (filter.archiveMonth) params.set("archiveMonth", filter.archiveMonth);
   if (filter.outstanding) params.set("outstanding", "true");
+  if (filter.unfiled) params.set("unfiled", "true");
   if (filter.sort) params.set("sort", filter.sort);
   if (filter.cursor) params.set("cursor", filter.cursor);
   return params.toString();
