@@ -315,20 +315,33 @@ export function parseScope(value: unknown): RunScope | null {
       : null;
   if (record.workflowPrompt !== undefined && !workflowPrompt) return null;
   if (workflowPrompt) {
+    const followUp =
+      typeof record.questNotes === "string" &&
+      record.questNotes.startsWith("Review follow-up context.");
+    const reviewSource =
+      kind === "assistant_guide_live" &&
+      Array.isArray(record.guideSources) &&
+      record.guideSources.some(
+        (source) =>
+          source &&
+          typeof source === "object" &&
+          typeof (source as Record<string, unknown>).href === "string" &&
+          String((source as Record<string, unknown>).href).startsWith(
+            "/movement/review?item=",
+          ),
+      );
     const expectedKey = workflowPromptKeyForRun({
       kind,
-      followUp:
-        typeof record.questNotes === "string" &&
-        record.questNotes.startsWith("Review follow-up context."),
-      review:
-        kind === "assistant_guide_live" &&
-        typeof record.questNotes === "string" &&
-        record.questNotes.includes("Review"),
+      followUp,
+      review: kind === "assistant_guide_live" && reviewSource,
     });
     const liveReviewKey =
       kind === "assistant_guide_live" &&
-      (workflowPrompt.key === "review-answer" ||
-        workflowPrompt.key === "review-follow-up");
+      (workflowPrompt.key === "review-follow-up"
+        ? followUp
+        : workflowPrompt.key === "review-answer"
+          ? reviewSource
+          : false);
     if (
       !isWorkflowPromptKey(workflowPrompt.key) ||
       (workflowPrompt.key !== expectedKey && !liveReviewKey) ||

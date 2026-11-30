@@ -386,6 +386,13 @@ test(
             body: original.body,
             version: original.version,
           });
+          assert.deepEqual(first.scope.workflowPrompt, {
+            key: "quest-assignment",
+            body: original.body,
+            version: original.version,
+            source: "owner",
+            companionId: null,
+          });
           assert.equal(
             (await preview({ harnessId: "mock" })).scope.assignmentPrompt,
             undefined,
@@ -414,6 +421,8 @@ test(
             body: latest.body,
             version: latest.version,
           });
+          assert.equal(queued.scope.workflowPrompt.body, latest.body);
+          assert.equal(queued.scope.workflowPrompt.version, latest.version);
         } finally {
           loaded.restore();
         }
