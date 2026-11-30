@@ -163,7 +163,7 @@ export function HideoutHome({
   }, [work]);
 
   useEffect(() => {
-    if (!highlightTaskId || !work) return;
+    if (!highlightTaskId || !work || taskOpener) return;
     let clear: number | undefined;
     const timer = window.setTimeout(() => {
       const card = document.querySelector<HTMLElement>(
@@ -176,14 +176,13 @@ export function HideoutHome({
           ? "instant"
           : "smooth",
       });
-      card.focus({ preventScroll: true });
       clear = window.setTimeout(() => setHighlightTaskId(null), 1_800);
     }, 0);
     return () => {
       window.clearTimeout(timer);
       if (clear !== undefined) window.clearTimeout(clear);
     };
-  }, [highlightTaskId, work]);
+  }, [highlightTaskId, taskOpener, work]);
 
   const weeklyItems = work?.items ?? [];
   const completed = weeklyItems.filter(isComplete);

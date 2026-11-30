@@ -892,11 +892,15 @@ export function MovementWorkspace({
             className={
               entry === mode ? "movement-mode is-active" : "movement-mode"
             }
+            aria-label={modeCopy[entry].label}
+            aria-describedby={`movement-mode-detail-${entry}`}
             aria-current={entry === mode ? "page" : undefined}
             onClick={() => chooseMode(entry)}
           >
             <span>{modeCopy[entry].label}</span>
-            <small>{modeCopy[entry].short}</small>
+            <small id={`movement-mode-detail-${entry}`}>
+              {modeCopy[entry].short}
+            </small>
           </button>
         ))}
       </nav>

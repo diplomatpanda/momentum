@@ -81,7 +81,10 @@ test("finds an older link after returning to a capped search", async ({
     await field.fill(key);
     await dialog.getByLabel("Type", { exact: true }).selectOption("link");
     await dialog.getByLabel("Tag", { exact: true }).fill(key);
-    await dialog.getByLabel("Include archived").check();
+    const archivedFilter = dialog.getByRole("checkbox", {
+      name: "Include archived",
+    });
+    await archivedFilter.check();
     const group = dialog.getByRole("region", { name: "Library", exact: true });
     const all = dialog.getByRole("button", { name: "All Library matches" });
     await expect(all).toBeVisible();
@@ -96,7 +99,7 @@ test("finds an older link after returning to a capped search", async ({
       "link",
     );
     await expect(dialog.getByLabel("Tag", { exact: true })).toHaveValue(key);
-    await expect(dialog.getByLabel("Include archived")).toBeChecked();
+    await expect(archivedFilter).toBeChecked();
     await expect(
       dialog.locator("details.search-filters-disclosure"),
     ).toHaveAttribute("open", "");

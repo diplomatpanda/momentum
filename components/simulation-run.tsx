@@ -976,14 +976,18 @@ export function QuestSimulationAssignment({
           opener={opener}
           onClose={() => setOpener(null)}
           initialQuestId={questId}
-          onSaved={(runId, companionName) => {
-            setSuccessMessage(
-              companionName
-                ? `Started with ${companionName}.`
-                : "Assignment started.",
-            );
-            onSaved?.(runId, companionName);
-          }}
+          onSaved={
+            onSaved
+              ? (runId, companionName) => {
+                  setSuccessMessage(
+                    companionName
+                      ? `Started with ${companionName}.`
+                      : "Assignment started.",
+                  );
+                  onSaved(runId, companionName);
+                }
+              : undefined
+          }
         />
       )}
     </>
@@ -995,7 +999,6 @@ export function CrewSimulationAssignment({
   quests,
 }: CrewSimulationAssignmentProps) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
-  const [successMessage, setSuccessMessage] = useState("");
   return (
     <>
       <button
@@ -1006,11 +1009,6 @@ export function CrewSimulationAssignment({
       >
         Assign to quest
       </button>
-      {successMessage && (
-        <span className="simulation-success-note" role="status">
-          {successMessage}
-        </span>
-      )}
       {!quests.length && (
         <span className="simulation-disabled-note">
           No ready quests available.
@@ -1022,9 +1020,6 @@ export function CrewSimulationAssignment({
           onClose={() => setOpener(null)}
           initialAgentId={agentId}
           quests={quests}
-          onSaved={() =>
-            setSuccessMessage("Quest started with this companion.")
-          }
         />
       )}
     </>

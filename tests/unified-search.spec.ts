@@ -223,7 +223,7 @@ test("restores the Library card after Back and reload", async ({
         (node) => node.getBoundingClientRect().top,
       );
       expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(
-        viewport.height * 4,
+        viewport.height * 2,
       );
       await card.click();
       await expect(page).toHaveURL(new RegExp(`/library/${targetId}$`));

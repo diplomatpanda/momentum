@@ -52,7 +52,7 @@ test.describe("mobile run review recovery", () => {
 
       await page.goto("/runs");
       const row = page.getByRole("listitem").filter({ hasText: questTitle });
-      await row.getByRole("link", { name: "Open run" }).click();
+      await row.getByRole("link", { name: "Review result" }).click();
       const draft = page.getByRole("heading", { name: "Draft to review" });
       const accept = page.getByRole("button", { name: "Accept result" });
       await expect(draft).toBeInViewport();

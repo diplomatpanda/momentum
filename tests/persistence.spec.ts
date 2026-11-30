@@ -142,7 +142,9 @@ test("replay after a lost Quick Capture response saves one item", async ({
   await dialog.locator("#capture-input").fill(text);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("status")).toContainText("Queued on this device");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Queued on this device" }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
