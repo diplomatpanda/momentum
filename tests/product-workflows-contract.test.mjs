@@ -42,7 +42,10 @@ test("all ten reviewed workflows have a page and API contract", async () => {
   }
   const route = await text("app/api/product-workflows/[kind]/route.ts");
   assert.match(route, /rejectCrossOriginWrite/);
-  assert.match(route, /verified !== true/);
+  assert.match(
+    route,
+    /Backup receipts are recorded by the local bundle verifier/,
+  );
   assert.match(route, /createContentItem/);
   assert.match(route, /convertScratchItem/);
 });

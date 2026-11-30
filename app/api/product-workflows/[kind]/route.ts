@@ -1,6 +1,6 @@
 import {
   digestData,
-  createVerifiedBackupReceipt,
+  collectDigest,
   handoffChoices,
   isWorkflowKind,
   listActivity,
@@ -152,6 +152,38 @@ export async function POST(
     );
   try {
     const workflowPayload = value.payload as Record<string, unknown>;
+    if (kind === "review-digest" && value.status === "collected") {
+      const schedule = workflowPayload.schedule;
+      const dueKey = workflowPayload.dueKey;
+      if (
+        !schedule ||
+        typeof schedule !== "object" ||
+        typeof (schedule as Record<string, unknown>).enabled !== "boolean" ||
+        typeof (schedule as Record<string, unknown>).time !== "string" ||
+        typeof dueKey !== "string"
+      )
+        return Response.json(
+          { error: "Provide a schedule and due key to collect the digest." },
+          { status: 400 },
+        );
+      const result = await collectDigest({
+        requestId: value.requestId,
+        dueKey,
+        schedule: {
+          enabled: (schedule as Record<string, unknown>).enabled as boolean,
+          time: (schedule as Record<string, unknown>).time as string,
+        },
+      });
+      if (result.collected)
+        await recordActivity({
+          eventKind: "review-digest.collected",
+          subjectType: "workflow",
+          subjectId: result.workflow.id,
+          summary: `review digest collected for ${dueKey}`,
+          metadata: { dueKey },
+        });
+      return Response.json(result, { status: result.collected ? 201 : 200 });
+    }
     if (kind === "getting-started" && value.status !== "dismissed") {
       const { thought, captureRequestId, step } = workflowPayload;
       const stepNumber = Number(step);

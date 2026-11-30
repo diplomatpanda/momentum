@@ -12,6 +12,7 @@ import {
   notifyLibraryCardsChanged,
   readLibraryCards,
   type LibraryCard,
+  type LibraryCardsFilter,
   type LibraryCardsResponse,
 } from "../lib/library-cards";
 import type { LibraryNoteSubtype } from "../lib/library-note";
@@ -78,7 +79,8 @@ function pageFilter(
   unresolved: boolean,
   archiveMonth: string,
   outstanding: boolean,
-) {
+  archiveKind: string,
+): LibraryCardsFilter {
   return {
     ...(query ? { q: query } : {}),
     ...(tab === "Notes" ? { sort } : {}),
@@ -87,6 +89,9 @@ function pageFilter(
     ...(unresolved ? { unresolved: true } : {}),
     ...(archiveMonth ? { archiveMonth } : {}),
     ...(outstanding ? { outstanding: true } : {}),
+    ...(tab === "Archived" && archiveKind
+      ? { kind: archiveKind as LibraryCardsFilter["kind"] }
+      : {}),
     ...(subtype ? { subtype: subtype as LibraryNoteSubtype } : {}),
     ...(tab === "Notes" ? { kind: "note" as const } : {}),
     ...(tab === "Review" ? { kind: "review" as const } : {}),
@@ -131,6 +136,7 @@ export function SavedLibrary() {
   const unresolved = searchParams.get("unresolved") === "true";
   const archiveMonth = searchParams.get("archiveMonth")?.trim() ?? "";
   const outstanding = searchParams.get("outstanding") === "true";
+  const archiveKind = searchParams.get("kind")?.trim().toLowerCase() ?? "";
   const subtype = searchParams.get("subtype")?.trim().toLowerCase() ?? "";
   const sort =
     searchParams.get("sort") === "relevance" ? "relevance" : "recent";
@@ -147,6 +153,7 @@ export function SavedLibrary() {
         unresolved,
         archiveMonth,
         outstanding,
+        archiveKind,
       ),
     [
       tab,
@@ -159,6 +166,7 @@ export function SavedLibrary() {
       unresolved,
       archiveMonth,
       outstanding,
+      archiveKind,
     ],
   );
   const filterKey = JSON.stringify(filter);
@@ -560,7 +568,10 @@ export function SavedLibrary() {
     router.push(`/library?${params.toString()}`);
   };
 
-  function applyListFilter(name: "q" | "sort" | "archiveMonth", value: string) {
+  function applyListFilter(
+    name: "q" | "sort" | "archiveMonth" | "kind",
+    value: string,
+  ) {
     const params = new URLSearchParams(searchParams.toString());
     if (value) params.set(name, value);
     else params.delete(name);
@@ -629,15 +640,19 @@ export function SavedLibrary() {
     setRestoreError("");
     const results = await Promise.all(
       selected.map(async (card) => {
-        const response = await fetch(
-          `/api/library/${encodeURIComponent(card.id)}`,
-          {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ version: card.version, status: "active" }),
-          },
-        );
-        return { card, ok: response.ok };
+        try {
+          const response = await fetch(
+            `/api/library/${encodeURIComponent(card.id)}`,
+            {
+              method: "PATCH",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ version: card.version, status: "active" }),
+            },
+          );
+          return { card, ok: response.ok };
+        } catch {
+          return { card, ok: false };
+        }
       }),
     );
     const restoredCount = results.filter((result) => result.ok).length;
@@ -645,9 +660,12 @@ export function SavedLibrary() {
     setSelectedCardIds([]);
     setSelectionMode(false);
     setRestoreBusy(null);
-    if (restoredCount !== selected.length)
+    const failedTitles = results
+      .filter((result) => !result.ok)
+      .map((result) => result.card.title);
+    if (failedTitles.length)
       setRestoreError(
-        `${restoredCount} of ${selected.length} items restored; reload to retry the rest.`,
+        `${restoredCount} of ${selected.length} items restored. Failed: ${failedTitles.join(", ")}.`,
       );
     notifyLibraryCardsChanged();
     void loadFirstPage();
@@ -856,6 +874,19 @@ export function SavedLibrary() {
             )}
             {tab === "Archived" && (
               <>
+                <label htmlFor="library-archive-kind">Original type</label>
+                <select
+                  id="library-archive-kind"
+                  value={archiveKind}
+                  onChange={(event) =>
+                    applyListFilter("kind", event.target.value)
+                  }
+                >
+                  <option value="">All types</option>
+                  <option value="note">Notes</option>
+                  <option value="link">Links</option>
+                  <option value="review">Review items</option>
+                </select>
                 <label htmlFor="library-archive-month">Archive month</label>
                 <input
                   id="library-archive-month"
@@ -979,7 +1010,8 @@ export function SavedLibrary() {
             tags.length ||
             subtype ||
             unresolved ||
-            archiveMonth) && (
+            archiveMonth ||
+            archiveKind) && (
             <div className="library-active-filters" aria-label="Active filters">
               <span>Filters</span>
               {query && <span className="filter-chip">Text: {query}</span>}
@@ -995,6 +1027,9 @@ export function SavedLibrary() {
               )}
               {archiveMonth && (
                 <span className="filter-chip">Archived {archiveMonth}</span>
+              )}
+              {archiveKind && (
+                <span className="filter-chip">Type: {archiveKind}</span>
               )}
               <button
                 className="link-button"

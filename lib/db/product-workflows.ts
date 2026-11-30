@@ -288,15 +288,114 @@ export async function presentationData() {
 
 export async function digestData() {
   const { sql } = getDb();
-  const [suggestions, followUps] = await Promise.all([
+  const [suggestions, followUps, decisions, latest] = await Promise.all([
     sql`SELECT s.id, s.status, c.title, s.updated_at AS "updatedAt"
       FROM library_suggestions s JOIN content_items c ON c.id=s.content_item_id
-      WHERE s.owner_key='local' AND s.status IN ('pending','awaiting_review') ORDER BY s.updated_at DESC LIMIT 50`,
+      WHERE s.owner_key='local' AND s.status IN ('pending','awaiting_review')
+      ORDER BY s.updated_at DESC LIMIT 50`,
     sql`SELECT id, summary, follow_up_on AS "dueAt", follow_up_status AS state
       FROM person_interactions WHERE owner_key='local' AND follow_up_status IN ('pending','snoozed')
         AND follow_up_on <= current_date ORDER BY follow_up_on LIMIT 50`,
+    sql`SELECT r.id, r.created_at AS "createdAt",
+        COALESCE(q.title, c.title, 'Unresolved agent decision') AS summary,
+        '/runs/' || r.id AS href
+      FROM agent_runs r
+      LEFT JOIN quests q ON q.owner_key=r.owner_key AND q.id=r.quest_id
+      LEFT JOIN content_items c ON c.owner_key=r.owner_key AND c.id=r.content_item_id
+      WHERE r.owner_key='local' AND r.status='completed' AND r.review_state='pending'
+      ORDER BY r.created_at LIMIT 50`,
+    sql`SELECT payload FROM product_workflows
+      WHERE owner_key='local' AND workflow_kind='review-digest'
+      ORDER BY updated_at DESC, id DESC LIMIT 1`,
   ]);
-  return { suggestions, followUps };
+  return {
+    suggestions: suggestions.map((row) => ({
+      ...row,
+      href: `/library/${String(row.id)}`,
+    })),
+    followUps: followUps.map((row) => ({
+      ...row,
+      href: `/people#interaction-${String(row.id)}`,
+    })),
+    decisions,
+    digestCollection: latest[0]?.payload?.digestCollection ?? null,
+  };
+}
+
+type DigestSchedule = { enabled: boolean; time: string };
+
+export async function collectDigest(input: {
+  requestId: string;
+  dueKey: string;
+  schedule: DigestSchedule;
+}) {
+  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$/.test(input.dueKey))
+    throw new Error("The digest due key is invalid.");
+  if (!/^[0-9]{2}:[0-9]{2}$/.test(input.schedule.time))
+    throw new Error("The digest time is invalid.");
+  const { sql } = getDb();
+  return sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`digest:${input.dueKey}`}, 931))`;
+    const [claimed] = await tx`
+      SELECT id, workflow_kind AS "workflowKind", request_id AS "requestId",
+        status, payload, version, created_at AS "createdAt", updated_at AS "updatedAt"
+      FROM product_workflows
+      WHERE owner_key='local' AND workflow_kind='review-digest'
+        AND payload->>'digestDueKey'=${input.dueKey}
+      ORDER BY updated_at DESC, id DESC LIMIT 1
+    `;
+    if (claimed)
+      return { workflow: mapWorkflow(claimed), collected: false };
+
+    const [previous] = await tx`
+      SELECT payload FROM product_workflows
+      WHERE owner_key='local' AND workflow_kind='review-digest'
+      ORDER BY updated_at DESC, id DESC LIMIT 1
+    `;
+    const [suggestions, followUps, decisions] = await Promise.all([
+      tx`SELECT s.id, s.status, c.title, s.updated_at AS "updatedAt",
+          '/library/' || s.content_item_id AS href
+        FROM library_suggestions s JOIN content_items c ON c.id=s.content_item_id
+        WHERE s.owner_key='local' AND s.status IN ('pending','awaiting_review')
+        ORDER BY s.updated_at DESC LIMIT 50`,
+      tx`SELECT id, summary, follow_up_on AS "dueAt", follow_up_status AS state,
+          '/people#interaction-' || id AS href
+        FROM person_interactions
+        WHERE owner_key='local' AND follow_up_status IN ('pending','snoozed')
+          AND follow_up_on <= current_date ORDER BY follow_up_on LIMIT 50`,
+      tx`SELECT r.id, r.created_at AS "createdAt",
+          COALESCE(q.title, c.title, 'Unresolved agent decision') AS summary,
+          '/runs/' || r.id AS href
+        FROM agent_runs r
+        LEFT JOIN quests q ON q.owner_key=r.owner_key AND q.id=r.quest_id
+        LEFT JOIN content_items c ON c.owner_key=r.owner_key AND c.id=r.content_item_id
+        WHERE r.owner_key='local' AND r.status='completed' AND r.review_state='pending'
+        ORDER BY r.created_at LIMIT 50`,
+    ]);
+    const collection = {
+      dueKey: input.dueKey,
+      collectedAt: new Date().toISOString(),
+      suggestions,
+      followUps,
+      decisions,
+    };
+    const payload = {
+      ...((previous?.payload ?? {}) as Record<string, unknown>),
+      schedule: input.schedule,
+      digestDueKey: input.dueKey,
+      digestCollection: collection,
+    };
+    const [row] = await tx`
+      INSERT INTO product_workflows
+        (id, owner_key, workflow_kind, request_id, status, payload)
+      VALUES (${randomUUID()}, 'local', 'review-digest', ${input.requestId},
+        'collected', ${JSON.stringify(payload)}::jsonb)
+      ON CONFLICT (request_id) DO UPDATE SET updated_at=product_workflows.updated_at
+      RETURNING id, workflow_kind AS "workflowKind", request_id AS "requestId",
+        status, payload, version, created_at AS "createdAt", updated_at AS "updatedAt"
+    `;
+    return { workflow: mapWorkflow(row), collected: true };
+  });
 }
 
 export async function verifiedBackups() {
