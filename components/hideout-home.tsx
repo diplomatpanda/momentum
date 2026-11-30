@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { updateHideoutAgents } from "../lib/hideout-work";
 import type {
   HideoutWork,
   HideoutWorkAgentCard,
@@ -18,7 +19,7 @@ import {
   refreshCurrentWeeklySelection,
   weeklyChangeEvent,
 } from "../lib/weekly-shortlist";
-import type { Task } from "../lib/workspace";
+import Link from "next/link";
 import { HideoutAgentCard, HideoutWorkCard } from "./hideout-work-card";
 import { SuccessToast, useSuccessToast } from "./success-toast";
 import { WeeklyShortlistPanel } from "./weekly-shortlist-panel";
@@ -51,13 +52,20 @@ function isActiveAgent(agent: HideoutWorkAgentCard) {
   return agent.status === "queued" || agent.status === "running";
 }
 
-export function HideoutHome({
-  taskChoices,
-}: {
-  taskChoices: Pick<Task, "id" | "title" | "status">[] | null;
-}) {
+export function HideoutHome() {
   const router = useRouter();
   const [work, setWork] = useState<HideoutWork | null>(null);
+  const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
+  const [longList, setLongList] = useState(false);
+  const [batchTitles, setBatchTitles] = useState<string[]>([]);
+  const [openedWeek, setOpenedWeek] = useState("");
+  const [targetWeek, setTargetWeek] = useState("");
+  const [parentChoice, setParentChoice] = useState("");
+  const [recentParents, setRecentParents] = useState<
+    { value: string; label: string }[]
+  >([]);
+  const [taskTitle, setTaskTitle] = useState("");
+  const [openAfterCreate, setOpenAfterCreate] = useState(false);
   const [error, setError] = useState("");
   const [editor, setEditor] = useState<"open" | "closed" | null>(null);
   const [taskOpener, setTaskOpener] = useState<HTMLButtonElement | null>(null);
@@ -72,11 +80,13 @@ export function HideoutHome({
   const [highlightTaskId, setHighlightTaskId] = useState<string | null>(null);
   const closeTaskForm = useCallback(() => setTaskOpener(null), []);
   const request = useRef<AbortController | null>(null);
+  const progressRequest = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const weekHeading = useRef<HTMLHeadingElement>(null);
   const focusedCardControl = useRef<HTMLElement | null>(null);
 
   const refresh = useCallback(async () => {
+    progressRequest.current?.abort();
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -92,6 +102,7 @@ export function HideoutHome({
       if (active instanceof HTMLElement && list.current?.contains(active))
         focusedCardControl.current = active;
       setWork(next);
+      setLastRefresh(new Date());
       setError("");
     } catch {
       if (!controller.signal.aborted)
@@ -130,14 +141,49 @@ export function HideoutHome({
   }, [refresh]);
 
   useEffect(() => {
-    const interval = window.setInterval(
-      () => {
-        if (!document.hidden && !request.current) void refresh();
-      },
-      hasActiveAgent ? 5_000 : 15_000,
-    );
+    const interval = window.setInterval(() => {
+      if (!document.hidden && !request.current) void refresh();
+    }, 15_000);
     return () => window.clearInterval(interval);
-  }, [hasActiveAgent, refresh]);
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!hasActiveAgent) return;
+    async function refreshProgress() {
+      if (document.hidden || request.current || progressRequest.current) return;
+      const controller = new AbortController();
+      progressRequest.current = controller;
+      try {
+        const response = await fetch("/api/hideout/agents", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok)
+          throw new Error("Agent progress could not be loaded.");
+        const next = (await response.json()) as {
+          weekStart: string;
+          agents: HideoutWorkAgentCard[];
+        };
+        if (!controller.signal.aborted)
+          setWork((previous) =>
+            previous && previous.weekStart === next.weekStart
+              ? updateHideoutAgents(previous, next.agents)
+              : previous,
+          );
+      } catch {
+        if (!controller.signal.aborted)
+          setError("Agent progress could not be refreshed.");
+      } finally {
+        if (controller === progressRequest.current)
+          progressRequest.current = null;
+      }
+    }
+    const timer = window.setInterval(() => void refreshProgress(), 5_000);
+    return () => {
+      window.clearInterval(timer);
+      progressRequest.current?.abort();
+    };
+  }, [hasActiveAgent]);
 
   useEffect(() => {
     const openWeeklyLink = () => {
@@ -192,6 +238,51 @@ export function HideoutHome({
   const remaining = weeklyItems.filter((item) => !isComplete(item));
   const unmatched = work?.agents ?? [];
 
+  useEffect(() => {
+    const element = list.current;
+    if (!element) return;
+    const measure = () =>
+      setLongList(element.offsetHeight > window.innerHeight);
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+  const projectTargets = new Map<string, { name: string; target: string }>();
+  for (const item of remaining) {
+    if (
+      item.kind === "review" ||
+      !item.project ||
+      projectTargets.has(item.project.id)
+    )
+      continue;
+    projectTargets.set(item.project.id, {
+      name: item.project.name,
+      target: "weekly-" + item.kind + "-" + item.id,
+    });
+  }
+  const parents = new Map(recentParents.map((p) => [p.value, p.label]));
+  for (const item of weeklyItems) {
+    if (item.kind === "review") continue;
+    if (item.project)
+      parents.set("project:" + item.project.id, item.project.name);
+    if (item.kind === "quest") parents.set("quest:" + item.id, item.title);
+    if (item.kind === "task" && item.group)
+      parents.set("quest:" + item.group.id, item.group.title);
+  }
+  const rolled = Boolean(openedWeek && work && openedWeek !== work.weekStart);
+  const duplicate = weeklyItems
+    .flatMap((item) =>
+      item.kind === "task" ? [item] : item.kind === "quest" ? item.tasks : [],
+    )
+    .find(
+      (task) =>
+        task.title.trim().toLocaleLowerCase() ===
+        taskTitle.trim().toLocaleLowerCase(),
+    );
   async function undoCompletion() {
     if (!completedTask || undoing) return;
     setUndoing(true);
@@ -256,7 +347,34 @@ export function HideoutHome({
               className="secondary-button hideout-add-task"
               aria-label="Add task to this week"
               aria-haspopup="dialog"
-              onClick={(event) => setTaskOpener(event.currentTarget)}
+              onClick={(event) => {
+                setTaskTitle("");
+                setBatchTitles([]);
+                setOpenedWeek(work?.weekStart ?? "");
+                setTargetWeek("");
+                setParentChoice("");
+                try {
+                  const saved: unknown = JSON.parse(
+                    localStorage.getItem("momentum.weekly.parents") ?? "[]",
+                  );
+                  setRecentParents(
+                    Array.isArray(saved)
+                      ? saved
+                          .filter(
+                            (p) =>
+                              p &&
+                              typeof p.value === "string" &&
+                              typeof p.label === "string",
+                          )
+                          .slice(0, 8)
+                      : [],
+                  );
+                } catch {
+                  setRecentParents([]);
+                }
+                setOpenAfterCreate(false);
+                setTaskOpener(event.currentTarget);
+              }}
             >
               <Plus size={20} aria-hidden="true" />
             </button>
@@ -265,30 +383,27 @@ export function HideoutHome({
         <div id="weekly-shortlist">
           {editor && (
             <div hidden={editor !== "open"}>
-              {taskChoices ? (
-                <WeeklyShortlistPanel
-                  tasks={taskChoices}
-                  onSaved={refresh}
-                  currentWeekStart={work?.weekStart}
-                />
-              ) : (
-                <div className="hideout-work-message">
-                  <p role="alert">The list editor could not be loaded.</p>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => router.refresh()}
-                  >
-                    Try editor again
-                  </button>
-                </div>
-              )}
+              <WeeklyShortlistPanel
+                onSaved={refresh}
+                currentWeekStart={work?.weekStart}
+              />
             </div>
           )}
         </div>
         {error && (
           <div className="hideout-work-message">
-            <p role="alert">{error}</p>
+            <p role="alert">
+              {error}{" "}
+              {lastRefresh && (
+                <>
+                  Last updated{" "}
+                  <time dateTime={lastRefresh.toISOString()}>
+                    {lastRefresh.toLocaleTimeString()}
+                  </time>
+                  .
+                </>
+              )}
+            </p>
             <button
               className="secondary-button"
               type="button"
@@ -312,11 +427,34 @@ export function HideoutHome({
           </div>
         )}
         {!work && !error && <p role="status">Loading this week…</p>}
+        {longList && projectTargets.size > 0 && (
+          <label>
+            Jump to project
+            <select
+              defaultValue=""
+              onChange={(event) => {
+                document.getElementById(event.currentTarget.value)?.focus();
+                event.currentTarget.value = "";
+              }}
+            >
+              <option value="">Choose project</option>
+              {[...projectTargets.entries()].map(([id, project]) => (
+                <option key={id} value={project.target}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="hideout-work-items" ref={list}>
           {(unmatched.length > 0 || remaining.length > 0) && (
             <ol className="hideout-card-list">
               {remaining.map((item) => (
-                <li key={`${item.kind}:${item.id}`}>
+                <li
+                  id={"weekly-" + item.kind + "-" + item.id}
+                  tabIndex={-1}
+                  key={`${item.kind}:${item.id}`}
+                >
                   <HideoutWorkCard
                     item={item}
                     refresh={refresh}
@@ -381,26 +519,131 @@ export function HideoutHome({
           submitLabel="Create task"
           repeatable
           onSubmit={async (fields, requestId) => {
+            if (rolled && !targetWeek)
+              throw new Error(
+                "Choose a destination week before creating the task.",
+              );
+            const [kind, parentId] = parentChoice.split(":");
             const result = await workspaceWrite("/api/tasks", "POST", {
+              ...(kind === "project"
+                ? { projectId: parentId }
+                : kind === "quest"
+                  ? { questGroupId: parentId }
+                  : {}),
               requestId,
               title: field(fields, "title"),
               notes: field(fields, "notes"),
               addToThisWeek: true,
-              expectedWeekStart: work?.weekStart,
+              expectedWeekStart: rolled
+                ? targetWeek
+                : openedWeek || work?.weekStart,
+              previousWeekConfirmed: rolled && targetWeek === openedWeek,
             });
-            if (result?.task?.id) setHighlightTaskId(result.task.id);
+            if (result?.task?.id) {
+              if (parentChoice) {
+                const next = [
+                  {
+                    value: parentChoice,
+                    label: parents.get(parentChoice) ?? "Parent",
+                  },
+                  ...recentParents.filter((p) => p.value !== parentChoice),
+                ].slice(0, 8);
+                setRecentParents(next);
+                try {
+                  localStorage.setItem(
+                    "momentum.weekly.parents",
+                    JSON.stringify(next),
+                  );
+                } catch {}
+              }
+              setHighlightTaskId(result.task.id);
+              setBatchTitles((titles) => [...titles, field(fields, "title")]);
+              setTaskTitle("");
+              if (openAfterCreate) {
+                closeTaskForm();
+                router.push("/tasks/" + encodeURIComponent(result.task.id));
+              }
+            }
             showTaskNotice("Task added to this week");
             router.refresh();
             void refreshCurrentWeeklySelection().catch(refresh);
             return { message: "Task added to this week." };
           }}
         >
-          {work && (
+          {rolled && work && (
+            <label>
+              The week changed. Choose the task’s destination
+              <select
+                name="destinationWeek"
+                required
+                value={targetWeek}
+                onChange={(event) => setTargetWeek(event.target.value)}
+              >
+                <option value="">Choose week</option>
+                <option value={work.weekStart}>
+                  {formatWeek(work.weekStart)} (current)
+                </option>
+                <option value={openedWeek}>
+                  {formatWeek(openedWeek)} (original)
+                </option>
+              </select>
+            </label>
+          )}
+          {parents.size > 0 && (
+            <label>
+              Parent
+              <select
+                name="parent"
+                value={parentChoice}
+                onChange={(event) => setParentChoice(event.target.value)}
+              >
+                <option value="">No parent</option>
+                {[...parents].map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                    {recentParents.some((p) => p.value === id)
+                      ? " (recent)"
+                      : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {work && !rolled && (
             <p className="modal-lede">Adds to {formatWeek(work.weekStart)}.</p>
           )}
           <label>
             Task title
-            <input name="title" required />
+            <input
+              name="title"
+              required
+              value={taskTitle}
+              onChange={(event) => setTaskTitle(event.target.value)}
+            />
+          </label>
+          {duplicate && (
+            <p role="status">
+              Already in this week:{" "}
+              <Link href={"/tasks/" + duplicate.id}>{duplicate.title}</Link>
+            </p>
+          )}
+          {batchTitles.length > 0 && (
+            <details>
+              <summary>Added this session ({batchTitles.length})</summary>
+              <ul>
+                {batchTitles.map((title, index) => (
+                  <li key={index}>{title}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <label>
+            <input
+              type="checkbox"
+              checked={openAfterCreate}
+              onChange={(event) => setOpenAfterCreate(event.target.checked)}
+            />
+            Open task after creating
           </label>
           <label>
             Notes (optional)

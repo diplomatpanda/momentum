@@ -45,6 +45,8 @@ export async function POST(request: Request) {
         Number(body.estimateMinutes) > 2147483647)) ||
     (body.addToThisWeek !== undefined &&
       typeof body.addToThisWeek !== "boolean") ||
+    (body.previousWeekConfirmed !== undefined &&
+      typeof body.previousWeekConfirmed !== "boolean") ||
     (body.expectedWeekStart !== undefined &&
       !parseCivilDate(body.expectedWeekStart))
   ) {
@@ -68,6 +70,7 @@ export async function POST(request: Request) {
       estimateMinutes: (body.estimateMinutes ?? null) as number | null,
       blockedReason: (body.blockedReason ?? null) as string | null,
       addToThisWeek: body.addToThisWeek === true,
+      previousWeekConfirmed: body.previousWeekConfirmed === true,
       ...(body.expectedWeekStart
         ? { expectedWeekStart: body.expectedWeekStart as string }
         : {}),

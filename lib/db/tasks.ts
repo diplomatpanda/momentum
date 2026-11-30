@@ -2,26 +2,36 @@ import { createHash } from "node:crypto";
 import { getDb } from "./client";
 import { insertQuestTx, type CreateQuestInput } from "./workspace";
 import { WorkspaceError } from "../workspace";
-import { currentWorkspaceWeek } from "../weekly-shortlist";
+import {
+  currentWorkspaceWeek,
+  previousMondayForWeekStart,
+} from "../weekly-shortlist";
 import { lockWeeklyWrite } from "./weekly-lock";
 import { rolloverInTransaction } from "./weekly-rollover";
 
 export type CreateTaskInput = CreateQuestInput & {
   addToThisWeek?: boolean;
   expectedWeekStart?: string;
+  previousWeekConfirmed?: boolean;
 };
 
 async function prepareCurrentWeek(
   tx: ReturnType<typeof getDb>["sql"],
   expectedWeekStart?: string,
+  previousWeekConfirmed = false,
 ) {
-  const weekStart = currentWorkspaceWeek();
+  const currentWeek = currentWorkspaceWeek();
+  const weekStart =
+    previousWeekConfirmed &&
+    expectedWeekStart === previousMondayForWeekStart(currentWeek)
+      ? expectedWeekStart
+      : currentWeek;
   if (expectedWeekStart && expectedWeekStart !== weekStart)
     throw new WorkspaceError(
       "This week changed while the form was open. Review the current week before creating the task.",
       409,
     );
-  await rolloverInTransaction(tx, weekStart);
+  await rolloverInTransaction(tx, currentWeek);
   await lockWeeklyWrite(tx, weekStart);
   const [week] = await tx`
     SELECT version FROM weekly_weeks
@@ -63,12 +73,22 @@ async function addTaskToCurrentWeek(
 
 export async function createTask(input: CreateTaskInput) {
   const { sql } = getDb();
-  const { addToThisWeek, expectedWeekStart, ...questInput } = input;
+  const {
+    addToThisWeek,
+    expectedWeekStart,
+    previousWeekConfirmed,
+    ...questInput
+  } = input;
   const digest = createHash("sha256")
     .update(
       JSON.stringify(
         addToThisWeek
-          ? { ...questInput, addToThisWeek, expectedWeekStart }
+          ? {
+              ...questInput,
+              addToThisWeek,
+              expectedWeekStart,
+              ...(previousWeekConfirmed && { previousWeekConfirmed }),
+            }
           : questInput,
       ),
     )
@@ -91,7 +111,7 @@ export async function createTask(input: CreateTaskInput) {
     }
 
     const currentWeek = addToThisWeek
-      ? await prepareCurrentWeek(tx, expectedWeekStart)
+      ? await prepareCurrentWeek(tx, expectedWeekStart, previousWeekConfirmed)
       : null;
 
     const insert = await insertQuestTx(tx, questInput);

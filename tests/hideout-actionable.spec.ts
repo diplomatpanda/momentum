@@ -78,6 +78,11 @@ test("keeps progress under the task through multiple updates without a reload", 
     agents: [offWeek],
   };
   await page.clock.install();
+  await page.route("**/api/hideout/agents", (route) =>
+    route.fulfill({
+      json: { weekStart: work.weekStart, agents: [active, offWeek] },
+    }),
+  );
   await page.route("**/api/hideout/work?week=current", (route) =>
     route.fulfill({ json: work }),
   );

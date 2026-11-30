@@ -55,14 +55,16 @@ function formatWeekLabel(weekStart: string | undefined) {
 }
 
 export function WeeklyShortlistPanel({
-  tasks,
   onSaved,
   currentWeekStart,
 }: {
-  tasks: Pick<Task, "id" | "title" | "status">[];
   onSaved: () => void;
   currentWeekStart?: string;
 }) {
+  const [tasks, setTasks] = useState<
+    (Pick<Task, "id" | "title" | "status"> & { questGroupId?: string | null })[]
+  >([]);
+  const [selectedCarry, setSelectedCarry] = useState<string[]>([]);
   const [week, setWeek] = useState<WeeklyWeek | null>(null);
   const [previousWeek, setPreviousWeek] = useState<WeeklyWeek | null>(null);
   const [suggestions, setSuggestions] = useState<WeeklyWorkSuggestion[]>([]);
@@ -79,6 +81,9 @@ export function WeeklyShortlistPanel({
   const [saving, setSaving] = useState(false);
   const operation = useRef<"loading" | "saving" | null>(null);
   const loadedWeekStart = useRef<string | null>(null);
+  const [reapply, setReapply] = useState<
+    { item: WorkRef; before: number; after: number; server: number }[]
+  >([]);
   const [reviewDraft, setReviewDraft] = useState(false);
   const [draggedKey, setDraggedKey] = useState<string | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
@@ -121,7 +126,15 @@ export function WeeklyShortlistPanel({
     operation.current = "loading";
     setLoading(true);
     try {
-      const response = await fetch(currentWeeklyUrl, { cache: "no-store" });
+      const [response, choices] = await Promise.all([
+        fetch(currentWeeklyUrl, { cache: "no-store" }),
+        fetch("/api/hideout/task-choices", { cache: "no-store" }),
+      ]);
+      if (!choices.ok)
+        throw new Error(
+          "Weekly task choices could not be loaded. Use Refresh to retry.",
+        );
+      setTasks((await choices.json()).tasks);
       if (!response.ok) throw new Error("Weekly list could not be loaded.");
       const body = (await response.json()) as {
         week: WeeklyWeek;
@@ -206,6 +219,16 @@ export function WeeklyShortlistPanel({
       !draft.some((item) => item.kind === "quest" && item.id === group.id),
   );
   const dirty = !sameRefs(draft, pristine);
+  const beforeKeys = new Set(pristine.map(refKey));
+  const afterKeys = new Set(draft.map(refKey));
+  const keptBefore = pristine.map(refKey).filter((key) => afterKeys.has(key));
+  const keptAfter = draft.map(refKey).filter((key) => beforeKeys.has(key));
+  const reordered = keptBefore.filter(
+    (key, index) => key !== keptAfter[index],
+  ).length;
+  const selectedGroups = new Set(
+    draft.filter((item) => item.kind === "quest").map((item) => item.id),
+  );
   const canonical = new Map<string, WeeklyWorkItem>(
     [
       ...(previousWeek?.items ?? previousWeek?.quests ?? []),
@@ -324,20 +347,44 @@ export function WeeklyShortlistPanel({
         error?: string;
       };
       if (response.status === 409 && body.week) {
+        const savedItems = body.week.items ?? body.week.quests;
+        const sameWeek = body.week.weekStart === week.weekStart;
+        if (sameWeek) {
+          const byKey = new Map(
+            [...pristine, ...draft].map((item) => [refKey(item), item]),
+          );
+          const position = (list: WorkRef[], key: string) =>
+            list.findIndex((item) => refKey(item) === key);
+          setReapply(
+            [...byKey]
+              .map(([key, item]) => ({
+                item,
+                before: position(pristine, key),
+                after: position(draft, key),
+                server: position(savedItems, key),
+              }))
+              .filter(
+                (edit) =>
+                  edit.before !== edit.after && edit.server !== edit.after,
+              ),
+          );
+        }
         setPreviousWeek(body.previousWeek ?? previousWeek);
         applySaved(body.week, [
           ...(body.suggestions ?? []),
           ...(body.reviewSuggestions ?? []),
         ]);
+        if (sameWeek) updateDraft(() => savedItems);
         setNotice(
           body.week.weekStart !== week.weekStart
             ? "A new week has started. Review your draft before using it this week."
-            : "This week changed elsewhere. Your draft is preserved; review the saved list and retry.",
+            : "This week changed elsewhere. Review your edits against the latest saved list before saving.",
         );
         return;
       }
       if (!response.ok || !body.week)
         throw new Error(body.error ?? "Weekly list could not be saved.");
+      setReapply([]);
       setPreviousWeek(body.previousWeek ?? previousWeek);
       applySaved(
         body.week,
@@ -416,12 +463,58 @@ export function WeeklyShortlistPanel({
         >
           {saving ? "Saving…" : "Save list"}
         </button>
-        {dirty && <span className="workspace-form-note">Unsaved changes</span>}
+        {dirty && (
+          <span className="workspace-form-note">
+            Unsaved changes · {draft.length - keptAfter.length} added,{" "}
+            {pristine.length - keptBefore.length} removed, {reordered} reordered
+          </span>
+        )}
       </div>
       {notice && (
         <p className="workspace-notice" role="alert">
           {notice}
         </p>
+      )}
+      {reapply.length > 0 && (
+        <section aria-label="Conflicting weekly edits">
+          <h3>Review your edits</h3>
+          <ul>
+            {reapply.map((edit) => (
+              <li key={refKey(edit.item)}>
+                {itemFor(edit.item).title} ·{" "}
+                {edit.server === -1
+                  ? "Currently absent"
+                  : "Saved position " + (edit.server + 1)}
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateDraft((current) => {
+                      const next = current.filter(
+                        (item) => refKey(item) !== refKey(edit.item),
+                      );
+                      if (edit.after >= 0)
+                        next.splice(edit.after, 0, edit.item);
+                      return next;
+                    });
+                    setReapply((all) => all.filter((x) => x !== edit));
+                  }}
+                >
+                  {edit.after < 0
+                    ? "Reapply removal"
+                    : "Reapply position " + (edit.after + 1)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setReapply((all) => all.filter((x) => x !== edit))
+                  }
+                >
+                  Keep saved change
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {loading && <p role="status">Loading weekly list…</p>}
       {!loading && week && (
@@ -489,6 +582,48 @@ export function WeeklyShortlistPanel({
               >
                 Carry forward last week
               </button>
+              {canCarry && (
+                <details>
+                  <summary>Choose carryover items</summary>
+                  {carryForward(draft).map((item) => (
+                    <label key={refKey(item)}>
+                      <input
+                        type="checkbox"
+                        checked={selectedCarry.includes(refKey(item))}
+                        onChange={() =>
+                          setSelectedCarry((keys) =>
+                            keys.includes(refKey(item))
+                              ? keys.filter((key) => key !== refKey(item))
+                              : [...keys, refKey(item)],
+                          )
+                        }
+                      />
+                      {item.title}
+                    </label>
+                  ))}
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={
+                      saving ||
+                      !carryForward(draft).some((item) =>
+                        selectedCarry.includes(refKey(item)),
+                      )
+                    }
+                    onClick={() => {
+                      updateDraft((current) => [
+                        ...current,
+                        ...carryForward(current).filter((item) =>
+                          selectedCarry.includes(refKey(item)),
+                        ),
+                      ]);
+                      setSelectedCarry([]);
+                    }}
+                  >
+                    Add selected to draft
+                  </button>
+                </details>
+              )}
             </div>
           )}
           {visibleSuggestions.length > 0 && (
@@ -556,6 +691,9 @@ export function WeeklyShortlistPanel({
               {filteredTasks.map((task) => (
                 <option key={"task:" + task.id} value={"task:" + task.id}>
                   {task.title}
+                  {task.questGroupId && selectedGroups.has(task.questGroupId)
+                    ? " · Included through quest"
+                    : ""}
                 </option>
               ))}
               {filteredGroups.map((group) => (
@@ -661,6 +799,32 @@ export function WeeklyShortlistPanel({
                       className="weekly-shortlist-controls"
                       aria-label={`Controls for ${item.title}`}
                     >
+                      <label>
+                        Position
+                        <input
+                          type="number"
+                          aria-label={"Position for " + item.title}
+                          min={1}
+                          max={draft.length}
+                          defaultValue={index + 1}
+                          key={index}
+                          disabled={saving}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter")
+                              event.currentTarget.blur();
+                          }}
+                          onBlur={(event) => {
+                            const value = event.currentTarget.valueAsNumber;
+                            if (
+                              Number.isInteger(value) &&
+                              value >= 1 &&
+                              value <= draft.length
+                            )
+                              moveTo(ref, draft[value - 1]);
+                            else event.currentTarget.value = String(index + 1);
+                          }}
+                        />
+                      </label>
                       <button
                         type="button"
                         className="secondary-button"
