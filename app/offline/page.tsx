@@ -1,8 +1,8 @@
-import { OfflineReader } from "../../components/offline-reader";
+import { OfflineWorkspace } from "../../components/offline-workspace";
 
 export const dynamic = "force-static";
 export const metadata = { title: "Momentum · Offline" };
 
 export default function OfflinePage() {
-  return <OfflineReader />;
+  return <OfflineWorkspace />;
 }
