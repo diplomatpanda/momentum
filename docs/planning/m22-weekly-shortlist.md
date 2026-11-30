@@ -10,7 +10,7 @@ The owner can open Momentum and answer “What matters this week?” even when m
 
 ## Dependencies and exit
 
-Start the list on shipped quest IDs. Reuse [M13](m13-quest-planning.md) priority and dependency fields as they become available. [M17](m17-movement.md) may summarize a confirmed week later. M26 can preserve historical dashboards and source tasks independently. This milestone gates retiring the weekly planning workflow in Obsidian.
+Start the list on shipped quest IDs. Reuse [M13](m13-quest-planning.md) priority and dependency fields as they become available. [M17](m17-movement.md) may summarize a confirmed week later. M26 can preserve historical dashboards and source tasks independently. This milestone gates the native weekly-planning cutover.
 
 Use the [M8 pilot](../vault-audit/pilot.json). Two quests are eligible. Only the selected important quest appears on the week. Completing it removes it from remaining work and preserves a link to its source in week history. A later candidate never silently replaces it. Check week rollover, a stale reorder from a second browser, phone layout, and keyboard access.
 
@@ -63,7 +63,8 @@ confirmed the current and previous week response, and the weekly panel opened
 at 393 and 1440 pixels. The operations pin was merged through
 `server_manager` PR #44 at `d4594dc` after health and restore verification.
 
-Acceptance of any real Obsidian weekly-planning batch remains part of M26.
+Acceptance of any historical weekly-planning batch remains part of M26's
+source-preservation and reconciliation record.
 
 Hideout also offers a task form beside **Edit week**. The existing task API
 creates the task and appends it to the current week in one transaction. The

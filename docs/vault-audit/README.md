@@ -20,7 +20,7 @@ Two local scans of the November 22, 2026 snapshot using tool commit `d90b109` an
 
 The complete source listing reconciled to 2,120 files. The 92 acquisition exclusions stayed outside the working snapshot, so the scanner reports zero further file exclusions inside it. The preliminary Markdown count is confirmed. Of the earlier 495 raw wikilink-pattern matches, 474 files had an ordinary wikilink in the analyzed body, 19 had embeds only, and two had only a raw match outside the counted body syntax. The earlier 92 files with Dataview-language blocks are confirmed, including seven with DataviewJS. An additional 362 notes contained a Tasks query. Families can overlap.
 
-For ordinary note links the scanner found 1,630 resolved, 34 ambiguous and 1,425 unresolved source/target pairs. Repeated mentions within a note count once per distinct target. This is a conservative lookup against the scanned note paths, basenames and aliases. It does not reproduce Obsidian's full resolver or establish that every unresolved target is broken. Attachments and inline Markdown image paths are reviewed separately.
+For ordinary note links the scanner found 1,630 resolved, 34 ambiguous and 1,425 unresolved source/target pairs. Repeated mentions within a note count once per distinct target. This is a conservative lookup against the scanned note paths, basenames and aliases. It does not reproduce the captured source application's full resolver or establish that every unresolved target is broken. Attachments and inline Markdown image paths are reviewed separately.
 
 ## Follow the pilot
 
@@ -30,4 +30,8 @@ Open the [synthetic expected-results manifest](pilot.json) alongside the [fixtur
 2. In the example week, both tasks are open. Beta is important this week and Alpha is older. The weekly list contains Beta. Resolving Beta clears the remaining list and leaves a link to the completed work. Alpha stays open. These are acceptance expectations for the future workflow.
 3. Rehearse M26's dry run twice against the same sources and compare stable identities, expected links, exceptions and bytes. M26 owns applying and reversing a batch. M20 owns the isolated restore before broader migration.
 
-**Next migration task:** M26-01 can consume this manifest. Keep weekly planning available in Obsidian until M22 reproduces the owner-confirmed outcome. Nothing from the vault was imported into the live workspace during M8.
+**Migration closeout:** M26 consumed this manifest through the reviewed native
+source migration. Keep the verified source snapshot only as a recovery and
+audit artifact; day-to-day weekly planning is now native Momentum behavior.
+Nothing from the source snapshot was imported into the live workspace during
+M8.

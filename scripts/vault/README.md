@@ -1,4 +1,4 @@
-# Inventory an Obsidian snapshot
+# Inventory a source snapshot
 
 Use this local Node 22 tool to count and classify source files before choosing a migration batch. It reads files as data. Markdown features are lexical indicators and queries remain inert.
 
@@ -220,7 +220,7 @@ versions, fingerprints and per-entry review reasons without changing the
 batch. Keep this output with the owner's evidence.
 
 The core route uses the shipped ledger and accepted recovery profile within
-their existing bounds. The complete Obsidian vault remains the original
+their existing bounds. The complete source snapshot remains the recovery
 backup. A larger family or a new destination type needs its own verified
 admission, rollback, and recovery support before applying real records.
 
@@ -253,8 +253,8 @@ directory as a unit in private storage. Use the same restore command to
 verify a backup before publishing it at a new managed asset root. Recover
 canonical records, managed media, and import receipts with the separate M20
 profile before restoring the source copy under that asset root.
-Keep the complete Obsidian vault. The source copy does not change or remove
-its files.
+Retain the complete source snapshot as recovery evidence. The source copy
+does not change or remove its files.
 
 A valid catalog can still identify a file whose payload was damaged after
 publication. Downloads and text previews check the selected payload before

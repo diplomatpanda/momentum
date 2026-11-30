@@ -1,5 +1,9 @@
 # Preserve verified Obsidian originals in Momentum
 
+> Historical ADR. ADR 0042 supersedes this runtime assumption: native
+> Library and Review records are the day-to-day source of truth, while the
+> preserved source copy is recovery and audit evidence only.
+
 M26 maps Obsidian data to native records when the source establishes its
 identity and intended workflow. Some files have unavailable attachments,
 ambiguous links, or properties and plugin rules with no verified native
