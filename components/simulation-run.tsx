@@ -1031,15 +1031,19 @@ export function QuestSimulationAssignment({
           opener={opener}
           onClose={() => setOpener(null)}
           initialQuestId={questId}
-          onSaved={(runId, companionName) => {
-            setStartedRun(runId);
-            setSuccessMessage(
-              companionName
-                ? "Started with " + companionName + "."
-                : "Assignment started.",
-            );
-            onSaved?.(runId, companionName);
-          }}
+          onSaved={
+            onSaved
+              ? (runId, companionName) => {
+                  setStartedRun(runId);
+                  setSuccessMessage(
+                    companionName
+                      ? "Started with " + companionName + "."
+                      : "Assignment started.",
+                  );
+                  onSaved(runId, companionName);
+                }
+              : undefined
+          }
         />
       )}
     </>
