@@ -6,6 +6,7 @@ import LibraryItemEditor, {
 } from "../../../components/library-item-editor";
 import { LibraryItemPreview } from "../../../components/library-item-preview";
 import { LibraryMediaGallery } from "../../../components/library-media-gallery";
+import { LibraryAttachmentPicker } from "../../../components/library-attachment-picker";
 import { listContentItemAttachments } from "../../../lib/db/attachments";
 import {
   listGalleryOccurrences,
@@ -174,6 +175,15 @@ export default async function LibraryItemPage({
         attachmentReadError={attachmentReadError}
         occurrenceReadError={occurrenceReadError}
       />
+      {item.status === "active" && (
+        <LibraryAttachmentPicker
+          itemId={id}
+          nextPosition={Math.max(
+            0,
+            ...attachments.map((attachment) => attachment.position + 1),
+          )}
+        />
+      )}
       {item.status === "active" && item.kind !== "Review" && (
         <LibrarySuggestionPanel itemId={id} />
       )}
