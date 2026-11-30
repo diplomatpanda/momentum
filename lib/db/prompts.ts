@@ -193,7 +193,16 @@ export async function listWorkflowPromptHistory(
         FROM agent_runs r
         WHERE r.owner_key='local'
           AND r.scope->'workflowPrompt'->>'key'=h.prompt_key
-          AND r.scope->'workflowPrompt'->>'version'=h.version::text), '[]'::json) AS run_ids
+          AND r.scope->'workflowPrompt'->>'version'=h.version::text
+          AND (
+            (h.companion_id IS NULL
+              AND r.scope->'workflowPrompt'->>'source'='owner'
+              AND r.scope->'workflowPrompt'->>'companionId' IS NULL)
+            OR
+            (h.companion_id IS NOT NULL
+              AND r.scope->'workflowPrompt'->>'source'='companion'
+              AND r.scope->'workflowPrompt'->>'companionId'=h.companion_id::text)
+          )), '[]'::json) AS run_ids
     FROM agent_prompt_history h
     WHERE h.owner_key='local' AND h.prompt_key=${key}
       AND h.companion_id IS NOT DISTINCT FROM ${companionId ?? null}
