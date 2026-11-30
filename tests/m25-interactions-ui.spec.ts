@@ -173,7 +173,9 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   await expect(card.getByLabel("Summary")).toHaveValue("My preserved draft");
   await card.getByRole("button", { name: "Retry my draft" }).click();
   await card.getByRole("button", { name: "Save changes" }).click();
-  await expect(card.getByText("My preserved draft")).toBeVisible();
+  await expect(
+    card.getByRole("paragraph").filter({ hasText: /^My preserved draft$/ }),
+  ).toBeVisible();
   await card.getByRole("button", { name: "Edit interaction" }).click();
   await page.keyboard.press("Escape");
   await expect(card.getByRole("button", { name: "Save changes" })).toHaveCount(
