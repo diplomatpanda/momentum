@@ -1,7 +1,8 @@
 /* Only the stateless offline documents and their assets belong in this cache.
  * Android's POST share target stores an opaque draft in IndexedDB. */
 const CACHE_PREFIX = "momentum-capture-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v8`;
+const CACHE_NAME = `${CACHE_PREFIX}v9`;
+const OFFLINE_SYNC_TAG = "momentum-offline-workspace";
 const SHELL_DOCUMENTS = ["/share", "/offline"];
 const SHELL_ASSETS = [
   "/manifest.webmanifest",
@@ -97,11 +98,36 @@ async function refreshDocument(cache, path, response) {
 
 self.addEventListener("message", (event) => {
   const port = event.ports[0];
+  if (event.data === "momentum-offline-sync") {
+    event.waitUntil(
+      (self.registration.sync
+        ? self.registration.sync.register(OFFLINE_SYNC_TAG)
+        : Promise.resolve()
+      ).catch(() => undefined),
+    );
+    return;
+  }
   if (event.data !== "momentum-offline-shell-ready" || !port) return;
   event.waitUntil(
     caches
       .match("/offline", { cacheName: CACHE_NAME })
       .then((response) => port.postMessage(Boolean(response))),
+  );
+});
+
+// Background Sync is a delivery hint only. The page owns IndexedDB and
+// performs the authenticated/idempotent mutation replay; the worker merely
+// wakes controlled clients after connectivity returns.
+self.addEventListener("sync", (event) => {
+  if (event.tag !== OFFLINE_SYNC_TAG) return;
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((clients) =>
+        clients.forEach((client) =>
+          client.postMessage({ type: "momentum-offline-sync" }),
+        ),
+      ),
   );
 });
 
@@ -235,10 +261,13 @@ self.addEventListener("fetch", (event) => {
           (legacyType === "task" || legacyType === "review"
             ? legacyType
             : null);
-        const query =
-          capture === "1" || capture === "task" || capture === "review"
-            ? `?capture=${capture}`
-            : "";
+        const offlineQuery = new URLSearchParams();
+        if (capture === "1" || capture === "task" || capture === "review")
+          offlineQuery.set("capture", capture);
+        // Keep the requested same-origin destination visible to the offline
+        // reader. Workspace documents are never cached by this worker.
+        offlineQuery.set("returnTo", `${url.pathname}${url.search}`);
+        const query = offlineQuery.toString() ? `?${offlineQuery}` : "";
         return Response.redirect(
           new URL(`/offline${query}`, self.location.origin),
           307,
@@ -256,9 +285,15 @@ self.addEventListener("fetch", (event) => {
     ["script", "style", "font", "image"].includes(request.destination)
   ) {
     event.respondWith(
-      caches
-        .match(request, { cacheName: CACHE_NAME })
-        .then((cached) => cached ?? fetch(request)),
+      caches.match(request, { cacheName: CACHE_NAME }).then(async (cached) => {
+        if (cached) return cached;
+        const response = await fetch(request);
+        if (response.ok) {
+          const cache = await caches.open(CACHE_NAME);
+          await cache.put(request, response.clone());
+        }
+        return response;
+      }),
     );
   }
 });

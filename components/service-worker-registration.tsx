@@ -1,6 +1,22 @@
 "use client";
 
 import { useEffect } from "react";
+import { startOfflineWorkspaceClient } from "../lib/offline-workspace-client";
+
+export async function requestOfflineWorkspaceSync() {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator))
+    return;
+  const registration = await navigator.serviceWorker.ready.catch(() => null);
+  const sync = (
+    registration as
+      | (ServiceWorkerRegistration & {
+          sync?: { register: (tag: string) => Promise<void> };
+        })
+      | null
+  )?.sync;
+  await sync?.register("momentum-offline-workspace").catch(() => undefined);
+  registration?.active?.postMessage("momentum-offline-sync");
+}
 
 export function ServiceWorkerRegistration() {
   useEffect(() => {
@@ -15,7 +31,17 @@ export function ServiceWorkerRegistration() {
       !("serviceWorker" in navigator)
     )
       return;
-    void navigator.serviceWorker.register("/service-worker.js", { scope: "/" });
+    let disposed = false;
+    void navigator.serviceWorker
+      .register("/service-worker.js", { scope: "/" })
+      .then(() => {
+        if (!disposed) startOfflineWorkspaceClient();
+        void requestOfflineWorkspaceSync();
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+    };
   }, []);
   return null;
 }
