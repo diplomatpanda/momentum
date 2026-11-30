@@ -34,7 +34,7 @@ export async function GET(_: Request, context: Context) {
   try {
     const { sql } = getDb();
     const [item] = await sql`
-      SELECT id,title,body,user_comment,version,status,kind,original_url FROM content_items
+      SELECT id,title,body,tags,user_comment,version,status,kind,original_url FROM content_items
       WHERE id=${id} AND owner_key='local' AND kind <> 'Review'
     `;
     if (!item)
@@ -42,6 +42,10 @@ export async function GET(_: Request, context: Context) {
         { error: "Library item not found." },
         { status: 404 },
       );
+    const rejected =
+      await sql`SELECT DISTINCT e.payload->>'optionKey' AS key FROM run_events e
+      JOIN library_suggestions s ON s.run_id=e.run_id WHERE s.owner_key='local' AND s.content_item_id=${id}
+      AND s.item_version=${Number(item.version)} AND e.type='suggestion_option_rejected'`;
     const [preview] = await sql`
       SELECT item_id,source_url,final_url,title,excerpt,status,content_sha256,fetched_at
       FROM library_item_previews WHERE item_id=${id}
@@ -74,7 +78,9 @@ export async function GET(_: Request, context: Context) {
     `;
     return Response.json(
       {
+        rejected: rejected.map((row) => row.key),
         item: {
+          tags: item.tags,
           id: String(item.id),
           title: String(item.title),
           body: String(item.body).slice(0, SUGGESTION_BODY_LIMIT),

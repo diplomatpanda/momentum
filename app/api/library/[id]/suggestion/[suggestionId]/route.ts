@@ -30,7 +30,9 @@ export async function POST(request: Request, context: Context) {
   if (
     !payload ||
     !isItemId(payload.requestId) ||
-    (action !== "apply" && action !== "dismiss" && action !== "cancel")
+    !["apply", "dismiss", "cancel", "reject-option", "undo"].includes(
+      String(action),
+    )
   )
     return Response.json(
       { error: "Provide requestId and an apply, dismiss or cancel action." },
@@ -61,6 +63,40 @@ export async function POST(request: Request, context: Context) {
       const [suggestion] =
         await tx`SELECT id,run_id,item_version,status,version,suggestion_json,project_candidates FROM library_suggestions WHERE id=${suggestionId} AND content_item_id=${id} AND owner_key='local' FOR UPDATE`;
       if (!run || !suggestion) conflict("Suggestion not found.");
+      if (action === "undo") {
+        if (
+          suggestion.status !== "applied" ||
+          Number(suggestion.version) !== payload.suggestionVersion
+        )
+          conflict("This batch has already changed.");
+        const [entry] =
+          await tx`SELECT id,payload FROM run_events WHERE run_id=${run.id} AND type='suggestion_applied' ORDER BY sequence DESC LIMIT 1`;
+        const receipt = entry?.payload;
+        if (
+          !receipt ||
+          !Array.isArray(receipt.beforeTags) ||
+          Number(item.version) !== receipt.appliedItemVersion ||
+          item.status !== "active"
+        )
+          conflict("This item changed after the batch.");
+        for (const projectId of receipt.projectIds) {
+          const [link] =
+            await tx`SELECT 1 FROM project_library_items WHERE project_id=${projectId} AND item_id=${id} AND created_at=(SELECT created_at FROM run_events WHERE id=${entry.id}) FOR UPDATE`;
+          if (!link) conflict("A project link changed after the batch.");
+          await setWorkspaceLinkInTransaction(tx, {
+            kind: "project",
+            destinationId: projectId,
+            itemId: id,
+            linked: false,
+          });
+        }
+        await tx`UPDATE content_items SET tags=${tx.array(receipt.beforeTags)}::text[],version=version+1,updated_at=now() WHERE id=${id}`;
+        await tx`UPDATE library_suggestions SET status='dismissed',version=version+1,updated_at=now() WHERE id=${suggestionId}`;
+        await tx`UPDATE agent_runs SET review_state='discarded',version=version+1,updated_at=now() WHERE id=${run.id}`;
+        const event = { action, suggestionId, itemId: id };
+        await tx`INSERT INTO run_events(id,run_id,sequence,type,payload,request_id) SELECT ${randomUUID()},${run.id},COALESCE(MAX(sequence),0)+1,'suggestion_undone',${JSON.stringify(event)}::text::jsonb,${String(payload.requestId)} FROM run_events WHERE run_id=${run.id}`;
+        return event;
+      }
       if (action === "cancel") {
         if (
           !["queued", "running", "awaiting_approval"].includes(
@@ -83,6 +119,36 @@ export async function POST(request: Request, context: Context) {
         String(suggestion.status) !== "pending"
       )
         conflict("This suggestion is no longer awaiting review.");
+      if (action === "reject-option") {
+        if (Number(item.version) !== Number(suggestion.item_version))
+          conflict("This item changed. Refresh before deciding.");
+        const key =
+          typeof payload.optionKey === "string" ? payload.optionKey : "";
+        const proposal = suggestion.suggestion_json;
+        if (
+          !proposal ||
+          !(
+            proposal.tags?.some(
+              (t: { label: string }) => "tag:" + t.label === key,
+            ) ||
+            proposal.projects?.some(
+              (p: { projectId: string }) => "project:" + p.projectId === key,
+            )
+          )
+        )
+          conflict("Choose an option in this suggestion.");
+        const event = {
+          action,
+          optionKey: key,
+          reason:
+            typeof payload.reason === "string"
+              ? payload.reason.trim().slice(0, 500)
+              : "",
+          suggestionId,
+        };
+        await tx`INSERT INTO run_events(id,run_id,sequence,type,payload,request_id) SELECT ${randomUUID()},${run.id},COALESCE(MAX(sequence),0)+1,'suggestion_option_rejected',${JSON.stringify(event)}::text::jsonb,${String(payload.requestId)} FROM run_events WHERE run_id=${run.id}`;
+        return event;
+      }
       if (action === "dismiss") {
         await tx`UPDATE library_suggestions SET status='dismissed',version=version+1,updated_at=now() WHERE id=${suggestion.id}`;
         await tx`UPDATE agent_runs SET review_state='discarded',updated_at=now(),version=version+1 WHERE id=${run.id}`;
@@ -113,6 +179,18 @@ export async function POST(request: Request, context: Context) {
       ].sort();
       if (selectedTags.length === 0 && selectedProjectIds.length === 0)
         conflict("Select at least one tag or project link.");
+      const selectedKeys = [
+        ...selectedTags.map((tag) => "tag:" + tag),
+        ...selectedProjectIds.map((projectId) => "project:" + projectId),
+      ];
+      const previousRejection =
+        await tx`SELECT 1 FROM run_events e JOIN library_suggestions s ON s.run_id=e.run_id
+        WHERE s.owner_key='local' AND s.content_item_id=${id} AND s.item_version=${Number(item.version)}
+        AND e.type='suggestion_option_rejected' AND e.payload->>'optionKey'=ANY(${tx.array(selectedKeys)}::text[]) LIMIT 1`;
+      if (previousRejection.length)
+        conflict(
+          "One of these suggestions was rejected. Refresh before applying.",
+        );
       const structured = suggestion.suggestion_json as {
         tags?: { label?: unknown }[];
         projects?: { projectId?: unknown }[];
@@ -178,6 +256,8 @@ export async function POST(request: Request, context: Context) {
         action: "apply",
         suggestionId: String(suggestion.id),
         itemId: id,
+        beforeTags: currentTags,
+        appliedItemVersion: Number(item.version) + 1,
         tags: selectedTags,
         projectIds: selectedProjectIds,
       };

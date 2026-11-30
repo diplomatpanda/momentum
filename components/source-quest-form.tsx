@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { field, WorkspaceForm, workspaceWrite } from "./workspace-form";
 
-export type SourceQuestItem = { id: string; title: string };
+export type SourceQuestItem = { id: string; title: string; body?: string };
 export type SourceQuestProject = { id: string; title: string };
 
 /**
@@ -34,6 +35,7 @@ export function SourceQuestForm({
   dialogTitle?: string;
 }) {
   const router = useRouter();
+  const [passage, setPassage] = useState("");
   return (
     <WorkspaceForm
       title={dialogTitle}
@@ -47,6 +49,7 @@ export function SourceQuestForm({
           "POST",
           {
             title: field(values, "title"),
+            passage: field(values, "passage") || undefined,
             projectId: field(values, "projectId") || null,
             ...(discoverVersion === undefined
               ? {}
@@ -78,6 +81,34 @@ export function SourceQuestForm({
           ))}
         </select>
       </label>
+      {sourceItem.body && (
+        <details>
+          <summary>Include a source passage in task notes</summary>
+          <label>
+            Source text
+            <textarea
+              readOnly
+              value={sourceItem.body}
+              onSelect={(e) => {
+                const input = e.currentTarget;
+                if (input.selectionEnd > input.selectionStart)
+                  setPassage(
+                    input.value.slice(input.selectionStart, input.selectionEnd),
+                  );
+              }}
+            />
+          </label>
+          <label>
+            Selected passage
+            <textarea name="passage" readOnly value={passage} />
+          </label>
+          {passage && (
+            <button type="button" onClick={() => setPassage("")}>
+              Clear passage
+            </button>
+          )}
+        </details>
+      )}
       <p className="workspace-form-note">
         Source attached:{" "}
         <Link href={`/library/${encodeURIComponent(sourceItem.id)}`}>

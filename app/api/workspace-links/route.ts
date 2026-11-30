@@ -2,6 +2,7 @@ import { readJsonBody } from "../../../lib/db/http";
 import {
   getLibraryDestinations,
   getWorkspaceLibrary,
+  recentProjectSources,
   setWorkspaceLink,
 } from "../../../lib/db/workspace-library";
 import {
@@ -36,6 +37,11 @@ export async function GET(request: Request) {
   const destinationId = params.get("destinationId");
   if (validKind(kind) && isItemId(destinationId)) {
     try {
+      if (params.get("recent") === "true")
+        return Response.json(
+          { items: await recentProjectSources(kind, destinationId) },
+          { headers: { "Cache-Control": "no-store" } },
+        );
       const view = await getWorkspaceLibrary(kind, destinationId);
       return view
         ? Response.json(view, { headers: { "Cache-Control": "no-store" } })
