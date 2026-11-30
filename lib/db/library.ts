@@ -297,8 +297,8 @@ export async function listScratchPage(
   });
   const cursor = options.after
     ? options.sort === "oldest"
-      ? sql`(${contentItems.capturedAt} > ${options.after.capturedAt}::timestamptz OR (${contentItems.capturedAt} = ${options.after.capturedAt}::timestamptz AND ${contentItems.id} < ${options.after.id}::uuid))`
-      : sql`(${contentItems.capturedAt} < ${options.after.capturedAt}::timestamptz OR (${contentItems.capturedAt} = ${options.after.capturedAt}::timestamptz AND ${contentItems.id} > ${options.after.id}::uuid))`
+      ? sql`(${contentItems.capturedAt} > ${options.after.capturedAt}::timestamptz OR (${contentItems.capturedAt} = ${options.after.capturedAt}::timestamptz AND ${contentItems.id} > ${options.after.id}::uuid))`
+      : sql`(${contentItems.capturedAt} < ${options.after.capturedAt}::timestamptz OR (${contentItems.capturedAt} = ${options.after.capturedAt}::timestamptz AND ${contentItems.id} < ${options.after.id}::uuid))`
     : undefined;
   const pageConditions = [...conditions, cursor];
   const rows = await db
