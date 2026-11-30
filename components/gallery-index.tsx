@@ -114,8 +114,14 @@ export default function GalleryIndex() {
                       </Link>
                     </p>
                     <p>
-                      Desktop · Mobile · Keyboard
-                      {scenarioChecks[s.slug].offline && " · Offline"}
+                      {[
+                        scenarioChecks[s.slug].mobile && "Mobile layout",
+                        scenarioChecks[s.slug].keyboardCheck &&
+                          "Keyboard interaction",
+                        scenarioChecks[s.slug].offline && "Offline recovery",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "Read-only state"}
                     </p>
                     <Link href={"/fixtures/" + s.slug + "#criterion"}>
                       Acceptance criterion

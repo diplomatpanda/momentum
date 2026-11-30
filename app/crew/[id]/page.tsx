@@ -149,10 +149,16 @@ export default async function CrewProfilePage({
         <CompanionInstructions agent={agent} />
         <h2>Availability</h2>
         <p>
-          Checked{" "}
-          <time dateTime={new Date().toISOString()}>
-            {new Date().toLocaleTimeString()}
-          </time>{" "}
+          {agent.availabilityCheckedAt ? (
+            <>
+              Last worker report{" "}
+              <time dateTime={agent.availabilityCheckedAt}>
+                {new Date(agent.availabilityCheckedAt).toLocaleString()}
+              </time>
+            </>
+          ) : (
+            "No worker report received"
+          )}{" "}
           · <a href={"/crew/" + id}>Refresh availability</a>
         </p>
         {!agent.simulationAvailable && <p>{agent.simulationReason}</p>}

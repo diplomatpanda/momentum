@@ -96,33 +96,41 @@ export const scenarioChecks: Record<
     expected: string;
     keyboard: string;
     offline?: boolean;
+    mobile?: boolean;
+    keyboardCheck?: boolean;
   }
 > = {
   full: {
+    keyboardCheck: true,
+    mobile: true,
     state: "Populated",
     route: "/",
     expected: "Open a project and return to the same camp.",
     keyboard: "Tab to a project, press Enter and use Escape to return.",
   },
   empty: {
+    mobile: true,
     state: "Empty",
     route: "/",
     expected: "Capture a first item from the empty camp.",
     keyboard: "Tab to Capture, type an item and submit the form.",
   },
   attention: {
+    mobile: true,
     state: "Needs attention",
     route: "/",
     expected: "Expand the queue and inspect an actionable item.",
     keyboard: "Focus the queue toggle and use Space to expand it.",
   },
   loading: {
+    keyboardCheck: true,
     state: "Loading",
     route: "/library",
     expected: "Reveal the shelf after its loading state.",
     keyboard: "Tab to the reveal action and press Enter.",
   },
   error: {
+    keyboardCheck: true,
     state: "Failed",
     route: "/library",
     expected: "Retry the failed read and see the Library recover.",
@@ -135,6 +143,7 @@ export const scenarioChecks: Record<
     keyboard: "Tab to a saved source and open it with Enter.",
   },
   "offline-capture": {
+    mobile: true,
     state: "Offline",
     route: "/share",
     expected: "Keep the draft after a failed save and retry it.",
@@ -143,6 +152,8 @@ export const scenarioChecks: Record<
     offline: true,
   },
   approval: {
+    keyboardCheck: true,
+    mobile: true,
     state: "Needs approval",
     route: "/runs",
     expected: "Inspect the target before approving or rejecting the action.",
@@ -150,6 +161,8 @@ export const scenarioChecks: Record<
       "Tab through the action and target to reach the decision buttons.",
   },
   review: {
+    keyboardCheck: true,
+    mobile: true,
     state: "Needs review",
     route: "/runs",
     expected: "Inspect a finished draft before accepting it.",
@@ -162,6 +175,7 @@ export const scenarioChecks: Record<
     keyboard: "Tab to the blocked attempt and open its details.",
   },
   failed: {
+    keyboardCheck: true,
     state: "Failed",
     route: "/runs",
     expected:

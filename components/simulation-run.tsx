@@ -1509,15 +1509,6 @@ export function SimulationRun({
           </h2>
           <span className="simulation-readonly">Read-only</span>
         </div>
-        {comparison && artifact && (
-          <details>
-            <summary>Changed passages</summary>
-            <PassageDifference
-              before={comparison.previous.artifact.body}
-              after={artifact.body}
-            />
-          </details>
-        )}
         {comparison ? (
           isReview ? (
             <>
@@ -1551,6 +1542,15 @@ export function SimulationRun({
             <RunArtifact {...artifact} provenance={provenance} id={run.id} />
           )
         )}
+        {comparison && artifact && (
+          <details>
+            <summary>Changed passages</summary>
+            <PassageDifference
+              before={comparison.previous.artifact.body}
+              after={artifact.body}
+            />
+          </details>
+        )}
       </div>
     ) : null;
   const approvalCard = approval && (
@@ -1583,6 +1583,31 @@ export function SimulationRun({
         </div>
       )}
     </div>
+  );
+  const durations = run.startedAt && (
+    <p className="simulation-muted">
+      Queued for{" "}
+      {Math.max(
+        0,
+        Math.round(
+          (Date.parse(run.startedAt) - Date.parse(run.createdAt)) / 1000,
+        ),
+      )}
+      s
+      {run.finishedAt && (
+        <>
+          {" "}
+          · Executed for{" "}
+          {Math.max(
+            0,
+            Math.round(
+              (Date.parse(run.finishedAt) - Date.parse(run.startedAt)) / 1000,
+            ),
+          )}
+          s
+        </>
+      )}
+    </p>
   );
   const reviewActions = isReview && (
     <div
@@ -1683,32 +1708,7 @@ export function SimulationRun({
           </p>
         )}
         {reviewActions}
-        {run.startedAt && (
-          <p className="simulation-muted">
-            Queued for{" "}
-            {Math.max(
-              0,
-              Math.round(
-                (Date.parse(run.startedAt) - Date.parse(run.createdAt)) / 1000,
-              ),
-            )}
-            s
-            {run.finishedAt && (
-              <>
-                {" "}
-                · Executed for{" "}
-                {Math.max(
-                  0,
-                  Math.round(
-                    (Date.parse(run.finishedAt) - Date.parse(run.startedAt)) /
-                      1000,
-                  ),
-                )}
-                s
-              </>
-            )}
-          </p>
-        )}
+        {durations}
         {run.reviewState === "accepted" && nextDraft}
         {!isReview && statusCheckRequired && (
           <ActionButton
@@ -1763,6 +1763,7 @@ export function SimulationRun({
               </>
             )}
           </p>
+          {durations}
           {run.previousRunId && (
             <Link
               className="simulation-previous-link"

@@ -38,3 +38,17 @@ test("change the fixture surface state and reset its starting focus", async ({
   ).toBeFocused();
   await expect(page.getByLabel("Surface state")).toHaveValue("scenario");
 });
+
+test("fixture index identifies scenario-specific coverage", async ({
+  page,
+}) => {
+  await page.goto("/fixtures");
+  const card = (slug: string) =>
+    page
+      .getByRole("article")
+      .filter({ has: page.locator('a[href="/fixtures/' + slug + '"]') });
+  await expect(card("offline-capture")).toContainText("Offline recovery");
+  await expect(card("loading")).toContainText("Keyboard interaction");
+  await expect(card("loading")).not.toContainText("Offline recovery");
+  await expect(card("empty")).toContainText("Mobile layout");
+});

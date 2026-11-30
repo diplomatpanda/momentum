@@ -30,6 +30,7 @@ export type AgentProfile = {
   simulationAvailable: boolean;
   simulationReason: string;
   queuedAssignments?: number;
+  availabilityCheckedAt?: string | null;
   currentRun?: { id: string; status: RunStatus; title?: string };
 };
 

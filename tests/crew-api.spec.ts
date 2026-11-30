@@ -17,6 +17,13 @@ test("crew migration is ready and lists stable profile templates", async ({
   expect(response.ok()).toBeTruthy();
   const { agents } = await response.json();
   expect(
+    agents.every(
+      (a: { availabilityCheckedAt?: string | null }) =>
+        a.availabilityCheckedAt === null ||
+        Number.isFinite(Date.parse(a.availabilityCheckedAt ?? "")),
+    ),
+  ).toBeTruthy();
+  expect(
     agents.map((agent: { templateId: string }) => agent.templateId),
   ).toEqual(["scout", "patch", "muse", "sage", "pip"]);
   expect(

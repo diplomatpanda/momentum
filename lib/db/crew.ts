@@ -43,7 +43,7 @@ async function readCrew(
   const [{ harnesses, workerAvailable }, rows] = await Promise.all([
     getHarnessAvailability(sql),
     sql`
-    SELECT a.*,
+    SELECT a.*, (SELECT checked_at FROM worker_heartbeat WHERE id=1) AS availability_checked_at,
       EXISTS(SELECT 1 FROM agent_grants g
         WHERE g.agent_id=a.id AND g.capability_id='write_draft' AND g.enabled) AS can_draft,
       EXISTS(SELECT 1 FROM worker_heartbeat h
@@ -92,6 +92,9 @@ async function readCrew(
     return {
       ...agent,
       queuedAssignments: Number(row.queued_assignments),
+      availabilityCheckedAt: row.availability_checked_at
+        ? new Date(row.availability_checked_at).toISOString()
+        : null,
       defaultHarnessAvailable,
       defaultHarnessReason,
       ...(defaultHarnessAvailable && !harness?.simulated

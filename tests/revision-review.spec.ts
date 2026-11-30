@@ -55,11 +55,15 @@ test("compares immutable drafts and follows a citation to the supplied source ve
     await sql`INSERT INTO run_artifacts(id,run_id,body,checksum)
       VALUES(${crypto.randomUUID()},${previousId},${original},'original-checksum'),(${crypto.randomUUID()},${revisionId},${revised},'revision-checksum')`;
 
+    await sql`UPDATE agent_runs SET created_at=now()-interval '3 minutes',started_at=now()-interval '2 minutes',finished_at=now() WHERE id=${revisionId}`;
     await page.goto(`/runs/${revisionId}`);
     await expect(
       page.getByRole("heading", { name: "Compare revision" }),
     ).toBeVisible();
     await expect(page.getByText(feedback, { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(/Queued for 60s.*Executed for 120s/),
+    ).toBeVisible();
     const artifactFirst = page.locator(".simulation-artifact-first");
     await expect(artifactFirst).toBeVisible();
     expect(
