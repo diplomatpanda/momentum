@@ -16,6 +16,10 @@ import {
   WorkspaceForm,
   workspaceWrite,
 } from "./workspace-form";
+import {
+  WorkspaceCreateForm,
+  type WorkspaceCreation,
+} from "./workspace-create-form";
 
 export function QuestGroupList({ groups }: { groups: QuestGroup[] }) {
   return groups.length ? (
@@ -56,6 +60,7 @@ export function QuestGroupForm({
       opener={opener}
       onClose={onClose}
       submitLabel={group ? "Save quest" : "Create quest"}
+      repeatable={!group}
       onSubmit={async (values, requestId) => {
         const fields = {
           title: field(values, "title"),
@@ -77,8 +82,12 @@ export function QuestGroupForm({
             ...fields,
             requestId,
           });
-          router.push(`/quests/${quest.id}`);
           router.refresh();
+          return {
+            message: `Created “${quest.title}”.`,
+            href: `/quests/${quest.id}`,
+            linkLabel: "Open quest",
+          };
         }
       }}
     >
@@ -130,7 +139,9 @@ export function QuestGroupPage({
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState<HTMLElement | null>(null);
+  const [newTask, setNewTask] = useState<HTMLElement | null>(null);
   const [selected, setSelected] = useState("");
+  const [taskQuery, setTaskQuery] = useState("");
   const close = useCallback(() => setEditing(null), []);
   const { save, error, pending } = useWorkspaceWrite();
   const changeTask = (taskId: string, action: "add" | "remove") =>
@@ -142,6 +153,28 @@ export function QuestGroupPage({
       setSelected("");
       router.refresh();
     });
+  const toggleTask = (task: TaskChoice & { status: TaskStatus }) =>
+    void save(async () => {
+      const response = await fetch("/api/tasks/" + task.id, {
+        cache: "no-store",
+      });
+      const body = await response.json();
+      if (!response.ok || !body.task)
+        throw new Error(body.error ?? "Task could not be updated.");
+      await workspaceWrite("/api/tasks/" + task.id, "PATCH", {
+        version: body.task.version,
+        status: task.status === "done" ? "ready" : "done",
+      });
+      router.refresh();
+    });
+  const visibleChoices = (choices ?? []).filter((task) => {
+    const query = taskQuery.trim().toLocaleLowerCase();
+    return (
+      !query ||
+      task.title.toLocaleLowerCase().includes(query) ||
+      (task.projectName ?? "").toLocaleLowerCase().includes(query)
+    );
+  });
 
   return (
     <div className="workspace-shell">
@@ -181,7 +214,18 @@ export function QuestGroupPage({
         className="workspace-panel"
         aria-labelledby="quest-members-heading"
       >
-        <h2 id="quest-members-heading">Tasks</h2>
+        <div className="workspace-heading">
+          <h2 id="quest-members-heading">Tasks</h2>
+          {!group.archived && (
+            <button
+              className="primary-button"
+              type="button"
+              onClick={(event) => setNewTask(event.currentTarget)}
+            >
+              New task
+            </button>
+          )}
+        </div>
         <p>
           {group.progress.completed} of {group.progress.total} tasks done
         </p>
@@ -199,14 +243,24 @@ export function QuestGroupPage({
                   </span>
                 </span>
                 {!group.archived && (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={pending}
-                    onClick={() => changeTask(task.id, "remove")}
-                  >
-                    Remove <span className="sr-only">{task.title}</span>
-                  </button>
+                  <span className="workspace-actions">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={pending}
+                      onClick={() => toggleTask(task)}
+                    >
+                      {task.status === "done" ? "Reopen" : "Mark done"}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={pending}
+                      onClick={() => changeTask(task.id, "remove")}
+                    >
+                      Remove <span className="sr-only">{task.title}</span>
+                    </button>
+                  </span>
                 )}
               </li>
             ))}
@@ -223,13 +277,22 @@ export function QuestGroupPage({
             }}
           >
             <label>
+              Search tasks
+              <input
+                type="search"
+                value={taskQuery}
+                onChange={(event) => setTaskQuery(event.currentTarget.value)}
+                placeholder="Search by title or project"
+              />
+            </label>
+            <label>
               Task to add
               <select
                 value={selected}
                 onChange={(event) => setSelected(event.currentTarget.value)}
               >
                 <option value="">Choose a task</option>
-                {choices.map((task) => (
+                {visibleChoices.map((task) => (
                   <option key={task.id} value={task.id}>
                     {task.title} · {task.projectName ?? "No project"}
                   </option>
@@ -243,6 +306,7 @@ export function QuestGroupPage({
             >
               Add task
             </button>
+            {!visibleChoices.length && <p role="status">No matching tasks.</p>}
           </form>
         )}
         {!group.archived && choices?.length === 0 && (
@@ -263,6 +327,18 @@ export function QuestGroupPage({
           projects={projects}
           opener={editing}
           onClose={close}
+        />
+      )}
+      {newTask && (
+        <WorkspaceCreateForm
+          choices={{ areas: [], projects, groups: [group] }}
+          taskParent={{ kind: "group", id: group.id, title: group.title }}
+          opener={newTask}
+          onClose={() => setNewTask(null)}
+          onCreated={(creation: WorkspaceCreation) => {
+            router.refresh();
+            if (!creation.href) setNewTask(null);
+          }}
         />
       )}
     </div>

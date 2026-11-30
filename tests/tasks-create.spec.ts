@@ -125,12 +125,6 @@ test("creates standalone, project, and quest tasks from the Tasks hierarchy", as
   await areaToggle.press("Enter");
   await expect(questAdd).toBeVisible();
   await page.reload();
-  await tree
-    .getByRole("button", { name: `${projectName} 2 tasks`, exact: true })
-    .click();
-  await tree
-    .getByRole("button", { name: `${questTitle} 1 task`, exact: true })
-    .click();
   await expect(
     tree.getByRole("button", { name: `Nested ${suffix}`, exact: true }),
   ).toBeVisible();
@@ -159,6 +153,9 @@ test("creates each item type from the rail and hides only branches without task 
   const hide = rail.getByRole("button", { name: "Hide empty parents" });
   const tree = page.getByRole("region", { name: "Tasks hierarchy" });
   const dialog = page.getByRole("dialog", { name: "Create item", exact: true });
+  await expect(hide).toHaveAttribute("aria-pressed", "true");
+  await hide.click();
+  await expect(hide).toHaveAttribute("aria-pressed", "false");
 
   async function create(
     type: "area" | "project" | "quest" | "task",
@@ -177,8 +174,7 @@ test("creates each item type from the rail and hides only branches without task 
       .getByRole("textbox", { name: fieldLabel, exact: true })
       .fill(title);
     const parentControl = dialog.getByRole("combobox", {
-      name: "Parent",
-      exact: true,
+      name: /Parent/,
     });
     if (type === "area") await expect(parentControl).toHaveCount(0);
     if (parent) await parentControl.selectOption(parent);
@@ -221,6 +217,12 @@ test("creates each item type from the rail and hides only branches without task 
     tree.getByRole("button", { name: `${areaName} 1 task`, exact: true }),
   ).toBeVisible();
   await expect(hide).toHaveAttribute("aria-pressed", "true");
+  const search = page.getByRole("searchbox", { name: "Search tasks" });
+  await search.fill(taskTitle);
+  await expect(
+    tree.getByRole("button", { name: taskTitle, exact: true }),
+  ).toBeVisible();
+  await search.fill("");
 
   const preserved = await request.get(`/api/tasks/${task.id}`);
   expect((await preserved.json()).task.questGroupId).toBe(quest.id);

@@ -210,9 +210,6 @@ test("browse the full task hierarchy and add, archive and undo a task", async ({
 
   await archive.click();
   await expect(disclosure(taskTitle)).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "Hide empty parents", exact: true })
-    .click();
   await expect(disclosure(groupName)).toHaveCount(0);
   await page.reload();
   await page.locator("summary").filter({ hasText: "Archived tasks" }).click();

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { ProjectArea, QuestGroup } from "../lib/workspace";
 import { WeeklyAddButton } from "./weekly-add-button";
+import { field, WorkspaceForm, workspaceWrite } from "./workspace-form";
 
 export function ProjectAreaPage({
   area,
@@ -14,11 +15,18 @@ export function ProjectAreaPage({
 }: {
   area: ProjectArea;
   projects: Array<{ id: string; name: string; state: string }>;
-  subtreeQuests: Array<{ id: string; title: string; status: string }>;
+  subtreeQuests: Array<{
+    id: string;
+    title: string;
+    status: string;
+    projectId: string | null;
+  }>;
   subtreeGroups: QuestGroup[];
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
+  const [newProject, setNewProject] = useState<HTMLElement | null>(null);
+  const [includeCompleted, setIncludeCompleted] = useState(false);
   const [name, setName] = useState(area.name);
   const [description, setDescription] = useState(area.description);
   const [saving, setSaving] = useState(false);
@@ -77,7 +85,18 @@ export function ProjectAreaPage({
         </form>
       )}
       <section className="workspace-panel">
-        <h2>Projects</h2>
+        <div className="workspace-heading">
+          <h2>Projects</h2>
+          {!area.archivedAt && (
+            <button
+              className="primary-button"
+              type="button"
+              onClick={(event) => setNewProject(event.currentTarget)}
+            >
+              New project
+            </button>
+          )}
+        </div>
         {projects.length ? (
           <ul className="workspace-record-links">
             {projects.map((project) => (
@@ -85,7 +104,19 @@ export function ProjectAreaPage({
                 <Link href={`/quests/projects/${project.id}`}>
                   {project.name}
                 </Link>
-                <span>{project.state}</span>
+                <span>
+                  {project.state} ·{" "}
+                  {
+                    subtreeQuests.filter(
+                      (task) => task.projectId === project.id,
+                    ).length
+                  }{" "}
+                  task
+                  {subtreeQuests.filter((task) => task.projectId === project.id)
+                    .length === 1
+                    ? ""
+                    : "s"}
+                </span>
               </li>
             ))}
           </ul>
@@ -94,10 +125,26 @@ export function ProjectAreaPage({
         )}
       </section>
       <section className="workspace-panel">
-        <h2>Subtree work</h2>
-        {subtreeQuests.length ? (
+        <div className="workspace-heading">
+          <h2>Subtree work</h2>
+          <button
+            type="button"
+            className="secondary-button"
+            aria-pressed={includeCompleted}
+            onClick={() => setIncludeCompleted((value) => !value)}
+          >
+            {includeCompleted ? "Hide completed" : "Include completed"}
+          </button>
+        </div>
+        {(includeCompleted
+          ? subtreeQuests
+          : subtreeQuests.filter((task) => task.status !== "done")
+        ).length ? (
           <ul className="workspace-record-links">
-            {subtreeQuests.map((task) => (
+            {(includeCompleted
+              ? subtreeQuests
+              : subtreeQuests.filter((task) => task.status !== "done")
+            ).map((task) => (
               <li key={task.id}>
                 <Link href={`/tasks/${task.id}`}>{task.title}</Link>
                 <span>
@@ -110,6 +157,39 @@ export function ProjectAreaPage({
           <p>No work in this area yet.</p>
         )}
       </section>
+      {newProject && (
+        <WorkspaceForm
+          title="New project"
+          opener={newProject}
+          onClose={() => setNewProject(null)}
+          repeatable
+          submitLabel="Create project"
+          onSubmit={async (values, requestId) => {
+            const { project } = await workspaceWrite("/api/projects", "POST", {
+              requestId,
+              name: field(values, "name"),
+              description: field(values, "description"),
+              areaId: area.id,
+              parentProjectId: null,
+            });
+            router.refresh();
+            return {
+              message: `Created “${project.name}”.`,
+              href: `/quests/projects/${project.id}`,
+              linkLabel: "Open project",
+            };
+          }}
+        >
+          <label>
+            Name
+            <input name="name" required maxLength={200} />
+          </label>
+          <label>
+            Description (optional)
+            <textarea name="description" rows={3} />
+          </label>
+        </WorkspaceForm>
+      )}
       <section className="workspace-panel">
         <h2>Quest groups</h2>
         {subtreeGroups.length ? (
