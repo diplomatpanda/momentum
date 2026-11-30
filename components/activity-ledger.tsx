@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 type EventRow = {
   id: string;
   eventKind: string;
-  href?:string;
+  href?: string;
   subjectType: string;
   subjectId: string | null;
   summary: string;
@@ -59,7 +59,13 @@ export function ActivityLedger() {
                   {new Date(event.occurredAt).toLocaleString()}
                 </time>
                 <div>
-                  <strong>{event.href?<Link href={event.href}>{event.summary}</Link>:event.summary}</strong>
+                  <strong>
+                    {event.href ? (
+                      <Link href={event.href}>{event.summary}</Link>
+                    ) : (
+                      event.summary
+                    )}
+                  </strong>
                   <span>
                     {event.eventKind} · {event.subjectType}
                     {event.subjectId ? ` · ${event.subjectId.slice(0, 8)}` : ""}

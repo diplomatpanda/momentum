@@ -91,18 +91,24 @@ export function WorkflowPromptCatalog({
   }
 
   const draftStorageKey = `momentum:workflow-prompt-draft:${selectedKey}:${companionId || "owner"}:v${prompt?.version ?? "new"}`;
+  const savedPromptBody = prompt?.body;
   useEffect(() => {
-    const saved = window.localStorage.getItem(draftStorageKey);
-    if (saved && saved !== prompt?.body) {
-      setDraft(saved);
-      setRecoveredDraft(true);
-    }
-  }, [draftStorageKey, prompt?.body]);
-  useEffect(() => {
-    if (!prompt) return;
-    if (draft === prompt.body) window.localStorage.removeItem(draftStorageKey);
+    if (!savedPromptBody) return;
+    if (draft === savedPromptBody)
+      window.localStorage.removeItem(draftStorageKey);
     else window.localStorage.setItem(draftStorageKey, draft);
-  }, [draft, draftStorageKey, prompt]);
+  }, [draft, draftStorageKey, savedPromptBody]);
+
+  function recoverLocalDraft() {
+    const saved = window.localStorage.getItem(draftStorageKey);
+    if (!saved || saved === prompt?.body) {
+      setError("No unpublished draft exists for this prompt version.");
+      return;
+    }
+    setDraft(saved);
+    setRecoveredDraft(true);
+    setError("");
+  }
 
   useEffect(() => {
     if (selectedKey !== "task-preview") return;
@@ -125,7 +131,7 @@ export function WorkflowPromptCatalog({
             status: string;
           }>,
         );
-        if (!taskId && next[0]) setTaskId(String(next[0].id));
+        if (next[0]) setTaskId((current) => current || String(next[0].id));
       })
       .catch(() => setTasks([]));
   }, [selectedKey]);
@@ -420,6 +426,9 @@ export function WorkflowPromptCatalog({
           Recovered an unpublished local draft for this workflow.
         </p>
       )}
+      <button className="text-button" type="button" onClick={recoverLocalDraft}>
+        Recover local draft
+      </button>
       <label htmlFor="workflow-prompt-body">Prompt template</label>
       <textarea
         id="workflow-prompt-body"

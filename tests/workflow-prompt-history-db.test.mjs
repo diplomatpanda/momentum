@@ -20,8 +20,11 @@ test(
       const previous = process.env.DATABASE_URL;
       process.env.DATABASE_URL = url;
       try {
-        const { getWorkflowPrompt, listWorkflowPromptHistory, updateWorkflowPrompt } =
-          await imports().import("../lib/db/prompts.ts");
+        const {
+          getWorkflowPrompt,
+          listWorkflowPromptHistory,
+          updateWorkflowPrompt,
+        } = await imports().import("../lib/db/prompts.ts");
         const owner = await sql`
           SELECT id FROM agents WHERE template_id='scout'
         `;
@@ -63,22 +66,26 @@ test(
           INSERT INTO agent_runs
             (id,quest_id,agent_id,request_id,scenario,status,scope)
           VALUES
-            (${ownerRun},${questOwner},${ownerId},${randomUUID()},'draft','queued',${sql.json({
-              workflowPrompt: {
-                key: "movement-guide",
-                version: advancedOwner.version,
-                source: "owner",
-                companionId: null,
+            (${ownerRun},${questOwner},${ownerId},${randomUUID()},'draft','queued',${sql.json(
+              {
+                workflowPrompt: {
+                  key: "movement-guide",
+                  version: advancedOwner.version,
+                  source: "owner",
+                  companionId: null,
+                },
               },
-            })}),
-            (${companionRun},${questCompanion},${companionId},${randomUUID()},'draft','queued',${sql.json({
-              workflowPrompt: {
-                key: "movement-guide",
-                version: companionPrompt.version,
-                source: "companion",
-                companionId,
+            )}),
+            (${companionRun},${questCompanion},${companionId},${randomUUID()},'draft','queued',${sql.json(
+              {
+                workflowPrompt: {
+                  key: "movement-guide",
+                  version: companionPrompt.version,
+                  source: "companion",
+                  companionId,
+                },
               },
-            })})
+            )})
         `;
 
         const ownerHistory = await listWorkflowPromptHistory("movement-guide");

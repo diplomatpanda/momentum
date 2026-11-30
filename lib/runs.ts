@@ -2,6 +2,7 @@ import type { CapabilityId } from "./agent-policy";
 import type { CompanionInstructions, HarnessOption } from "./harness";
 import type { RunComparison, RunProvenance } from "./run-provenance";
 import type { GuidePeopleContext } from "./db/people-agent-context";
+import type { WorkflowPromptKey } from "./prompt-template";
 
 export const RUN_COMMANDS = [
   "approve",
@@ -62,6 +63,13 @@ export type RunScope = {
   acceptedPreflight?: AcceptedPreflight;
   priorArtifact?: PriorArtifact;
   assignmentPrompt?: { body: string; version: number };
+  workflowPrompt?: {
+    key: WorkflowPromptKey;
+    body: string;
+    version: number;
+    source: "owner" | "companion";
+    companionId?: string | null;
+  };
 };
 
 export type GuideSource = {
@@ -182,6 +190,7 @@ export type Assignment = {
   /** Set after the owner confirms the server-generated preflight. */
   preflightFingerprint?: string;
   priorArtifactMode?: "full" | "excerpt" | "omit";
+  workflowPromptKey?: WorkflowPromptKey;
 };
 
 export type PreflightAction = {

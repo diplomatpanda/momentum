@@ -3,6 +3,22 @@
 The original indicators identify 288 acceptance cases. The two original-source browsing screens are retired. Source migration and custom workflow prompts have additional acceptance cases in their ADRs. An entry in this catalogue defines scope and does not certify verification.
 
 
+## Integration evidence
+
+The following checks exercise connected flows across catalogue sections. Each row names the behavior covered by the check. The individual criteria below remain the reference for reviewing each screen.
+
+| Indicators | Behavior exercised | Regression checks |
+| --- | --- | --- |
+| 1e, 2, 55a–b | The initial Hideout request omits editor choices. Opening Edit Week loads the choices, and failed refreshes preserve the previous snapshot. | `program-weekly.spec.ts`, `hideout-work-db.test.mjs` |
+| 14–18, 55e | Scratch paging, conversion and Undo, share retries, navigation aliases, pinned destinations and scoped search | `scratch.spec.ts`, `program-navigation.spec.ts`, `unified-search.spec.ts` |
+| 27c, 27e, 28c–e | Rejected options stay rejected. Undo restores the original tags and removes only new links. Derived tasks retain the exact selected passage and source identity. | `library-enrichment-review.spec.ts`, `workspace-library-api.spec.ts` |
+| 30d, 31–35 | Follow-up completion with a linked interaction, canonical memory-date changes, collection membership changes, comparison of note-link candidates and resumption of deferred work | `m25-follow-up-dal.test.mjs`, `catalogue-31-33-db.test.mjs`, `m23-note-relations-dal.spec.ts` |
+| 41, 42, 57g | Versioned prompt inheritance, companion-specific history, immutable run scope, preflight and opt-in routing | `workflow-prompt-history-db.test.mjs`, `assignment-eligibility.test.mjs`, `assignment-outcome-opt-in-db.test.mjs` |
+| 43–44 | Retaining queue filters, grouping revisions across page boundaries, source citations, changed passages and accepting a reviewed artifact | `runs-history.spec.ts`, `revision-review.spec.ts` |
+| 52–54 | A changed pinned copy can be identified and refreshed. Fixture variants and reset work by keyboard. | `m11-offline-work.spec.ts`, `program-navigation.spec.ts` |
+| 57a–f, 57h–j | Replaying workflow writes, collecting due digests, displaying device-only captures, recording successful restore drills and keeping presentation navigation masked | `product-workflows-57af-db.test.mjs`, `review-digest-schedule.spec.ts`, `verified-backup-receipt.test.mjs`, `product-workflows-57gj.spec.ts` |
+| Native migration | Read the migrated attachment through native storage, compare its checksum, and apply the same plan again. | `native-source-migration.test.mjs` |
+
 ## 1. Hideout · This Week
 
 - **1c** Add a jump menu by project when the weekly list extends beyond the screen.
