@@ -23,6 +23,12 @@ The following checks exercise connected flows across catalogue sections. Each ro
 | 57a–f, 57h–j | Replaying workflow writes, collecting due digests, displaying device-only captures, recording successful restore drills and keeping presentation navigation masked | `product-workflows-57af-db.test.mjs`, `review-digest-schedule.spec.ts`, `verified-backup-receipt.test.mjs`, `product-workflows-57gj.spec.ts` |
 | Native migration | Read the migrated attachment through native storage, compare its checksum, and apply the same plan again. | `native-source-migration.test.mjs` |
 
+## Verification results
+
+The production build and standard verification passed on the November 30 implementation. Playwright ran the complete desktop and emulated-phone inventory in isolated PostgreSQL databases. Desktop recorded 417 passes and 36 conditional skips. Phone recorded 369 passes and 84 conditional skips. All executed browser cases passed after rerunning the affected shard. The separate PostgreSQL worker suite passed all 47 cases. Live paid-provider calls were excluded.
+
+The selected Movement Review export and restore round trip passed on Linux with PostgreSQL 17. Across that suite, accepted imports and the related export/read checks, 27 cases passed and two were conditionally skipped.
+
 ## Performance measurements
 
 The same corrected benchmark driver exercised production builds of the baseline (`442ca84`) and implementation (`29f28d5`) on local PostgreSQL. Each build completed every page, search and capture workload at 1,000, 10,000 and 50,000 records. At every size it admitted eight of eight assignments, completed twelve of twelve idle-worker samples and drained the queue.
