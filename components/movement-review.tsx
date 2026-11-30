@@ -41,7 +41,7 @@ export type MovementReviewItem = {
 
 type ReviewAction = "note" | "task" | "project";
 
-type ReviewLane = Exclude<MovementReviewState, "kept">;
+export type ReviewLane = Exclude<MovementReviewState, "kept">;
 const laneLabels: Record<ReviewLane, string> = {
   pending: "Pending",
   deferred: "Deferred",
@@ -87,12 +87,16 @@ function formatDate(value?: string | null) {
 
 export function MovementReviewWorkspace({
   initialItemId,
+  initialLane = "pending",
+  initialPosition,
 }: {
   initialItemId?: string;
+  initialLane?: ReviewLane;
+  initialPosition?: number;
 }) {
   const [items, setItems] = useState<MovementReviewItem[]>([]);
   const [index, setIndex] = useState(0);
-  const [lane, setLane] = useState<ReviewLane>("pending");
+  const [lane, setLane] = useState<ReviewLane>(initialLane);
   const [laneCounts, setLaneCounts] = useState<
     Partial<Record<ReviewLane, number>>
   >({});
@@ -100,6 +104,7 @@ export function MovementReviewWorkspace({
   const [unavailable, setUnavailable] = useState(false);
   const [conversionTarget, setConversionTarget] = useState<{
     href: string;
+    returnHref: string;
     label: string;
   } | null>(null);
   const [notice, setNotice] = useSuccessToast();
@@ -109,6 +114,7 @@ export function MovementReviewWorkspace({
     title: string;
     description: string;
     target: MovementReviewItem;
+    fields: { label: string; value: string }[];
     token?: string;
     bulkIds?: string[];
   } | null>(null);
@@ -179,7 +185,9 @@ export function MovementReviewWorkspace({
       const next = loaded;
       const selectedIndex = requested
         ? next.findIndex((entry) => entry.id === requested.id)
-        : 0;
+        : initialPosition && initialPosition <= next.length
+          ? initialPosition - 1
+          : 0;
       const requestedLane =
         requested?.state === "kept" ? "pending" : requested?.state;
       if (requestedId && requested && requestedLane !== lane) {
@@ -208,7 +216,7 @@ export function MovementReviewWorkspace({
     } finally {
       if (requestNumber === listRequestRef.current) setLoading(false);
     }
-  }, [lane]);
+  }, [initialPosition, lane]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadItems(), 0);
@@ -356,6 +364,14 @@ export function MovementReviewWorkspace({
       title: `Make ${action}: ${item.title}`,
       description: `Confirm to create a ${action} from this review item. The original source remains preserved.`,
       target: item,
+      fields: [
+        { label: "Title", value: item.title },
+        { label: "Body", value: item.body },
+        {
+          label: "Original source",
+          value: item.sourcePath ?? "Review capture",
+        },
+      ],
     });
   }
 
@@ -369,6 +385,10 @@ export function MovementReviewWorkspace({
       description:
         "Review the selected records once. Each item is sent with its current version; a stale item stops the batch without hiding the remaining queue.",
       target: item,
+      fields: [
+        { label: "Lane", value: laneLabels[lane] },
+        { label: "Selected records", value: String(ids.length) },
+      ],
       bulkIds: ids,
     });
   }
@@ -481,6 +501,13 @@ export function MovementReviewWorkspace({
       );
       if (result.target) {
         const { id, kind } = result.target;
+        const position =
+          items.findIndex((entry) => entry.id === activeItem.id) + 1;
+        const returnQuery = new URLSearchParams({
+          lane,
+          item: activeItem.id,
+          position: String(Math.max(1, position)),
+        });
         const base =
           kind === "note"
             ? "/library/"
@@ -488,7 +515,11 @@ export function MovementReviewWorkspace({
               ? "/quests/projects/"
               : "/tasks/";
         setConversionTarget({
-          href: base + encodeURIComponent(id),
+          href:
+            base +
+            encodeURIComponent(id) +
+            `?fromReview=1&${returnQuery.toString()}`,
+          returnHref: `/movement/review?${returnQuery.toString()}`,
           label: kind === "quest" ? "Open task" : "Open " + kind,
         });
       }
@@ -640,6 +671,8 @@ export function MovementReviewWorkspace({
       {!error && conversionTarget && (
         <p className="movement-review-conversion-link">
           <Link href={conversionTarget.href}>{conversionTarget.label}</Link>
+          {" · "}
+          <Link href={conversionTarget.returnHref}>Return to review</Link>
         </p>
       )}
       {!item && !loading && archivedItem && (
@@ -680,7 +713,9 @@ export function MovementReviewWorkspace({
               {item.canonicalSourceItemId ? (
                 <Link
                   href={
-                    "/library/" + encodeURIComponent(item.canonicalSourceItemId)
+                    "/library/" +
+                    encodeURIComponent(item.canonicalSourceItemId) +
+                    `?fromReview=1&lane=${encodeURIComponent(lane)}&item=${encodeURIComponent(item.id)}&position=${index + 1}`
                   }
                 >
                   Open Library source
@@ -748,6 +783,14 @@ export function MovementReviewWorkspace({
                 <h2 id="review-preview-title">{preview.title}</h2>
                 <p>{preview.description}</p>
               </div>
+              <dl className="movement-review-preview-fields">
+                {preview.fields.map((field) => (
+                  <div key={field.label}>
+                    <dt>{field.label}</dt>
+                    <dd>{field.value}</dd>
+                  </div>
+                ))}
+              </dl>
             </section>
           )}
 

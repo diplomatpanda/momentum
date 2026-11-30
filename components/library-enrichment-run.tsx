@@ -117,20 +117,32 @@ export function LibraryEnrichmentRun({ runId }: { runId: string }) {
             {suggestion.version}
           </p>
           {suggestion.structured?.tags?.length ? (
-            <p>
-              New tag suggestions:{" "}
-              {suggestion.structured.tags.map((tag) => tag.label).join(", ")}
-            </p>
+            <div>
+              <strong>Proposed tags</strong>
+              <p>
+                {suggestion.structured.tags.map((tag) => tag.label).join(", ")}
+              </p>
+            </div>
           ) : (
-            <p className="simulation-muted">No new tags proposed.</p>
+            <p className="simulation-muted">No proposed tags.</p>
           )}
+          <p className="simulation-muted">
+            Existing tags: {suggestion.existingTags.join(", ") || "None"}
+          </p>
           {suggestion.structured?.projects?.length ? (
-            <p>
-              Suggested project links: {suggestion.structured.projects.length}
-            </p>
+            <div>
+              <strong>Proposed project links</strong>
+              <p>{suggestion.structured.projects.length} new connection(s)</p>
+            </div>
           ) : (
-            <p className="simulation-muted">No new project links proposed.</p>
+            <p className="simulation-muted">No proposed project links.</p>
           )}
+          <p className="simulation-muted">
+            Existing project links:{" "}
+            {suggestion.existingProjects
+              .map((project) => project.name)
+              .join(", ") || "None"}
+          </p>
           <p className="simulation-muted">
             Existing metadata remains unchanged until the Library reviewer
             applies the suggestion.
@@ -140,15 +152,35 @@ export function LibraryEnrichmentRun({ runId }: { runId: string }) {
       {run.error && (
         <div className="simulation-run-card">
           <h2>Recovery</h2>
-          <p>
-            Retry the enrichment from the original Library item after checking
-            the worker and source version.
+          <p role="alert">
+            {run.error?.toLowerCase().includes("worker")
+              ? "The worker is unavailable. Reconnect it, then retry from the Library item."
+              : "The enrichment stopped while processing this source. Refresh the Library item and retry after checking its current version."}
+          </p>
+          <p className="simulation-muted">
+            Failure stage: {run.status === "failed" ? "execution" : run.status}{" "}
+            ·{run.error}
           </p>
           <Link
             className="secondary-button"
             href={`/library/${run.contentItemId}#suggestions`}
           >
             Retry from Library item
+          </Link>
+        </div>
+      )}
+      {!run.error && suggestion?.status === "stale" && (
+        <div className="simulation-run-card">
+          <h2>Recovery</h2>
+          <p role="alert">
+            This suggestion is stale because the Library item changed after
+            enrichment. Refresh the item before requesting a new suggestion.
+          </p>
+          <Link
+            className="secondary-button"
+            href={`/library/${run.contentItemId}#suggestions`}
+          >
+            Refresh Library item
           </Link>
         </div>
       )}

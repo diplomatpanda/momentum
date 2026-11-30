@@ -91,6 +91,8 @@ for (const kind of ["quest", "library_enrichment"] as const) {
           status: "pending",
           version: 1,
           createdAt: timestamp.text,
+          existingTags: [],
+          existingProjects: [],
         });
         expect(detail).not.toHaveProperty("approval");
       }

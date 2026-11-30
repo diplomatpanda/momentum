@@ -114,6 +114,7 @@ export function StandaloneCapture({
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [shareSelectedText, setShareSelectedText] = useState("");
   const [lastShareAttempt, setLastShareAttempt] = useState<Date | null>(null);
+  const [shareQueued, setShareQueued] = useState(false);
   const [duplicateShare, setDuplicateShare] = useState<{
     id: string;
     title: string;
@@ -413,6 +414,7 @@ export function StandaloneCapture({
       rememberUndoTarget(target);
       setSavedCapture(target);
       setError(null);
+      setShareQueued(false);
     },
     [context, kind, requestKey, text],
   );
@@ -477,6 +479,30 @@ export function StandaloneCapture({
       active = false;
     };
   }, [acknowledge, captureSyncResult, requestKey, sharedFromAndroid]);
+
+  useEffect(() => {
+    if (!sharedFromAndroid || !shareQueued || !requestKey) {
+      return;
+    }
+    if (!navigator.onLine) return;
+    const retryAt = Date.now() + 30_000;
+    const timer = window.setTimeout(
+      () => {
+        setLastShareAttempt(new Date());
+        void syncQueuedCaptures().then(() => refreshOutbox());
+      },
+      Math.max(0, retryAt - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [
+    captureSyncResult,
+    lastShareAttempt,
+    refreshOutbox,
+    requestKey,
+    shareQueued,
+    sharedFromAndroid,
+    syncQueuedCaptures,
+  ]);
 
   const conflict = outbox.find(
     (record) =>
@@ -666,6 +692,7 @@ export function StandaloneCapture({
     };
     setDraft((current) => ({ ...current, requestKey: id }));
     setSaving(true);
+    if (sharedFromAndroid) setLastShareAttempt(new Date());
     setStatus(null);
     setError(null);
     setSavedCapture(null);
@@ -692,16 +719,19 @@ export function StandaloneCapture({
       } else {
         if (transition.durable) await handOffShare(id).catch(() => undefined);
         if (transition.kind === "queued") {
+          if (sharedFromAndroid) setShareQueued(true);
           setStatus(
             sharedFromAndroid
               ? "Queued offline. Momentum will sync it when you reconnect."
               : transition.message,
           );
         } else if (transition.kind === "conflict") {
+          setShareQueued(false);
           setStatus(
             "The server reports a request conflict. Retry sync after checking the draft.",
           );
         } else if (transition.kind === "rejected" && transition.durable) {
+          setShareQueued(false);
           const rejected = {
             requestId: id,
             text,
@@ -756,6 +786,14 @@ export function StandaloneCapture({
     rememberUndoTarget(null);
     setStatus("Capture archived. Undo complete.");
   }
+
+  const nextShareRetryAt =
+    sharedFromAndroid &&
+    shareQueued &&
+    lastShareAttempt &&
+    (typeof navigator === "undefined" || navigator.onLine)
+      ? new Date(lastShareAttempt.getTime() + 30_000)
+      : null;
 
   return (
     <section
@@ -1000,7 +1038,9 @@ export function StandaloneCapture({
             {sharedFromAndroid && lastShareAttempt && (
               <small className="form-note">
                 Last sync attempt: {lastShareAttempt.toLocaleTimeString()} ·
-                next retry when Momentum reconnects.
+                {nextShareRetryAt
+                  ? ` next retry at ${nextShareRetryAt.toLocaleTimeString()}.`
+                  : " next retry when Momentum reconnects."}
               </small>
             )}
             {status && (

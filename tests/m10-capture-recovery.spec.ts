@@ -460,6 +460,9 @@ test.describe("M10 capture recovery", () => {
     await page.getByLabel("Why it matters").fill("Shared context");
     await page.getByRole("button", { name: "Save to Library" }).click();
     await expect(page.getByRole("status")).toContainText("Queued offline");
+    await expect(
+      page.getByText(/next retry when Momentum reconnects/i),
+    ).toBeVisible();
     expect(await outboxRecords(page)).toMatchObject([
       {
         requestId: redirect.location.split("=")[1],

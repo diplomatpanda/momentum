@@ -174,6 +174,11 @@ test.describe("Movement review", () => {
     await expect(
       page.getByRole("heading", { name: /make task:/i }),
     ).toBeVisible();
+    await expect(page.getByText("Title", { exact: true }).last()).toBeVisible();
+    await expect(
+      page.getByRole("definition").filter({ hasText: "Garden notes" }),
+    ).toBeVisible();
+    await expect(page.getByText("A concise fixture preview.")).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Confirm task" }),
     ).toBeVisible();

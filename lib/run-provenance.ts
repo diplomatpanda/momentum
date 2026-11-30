@@ -8,6 +8,8 @@ export type CitationSource = {
   title: string;
   body: string;
   checksum: string;
+  currentVersion?: number | null;
+  currentStatus?: "current" | "changed" | "archived" | "missing";
 };
 
 export type Citation = {

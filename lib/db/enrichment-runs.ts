@@ -39,6 +39,8 @@ export type EnrichmentRunDetail = {
     createdAt: string;
     structured: EnrichmentSuggestion | null;
     projectCandidates: { id: string; name: string; state: string }[];
+    existingTags: string[];
+    existingProjects: { id: string; name: string; state: string }[];
   } | null;
 } & Pick<RunDetail, "events" | "artifact">;
 
@@ -134,7 +136,7 @@ export async function getEnrichmentRunDetail(
     "isolation level repeatable read read only",
     async (tx: Sql) => {
       const [run] = await tx`
-      SELECT r.*,a.name AS agent_name,c.title AS content_title
+      SELECT r.*,a.name AS agent_name,c.title AS content_title,c.tags AS content_tags
       FROM agent_runs r
       JOIN agents a ON a.id=r.agent_id
       JOIN content_items c ON c.id=r.content_item_id
@@ -142,9 +144,14 @@ export async function getEnrichmentRunDetail(
         AND r.run_kind='library_enrichment' AND c.owner_key='local'
     `;
       if (!run) return null;
-      const [output, [suggestion]] = await Promise.all([
+      const [output, [suggestion], existingProjects] = await Promise.all([
         readRunOutput(tx, id),
         tx`SELECT id,status,version,created_at,suggestion_json,project_candidates FROM library_suggestions WHERE run_id=${id} AND owner_key='local' ORDER BY created_at DESC LIMIT 1`,
+        tx`SELECT p.id,p.name,p.state
+            FROM project_library_items l
+            JOIN projects p ON p.id=l.project_id AND p.owner_key='local'
+            WHERE l.item_id=${run.content_item_id} AND l.owner_key='local'
+            ORDER BY p.name,p.id`,
       ]);
       return {
         run: runFromRow(run),
@@ -168,6 +175,16 @@ export async function getEnrichmentRunDetail(
                     state: string;
                   }[])
                 : [],
+              existingTags: Array.isArray(run.content_tags)
+                ? (run.content_tags as unknown[]).filter(
+                    (tag): tag is string => typeof tag === "string",
+                  )
+                : [],
+              existingProjects: existingProjects.map((project) => ({
+                id: String(project.id),
+                name: String(project.name),
+                state: String(project.state),
+              })),
             }
           : null,
       };
