@@ -23,6 +23,19 @@ The following checks exercise connected flows across catalogue sections. Each ro
 | 57a–f, 57h–j | Replaying workflow writes, collecting due digests, displaying device-only captures, recording successful restore drills and keeping presentation navigation masked | `product-workflows-57af-db.test.mjs`, `review-digest-schedule.spec.ts`, `verified-backup-receipt.test.mjs`, `product-workflows-57gj.spec.ts` |
 | Native migration | Read the migrated attachment through native storage, compare its checksum, and apply the same plan again. | `native-source-migration.test.mjs` |
 
+## Performance measurements
+
+The same corrected benchmark driver exercised production builds of the baseline (`442ca84`) and implementation (`29f28d5`) on local PostgreSQL. Each build completed every page, search and capture workload at 1,000, 10,000 and 50,000 records. At every size it admitted eight of eight assignments, completed twelve of twelve idle-worker samples and drained the queue.
+
+| 50,000-record dataset, p95 | Baseline | Implementation |
+| --- | ---: | ---: |
+| Hideout page request | 10.70 ms | 2.24 ms |
+| Library page request | 12.08 ms | 7.10 ms |
+| Capture | 14.07 ms | 9.14 ms |
+| Assignment | 30.58 ms | 23.20 ms |
+
+The 1,000-record Library p95 rose from 14.64 ms to 28.22 ms and assignment p95 rose from 26.81 ms to 44.83 ms. Both runs met the measured absolute budgets. The comparator rejected the original reports because each checkout fingerprints its own driver path. After setting only that field to the verified common driver hash, 24 of 36 comparisons met the 15% tolerance. The overall tolerance check failed. These local results do not establish a general speedup.
+
 ## 1. Hideout · This Week
 
 - **1c** Add a jump menu by project when the weekly list extends beyond the screen.
