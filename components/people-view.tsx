@@ -633,7 +633,7 @@ function PersonDetailPanel({
                 {detail.interactions.map((interaction) => (
                   <article
                     className="interaction-card"
-                    id={"interaction-" + interaction.id}
+                    id={`interaction-${interaction.id}`}
                     key={interaction.id}
                   >
                     <div className="interaction-card-heading">

@@ -31,6 +31,20 @@ const FIXTURE_EPOCH = "2026-01-01T00:00:00.000Z";
 const M9_PROTOCOL = process.env.MOMENTUM_PERF_PROTOCOL === "9";
 const M9_IDLE_PICKUP_SAMPLES = 12;
 const M9_CAPTURE_SAMPLES = 100;
+const BENCHMARK_HARNESSES = [
+  {
+    id: "mock",
+    name: "Local simulation",
+    simulated: true,
+    available: true,
+    capabilities: ["read_library", "write_draft"],
+    features: {
+      continuation: false,
+      toolApprovals: false,
+      simulatedApproval: true,
+    },
+  },
+];
 
 class BenchmarkRequestError extends Error {
   constructor(code, status = null) {
@@ -224,6 +238,16 @@ function literal(value) {
   return `'${String(value).replaceAll("'", "''")}'`;
 }
 
+// The application intentionally treats a stale heartbeat as unavailable. The
+// disposable benchmark can spend longer than that TTL in its page/search/
+// capture phase, so refresh the synthetic fixture immediately before the
+// assignment workload. Rehearsal mode does not call this helper.
+async function refreshBenchmarkHeartbeat(sql) {
+  await sql`INSERT INTO worker_heartbeat(id,status,harnesses,checked_at)
+    VALUES (1,'idle',${JSON.stringify(BENCHMARK_HARNESSES)}::text::jsonb,now())
+    ON CONFLICT (id) DO UPDATE SET status='idle',harnesses=EXCLUDED.harnesses,checked_at=now()`;
+}
+
 async function seed(sql, size) {
   await sql`DELETE FROM content_items WHERE title LIKE ${PREFIX + "%"}`;
   await sql`DELETE FROM quests WHERE title LIKE ${PREFIX + "%"}`;
@@ -260,7 +284,7 @@ async function seed(sql, size) {
   const agentId = "b2d3b6a5-9e68-4f49-8c1d-5c2f3e0d7a01";
   await sql`UPDATE agents SET enabled=true, version=1 WHERE id=${agentId}`;
   await sql`INSERT INTO agent_grants(agent_id, capability_id, enabled) VALUES (${agentId},'write_draft',true),(${agentId},'read_library',true) ON CONFLICT (agent_id,capability_id) DO UPDATE SET enabled=true`;
-  await sql`INSERT INTO worker_heartbeat(id,status,harnesses,checked_at) VALUES (1,'idle',${JSON.stringify([{ id: "mock", name: "Local simulation", simulated: true, available: true, capabilities: ["read_library", "write_draft"], features: { continuation: false, toolApprovals: false, simulatedApproval: true } }])}::text::jsonb,now()) ON CONFLICT (id) DO UPDATE SET status='idle',harnesses=EXCLUDED.harnesses,checked_at=now()`;
+  await refreshBenchmarkHeartbeat(sql);
   await sql`VACUUM (ANALYZE) content_items`;
   if (M9_PROTOCOL) {
     const [{ count }] = await sql`SELECT count(*)::int FROM content_items`;
@@ -357,24 +381,70 @@ export async function request(base, path, init, options = {}) {
     !options.expectedStatuses.includes(response.status)
   )
     throw responseError(response, "unexpected_status");
-  if (options.validate) {
-    let payload;
+  let payload;
+  if (options.validate || options.parseJson) {
     try {
       payload = JSON.parse(new TextDecoder().decode(body));
     } catch {
       throw new BenchmarkRequestError("invalid_json", response.status);
     }
-    try {
-      options.validate(payload);
-    } catch (error) {
-      if (error instanceof BenchmarkRequestError) throw error;
-      throw new BenchmarkRequestError("unexpected_shape", response.status);
+    if (options.validate) {
+      try {
+        options.validate(payload);
+      } catch (error) {
+        if (error instanceof BenchmarkRequestError) throw error;
+        throw new BenchmarkRequestError("unexpected_shape", response.status);
+      }
     }
   }
   return {
     status: response.status,
     serverTimingMs: parseServerTiming(response),
+    ...(options.parseJson ? { payload } : {}),
   };
+}
+
+function assignmentInput(questId, agentId, requestId, goal) {
+  return {
+    requestId,
+    questVersion: 1,
+    agentId,
+    agentVersion: 1,
+    harnessId: "mock",
+    goal,
+    includeQuestNotes: true,
+    items: [],
+    capabilityIds: ["write_draft"],
+    scenario: "draft",
+  };
+}
+
+async function prepareAssignment(
+  base,
+  sql,
+  fixture,
+  agentId,
+  goal,
+  refreshHeartbeat = false,
+) {
+  const requestId = uuid();
+  const input = assignmentInput(fixture.questId, agentId, requestId, goal);
+  if (refreshHeartbeat) await refreshBenchmarkHeartbeat(sql);
+  const response = await request(
+    base,
+    `/api/quests/${fixture.questId}/runs/preflight`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: base },
+      body: JSON.stringify(input),
+    },
+    { expectedStatuses: [200], parseJson: true },
+  );
+  const fingerprint = response.payload?.preflight?.fingerprint;
+  if (typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/i.test(fingerprint))
+    throw new BenchmarkRequestError("unexpected_shape", response.status);
+  if (refreshHeartbeat) await refreshBenchmarkHeartbeat(sql);
+  return { ...input, preflightFingerprint: fingerprint };
 }
 
 async function measureDatabase(sql) {
@@ -431,7 +501,11 @@ async function measureApi(
   size,
   sql,
   agentId,
-  { skipBrowser = false, browserOnly = false } = {},
+  {
+    skipBrowser = false,
+    browserOnly = false,
+    refreshHeartbeatBeforeAssignments = false,
+  } = {},
 ) {
   const endpoints = [];
   endpoints.push(await measure("health", () => request(base, "/health"), 20));
@@ -583,31 +657,30 @@ async function measureApi(
       worker: { skipped: true, reason: "--skip-seed rehearsal mode" },
     };
   // Exercise the full waiting capacity without mixing expected 429s into timing.
+  if (refreshHeartbeatBeforeAssignments) await refreshBenchmarkHeartbeat(sql);
   const fixtures = await createAssignmentFixtures(sql, 8, agentId);
+  for (const fixture of fixtures) {
+    fixture.assignment = await prepareAssignment(
+      base,
+      sql,
+      fixture,
+      agentId,
+      `${PREFIX}: produce a short synthetic research draft.`,
+      refreshHeartbeatBeforeAssignments,
+    );
+  }
   endpoints.push(
     await measure(
       "assignment",
       async (index) => {
         const fixture = fixtures[index];
-        const requestId = uuid();
         await request(
           base,
           `/api/quests/${fixture.questId}/runs`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json", Origin: base },
-            body: JSON.stringify({
-              requestId,
-              questVersion: 1,
-              agentId,
-              agentVersion: 1,
-              harnessId: "mock",
-              goal: `${PREFIX}: produce a short synthetic research draft.`,
-              includeQuestNotes: true,
-              items: [],
-              capabilityIds: ["write_draft"],
-              scenario: "draft",
-            }),
+            body: JSON.stringify(fixture.assignment),
           },
           M9_PROTOCOL ? { expectedStatuses: [201] } : undefined,
         );
@@ -615,18 +688,7 @@ async function measureApi(
           await request(base, `/api/quests/${fixture.questId}/runs`, {
             method: "POST",
             headers: { "Content-Type": "application/json", Origin: base },
-            body: JSON.stringify({
-              requestId,
-              questVersion: 1,
-              agentId,
-              agentVersion: 1,
-              harnessId: "mock",
-              goal: `${PREFIX}: produce a short synthetic research draft.`,
-              includeQuestNotes: true,
-              items: [],
-              capabilityIds: ["write_draft"],
-              scenario: "draft",
-            }),
+            body: JSON.stringify(fixture.assignment),
           });
       },
       fixtures.length,
@@ -637,25 +699,21 @@ async function measureApi(
 
 async function idlePickupSample(worker, sql, base, agentId, index) {
   const [fixture] = await createAssignmentFixtures(sql, 1, agentId);
-  const requestId = uuid();
+  const assignment = await prepareAssignment(
+    base,
+    sql,
+    fixture,
+    agentId,
+    `${PREFIX}: idle pickup ${index}`,
+    true,
+  );
   await request(
     base,
     `/api/quests/${fixture.questId}/runs`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: base },
-      body: JSON.stringify({
-        requestId,
-        questVersion: 1,
-        agentId,
-        agentVersion: 1,
-        harnessId: "mock",
-        goal: `${PREFIX}: idle pickup ${index}`,
-        includeQuestNotes: true,
-        items: [],
-        capabilityIds: ["write_draft"],
-        scenario: "draft",
-      }),
+      body: JSON.stringify(assignment),
     },
     { expectedStatuses: [201] },
   );
@@ -669,7 +727,7 @@ async function idlePickupSample(worker, sql, base, agentId, index) {
       await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
   }
   const [row] =
-    await sql`SELECT status, EXTRACT(EPOCH FROM (started_at-created_at)) * 1000 AS wait_ms FROM agent_runs WHERE request_id=${requestId}`;
+    await sql`SELECT status, EXTRACT(EPOCH FROM (started_at-created_at)) * 1000 AS wait_ms FROM agent_runs WHERE request_id=${assignment.requestId}`;
   if (!row || row.status !== "completed" || row.wait_ms == null)
     throw new BenchmarkRequestError("worker_incomplete");
   return Number(row.wait_ms);
@@ -762,32 +820,27 @@ async function workerOutcomes(sql) {
 
 async function externalIdlePickupSample(sql, base, agentId, index) {
   const [fixture] = await createAssignmentFixtures(sql, 1, agentId);
-  const requestId = uuid();
+  const assignment = await prepareAssignment(
+    base,
+    sql,
+    fixture,
+    agentId,
+    `${PREFIX}: external idle pickup ${index}`,
+  );
   await request(
     base,
     `/api/quests/${fixture.questId}/runs`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: base },
-      body: JSON.stringify({
-        requestId,
-        questVersion: 1,
-        agentId,
-        agentVersion: 1,
-        harnessId: "mock",
-        goal: `${PREFIX}: external idle pickup ${index}`,
-        includeQuestNotes: true,
-        items: [],
-        capabilityIds: ["write_draft"],
-        scenario: "draft",
-      }),
+      body: JSON.stringify(assignment),
     },
     { expectedStatuses: [201] },
   );
   const deadline = performance.now() + 30_000;
   while (performance.now() < deadline) {
     const [row] =
-      await sql`SELECT status, EXTRACT(EPOCH FROM (started_at-created_at)) * 1000 AS wait_ms FROM agent_runs WHERE request_id=${requestId}`;
+      await sql`SELECT status, EXTRACT(EPOCH FROM (started_at-created_at)) * 1000 AS wait_ms FROM agent_runs WHERE request_id=${assignment.requestId}`;
     if (row?.status === "completed" && row.wait_ms != null)
       return Number(row.wait_ms);
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 250));
@@ -926,6 +979,7 @@ async function main() {
         const api = await measureApi(base, size, sql, agentId, {
           skipBrowser: options.skipBrowser,
           browserOnly: options.browserOnly,
+          refreshHeartbeatBeforeAssignments: !rehearsal,
         });
         datasets.push({
           size,
