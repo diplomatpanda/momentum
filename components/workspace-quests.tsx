@@ -46,6 +46,11 @@ import {
   type WorkspaceView,
 } from "./workspace-layout";
 import { tasksWorkspaceTitleId } from "../lib/task-workspace-nav";
+import {
+  projectHref,
+  questGroupHref,
+  workspaceLabels,
+} from "../lib/workspace-destinations";
 
 type OpenForm = {
   kind: "project" | "task";
@@ -91,12 +96,16 @@ export function TasksWorkspace({
   initialNewProject,
   initialSourceItem,
   initialSourceIssue,
+  initialTaskSearch,
+  initialProjectFilter,
 }: {
   workspace: Workspace;
   groups: QuestGroup[] | null;
   initialNewProject: boolean;
   initialSourceItem?: SourceItem;
   initialSourceIssue?: SourceIssue | null;
+  initialTaskSearch?: string;
+  initialProjectFilter?: string;
 }) {
   const router = useRouter();
   const [planningVisited, setPlanningVisited] = useState(false);
@@ -136,7 +145,9 @@ export function TasksWorkspace({
     );
   }, [setForm]);
   const [selected, setSelected] = useState("");
-  const [projectFilterInput, setProjectFilterInput] = useState("");
+  const [projectFilterInput, setProjectFilterInput] = useState(
+    initialProjectFilter ?? "",
+  );
   const active = workspace.projects.filter(
     (project) => project.state !== "archived",
   );
@@ -224,6 +235,16 @@ export function TasksWorkspace({
             !matchesProject(projectId)
           )
             setSelected("");
+        }}
+        initialSearchQuery={initialTaskSearch}
+        originProjectFilter={projectFilterInput}
+        onOrigin={(searchQuery) => {
+          const params = new URLSearchParams();
+          if (searchQuery.trim()) params.set("taskQuery", searchQuery.trim());
+          if (projectFilterInput.trim())
+            params.set("project", projectFilterInput.trim());
+          const path = params.size ? "/tasks?" + params : "/tasks";
+          window.sessionStorage.setItem("momentum:task-origin-url", path);
         }}
         controls={
           <label className="task-project-picker">
@@ -840,7 +861,7 @@ export function ProjectPage({
   const { openSearch } = useCamp();
   return (
     <div className="workspace-shell">
-      <Link href="/tasks">All tasks</Link>
+      <Link href="/tasks">{workspaceLabels.tasks}</Link>
       <header className="workspace-heading">
         <div>
           <p className="eyebrow">Project</p>
@@ -1528,11 +1549,13 @@ export function QuestPage({
   group,
   prerequisiteChoices,
   origin = "tasks",
+  returnHref: requestedReturnHref,
   children,
 }: {
   view: QuestView;
   group: { id: string; title: string } | null;
   origin?: "tasks" | "weekly" | "search";
+  returnHref?: string;
   prerequisiteChoices: Array<
     Pick<Quest, "id" | "title"> & { projectName: string | null }
   >;
@@ -1544,6 +1567,17 @@ export function QuestPage({
   const router = useRouter();
   const mutation = useWorkspaceWrite();
   const [edit, setEdit] = useState<HTMLElement | null>(null);
+  const [returnHref, setReturnHref] = useState(
+    requestedReturnHref ?? (origin === "weekly" ? "/weekly" : "/tasks"),
+  );
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const stored = window.sessionStorage.getItem("momentum:task-origin-url");
+      if (stored?.startsWith("/")) setReturnHref(stored);
+      if (stored) window.sessionStorage.removeItem("momentum:task-origin-url");
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
   const close = useCallback(() => setEdit(null), []);
   const blocked = Boolean(quest.blockedReason || quest.prerequisiteBlocked);
   const markDone = () =>
@@ -1556,24 +1590,16 @@ export function QuestPage({
     });
   return (
     <div className="workspace-shell">
-      <Link
-        href={
-          origin === "weekly"
-            ? "/weekly"
-            : origin === "search"
-              ? "/tasks"
-              : "/tasks"
-        }
-      >
-        {origin === "weekly"
+      <Link href={returnHref}>
+        {returnHref.startsWith("/weekly")
           ? "Back to weekly"
-          : origin === "search"
+          : returnHref.includes("?")
             ? "Back to task search"
-            : "All tasks"}
+            : workspaceLabels.tasks}
       </Link>
       <header className="workspace-heading">
         <div>
-          <p className="eyebrow">Task</p>
+          <p className="eyebrow">{workspaceLabels.task}</p>
           <h1>{quest.title}</h1>
         </div>
         <div className="workspace-actions">
@@ -1628,14 +1654,14 @@ export function QuestPage({
           </>
         )}
         {project ? (
-          <Link href={`/quests/projects/${project.id}`}>{project.name}</Link>
+          <Link href={projectHref(project.id)}>{project.name}</Link>
         ) : (
           <span>No project</span>
         )}
         {group && (
           <>
             <span aria-hidden="true">›</span>
-            <Link href={`/quests/${group.id}`}>{group.title}</Link>
+            <Link href={questGroupHref(group.id)}>{group.title}</Link>
           </>
         )}
       </nav>

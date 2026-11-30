@@ -11,6 +11,11 @@ import {
 } from "../lib/workspace";
 import { WeeklyAddButton } from "./weekly-add-button";
 import {
+  projectHref,
+  taskHref,
+  workspaceLabels,
+} from "../lib/workspace-destinations";
+import {
   field,
   useWorkspaceWrite,
   WorkspaceForm,
@@ -199,10 +204,10 @@ export function QuestGroupPage({
 
   return (
     <div className="workspace-shell">
-      <Link href="/tasks">All tasks</Link>
+      <Link href="/tasks">{workspaceLabels.tasks}</Link>
       <header className="workspace-heading">
         <div>
-          <p className="eyebrow">Quest</p>
+          <p className="eyebrow">{workspaceLabels.questGroup}</p>
           <h1>{group.title}</h1>
         </div>
         {!group.archived && (
@@ -223,9 +228,7 @@ export function QuestGroupPage({
             : "Open"}
         </span>
         {group.projectId && (
-          <Link href={`/quests/projects/${group.projectId}`}>
-            {group.projectName}
-          </Link>
+          <Link href={projectHref(group.projectId)}>{group.projectName}</Link>
         )}
         {group.archived && <span>Archived project</span>}
       </div>
@@ -277,7 +280,7 @@ export function QuestGroupPage({
             {group.tasks.map((task) => (
               <li key={task.id}>
                 <span>
-                  <Link href={`/tasks/${task.id}`}>{task.title}</Link>
+                  <Link href={taskHref(task.id)}>{task.title}</Link>
                   {" · "}
                   {task.projectName ?? "No project"}
                   {" · "}

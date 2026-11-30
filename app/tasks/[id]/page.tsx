@@ -20,7 +20,7 @@ import { WeeklyAddButton } from "../../../components/weekly-add-button";
 import { RestoreTaskButton } from "../../../components/restore-task-button";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Momentum Ã‚· Quest" };
+export const metadata = { title: "Momentum · Task" };
 
 type QuestPerson = {
   id: string;
@@ -59,11 +59,14 @@ export default async function TaskRoute({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams?: Promise<{ from?: string | string[] }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { id } = await params;
-  const fromValue = (await searchParams)?.from;
+  const query = await searchParams;
+  const fromValue = query?.from;
+  const returnValue = query?.return;
   const from = Array.isArray(fromValue) ? fromValue[0] : fromValue;
+  const returnUrl = Array.isArray(returnValue) ? returnValue[0] : returnValue;
   if (!isItemId(id)) notFound();
   let view;
   try {
@@ -95,6 +98,7 @@ export default async function TaskRoute({
       view={view}
       group={group}
       origin={from === "weekly" || from === "search" ? from : "tasks"}
+      returnHref={returnUrl?.startsWith("/") ? returnUrl : undefined}
       prerequisiteChoices={prerequisiteChoices}
     >
       {view.quest.archivedAt ? (

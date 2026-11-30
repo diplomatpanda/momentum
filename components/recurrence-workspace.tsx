@@ -5,6 +5,11 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { Project } from "../lib/workspace";
 import type { ProjectTemplate, QuestTemplate } from "../lib/db/templates";
+import {
+  projectHref,
+  taskHref,
+  workspaceLabels,
+} from "../lib/workspace-destinations";
 
 type Mode = "project" | "quest";
 type Frequency = "daily" | "weekly" | "monthly";
@@ -691,7 +696,7 @@ export function RecurrenceWorkspace({
     <main className="workspace-shell recurrence-shell">
       <header className="workspace-heading recurrence-heading">
         <div>
-          <p className="eyebrow">Quest planning</p>
+          <p className="eyebrow">Task planning</p>
           <h1 tabIndex={-1}>Recurrence</h1>
           <p className="workspace-subtitle">
             Preview dates from a template, then choose which ones to create.
@@ -699,7 +704,7 @@ export function RecurrenceWorkspace({
         </div>
         <div className="workspace-actions">
           <Link className="secondary-button" href="/tasks">
-            Back to Tasks
+            Back to {workspaceLabels.tasks}
           </Link>
           <button
             className="primary-button"
@@ -779,8 +784,8 @@ export function RecurrenceWorkspace({
                       {recurrence.mode === "project"
                         ? "Project sequence"
                         : recurrence.targetProjectId
-                          ? "Quest in project"
-                          : "Standalone quest"}
+                          ? "Task in project"
+                          : "Standalone task"}
                     </span>
                     <span>{readableSchedule(recurrence.schedule)}</span>
                     <span className="workspace-state">{recurrence.state}</span>
@@ -804,7 +809,7 @@ export function RecurrenceWorkspace({
               onClick={() => beginCreate("quest")}
               disabled={!questTemplates.length}
             >
-              Quest routine
+              Task routine
             </button>
           </div>
           <div className="workspace-panel recurrence-overdue-panel">
@@ -939,7 +944,7 @@ export function RecurrenceWorkspace({
                       setPreview(null);
                     }}
                   >
-                    <option value="">Standalone quest</option>
+                    <option value="">Standalone task</option>
                     {projects.map((project) => (
                       <option key={project.id} value={project.id}>
                         {project.name} · v{project.version}
@@ -1324,15 +1329,13 @@ export function RecurrenceWorkspace({
                           </button>
                         )}
                         {row.instanceProjectId && (
-                          <Link
-                            href={`/quests/projects/${row.instanceProjectId}`}
-                          >
+                          <Link href={projectHref(row.instanceProjectId)}>
                             Open project
                           </Link>
                         )}
                         {row.instanceQuestId && (
-                          <Link href={`/tasks/${row.instanceQuestId}`}>
-                            Open quest
+                          <Link href={taskHref(row.instanceQuestId)}>
+                            Open task
                           </Link>
                         )}
                       </li>
