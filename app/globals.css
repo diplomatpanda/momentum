@@ -249,6 +249,46 @@ textarea:focus-visible {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.people-search-match {
+  color: var(--plum);
+  font-size: 12px;
+}
+.people-private-context {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--plum);
+  background: rgba(111, 87, 148, 0.14);
+}
+.people-private-context span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.people-timeline {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.people-timeline ol {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.people-timeline li {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+.people-timeline time,
+.people-timeline strong {
+  font-size: 12px;
+}
+.people-timeline time {
+  color: var(--muted);
+}
 .people-card > .secondary-button {
   justify-self: start;
 }
@@ -1001,6 +1041,19 @@ dialog.dialog.compact-capture-dialog[data-visual-viewport] {
   min-height: 44px;
   cursor: pointer;
   padding-block: 10px;
+}
+.compact-capture-duplicate {
+  display: grid;
+  gap: 4px;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  background: #111327;
+}
+.compact-capture-duplicate a,
+.compact-capture-duplicate button {
+  width: fit-content;
 }
 .quick-capture-receipts p {
   margin: 0;

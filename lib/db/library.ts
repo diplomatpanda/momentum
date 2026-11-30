@@ -255,12 +255,17 @@ export async function listContentItems(
   return rows.map(projectLibraryNote);
 }
 
-export function listScratchItems() {
+export function listScratchItems(
+  options: { query?: string; offset?: number; limit?: number } = {},
+) {
   const { db } = getDb();
   const { conditions } = libraryMatch({
     statusFilter: "active",
     tag: scratchTag,
+    query: options.query,
   });
+  const limit = Math.min(Math.max(options.limit ?? 25, 1), 100);
+  const offset = Math.max(options.offset ?? 0, 0);
   return db
     .select({
       id: contentItems.id,
@@ -270,7 +275,48 @@ export function listScratchItems() {
     })
     .from(contentItems)
     .where(and(eq(contentItems.ownerKey, "local"), ...conditions))
-    .orderBy(desc(contentItems.capturedAt), contentItems.id);
+    .orderBy(desc(contentItems.capturedAt), contentItems.id)
+    .limit(limit)
+    .offset(offset);
+}
+
+export async function listScratchPage(
+  options: {
+    query?: string;
+    offset?: number;
+    limit?: number;
+    sort?: "newest" | "oldest";
+  } = {},
+) {
+  const { db } = getDb();
+  const limit = Math.min(Math.max(options.limit ?? 25, 1), 100);
+  const offset = Math.max(options.offset ?? 0, 0);
+  const { conditions } = libraryMatch({
+    statusFilter: "active",
+    tag: scratchTag,
+    query: options.query,
+  });
+  const rows = await db
+    .select({
+      id: contentItems.id,
+      title: contentItems.title,
+      context: contentItems.userComment,
+      version: contentItems.version,
+    })
+    .from(contentItems)
+    .where(and(eq(contentItems.ownerKey, "local"), ...conditions))
+    .orderBy(
+      options.sort === "oldest"
+        ? contentItems.capturedAt
+        : desc(contentItems.capturedAt),
+      options.sort === "oldest"
+        ? contentItems.id
+        : sql`${contentItems.id} DESC`,
+    )
+    .limit(limit + 1)
+    .offset(offset);
+  const total = await db.$count(contentItems, and(...conditions));
+  return { items: rows.slice(0, limit), total, hasMore: rows.length > limit };
 }
 
 /** Search with database-side ranking and a small look-ahead for the cap flag. */

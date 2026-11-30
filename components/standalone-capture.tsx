@@ -51,14 +51,12 @@ const undoStorageKey = "momentum:standalone-capture-undo";
 
 type CaptureUndoTarget = { id: string; version: number; kind?: CaptureKind };
 
-function sharedDomain(value: string) {
-  const match = value.match(/https?:\/\/[^\s]+/i);
-  if (!match) return null;
-  try {
-    return new URL(match[0]).hostname;
-  } catch {
-    return null;
-  }
+function withoutTracking(url: URL) {
+  const clean = new URL(url.href);
+  for (const key of [...clean.searchParams.keys()])
+    if (/^(utm_|fbclid$|gclid$|mc_cid$|mc_eid$)/i.test(key))
+      clean.searchParams.delete(key);
+  return clean.href;
 }
 
 function readUndoTarget(): CaptureUndoTarget | null {
@@ -112,6 +110,9 @@ export function StandaloneCapture({
   const replayedRequest = useRef<string | null>(null);
   const lastSubmittedRequest = useRef<string | null>(null);
   const [shareDraftId, setShareDraftId] = useState<string>();
+  const [shareTitle, setShareTitle] = useState("");
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareSelectedText, setShareSelectedText] = useState("");
   const [showContext, setShowContext] = useState(false);
   const [selection, setSelection] = useState<[number, number]>([0, 0]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -299,6 +300,9 @@ export function StandaloneCapture({
           url && !text?.includes(url) ? url : undefined,
         ].filter(Boolean);
         setShareDraftId(shareId);
+        setShareTitle(title ?? "");
+        setShareUrl(url ?? null);
+        setShareSelectedText(text ?? "");
         setDraft({
           text: values.join("\n") || title || "",
           context: "",
@@ -492,6 +496,16 @@ export function StandaloneCapture({
     } finally {
       setSaving(false);
     }
+  }
+
+  function useCleanShareUrl() {
+    if (!shareUrl) return;
+    const clean = withoutTracking(new URL(shareUrl));
+    setShareUrl(clean);
+    setDraft((current) => ({
+      ...current,
+      text: current.text.replace(shareUrl, clean),
+    }));
   }
 
   async function retryQueuedTask() {
@@ -717,8 +731,37 @@ export function StandaloneCapture({
             aria-label="Shared content preview"
           >
             <span className="eyebrow">Shared content</span>
-            {sharedDomain(text) && <strong>{sharedDomain(text)}</strong>}
-            <p>{text.trim()}</p>
+            {shareTitle && (
+              <p>
+                <strong>Title</strong>
+                <br />
+                {shareTitle}
+              </p>
+            )}
+            {shareUrl && (
+              <p>
+                <strong>URL</strong>
+                <br />
+                <a href={shareUrl}>{shareUrl}</a>
+              </p>
+            )}
+            {shareSelectedText && (
+              <p>
+                <strong>Selected text</strong>
+                <br />
+                {shareSelectedText}
+              </p>
+            )}
+            {!shareTitle && !shareUrl && <p>{text.trim()}</p>}
+            {shareUrl && withoutTracking(new URL(shareUrl)) !== shareUrl && (
+              <button
+                type="button"
+                className="link-button"
+                onClick={useCleanShareUrl}
+              >
+                Strip tracking parameters
+              </button>
+            )}
           </aside>
         )}
         <form className="capture-form" onSubmit={save}>
@@ -887,6 +930,12 @@ export function StandaloneCapture({
             }
           >
             <span role="status">{status}</span>
+            {sharedFromAndroid &&
+              outbox.some((record) => record.requestId === requestKey) && (
+                <small className="form-note">
+                  Last sync attempt: not yet · retry when Momentum reconnects.
+                </small>
+              )}
             {status && (
               <>
                 {savedCapture && (
@@ -918,6 +967,11 @@ export function StandaloneCapture({
                     href={`/tasks/${encodeURIComponent(savedTask.id)}`}
                   >
                     Open task
+                  </Link>
+                )}
+                {sharedFromAndroid && savedCapture && (
+                  <Link className="button button-ghost" href="/">
+                    Done
                   </Link>
                 )}
                 {taskConflict && (
