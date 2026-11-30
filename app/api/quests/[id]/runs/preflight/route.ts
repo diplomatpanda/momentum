@@ -1,3 +1,4 @@
+import { readJsonBody } from "../../../../../../lib/db/http";
 import {
   getRunPreflight,
   prepareRunPreflight,
@@ -20,7 +21,9 @@ export async function POST(
   if (!isItemId(id))
     return Response.json({ error: "Quest not found." }, { status: 404 });
   try {
-    const input = readPreflightRequest(await request.json().catch(() => null));
+    const json = await readJsonBody(request);
+    if (json instanceof Response) return json;
+    const input = readPreflightRequest(json);
     const result =
       "selection" in input
         ? await prepareRunPreflight(id, input)

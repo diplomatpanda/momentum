@@ -33,6 +33,7 @@ export async function POST(request: Request, context: Context) {
   if (denied) return denied;
   const { id } = await context.params;
   const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   const prerequisiteId =
     payload?.prerequisiteTaskId ?? payload?.prerequisiteQuestId;
   if (
@@ -65,6 +66,7 @@ export async function DELETE(request: Request, context: Context) {
   if (denied) return denied;
   const { id } = await context.params;
   const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   if (
     !isItemId(id) ||
     !payload ||

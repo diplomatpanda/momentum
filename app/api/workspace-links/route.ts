@@ -1,3 +1,4 @@
+import { readJsonBody } from "../../../lib/db/http";
 import {
   getLibraryDestinations,
   getWorkspaceLibrary,
@@ -62,7 +63,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
-  const payload = parse(await request.json().catch(() => null));
+  const json = await readJsonBody(request);
+  if (json instanceof Response) return json;
+  const payload = parse(json);
   if (!payload)
     return Response.json(
       { error: "Provide a valid link payload." },
@@ -78,7 +81,9 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
-  const payload = parse(await request.json().catch(() => null));
+  const json = await readJsonBody(request);
+  if (json instanceof Response) return json;
+  const payload = parse(json);
   if (!payload)
     return Response.json(
       { error: "Provide a valid link payload." },

@@ -65,7 +65,8 @@ function validPayload(
 export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
-  const payload = await readJsonBody(request);
+  const payload = await readJsonBody(request, 8 * 1024 * 1024);
+  if (payload instanceof Response) return payload;
   if (!validPayload(payload))
     return Response.json(
       {

@@ -88,6 +88,7 @@ export async function PATCH(
   if (!isItemId(id))
     return Response.json({ error: "Person not found." }, { status: 404 });
   const payload = await readJsonBody(request);
+  if (payload instanceof Response) return payload;
   if (!payload || typeof payload !== "object")
     return Response.json(
       { error: "Provide the current version and person fields." },

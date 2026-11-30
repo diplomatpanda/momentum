@@ -1,3 +1,4 @@
+import { readJsonBody } from "../../../../../../lib/db/http";
 import { randomUUID } from "node:crypto";
 import {
   isItemId,
@@ -22,10 +23,9 @@ export async function POST(request: Request, context: Context) {
   const { id, suggestionId } = await context.params;
   if (!isItemId(id) || !isItemId(suggestionId))
     return Response.json({ error: "Suggestion not found." }, { status: 404 });
-  const payload = (await request.json().catch(() => null)) as Record<
-    string,
-    unknown
-  > | null;
+  const json = await readJsonBody(request);
+  if (json instanceof Response) return json;
+  const payload = json as Record<string, unknown> | null;
   const action = payload?.action;
   if (
     !payload ||

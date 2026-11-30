@@ -1,4 +1,4 @@
-import {readJsonBody} from "../../../../lib/db/http";
+import { readJsonBody } from "../../../../lib/db/http";
 import {
   decideDiscoverItem,
   undoDiscoverSkip,
@@ -25,7 +25,10 @@ export async function GET(request: Request) {
   try {
     const requestedProject = new URL(request.url).searchParams.get("projectId");
     if (requestedProject !== null && !isItemId(requestedProject))
-      return Response.json({ error: "Choose a valid project." }, { status: 400 });
+      return Response.json(
+        { error: "Choose a valid project." },
+        { status: 400 },
+      );
     const [item, projects] = await Promise.all([
       getCurrentDiscoverItem(requestedProject ?? undefined),
       getLibraryProjectOptions(),
