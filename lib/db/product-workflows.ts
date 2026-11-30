@@ -1,6 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import {getHideoutWork} from "./hideout-work";
 import { getDb } from "./client";
 import { currentWorkspaceWeek } from "../weekly-shortlist";
 
@@ -53,6 +54,15 @@ function mapWorkflow(row: Record<string, unknown>): WorkflowRow {
   };
 }
 
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return "{" + Object.keys(record).sort().map((key) => JSON.stringify(key) + ":" + stableJson(record[key])).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+
 export async function listWorkflows(kind: WorkflowKind, limit = 25) {
   const { sql } = getDb();
   const rows = await sql`
@@ -83,9 +93,15 @@ export async function saveWorkflow(input: {
     `;
     if (existing.length) {
       const row = mapWorkflow(existing[0]);
-      if (row.workflowKind !== input.kind) throw new Error("Request ID belongs to another workflow.");
-      if (input.expectedVersion !== undefined && row.version !== input.expectedVersion)
+      if (row.workflowKind !== input.kind)
+        throw new Error("Request ID belongs to another workflow.");
+      if (
+        input.expectedVersion !== undefined &&
+        row.version !== input.expectedVersion
+      )
         throw new Error("This workflow changed in another tab.");
+      if (row.status === status && stableJson(row.payload) === stableJson(input.payload))
+        return { workflow: row, created: false, changed: false };
       const [updated] = await tx`
         UPDATE product_workflows
         SET payload=${JSON.stringify(input.payload)}::jsonb, status=${status},
@@ -94,7 +110,7 @@ export async function saveWorkflow(input: {
         RETURNING id, workflow_kind AS "workflowKind", request_id AS "requestId",
           status, payload, version, created_at AS "createdAt", updated_at AS "updatedAt"
       `;
-      return { workflow: mapWorkflow(updated), created: false };
+      return { workflow: mapWorkflow(updated), created: false, changed: true };
     }
     const [created] = await tx`
       INSERT INTO product_workflows
@@ -103,7 +119,7 @@ export async function saveWorkflow(input: {
       RETURNING id, workflow_kind AS "workflowKind", request_id AS "requestId",
         status, payload, version, created_at AS "createdAt", updated_at AS "updatedAt"
     `;
-    return { workflow: mapWorkflow(created), created: true };
+    return { workflow: mapWorkflow(created), created: true, changed: true };
   });
 }
 
@@ -126,40 +142,38 @@ export async function recordActivity(input: {
 export async function listActivity(limit = 100) {
   const { sql } = getDb();
   const rows = await sql`
-    SELECT id, event_kind AS "eventKind", subject_type AS "subjectType",
-      subject_id AS "subjectId", summary, metadata, occurred_at AS "occurredAt"
-    FROM product_activity_events WHERE owner_key='local'
-    ORDER BY occurred_at DESC, id DESC LIMIT ${Math.min(Math.max(limit, 1), 250)}
+    SELECT id, event_kind AS "eventKind", subject_type AS "subjectType", subject_id AS "subjectId",
+      summary, occurred_at AS "occurredAt", href FROM (
+        SELECT id,event_kind,subject_type,subject_id,summary,occurred_at, NULL::text AS href
+        FROM product_activity_events WHERE owner_key='local'
+        UNION ALL SELECT id,'capture','library',id,title,captured_at,'/library/'||id FROM content_items WHERE owner_key='local'
+        UNION ALL SELECT x.id,'converted to '||x.target_kind,'library',c.id,c.title,x.created_at,
+          CASE WHEN x.target_kind='task' AND x.target_id IS NOT NULL THEN '/tasks/'||x.target_id ELSE '/library/'||c.id END
+          FROM scratch_conversions x JOIN content_items c ON c.id=x.source_item_id AND c.owner_key=x.owner_key WHERE x.owner_key='local'
+        UNION ALL SELECT e.id,e.event_type,'task',q.id,q.title,e.created_at,'/tasks/'||q.id FROM quest_events e
+          JOIN quests q ON q.id=e.quest_id AND q.owner_key=e.owner_key WHERE e.owner_key='local'
+        UNION ALL SELECT e.id,e.event_type,'project',p.id,p.name,e.created_at,'/quests/projects/'||p.id FROM project_events e
+          JOIN projects p ON p.id=e.project_id AND p.owner_key=e.owner_key WHERE e.owner_key='local'
+        UNION ALL SELECT e.id,e.type,'run',r.id,COALESCE(q.title,c.title,'Agent decision'),e.created_at,'/runs/'||r.id
+          FROM run_events e JOIN agent_runs r ON r.id=e.run_id
+          LEFT JOIN quests q ON q.id=r.quest_id AND q.owner_key=r.owner_key
+          LEFT JOIN content_items c ON c.id=r.content_item_id AND c.owner_key=r.owner_key
+          WHERE r.owner_key='local' AND e.type IN ('accepted','discarded','changes_requested','approval_granted','approval_denied')
+      ) events ORDER BY occurred_at DESC,id DESC LIMIT ${Math.min(Math.max(limit,1),250)}
   `;
-  return rows.map((row) => ({ ...row, occurredAt: new Date(String(row.occurredAt)).toISOString() }));
+  return rows.map((row) => ({
+    ...row,
+    occurredAt: new Date(String(row.occurredAt)).toISOString(),
+  }));
 }
 
-export async function weeklyCloseoutData(weekStart = currentWorkspaceWeek()) {
-  const { sql } = getDb();
-  const rows = await sql`
-    SELECT m.position, q.id, q.title, q.status, q.notes,
-      p.id AS "projectId", p.name AS "projectName"
-    FROM weekly_quest_memberships m
-    LEFT JOIN quests q ON q.id=m.quest_id AND q.owner_key=m.owner_key
-    LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key=q.owner_key
-    WHERE m.owner_key='local' AND m.week_start=${weekStart} AND m.quest_id IS NOT NULL
-    ORDER BY m.position
-  `;
-  return { weekStart, items: rows };
+export async function weeklyCloseoutData(weekStart=currentWorkspaceWeek()){
+  const work=await getHideoutWork(weekStart);
+  const tasks=new Map(work.items.flatMap(item=>item.kind==="task"?[item]:item.kind==="quest"?item.tasks:[]).map(t=>[t.id,t]));
+  return {weekStart,items:[...tasks.values()].map(t=>({id:t.id,title:t.title,status:t.status,projectName:t.project?.name??null,estimateMinutes:t.estimateMinutes,ready:t.status==="ready" && !t.blockedReason && !t.prerequisiteBlocked && !t.hasOpenRun}))};
 }
-
-export async function workSessionChoices(weekStart = currentWorkspaceWeek()) {
-  const { sql } = getDb();
-  return sql`
-    SELECT q.id, q.title, q.status, q.estimate_minutes AS "estimateMinutes",
-      q.project_id AS "projectId", p.name AS "projectName", m.position
-    FROM weekly_quest_memberships m
-    JOIN quests q ON q.id=m.quest_id AND q.owner_key=m.owner_key
-    LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key=q.owner_key
-    WHERE m.owner_key='local' AND m.week_start=${weekStart}
-      AND q.archived_at IS NULL AND q.status NOT IN ('done','completed')
-    ORDER BY m.position
-  `;
+export async function workSessionChoices(weekStart=currentWorkspaceWeek()){
+  return (await weeklyCloseoutData(weekStart)).items.filter(t=>t.ready);
 }
 
 export async function handoffChoices() {
@@ -167,6 +181,13 @@ export async function handoffChoices() {
   return sql`
     SELECT id, name, description, state, last_decision AS "lastDecision",
       next_action AS "nextAction", updated_at AS "updatedAt"
+     , COALESCE((SELECT jsonb_agg(jsonb_build_object(
+          'id',c.id,'title',c.title,'kind',c.kind,'version',c.version,
+          'href',COALESCE(c.original_url,'/library/'||c.id),
+          'context',c.user_comment,'excerpt',left(c.body,500)
+        ) ORDER BY c.title,c.id)
+      FROM project_library_items x JOIN content_items c ON c.id=x.item_id AND c.owner_key=projects.owner_key
+      WHERE x.project_id=projects.id AND c.status='active'),'[]'::jsonb) AS sources
     FROM projects WHERE owner_key='local' AND state <> 'archived'
     ORDER BY priority DESC, updated_at DESC, name
   `;
@@ -174,23 +195,27 @@ export async function handoffChoices() {
 
 export async function sourceImpactChoices(contentItemId?: string) {
   const { sql } = getDb();
-  if (!contentItemId) return sql`
+  if (!contentItemId)
+    return sql`
     SELECT id, title, kind, version, updated_at AS "updatedAt"
     FROM content_items WHERE owner_key='local' AND status <> 'archived'
     ORDER BY updated_at DESC LIMIT 50
   `;
   const [item] = await sql`
-    SELECT id, title, kind, version, body, updated_at AS "updatedAt"
+    SELECT id, title, kind, version, body, original_url AS "originalUrl",
+      user_comment AS "userComment", updated_at AS "updatedAt"
     FROM content_items WHERE owner_key='local' AND id=${contentItemId}
   `;
   const links = await sql`
-    SELECT 'project' AS "subjectType", p.id, p.name AS title
-    FROM project_library_items x JOIN projects p ON p.id=x.project_id
-    WHERE x.owner_key='local' AND x.content_item_id=${contentItemId}
-    UNION ALL
-    SELECT 'quest' AS "subjectType", q.id, q.title
-    FROM quest_library_items x JOIN quests q ON q.id=x.quest_id
-    WHERE x.owner_key='local' AND x.content_item_id=${contentItemId}
+    SELECT 'project' AS "subjectType", p.id, p.name AS title,'/quests/projects/'||p.id AS href, null::text AS "usedVersion"
+    FROM project_library_items x JOIN projects p ON p.id=x.project_id WHERE p.owner_key='local' AND x.item_id=${contentItemId}
+    UNION SELECT 'task', q.id,q.title,'/tasks/'||q.id,null::text FROM quests q WHERE q.owner_key='local'
+      AND (q.source_item_id=${contentItemId} OR EXISTS(SELECT 1 FROM quest_library_items x WHERE x.quest_id=q.id AND x.item_id=${contentItemId}))
+    UNION SELECT 'run',r.id,COALESCE(r.scope->>'goal','Saved agent output'),'/runs/'||r.id,ref->>'version'
+      FROM agent_runs r CROSS JOIN LATERAL jsonb_array_elements(
+        (CASE WHEN jsonb_typeof(r.scope->'items')='array' THEN r.scope->'items' ELSE '[]'::jsonb END) ||
+        (CASE WHEN jsonb_typeof(r.scope->'guideSources')='array' THEN r.scope->'guideSources' ELSE '[]'::jsonb END)
+      ) ref WHERE r.owner_key='local' AND ref->>'id'=${contentItemId}
     ORDER BY title
   `;
   return { item, links };
@@ -198,8 +223,11 @@ export async function sourceImpactChoices(contentItemId?: string) {
 
 export async function outcomeSummary() {
   const { sql } = getDb();
-  return sql`
-    SELECT COALESCE(ar.run_kind, 'unknown') AS "taskType",
+  const [summary, preference] = await Promise.all([
+    sql`
+    SELECT CASE
+        WHEN ar.run_kind IN ('task','review','project','quest') THEN ar.run_kind
+        ELSE 'unknown' END AS "taskType",
       COALESCE(a.name, 'Unknown companion') AS companion,
       count(*)::int AS reviews,
       count(*) FILTER (WHERE ar.review_state='accepted')::int AS accepted,
@@ -207,7 +235,55 @@ export async function outcomeSummary() {
     FROM agent_runs ar LEFT JOIN agents a ON a.id=ar.agent_id
     WHERE ar.owner_key='local' AND ar.review_state IS NOT NULL
     GROUP BY ar.run_kind, a.name ORDER BY reviews DESC
+  `,
+    sql`SELECT CASE
+          WHEN payload->>'useForAuto' IN ('true', 'false')
+          THEN (payload->>'useForAuto')::boolean
+          ELSE false
+        END AS enabled
+      FROM product_workflows
+      WHERE owner_key='local' AND workflow_kind='outcomes'
+      ORDER BY updated_at DESC LIMIT 1`,
+  ]);
+  return {
+    summary,
+    autoOptIn: preference[0]?.enabled === true,
+  };
+}
+
+/** A presentation-safe projection: counts and allowlisted statuses only. */
+export async function presentationData() {
+  const { sql } = getDb();
+  const rows = await sql`
+    SELECT q.status, count(*)::int AS count
+    FROM weekly_quest_memberships m
+    JOIN quests q ON q.owner_key=m.owner_key AND q.id=m.quest_id
+    WHERE m.owner_key='local' AND m.week_start=${currentWorkspaceWeek()}
+    GROUP BY q.status ORDER BY q.status
   `;
+  const allowed = new Set([
+    "ready", "in_progress", "review", "queued", "running", "needs_review",
+    "blocked", "paused", "failed", "completed", "done", "active", "open",
+  ]);
+  const statuses = rows
+    .map((row) => ({
+      status: String(row.status),
+      count: Number(row.count),
+    }))
+    .filter((row) => allowed.has(row.status))
+    .map((row) => ({
+      status: row.status === "done" ? "completed" : row.status,
+      count: row.count,
+    }));
+  return {
+    navigation: [
+      { href: "/", label: "Hideout" },
+      { href: "/tasks", label: "Tasks" },
+      { href: "/library", label: "Library" },
+      { href: "/movement/review", label: "Review" },
+    ],
+    sections: [{ key: "this-week", label: "This Week", statuses }],
+  };
 }
 
 export async function digestData() {
@@ -265,6 +341,11 @@ export async function createVerifiedBackupReceipt(input: {
       throw new Error("This request ID belongs to a different backup receipt.");
     return existing;
   }
-  await recordActivity({ eventKind: "recovery.verified", subjectType: "backup", subjectId: row.id, summary: `Verified backup ${input.backupLabel}` });
+  await recordActivity({
+    eventKind: "recovery.verified",
+    subjectType: "backup",
+    subjectId: row.id,
+    summary: `Verified backup ${input.backupLabel}`,
+  });
   return row;
 }

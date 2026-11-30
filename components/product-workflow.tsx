@@ -10,6 +10,10 @@ import {
   workflowPromptKeyForProductWorkflow,
   type WorkflowPrompt,
 } from "../lib/prompt-template";
+import {
+  listCaptureOutbox,
+  type CaptureOutboxRecord,
+} from "../lib/capture-outbox";
 
 type Kind =
   | "weekly-closeout"
@@ -72,7 +76,7 @@ export function ProductWorkflow({ kind }: Props) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
-  const [request, setRequest] = useState(requestId);
+  const [request] = useState(requestId);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -109,7 +113,6 @@ export function ProductWorkflow({ kind }: Props) {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Could not save.");
       setNotice("Saved locally.");
-      setRequest(requestId);
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save.");
@@ -143,11 +146,29 @@ export function ProductWorkflow({ kind }: Props) {
         </div>
       )}
       <WorkflowAssist kind={kind} data={data} />
-      {kind === "weekly-closeout" && <Closeout data={data} save={save} />}
-      {kind === "work-session" && <Session data={data} save={save} />}
+      {kind === "weekly-closeout" && (
+        <Closeout
+          key={data.workflows?.[0]?.id ?? "loading"}
+          data={data}
+          save={save}
+        />
+      )}
+      {kind === "work-session" && (
+        <Session
+          key={data.workflows?.[0]?.id ?? "loading"}
+          data={data}
+          save={save}
+        />
+      )}
       {kind === "handoff" && <Handoff data={data} save={save} />}
       {kind === "source-impact" && <SourceImpact data={data} save={save} />}
-      {kind === "getting-started" && <GettingStarted data={data} save={save} />}
+      {kind === "getting-started" && (
+        <GettingStarted
+          key={data.workflows?.[0]?.id ?? "loading"}
+          data={data}
+          save={save}
+        />
+      )}
       {kind === "outcomes" && <Outcomes data={data} save={save} />}
       {kind === "review-digest" && <Digest data={data} save={save} />}
       {kind === "recovery" && <Recovery data={data} />}
@@ -158,17 +179,16 @@ export function ProductWorkflow({ kind }: Props) {
 
 function WorkflowAssist({ kind, data }: { kind: Kind; data: Json }) {
   const promptKey = workflowPromptKeyForProductWorkflow(kind);
-  const [agents, setAgents] = useState<Json[]>([]);
-  const [selectedAgent, setSelectedAgent] = useState("auto");
   const [prompt, setPrompt] = useState<WorkflowPrompt | null>(null);
+  const [quests, setQuests] = useState<Json[]>([]);
+  const [selectedQuestId, setSelectedQuestId] = useState("");
   const [preview, setPreview] = useState("");
+  const [assignment, setAssignment] = useState<Json | null>(null);
+  const [fingerprint, setFingerprint] = useState("");
+  const [suggestionRunId, setSuggestionRunId] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
     if (!promptKey) return;
-    void fetch("/api/crew", { cache: "no-store" })
-      .then((response) => response.json())
-      .then((body) => setAgents(Array.isArray(body.agents) ? body.agents : []))
-      .catch(() => setAgents([]));
     void fetch(`/api/prompts?${new URLSearchParams()}`, { cache: "no-store" })
       .then((response) => response.json())
       .then((body) => {
@@ -180,32 +200,122 @@ function WorkflowAssist({ kind, data }: { kind: Kind; data: Json }) {
         setPrompt(match ?? null);
       })
       .catch(() => setPrompt(null));
+    void fetch("/api/quests", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((body) => {
+        const next = Array.isArray(body.quests)
+          ? body.quests.filter(
+              (entry: Json) =>
+                typeof entry.id === "string" &&
+                typeof entry.title === "string" &&
+                Number.isSafeInteger(entry.version),
+            )
+          : [];
+        setQuests(next);
+        setSelectedQuestId((current) => current || String(next[0]?.id ?? ""));
+      })
+      .catch(() => setQuests([]));
   }, [promptKey]);
   if (!promptKey || !prompt) return null;
-  const currentPrompt = prompt;
-  function showPreview() {
+  async function previewSelectedQuest() {
+    const quest = quests.find((entry) => entry.id === selectedQuestId);
+    if (!quest) {
+      setError(
+        "Select an existing task before previewing an optional suggestion.",
+      );
+      return;
+    }
+    setError("");
+    setPreview("");
+    setAssignment(null);
+    setFingerprint("");
+    setSuggestionRunId("");
+    const response = await fetch(
+      `/api/quests/${encodeURIComponent(String(quest.id))}/runs/preflight`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          selection: "auto",
+          requestId: requestId(),
+          questVersion: quest.version,
+          goal: `${titles[kind][0]} suggestion for ${quest.title}.`,
+          executionMode: "simulated",
+          includeQuestNotes: true,
+          workflowPromptKey: promptKey,
+        }),
+      },
+    );
+    const body = (await response.json()) as {
+      assignment?: Json;
+      preflight?: Json;
+      error?: string;
+    };
+    if (!response.ok || !body.assignment || !body.preflight) {
+      setError(
+        body.error ?? "The selected task is not eligible for a suggestion.",
+      );
+      return;
+    }
+    const snapshot = body.preflight.scope?.workflowPrompt as
+      | { key: string; version: number; body: string; source?: string }
+      | undefined;
+    if (!snapshot) {
+      setError("The admitted prompt snapshot was missing.");
+      return;
+    }
     try {
-      const parts = renderWorkflowPromptParts(currentPrompt.body, {
-        context: "",
+      const scope = body.preflight.scope as Json;
+      const parts = renderWorkflowPromptParts(snapshot.body, {
+        context: String(
+          scope.questNotes ?? "No additional task notes were approved.",
+        ),
         week_start: String(data.weekStart ?? "current week"),
-        project_name: "Selected project",
-        source_title: "Selected source",
+        project_name: String(quest.projectName ?? "Task project"),
+        source_title: String(quest.sourceTitle ?? "Linked source"),
         session_minutes: "25",
-        task_title: "Selected task",
-        goal: "Owner-approved goal",
-        companion_name:
-          selectedAgent === "auto"
-            ? "Auto-routed companion"
-            : "Selected companion",
-        companion_role: "Workspace companion",
+        task_title: String(quest.title),
+        goal: String(body.assignment.goal),
+        companion_name: String(
+          body.preflight.companion?.name ?? "Assigned companion",
+        ),
+        companion_role: String(
+          body.preflight.companion?.role ?? "Workspace companion",
+        ),
       });
       setPreview(
-        `${parts.beforeContext}[approved workflow context]${parts.afterContext}`,
+        `Task ${quest.title} · ${snapshot.key} v${snapshot.version}\n\n${parts.beforeContext}[approved task notes]\n${parts.afterContext}`,
       );
-      setError("");
+      setAssignment(body.assignment);
+      setFingerprint(String(body.preflight.fingerprint ?? ""));
     } catch {
-      setError("The workflow prompt could not be previewed.");
+      setError("The admitted workflow prompt could not be rendered.");
     }
+  }
+  async function requestSuggestion() {
+    const quest = quests.find((entry) => entry.id === selectedQuestId);
+    if (!quest || !assignment || !fingerprint) return;
+    const response = await fetch(
+      `/api/quests/${encodeURIComponent(String(quest.id))}/runs`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...assignment,
+          preflightFingerprint: fingerprint,
+        }),
+      },
+    );
+    const body = (await response.json()) as {
+      run?: { id: string };
+      error?: string;
+    };
+    if (!response.ok || !body.run) {
+      setError(body.error ?? "The optional suggestion could not be queued.");
+      return;
+    }
+    setSuggestionRunId(body.run.id);
+    setError("");
   }
   return (
     <section
@@ -213,30 +323,40 @@ function WorkflowAssist({ kind, data }: { kind: Kind; data: Json }) {
       aria-label="Optional workflow assistant"
     >
       <div>
-        <strong>Optional assistant preview</strong>
+        <strong>Optional assistant suggestion</strong>
         <p className="workflow-muted">
-          Auto routing stays off until you explicitly choose a companion and
-          approve a real task.
+          Select an existing task. Preview is read-only; queueing a suggestion
+          requires this explicit owner action and uses the server admission
+          checks.
         </p>
       </div>
       <label className="field-label">
-        Routing
+        Existing task
         <select
-          value={selectedAgent}
-          onChange={(event) => setSelectedAgent(event.target.value)}
+          value={selectedQuestId}
+          onChange={(event) => {
+            setSelectedQuestId(event.target.value);
+            setPreview("");
+            setAssignment(null);
+            setFingerprint("");
+            setSuggestionRunId("");
+          }}
         >
-          <option value="auto">Auto (preview only)</option>
-          {agents
-            .filter((agent) => agent.enabled)
-            .map((agent) => (
-              <option key={agent.id} value={agent.id}>
-                {agent.name}
-              </option>
-            ))}
+          <option value="">Choose a task</option>
+          {quests.map((quest) => (
+            <option key={quest.id} value={quest.id}>
+              {quest.title}
+            </option>
+          ))}
         </select>
       </label>
-      <button type="button" className="secondary-button" onClick={showPreview}>
-        Preview task prompt
+      <button
+        type="button"
+        className="secondary-button"
+        onClick={() => void previewSelectedQuest()}
+        disabled={!selectedQuestId}
+      >
+        Preview admitted suggestion
       </button>
       {error && (
         <p className="inline-error" role="alert">
@@ -250,6 +370,21 @@ function WorkflowAssist({ kind, data }: { kind: Kind; data: Json }) {
         >
           {preview}
         </pre>
+      )}
+      {assignment && (
+        <button
+          type="button"
+          className="primary-button"
+          onClick={() => void requestSuggestion()}
+        >
+          Request optional suggestion
+        </button>
+      )}
+      {suggestionRunId && (
+        <p className="workflow-success" role="status">
+          Suggestion queued for review.{" "}
+          <Link href={`/runs/${suggestionRunId}`}>Open run</Link>
+        </p>
       )}
     </section>
   );
@@ -287,7 +422,48 @@ function Closeout({
   data: Json;
   save: (p: Json, s?: string) => Promise<void>;
 }) {
-  const [choices, setChoices] = useState<Record<string, string>>({});
+  const saved = data.workflows?.find(
+    (w: Json) => w.payload.weekStart === data.weekStart,
+  );
+  const [choices, setChoices] = useState<Record<string, string>>(
+    saved?.payload.decisions ?? {},
+  );
+  const [approval, setApproval] = useState("");
+  async function approve() {
+    try {
+      const date = new Date(data.weekStart + "T00:00:00Z");
+      date.setUTCDate(date.getUTCDate() + 7);
+      const path =
+        "/api/weekly-shortlist?date=" + date.toISOString().slice(0, 10);
+      const prior = await fetch(path, { cache: "no-store" });
+      if (!prior.ok) throw new Error("Could not load the destination week.");
+      const { week } = await prior.json();
+      const items = week.items.map((x: Json) => ({ kind: x.kind, id: x.id }));
+      for (const x of data.items ?? [])
+        if (
+          choices[x.id] === "carry" &&
+          x.ready !== false &&
+          !items.some((r: Json) => r.kind === "task" && r.id === x.id)
+        )
+          items.push({ kind: "task", id: x.id });
+      const result = await fetch(path, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedVersion: week.version, items }),
+      });
+      if (!result.ok)
+        throw new Error(
+          result.status === 409
+            ? "Next week changed. Review and approve again."
+            : "Could not update next week.",
+        );
+      setApproval("Added the selected tasks to next week.");
+    } catch (e) {
+      setApproval(
+        e instanceof Error ? e.message : "Could not update next week.",
+      );
+    }
+  }
   const grouped = useMemo(() => {
     const items = Array.isArray(data.items) ? data.items : [];
     return {
@@ -361,6 +537,21 @@ function Closeout({
           {Object.values(choices).filter((x) => x === "carry").length} items
           marked to carry forward.
         </p>
+        <ul>
+          {(data.items ?? [])
+            .filter((x: Json) => choices[x.id] === "carry" && x.ready !== false)
+            .map((x: Json) => (
+              <li key={x.id}>{x.title}</li>
+            ))}
+        </ul>
+        <button
+          type="button"
+          disabled={!Object.values(choices).includes("carry")}
+          onClick={() => void approve()}
+        >
+          Approve and add to next week
+        </button>
+        <span role="status">{approval}</span>
         <p className="workflow-muted">
           Dropped work is recorded as an intentional decision, not silently
           removed.
@@ -390,7 +581,9 @@ function DecisionRow({
         onChange={(e) => setChoices({ ...choices, [item.id]: e.target.value })}
       >
         <option value="keep">Keep noted</option>
-        <option value="carry">Carry forward</option>
+        <option value="carry" disabled={item.ready === false}>
+          {item.ready === false ? "Carry forward unavailable" : "Carry forward"}
+        </option>
         <option value="drop">Intentionally drop</option>
       </select>
     </div>
@@ -405,10 +598,24 @@ function Session({
   save: (p: Json, s?: string) => Promise<void>;
 }) {
   const choices = Array.isArray(data.choices) ? data.choices : [];
-  const [minutes, setMinutes] = useState(25);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [started, setStarted] = useState(false);
-  const [stopped, setStopped] = useState<string | null>(null);
+  const last = data.workflows?.[0];
+  const [minutes, setMinutes] = useState<number>(last?.payload.minutes ?? 25);
+  const [selected, setSelected] = useState<string[]>(
+    last?.payload.taskIds ?? [],
+  );
+  const [started, setStarted] = useState(last?.status === "active");
+  const [startedAt, setStartedAt] = useState<string | null>(
+    last?.payload.startedAt ?? null,
+  );
+  const [stopped, setStopped] = useState<string | null>(
+    last?.payload.stoppedAt ?? null,
+  );
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    if (!started) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [started]);
   const toggle = (id: string) =>
     setSelected((old) =>
       old.includes(id) ? old.filter((x) => x !== id) : [...old, id],
@@ -460,13 +667,15 @@ function Session({
             type="button"
             className="primary-button"
             onClick={() => {
+              const start = new Date().toISOString();
+              setStartedAt(start);
               setStarted(true);
               setStopped(null);
               void save(
                 {
                   minutes,
                   taskIds: selected,
-                  startedAt: new Date().toISOString(),
+                  startedAt: start,
                 },
                 "active",
               );
@@ -480,12 +689,13 @@ function Session({
               className="secondary-button"
               onClick={() => {
                 const at = new Date().toISOString();
+                setStarted(false);
                 setStopped(at);
                 void save(
                   {
                     minutes,
                     taskIds: selected,
-                    startedAt: new Date().toISOString(),
+                    startedAt,
                     stoppedAt: at,
                   },
                   "stopped",
@@ -496,6 +706,18 @@ function Session({
             </button>
           )}
         </div>
+        {started && startedAt && now && (
+          <p>
+            Time remaining ·{" "}
+            {Math.max(
+              0,
+              Math.ceil(
+                (Date.parse(startedAt) + minutes * 60000 - now) / 60000,
+              ),
+            )}{" "}
+            min
+          </p>
+        )}
         {stopped && (
           <p className="workflow-success">
             Stopped at {new Date(stopped).toLocaleTimeString()}.
@@ -517,6 +739,30 @@ function Handoff({
   const [projectId, setProjectId] = useState("");
   const project = projects.find((x: Json) => x.id === projectId);
   const [decisions, setDecisions] = useState("");
+  const [selectedSources, setSelectedSources] = useState<string[]>([]);
+  const sources = (project?.sources ?? []).filter((s: Json) =>
+    selectedSources.includes(s.id),
+  );
+  const packet = project
+    ? [
+        "# " + project.name,
+        project.description ?? "",
+        "Status: " + project.state,
+        "Next action: " + (project.nextAction || "None recorded"),
+        "Pending decisions: " + (decisions || "None recorded"),
+        ...sources.map(
+          (s: Json) =>
+            "- " +
+            s.title +
+            " (v" +
+            s.version +
+            ") " +
+            new URL(String(s.href || "/library/" + s.id), window.location.origin).href +
+            (s.context ? "\n  Context: " + s.context : "") +
+            (s.excerpt ? "\n  Note: " + s.excerpt : ""),
+        ),
+      ].join("\n\n")
+    : "";
   return (
     <form
       className="workflow-grid"
@@ -530,6 +776,8 @@ function Handoff({
               currentState: project.state,
               nextAction: project.nextAction,
               pendingDecisions: decisions,
+              sources,
+              packet,
             },
             "reviewed",
           );
@@ -569,6 +817,51 @@ function Handoff({
             placeholder="What should a returning collaborator decide?"
           />
         </label>
+        {project?.sources?.length > 0 && (
+          <fieldset>
+            <legend>Include source references</legend>
+            {project.sources.map((source: Json) => (
+              <label key={source.id}>
+                <input
+                  type="checkbox"
+                  checked={selectedSources.includes(source.id)}
+                  onChange={(e) =>
+                    setSelectedSources((all) =>
+                      e.target.checked
+                        ? [...all, source.id]
+                        : all.filter((id) => id !== source.id),
+                    )
+                  }
+                />
+                <span>
+                  {source.title} · v{source.version}
+                  {source.context && <small> — {source.context}</small>}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {project && (
+          <details>
+            <summary>Review portable packet</summary>
+            <pre>{packet}</pre>
+            <button
+              type="button"
+              onClick={() => {
+                const url = URL.createObjectURL(
+                  new Blob([packet], { type: "text/markdown" }),
+                );
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "project-handoff.md";
+                link.click();
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+              }}
+            >
+              Download Markdown
+            </button>
+          </details>
+        )}
         <SaveButton label="Save handoff packet" />
       </Card>
     </form>
@@ -627,11 +920,31 @@ function SourceImpact({
               ? String(impact.choices.item.body).slice(0, 220)
               : "Loading selected source…"}
           </p>
+          {impact?.choices?.item?.userComment && (
+            <p className="workflow-muted">
+              Context: {String(impact.choices.item.userComment)}
+            </p>
+          )}
+          {impact?.choices?.item?.originalUrl && (
+            <p>
+              <a
+                href={String(impact.choices.item.originalUrl)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open original source
+              </a>
+            </p>
+          )}
           {links.map((x: Json) => (
             <label className="workflow-row" key={`${x.subjectType}-${x.id}`}>
               <span>
                 <strong>{x.title}</strong>
-                <small>{x.subjectType}</small>
+                <small>
+                  {x.subjectType}
+                  {x.usedVersion && " · used version " + x.usedVersion}{" "}
+                  {x.href && <Link href={x.href}>Open record</Link>}
+                </small>
               </span>
               <select
                 aria-label={`Review ${x.title}`}
@@ -665,78 +978,81 @@ function SourceImpact({
 }
 
 function GettingStarted({
+  data,
   save,
 }: {
   data: Json;
   save: (p: Json, s?: string) => Promise<void>;
 }) {
-  const [step, setStep] = useState(1);
-  const [thought, setThought] = useState("");
+  const last = data.workflows?.[0];
+  const [thought, setThought] = useState<string>(last?.payload.thought ?? "");
+  const [captureRequestId] = useState<string>(
+    () => last?.payload.captureRequestId ?? requestId(),
+  );
+  const step = Math.min(3, Number(last?.payload.step) || 1);
+  const submit = (next: number, status: string) =>
+    save(
+      {
+        thought,
+        captureRequestId,
+        step: next,
+        ...(last?.payload.sourceId ? { sourceId: last.payload.sourceId } : {}),
+        ...(last?.payload.taskId ? { taskId: last.payload.taskId } : {}),
+      },
+      status,
+    );
+  if (last?.status === "complete")
+    return (
+      <Card title="First workflow complete">
+        <Link href={"/tasks/" + last.payload.taskId}>Open your task</Link> ·{" "}
+        <Link href="/">See This Week</Link>
+      </Card>
+    );
+  if (last?.status === "dismissed")
+    return (
+      <Card title="Guide paused">
+        <button type="button" onClick={() => void submit(step, "in_progress")}>
+          Resume guide
+        </button>
+      </Card>
+    );
   return (
-    <Card
-      title={`Step ${step} of 3`}
-      description="This guide is resumable and stays local to this workspace."
-    >
-      <ol className="workflow-steps">
-        <li className={step === 1 ? "active" : ""}>Capture a thought</li>
-        <li className={step === 2 ? "active" : ""}>Turn it into a task</li>
-        <li className={step === 3 ? "active" : ""}>Add it to This Week</li>
+    <Card title={"Step " + step + " of 3"}>
+      <ol>
+        <li>Capture a thought</li>
+        <li>Convert your capture to a task</li>
+        <li>Add it to This Week</li>
       </ol>
-      {step === 1 && (
-        <label className="field-label">
+      {step === 1 ? (
+        <label>
           Your thought
           <textarea
-            autoFocus
             value={thought}
             onChange={(e) => setThought(e.target.value)}
-            placeholder="What do you want to remember?"
           />
         </label>
+      ) : (
+        <p>{thought}</p>
       )}
-      {step > 1 && <p>“{thought}” is ready for the next step.</p>}
-      <div className="workflow-actions">
-        {step > 1 && (
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => setStep(step - 1)}
-          >
-            Back
-          </button>
-        )}
-        {step < 3 ? (
-          <button
-            type="button"
-            className="primary-button"
-            disabled={!thought.trim()}
-            onClick={() => {
-              setStep(step + 1);
-              void save({ step: step + 1, thought }, "in_progress");
-            }}
-          >
-            Continue
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="primary-button"
-            onClick={() =>
-              void save(
-                {
-                  step: 3,
-                  thought,
-                  addToThisWeek: true,
-                  captureRequestId: requestId(),
-                  taskRequestId: requestId(),
-                },
-                "complete",
-              )
-            }
-          >
-            Finish and add to This Week
-          </button>
-        )}
-      </div>
+      <button
+        type="button"
+        disabled={!thought.trim()}
+        onClick={() =>
+          void submit(
+            Math.min(step + 1, 3),
+            step === 3 ? "complete" : "in_progress",
+          )
+        }
+      >
+        {step === 1
+          ? "Save to Scratch"
+          : step === 2
+            ? "Convert to task"
+            : "Add task to This Week"}
+      </button>
+      <button type="button" onClick={() => void submit(step, "dismissed")}>
+        Pause guide
+      </button>
     </Card>
   );
 }
@@ -748,8 +1064,12 @@ function Outcomes({
   data: Json;
   save: (p: Json, s?: string) => Promise<void>;
 }) {
-  const summary = Array.isArray(data.summary) ? data.summary : [];
+  const summaryData =
+    data.summary && typeof data.summary === "object" ? data.summary : {};
+  const summary = Array.isArray(summaryData.summary) ? summaryData.summary : [];
+  const autoOptIn = summaryData.autoOptIn === true;
   const [reason, setReason] = useState("");
+  const [useForAuto, setUseForAuto] = useState(autoOptIn);
   return (
     <div className="workflow-grid">
       <Card title="Evidence by work type">
@@ -798,8 +1118,23 @@ function Outcomes({
           Record feedback
         </button>
         <p className="workflow-muted">
-          Auto routing stays off unless you opt in later.
+          Auto routing uses this feedback only after you explicitly opt in.
         </p>
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={useForAuto}
+            onChange={(event) => setUseForAuto(event.target.checked)}
+          />
+          Allow Auto to use this reviewed outcome pattern
+        </label>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => void save({ reason, useForAuto }, "recorded")}
+        >
+          Save Auto preference
+        </button>
       </Card>
     </div>
   );
@@ -814,6 +1149,45 @@ function Digest({
 }) {
   const suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
   const followUps = Array.isArray(data.followUps) ? data.followUps : [];
+  const saved = Array.isArray(data.workflows)
+    ? data.workflows[0]?.payload
+    : null;
+  const [scheduleEnabled, setScheduleEnabled] = useState(
+    saved?.schedule?.enabled === true,
+  );
+  const [scheduleTime, setScheduleTime] = useState(
+    typeof saved?.schedule?.time === "string" ? saved.schedule.time : "08:00",
+  );
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const local = JSON.parse(
+          window.localStorage.getItem("momentum:review-digest-schedule") ??
+            "null",
+        );
+        if (local && typeof local === "object") {
+          if (typeof local.enabled === "boolean")
+            setScheduleEnabled(local.enabled);
+          if (typeof local.time === "string") setScheduleTime(local.time);
+        }
+      } catch {
+        // A local schedule is optional and never blocks digest access.
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+  function saveSchedule() {
+    const schedule = { enabled: scheduleEnabled, time: scheduleTime };
+    try {
+      window.localStorage.setItem(
+        "momentum:review-digest-schedule",
+        JSON.stringify(schedule),
+      );
+    } catch {
+      // Persisting the server workflow remains the durable review record.
+    }
+    void save({ schedule }, "scheduled");
+  }
   return (
     <div className="workflow-grid">
       <Card title="Waiting drafts">
@@ -856,6 +1230,29 @@ function Digest({
         >
           Mark digest reviewed
         </button>
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={scheduleEnabled}
+            onChange={(event) => setScheduleEnabled(event.target.checked)}
+          />
+          Keep a local digest reminder on this device
+        </label>
+        <label className="field-label">
+          Reminder time
+          <input
+            type="time"
+            value={scheduleTime}
+            onChange={(event) => setScheduleTime(event.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={saveSchedule}
+        >
+          Save local schedule
+        </button>
       </Card>
     </div>
   );
@@ -863,6 +1260,22 @@ function Digest({
 
 function Recovery({ data }: { data: Json }) {
   const backups = Array.isArray(data.backups) ? data.backups : [];
+  const [outbox, setOutbox] = useState<CaptureOutboxRecord[]>([]);
+  const [outboxLoading, setOutboxLoading] = useState(true);
+  const loadOutbox = useCallback(async () => {
+    setOutboxLoading(true);
+    try {
+      setOutbox(await listCaptureOutbox());
+    } catch {
+      setOutbox([]);
+    } finally {
+      setOutboxLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadOutbox(), 0);
+    return () => window.clearTimeout(timer);
+  }, [loadOutbox]);
   return (
     <div className="workflow-grid">
       <Card
@@ -888,10 +1301,37 @@ function Recovery({ data }: { data: Json }) {
         )}
       </Card>
       <Card title="Device-only captures">
-        <p className="workflow-muted">
-          Device-only outbox state is intentionally not presented as backed up.
-          Reconnect the capture device to sync it before relying on recovery.
-        </p>
+        {outboxLoading ? (
+          <p className="workflow-muted" role="status">
+            Reading this device&apos;s capture outbox…
+          </p>
+        ) : outbox.length ? (
+          <>
+            <p className="workflow-muted">
+              {outbox.length} capture{outbox.length === 1 ? "" : "s"} remain on
+              this device and are not backed up.
+            </p>
+            <ul className="workflow-list">
+              {outbox.slice(0, 10).map((record) => (
+                <li className="workflow-list-item" key={record.requestId}>
+                  <span>Capture {record.requestId.slice(0, 8)}…</span>
+                  <span className="workflow-state">{record.status}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="workflow-muted">
+            This device has no queued capture receipts.
+          </p>
+        )}
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => void loadOutbox()}
+        >
+          Refresh device state
+        </button>
         <Link className="secondary-button" href="/share">
           Open capture
         </Link>
@@ -901,68 +1341,79 @@ function Recovery({ data }: { data: Json }) {
 }
 
 function Presentation({
+  data,
   save,
 }: {
   data: Json;
   save: (p: Json, s?: string) => Promise<void>;
 }) {
-  const [enabled, setEnabled] = useState(false);
-  const [maskNames, setMaskNames] = useState(true);
-  const [maskSources, setMaskSources] = useState(true);
-  const mask = (value: string) => (enabled && maskNames ? "••••••" : value);
+  const sections = Array.isArray(data.sections) ? data.sections : [];
+  const navigation = Array.isArray(data.navigation) ? data.navigation : [];
+  const [enabled, setEnabled] = useState(true);
   return (
     <div className="workflow-grid">
       <Card
-        title="Preview before sharing"
-        description="Navigation, status, and structure stay visible while personal values are masked."
+        title="Private presentation mode"
+        description="This preview is built from live workspace counts. It never includes titles, people, source text, or provider details."
       >
-        <div
-          className={
-            enabled ? "presentation-preview masked" : "presentation-preview"
-          }
+        <nav
+          aria-label="Presentation workspace navigation"
+          className="choice-row"
         >
-          <p className="eyebrow">This Week · {mask("Alex's workspace")}</p>
-          <h2>{mask("Prepare the launch notes")}</h2>
-          <p>
-            {enabled && maskSources
-              ? "Source excerpt hidden in presentation mode."
-              : "A source excerpt remains readable only in private mode."}
-          </p>
-          <span className="workflow-state">Awaiting review</span>
-        </div>
+          {navigation.map((item: Json) => (
+            <Link
+              className="choice"
+              href={String(item.href)}
+              key={String(item.href)}
+            >
+              {String(item.label)}
+            </Link>
+          ))}
+        </nav>
+        {sections.map((section: Json) => (
+          <section
+            className={
+              enabled ? "presentation-preview masked" : "presentation-preview"
+            }
+            key={String(section.key)}
+          >
+            <p className="eyebrow">{String(section.label)}</p>
+            {Array.isArray(section.statuses) && section.statuses.length ? (
+              <div
+                className="choice-row"
+                aria-label={`${String(section.label)} statuses`}
+              >
+                {section.statuses.map((status: Json) => (
+                  <span className="workflow-state" key={String(status.status)}>
+                    {String(status.status)} · {Number(status.count)}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="workflow-muted">No status counts for this week.</p>
+            )}
+          </section>
+        ))}
         <label className="check-row">
           <input
             type="checkbox"
             checked={enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
+            onChange={(event) => setEnabled(event.target.checked)}
           />
-          Enable private presentation mask
+          Keep privacy masking enabled
         </label>
-        <label className="check-row">
-          <input
-            type="checkbox"
-            checked={maskNames}
-            onChange={(e) => setMaskNames(e.target.checked)}
-          />
-          Mask names
-        </label>
-        <label className="check-row">
-          <input
-            type="checkbox"
-            checked={maskSources}
-            onChange={(e) => setMaskSources(e.target.checked)}
-          />
-          Mask source excerpts
-        </label>
-        <button
-          type="button"
-          className="primary-button"
-          onClick={() =>
-            void save({ enabled, maskNames, maskSources }, "enabled")
-          }
-        >
-          Save presentation settings
-        </button>
+        <div className="workflow-actions">
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => void save({ enabled }, "enabled")}
+          >
+            Save presentation mode
+          </button>
+          <Link className="secondary-button" href="/">
+            Exit presentation
+          </Link>
+        </div>
       </Card>
     </div>
   );
