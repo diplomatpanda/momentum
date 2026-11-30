@@ -79,6 +79,7 @@ async function integrationChecks() {
         "tests/assignment-outcome-opt-in-db.test.mjs",
         "tests/catalogue-31-33-db.test.mjs",
         "tests/movement-sources-db.test.mjs",
+        "tests/movement-briefing-scope-db.test.mjs",
         "tests/native-source-migration.test.mjs",
         "tests/product-workflows-57af-db.test.mjs",
         "tests/product-workflows-57gj-db.test.mjs",
