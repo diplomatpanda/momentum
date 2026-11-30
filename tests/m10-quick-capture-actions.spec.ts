@@ -4,6 +4,8 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 const actions = ["Scratch"] as const;
 type Action = (typeof actions)[number];
 
+const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+
 const endpoints: Record<Action, string> = {
   Scratch: "/api/library",
 };
@@ -74,7 +76,7 @@ test("Quick Capture is compact, explicit, and accessible at phone widths", async
   await expect(dialog.getByLabel("Text or URL")).toBeFocused();
   await expect(dialog.getByLabel("Context (optional)")).toBeVisible();
   await expect(
-    dialog.getByRole("button", { name: "Save", exact: true }),
+    dialog.getByRole("button", { name: saveScratchButtonName }),
   ).toBeVisible();
   await expect(
     dialog.getByRole("button", { name: "Details", exact: true }),
@@ -160,7 +162,7 @@ test("repeat capture resets the entry and refocuses it after each save", async (
   await multiple.check();
   for (let index = 0; index < 2; index += 1) {
     await input.fill("Repeat this Scratch item");
-    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await dialog.getByRole("button", { name: saveScratchButtonName }).click();
     await expect(input).toHaveValue("");
     await expect(input).toBeFocused();
     await expect(multiple).toBeChecked();
@@ -187,7 +189,7 @@ test("repeat capture keeps two durable offline entries and syncs each once", asy
   try {
     for (const text of ["First offline capture", "Second offline capture"]) {
       await dialog.getByLabel("Text or URL").fill(text);
-      await dialog.getByRole("button", { name: "Save", exact: true }).click();
+      await dialog.getByRole("button", { name: saveScratchButtonName }).click();
       await expect(dialog.getByLabel("Text or URL")).toHaveValue("");
       await expect(dialog.getByText(/Queued offline/)).toBeVisible();
     }
@@ -225,7 +227,7 @@ test("each Quick Capture action freezes its type and payload", async ({
         candidate.method() === "POST" &&
         new URL(candidate.url()).pathname === endpoints[action],
     );
-    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await dialog.getByRole("button", { name: saveScratchButtonName }).click();
     const captured = await request;
     const payload = captured.postDataJSON() as Record<string, unknown>;
     expect(payload.requestId).toMatch(/^[0-9a-f-]{36}$/i);

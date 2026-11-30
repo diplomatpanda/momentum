@@ -331,7 +331,11 @@ test.describe("M10 capture outbox contract", () => {
       await page.getByRole("button", { name: "Capture", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Quick capture" });
       await dialog.locator("#capture-input").fill("true offline reload");
-      await dialog.getByRole("button", { name: "Save", exact: true }).click();
+      await dialog
+        .getByRole("button", {
+          name: /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/,
+        })
+        .click();
       await expect(page.getByRole("status")).toContainText(
         "Queued on this device",
       );

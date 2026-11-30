@@ -19,7 +19,11 @@ test("Quick Capture keeps recovery actions after success feedback", async ({
   await dialog
     .getByLabel("Text or URL")
     .fill(`Synthetic capture with recovery ${crypto.randomUUID()}`);
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog
+    .getByRole("button", {
+      name: /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/,
+    })
+    .click();
   const toast = page.locator(".success-toast");
   const receipt = page.getByRole("link", { name: "Open Scratch" });
   await expect(toast).toBeVisible();

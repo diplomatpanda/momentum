@@ -9,6 +9,8 @@ import { isLocalTestTarget } from "./local-test-target";
 type Item = { id: string; title: string; status: string; version: number };
 type Quest = { id: string; title: string; sourceItemId: string | null };
 
+const saveScratchButtonName = /^Save to Scratch(?: \(Ctrl\/Cmd\+Enter\))?$/;
+
 async function archiveItem(request: APIRequestContext, item: Item) {
   const current = (await (await request.get(`/api/library/${item.id}`)).json())
     .item as Item;
@@ -45,7 +47,7 @@ test.describe("M16-02 capture to task", () => {
     try {
       await page.goto("/?capture=1");
       await page.getByLabel("Text or URL").fill(sourceUrl);
-      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByRole("button", { name: saveScratchButtonName }).click();
       await expect(
         page.getByRole("link", { name: "Open Scratch" }),
       ).toBeVisible();
@@ -158,7 +160,7 @@ test.describe("M16-02 capture to task", () => {
     try {
       await page.goto("/?capture=1");
       await page.getByLabel("Text or URL").fill(sourceUrl);
-      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByRole("button", { name: saveScratchButtonName }).click();
       await expect(
         page.getByText("Queued on this device", { exact: false }),
       ).toBeVisible();
@@ -195,7 +197,7 @@ test.describe("M16-02 capture to task", () => {
     try {
       await page.goto("/?capture=1");
       await page.getByLabel("Text or URL").fill(sourceText);
-      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByRole("button", { name: saveScratchButtonName }).click();
       await expect(
         page.getByRole("link", { name: "Open Scratch" }),
       ).toBeVisible();
@@ -218,8 +220,10 @@ test.describe("M16-02 capture to task", () => {
       await expect(
         page.getByRole("button", { name: "Make task" }),
       ).toBeFocused();
-      await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
-      await page.getByRole("button", { name: "Undo" }).click();
+      await expect(
+        page.getByRole("button", { name: "Undo", exact: true }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
       await expect(
         page.getByRole("link", { name: "Open Scratch" }),
       ).toHaveCount(0);
