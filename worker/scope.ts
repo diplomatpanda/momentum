@@ -94,6 +94,7 @@ function parseGuideSources(value: unknown, runKind: RunScope["kind"]) {
             "title",
             "body",
             "href",
+            "updatedAt",
           ].includes(key),
       )
     )
@@ -110,7 +111,8 @@ function parseGuideSources(value: unknown, runKind: RunScope["kind"]) {
       typeof row.body !== "string" ||
       Buffer.byteLength(row.body, "utf8") > 32_768 ||
       (runKind !== "assistant_guide" && typeof row.href !== "string") ||
-      (row.href !== undefined && typeof row.href !== "string")
+      (row.href !== undefined && typeof row.href !== "string") ||
+      (row.updatedAt !== undefined && typeof row.updatedAt !== "string")
     )
       return null;
     return {

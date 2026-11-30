@@ -47,7 +47,14 @@ function wireFixture() {
     const message = path.match(/^\/session\/(ses_m17_\d+)\/message$/);
     assert.ok(message, "Unexpected fixture wire operation.");
     const request = JSON.parse(options.body);
-    const selected = JSON.parse(request.parts[0].text);
+    const promptText = request.parts[0].text;
+    const start = promptText.indexOf("{");
+    const end = promptText.lastIndexOf("}");
+    assert.ok(
+      start >= 0 && end > start,
+      "Movement prompt did not include JSON context.",
+    );
+    const selected = JSON.parse(promptText.slice(start, end + 1));
     prompts.push({ request, selected });
     assert.deepEqual(request.tools, { "*": false });
     assert.equal(selected.sources.length, 1);
