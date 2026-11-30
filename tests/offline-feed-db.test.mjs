@@ -120,8 +120,7 @@ test(
         const promptId = randomUUID();
         await sql`INSERT INTO agent_prompts (id,owner_key,prompt_key,body,version) VALUES (${promptId},'local','offline-test','do not sync this body',1)`;
         const prompt = await getOfflineRecord(sql, "prompt", promptId);
-        assert.equal(prompt.data.hasBody, true);
-        assert.equal(prompt.data.body, undefined);
+        assert.equal(prompt.data.body, "do not sync this body");
         assert.equal(prompt.data.ownerKey, undefined);
         assert.ok(agent);
         await sql.end({ timeout: 5 });

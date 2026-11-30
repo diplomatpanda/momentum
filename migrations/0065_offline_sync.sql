@@ -62,6 +62,11 @@ DECLARE
   row_version INTEGER;
   owner TEXT;
 BEGIN
+  -- A portable restore inserts authoritative workspace rows.  Those writes
+  -- must not become device changes with a cursor from before the restore.
+  IF current_setting('momentum.offline_sync_restore', true) = '1' THEN
+    IF TG_OP = 'DELETE' THEN RETURN OLD; ELSE RETURN NEW; END IF;
+  END IF;
   row_data := CASE WHEN TG_OP = 'DELETE' THEN to_jsonb(OLD) ELSE to_jsonb(NEW) END;
   old_data := CASE WHEN TG_OP = 'UPDATE' THEN to_jsonb(OLD) ELSE NULL END;
   owner := COALESCE(row_data->>'owner_key', 'local');
@@ -69,7 +74,7 @@ BEGIN
     row_id := concat_ws(':', row_data->>'week_start', row_data->>'position',
       COALESCE(row_data->>'quest_id', ''), COALESCE(row_data->>'quest_group_id', ''));
   ELSIF TG_ARGV[1] = '__prompt' THEN
-    row_id := row_data->>'prompt_key' || CASE WHEN row_data->>'companion_id' IS NULL THEN '' ELSE ':' || row_data->>'companion_id' END;
+    row_id := (row_data->>'prompt_key') || CASE WHEN row_data->>'companion_id' IS NULL THEN '' ELSE ':' || (row_data->>'companion_id') END;
   ELSE
     row_id := row_data->>TG_ARGV[1];
   END IF;
@@ -148,7 +153,13 @@ DECLARE
     'quest_templates|quest_template|id|version',
     'recurrences|recurrence|id|version',
     'recurrence_occurrences|recurrence_occurrence|id|version',
-    'agent_prompt_history|prompt_history|id|'
+    'agent_prompt_history|prompt_history|id|',
+    'product_workflows|product_workflow|id|version',
+    'product_activity_events|activity_event|id|',
+    'person_relationships|person_relationship|id|version',
+    'movement_review_sources|movement_review_source|id|',
+    'movement_review_items|movement_review_item|id|version',
+    'movement_review_conversions|movement_review_conversion|id|'
   ];
   item TEXT;
   parts TEXT[];

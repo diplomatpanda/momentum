@@ -27,6 +27,12 @@ export const OFFLINE_KINDS = [
   "quest_template",
   "recurrence",
   "recurrence_occurrence",
+  "product_workflow",
+  "activity_event",
+  "person_relationship",
+  "movement_review_source",
+  "movement_review_item",
+  "movement_review_conversion",
 ] as const;
 
 export type OfflineKind = (typeof OFFLINE_KINDS)[number];
@@ -42,7 +48,9 @@ export type SqlExecutor = postgres.Sql;
 
 function iso(value: unknown): string | null {
   if (value == null) return null;
-  return value instanceof Date ? value.toISOString() : String(value);
+  if (value instanceof Date) return value.toISOString();
+  const parsed = new Date(String(value));
+  return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toISOString();
 }
 
 function requiredIso(value: unknown): string {
@@ -55,6 +63,53 @@ function numberValue(value: unknown): number | null {
 
 function boolValue(value: unknown): boolean {
   return Boolean(value);
+}
+
+function visibleRunContext(value: unknown): OfflineData {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const scope = value as Record<string, unknown>;
+  const text = (key: string) =>
+    typeof scope[key] === "string" ? scope[key] : null;
+  const sourceList = (key: string) =>
+    Array.isArray(scope[key])
+      ? scope[key]
+          .filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === "object" && !Array.isArray(item),
+          )
+          .map((item) => ({
+            id: typeof item.id === "string" ? item.id : null,
+            version: Number.isInteger(item.version)
+              ? Number(item.version)
+              : null,
+            kind: typeof item.kind === "string" ? item.kind : undefined,
+            title: typeof item.title === "string" ? item.title : "",
+            body: typeof item.body === "string" ? item.body : "",
+          }))
+      : [];
+  return {
+    goal: text("goal"),
+    questTitle: text("questTitle"),
+    questNotes: text("questNotes"),
+    items: sourceList("items"),
+    guideSources: sourceList("guideSources"),
+  };
+}
+
+function safeActivityMetadata(value: unknown): OfflineData {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const hidden =
+    /secret|token|credential|password|authorization|scope|payload/i;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).filter(
+      ([key, entry]) =>
+        !hidden.test(key) &&
+        (entry === null ||
+          typeof entry === "string" ||
+          typeof entry === "number" ||
+          typeof entry === "boolean"),
+    ),
+  );
 }
 
 function asKind(value: string): OfflineKind {
@@ -188,11 +243,11 @@ function project(
         };
       case "prompt":
         return {
-          id: String(row.id),
+          id,
           key: String(row.prompt_key),
+          body: String(row.body ?? ""),
           companionId:
             row.companion_id == null ? null : String(row.companion_id),
-          hasBody: true,
           updatedAt: requiredIso(row.updated_at),
         };
       case "prompt_history":
@@ -202,6 +257,7 @@ function project(
           companionId:
             row.companion_id == null ? null : String(row.companion_id),
           promptVersion: Number(row.version),
+          body: String(row.body),
           action: String(row.action),
           createdAt: requiredIso(row.created_at),
         };
@@ -237,6 +293,7 @@ function project(
             row.harness_version == null ? null : String(row.harness_version),
           startedAt: iso(row.started_at),
           finishedAt: iso(row.finished_at),
+          context: visibleRunContext(row.scope),
           createdAt: requiredIso(row.created_at),
           updatedAt: requiredIso(row.updated_at),
         };
@@ -250,6 +307,7 @@ function project(
       case "run_artifact":
         return {
           runId: String(row.run_id),
+          body: String(row.body),
           checksum: String(row.checksum),
           createdAt: requiredIso(row.created_at),
           available: true,
@@ -424,6 +482,83 @@ function project(
           createdAt: requiredIso(row.created_at),
           updatedAt: requiredIso(row.updated_at),
         };
+      case "product_workflow":
+        return {
+          id: String(row.id),
+          workflowKind: String(row.workflow_kind),
+          requestId: String(row.request_id),
+          status: String(row.status),
+          payload:
+            row.payload && typeof row.payload === "object" ? row.payload : {},
+          createdAt: requiredIso(row.created_at),
+          updatedAt: requiredIso(row.updated_at),
+        };
+      case "activity_event":
+        return {
+          id: String(row.id),
+          eventKind: String(row.event_kind),
+          subjectType: String(row.subject_type),
+          subjectId: row.subject_id == null ? null : String(row.subject_id),
+          summary: String(row.summary),
+          metadata: safeActivityMetadata(row.metadata),
+          occurredAt: requiredIso(row.occurred_at),
+        };
+      case "person_relationship":
+        return {
+          id: String(row.id),
+          personId: String(row.person_id),
+          libraryItemId:
+            row.library_item_id == null ? null : String(row.library_item_id),
+          projectId: row.project_id == null ? null : String(row.project_id),
+          questId: row.quest_id == null ? null : String(row.quest_id),
+          removedAt: iso(row.removed_at),
+          createdAt: requiredIso(row.created_at),
+          updatedAt: requiredIso(row.updated_at),
+        };
+      case "movement_review_source":
+        return {
+          id: String(row.id),
+          sourceId: String(row.source_id),
+          sourceChecksum: String(row.source_checksum),
+          sourceVersion: Number(row.source_version),
+          sourceName: String(row.source_name),
+          formatVersion: String(row.format_version),
+          createdAt: requiredIso(row.created_at),
+        };
+      case "movement_review_item":
+        return {
+          id: String(row.id),
+          contentItemId: String(row.content_item_id),
+          canonicalSourceItemId:
+            row.canonical_source_item_id == null
+              ? null
+              : String(row.canonical_source_item_id),
+          sourceId: String(row.source_id),
+          sourceChecksum: String(row.source_checksum),
+          sourceVersion: Number(row.source_version),
+          occurrenceKey: String(row.occurrence_key),
+          position: Number(row.position),
+          rawText: String(row.raw_text),
+          checked: boolValue(row.checked),
+          unresolvedReference: boolValue(row.unresolved_reference),
+          state: String(row.state),
+          archivedFromState:
+            row.archived_from_state == null
+              ? null
+              : String(row.archived_from_state),
+          archivedAt: iso(row.archived_at),
+          createdAt: requiredIso(row.created_at),
+          updatedAt: requiredIso(row.updated_at),
+        };
+      case "movement_review_conversion":
+        return {
+          id: String(row.id),
+          reviewItemId: String(row.review_item_id),
+          targetKind: String(row.target_kind),
+          targetId: String(row.target_id),
+          sourceContentItemId: String(row.source_content_item_id),
+          createdAt: requiredIso(row.created_at),
+        };
     }
   })();
   return { kind, id, version: Number(row.version ?? 1), data };
@@ -451,23 +586,29 @@ function rowQuery(sql: SqlExecutor, kind: OfflineKind, id: string) {
       return sql`SELECT week_start,position,quest_id,quest_group_id,1 AS version FROM weekly_quest_memberships WHERE owner_key='local' AND week_start=${weekStart} AND position=${Number(position)} AND coalesce(quest_id::text,'')=${questId} AND coalesce(quest_group_id::text,'')=${questGroupId}`;
     }
     case "prompt": {
+      if (
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+          id,
+        )
+      )
+        return sql`SELECT id,prompt_key,companion_id,body,updated_at,version FROM agent_prompts WHERE owner_key='local' AND id=${id}`;
       const separator = id.lastIndexOf(":");
       const companionId = separator >= 0 ? id.slice(separator + 1) : null;
       const promptKey = separator >= 0 ? id.slice(0, separator) : id;
       return companionId
-        ? sql`SELECT id,prompt_key,companion_id,updated_at,version FROM agent_prompts WHERE owner_key='local' AND prompt_key=${promptKey} AND companion_id=${companionId}`
-        : sql`SELECT id,prompt_key,companion_id,updated_at,version FROM agent_prompts WHERE owner_key='local' AND prompt_key=${promptKey} AND companion_id IS NULL`;
+        ? sql`SELECT id,prompt_key,companion_id,body,updated_at,version FROM agent_prompts WHERE owner_key='local' AND prompt_key=${promptKey} AND companion_id=${companionId}`
+        : sql`SELECT id,prompt_key,companion_id,body,updated_at,version FROM agent_prompts WHERE owner_key='local' AND prompt_key=${promptKey} AND companion_id IS NULL`;
     }
     case "prompt_history":
-      return sql`SELECT id,prompt_key,companion_id,version,action,created_at FROM agent_prompt_history WHERE owner_key='local' AND id=${id}`;
+      return sql`SELECT id,prompt_key,companion_id,version,body,action,created_at FROM agent_prompt_history WHERE owner_key='local' AND id=${id}`;
     case "crew":
       return sql`SELECT id,template_id,name,role,purpose,specialties,default_harness_id,enabled,created_at,updated_at,version FROM agents WHERE owner_key='local' AND id=${id}`;
     case "run":
-      return sql`SELECT id,quest_id,content_item_id,run_kind,scenario,status,review_state,adapter_id,model,harness_version,started_at,finished_at,created_at,updated_at,version FROM agent_runs WHERE owner_key='local' AND id=${id}`;
+      return sql`SELECT id,quest_id,content_item_id,run_kind,scenario,status,review_state,adapter_id,model,harness_version,scope,started_at,finished_at,created_at,updated_at,version FROM agent_runs WHERE owner_key='local' AND id=${id}`;
     case "run_event":
       return sql`SELECT e.id,e.run_id,e.sequence,e.type,e.created_at,1 AS version FROM run_events e JOIN agent_runs r ON r.id=e.run_id AND r.owner_key='local' WHERE e.id=${id}`;
     case "run_artifact":
-      return sql`SELECT a.id,a.run_id,a.checksum,a.created_at,1 AS version FROM run_artifacts a JOIN agent_runs r ON r.id=a.run_id AND r.owner_key='local' WHERE a.id=${id}`;
+      return sql`SELECT a.id,a.run_id,a.body,a.checksum,a.created_at,1 AS version FROM run_artifacts a JOIN agent_runs r ON r.id=a.run_id AND r.owner_key='local' WHERE a.id=${id}`;
     case "attachment_manifest":
       return sql`SELECT id,content_item_id,source_media_type,detected_media_type,checksum_sha256,byte_size,position,caption,created_at,updated_at,version FROM content_item_attachments WHERE owner_key='local' AND id=${id}`;
     case "review_collection":
@@ -490,6 +631,18 @@ function rowQuery(sql: SqlExecutor, kind: OfflineKind, id: string) {
       return sql`SELECT id,mode,template_id,template_kind,template_version,target_project_id,timezone,start_date,end_date,frequency,interval,weekdays,month_day,due_offset_days,state,created_at,updated_at,version FROM recurrences WHERE owner_key='local' AND id=${id}`;
     case "recurrence_occurrence":
       return sql`SELECT id,recurrence_id,occurrence_key,original_scheduled_on,effective_scheduled_on,effective_due_on,state,instance_project_id,instance_quest_id,created_at,updated_at,version FROM recurrence_occurrences WHERE owner_key='local' AND id=${id}`;
+    case "product_workflow":
+      return sql`SELECT id,workflow_kind,request_id,status,payload,created_at,updated_at,version FROM product_workflows WHERE owner_key='local' AND id=${id}`;
+    case "activity_event":
+      return sql`SELECT id,event_kind,subject_type,subject_id,summary,metadata,occurred_at,1 AS version FROM product_activity_events WHERE owner_key='local' AND id=${id}`;
+    case "person_relationship":
+      return sql`SELECT id,person_id,library_item_id,project_id,quest_id,removed_at,created_at,updated_at,version FROM person_relationships WHERE owner_key='local' AND id=${id}`;
+    case "movement_review_source":
+      return sql`SELECT id,source_id,source_checksum,source_version,source_name,format_version,created_at,1 AS version FROM movement_review_sources WHERE owner_key='local' AND id=${id}`;
+    case "movement_review_item":
+      return sql`SELECT id,content_item_id,canonical_source_item_id,source_id,source_checksum,source_version,occurrence_key,position,raw_text,checked,unresolved_reference,state,archived_from_state,archived_at,created_at,updated_at,version FROM movement_review_items WHERE owner_key='local' AND id=${id}`;
+    case "movement_review_conversion":
+      return sql`SELECT id,review_item_id,target_kind,target_id,source_content_item_id,created_at,1 AS version FROM movement_review_conversions WHERE owner_key='local' AND id=${id}`;
   }
 }
 
@@ -523,17 +676,17 @@ function allRowsQuery(sql: SqlExecutor, kind: OfflineKind) {
     case "weekly_membership":
       return sql`SELECT concat_ws(':',week_start,position,coalesce(quest_id::text,''),coalesce(quest_group_id::text,'')) AS id,week_start,position,quest_id,quest_group_id,1 AS version FROM weekly_quest_memberships WHERE owner_key='local'`;
     case "prompt":
-      return sql`SELECT prompt_key || CASE WHEN companion_id IS NULL THEN '' ELSE ':' || companion_id::text END AS id,agent_prompts.id AS row_id,prompt_key,companion_id,updated_at,version FROM agent_prompts WHERE owner_key='local'`;
+      return sql`SELECT prompt_key || CASE WHEN companion_id IS NULL THEN '' ELSE ':' || companion_id::text END AS id,agent_prompts.id AS row_id,prompt_key,companion_id,body,updated_at,version FROM agent_prompts WHERE owner_key='local'`;
     case "prompt_history":
-      return sql`SELECT id,prompt_key,companion_id,version,action,created_at FROM agent_prompt_history WHERE owner_key='local'`;
+      return sql`SELECT id,prompt_key,companion_id,version,body,action,created_at FROM agent_prompt_history WHERE owner_key='local'`;
     case "crew":
       return sql`SELECT id,template_id,name,role,purpose,specialties,default_harness_id,enabled,created_at,updated_at,version FROM agents WHERE owner_key='local'`;
     case "run":
-      return sql`SELECT id,quest_id,content_item_id,run_kind,scenario,status,review_state,adapter_id,model,harness_version,started_at,finished_at,created_at,updated_at,version FROM agent_runs WHERE owner_key='local'`;
+      return sql`SELECT id,quest_id,content_item_id,run_kind,scenario,status,review_state,adapter_id,model,harness_version,scope,started_at,finished_at,created_at,updated_at,version FROM agent_runs WHERE owner_key='local'`;
     case "run_event":
       return sql`SELECT e.id,e.run_id,e.sequence,e.type,e.created_at,1 AS version FROM run_events e JOIN agent_runs r ON r.id=e.run_id AND r.owner_key='local'`;
     case "run_artifact":
-      return sql`SELECT a.id,a.run_id,a.checksum,a.created_at,1 AS version FROM run_artifacts a JOIN agent_runs r ON r.id=a.run_id AND r.owner_key='local'`;
+      return sql`SELECT a.id,a.run_id,a.body,a.checksum,a.created_at,1 AS version FROM run_artifacts a JOIN agent_runs r ON r.id=a.run_id AND r.owner_key='local'`;
     case "attachment_manifest":
       return sql`SELECT id,content_item_id,source_media_type,detected_media_type,checksum_sha256,byte_size,position,caption,created_at,updated_at,version FROM content_item_attachments WHERE owner_key='local'`;
     case "review_collection":
@@ -556,6 +709,18 @@ function allRowsQuery(sql: SqlExecutor, kind: OfflineKind) {
       return sql`SELECT id,mode,template_id,template_kind,template_version,target_project_id,timezone,start_date,end_date,frequency,interval,weekdays,month_day,due_offset_days,state,created_at,updated_at,version FROM recurrences WHERE owner_key='local'`;
     case "recurrence_occurrence":
       return sql`SELECT id,recurrence_id,occurrence_key,original_scheduled_on,effective_scheduled_on,effective_due_on,state,instance_project_id,instance_quest_id,created_at,updated_at,version FROM recurrence_occurrences WHERE owner_key='local'`;
+    case "product_workflow":
+      return sql`SELECT id,workflow_kind,request_id,status,payload,created_at,updated_at,version FROM product_workflows WHERE owner_key='local'`;
+    case "activity_event":
+      return sql`SELECT id,event_kind,subject_type,subject_id,summary,metadata,occurred_at,1 AS version FROM product_activity_events WHERE owner_key='local'`;
+    case "person_relationship":
+      return sql`SELECT id,person_id,library_item_id,project_id,quest_id,removed_at,created_at,updated_at,version FROM person_relationships WHERE owner_key='local'`;
+    case "movement_review_source":
+      return sql`SELECT id,source_id,source_checksum,source_version,source_name,format_version,created_at,1 AS version FROM movement_review_sources WHERE owner_key='local'`;
+    case "movement_review_item":
+      return sql`SELECT id,content_item_id,canonical_source_item_id,source_id,source_checksum,source_version,occurrence_key,position,raw_text,checked,unresolved_reference,state,archived_from_state,archived_at,created_at,updated_at,version FROM movement_review_items WHERE owner_key='local'`;
+    case "movement_review_conversion":
+      return sql`SELECT id,review_item_id,target_kind,target_id,source_content_item_id,created_at,1 AS version FROM movement_review_conversions WHERE owner_key='local'`;
   }
 }
 
