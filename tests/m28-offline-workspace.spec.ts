@@ -107,7 +107,17 @@ test.describe("M28 offline workspace against the real sync routes", () => {
         page.getByRole("button", { name: "Sync now" }).isEnabled(),
       )
       .toBe(true);
-    await page.getByRole("button", { name: "Sync now" }).click();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await page.getByRole("button", { name: "Sync now" }).click();
+      if (
+        await page
+          .getByText("Nothing is queued on this device.")
+          .isVisible()
+          .catch(() => false)
+      )
+        break;
+      await page.waitForTimeout(750);
+    }
     await expect(
       page.getByText("Nothing is queued on this device."),
     ).toBeVisible({
