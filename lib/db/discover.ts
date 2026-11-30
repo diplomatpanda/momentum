@@ -32,31 +32,50 @@ function mapDiscover(
   };
 }
 
-async function selectDiscoverItem(tx: SqlExecutor, projectId: string | null) {
-  const linked = projectId
-    ? await tx`SELECT c.id, c.version, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
+async function selectDiscoverItem(
+  tx: SqlExecutor,
+  projectId: string | null,
+  areaId: string | null = null,
+) {
+  const linked =
+    projectId || areaId
+      ? await tx`SELECT c.id, c.version, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt
       FROM content_items c LEFT JOIN library_item_previews v ON v.item_id=c.id
       WHERE c.owner_key='local' AND c.status = 'active'
         AND (EXISTS (
           SELECT 1 FROM project_library_items pl
           JOIN projects p ON p.id=pl.project_id AND p.owner_key='local'
-          WHERE pl.project_id = ${projectId} AND pl.item_id = c.id
+          WHERE pl.item_id = c.id
+            AND (${projectId}::uuid IS NOT NULL AND pl.project_id = ${projectId}
+              OR ${areaId}::uuid IS NOT NULL AND EXISTS (
+                SELECT 1 FROM projects scoped WHERE scoped.owner_key='local'
+                  AND scoped.id=pl.project_id AND scoped.area_id=${areaId}
+              ))
         )
           OR EXISTS (
             SELECT 1 FROM quest_library_items ql
             JOIN quests q ON q.id = ql.quest_id AND q.owner_key='local'
             JOIN projects p ON p.id=q.project_id AND p.owner_key='local'
-            WHERE q.project_id = ${projectId} AND ql.item_id = c.id
+            WHERE ql.item_id = c.id
+              AND (${projectId}::uuid IS NOT NULL AND q.project_id = ${projectId}
+                OR ${areaId}::uuid IS NOT NULL AND EXISTS (
+                  SELECT 1 FROM projects scoped WHERE scoped.owner_key='local'
+                    AND scoped.id=q.project_id AND scoped.area_id=${areaId}
+                ))
           )
           OR EXISTS (
             SELECT 1 FROM quests q
             JOIN projects p ON p.id=q.project_id AND p.owner_key='local'
-            WHERE q.owner_key='local' AND q.project_id = ${projectId}
-              AND q.source_item_id = c.id
+            WHERE q.owner_key='local' AND q.source_item_id = c.id
+              AND (${projectId}::uuid IS NOT NULL AND q.project_id = ${projectId}
+                OR ${areaId}::uuid IS NOT NULL AND EXISTS (
+                  SELECT 1 FROM projects scoped WHERE scoped.owner_key='local'
+                    AND scoped.id=q.project_id AND scoped.area_id=${areaId}
+                ))
           ))
         AND NOT EXISTS (SELECT 1 FROM library_discover_decisions d WHERE d.item_id = c.id AND (d.decision = 'kept' OR (d.decision = 'skipped' AND d.skipped_until > now())))
       ORDER BY c.captured_at DESC, c.id DESC LIMIT 1`
-    : [];
+      : [];
   if (linked[0]) return mapDiscover(linked[0], "linked");
   const recent =
     await tx`SELECT c.id, c.version, c.title, c.kind, c.body, c.original_url, c.user_comment, v.excerpt

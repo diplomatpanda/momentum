@@ -36,6 +36,16 @@ export async function getLibraryProjectOptions() {
   return rows.map((row) => ({ id: String(row.id), title: String(row.title) }));
 }
 
+export async function getLibraryAreaOptions() {
+  const { sql } = getDb();
+  const rows = await sql`
+    SELECT id,name AS title FROM project_areas
+    WHERE owner_key='local' AND archived_at IS NULL
+    ORDER BY name,id
+  `;
+  return rows.map((row) => ({ id: String(row.id), title: String(row.title) }));
+}
+
 export async function recentProjectSources(
   kind: "project" | "quest",
   id: string,

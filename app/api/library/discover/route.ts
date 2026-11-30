@@ -17,24 +17,35 @@ import {
 import {
   convertLibraryItemToQuest,
   getLibraryProjectOptions,
+  getLibraryAreaOptions,
 } from "../../../../lib/db/workspace-library";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   try {
-    const requestedProject = new URL(request.url).searchParams.get("projectId");
-    if (requestedProject !== null && !isItemId(requestedProject))
+    const params = new URL(request.url).searchParams;
+    const requestedProject = params.get("projectId");
+    const requestedArea = params.get("areaId");
+    if (
+      (requestedProject !== null && !isItemId(requestedProject)) ||
+      (requestedArea !== null && !isItemId(requestedArea)) ||
+      (requestedProject !== null && requestedArea !== null)
+    )
       return Response.json(
-        { error: "Choose a valid project." },
+        { error: "Choose a valid project or area." },
         { status: 400 },
       );
-    const [item, projects] = await Promise.all([
-      getCurrentDiscoverItem(requestedProject ?? undefined),
+    const [item, projects, areas] = await Promise.all([
+      getCurrentDiscoverItem(
+        requestedProject ?? undefined,
+        requestedArea ?? undefined,
+      ),
       getLibraryProjectOptions(),
+      getLibraryAreaOptions(),
     ]);
     return Response.json(
-      { item, projects },
+      { item, projects, areas },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {

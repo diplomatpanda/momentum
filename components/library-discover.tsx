@@ -26,11 +26,13 @@ type SkippedItem = {
 };
 
 type DiscoverHistoryEntry = Pick<DiscoverItem, "id" | "title" | "reason">;
+type DiscoverScope = `project:${string}` | `area:${string}` | "";
 
 export function LibraryDiscover() {
   const router = useRouter();
   const [item, setItem] = useState<DiscoverItem | null>(null);
   const [projects, setProjects] = useState<SourceQuestProject[]>([]);
+  const [areas, setAreas] = useState<SourceQuestProject[]>([]);
   const [questOpener, setQuestOpener] = useState<HTMLElement | null>(null);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -38,14 +40,17 @@ export function LibraryDiscover() {
   const [message, setMessage] = useState<string | null>(null);
   const [skipped, setSkipped] = useState<SkippedItem | null>(null);
   const [success, showSuccess] = useSuccessToast();
-  const [projectId, setProjectId] = useState("");
+  const [scope, setScope] = useState<DiscoverScope>("");
   const [history, setHistory] = useState<DiscoverHistoryEntry[]>([]);
 
-  async function load(nextProjectId = projectId) {
+  async function load(nextScope: DiscoverScope = scope) {
     setLoading(true);
     setMessage(null);
     try {
-      const query = nextProjectId ? `?projectId=${encodeURIComponent(nextProjectId)}` : "";
+      const [scopeKind, scopeId] = nextScope.split(":");
+      const query = scopeId
+        ? `?${scopeKind === "area" ? "areaId" : "projectId"}=${encodeURIComponent(scopeId)}`
+        : "";
       const response = await fetch(`/api/library/discover${query}`, {
         cache: "no-store",
       });
@@ -53,10 +58,12 @@ export function LibraryDiscover() {
       const result = (await response.json()) as {
         item: DiscoverItem | null;
         projects?: SourceQuestProject[];
+        areas?: SourceQuestProject[];
       };
       setSkipped(null);
-    setItem(result.item);
+      setItem(result.item);
       setProjects(result.projects ?? []);
+      setAreas(result.areas ?? []);
       setNeedsRefresh(false);
     } catch {
       setMessage("Discover is unavailable. Try again in a moment.");
@@ -97,8 +104,8 @@ export function LibraryDiscover() {
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timer);
-  // The loader intentionally reads the selected target from current state.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // The loader intentionally reads the selected target from current state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function action(name: "archive" | "kept" | "skipped") {
@@ -107,10 +114,12 @@ export function LibraryDiscover() {
     setMessage(null);
     showSuccess(null);
     try {
-      setHistory((current) => [
-        { id: item.id, title: item.title, reason: item.reason },
-        ...current.filter((entry) => entry.id !== item.id),
-      ].slice(0, 8));
+      setHistory((current) =>
+        [
+          { id: item.id, title: item.title, reason: item.reason },
+          ...current.filter((entry) => entry.id !== item.id),
+        ].slice(0, 8),
+      );
       const response = await fetch("/api/library/discover", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -162,21 +171,34 @@ export function LibraryDiscover() {
       <div>
         <h2 id="discover-title">Suggested item</h2>
         <div className="discover-target-picker">
-          <label htmlFor="discover-project">Guide Discover by project</label>
+          <label htmlFor="discover-project">
+            Guide Discover by area or project
+          </label>
           <select
             id="discover-project"
-            value={projectId}
+            value={scope}
             onChange={(event) => {
-              const value = event.target.value;
-              setProjectId(value);
+              const value = event.target.value as DiscoverScope;
+              setScope(value);
               void load(value);
             }}
             disabled={loading || pending}
           >
             <option value="">Current workspace</option>
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>{project.title}</option>
-            ))}
+            <optgroup label="Areas">
+              {areas.map((area) => (
+                <option key={area.id} value={`area:${area.id}`}>
+                  {area.title}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Projects">
+              {projects.map((project) => (
+                <option key={project.id} value={`project:${project.id}`}>
+                  {project.title}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </div>
         {loading ? (
@@ -185,7 +207,7 @@ export function LibraryDiscover() {
           <>
             <p className="item-kind">
               {item.reason === "linked"
-                ? "Signal: linked to the selected project"
+                ? "Signal: linked to the selected area or project"
                 : "Signal: recently captured and not filed"}
             </p>
             <h3>{item.title}</h3>
@@ -227,7 +249,7 @@ export function LibraryDiscover() {
                 onClick={() => void action("skipped")}
                 disabled={pending || needsRefresh}
               >
-                Skip 7 days
+                Show again next week
               </button>
               {skipped && (
                 <button
@@ -330,7 +352,14 @@ export function LibraryDiscover() {
             <summary>Recently reviewed ({history.length})</summary>
             <ul>
               {history.map((entry) => (
-                <li key={entry.id}><span>{entry.title}</span><small>{entry.reason === "linked" ? "Project signal" : "Recent capture"}</small></li>
+                <li key={entry.id}>
+                  <span>{entry.title}</span>
+                  <small>
+                    {entry.reason === "linked"
+                      ? "Project signal"
+                      : "Recent capture"}
+                  </small>
+                </li>
               ))}
             </ul>
           </details>

@@ -18,7 +18,9 @@ const postgres = (() => {
       if (typeof third === "function") return third as typeof postgresType;
     }
   }
-  throw new Error("The postgres client module did not expose a callable factory.");
+  throw new Error(
+    "The postgres client module did not expose a callable factory.",
+  );
 })();
 
 let cached:
