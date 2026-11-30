@@ -1,4 +1,4 @@
-import { getDb } from "./client";
+import { getDb, newEntityId } from "./client";
 import type {
   Milestone,
   Project,
@@ -675,7 +675,7 @@ export async function insertProjectTx(
   provenance: TemplateProvenance | null = null,
 ) {
   const now = new Date().toISOString();
-  const id = crypto.randomUUID();
+  const id = newEntityId("project", input.requestId);
   if (input.parentProjectId) {
     const [parent] = await tx`
       SELECT id FROM projects WHERE id=${input.parentProjectId} AND owner_key=${ownerKey} FOR SHARE
@@ -745,7 +745,7 @@ export async function createProjectArea(input: CreateProjectAreaInput) {
     const now = new Date().toISOString();
     const rows = await tx`
       INSERT INTO project_areas (id, owner_key, request_id, name, description, created_at, updated_at)
-      VALUES (${crypto.randomUUID()}, 'local', ${input.requestId}, ${input.name}, ${input.description ?? ""}, ${now}, ${now})
+      VALUES (${newEntityId("area", input.requestId)}, 'local', ${input.requestId}, ${input.name}, ${input.description ?? ""}, ${now}, ${now})
       RETURNING *
     `;
     return area(rows[0]);
@@ -909,7 +909,7 @@ export async function insertQuestTx(
       );
   }
   const now = new Date().toISOString();
-  const id = crypto.randomUUID();
+  const id = newEntityId("task", input.requestId);
   const inserted = await tx`
     INSERT INTO quests
       (id, owner_key, request_id, project_id, quest_group_id, title, notes, estimate_minutes, blocked_reason,

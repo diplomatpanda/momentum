@@ -1,4 +1,4 @@
-import { getDb } from "./client";
+import { getDb, newEntityId } from "./client";
 import { isItemId } from "./http";
 import type { PersonContactChannel, PersonMatchEvidence } from "./schema";
 export type { PersonContactChannel } from "./schema";
@@ -484,7 +484,7 @@ export async function createPerson(input: CreatePersonInput) {
           JSON.stringify(canonicalProvenance(input.provenance));
       return same ? { person: existingView, created: false } : null;
     }
-    const id = crypto.randomUUID();
+    const id = newEntityId("person", input.requestId);
     const now = new Date().toISOString();
     await tx`
       INSERT INTO people

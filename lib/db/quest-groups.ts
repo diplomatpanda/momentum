@@ -1,4 +1,4 @@
-import { getDb } from "./client";
+import { getDb, newEntityId } from "./client";
 import { WorkspaceError, type QuestGroup, type TaskStatus } from "../workspace";
 
 type Sql = ReturnType<typeof getDb>["sql"];
@@ -169,7 +169,7 @@ export async function createQuestGroup(
       INSERT INTO quest_groups
         (id, owner_key, request_id, project_id, title, notes, created_at, updated_at)
       VALUES
-        (gen_random_uuid(), ${OWNER}, ${fields.requestId}, ${fields.projectId},
+        (${newEntityId("quest", fields.requestId)}, ${OWNER}, ${fields.requestId}, ${fields.projectId},
           ${fields.title}, ${fields.notes}, now(), now())
       ON CONFLICT (request_id) DO NOTHING RETURNING id
     `;

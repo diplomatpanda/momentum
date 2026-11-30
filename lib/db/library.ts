@@ -1,5 +1,5 @@
 import { eq, or, and, desc, sql } from "drizzle-orm";
-import { getDb } from "./client";
+import { getDb, newEntityId } from "./client";
 import { contentItems, type ContentItem } from "./schema";
 import { scratchTag, type LibraryContentKind } from "../library-kinds";
 import {
@@ -65,7 +65,7 @@ export async function createContentItem(input: CreateContentInput) {
         )
       : (input.tags ?? []);
   const row = {
-    id: crypto.randomUUID(),
+    id: newEntityId("library", input.requestId),
     requestId: input.requestId,
     kind: originalUrl ? "Link" : "Note",
     title: titleFor(text),

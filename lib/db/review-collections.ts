@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { getDb } from "./client";
+import { getDb, newEntityId } from "./client";
 import { WorkspaceError } from "../workspace";
 import type {
   ReviewCollectionActionResult,
@@ -421,7 +421,7 @@ export async function createReviewCollection(input: {
     if (replay) return replayResult(tx, replay);
     if (!payload.name)
       throw new WorkspaceError("Collection name is required.", 400);
-    const id = crypto.randomUUID();
+    const id = newEntityId("collection", input.requestId);
     await tx`
       INSERT INTO review_collections(id,owner_key,request_id,name)
       VALUES(${id},${OWNER},${input.requestId},${payload.name})

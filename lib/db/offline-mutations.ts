@@ -1,0 +1,221 @@
+import { createHash } from "node:crypto";
+import { withOfflineTransaction } from "./client";
+import { getOfflineRecord } from "./offline-feed";
+import { isItemId } from "./http";
+import { dispatchOfflineCommand } from "./offline-command-routes";
+import { startOfflineAssignment } from "./offline-start";
+import {
+  isFields,
+  normalizedJson,
+  offlineConflict,
+  type OfflineCommand,
+  type OfflineResult,
+  type OperationRecord,
+} from "../offline-operation";
+import { WorkspaceError } from "../workspace";
+
+const domains: Record<string, string> = {
+  project_area: "area",
+  project: "project",
+  quest_group: "quest",
+  quest: "task",
+  library: "library",
+  person: "person",
+  review_collection: "collection",
+  weekly_week: "week",
+  prompt: "prompt",
+};
+const actions = new Set([
+  "create",
+  "update",
+  "archive",
+  "restore",
+  "reorder",
+  "convert",
+  "add",
+  "remove",
+  "start",
+]);
+export function readOfflineCommand(input: unknown): OfflineCommand | null {
+  if (
+    !isFields(input) ||
+    !isItemId(input.requestId) ||
+    typeof input.kind !== "string" ||
+    !Object.hasOwn(domains, input.kind) ||
+    typeof input.action !== "string" ||
+    !actions.has(input.action) ||
+    typeof input.id !== "string" ||
+    !(input.kind === "weekly_week"
+      ? /^\d{4}-\d{2}-\d{2}$/.test(input.id)
+      : input.kind === "prompt"
+        ? /^[a-zA-Z0-9:_-]{1,150}$/.test(input.id)
+        : isItemId(input.id)) ||
+    !Number.isSafeInteger(input.baseVersion) ||
+    Number(input.baseVersion) < 0 ||
+    (input.action === "create" &&
+      (input.baseVersion !== 0 || !isItemId(input.id))) ||
+    (input.base != null && !isFields(input.base)) ||
+    (input.changes != null && !isFields(input.changes)) ||
+    (input.dependencies !== undefined &&
+      (!Array.isArray(input.dependencies) ||
+        input.dependencies.length > 128 ||
+        !input.dependencies.every(isItemId) ||
+        input.dependencies.includes(input.requestId)))
+  )
+    return null;
+  const base = isFields(input.base) ? input.base : {};
+  return {
+    requestId: input.requestId,
+    kind: input.kind,
+    id: input.id,
+    action: input.action,
+    baseVersion: Number(input.baseVersion),
+    base,
+    changes: isFields(input.changes) ? input.changes : {},
+    dependencies: (input.dependencies ?? []) as string[],
+  };
+}
+
+class CommandError extends Error {
+  constructor(
+    readonly status: OfflineResult["status"],
+    message: string,
+    readonly record?: OperationRecord,
+  ) {
+    super(message);
+  }
+}
+
+export async function applyOfflineCommand(
+  op: OfflineCommand,
+): Promise<OfflineResult> {
+  const requestId = op.requestId;
+  const digest = createHash("sha256").update(normalizedJson(op)).digest("hex");
+  const domain = domains[op.kind];
+  try {
+    return await withOfflineTransaction(
+      op.action === "create"
+        ? { kind: domain, id: op.id, requestId }
+        : undefined,
+      async (sql) => {
+        await sql`SELECT pg_advisory_xact_lock(hashtextextended(${"offline:" + requestId},0))`;
+        const [receipt] =
+          await sql`SELECT operation_hash,result FROM offline_operation_receipts WHERE owner_key='local' AND request_id=${requestId}`;
+        if (receipt && receipt.operation_hash !== digest)
+          throw new CommandError(
+            "blocked",
+            "This request ID was already used for a different change.",
+          );
+        async function readRecord(): Promise<OperationRecord | null> {
+          const row = await getOfflineRecord(sql, op.kind, op.id);
+          return row?.data ? { ...row, data: row.data } : null;
+        }
+        const current = await readRecord();
+        if (receipt)
+          return {
+            requestId,
+            status: "applied",
+            ...(current && { record: current }),
+            ...(receipt.result.runId && { runId: receipt.result.runId }),
+          };
+        if (op.dependencies?.length) {
+          const rows =
+            await sql`SELECT request_id FROM offline_operation_receipts WHERE owner_key='local' AND request_id IN ${sql(op.dependencies)}`;
+          if (rows.length !== new Set(op.dependencies).size)
+            throw new CommandError(
+              "retry",
+              "Waiting for a related change to sync.",
+            );
+        }
+        if (op.action === "create" && current)
+          throw new CommandError(
+            "conflict",
+            "Another record already uses this ID.",
+            current,
+          );
+        if (
+          op.action !== "create" &&
+          !current &&
+          !(
+            domain === "week" &&
+            op.action === "reorder" &&
+            op.baseVersion === 0
+          )
+        )
+          throw new CommandError(
+            "conflict",
+            "This record was removed or is no longer available.",
+          );
+        if (current && offlineConflict(op, current))
+          throw new CommandError(
+            "conflict",
+            "The same item changed on another device.",
+            current,
+          );
+        let runId: string | undefined;
+        if (op.action === "start") {
+          if (domain !== "task" || !current)
+            throw new CommandError("blocked", "Choose a current task first.");
+          runId = await startOfflineAssignment(op, current);
+        } else {
+          const response = await dispatchOfflineCommand(
+            { ...op, kind: domain },
+            current,
+          );
+          if (!response.ok) {
+            const body = await response.json().catch(() => null);
+            throw new CommandError(
+              response.status === 409 || response.status === 404
+                ? "conflict"
+                : response.status >= 500 || response.status === 429
+                  ? "retry"
+                  : "blocked",
+              typeof body?.error === "string"
+                ? body.error
+                : "The workspace could not apply this change.",
+              current ?? undefined,
+            );
+          }
+        }
+        const record = await readRecord();
+        if (!record && op.action === "create")
+          throw new CommandError(
+            "blocked",
+            "The create request did not produce the expected canonical ID.",
+          );
+        await sql`INSERT INTO offline_operation_receipts (owner_key,request_id,operation_hash,result)
+        VALUES ('local',${requestId},${digest},${JSON.stringify(runId ? { runId } : {})}::jsonb)`;
+        return {
+          requestId,
+          status: "applied",
+          ...(record && { record }),
+          ...(runId && { runId }),
+        };
+      },
+    );
+  } catch (error) {
+    if (error instanceof CommandError)
+      return {
+        requestId,
+        status: error.status,
+        message: error.message,
+        ...(error.record && { record: error.record }),
+      };
+    if (error instanceof WorkspaceError)
+      return {
+        requestId,
+        status:
+          error.status === 429
+            ? "retry"
+            : error.status === 409
+              ? "conflict"
+              : "blocked",
+        message: error.message,
+      };
+    return {
+      requestId,
+      status: "retry",
+      message: "The change is still on this device. Sync will retry.",
+    };
+  }
+}
