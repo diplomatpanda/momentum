@@ -150,7 +150,7 @@ export async function getEnrichmentRunDetail(
         tx`SELECT p.id,p.name,p.state
             FROM project_library_items l
             JOIN projects p ON p.id=l.project_id AND p.owner_key='local'
-            WHERE l.item_id=${run.content_item_id} AND l.owner_key='local'
+            WHERE l.item_id=${run.content_item_id}
             ORDER BY p.name,p.id`,
       ]);
       return {

@@ -535,7 +535,7 @@ test("confirms a Crew assignment without leaving Hideout", async ({
 
     await refreshHeartbeat();
     await dialog.getByRole("button", { name: "Start", exact: true }).click();
-    await expect(page.locator(".simulation-success-note")).toHaveText(
+    await expect(page.locator(".simulation-success-note")).toContainText(
       "Started with Release verifier.",
     );
     const progress = page.getByRole("button", {

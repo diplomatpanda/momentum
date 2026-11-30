@@ -133,7 +133,9 @@ test("opens the factual project overview at phone and desktop widths", async ({
       await branch.locator(`[data-tree-toggle="${project.id}"]`).press("Enter");
       await projectLink.focus();
       await projectLink.press("Enter");
-      await expect(resume.getByText("Check the first draft")).toBeVisible();
+      await expect(
+        resume.getByText("Check the first draft", { exact: true }),
+      ).toBeVisible();
     }
   } finally {
     const current = (await (await request.get(endpoint)).json())
