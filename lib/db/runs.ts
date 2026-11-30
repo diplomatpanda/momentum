@@ -788,7 +788,7 @@ async function readAutoFit(
   const [preference] = await tx`
     SELECT payload
     FROM product_workflows
-    WHERE owner_key='local' AND workflow_kind='outcomes'
+    WHERE owner_key='local' AND workflow_kind='outcomes' AND status='recorded'
     ORDER BY updated_at DESC, id DESC
     LIMIT 1
   `;

@@ -12,6 +12,7 @@ test("57g-57h use reviewed opt-in ranking and durable due collections", async ()
   const component = await text("components/product-workflow.tsx");
   const route = await text("app/api/product-workflows/[kind]/route.ts");
   assert.match(runs, /workflow_kind='outcomes'/);
+  assert.match(runs, /workflow_kind='outcomes' AND status='recorded'/);
   assert.match(runs, /review_state='accepted'/);
   assert.match(runs, /bestCompanion\(candidates, context, outcomeScores\)/);
   assert.match(matching, /outcomeScore/);

@@ -272,7 +272,7 @@ export async function outcomeSummary() {
           ELSE false
         END AS enabled
       FROM product_workflows
-      WHERE owner_key='local' AND workflow_kind='outcomes'
+      WHERE owner_key='local' AND workflow_kind='outcomes' AND status='recorded'
       ORDER BY updated_at DESC LIMIT 1`,
   ]);
   return {
