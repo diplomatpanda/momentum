@@ -27,6 +27,20 @@ test(
           assert.deepEqual([...before.decisions], []);
           const dueKey = "2026-11-30T08:00";
           const schedule = { enabled: true, time: "08:00" };
+          const person = randomUUID(),
+            interaction = randomUUID();
+          await sql`INSERT INTO people(id,request_id,display_name,normalized_display_name,contact_channels,notes,created_at,updated_at) VALUES(${person},${randomUUID()},'Digest fixture','digest fixture','[]','',now(),now())`;
+          await sql.begin(async (tx) => {
+            await tx.unsafe("SET LOCAL momentum.follow_up_writer='m25'");
+            for (const deferred of [false, true])
+              await tx`INSERT INTO person_interactions(id,request_id,request_payload_hash,person_id,occurred_at,summary,channel,follow_up_on,follow_up_status,follow_up_snoozed_until,created_at,updated_at)
+            VALUES(${deferred ? randomUUID() : interaction},${randomUUID()},${"a".repeat(64)},${person},now(),'Private follow-up','note',current_date-2,${deferred ? "snoozed" : "pending"},${deferred ? new Date(Date.now() + 7 * 86400000) : null},now(),now())`;
+          });
+          const live = await workflows.digestData();
+          assert.deepEqual(
+            live.followUps.map((x) => x.id),
+            [interaction],
+          );
           const first = await workflows.collectDigest({
             requestId: randomUUID(),
             dueKey,
@@ -40,8 +54,15 @@ test(
             [],
           );
           assert.deepEqual(
-            first.workflow.payload.digestCollection.followUps,
-            [],
+            first.workflow.payload.digestCollection.followUps.map(
+              (x) => x.href,
+            ),
+            [
+              "/library?view=people&person=" +
+                person +
+                "#interaction-" +
+                interaction,
+            ],
           );
           assert.deepEqual(
             first.workflow.payload.digestCollection.decisions,

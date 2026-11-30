@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { getHideoutWork } from "./hideout-work";
 import { getDb } from "./client";
+import { followUpTimeZone } from "./people-follow-ups";
 import { currentWorkspaceWeek } from "../weekly-shortlist";
 
 export type WorkflowKind =
@@ -350,13 +351,13 @@ export async function presentationData() {
 export async function digestData() {
   const { sql } = getDb();
   const [suggestions, followUps, decisions, latest] = await Promise.all([
-    sql`SELECT s.id, s.status, c.title, s.updated_at AS "updatedAt"
+    sql`SELECT s.id,s.content_item_id AS "itemId", s.status, c.title, s.updated_at AS "updatedAt"
       FROM library_suggestions s JOIN content_items c ON c.id=s.content_item_id
       WHERE s.owner_key='local' AND s.status IN ('pending','awaiting_review')
       ORDER BY s.updated_at DESC LIMIT 50`,
-    sql`SELECT id, summary, follow_up_on AS "dueAt", follow_up_status AS state
+    sql`SELECT id,person_id AS "personId", summary, follow_up_on AS "dueAt", follow_up_status AS state
       FROM person_interactions WHERE owner_key='local' AND follow_up_status IN ('pending','snoozed')
-        AND follow_up_on <= current_date ORDER BY follow_up_on LIMIT 50`,
+        AND follow_up_on <= m25_follow_up_date(now(),${followUpTimeZone()}) AND (follow_up_status<>'snoozed' OR follow_up_snoozed_until<=m25_follow_up_date(now(),${followUpTimeZone()})) ORDER BY follow_up_on LIMIT 50`,
     sql`SELECT r.id, r.created_at AS "createdAt",
         COALESCE(q.title, c.title, 'Unresolved agent decision') AS summary,
         '/runs/' || r.id AS href
@@ -372,11 +373,11 @@ export async function digestData() {
   return {
     suggestions: suggestions.map((row) => ({
       ...row,
-      href: `/library/${String(row.id)}`,
+      href: `/library/${String(row.itemId)}#suggestions`,
     })),
     followUps: followUps.map((row) => ({
       ...row,
-      href: `/people#interaction-${String(row.id)}`,
+      href: `/library?view=people&person=${String(row.personId)}#interaction-${String(row.id)}`,
     })),
     decisions,
     digestCollection: latest[0]?.payload?.digestCollection ?? null,
@@ -413,16 +414,16 @@ export async function collectDigest(input: {
       ORDER BY updated_at DESC, id DESC LIMIT 1
     `;
     const [suggestions, followUps, decisions] = await Promise.all([
-      tx`SELECT s.id, s.status, c.title, s.updated_at AS "updatedAt",
-          '/library/' || s.content_item_id AS href
+      tx`SELECT s.id,s.content_item_id AS "itemId", s.status, c.title, s.updated_at AS "updatedAt",
+          '/library/' || s.content_item_id || '#suggestions' AS href
         FROM library_suggestions s JOIN content_items c ON c.id=s.content_item_id
         WHERE s.owner_key='local' AND s.status IN ('pending','awaiting_review')
         ORDER BY s.updated_at DESC LIMIT 50`,
-      tx`SELECT id, summary, follow_up_on AS "dueAt", follow_up_status AS state,
-          '/people#interaction-' || id AS href
+      tx`SELECT id,person_id AS "personId", summary, follow_up_on AS "dueAt", follow_up_status AS state,
+          '/library?view=people&person=' || person_id || '#interaction-' || id AS href
         FROM person_interactions
         WHERE owner_key='local' AND follow_up_status IN ('pending','snoozed')
-          AND follow_up_on <= current_date ORDER BY follow_up_on LIMIT 50`,
+          AND follow_up_on <= m25_follow_up_date(now(),${followUpTimeZone()}) AND (follow_up_status<>'snoozed' OR follow_up_snoozed_until<=m25_follow_up_date(now(),${followUpTimeZone()})) ORDER BY follow_up_on LIMIT 50`,
       tx`SELECT r.id, r.created_at AS "createdAt",
           COALESCE(q.title, c.title, 'Unresolved agent decision') AS summary,
           '/runs/' || r.id AS href

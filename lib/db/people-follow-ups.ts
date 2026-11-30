@@ -69,7 +69,7 @@ const followUpBuckets = ["overdue", "today", "upcoming", "completed"] as const;
 type FollowUpBucket = (typeof followUpBuckets)[number];
 export type FollowUpListView = "all" | FollowUpBucket;
 
-function workspaceTimeZone() {
+export function followUpTimeZone() {
   const zone = process.env.MOMENTUM_FOLLOW_UP_TIME_ZONE ?? "UTC";
   new Intl.DateTimeFormat("en-US", { timeZone: zone });
   return zone;
@@ -397,7 +397,7 @@ export async function applyFollowUpAction(
 
     if (current.version !== input.version)
       throw new InteractionConflictError("version_conflict");
-    const zone = workspaceTimeZone();
+    const zone = followUpTimeZone();
     await tx`SELECT set_config('momentum.follow_up_timezone', ${zone}, true)`;
     const [clock] = await tx`
       SELECT m25_follow_up_date(transaction_timestamp(), ${zone})::text AS current_date,
@@ -519,7 +519,7 @@ export async function listFollowUps({
 
   const rows = await getDb().sql`
     WITH clock AS (
-      SELECT m25_follow_up_date(transaction_timestamp(), ${workspaceTimeZone()}) AS today
+      SELECT m25_follow_up_date(transaction_timestamp(), ${followUpTimeZone()}) AS today
     ), follow_ups AS (
       SELECT i.id, i.person_id, p.display_name, left(i.summary,240) AS excerpt, i.version, i.follow_up_on,
              i.follow_up_status, i.follow_up_snoozed_until,

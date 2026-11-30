@@ -4,6 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import Link from "next/link";
+import { dueKeyForLocalTime } from "../lib/review-digest-time";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   renderWorkflowPromptParts,
@@ -98,8 +99,14 @@ export function ProductWorkflow({ kind }: Props) {
   }, [kind]);
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
-    return () => window.clearTimeout(timer);
-  }, [load]);
+    const ready = () => void load();
+    if (kind === "review-digest")
+      window.addEventListener("momentum:digest-ready", ready);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("momentum:digest-ready", ready);
+    };
+  }, [load, kind]);
 
   async function save(payload: Json, status = "draft") {
     setNotice("");
@@ -1153,24 +1160,17 @@ function Digest({
   data: Json;
   save: (p: Json, s?: string) => Promise<void>;
 }) {
-  function dueKeyForLocalTime(time: string, now: number) {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || !now) return null;
-    const date = new Date(now);
-    const scheduled = new Date(date);
-    const [hours, minutes] = time.split(":").map(Number);
-    scheduled.setHours(hours, minutes, 0, 0);
-    if (date < scheduled) return null;
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const day = String(date.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}T${time}`;
-  }
-  const suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
-  const followUps = Array.isArray(data.followUps) ? data.followUps : [];
-  const decisions = Array.isArray(data.decisions) ? data.decisions : [];
   const saved = Array.isArray(data.workflows)
     ? data.workflows[0]?.payload
     : null;
+  const [view, setView] = useState<"live" | "collected">("live");
+  const collection = data.digestCollection ?? saved?.digestCollection;
+  const source = view === "collected" && collection ? collection : data;
+  const suggestions = Array.isArray(source.suggestions)
+    ? source.suggestions
+    : [];
+  const followUps = Array.isArray(source.followUps) ? source.followUps : [];
+  const decisions = Array.isArray(source.decisions) ? source.decisions : [];
   const [scheduleEnabled, setScheduleEnabled] = useState(
     saved?.schedule?.enabled === true,
   );
@@ -1214,10 +1214,28 @@ function Digest({
     } catch {
       // Persisting the server workflow remains the durable review record.
     }
-    void save({ schedule }, "scheduled");
+    void save({ schedule }, "scheduled").then(() =>
+      window.dispatchEvent(new Event("momentum:digest-schedule")),
+    );
   }
   return (
     <div className="workflow-grid">
+      {collection && (
+        <label>
+          Digest view
+          <select
+            value={view}
+            onChange={(e) =>
+              setView(e.target.value === "collected" ? "collected" : "live")
+            }
+          >
+            <option value="live">Waiting now</option>
+            <option value="collected">
+              Collected {new Date(collection.collectedAt).toLocaleString()}
+            </option>
+          </select>
+        </label>
+      )}
       <Card title="Waiting drafts">
         {suggestions.length ? (
           suggestions.map((x: Json) => (
@@ -1227,7 +1245,13 @@ function Digest({
                 <small>{x.status}</small>
               </span>
               <Link
-                href={String(x.href ?? `/library/${x.id}`)}
+                href={
+                  x.itemId
+                    ? "/library/" +
+                      encodeURIComponent(x.itemId) +
+                      "#suggestions"
+                    : "/library"
+                }
                 className="secondary-button"
               >
                 Open
@@ -1247,7 +1271,14 @@ function Digest({
                 <small>Due {x.dueAt}</small>
               </span>
               <Link
-                href={String(x.href ?? "/people")}
+                href={
+                  x.personId
+                    ? "/library?view=people&person=" +
+                      encodeURIComponent(x.personId) +
+                      "#interaction-" +
+                      encodeURIComponent(x.id)
+                    : "/library?view=people"
+                }
                 className="secondary-button"
               >
                 Open
@@ -1299,7 +1330,7 @@ function Digest({
                 <small>{x.createdAt}</small>
               </span>
               <Link
-                href={String(x.href ?? `/runs/${x.id}`)}
+                href={"/runs/" + encodeURIComponent(x.id)}
                 className="secondary-button"
               >
                 Review
