@@ -6,6 +6,10 @@ import { readRunOutput } from "./run-output";
 
 type Row = Record<string, unknown>;
 type Sql = ReturnType<typeof getDb>["sql"];
+type EnrichmentSuggestion = {
+  tags?: { label: string; reason?: string }[];
+  projects?: { projectId: string; reason?: string }[];
+};
 
 export type EnrichmentRunDetail = {
   run: {
@@ -33,6 +37,8 @@ export type EnrichmentRunDetail = {
     status: string;
     version: number;
     createdAt: string;
+    structured: EnrichmentSuggestion | null;
+    projectCandidates: { id: string; name: string; state: string }[];
   } | null;
 } & Pick<RunDetail, "events" | "artifact">;
 
@@ -102,6 +108,24 @@ export async function getRunKind(
   return movementModeForRun(kind) ? (kind as MovementRunKind) : "unsupported";
 }
 
+export async function getRetainedRunMetadata(id: string) {
+  const { sql } = getDb();
+  const [row] =
+    await sql`SELECT run_kind, status, created_at, content_item_id, quest_id
+    FROM agent_runs WHERE id=${id} AND owner_key='local'`;
+  if (!row) return null;
+  return {
+    kind: String(row.run_kind),
+    status: String(row.status),
+    createdAt: dateValue(row.created_at),
+    origin: row.quest_id
+      ? "/tasks/" + String(row.quest_id)
+      : row.content_item_id
+        ? "/library/" + String(row.content_item_id)
+        : null,
+  };
+}
+
 export async function getEnrichmentRunDetail(
   id: string,
 ): Promise<EnrichmentRunDetail | null> {
@@ -120,7 +144,7 @@ export async function getEnrichmentRunDetail(
       if (!run) return null;
       const [output, [suggestion]] = await Promise.all([
         readRunOutput(tx, id),
-        tx`SELECT id,status,version,created_at FROM library_suggestions WHERE run_id=${id} AND owner_key='local' ORDER BY created_at DESC LIMIT 1`,
+        tx`SELECT id,status,version,created_at,suggestion_json,project_candidates FROM library_suggestions WHERE run_id=${id} AND owner_key='local' ORDER BY created_at DESC LIMIT 1`,
       ]);
       return {
         run: runFromRow(run),
@@ -135,6 +159,15 @@ export async function getEnrichmentRunDetail(
                   ? suggestion.created_at.toISOString()
                   : suggestion.created_at,
               ),
+              structured:
+                suggestion.suggestion_json as EnrichmentSuggestion | null,
+              projectCandidates: Array.isArray(suggestion.project_candidates)
+                ? (suggestion.project_candidates as {
+                    id: string;
+                    name: string;
+                    state: string;
+                  }[])
+                : [],
             }
           : null,
       };

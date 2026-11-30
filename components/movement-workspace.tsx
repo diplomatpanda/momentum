@@ -176,6 +176,7 @@ type MovementDraft = {
   projectId: string;
   revisionNote: string;
   legacyGuide: boolean;
+  briefingDetail: "brief" | "detailed";
 };
 
 const modeCopy: Record<
@@ -304,6 +305,9 @@ export function MovementWorkspace({
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState(false);
   const [legacyGuide, setLegacyGuide] = useState(false);
+  const [briefingDetail, setBriefingDetail] = useState<"brief" | "detailed">(
+    "brief",
+  );
   const [coordinatorRunId, setCoordinatorRunId] = useState<string | null>(
     initialMode === "coordinator" ? (previousRunId ?? null) : null,
   );
@@ -580,6 +584,7 @@ export function MovementWorkspace({
       projectId,
       revisionNote,
       legacyGuide,
+      briefingDetail,
     };
     const draft = modeDrafts.current[next] ?? {
       question: defaultQuestion(next),
@@ -592,6 +597,7 @@ export function MovementWorkspace({
       projectId: "",
       revisionNote: "",
       legacyGuide: false,
+      briefingDetail: "brief",
     };
     currentModeRef.current = next;
     setMode(next);
@@ -620,6 +626,7 @@ export function MovementWorkspace({
     setProjectId(draft.projectId);
     setPeopleInteractions([]);
     setLegacyGuide(draft.legacyGuide);
+    setBriefingDetail(draft.briefingDetail);
     router.replace(`/movement?mode=${next}`);
   }
 
@@ -740,6 +747,7 @@ export function MovementWorkspace({
             }
           : {}),
         ...(activePreviousRunId ? { previousRunId: activePreviousRunId } : {}),
+        ...(mode === "briefing" ? { outputDetail: briefingDetail } : {}),
         ...(revisionNote.trim() ? { revisionNote: revisionNote.trim() } : {}),
       };
       const post = (payload: Record<string, unknown>) =>
@@ -823,6 +831,7 @@ export function MovementWorkspace({
             }
           : {}),
         ...(activePreviousRunId ? { previousRunId: activePreviousRunId } : {}),
+        ...(mode === "briefing" ? { outputDetail: briefingDetail } : {}),
         ...(revisionNote.trim() ? { revisionNote: revisionNote.trim() } : {}),
       };
       const submitPayload = legacyGuide
@@ -960,6 +969,23 @@ export function MovementWorkspace({
               }
               maxLength={2000}
             />
+            {mode === "briefing" && (
+              <label htmlFor="movement-output-detail">
+                Briefing detail
+                <select
+                  id="movement-output-detail"
+                  value={briefingDetail}
+                  onChange={(event) =>
+                    setBriefingDetail(
+                      event.target.value === "detailed" ? "detailed" : "brief",
+                    )
+                  }
+                >
+                  <option value="brief">Brief · key points and actions</option>
+                  <option value="detailed">Detailed · fuller context</option>
+                </select>
+              </label>
+            )}
             {mode === "coordinator" && (
               <>
                 <label htmlFor="movement-target">Proposal destination</label>
@@ -1243,6 +1269,14 @@ export function MovementWorkspace({
                       {entry.question || "Workspace briefing"}
                     </Link>
                     <span>{entry.status ?? "Saved"}</span>
+                    {entry.runId && (
+                      <Link
+                        className="tiny-note"
+                        href={`/movement?mode=${entry.mode ?? mode}&previousRunId=${entry.runId}`}
+                      >
+                        Reopen as editable draft
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -1571,6 +1605,10 @@ function ScopePreview({
         {preflight.unresolved.length} unresolved ·{" "}
         {preflight.limits.estimatedBytes}/{preflight.limits.maxBytes} bytes
       </p>
+      <p className="form-note">
+        The cards below are the exact bounded snapshots that will be sent. Each
+        version and checksum stays pinned to this request.
+      </p>
       {preflight.unresolved.length > 0 && (
         <p className="empty-note" role="alert">
           Some selected records are missing or stale. Resolve them before
@@ -1584,7 +1622,7 @@ function ScopePreview({
             key={`${source.kind}:${source.id}`}
           >
             <strong>
-              {source.title} · v{source.version}
+              {source.title} · execution snapshot v{source.version}
             </strong>
             <span>{source.body}</span>
             {source.href && <Link href={source.href}>Open source</Link>}
@@ -1769,6 +1807,24 @@ function CoordinatorReviewPanel({
           Choose the exact edits to include. Accepting the selection is separate
           from applying workspace changes.
         </p>
+        <div className="coordinator-review-summary" role="status">
+          <strong>
+            {edits.length} proposed change{edits.length === 1 ? "" : "s"}
+          </strong>
+          <span>
+            {new Set(edits.map((edit) => edit.targetId ?? "new")).size}{" "}
+            destination record
+            {new Set(edits.map((edit) => edit.targetId ?? "new")).size === 1
+              ? ""
+              : "s"}
+          </span>
+        </div>
+        {edits.some((edit) => edit.targetId) && (
+          <p className="form-note">
+            Existing destinations are marked as possible duplicates; open the
+            linked record before including a change.
+          </p>
+        )}
         <div className="coordinator-edit-list" aria-label="Proposed edits">
           {edits.length ? (
             edits.map((edit) => (
@@ -1801,6 +1857,13 @@ function CoordinatorReviewPanel({
                   <small>
                     {edit.targetId ? "Linked record" : "New record"}
                   </small>
+                  {edit.kind === "prerequisite" && (
+                    <small>
+                      Before → after:{" "}
+                      {String(edit.payload.prerequisiteQuestId ?? "unresolved")}{" "}
+                      → {edit.targetId ?? "new prerequisite"}
+                    </small>
+                  )}
                   {edit.targetId && (
                     <details>
                       <summary>Evidence details</summary>
@@ -1890,7 +1953,12 @@ function CoordinatorReviewPanel({
             </button>
           )}
           {applied && (
-            <span className="status-pill status-green">Applied once</span>
+            <>
+              <span className="status-pill status-green">Applied once</span>
+              <Link className="secondary-button" href="/tasks?focus=new">
+                Open Tasks filtered to new work
+              </Link>
+            </>
           )}
           {!applied && (
             <button

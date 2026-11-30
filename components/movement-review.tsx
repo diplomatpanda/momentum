@@ -50,11 +50,12 @@ const laneLabels: Record<ReviewLane, string> = {
 
 type ReaderPayload = {
   reader: {
-    mode: "iframe" | "fallback";
+    mode: "iframe" | "fallback" | "native-text";
     url: string | null;
     openUrl: string | null;
     fallbackUrl: string;
   };
+  text?: string;
   preview: {
     excerpt: string | null;
     status: string;
@@ -263,6 +264,7 @@ export function MovementReviewWorkspace({
           });
           if (!active || currentItemRef.current !== currentId) return;
           setReader(cached);
+          if (cached.reader.mode === "native-text") return;
           if (
             !cached.reader.openUrl ||
             !cached.reader.openUrl.startsWith("https://") ||
@@ -302,6 +304,34 @@ export function MovementReviewWorkspace({
     headingFocusId.current = nextItem.id;
     setIndex(next);
   };
+
+  // Optional shortcuts keep the queue fast without hijacking text fields.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest(
+          "input, textarea, select, button, [contenteditable='true']",
+        )
+      )
+        return;
+      if (event.key === "ArrowRight" || event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        goTo(Math.min(items.length - 1, index + 1));
+      } else if (event.key === "ArrowLeft" || event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        goTo(Math.max(0, index - 1));
+      } else if (event.key.toLowerCase() === "d" && item && !applying) {
+        event.preventDefault();
+        void apply("defer");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // apply/goTo are intentionally the current queue actions; including their
+    // render identities would reinstall the listener on every state update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applying, index, item, items.length]);
 
   function requestIdFor(itemId: string, version: number, action: string) {
     const key = `${itemId}:${version}:${action}`;
@@ -481,6 +511,9 @@ export function MovementReviewWorkspace({
       <p className="movement-review-guide-link">
         <Link href="/movement">Review guide</Link>
       </p>
+      <p className="tiny-note" aria-label="Optional keyboard shortcuts">
+        Shortcuts: N / → next · P / ← previous · D defer
+      </p>
       {loading && (
         <p className="empty-note" role="status">
           Loading review list…
@@ -510,9 +543,7 @@ export function MovementReviewWorkspace({
           aria-labelledby="review-empty-title"
         >
           <h2 id="review-empty-title">{laneLabels[lane]} is clear</h2>
-          <p>
-            No records are in this lane. Your Obsidian source remains unchanged.
-          </p>
+          <p>No records are in this lane.</p>
           <button
             type="button"
             className="secondary-button"
@@ -580,6 +611,15 @@ export function MovementReviewWorkspace({
               ) : (
                 <span>Review capture</span>
               )}
+              {reader?.reader.openUrl && (
+                <a
+                  href={reader.reader.openUrl}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  Open saved link
+                </a>
+              )}
               {item.unresolvedReference && <span>Unresolved reference</span>}
               {item.createdAt && (
                 <time dateTime={item.createdAt}>
@@ -596,8 +636,8 @@ export function MovementReviewWorkspace({
             </div>
 
             <p className="movement-review-body" aria-live="polite">
-              {readerLoading && !reader?.preview?.excerpt
-                ? "Loading text preview from the linked page…"
+              {readerLoading && !reader?.text
+                ? "Loading native review text…"
                 : reader?.preview?.status === "ready" && reader.preview.excerpt
                   ? reader.preview.excerpt
                   : item.body}

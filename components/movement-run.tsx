@@ -87,12 +87,15 @@ export function MovementRun({ runId }: { runId: string }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshAttempt, setRefreshAttempt] = useState(0);
+  const [compact, setCompact] = useState(false);
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const refresh = async () => {
       try {
         const response = await fetch(`/api/runs/${runId}`, {
           cache: "no-store",
+          signal: controller.signal,
         });
         if (!response.ok) throw new Error("Movement run unavailable.");
         const next = (await response.json()) as Detail;
@@ -124,6 +127,7 @@ export function MovementRun({ runId }: { runId: string }) {
     void poll();
     return () => {
       active = false;
+      controller.abort();
       if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [runId, refreshAttempt]);
@@ -173,6 +177,22 @@ export function MovementRun({ runId }: { runId: string }) {
         · {detail.run.status}
       </p>
       <h1 id="movement-run-title">{detail.request.question}</h1>
+      <div className="dialog-actions movement-reading-controls">
+        <button
+          className="secondary-button"
+          type="button"
+          aria-pressed={compact}
+          onClick={() => setCompact((value) => !value)}
+        >
+          {compact ? "Show request mechanics" : "Compact reading view"}
+        </button>
+        <Link
+          className="secondary-button"
+          href={`/movement?mode=guide&previousRunId=${runId}`}
+        >
+          Ask a follow-up from this evidence
+        </Link>
+      </div>
       {error && (
         <div className="empty-note">
           <p role="alert">{error} Showing the last loaded result.</p>
@@ -205,13 +225,14 @@ export function MovementRun({ runId }: { runId: string }) {
           </span>
         </p>
       )}
-      {detail.run.simulated === false && (
+      {!compact && detail.run.simulated === false && (
         <p className="form-note">
           OpenCode result · provider execution is recorded separately from
           workspace changes.
         </p>
       )}
-      {detail.run.status === "completed" &&
+      {!compact &&
+        detail.run.status === "completed" &&
         detail.run.reviewState === "pending" &&
         (detail.mode === "coordinator" ||
         detail.run.runKind === "assistant_coordinator" ? (
@@ -251,12 +272,30 @@ export function MovementRun({ runId }: { runId: string }) {
         >
           <h2 id="movement-sources-title">Selected evidence</h2>
           {detail.request.sources.map((source) => (
-            <article key={`${source.kind}:${source.id}`}>
+            <article
+              id={`movement-source-${source.id}`}
+              key={`${source.kind}:${source.id}`}
+            >
               <strong>
-                {source.title} · v{source.version}
+                <a href={`#movement-source-${source.id}`}>{source.title}</a> ·
+                execution snapshot v{source.version}
               </strong>
+              <small>
+                Snapshot used at execution; current source may have a newer
+                version.
+              </small>
+              {!source.body && (
+                <span className="empty-note" role="alert">
+                  Evidence unavailable in this retained snapshot.
+                </span>
+              )}
               <p>{source.body}</p>
-              {source.href && <Link href={source.href}>Open source</Link>}
+              <div className="dialog-actions">
+                {source.href && (
+                  <Link href={source.href}>Open current source</Link>
+                )}
+                <a href="#movement-run-title">Back to result</a>
+              </div>
             </article>
           ))}
         </section>

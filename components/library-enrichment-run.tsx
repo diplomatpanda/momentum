@@ -106,6 +106,52 @@ export function LibraryEnrichmentRun({ runId }: { runId: string }) {
           {run.error}
         </p>
       )}
+      {suggestion && (
+        <div
+          className="simulation-run-card"
+          aria-labelledby="enrichment-proposal-title"
+        >
+          <h2 id="enrichment-proposal-title">Proposed metadata changes</h2>
+          <p className="simulation-muted">
+            Status: <strong>{suggestion.status}</strong> · version{" "}
+            {suggestion.version}
+          </p>
+          {suggestion.structured?.tags?.length ? (
+            <p>
+              New tag suggestions:{" "}
+              {suggestion.structured.tags.map((tag) => tag.label).join(", ")}
+            </p>
+          ) : (
+            <p className="simulation-muted">No new tags proposed.</p>
+          )}
+          {suggestion.structured?.projects?.length ? (
+            <p>
+              Suggested project links: {suggestion.structured.projects.length}
+            </p>
+          ) : (
+            <p className="simulation-muted">No new project links proposed.</p>
+          )}
+          <p className="simulation-muted">
+            Existing metadata remains unchanged until the Library reviewer
+            applies the suggestion.
+          </p>
+        </div>
+      )}
+      {run.error && (
+        <div className="simulation-run-card">
+          <h2>Recovery</h2>
+          <p>
+            Retry the enrichment from the original Library item after checking
+            the worker and source version.
+          </p>
+          <Link
+            className="secondary-button"
+            href={`/library/${run.contentItemId}#suggestions`}
+          >
+            Retry from Library item
+          </Link>
+        </div>
+      )}
       {pendingReview && (
         <div className="simulation-run-card">
           <h2>Library suggestion review</h2>
