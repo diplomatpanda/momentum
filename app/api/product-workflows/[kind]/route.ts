@@ -15,12 +15,15 @@ import {
   workSessionChoices,
 } from "../../../../lib/db/product-workflows";
 import { createContentItem } from "../../../../lib/db/library";
-import {getDb} from "../../../../lib/db/client";
-import {convertScratchItem} from "../../../../lib/db/scratch";
-import {addWeeklyItem,getWeeklyShortlist} from "../../../../lib/db/weekly-shortlist";
-import {currentWorkspaceWeek} from "../../../../lib/weekly-shortlist";
-import {scratchTag} from "../../../../lib/library-kinds";
-import {WorkspaceError} from "../../../../lib/workspace";
+import { getDb } from "../../../../lib/db/client";
+import { convertScratchItem } from "../../../../lib/db/scratch";
+import {
+  addWeeklyItem,
+  getWeeklyShortlist,
+} from "../../../../lib/db/weekly-shortlist";
+import { currentWorkspaceWeek } from "../../../../lib/weekly-shortlist";
+import { scratchTag } from "../../../../lib/library-kinds";
+import { WorkspaceError } from "../../../../lib/workspace";
 import {
   isItemId,
   readBoundedJson,
@@ -67,7 +70,10 @@ export async function GET(
       };
     if (kind === "outcomes") data = { summary: await outcomeSummary() };
     if (kind === "review-digest") data = await digestData();
-    if (kind === "presentation") data = await presentationData();
+    if (kind === "presentation")
+      return Response.json(await presentationData(), {
+        headers: { "Cache-Control": "no-store" },
+      });
     return Response.json(
       { workflows: await listWorkflows(kind), ...data },
       { headers: { "Cache-Control": "no-store" } },
@@ -87,51 +93,11 @@ export async function POST(
   const denied = rejectCrossOriginWrite(request);
   if (denied) return denied;
   const kind = paramsKind(await context.params);
-  if (kind === "recovery") {
-    const body = await readBoundedJson(request, 64 * 1024);
-    const value = body.payload as Record<string, unknown> | null;
-    const checksum = typeof value?.checksum === "string" ? value.checksum : "";
-    if (
-      body.tooLarge ||
-      !value ||
-      value.verified !== true ||
-      !isItemId(value.requestId) ||
-      typeof value.backupLabel !== "string" ||
-      value.backupLabel.trim().length === 0 ||
-      !/^[0-9a-f]{64}$/i.test(checksum) ||
-      typeof value.capturedAt !== "string" ||
-      typeof value.verifier !== "string" ||
-      value.verifier.trim().length === 0
-    )
-      return Response.json(
-        {
-          error:
-            "Only a verified receipt with a SHA-256 checksum can be recorded.",
-        },
-        { status: 400 },
-      );
-    try {
-      const receipt = await createVerifiedBackupReceipt({
-        requestId: value.requestId,
-        backupLabel: value.backupLabel.trim().slice(0, 200),
-        checksum,
-        capturedAt: value.capturedAt,
-        restoredAt:
-          typeof value.restoredAt === "string" ? value.restoredAt : null,
-        included:
-          value.included && typeof value.included === "object"
-            ? (value.included as Record<string, unknown>)
-            : {},
-        verifier: value.verifier.trim().slice(0, 120),
-      });
-      return Response.json({ receipt }, { status: 201 });
-    } catch {
-      return Response.json(
-        { error: "The verified receipt could not be saved." },
-        { status: 503 },
-      );
-    }
-  }
+  if (kind === "recovery")
+    return Response.json(
+      { error: "Backup receipts are recorded by the local bundle verifier." },
+      { status: 405, headers: { Allow: "GET" } },
+    );
   if (!isWorkflowKind(kind))
     return Response.json({ error: "Unknown workflow." }, { status: 404 });
   const body = await readBoundedJson(request, 256 * 1024);
@@ -300,7 +266,14 @@ export async function POST(
       });
     return Response.json(result, { status: result.created ? 201 : 200 });
   } catch (error) {
-    if(error instanceof WorkspaceError)return Response.json({error:error.message},{status:error.status});
-    return Response.json({error:"The workflow could not be saved. Retry with your current selection."},{status:503});
+    if (error instanceof WorkspaceError)
+      return Response.json({ error: error.message }, { status: error.status });
+    return Response.json(
+      {
+        error:
+          "The workflow could not be saved. Retry with your current selection.",
+      },
+      { status: 503 },
+    );
   }
 }

@@ -128,9 +128,11 @@ export function ProductWorkflow({ kind }: Props) {
           <h1>{title}</h1>
           <p>{subtitle}</p>
         </div>
-        <Link className="quiet-link" href="/">
-          Back to Hideout
-        </Link>
+        {kind !== "presentation" && (
+          <Link className="quiet-link" href="/">
+            Back to Hideout
+          </Link>
+        )}
       </div>
       {error && (
         <div className="workflow-alert" role="alert">
@@ -145,7 +147,7 @@ export function ProductWorkflow({ kind }: Props) {
           {notice}
         </div>
       )}
-      <WorkflowAssist kind={kind} data={data} />
+      {kind !== "presentation" && <WorkflowAssist kind={kind} data={data} />}
       {kind === "weekly-closeout" && (
         <Closeout
           key={data.workflows?.[0]?.id ?? "loading"}
@@ -1151,8 +1153,21 @@ function Digest({
   data: Json;
   save: (p: Json, s?: string) => Promise<void>;
 }) {
+  function dueKeyForLocalTime(time: string, now: number) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || !now) return null;
+    const date = new Date(now);
+    const scheduled = new Date(date);
+    const [hours, minutes] = time.split(":").map(Number);
+    scheduled.setHours(hours, minutes, 0, 0);
+    if (date < scheduled) return null;
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}T${time}`;
+  }
   const suggestions = Array.isArray(data.suggestions) ? data.suggestions : [];
   const followUps = Array.isArray(data.followUps) ? data.followUps : [];
+  const decisions = Array.isArray(data.decisions) ? data.decisions : [];
   const saved = Array.isArray(data.workflows)
     ? data.workflows[0]?.payload
     : null;
@@ -1162,6 +1177,9 @@ function Digest({
   const [scheduleTime, setScheduleTime] = useState(
     typeof saved?.schedule?.time === "string" ? saved.schedule.time : "08:00",
   );
+  const [clock, setClock] = useState(0);
+  const dueKey = dueKeyForLocalTime(scheduleTime, clock);
+  const due = scheduleEnabled && dueKey && saved?.digestDueKey !== dueKey;
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
@@ -1179,6 +1197,12 @@ function Digest({
       }
     }, 0);
     return () => window.clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    const update = () => setClock(Date.now());
+    update();
+    const timer = window.setInterval(update, 15_000);
+    return () => window.clearInterval(timer);
   }, []);
   function saveSchedule() {
     const schedule = { enabled: scheduleEnabled, time: scheduleTime };
@@ -1202,7 +1226,10 @@ function Digest({
                 <strong>{x.title}</strong>
                 <small>{x.status}</small>
               </span>
-              <Link href={`/library/${x.id}`} className="secondary-button">
+              <Link
+                href={String(x.href ?? `/library/${x.id}`)}
+                className="secondary-button"
+              >
                 Open
               </Link>
             </div>
@@ -1219,7 +1246,12 @@ function Digest({
                 <strong>{x.summary}</strong>
                 <small>Due {x.dueAt}</small>
               </span>
-              <span className="workflow-state">{x.state}</span>
+              <Link
+                href={String(x.href ?? "/people")}
+                className="secondary-button"
+              >
+                Open
+              </Link>
             </div>
           ))
         ) : (
@@ -1258,6 +1290,59 @@ function Digest({
           Save local schedule
         </button>
       </Card>
+      <Card title="Unresolved decisions">
+        {decisions.length ? (
+          decisions.map((x: Json) => (
+            <div className="workflow-row" key={x.id}>
+              <span>
+                <strong>{x.summary}</strong>
+                <small>{x.createdAt}</small>
+              </span>
+              <Link
+                href={String(x.href ?? `/runs/${x.id}`)}
+                className="secondary-button"
+              >
+                Review
+              </Link>
+            </div>
+          ))
+        ) : (
+          <p className="workflow-muted">No unresolved decisions.</p>
+        )}
+      </Card>
+      <Card
+        title="Local digest schedule"
+        description="When this page is open, the chosen local time creates one durable collection for that due time."
+      >
+        {due ? (
+          <p className="workflow-success" role="status">
+            Your digest is due for {dueKey}.
+          </p>
+        ) : saved?.digestDueKey ? (
+          <p className="workflow-muted" role="status">
+            Last collected due digest: {String(saved.digestDueKey)}.
+          </p>
+        ) : (
+          <p className="workflow-muted">No digest is due yet.</p>
+        )}
+        <button
+          type="button"
+          className="primary-button"
+          disabled={!due || !dueKey}
+          onClick={() =>
+            dueKey &&
+            void save(
+              {
+                schedule: { enabled: scheduleEnabled, time: scheduleTime },
+                dueKey,
+              },
+              "collected",
+            )
+          }
+        >
+          Collect this due digest
+        </button>
+      </Card>
     </div>
   );
 }
@@ -1292,7 +1377,26 @@ function Recovery({ data }: { data: Json }) {
               <span>
                 <strong>{x.backupLabel}</strong>
                 <small>
-                  {new Date(x.capturedAt).toLocaleString()} · {x.verifier}
+                  Verified{" "}
+                  {new Date(x.verifiedAt ?? x.capturedAt).toLocaleString()}
+                  {x.restoredAt && (
+                    <>
+                      {" "}
+                      · Restore drill passed{" "}
+                      {new Date(x.restoredAt).toLocaleString()}
+                    </>
+                  )}
+                  {x.included &&
+                    Object.entries(x.included)
+                      .filter(
+                        ([, count]) => typeof count === "number" && count > 0,
+                      )
+                      .map(([kind, count]) => (
+                        <span key={kind}>
+                          {" "}
+                          · {String(count)} {kind.replaceAll("_", " ")}
+                        </span>
+                      ))}
                 </small>
               </span>
               <code>{x.checksum.slice(0, 12)}…</code>
@@ -1352,7 +1456,11 @@ function Presentation({
   save: (p: Json, s?: string) => Promise<void>;
 }) {
   const sections = Array.isArray(data.sections) ? data.sections : [];
-  const navigation = Array.isArray(data.navigation) ? data.navigation : [];
+  const navigation = Array.isArray(data.navigation)
+    ? data.navigation.filter((item: Json) =>
+        ["#this-week", "#tasks", "#library", "#review"].includes(item.href),
+      )
+    : [];
   const [enabled, setEnabled] = useState(true);
   return (
     <div className="workflow-grid">
@@ -1380,6 +1488,8 @@ function Presentation({
               enabled ? "presentation-preview masked" : "presentation-preview"
             }
             key={String(section.key)}
+            id={String(section.key)}
+            tabIndex={-1}
           >
             <p className="eyebrow">{String(section.label)}</p>
             {Array.isArray(section.statuses) && section.statuses.length ? (
@@ -1394,7 +1504,7 @@ function Presentation({
                 ))}
               </div>
             ) : (
-              <p className="workflow-muted">No status counts for this week.</p>
+              <p className="workflow-muted">No records in this section.</p>
             )}
           </section>
         ))}

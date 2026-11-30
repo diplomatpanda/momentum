@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import {getHideoutWork} from "./hideout-work";
+import { getHideoutWork } from "./hideout-work";
 import { getDb } from "./client";
 import { currentWorkspaceWeek } from "../weekly-shortlist";
 
@@ -58,7 +58,14 @@ function stableJson(value: unknown): string {
   if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
   if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;
-    return "{" + Object.keys(record).sort().map((key) => JSON.stringify(key) + ":" + stableJson(record[key])).join(",") + "}";
+    return (
+      "{" +
+      Object.keys(record)
+        .sort()
+        .map((key) => JSON.stringify(key) + ":" + stableJson(record[key]))
+        .join(",") +
+      "}"
+    );
   }
   return JSON.stringify(value);
 }
@@ -100,7 +107,10 @@ export async function saveWorkflow(input: {
         row.version !== input.expectedVersion
       )
         throw new Error("This workflow changed in another tab.");
-      if (row.status === status && stableJson(row.payload) === stableJson(input.payload))
+      if (
+        row.status === status &&
+        stableJson(row.payload) === stableJson(input.payload)
+      )
         return { workflow: row, created: false, changed: false };
       const [updated] = await tx`
         UPDATE product_workflows
@@ -159,7 +169,7 @@ export async function listActivity(limit = 100) {
           LEFT JOIN quests q ON q.id=r.quest_id AND q.owner_key=r.owner_key
           LEFT JOIN content_items c ON c.id=r.content_item_id AND c.owner_key=r.owner_key
           WHERE r.owner_key='local' AND e.type IN ('accepted','discarded','changes_requested','approval_granted','approval_denied')
-      ) events ORDER BY occurred_at DESC,id DESC LIMIT ${Math.min(Math.max(limit,1),250)}
+      ) events ORDER BY occurred_at DESC,id DESC LIMIT ${Math.min(Math.max(limit, 1), 250)}
   `;
   return rows.map((row) => ({
     ...row,
@@ -167,13 +177,33 @@ export async function listActivity(limit = 100) {
   }));
 }
 
-export async function weeklyCloseoutData(weekStart=currentWorkspaceWeek()){
-  const work=await getHideoutWork(weekStart);
-  const tasks=new Map(work.items.flatMap(item=>item.kind==="task"?[item]:item.kind==="quest"?item.tasks:[]).map(t=>[t.id,t]));
-  return {weekStart,items:[...tasks.values()].map(t=>({id:t.id,title:t.title,status:t.status,projectName:t.project?.name??null,estimateMinutes:t.estimateMinutes,ready:t.status==="ready" && !t.blockedReason && !t.prerequisiteBlocked && !t.hasOpenRun}))};
+export async function weeklyCloseoutData(weekStart = currentWorkspaceWeek()) {
+  const work = await getHideoutWork(weekStart);
+  const tasks = new Map(
+    work.items
+      .flatMap((item) =>
+        item.kind === "task" ? [item] : item.kind === "quest" ? item.tasks : [],
+      )
+      .map((t) => [t.id, t]),
+  );
+  return {
+    weekStart,
+    items: [...tasks.values()].map((t) => ({
+      id: t.id,
+      title: t.title,
+      status: t.status,
+      projectName: t.project?.name ?? null,
+      estimateMinutes: t.estimateMinutes,
+      ready:
+        t.status === "ready" &&
+        !t.blockedReason &&
+        !t.prerequisiteBlocked &&
+        !t.hasOpenRun,
+    })),
+  };
 }
-export async function workSessionChoices(weekStart=currentWorkspaceWeek()){
-  return (await weeklyCloseoutData(weekStart)).items.filter(t=>t.ready);
+export async function workSessionChoices(weekStart = currentWorkspaceWeek()) {
+  return (await weeklyCloseoutData(weekStart)).items.filter((t) => t.ready);
 }
 
 export async function handoffChoices() {
@@ -255,34 +285,65 @@ export async function outcomeSummary() {
 export async function presentationData() {
   const { sql } = getDb();
   const rows = await sql`
-    SELECT q.status, count(*)::int AS count
+    SELECT 'this-week' AS section,q.status, count(*)::int AS count
     FROM weekly_quest_memberships m
     JOIN quests q ON q.owner_key=m.owner_key AND q.id=m.quest_id
     WHERE m.owner_key='local' AND m.week_start=${currentWorkspaceWeek()}
-    GROUP BY q.status ORDER BY q.status
+    GROUP BY q.status
+    UNION ALL SELECT 'tasks',status,count(*)::int FROM quests WHERE owner_key='local' AND archived_at IS NULL GROUP BY status
+    UNION ALL SELECT 'library',status,count(*)::int FROM content_items WHERE owner_key='local' GROUP BY status
+    UNION ALL SELECT 'review',state,count(*)::int FROM movement_review_items WHERE owner_key='local' GROUP BY state
+    ORDER BY section,status
   `;
   const allowed = new Set([
-    "ready", "in_progress", "review", "queued", "running", "needs_review",
-    "blocked", "paused", "failed", "completed", "done", "active", "open",
+    "ready",
+    "in_progress",
+    "review",
+    "queued",
+    "running",
+    "needs_review",
+    "waiting",
+    "backlog",
+    "pending",
+    "snoozed",
+    "kept",
+    "converted",
+    "archived",
+    "deleted",
+    "deferred",
+    "blocked",
+    "paused",
+    "failed",
+    "completed",
+    "done",
+    "active",
+    "open",
   ]);
-  const statuses = rows
-    .map((row) => ({
-      status: String(row.status),
-      count: Number(row.count),
-    }))
-    .filter((row) => allowed.has(row.status))
-    .map((row) => ({
-      status: row.status === "done" ? "completed" : row.status,
-      count: row.count,
-    }));
+  const statuses = (key: string) =>
+    rows
+      .filter((row) => row.section === key)
+      .map((row) => ({
+        status: String(row.status),
+        count: Number(row.count),
+      }))
+      .filter((row) => allowed.has(row.status))
+      .map((row) => ({
+        status: row.status === "done" ? "completed" : row.status,
+        count: row.count,
+      }));
   return {
     navigation: [
-      { href: "/", label: "Hideout" },
-      { href: "/tasks", label: "Tasks" },
-      { href: "/library", label: "Library" },
-      { href: "/movement/review", label: "Review" },
+      { href: "#this-week", label: "Hideout" },
+      { href: "#tasks", label: "Tasks" },
+      { href: "#library", label: "Library" },
+      { href: "#review", label: "Review" },
     ],
-    sections: [{ key: "this-week", label: "This Week", statuses }],
+    sections: [
+      { key: "this-week", label: "This Week" },
+      { key: "tasks", label: "Tasks" },
+      { key: "library", label: "Library" },
+      { key: "review", label: "Review" },
+    ].map((section) => ({ ...section, statuses: statuses(section.key) })),
   };
 }
 
@@ -344,8 +405,7 @@ export async function collectDigest(input: {
         AND payload->>'digestDueKey'=${input.dueKey}
       ORDER BY updated_at DESC, id DESC LIMIT 1
     `;
-    if (claimed)
-      return { workflow: mapWorkflow(claimed), collected: false };
+    if (claimed) return { workflow: mapWorkflow(claimed), collected: false };
 
     const [previous] = await tx`
       SELECT payload FROM product_workflows
@@ -401,50 +461,14 @@ export async function collectDigest(input: {
 export async function verifiedBackups() {
   const { sql } = getDb();
   return sql`SELECT id, backup_label AS "backupLabel", checksum_sha256 AS checksum,
-    captured_at AS "capturedAt", restored_at AS "restoredAt", included,
-    verifier, verified_at AS "verifiedAt"
-    FROM verified_backup_receipts WHERE owner_key='local' AND verified=true
+    captured_at AS "capturedAt", restored_at AS "restoredAt",
+    (SELECT coalesce(jsonb_object_agg(entry.key,entry.value),'{}'::jsonb)
+     FROM jsonb_each(CASE WHEN jsonb_typeof(included)='object' THEN included ELSE '{}'::jsonb END) AS entry
+     WHERE jsonb_typeof(entry.value)='number' AND entry.key IN (
+       'content_item','attachment','project','milestone','quest','quest_group','quest_prerequisite',
+       'source_link','project_event','companion','attempt','run_event','artifact','note_relation',
+       'collection','collection_member','interaction','person','review_item','review_source'
+     )) AS included,verifier, verified_at AS "verifiedAt"
+    FROM verified_backup_receipts WHERE owner_key='local' AND verified=true AND verifier='momentum-bundle-verifier/1'
     ORDER BY captured_at DESC LIMIT 25`;
-}
-
-export async function createVerifiedBackupReceipt(input: {
-  requestId: string;
-  backupLabel: string;
-  checksum: string;
-  capturedAt: string;
-  restoredAt?: string | null;
-  included?: Record<string, unknown>;
-  verifier: string;
-}) {
-  const { sql } = getDb();
-  const [row] = await sql`
-    INSERT INTO verified_backup_receipts
-      (id, request_id, backup_label, checksum_sha256, captured_at, restored_at,
-       included, verified, verifier, verified_at)
-    VALUES (${randomUUID()}, ${input.requestId}, ${input.backupLabel}, ${input.checksum},
-      ${input.capturedAt}, ${input.restoredAt ?? null}, ${JSON.stringify(input.included ?? {})}::jsonb,
-      true, ${input.verifier}, now())
-    ON CONFLICT (request_id) DO NOTHING
-    RETURNING id, backup_label AS "backupLabel", checksum_sha256 AS checksum,
-      captured_at AS "capturedAt", restored_at AS "restoredAt", included,
-      verifier, verified_at AS "verifiedAt"
-  `;
-  if (!row) {
-    const [existing] = await sql`
-      SELECT id, backup_label AS "backupLabel", checksum_sha256 AS checksum,
-        captured_at AS "capturedAt", restored_at AS "restoredAt", included,
-        verifier, verified_at AS "verifiedAt"
-      FROM verified_backup_receipts WHERE owner_key='local' AND request_id=${input.requestId}
-    `;
-    if (!existing || String(existing.checksum) !== input.checksum)
-      throw new Error("This request ID belongs to a different backup receipt.");
-    return existing;
-  }
-  await recordActivity({
-    eventKind: "recovery.verified",
-    subjectType: "backup",
-    subjectId: row.id,
-    summary: `Verified backup ${input.backupLabel}`,
-  });
-  return row;
 }
