@@ -2085,7 +2085,7 @@ function CoordinatorReviewPanel({
                       {edit.targetId &&
                         (edit.kind === "project" || edit.kind === "quest") && (
                           <small>
-                            Proposed{" "}
+                            Before → after · Proposed{" "}
                             {String(
                               edit.payload.name ??
                                 edit.payload.title ??
