@@ -46,6 +46,15 @@ export async function POST(
       { error: "Invalid attachment upload metadata." },
       { status: 400 },
     );
+  if (
+    body.originalChecksumSha256 !== undefined &&
+    (body.originalChecksumSha256 !== body.checksumSha256 ||
+      body.originalByteSize !== body.byteSize)
+  )
+    return Response.json(
+      { error: "Packed upload bytes must retain the exact original identity." },
+      { status: 422 },
+    );
   if (body.byteSize > ATTACHMENT_UPLOAD_MAX_BYTES)
     return Response.json(
       { error: "Attachment exceeds the 128 MiB limit." },

@@ -12,6 +12,10 @@ import {
   type ManagedImageRepresentation,
   publishManagedImage,
 } from "./image-storage";
+import {
+  enqueueAssetPublication,
+  readSpoolReceipt,
+} from "./managed-asset-spool";
 
 const exec = promisify(execFile);
 const MAX_CHUNK_BYTES = 1024 * 1024;
@@ -20,9 +24,9 @@ const UUID =
 
 function stagingRoot() {
   const configured = process.env.MOMENTUM_UPLOAD_STAGING_ROOT?.trim();
-  return configured
-    ? path.resolve(configured)
-    : path.join(os.tmpdir(), "momentum-uploads");
+  if (configured && !path.isAbsolute(configured))
+    throw new Error("MOMENTUM_UPLOAD_STAGING_ROOT must be absolute.");
+  return configured || path.join(os.tmpdir(), "momentum-uploads");
 }
 
 export function uploadStagingPath(uploadId: string) {
@@ -98,6 +102,25 @@ export async function publishThroughManagedWriter(input: {
 }) {
   if (checksumForBytes(input.bytes) !== input.checksumSha256)
     throw new Error("Upload checksum does not match the declared checksum.");
+  if (process.env.MOMENTUM_ASSET_WRITER_SPOOL_ROOT?.trim()) {
+    const job = await enqueueAssetPublication({
+      ...input,
+      inputPath: uploadStagingPath(input.uploadId),
+    });
+    const deadline =
+      Date.now() +
+      Number(process.env.MOMENTUM_ASSET_WRITER_TIMEOUT_MS ?? 120_000);
+    while (Date.now() < deadline) {
+      try {
+        const receipt = await readSpoolReceipt(job.receiptPath);
+        return receipt as ManagedImageRepresentation;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    throw new Error("The managed asset writer did not acknowledge the upload.");
+  }
   const command = process.env.MOMENTUM_ASSET_WRITER_COMMAND?.trim();
   if (!command) {
     if (process.env.MOMENTUM_ASSET_ROOT_READ_ONLY === "1")

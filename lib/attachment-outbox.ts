@@ -30,6 +30,8 @@ export type AttachmentUploadRecord = AttachmentUploadMetadata & {
   packedBlob: Blob;
   packedMediaType: string;
   packedByteSize: number;
+  originalChecksumSha256: string;
+  originalByteSize: number;
   compressionApplied: boolean;
   createdAt: number;
   updatedAt: number;
@@ -139,33 +141,10 @@ async function packImage(file: File): Promise<{
   compressed: boolean;
 }> {
   const type = mediaType(file);
-  if (!type.startsWith("image/") || typeof createImageBitmap !== "function")
-    return { blob: file, mediaType: type, compressed: false };
-  try {
-    const bitmap = await createImageBitmap(file);
-    const maxDimension = 4096;
-    const scale = Math.min(
-      1,
-      maxDimension / Math.max(bitmap.width, bitmap.height),
-    );
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext("2d");
-    if (!context) return { blob: file, mediaType: type, compressed: false };
-    context.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
-    const packed = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, "image/jpeg", 0.86),
-    );
-    if (!packed || packed.size >= file.size)
-      return { blob: file, mediaType: type, compressed: false };
-    return { blob: packed, mediaType: "image/jpeg", compressed: true };
-  } catch {
-    return { blob: file, mediaType: type, compressed: false };
-  }
+  // Browser canvas/JPEG is lossy and changes EXIF, dimensions, and the
+  // canonical SHA-256. The managed publisher performs reversible storage
+  // compression after exact original bytes have been verified.
+  return { blob: file, mediaType: type, compressed: false };
 }
 
 export async function createAttachmentUploadRecord(input: {
@@ -185,6 +164,7 @@ export async function createAttachmentUploadRecord(input: {
   const originalType = mediaType(input.file);
   const packed = await packImage(input.file);
   const checksumSha256 = await digest(packed.blob);
+  const originalChecksumSha256 = await digest(input.file);
   const originalReference = input.file.name.trim() || `${requestId}.bin`;
   const sourceKey = `upload:${requestId}`;
   const now = Date.now();
@@ -200,6 +180,8 @@ export async function createAttachmentUploadRecord(input: {
     detectedMediaType: packed.mediaType,
     checksumSha256,
     byteSize: packed.blob.size,
+    originalChecksumSha256,
+    originalByteSize: input.file.size,
     position: input.position,
     caption: input.caption?.trim() || null,
     originalName: input.file.name,
@@ -349,6 +331,8 @@ function defaultTransport(): AttachmentUploadTransport {
             detectedMediaType: record.detectedMediaType,
             checksumSha256: record.checksumSha256,
             byteSize: record.byteSize,
+            originalChecksumSha256: record.originalChecksumSha256,
+            originalByteSize: record.originalByteSize,
             position: record.position,
             caption: record.caption,
           }),
