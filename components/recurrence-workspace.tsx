@@ -154,6 +154,42 @@ function readableEvent(value: string) {
   return labels[value] ?? "Schedule event";
 }
 
+function readableTiming(value: DateRow["timing"]) {
+  return value === "missed"
+    ? "Missed"
+    : value === "today"
+      ? "Today"
+      : "Upcoming";
+}
+
+function readableSchedule(schedule: Schedule) {
+  const cadence =
+    schedule.frequency === "daily"
+      ? "Daily"
+      : schedule.frequency === "weekly"
+        ? "Weekly on " + (schedule.weekdays ?? []).join(", ")
+        : "Monthly on " +
+          (schedule.monthDay === "last"
+            ? "the last day"
+            : "day " + schedule.monthDay);
+  const interval =
+    schedule.interval > 1 ? " every " + schedule.interval + " cycles" : "";
+  const due =
+    schedule.dueOffsetDays === 0
+      ? "due the same day"
+      : schedule.dueOffsetDays > 0
+        ? "due " + schedule.dueOffsetDays + " days later"
+        : "due " + Math.abs(schedule.dueOffsetDays) + " days earlier";
+  return cadence + interval + ", " + due;
+}
+
+function readableOccurrenceState(row: Occurrence) {
+  if (row.state === "skipped") return "Skipped";
+  if (row.originalScheduledOn !== row.effectiveScheduledOn) return "Moved";
+  if (row.state === "materialized") return "Created";
+  return "Pending";
+}
+
 function nextCivilDate(value: string) {
   const date = new Date(`${value}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + 1);
@@ -685,9 +721,12 @@ export function RecurrenceWorkspace({
             <span className="workspace-state">{recurrences.length}</span>
           </div>
           {recurrences.length === 0 ? (
-            <p className="muted">
-              No schedules yet. Start with a reviewed template.
-            </p>
+            <div className="muted">
+              <p>No schedules yet. Start with a reviewed template.</p>
+              <Link className="secondary-button" href="/tasks">
+                Browse templates
+              </Link>
+            </div>
           ) : (
             <ul className="recurrence-list">
               {recurrences.map((recurrence) => (
@@ -712,10 +751,7 @@ export function RecurrenceWorkspace({
                           ? "Quest in project"
                           : "Standalone quest"}
                     </span>
-                    <span>
-                      {recurrence.schedule.frequency} · every{" "}
-                      {recurrence.schedule.interval}
-                    </span>
+                    <span>{readableSchedule(recurrence.schedule)}</span>
                     <span className="workspace-state">{recurrence.state}</span>
                   </button>
                 </li>
@@ -1093,10 +1129,16 @@ export function RecurrenceWorkspace({
           ) : (
             <>
               <p className="recurrence-meta">
-                {selected.recurrence.schedule.timezone} ·{" "}
-                {selected.recurrence.schedule.frequency} · starts{" "}
-                {selected.recurrence.schedule.startDate}
+                {readableSchedule(selected.recurrence.schedule)} ·{" "}
+                {selected.recurrence.schedule.timezone} · starts{" "}
+                {readableDate(selected.recurrence.schedule.startDate)}
               </p>
+              {actionableDates[0] && (
+                <p className="recurrence-meta">
+                  Next date:{" "}
+                  {readableDate(actionableDates[0].effectiveScheduledOn)}
+                </p>
+              )}
               <div className="recurrence-dates">
                 <h3>Actionable dates</h3>
                 {actionableDates.length === 0 ? (
@@ -1104,7 +1146,7 @@ export function RecurrenceWorkspace({
                     No pending dates in the review window.
                   </p>
                 ) : (
-                  actionableDates.slice(0, 20).map((row) => (
+                  actionableDates.map((row) => (
                     <article
                       className="recurrence-date-card"
                       key={row.occurrenceKey}
@@ -1117,7 +1159,7 @@ export function RecurrenceWorkspace({
                         )}
                         <span>Due {row.effectiveDueOn}</span>
                         <span className={`recurrence-timing ${row.timing}`}>
-                          {row.timing}
+                          {readableTiming(row.timing)}
                         </span>
                       </div>
                       <div className="workspace-actions">
@@ -1163,7 +1205,9 @@ export function RecurrenceWorkspace({
                         <span>
                           {row.originalScheduledOn} → {row.effectiveScheduledOn}
                         </span>
-                        <span className="workspace-state">{row.state}</span>
+                        <span className="workspace-state">
+                          {readableOccurrenceState(row)}
+                        </span>
                         {row.state !== "skipped" && (
                           <button
                             className="text-button"

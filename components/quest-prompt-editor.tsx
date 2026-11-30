@@ -1,9 +1,11 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import {
   DEFAULT_QUEST_ASSIGNMENT_PROMPT,
   QUEST_ASSIGNMENT_VARIABLES,
+  renderQuestAssignmentPromptParts,
+  questAssignmentPromptError,
   type QuestAssignmentPrompt,
 } from "../lib/prompt-template";
 
@@ -17,6 +19,31 @@ const descriptions = {
   companion_name: "The assigned companion’s name.",
   companion_role: "The assigned companion’s role.",
 };
+
+const previewValues: Record<string, string> = {
+  context: "[source 1] Garden planning notes\n[ source 2 ] Supply list",
+  quest_title: "Draft the supply checklist",
+  goal: "Prepare a concise supply list for the planting day.",
+  companion_name: "Scout",
+  companion_role: "Research companion",
+};
+
+function renderPreview(body: string) {
+  try {
+    const { beforeContext, afterContext } = renderQuestAssignmentPromptParts(
+      body,
+      {
+        quest_title: previewValues.quest_title,
+        goal: previewValues.goal,
+        companion_name: previewValues.companion_name,
+        companion_role: previewValues.companion_role,
+      },
+    );
+    return `${beforeContext}${previewValues.context}${afterContext}`;
+  } catch {
+    return body;
+  }
+}
 
 export function QuestPromptEditor({
   initialPrompt,
@@ -35,6 +62,32 @@ export function QuestPromptEditor({
   const [latest, setLatest] = useState<QuestAssignmentPrompt | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [restoreRequested, setRestoreRequested] = useState(false);
+  const promptInput = useRef<HTMLTextAreaElement>(null);
+
+  function insertVariable(variable: string) {
+    const token = `{{${variable}}}`;
+    const input = promptInput.current;
+    if (!input) {
+      setDraft(
+        (current) => `${current}${current.endsWith("\n") ? "" : "\n"}${token}`,
+      );
+      return;
+    }
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    setDraft(
+      (current) => `${current.slice(0, start)}${token}${current.slice(end)}`,
+    );
+    requestAnimationFrame(() => {
+      input.focus();
+      const cursor = start + token.length;
+      input.setSelectionRange(cursor, cursor);
+    });
+  }
+  const validationError = draft.trim()
+    ? questAssignmentPromptError(draft)
+    : "Prompt is required.";
 
   async function readLatest() {
     const response = await fetch(promptUrl, { cache: "no-store" });
@@ -123,6 +176,7 @@ export function QuestPromptEditor({
         <label htmlFor="quest-prompt-template">Prompt template</label>
         <textarea
           id="quest-prompt-template"
+          ref={promptInput}
           aria-describedby="quest-prompt-description quest-prompt-variables"
           rows={8}
           value={draft}
@@ -135,6 +189,16 @@ export function QuestPromptEditor({
           required
           spellCheck={false}
         />
+        <section
+          className="prompt-preview"
+          aria-labelledby="prompt-preview-heading"
+        >
+          <div className="prompt-preview-heading">
+            <h3 id="prompt-preview-heading">Preview with sample values</h3>
+            <span className="form-note">Future assignment only</span>
+          </div>
+          <pre>{renderPreview(draft)}</pre>
+        </section>
         <details className="prompt-variables">
           <summary id="quest-prompt-variables">Template variables</summary>
           <dl>
@@ -142,6 +206,14 @@ export function QuestPromptEditor({
               <div key={variable}>
                 <dt>
                   <code>{`{{${variable}}}`}</code>
+                  <button
+                    className="link-button"
+                    type="button"
+                    onClick={() => insertVariable(variable)}
+                    disabled={!ready || pending}
+                  >
+                    Insert
+                  </button>
                 </dt>
                 <dd>{descriptions[variable]}</dd>
               </div>
@@ -186,6 +258,53 @@ export function QuestPromptEditor({
             )}
           </div>
         )}
+        {restoreRequested && (
+          <section
+            className="prompt-conflict"
+            aria-labelledby="restore-prompt-title"
+          >
+            <h3 id="restore-prompt-title">Restore the default prompt?</h3>
+            <p>
+              Your current draft will be replaced. Compare both versions before
+              confirming.
+            </p>
+            <div className="prompt-restore-comparison">
+              <div>
+                <strong>Current saved prompt</strong>
+                <pre>{saved.body}</pre>
+              </div>
+              <div>
+                <strong>Default prompt</strong>
+                <pre>{DEFAULT_QUEST_ASSIGNMENT_PROMPT}</pre>
+              </div>
+            </div>
+            <div className="prompt-actions">
+              <button
+                className="secondary-button"
+                type="button"
+                onClick={() => setRestoreRequested(false)}
+              >
+                Keep editing
+              </button>
+              <button
+                className="primary-button"
+                type="button"
+                onClick={() => {
+                  setRestoreRequested(false);
+                  void save(true);
+                }}
+                disabled={pending || stale}
+              >
+                Confirm restore
+              </button>
+            </div>
+          </section>
+        )}
+        {validationError && draft !== saved.body && (
+          <p className="inline-error" role="alert">
+            {validationError}
+          </p>
+        )}
         {error && (
           <p className="inline-error" role="alert">
             {error}
@@ -199,6 +318,7 @@ export function QuestPromptEditor({
               !ready ||
               pending ||
               stale ||
+              Boolean(validationError) ||
               !draft.trim() ||
               draft === saved.body
             }
@@ -215,7 +335,7 @@ export function QuestPromptEditor({
               (draft === DEFAULT_QUEST_ASSIGNMENT_PROMPT &&
                 saved.body === draft)
             }
-            onClick={() => void save(true)}
+            onClick={() => setRestoreRequested(true)}
           >
             Restore default
           </button>
@@ -223,6 +343,11 @@ export function QuestPromptEditor({
         {(notice || pending) && (
           <p className="form-note" role="status">
             {pending ? "Updating prompt…" : notice}
+          </p>
+        )}
+        {!pending && draft !== saved.body && !stale && (
+          <p className="form-note" role="status">
+            Unsaved changes
           </p>
         )}
       </form>

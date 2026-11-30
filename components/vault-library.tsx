@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   readVaultSourceQuery,
   vaultSourceHref,
@@ -52,6 +52,30 @@ function familyLabel(family: string) {
     .filter(Boolean)
     .map((part) => part[0].toLocaleUpperCase() + part.slice(1))
     .join(" ");
+}
+
+function folderPath(path: string) {
+  const parts = path.split("/");
+  return parts.length > 1 ? parts.slice(0, -1).join(" / ") : "Vault root";
+}
+
+function safeMarkdown(text: string): ReactNode[] {
+  return text.split(/\r?\n/).map((line, index) => {
+    const withoutHtml = line.replace(/<[^>]*>/g, "");
+    const safeText = withoutHtml
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+    const heading = safeText.match(/^(#{1,6})\s+(.*)$/);
+    if (heading) return <h3 key={index}>{heading[2]}</h3>;
+    if (/^\s*[-*+]\s+/.test(safeText))
+      return <li key={index}>{safeText.replace(/^\s*[-*+]\s+/, "")}</li>;
+    if (/^\s*>\s?/.test(safeText))
+      return (
+        <blockquote key={index}>{safeText.replace(/^\s*>\s?/, "")}</blockquote>
+      );
+    if (!safeText.trim()) return <div aria-hidden="true" key={index} />;
+    return <p key={index}>{safeText}</p>;
+  });
 }
 
 export function VaultLibrary() {
@@ -229,6 +253,9 @@ export function VaultLibrary() {
                       {item.name}
                     </Link>
                   </h2>
+                  <p className="vault-folder">
+                    Folder: {folderPath(item.path)}
+                  </p>
                   <p className="vault-path">{item.path}</p>
                   <p className="vault-meta">
                     {formatBytes(item.size)}
@@ -287,6 +314,8 @@ export function VaultFileDetail({ id }: { id: string }) {
   const context = readVaultSourceQuery(useSearchParams());
   const [data, setData] = useState<VaultDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [findText, setFindText] = useState("");
+  const [previewMode, setPreviewMode] = useState<"text" | "rendered">("text");
   useEffect(() => {
     const controller = new AbortController();
     void fetch(`/api/library/vault/${encodeURIComponent(id)}`, {
@@ -337,20 +366,26 @@ export function VaultFileDetail({ id }: { id: string }) {
             <div>
               <span className="eyebrow">{familyLabel(item.family)}</span>
               <h1 id="vault-detail-title">{item.name}</h1>
+              <p className="vault-folder">Folder: {folderPath(item.path)}</p>
               <p className="vault-path">{item.path}</p>
+              <p className="vault-meta">
+                {formatBytes(item.size)}
+                {item.previewAvailable ? " · text file" : " · attachment"}
+              </p>
             </div>
             <a
               className="button button-primary"
               href={item.downloadUrl}
               download
             >
-              Download original bytes
+              Download original file
             </a>
           </div>
           {item.libraryUrl && (
             <p className="vault-canonical">
-              Canonical Library item:{" "}
-              <Link href={item.libraryUrl}>open linked record</Link>
+              <Link className="secondary-button" href={item.libraryUrl}>
+                Open Library item
+              </Link>
             </p>
           )}
           {item.preview ? (
@@ -363,13 +398,63 @@ export function VaultFileDetail({ id }: { id: string }) {
                     : "Read-only"}
                 </span>
               </div>
-              <pre>{item.preview.text}</pre>
+              {/\.(?:md|markdown)$/i.test(item.path) && (
+                <div
+                  className="vault-preview-tabs"
+                  role="tablist"
+                  aria-label="Preview mode"
+                >
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    role="tab"
+                    aria-selected={previewMode === "text"}
+                    onClick={() => setPreviewMode("text")}
+                  >
+                    Text
+                  </button>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    role="tab"
+                    aria-selected={previewMode === "rendered"}
+                    onClick={() => setPreviewMode("rendered")}
+                  >
+                    Rendered Markdown
+                  </button>
+                </div>
+              )}
+              <label className="vault-find">
+                <span>Find in file</span>
+                <input
+                  type="search"
+                  value={findText}
+                  onChange={(event) => setFindText(event.target.value)}
+                  placeholder="Search this preview"
+                />
+              </label>
+              {findText &&
+                !item.preview.text
+                  .toLocaleLowerCase()
+                  .includes(findText.toLocaleLowerCase()) && (
+                  <p className="form-note" role="status">
+                    No matches in this preview.
+                  </p>
+                )}
+              {previewMode === "rendered" &&
+              /\.(?:md|markdown)$/i.test(item.path) ? (
+                <div className="vault-markdown-preview">
+                  {safeMarkdown(item.preview.text)}
+                </div>
+              ) : (
+                <pre>{item.preview.text}</pre>
+              )}
             </div>
           ) : (
             <div className="vault-empty">
               <h2>No inline preview</h2>
               <p>
-                Download the original bytes to inspect this attachment. It is
+                Download the original file to inspect this attachment. It is
                 served privately with a download disposition.
               </p>
             </div>

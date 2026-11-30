@@ -12,7 +12,7 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, enter text or a URL with optional context, and select **Save** to add it to Scratch. Offline captures queue on this device and sync when Momentum reconnects. The confirmation links to the Scratch entry. Undo archives a new capture.
 
-**Scratch** lists active items tagged `scratch`, newest first. Its action row offers **Task** to create a linked task, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Delete** to move it to Archived. Archived captures can be restored. Open **More** to reach Crew.
+**Scratch** lists active items tagged `scratch`, newest first. Search by title or text. Its action row offers **Task** to create a linked task, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Delete** to move it to Archived with an Undo action. Open **More** to reach Crew and Runs.
 
 After converting a Scratch item to a Task, open the task to add it to This Week. Hideout shows how many directly listed tasks are complete.
 
@@ -56,7 +56,7 @@ the filter and returns later.
 
 ## Work through a review list
 
-Open **More → Review** or **Library → Review items
+Open **More → Review queue** or **Library → Review items
 → Start reviewing**. Choose **Review** on a Scratch item to add it to the
 queue. Review items also appear in Library and global Search.
 
@@ -65,7 +65,7 @@ saved note, task, or project. Open **Deferred** to convert a deferred item.
 The Movement inbox appears in Collections with a link to its review controls.
 Item status appears above its title. Actions and
 Previous / Next stay in two sticky rails at the bottom of the Review page.
-Delete moves a Review item to Archived with Undo. Restore it before the
+Archive moves a Review item to Archived with Undo. Restore it before the
 displayed 30-day deadline. The review retention sweep removes expired items
 and their review-only assistant history. Linked Obsidian originals and
 independently saved records stay available.
@@ -80,7 +80,9 @@ On the private HTTPS address, open a project or task and choose **Pin for offlin
 
 ## Work on tasks, quests, and projects
 
-Open **Tasks** from the main navigation. The list groups projects by area and shows their quests and tasks. The bottom action rail has **Expand all** and **Hide empty parents**. The rail’s **+** creates an area, project, quest, or task and offers the parent choices for that type. The **+** on a project or quest creates a task within it. On a task row, **+** adds the task to This Week and **×** archives it. Use **Undo** or **Archived tasks** to restore it.
+Open **Tasks** from the main navigation. The list groups projects by area and shows their quests and tasks. Use **Search tasks** to find work and its ancestor path. The bottom action rail has **Expand all** and **Hide empty parents**, which is on by default and remembers your choice in this browser. The rail’s **+** creates an area, project, quest, or task and offers the parent choices for that type. The **+** on a project or quest creates a task within it. On a task row, **+** adds the task to This Week and **×** archives it. Use **Undo** or **Archived tasks** to restore it.
+
+Use **Create multiple** in Quick Capture and repeatable creation dialogs to enter several records. After each save, choose the link to open the result or enter the next record. The dialog keeps its type and parent while clearing the entry fields.
 
 Choose **Task** on a Scratch item or **Make task** on a Library item to create a task with a source link. Open **Planning tools** on Tasks for templates and recurrence.
 

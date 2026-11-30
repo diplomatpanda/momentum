@@ -16,6 +16,7 @@ import {
   WorkspaceForm,
   workspaceWrite,
 } from "./workspace-form";
+import { WorkspaceCreateForm } from "./workspace-create-form";
 
 export function QuestGroupList({ groups }: { groups: QuestGroup[] }) {
   return groups.length ? (
@@ -56,6 +57,8 @@ export function QuestGroupForm({
       opener={opener}
       onClose={onClose}
       submitLabel={group ? "Save quest" : "Create quest"}
+      repeatable={!group}
+      onSingleCreated={({ href }) => href && router.push(href)}
       onSubmit={async (values, requestId) => {
         const fields = {
           title: field(values, "title"),
@@ -77,8 +80,12 @@ export function QuestGroupForm({
             ...fields,
             requestId,
           });
-          router.push(`/quests/${quest.id}`);
           router.refresh();
+          return {
+            message: `Created “${quest.title}”.`,
+            href: `/quests/${quest.id}`,
+            linkLabel: "Open quest",
+          };
         }
       }}
     >
@@ -118,20 +125,28 @@ export function QuestGroupForm({
 }
 
 type TaskChoice = { id: string; title: string; projectName: string | null };
+type QuestTask = TaskChoice & {
+  status: TaskStatus;
+  version: number;
+  archived: boolean;
+};
 
 export function QuestGroupPage({
   group,
   projects,
   choices,
 }: {
-  group: QuestGroup & { tasks: (TaskChoice & { status: TaskStatus })[] };
+  group: QuestGroup & { tasks: QuestTask[] };
   projects: Project[];
   choices: TaskChoice[] | null;
 }) {
   const router = useRouter();
   const [editing, setEditing] = useState<HTMLElement | null>(null);
+  const [newTask, setNewTask] = useState<HTMLElement | null>(null);
   const [selected, setSelected] = useState("");
+  const [taskQuery, setTaskQuery] = useState("");
   const close = useCallback(() => setEditing(null), []);
+  const closeTask = useCallback(() => setNewTask(null), []);
   const { save, error, pending } = useWorkspaceWrite();
   const changeTask = (taskId: string, action: "add" | "remove") =>
     void save(async () => {
@@ -142,6 +157,23 @@ export function QuestGroupPage({
       setSelected("");
       router.refresh();
     });
+  const completeTask = (task: QuestTask) =>
+    void save(async () => {
+      await workspaceWrite("/api/tasks/" + task.id, "PATCH", {
+        version: task.version,
+        status: "done",
+      });
+      router.refresh();
+    });
+  const visibleChoices = (choices ?? []).filter((task) => {
+    const query = taskQuery.trim().toLocaleLowerCase();
+    return (
+      task.id === selected ||
+      !query ||
+      task.title.toLocaleLowerCase().includes(query) ||
+      (task.projectName ?? "").toLocaleLowerCase().includes(query)
+    );
+  });
 
   return (
     <div className="workspace-shell">
@@ -181,7 +213,18 @@ export function QuestGroupPage({
         className="workspace-panel"
         aria-labelledby="quest-members-heading"
       >
-        <h2 id="quest-members-heading">Tasks</h2>
+        <div className="workspace-heading">
+          <h2 id="quest-members-heading">Tasks</h2>
+          {!group.archived && (
+            <button
+              className="primary-button"
+              type="button"
+              onClick={(event) => setNewTask(event.currentTarget)}
+            >
+              New task
+            </button>
+          )}
+        </div>
         <p>
           {group.progress.completed} of {group.progress.total} tasks done
         </p>
@@ -199,14 +242,33 @@ export function QuestGroupPage({
                   </span>
                 </span>
                 {!group.archived && (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={pending}
-                    onClick={() => changeTask(task.id, "remove")}
-                  >
-                    Remove <span className="sr-only">{task.title}</span>
-                  </button>
+                  <span className="workspace-actions">
+                    {!task.archived && task.status !== "done" && (
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={pending}
+                        aria-label={`Mark ${task.title} done`}
+                        onClick={() => completeTask(task)}
+                      >
+                        Mark done
+                      </button>
+                    )}
+                    <details>
+                      <summary>
+                        Actions{" "}
+                        <span className="sr-only"> for {task.title}</span>
+                      </summary>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={pending}
+                        onClick={() => changeTask(task.id, "remove")}
+                      >
+                        Remove <span className="sr-only">{task.title}</span>
+                      </button>
+                    </details>
+                  </span>
                 )}
               </li>
             ))}
@@ -223,13 +285,22 @@ export function QuestGroupPage({
             }}
           >
             <label>
+              Search tasks
+              <input
+                type="search"
+                value={taskQuery}
+                onChange={(event) => setTaskQuery(event.currentTarget.value)}
+                placeholder="Search by title or project"
+              />
+            </label>
+            <label>
               Task to add
               <select
                 value={selected}
                 onChange={(event) => setSelected(event.currentTarget.value)}
               >
                 <option value="">Choose a task</option>
-                {choices.map((task) => (
+                {visibleChoices.map((task) => (
                   <option key={task.id} value={task.id}>
                     {task.title} · {task.projectName ?? "No project"}
                   </option>
@@ -243,10 +314,11 @@ export function QuestGroupPage({
             >
               Add task
             </button>
+            {!visibleChoices.length && <p role="status">No matching tasks.</p>}
           </form>
         )}
         {!group.archived && choices?.length === 0 && (
-          <Link href="/tasks">Open the task board</Link>
+          <Link href="/tasks">Open Tasks</Link>
         )}
         {!group.archived && !choices && (
           <p role="status">Task choices are unavailable.</p>
@@ -263,6 +335,15 @@ export function QuestGroupPage({
           projects={projects}
           opener={editing}
           onClose={close}
+        />
+      )}
+      {newTask && (
+        <WorkspaceCreateForm
+          choices={{ areas: [], projects, groups: [group] }}
+          taskParent={{ kind: "group", id: group.id, title: group.title }}
+          opener={newTask}
+          onClose={closeTask}
+          onCreated={() => router.refresh()}
         />
       )}
     </div>

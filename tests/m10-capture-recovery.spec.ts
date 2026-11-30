@@ -81,9 +81,9 @@ test.describe("M10 capture recovery", () => {
     await page.goto("/?capture=1");
     await page.locator("#capture-input").fill("draft with an invalid ack");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Queued on this device",
-    );
+    await expect(
+      page.getByRole("status").filter({ hasText: "Queued on this device" }),
+    ).toBeVisible();
 
     response = "invalid";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
@@ -175,7 +175,9 @@ test.describe("M10 capture recovery", () => {
 
     await page.locator("#capture-input").fill("edited after rejection");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("Added to Scratch");
+    await expect(
+      page.getByRole("status").filter({ hasText: "Added to Scratch" }),
+    ).toBeVisible();
     expect(posts).toBe(2);
     expect(await outboxCount(page)).toBe(0);
   });
@@ -242,9 +244,7 @@ test.describe("M10 capture recovery", () => {
     );
     await page.getByLabel("What did you find?").fill("Corrected share");
     await page.getByRole("button", { name: "Retry save" }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Queued on this device",
-    );
+    await expect(page.getByRole("status")).toContainText("Queued offline");
     expect(new Set(requestIds).size).toBe(2);
     expect(await outboxRecords(page)).toMatchObject([
       {
@@ -305,9 +305,9 @@ test.describe("M10 capture recovery", () => {
     await input.fill("Edited draft");
     await save.click();
     await expect(dialog).toBeHidden();
-    await expect(page.getByRole("status")).toContainText(
-      "Queued on this device",
-    );
+    await expect(
+      page.getByRole("status").filter({ hasText: "Queued on this device" }),
+    ).toBeVisible();
     expect(await outboxRecords(page)).toMatchObject([
       { requestId: writes[1], text: "Edited draft", status: "pending" },
     ]);
@@ -344,9 +344,9 @@ test.describe("M10 capture recovery", () => {
     await page.goto("/?capture=1");
     await page.locator("#capture-input").fill("old queued draft");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Queued on this device",
-    );
+    await expect(
+      page.getByRole("status").filter({ hasText: "Queued on this device" }),
+    ).toBeVisible();
 
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     try {
@@ -369,7 +369,9 @@ test.describe("M10 capture recovery", () => {
     expect(await outboxCount(page)).toBe(0);
 
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("Added to Scratch");
+    await expect(
+      page.getByRole("status").filter({ hasText: "Added to Scratch" }),
+    ).toBeVisible();
     expect(requestIds).toHaveLength(3);
     expect(requestIds[0]).toBe(requestIds[1]);
     expect(requestIds[2]).not.toBe(requestIds[0]);
@@ -397,9 +399,9 @@ test.describe("M10 capture recovery", () => {
     await input.fill("Quick Capture draft");
     await save.click();
     await expect(dialog).toBeHidden();
-    await expect(page.getByRole("status")).toContainText(
-      "Queued on this device",
-    );
+    await expect(
+      page.getByRole("status").filter({ hasText: "Queued on this device" }),
+    ).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(
       page.getByRole("link", { name: "Open Scratch" }),
@@ -457,9 +459,7 @@ test.describe("M10 capture recovery", () => {
     await page.getByRole("button", { name: "Details", exact: true }).click();
     await page.getByLabel("Why it matters").fill("Shared context");
     await page.getByRole("button", { name: "Save to Library" }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Queued on this device",
-    );
+    await expect(page.getByRole("status")).toContainText("Queued offline");
     expect(await outboxRecords(page)).toMatchObject([
       {
         requestId: redirect.location.split("=")[1],
@@ -515,9 +515,9 @@ test.describe("M10 capture recovery", () => {
     await page.goto("/?capture=1");
     await page.locator("#capture-input").fill(draft);
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText(
-      "Queued on this device",
-    );
+    await expect(
+      page.getByRole("status").filter({ hasText: "Queued on this device" }),
+    ).toBeVisible();
     expect(committed).toEqual([201]);
     expect(await outboxCount(page)).toBe(1);
 

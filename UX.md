@@ -14,6 +14,11 @@ Quick Capture saves Scratch items. Show text or a URL and optional context.
 Keep Save and Cancel reachable while typing. Cancel, Escape, and Back preserve
 the unfinished draft.
 
+Repeatable creation dialogs offer an unchecked **Create multiple** control.
+After a successful save or a durable offline capture, clear the entry fields,
+keep the type and parent, announce the result, and focus the first writing
+field. Closing the dialog ends the batch.
+
 1. Start with the task. Put the content or control people came for first.
 2. Give each screen a clear focus. Show one record at a time for a sequential decision and use status badges for meaningful states.
 3. Bring context to the point of use. Show useful saved excerpts and keep setup and tools in clearly labeled disclosures.
@@ -36,7 +41,7 @@ the unfinished draft.
 - Tasks shows a list of collapsible areas, projects, quests, and task details. Areas start expanded. The bottom action rail holds **+**, **Expand all**, and **Hide empty parents**. The **+** opens one form for areas, projects, quests, and tasks. Projects can belong to an area or parent project, quests to a project, and tasks to a project or quest. Project and quest rows keep their own **+** for direct task creation. Task rows offer **Add to this week** and reversible **Archive**.
 
 - Project switcher, status (Idea, Exploring, Active, Paused, Done, Archived), milestone trail, Resume button. Project areas start expanded and can be collapsed independently. Search reveals matching areas and projects while preserving the list's collapse state.
-- **Hide empty parents** removes any parent branch with no unarchived task descendants. Individual project details continue to offer their task board.
+- **Hide empty parents** is on by default and removes any parent branch with no unarchived task descendants. The browser remembers an explicit override. Search reveals matching branches without changing saved expansion. A new empty parent remains reachable from its creation confirmation.
 - Task details show notes, estimate, links, prerequisites, runs, and approval state. The quest detail shows member tasks and progress. A task may have its own project or no project independently of its quest.
 - Agent delegation uses the companion's effective permissions. Run details record the runner and approved scope.
 - Resume must derive its recap from real project activity; if no evidence exists, say "No previous session yet".
@@ -90,7 +95,7 @@ brings its heading into view and announces its position. Both controls
 have at least a 44 × 44 CSS pixel hit area.
 
 Defer an item or review what will be created as a note, task or project.
-Delete offers Undo and a deadline for restoring the item. A saved text excerpt
+Archive offers Undo and a deadline for restoring the item. A saved text excerpt
 appears inline when available and loads automatically from a linked public
 HTTPS page when the item opens. The status sits above a smaller title. Actions
 and Previous / Next occupy two sticky bottom rails, above mobile navigation.

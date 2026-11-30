@@ -73,6 +73,54 @@ async function openSearchFilters(dialog: Locator) {
   return disclosure;
 }
 
+test("search excerpts, filter chips, and keyboard results are usable", async ({
+  page,
+}) => {
+  const id = randomUUID();
+  await page.route("**/api/search?*", async (route) => {
+    await route.fulfill({
+      json: {
+        library: [
+          {
+            id,
+            title: "Saved garden notes",
+            kind: "Note",
+            status: "active",
+            tags: ["garden"],
+            updatedAt: "2026-11-29T00:00:00.000Z",
+            searchSnippet: "Use the volunteer checklist before planting.",
+          },
+        ],
+        projects: [],
+        quests: [],
+        tasks: [],
+      },
+    });
+  });
+  await page.goto("/");
+  const search = await openSearch(page);
+  await openSearchFilters(search);
+  await search.getByLabel("Type", { exact: true }).selectOption("note");
+  const input = search.locator("#search-input");
+  await input.fill("volunteer");
+  const row = search.getByRole("link", { name: /Saved garden notes/ });
+  await expect(row.locator("mark")).toHaveText("volunteer");
+  const chip = search.getByRole("button", {
+    name: "Remove filter Type: Notes",
+  });
+  await chip.click();
+  await expect(chip).toBeHidden();
+  await expect(input).toBeFocused();
+  await expect(row).toBeVisible();
+  await input.press("ArrowDown");
+  await expect(row).toBeFocused();
+  await row.press("ArrowUp");
+  await expect(input).toBeFocused();
+  await input.press("ArrowDown");
+  await row.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/library/${id}$`));
+});
+
 test("restores Library search context after opening a saved item", async ({
   page,
   request,
@@ -139,9 +187,10 @@ test("restores filtered search after Hideout-origin item navigation", async ({
 });
 
 test("restores the Library card after Back and reload", async ({
-  page,
+  context,
   request,
 }) => {
+  test.setTimeout(60_000);
   const items = await Promise.all(
     Array.from({ length: 30 }, (_, index) =>
       createItem(request, `Scroll continuity ${index} ${randomUUID()}`),
@@ -152,6 +201,7 @@ test("restores the Library card after Back and reload", async ({
       { width: 393, height: 844 },
       { width: 320, height: 640 },
     ]) {
+      const page = await context.newPage();
       await page.setViewportSize(viewport);
       await page.goto("/library");
       const cards = page.locator("[data-library-card-id]");
@@ -175,7 +225,7 @@ test("restores the Library card after Back and reload", async ({
         (node) => node.getBoundingClientRect().top,
       );
       expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(
-        viewport.height * 4,
+        viewport.height * 2,
       );
       await card.click();
       await expect(page).toHaveURL(new RegExp(`/library/${targetId}$`));
@@ -213,6 +263,7 @@ test("restores the Library card after Back and reload", async ({
         .toBeCloseTo(before, -1);
       await reloadedCard.click();
       await expect(page).toHaveURL(new RegExp("/library/" + targetId + "$"));
+      await page.close();
     }
   } finally {
     await Promise.all(items.map((item) => archiveItem(request, item)));

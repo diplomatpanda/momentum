@@ -124,23 +124,33 @@ test("groups tasks across projects and derives quest progress", async ({
     const current = (await (await request.get(`/api/tasks/${task.id}`)).json())
       .task;
     expect(current.projectId).toBe(projectIds[1]);
-    const done = await request.patch(`/api/tasks/${task.id}`, {
-      data: { version: current.version, status: "done" },
-    });
+    const completion = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === `/api/tasks/${task.id}` &&
+        response.request().method() === "PATCH",
+    );
+    await page.getByRole("button", { name: `Mark ${title} done` }).click();
+    const done = await completion;
     expect(done.ok()).toBe(true);
-    await page.reload();
     await expect(page.getByText("1 of 1 tasks done")).toBeVisible();
     await expect(
       page
         .locator(".workspace-project-meta")
         .getByText("Done", { exact: true }),
     ).toBeVisible();
+    const completed = (
+      await (await request.get(`/api/tasks/${task.id}`)).json()
+    ).task;
     const reopened = await request.patch(`/api/tasks/${task.id}`, {
-      data: { version: (await done.json()).task.version, status: "ready" },
+      data: { version: completed.version, status: "ready" },
     });
     expect(reopened.ok()).toBe(true);
     await page.reload();
     await expect(page.getByText("0 of 1 tasks done")).toBeVisible();
+    await page
+      .locator("summary")
+      .filter({ hasText: `Actions for ${title}` })
+      .click();
     await page.getByRole("button", { name: `Remove ${title}` }).click();
     await expect(page.getByText("0 of 0 tasks done")).toBeVisible();
 

@@ -37,6 +37,24 @@ export type MemoryResponse = {
   limited: boolean;
 };
 
+export async function listMemoryTargetChoices() {
+  const { sql } = getDb();
+  const [projects, quests] = await Promise.all([
+    sql<{ id: string; name: string }[]>`
+      SELECT id, name FROM projects WHERE owner_key='local'
+      ORDER BY lower(name), id
+    `,
+    sql<{ id: string; title: string; projectName: string | null }[]>`
+      SELECT q.id, q.title, p.name AS "projectName"
+      FROM quests q
+      LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key=q.owner_key
+      WHERE q.owner_key='local'
+      ORDER BY lower(q.title), q.id
+    `,
+  ]);
+  return { projects: [...projects], quests: [...quests] };
+}
+
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function parseMemoryDate(value: string | null | undefined) {

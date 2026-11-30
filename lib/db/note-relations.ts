@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, eq, ilike, inArray, or } from "drizzle-orm";
 import { getDb } from "./client";
 import {
   contentItems,
   noteRelations,
+  noteRelationResolutions,
   type ContentItem,
   type NoteRelation,
 } from "./schema";
@@ -45,6 +46,15 @@ export class NoteRelationConflictError extends Error {
   constructor(message = "This note relation changed. Reload before retrying.") {
     super(message);
     this.name = "NoteRelationConflictError";
+  }
+}
+
+export class NoteRelationInputError extends Error {
+  readonly status = 400;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "NoteRelationInputError";
   }
 }
 
@@ -197,6 +207,14 @@ export async function createNoteRelation(input: CreateNoteRelationInput) {
         )
         .returning();
       if (!reactivated) throw new NoteRelationConflictError();
+      await db
+        .delete(noteRelationResolutions)
+        .where(
+          and(
+            eq(noteRelationResolutions.ownerKey, ownerKey),
+            eq(noteRelationResolutions.relationId, current.id),
+          ),
+        );
       return reactivated;
     }
     if (
@@ -234,6 +252,14 @@ export async function createNoteRelation(input: CreateNoteRelationInput) {
       )
       .returning();
     if (!updated) throw new NoteRelationConflictError();
+    await db
+      .delete(noteRelationResolutions)
+      .where(
+        and(
+          eq(noteRelationResolutions.ownerKey, ownerKey),
+          eq(noteRelationResolutions.relationId, current.id),
+        ),
+      );
     return updated;
   }
   const [inserted] = await db
@@ -391,13 +417,40 @@ export function listBacklinkNoteRelations(
   );
 }
 
-export async function listUnresolvedNoteRelations() {
+export async function listUnresolvedNoteRelations(
+  options: {
+    query?: string;
+    status?: "ambiguous" | "unresolved";
+    page?: number;
+    limit?: number;
+  } = {},
+) {
   const { db } = getDb();
+  const limit = limitValue(options.limit);
+  const page = Math.max(1, Math.floor(options.page ?? 1));
+  const query = options.query?.trim() ?? "";
+  const conditions = [
+    eq(noteRelations.ownerKey, "local"),
+    eq(noteRelations.relationStatus, "active"),
+    inArray(noteRelations.targetStatus, ["ambiguous", "unresolved"]),
+    options.status ? eq(noteRelations.targetStatus, options.status) : undefined,
+    query
+      ? or(
+          ilike(contentItems.title, "%" + query + "%"),
+          ilike(noteRelations.rawTarget, "%" + query + "%"),
+        )
+      : undefined,
+  ];
+  const offset = (page - 1) * limit;
   const rows = await db
     .select({
       id: noteRelations.id,
       sourceTitle: contentItems.title,
+      sourceBody: contentItems.body,
+      occurrenceLocator: noteRelations.occurrenceLocator,
       rawTarget: noteRelations.rawTarget,
+      rawLabel: noteRelations.rawLabel,
+      targetCandidateIds: noteRelations.targetCandidateIds,
       targetStatus: noteRelations.targetStatus,
     })
     .from(noteRelations)
@@ -408,20 +461,93 @@ export async function listUnresolvedNoteRelations() {
         eq(contentItems.ownerKey, noteRelations.ownerKey),
       ),
     )
-    .where(
-      and(
-        eq(noteRelations.ownerKey, "local"),
-        eq(noteRelations.relationStatus, "active"),
-        inArray(noteRelations.targetStatus, ["ambiguous", "unresolved"]),
-      ),
-    )
+    .where(and(...conditions))
     .orderBy(
       asc(contentItems.title),
       asc(noteRelations.occurrenceLocator),
       asc(noteRelations.id),
     )
-    .limit(MAX_LIMIT + 1);
-  return { links: rows.slice(0, MAX_LIMIT), limited: rows.length > MAX_LIMIT };
+    .limit(limit)
+    .offset(offset);
+  const [total] = await db
+    .select({ count: count() })
+    .from(noteRelations)
+    .innerJoin(
+      contentItems,
+      and(
+        eq(contentItems.id, noteRelations.sourceItemId),
+        eq(contentItems.ownerKey, noteRelations.ownerKey),
+      ),
+    )
+    .where(and(...conditions));
+  const totalCount = Number(total?.count ?? 0);
+  const candidateIds = [
+    ...new Set(rows.flatMap((row) => row.targetCandidateIds ?? [])),
+  ];
+  const candidateRows = candidateIds.length
+    ? await db
+        .select({
+          id: contentItems.id,
+          title: contentItems.title,
+          body: contentItems.body,
+          status: contentItems.status,
+        })
+        .from(contentItems)
+        .where(
+          and(
+            inArray(contentItems.id, candidateIds),
+            eq(contentItems.ownerKey, "local"),
+          ),
+        )
+    : [];
+  const candidateById = new Map(candidateRows.map((row) => [row.id, row]));
+  const normalizeTarget = (value: string) =>
+    value
+      .trim()
+      .replace(/\\/g, "/")
+      .split("#", 1)[0]
+      .split("/")
+      .pop()
+      ?.replace(/\.(?:md|markdown)$/i, "")
+      .toLocaleLowerCase() ?? "";
+  const links = rows.map((row) => {
+    const candidates = (row.targetCandidateIds ?? []).flatMap((id) => {
+      const candidate = candidateById.get(id);
+      if (!candidate) return [];
+      return [
+        {
+          id: candidate.id,
+          title: candidate.title,
+          status: candidate.status,
+          excerpt: candidate.body.slice(0, 280),
+        },
+      ];
+    });
+    const likelyMatch =
+      candidates.length === 1 &&
+      candidates[0].status === "active" &&
+      normalizeTarget(candidates[0].title) === normalizeTarget(row.rawTarget);
+    return {
+      id: row.id,
+      sourceTitle: row.sourceTitle,
+      rawTarget: row.rawTarget,
+      rawLabel: row.rawLabel,
+      targetStatus: row.targetStatus,
+      sourceExcerpt: findNoteOccurrence(
+        row.sourceBody,
+        row.occurrenceLocator,
+      ).context.join("\n"),
+      candidates,
+      likelyMatch,
+    };
+  });
+  return {
+    links,
+    limited: offset + rows.length < totalCount,
+    total: totalCount,
+    page,
+    pageSize: limit,
+  };
 }
 
 export async function getNoteRelationContext(
@@ -461,23 +587,223 @@ export async function retireNoteRelation(
   if (ownerKey !== "local")
     throw new Error("Note relations are limited to the local owner.");
   const { db } = getDb();
-  const [updated] = await db
-    .update(noteRelations)
-    .set({
-      relationStatus: "retired",
-      retiredAt: new Date(),
-      updatedAt: new Date(),
-      version: expectedVersion + 1,
-    })
-    .where(
-      and(
-        eq(noteRelations.id, id),
-        eq(noteRelations.ownerKey, ownerKey),
-        eq(noteRelations.relationStatus, "active"),
-        eq(noteRelations.version, expectedVersion),
-      ),
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(noteRelations)
+      .set({
+        relationStatus: "retired",
+        retiredAt: new Date(),
+        updatedAt: new Date(),
+        version: expectedVersion + 1,
+      })
+      .where(
+        and(
+          eq(noteRelations.id, id),
+          eq(noteRelations.ownerKey, ownerKey),
+          eq(noteRelations.relationStatus, "active"),
+          eq(noteRelations.version, expectedVersion),
+        ),
+      )
+      .returning();
+    if (!updated) throw new NoteRelationConflictError();
+    await tx
+      .delete(noteRelationResolutions)
+      .where(
+        and(
+          eq(noteRelationResolutions.relationId, id),
+          eq(noteRelationResolutions.ownerKey, ownerKey),
+        ),
+      );
+    return updated;
+  });
+}
+
+type ResolveNoteRelationInput = {
+  relationId: string;
+  expectedVersion: number;
+  targetItemId?: string;
+  action: "resolve" | "restore";
+  ownerKey?: string;
+};
+
+/**
+ * Resolve a canonical target from the existing candidate set, or restore the
+ * previous unresolved state. The relation row remains the source of truth and
+ * the compare-and-swap version prevents an old detail page from overwriting a
+ * newer import.
+ */
+export async function updateNoteRelationTarget(
+  input: ResolveNoteRelationInput,
+) {
+  const ownerKey = input.ownerKey ?? "local";
+  if (ownerKey !== "local")
+    throw new NoteRelationInputError("Note relations are local only.");
+  if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1)
+    throw new NoteRelationInputError("Provide a valid relation version.");
+  if (input.action === "resolve" && !input.targetItemId)
+    throw new NoteRelationInputError("Choose a canonical target.");
+  const { db } = getDb();
+  return db.transaction(async (tx) => {
+    const [current] = await tx
+      .select()
+      .from(noteRelations)
+      .where(
+        and(
+          eq(noteRelations.id, input.relationId),
+          eq(noteRelations.ownerKey, ownerKey),
+          eq(noteRelations.relationStatus, "active"),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (!current) throw new NoteRelationInputError("Note relation not found.");
+    if (current.version !== input.expectedVersion)
+      throw new NoteRelationConflictError();
+
+    const [source] = await tx
+      .select({
+        id: contentItems.id,
+        version: contentItems.version,
+        body: contentItems.body,
+      })
+      .from(contentItems)
+      .where(
+        and(
+          eq(contentItems.id, current.sourceItemId),
+          eq(contentItems.ownerKey, ownerKey),
+        ),
+      )
+      .for("update")
+      .limit(1);
+    if (
+      !source ||
+      source.version !== current.sourceVersion ||
+      checksum(source.body) !== current.sourceChecksum.toLowerCase()
     )
-    .returning();
-  if (!updated) throw new NoteRelationConflictError();
-  return updated;
+      throw new NoteRelationInputError(
+        "The source note changed. Reload before resolving.",
+      );
+
+    if (input.action === "restore") {
+      const [receipt] = await tx
+        .select()
+        .from(noteRelationResolutions)
+        .where(
+          and(
+            eq(noteRelationResolutions.ownerKey, ownerKey),
+            eq(noteRelationResolutions.relationId, current.id),
+            eq(noteRelationResolutions.resolvedVersion, current.version),
+            eq(noteRelationResolutions.sourceItemId, current.sourceItemId),
+            eq(noteRelationResolutions.sourceVersion, current.sourceVersion),
+            eq(
+              noteRelationResolutions.occurrenceLocator,
+              current.occurrenceLocator,
+            ),
+            eq(noteRelationResolutions.rawTarget, current.rawTarget),
+            eq(noteRelationResolutions.sourceChecksum, current.sourceChecksum),
+          ),
+        )
+        .for("update")
+        .limit(1);
+      if (!receipt)
+        throw new NoteRelationConflictError("Undo is no longer available.");
+      const [updated] = await tx
+        .update(noteRelations)
+        .set({
+          targetItemId: receipt.priorTargetItemId,
+          targetStatus: receipt.priorTargetStatus as NoteRelationStatus,
+          anchorStatus: receipt.priorAnchorStatus as NoteAnchorStatus,
+          targetCandidateIds: receipt.priorTargetCandidateIds,
+          updatedAt: new Date(),
+          version: current.version + 1,
+        })
+        .where(
+          and(
+            eq(noteRelations.id, current.id),
+            eq(noteRelations.ownerKey, ownerKey),
+            eq(noteRelations.version, input.expectedVersion),
+            eq(noteRelations.relationStatus, "active"),
+          ),
+        )
+        .returning();
+      if (!updated) throw new NoteRelationConflictError();
+      await tx
+        .delete(noteRelationResolutions)
+        .where(
+          and(
+            eq(noteRelationResolutions.ownerKey, ownerKey),
+            eq(noteRelationResolutions.relationId, current.id),
+          ),
+        );
+      return updated;
+    }
+
+    const [target] = await tx
+      .select()
+      .from(contentItems)
+      .where(
+        and(
+          eq(contentItems.id, input.targetItemId!),
+          eq(contentItems.ownerKey, ownerKey),
+          eq(contentItems.status, "active"),
+        ),
+      )
+      .for("share")
+      .limit(1);
+    if (!target)
+      throw new NoteRelationInputError(
+        "Canonical target not found or is inactive.",
+      );
+    if (target.id === current.sourceItemId)
+      throw new NoteRelationInputError("A note cannot target itself.");
+    const candidates = current.targetCandidateIds ?? [];
+    if (candidates.length && !candidates.includes(target.id))
+      throw new NoteRelationInputError(
+        "Choose one of the listed canonical candidates.",
+      );
+    const resolvedVersion = current.version + 1;
+    await tx
+      .delete(noteRelationResolutions)
+      .where(
+        and(
+          eq(noteRelationResolutions.ownerKey, ownerKey),
+          eq(noteRelationResolutions.relationId, current.id),
+        ),
+      );
+    await tx.insert(noteRelationResolutions).values({
+      ownerKey,
+      relationId: current.id,
+      resolvedVersion,
+      sourceItemId: current.sourceItemId,
+      sourceVersion: current.sourceVersion,
+      sourceChecksum: current.sourceChecksum.toLowerCase(),
+      occurrenceLocator: current.occurrenceLocator,
+      rawTarget: current.rawTarget,
+      priorTargetItemId: current.targetItemId,
+      priorTargetStatus: current.targetStatus,
+      priorAnchorStatus: current.anchorStatus,
+      priorTargetCandidateIds: candidates,
+    });
+    const [updated] = await tx
+      .update(noteRelations)
+      .set({
+        targetItemId: target.id,
+        targetStatus: "resolved",
+        anchorStatus: findNoteAnchor(target.body, current.rawFragment).status,
+        targetCandidateIds: [],
+        updatedAt: new Date(),
+        version: resolvedVersion,
+      })
+      .where(
+        and(
+          eq(noteRelations.id, current.id),
+          eq(noteRelations.ownerKey, ownerKey),
+          eq(noteRelations.version, input.expectedVersion),
+          eq(noteRelations.relationStatus, "active"),
+        ),
+      )
+      .returning();
+    if (!updated) throw new NoteRelationConflictError();
+    return updated;
+  });
 }

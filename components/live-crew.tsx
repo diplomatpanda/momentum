@@ -10,6 +10,7 @@ import { runStatusLabel } from "../lib/runs";
 export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
   const { openWorkshop } = useCamp();
   const [agents, setAgents] = useState(initialAgents);
+  const [showEnabledOnly, setShowEnabledOnly] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,6 +48,10 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
     }
   }
 
+  const visibleAgents = agents.filter(
+    (agent) => !showEnabledOnly || agent.enabled,
+  );
+
   return (
     <>
       <div className="screen-heading live-crew-heading">
@@ -76,7 +81,21 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
         </p>
       )}
       <div className="crew-grid live-crew-grid">
-        {agents.map((agent) => (
+        <div className="crew-filter" role="group" aria-label="Crew filters">
+          <button
+            type="button"
+            className="secondary-button"
+            aria-pressed={showEnabledOnly}
+            onClick={() => setShowEnabledOnly((current) => !current)}
+          >
+            {showEnabledOnly ? "Showing enabled crew" : "Enabled crew"}
+          </button>
+          <span className="form-note">
+            {agents.filter((agent) => agent.enabled).length} enabled ·{" "}
+            {agents.length} total
+          </span>
+        </div>
+        {visibleAgents.map((agent) => (
           <article className="agent-card live-agent-card" key={agent.id}>
             <div className="agent-card-top">
               <Avatar agent={agent.templateId} size="lg" />
@@ -110,7 +129,12 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
                 className="text-button"
                 href={`/runs/${agent.currentRun.id}`}
               >
-                {runStatusLabel(agent.currentRun.status)}
+                {agent.currentRun.status === "completed"
+                  ? "Review latest run"
+                  : agent.currentRun.status === "failed" ||
+                      agent.currentRun.status === "blocked"
+                    ? "View blocked run"
+                    : `View ${runStatusLabel(agent.currentRun.status).toLowerCase()}`}
               </Link>
             )}
             <div className="live-agent-actions">
@@ -132,6 +156,11 @@ export function LiveCrew({ initialAgents }: { initialAgents: AgentProfile[] }) {
             </div>
           </article>
         ))}
+        {showEnabledOnly && visibleAgents.length === 0 && (
+          <p className="empty-note" role="status">
+            No enabled companions are available.
+          </p>
+        )}
       </div>
       <section className="panel rules-panel">
         <h2>Camp rules</h2>

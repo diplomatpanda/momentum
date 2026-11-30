@@ -25,6 +25,13 @@
   font-size: 0.82rem;
 }
 
+.simulation-success-note {
+  display: block;
+  margin-top: 0.45rem;
+  color: #bfe5c8;
+  font-size: 0.82rem;
+}
+
 .simulation-disabled-note {
   display: block;
   margin-top: 0.45rem;

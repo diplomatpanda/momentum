@@ -254,6 +254,8 @@ export function TasksWorkspace({
           onClose={close}
           opener={form.opener}
           submitLabel="Create project"
+          repeatable
+          onSingleCreated={({ href }) => href && router.push(href)}
           onSubmit={async (values, requestId) => {
             const { project } = await workspaceWrite("/api/projects", "POST", {
               ...projectFields(values),
@@ -261,7 +263,12 @@ export function TasksWorkspace({
               areaId: field(values, "areaId") || null,
               parentProjectId: field(values, "parentProjectId") || null,
             });
-            router.push(`/quests/projects/${project.id}`);
+            router.refresh();
+            return {
+              message: `Created “${project.name}”.`,
+              href: `/quests/projects/${project.id}`,
+              linkLabel: "Open project",
+            };
           }}
         >
           <ProjectFields areas={areas} projects={active} />
@@ -550,6 +557,8 @@ function QuestForm({
       opener={opener}
       onClose={onClose}
       submitLabel={quest ? "Save task" : "Create task"}
+      repeatable={!quest}
+      onSingleCreated={({ href }) => href && router.push(href)}
       onSubmit={async (values, requestId) => {
         const estimate = field(values, "estimateMinutes");
         const fields = {
@@ -573,7 +582,12 @@ function QuestForm({
             ...fields,
             requestId,
           });
-          router.push(`/tasks/${created.id}`);
+          router.refresh();
+          return {
+            message: `Created “${created.title}”.`,
+            href: `/tasks/${created.id}`,
+            linkLabel: "Open task",
+          };
         }
       }}
     >
@@ -739,6 +753,7 @@ export function ProjectPage({
       <section
         aria-labelledby="project-goal-heading"
         className="workspace-panel"
+        id="project-goal"
       >
         <h2 id="project-goal-heading">Goal</h2>
         <p className="workspace-subtitle">
@@ -748,12 +763,18 @@ export function ProjectPage({
         </p>
       </section>
       <ProjectResume view={view} />
+      <nav className="workspace-section-links" aria-label="Project sections">
+        <a href="#project-tasks">Tasks</a>
+        <a href="#project-quests">Quests</a>
+        {view.events.length > 0 && <a href="#project-activity">Activity</a>}
+      </nav>
       {(view.children.length > 0 ||
         view.subtreeQuests.length > 0 ||
         view.subtreeGroups.length > 0) && (
         <section
           className="workspace-panel"
           aria-labelledby="project-hierarchy-heading"
+          id="project-hierarchy"
         >
           <h2 id="project-hierarchy-heading">Project area</h2>
           {view.children.length > 0 && (
@@ -813,6 +834,7 @@ export function ProjectPage({
       <section
         className="workspace-panel"
         aria-labelledby="project-quests-heading"
+        id="project-tasks"
       >
         <div className="workspace-heading">
           <h2 id="project-quests-heading">Tasks</h2>
@@ -831,6 +853,7 @@ export function ProjectPage({
       <section
         className="workspace-panel"
         aria-labelledby="project-quest-groups-heading"
+        id="project-quests"
       >
         <div className="workspace-heading">
           <h2 id="project-quest-groups-heading">Quests</h2>
@@ -1016,6 +1039,7 @@ function MilestonePanel({
           opener={edit.opener}
           onClose={close}
           submitLabel={current ? "Save milestone" : "Add milestone"}
+          repeatable={!current}
           onSubmit={async (values, requestId) => {
             const title = field(values, "title");
             if (current) {
@@ -1027,6 +1051,9 @@ function MilestonePanel({
               await workspaceWrite(endpoint, "POST", { title, requestId });
             }
             router.refresh();
+            if (!current) {
+              return { message: `Created “${title}”.` };
+            }
           }}
         >
           <label>
@@ -1235,8 +1262,19 @@ export function QuestPage({
   const { quest, projects, projectMilestones } = view;
   const project = projects.find(({ id }) => id === quest.projectId);
   const archivedTask = Boolean(quest.archivedAt);
+  const router = useRouter();
+  const mutation = useWorkspaceWrite();
   const [edit, setEdit] = useState<HTMLElement | null>(null);
   const close = useCallback(() => setEdit(null), []);
+  const blocked = Boolean(quest.blockedReason || quest.prerequisiteBlocked);
+  const markDone = () =>
+    void mutation.save(async () => {
+      await workspaceWrite(`/api/tasks/${quest.id}`, "PATCH", {
+        version: quest.version,
+        status: "done",
+      });
+      router.refresh();
+    });
   return (
     <div className="workspace-shell">
       <Link href="/tasks">All tasks</Link>
@@ -1245,32 +1283,70 @@ export function QuestPage({
           <p className="eyebrow">Task</p>
           <h1>{quest.title}</h1>
         </div>
-        {project?.state !== "archived" && !archivedTask && (
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={(event) => setEdit(event.currentTarget)}
-          >
-            Edit task
-          </button>
-        )}
+        <div className="workspace-actions">
+          {!archivedTask &&
+            project?.state !== "archived" &&
+            quest.status !== "done" &&
+            (blocked ? (
+              <a className="secondary-button" href="#task-notes">
+                View blocker
+              </a>
+            ) : (
+              <button
+                className="primary-button"
+                type="button"
+                disabled={mutation.pending}
+                onClick={markDone}
+              >
+                Mark done
+              </button>
+            ))}
+          {project?.state !== "archived" && !archivedTask && (
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={(event) => setEdit(event.currentTarget)}
+            >
+              Edit task
+            </button>
+          )}
+        </div>
       </header>
+      {mutation.error && (
+        <p className="workspace-notice" role="alert">
+          {mutation.error}
+        </p>
+      )}
       <div className="workspace-project-meta">
         <span className="workspace-state">{workspaceLabel(quest.status)}</span>
         {archivedTask && <span>Archived task</span>}
         {quest.estimateMinutes !== null && (
           <span>{quest.estimateMinutes} minutes</span>
         )}
+        {project?.state === "archived" && <span>Archived project</span>}
+      </div>
+      <nav aria-label="Task hierarchy" className="workspace-project-meta">
+        {project?.areaId && project.areaName && (
+          <>
+            <Link href={`/quests/areas/${project.areaId}`}>
+              {project.areaName}
+            </Link>
+            <span aria-hidden="true">›</span>
+          </>
+        )}
         {project ? (
           <Link href={`/quests/projects/${project.id}`}>{project.name}</Link>
         ) : (
           <span>No project</span>
         )}
-        {group && <Link href={`/quests/${group.id}`}>{group.title}</Link>}
-        {project?.state === "archived" && <span>Archived project</span>}
-      </div>
-      <OfflineSnapshotControls kind="quest" id={quest.id} />
-      <section className="workspace-panel">
+        {group && (
+          <>
+            <span aria-hidden="true">›</span>
+            <Link href={`/quests/${group.id}`}>{group.title}</Link>
+          </>
+        )}
+      </nav>
+      <section className="workspace-panel" id="task-notes">
         <h2>Notes</h2>
         <p className="workspace-subtitle">{quest.notes || "No notes yet."}</p>
         {quest.blockedReason && (
@@ -1299,6 +1375,7 @@ export function QuestPage({
         candidates={prerequisiteChoices}
         editable={project?.state !== "archived" && !archivedTask}
       />
+      <OfflineSnapshotControls kind="quest" id={quest.id} />
       {children}
       {edit && (
         <QuestForm

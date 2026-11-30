@@ -23,6 +23,7 @@ type Person = {
   displayName: string;
   organization: string | null;
   notes: string;
+  nextFollowUpOn?: string | null;
   version: number;
   contactChannels: ContactChannel[];
   aliases: Array<{ alias: string }>;
@@ -1082,6 +1083,12 @@ function FollowUpPanel() {
     refresh: number;
     rows: FollowUpListRow[] | null;
   } | null>(null);
+  const [counts, setCounts] = useState<Record<FollowUpView, number | null>>({
+    overdue: null,
+    today: null,
+    upcoming: null,
+    completed: null,
+  });
   const [dates, setDates] = useState<Record<string, string>>({});
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -1091,19 +1098,39 @@ function FollowUpPanel() {
     const controller = new AbortController();
     async function load() {
       try {
-        const response = await fetch(`/api/people/follow-ups?view=${view}`, {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error("Follow-ups unavailable.");
-        const { followUps } = (await response.json()) as {
-          followUps: FollowUpListRow[];
-        };
-        if (!controller.signal.aborted)
-          setResult({ view, refresh, rows: followUps });
+        const responses = await Promise.all(
+          followUpViews.map(async (option) => {
+            const response = await fetch(
+              `/api/people/follow-ups?view=${option}&limit=50`,
+              { cache: "no-store", signal: controller.signal },
+            );
+            if (!response.ok) throw new Error("Follow-ups unavailable.");
+            const { followUps, total } = (await response.json()) as {
+              followUps: FollowUpListRow[];
+              total: number;
+            };
+            return [option, followUps, total] as const;
+          }),
+        );
+        if (!controller.signal.aborted) {
+          setCounts(
+            Object.fromEntries(
+              responses.map(([option, , total]) => [option, total]),
+            ) as Record<FollowUpView, number>,
+          );
+          const followUps = responses.find(([option]) => option === view)?.[1];
+          setResult({ view, refresh, rows: followUps ?? [] });
+        }
       } catch {
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
+          setCounts({
+            overdue: null,
+            today: null,
+            upcoming: null,
+            completed: null,
+          });
           setResult({ view, refresh, rows: null });
+        }
       }
     }
     void load();
@@ -1187,6 +1214,7 @@ function FollowUpPanel() {
             onClick={() => setView(option)}
           >
             {option[0].toUpperCase() + option.slice(1)}
+            {counts[option] === null ? "" : ` (${counts[option]})`}
           </button>
         ))}
       </div>
@@ -1290,6 +1318,7 @@ function FollowUpPanel() {
 
 export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
   const [people, setPeople] = useState<Person[]>([]);
+  const [peopleQuery, setPeopleQuery] = useState("");
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -2133,141 +2162,187 @@ export function PeopleView({ initialPersonId }: { initialPersonId?: string }) {
       )}
       {!loading && !error && people.length > 0 && (
         <div className="people-grid">
-          {people.map((person) => (
-            <article
-              className="people-card panel"
-              id={`person-${person.id}`}
-              key={person.id}
-              tabIndex={-1}
-            >
-              <div className="people-card-heading">
-                <div>
-                  <span className="eyebrow">PERSON</span>
-                  <h3>{person.displayName}</h3>
+          <label className="people-search">
+            <span>Search people</span>
+            <input
+              type="search"
+              value={peopleQuery}
+              onChange={(event) => setPeopleQuery(event.target.value)}
+              placeholder="Name, organization, or alias"
+            />
+          </label>
+          {people
+            .filter((person) => {
+              const needle = peopleQuery.trim().toLocaleLowerCase();
+              if (!needle) return true;
+              return [
+                person.displayName,
+                person.organization,
+                person.notes,
+                ...person.aliases.map((alias) => alias.alias),
+              ]
+                .filter(Boolean)
+                .some((value) => value!.toLocaleLowerCase().includes(needle));
+            })
+            .map((person) => (
+              <article
+                className="people-card panel"
+                id={`person-${person.id}`}
+                key={person.id}
+                tabIndex={-1}
+              >
+                <div className="people-card-heading">
+                  <div>
+                    <span className="eyebrow">PERSON</span>
+                    <h3>{person.displayName}</h3>
+                  </div>
+                  {person.organization && (
+                    <span className="item-project">{person.organization}</span>
+                  )}
                 </div>
-                {person.organization && (
-                  <span className="item-project">{person.organization}</span>
+                {person.aliases.length > 0 && (
+                  <p>
+                    <strong>Also known as:</strong>{" "}
+                    {person.aliases.map((alias) => alias.alias).join(", ")}
+                  </p>
                 )}
-              </div>
-              {person.aliases.length > 0 && (
                 <p>
-                  <strong>Also known as:</strong>{" "}
-                  {person.aliases.map((alias) => alias.alias).join(", ")}
+                  <strong>Private notes:</strong> {person.notes || "None"}
                 </p>
-              )}
-              <p>
-                <strong>Private notes:</strong> {person.notes || "None"}
+                {person.nextFollowUpOn && (
+                  <p className="form-note">
+                    <strong>Next follow-up:</strong>{" "}
+                    <time dateTime={person.nextFollowUpOn}>
+                      {person.nextFollowUpOn}
+                    </time>
+                  </p>
+                )}
+                {person.contactChannels.length > 0 && (
+                  <div>
+                    <strong>Contact details</strong>
+                    <ul>
+                      {person.contactChannels.map((channel) => (
+                        <li key={`${channel.kind}:${channel.value}`}>
+                          {channel.label
+                            ? `${channel.label}: `
+                            : `${channel.kind}: `}
+                          {channel.value}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => beginEdit(person)}
+                >
+                  Edit person
+                </button>
+                <button
+                  type="button"
+                  className="people-disclosure"
+                  aria-expanded={expandedPersonId === person.id}
+                  aria-controls={`person-detail-${person.id}`}
+                  onClick={() => toggleDetails(person.id)}
+                >
+                  {expandedPersonId === person.id
+                    ? "Hide interactions and related work"
+                    : "Interactions and related work"}
+                </button>
+                {editor?.mode === "edit" && editor.personId === person.id && (
+                  <span className="form-note" role="status">
+                    Editing version {person.version}
+                  </span>
+                )}
+                {expandedPersonId === person.id && (
+                  <PersonDetailPanel
+                    person={person}
+                    detail={details[person.id] ?? emptyPersonDetail()}
+                    sources={sources}
+                    targets={targets}
+                    targetsError={targetsError}
+                    onStartCreate={(opener) => {
+                      interactionOpeners.current[person.id] = opener;
+                      startInteraction(person.id);
+                    }}
+                    onCancel={() => cancelInteraction(person.id)}
+                    onStartEdit={(interaction, opener) => {
+                      interactionOpeners.current[person.id] = opener;
+                      startInteraction(person.id, interaction);
+                    }}
+                    onDraftChange={(field, value) =>
+                      changeInteractionDraft(person.id, field, value)
+                    }
+                    onSave={() => void saveInteraction(person.id)}
+                    onFollowUpAction={(interaction, action, date) =>
+                      void applyFollowUpAction(
+                        person.id,
+                        interaction,
+                        action,
+                        date,
+                      )
+                    }
+                    onLoadLatest={() => loadLatestInteraction(person.id)}
+                    onRetryDraft={() => retryInteractionDraft(person.id)}
+                    onLinkKindChange={(kind) =>
+                      updateDetail(person.id, (current) => ({
+                        ...current,
+                        linkKind: kind,
+                        linkTargetId: "",
+                        linkRequest: null,
+                      }))
+                    }
+                    onLinkTargetChange={(targetId) =>
+                      updateDetail(person.id, (current) => ({
+                        ...current,
+                        linkTargetId: targetId,
+                        linkRequest: null,
+                      }))
+                    }
+                    onLink={() => void linkRelationship(person.id)}
+                    onRetryTargets={() => void loadTargets()}
+                    onRemoveRequest={(relationship) =>
+                      updateDetail(person.id, (current) => ({
+                        ...current,
+                        removingId: relationship.id,
+                        removingBusy: false,
+                        removalRequest: null,
+                        linkError: null,
+                        status: null,
+                      }))
+                    }
+                    onRemoveCancel={() =>
+                      updateDetail(person.id, (current) => ({
+                        ...current,
+                        removingId: null,
+                        removingBusy: false,
+                        removalRequest: null,
+                      }))
+                    }
+                    onRemoveConfirm={(relationship) =>
+                      void removeRelationship(person.id, relationship)
+                    }
+                  />
+                )}
+              </article>
+            ))}
+          {peopleQuery.trim() &&
+            !people.some((person) => {
+              const needle = peopleQuery.trim().toLocaleLowerCase();
+              return [
+                person.displayName,
+                person.organization,
+                person.notes,
+                ...person.aliases.map((alias) => alias.alias),
+              ]
+                .filter(Boolean)
+                .some((value) => value!.toLocaleLowerCase().includes(needle));
+            }) && (
+              <p className="form-note" role="status">
+                No people match “{peopleQuery}”.
               </p>
-              {person.contactChannels.length > 0 && (
-                <div>
-                  <strong>Contact details</strong>
-                  <ul>
-                    {person.contactChannels.map((channel) => (
-                      <li key={`${channel.kind}:${channel.value}`}>
-                        {channel.label
-                          ? `${channel.label}: `
-                          : `${channel.kind}: `}
-                        {channel.value}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => beginEdit(person)}
-              >
-                Edit person
-              </button>
-              <button
-                type="button"
-                className="people-disclosure"
-                aria-expanded={expandedPersonId === person.id}
-                aria-controls={`person-detail-${person.id}`}
-                onClick={() => toggleDetails(person.id)}
-              >
-                {expandedPersonId === person.id
-                  ? "Hide interactions and related work"
-                  : "Interactions and related work"}
-              </button>
-              {editor?.mode === "edit" && editor.personId === person.id && (
-                <span className="form-note" role="status">
-                  Editing version {person.version}
-                </span>
-              )}
-              {expandedPersonId === person.id && (
-                <PersonDetailPanel
-                  person={person}
-                  detail={details[person.id] ?? emptyPersonDetail()}
-                  sources={sources}
-                  targets={targets}
-                  targetsError={targetsError}
-                  onStartCreate={(opener) => {
-                    interactionOpeners.current[person.id] = opener;
-                    startInteraction(person.id);
-                  }}
-                  onCancel={() => cancelInteraction(person.id)}
-                  onStartEdit={(interaction, opener) => {
-                    interactionOpeners.current[person.id] = opener;
-                    startInteraction(person.id, interaction);
-                  }}
-                  onDraftChange={(field, value) =>
-                    changeInteractionDraft(person.id, field, value)
-                  }
-                  onSave={() => void saveInteraction(person.id)}
-                  onFollowUpAction={(interaction, action, date) =>
-                    void applyFollowUpAction(
-                      person.id,
-                      interaction,
-                      action,
-                      date,
-                    )
-                  }
-                  onLoadLatest={() => loadLatestInteraction(person.id)}
-                  onRetryDraft={() => retryInteractionDraft(person.id)}
-                  onLinkKindChange={(kind) =>
-                    updateDetail(person.id, (current) => ({
-                      ...current,
-                      linkKind: kind,
-                      linkTargetId: "",
-                      linkRequest: null,
-                    }))
-                  }
-                  onLinkTargetChange={(targetId) =>
-                    updateDetail(person.id, (current) => ({
-                      ...current,
-                      linkTargetId: targetId,
-                      linkRequest: null,
-                    }))
-                  }
-                  onLink={() => void linkRelationship(person.id)}
-                  onRetryTargets={() => void loadTargets()}
-                  onRemoveRequest={(relationship) =>
-                    updateDetail(person.id, (current) => ({
-                      ...current,
-                      removingId: relationship.id,
-                      removingBusy: false,
-                      removalRequest: null,
-                      linkError: null,
-                      status: null,
-                    }))
-                  }
-                  onRemoveCancel={() =>
-                    updateDetail(person.id, (current) => ({
-                      ...current,
-                      removingId: null,
-                      removingBusy: false,
-                      removalRequest: null,
-                    }))
-                  }
-                  onRemoveConfirm={(relationship) =>
-                    void removeRelationship(person.id, relationship)
-                  }
-                />
-              )}
-            </article>
-          ))}
+            )}
         </div>
       )}
     </section>

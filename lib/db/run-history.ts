@@ -44,6 +44,7 @@ export type RunHistoryResult = {
   filters: Pick<RunHistoryFilters, "agentId" | "harnessId" | "status">;
   agents: { id: string; name: string }[];
   harnesses: { id: string; name: string }[];
+  laneCounts: { review: number; history: number };
 };
 
 const PAGE_SIZE = 25;
@@ -123,9 +124,16 @@ export async function getRunHistory(
       AND r.run_kind IN ('quest','library_enrichment')
     ${laneWhere(sql, lane)} ${agent} ${harness} ${status}
   `;
+  const countsWhere = sql`
+    WHERE r.owner_key='local' AND a.owner_key='local'
+      AND a.template_id <> 'movement'
+      AND r.run_kind IN ('quest','library_enrichment')
+      ${agent} ${harness} ${status}
+  `;
   const offset = (page - 1) * PAGE_SIZE;
-  const [rows, countRows, agentRows] = await Promise.all([
-    sql`
+  const [rows, countRows, agentRows, reviewCountRows, historyCountRows] =
+    await Promise.all([
+      sql`
       SELECT r.id,r.run_kind,r.quest_id,r.content_item_id,r.assistant_request_id,r.agent_id,a.name AS agent_name,
              r.adapter_id,r.model,r.status,r.review_state,r.scope,r.previous_run_id,
              r.created_at,r.started_at,r.finished_at,
@@ -139,19 +147,29 @@ export async function getRunHistory(
       ORDER BY r.created_at DESC,r.id DESC
       LIMIT ${PAGE_SIZE} OFFSET ${offset}
     `,
-    sql`
+      sql`
       SELECT COUNT(*)::int AS count
       FROM agent_runs r JOIN agents a ON a.id=r.agent_id
       ${where}
     `,
-    sql`
+      sql`
       SELECT DISTINCT a.id,a.name FROM agents a
       JOIN agent_runs r ON r.agent_id=a.id
       WHERE a.owner_key='local' AND r.owner_key='local'
         AND a.template_id <> 'movement'
       ORDER BY a.name,a.id
     `,
-  ]);
+      sql`
+      SELECT COUNT(*)::int AS count
+      FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+      ${countsWhere} AND r.status='completed' AND r.review_state='pending'
+    `,
+      sql`
+      SELECT COUNT(*)::int AS count
+      FROM agent_runs r JOIN agents a ON a.id=r.agent_id
+      ${countsWhere}
+    `,
+    ]);
   return {
     records: rows.map(rowToRecord),
     total: Number(countRows[0]?.count ?? 0),
@@ -168,5 +186,9 @@ export async function getRunHistory(
       name: String(row.name),
     })),
     harnesses: BUILT_IN_HARNESSES.map(({ id, name }) => ({ id, name })),
+    laneCounts: {
+      review: Number(reviewCountRows[0]?.count ?? 0),
+      history: Number(historyCountRows[0]?.count ?? 0),
+    },
   };
 }

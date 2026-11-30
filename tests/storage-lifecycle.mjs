@@ -398,6 +398,7 @@ test(
           "0055_weekly_rollover",
           "0056_companion_default_harness",
           "0057_agent_prompts",
+          "0058_note_relation_resolutions",
         ].sort(),
       );
       assert.equal((await fetch(base + "/ready")).status, 503);

@@ -9,6 +9,7 @@ import {
   CAPTURE_REQUEST_MAX_BYTES,
   captureSizeError,
 } from "../../../lib/capture-contract";
+import { parseCivilDate } from "../../../lib/weekly-shortlist";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +44,9 @@ export async function POST(request: Request) {
         Number(body.estimateMinutes) < 1 ||
         Number(body.estimateMinutes) > 2147483647)) ||
     (body.addToThisWeek !== undefined &&
-      typeof body.addToThisWeek !== "boolean")
+      typeof body.addToThisWeek !== "boolean") ||
+    (body.expectedWeekStart !== undefined &&
+      !parseCivilDate(body.expectedWeekStart))
   ) {
     return Response.json(
       { error: "Provide a request ID, task title and valid optional fields." },
@@ -65,6 +68,9 @@ export async function POST(request: Request) {
       estimateMinutes: (body.estimateMinutes ?? null) as number | null,
       blockedReason: (body.blockedReason ?? null) as string | null,
       addToThisWeek: body.addToThisWeek === true,
+      ...(body.expectedWeekStart
+        ? { expectedWeekStart: body.expectedWeekStart as string }
+        : {}),
     });
     return Response.json({ task }, { status: created ? 201 : 200 });
   } catch (error) {

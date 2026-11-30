@@ -18,6 +18,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useFixtureData } from "./fixture-data";
 import type { FixtureData } from "../lib/gallery-data";
 import type { UnifiedSearchResponse, SearchType } from "../lib/search";
+import { literalSearchMatch } from "../lib/search-excerpt";
 import type { LibraryCardPage } from "../lib/library-cards";
 import type { LibraryContentKind } from "../lib/library-kinds";
 import {
@@ -696,6 +697,7 @@ type SearchResult = {
   source?: string;
   updatedAt?: string;
   tags?: string[];
+  searchSnippet?: string;
 };
 type PeopleOption = { id: string; displayName: string };
 type PeopleSearchResult = PeopleOption & {
@@ -717,6 +719,7 @@ function librarySearchResults(
     meta: `Library · ${row.kind}${row.status === "archived" ? " · Archived" : ""}`,
     source: row.source,
     updatedAt: row.updatedAt,
+    searchSnippet: row.searchSnippet,
   }));
 }
 
@@ -727,41 +730,79 @@ function searchApiResults(payload: UnifiedSearchResponse): SearchResult[] {
     kind: "project" as const,
     label: row.title,
     meta: `Project · ${workspaceStatus(row.status)}`,
+    searchSnippet: row.searchSnippet,
   }));
   const tasks = (payload.tasks ?? []).map((row) => ({
     id: row.id,
     kind: "task" as const,
     label: row.title,
     meta: `Task · ${workspaceStatus(row.status)}`,
+    searchSnippet: row.searchSnippet,
   }));
   const quests = payload.quests.map((row) => ({
     id: row.id,
     kind: "quest" as const,
     label: row.title,
     meta: `Quest · ${workspaceStatus(row.status)}`,
+    searchSnippet: row.searchSnippet,
   }));
   return [...library, ...projects, ...tasks, ...quests];
 }
 
+function HighlightedSearchText({
+  text,
+  query,
+}: {
+  text: string;
+  query: string;
+}) {
+  const match = query ? literalSearchMatch(query).exec(text) : null;
+  if (!match) return text;
+  return (
+    <>
+      {text.slice(0, match.index)}
+      <mark>{match[0]}</mark>
+      {text.slice(match.index + match[0].length)}
+    </>
+  );
+}
+
 function SearchResultRow({
   result,
+  query,
   onNavigate,
   selected,
 }: {
   result: SearchResult;
+  query: string;
   selected?: boolean;
   onNavigate: (row: string, element: HTMLAnchorElement) => void;
 }) {
   const content = (
     <>
       <span>
-        <b>{result.label}</b>
+        <b>
+          <HighlightedSearchText text={result.label} query={query} />
+        </b>
         <small>
           {result.meta}
           {result.updatedAt &&
             " · " + new Date(result.updatedAt).toLocaleDateString()}
         </small>
-        {result.source && <small>{result.source}</small>}
+        {result.source && result.source !== result.label && (
+          <small>
+            <HighlightedSearchText text={result.source} query={query} />
+          </small>
+        )}
+        {result.searchSnippet &&
+          !literalSearchMatch(query).test(result.label) && (
+            <small className="search-result-excerpt">
+              <HighlightedSearchText
+                text={result.searchSnippet}
+                query={query}
+              />
+            </small>
+          )}
         {result.tags?.length ? (
           <small className="search-result-tags">
             {result.tags.map((tag) => `#${tag}`).join("  ")}
@@ -869,10 +910,12 @@ function GallerySearchContent({
 
 function PeopleSearchResultRow({
   result,
+  query,
   includeContacts,
   onClose,
 }: {
   result: PeopleSearchResult;
+  query: string;
   includeContacts: boolean;
   onClose: () => void;
 }) {
@@ -883,8 +926,14 @@ function PeopleSearchResultRow({
       onClick={onClose}
     >
       <span>
-        <b>{result.displayName}</b>
-        {result.organization && <small>{result.organization}</small>}
+        <b>
+          <HighlightedSearchText text={result.displayName} query={query} />
+        </b>
+        {result.organization && (
+          <small>
+            <HighlightedSearchText text={result.organization} query={query} />
+          </small>
+        )}
         {includeContacts && result.contactChannels?.length ? (
           <small>
             {result.contactChannels
@@ -959,22 +1008,34 @@ function SearchDialog({
   const tagFilter = tag.trim();
   const workspaceOnly =
     filter === "project" || filter === "quest" || filter === "task";
-  const activeFilterLabels = [
+  const activeFilters = [
     filter !== "all"
-      ? `Type: ${
-          {
-            note: "Notes",
-            link: "Links",
-            review: "Review items",
-            project: "Projects",
-            quest: "Quests",
-            task: "Tasks",
-          }[filter]
-        }`
+      ? {
+          key: "type",
+          label: `Type: ${
+            {
+              note: "Notes",
+              link: "Links",
+              review: "Review items",
+              project: "Projects",
+              quest: "Quests",
+              task: "Tasks",
+            }[filter]
+          }`,
+          clear: () => setFilter("all"),
+        }
       : null,
-    tagFilter ? `Tag: ${tagFilter}` : null,
-    includeArchived ? "Include archived" : null,
-  ].filter((label): label is string => Boolean(label));
+    tagFilter
+      ? { key: "tag", label: `Tag: ${tagFilter}`, clear: () => setTag("") }
+      : null,
+    includeArchived
+      ? {
+          key: "archived",
+          label: "Include archived",
+          clear: () => setIncludeArchived(false),
+        }
+      : null,
+  ].filter((entry) => entry !== null);
   const hasCriteria = Boolean(
     term || tagFilter || (!gallery && filter === "review"),
   );
@@ -1366,7 +1427,42 @@ function SearchDialog({
       onClose={closeSearch}
       initialFocus="#search-input"
     >
-      <div className="search-form">
+      <div
+        className="search-form"
+        onKeyDown={(event) => {
+          if (
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.nativeEvent.isComposing ||
+            (event.key !== "ArrowDown" && event.key !== "ArrowUp")
+          )
+            return;
+          const current = event.target;
+          if (!(current instanceof HTMLElement)) return;
+          const input = scopeInput.current;
+          const rows = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>(
+              ".search-results .search-result",
+            ),
+          );
+          const index = rows.indexOf(current);
+          if (current !== input && index < 0) return;
+          const next =
+            current === input
+              ? event.key === "ArrowDown"
+                ? rows.at(0)
+                : rows.at(-1)
+              : event.key === "ArrowDown"
+                ? rows[index + 1]
+                : (rows[index - 1] ?? input);
+          if (next) {
+            event.preventDefault();
+            next.focus();
+          }
+        }}
+      >
         {gallery ? (
           <GallerySearchContent
             query={query}
@@ -1487,6 +1583,7 @@ function SearchDialog({
                         <PeopleSearchResultRow
                           key={result.id}
                           result={result}
+                          query={peopleQuery.trim()}
                           includeContacts={peopleIncludeContacts}
                           onClose={closeSearch}
                         />
@@ -1539,8 +1636,8 @@ function SearchDialog({
                   <summary>
                     Filters{" "}
                     <span aria-live="polite">
-                      {activeFilterLabels.length
-                        ? `${activeFilterLabels.length} active: ${activeFilterLabels.join(", ")}`
+                      {activeFilters.length
+                        ? `${activeFilters.length} active: ${activeFilters.map(({ label }) => label).join(", ")}`
                         : "No filters applied"}
                     </span>
                   </summary>
@@ -1604,6 +1701,29 @@ function SearchDialog({
                     </label>
                   </div>
                 </details>
+                {activeFilters.length > 0 && (
+                  <div
+                    className="search-filter-chips"
+                    role="group"
+                    aria-label="Active search filters"
+                  >
+                    {activeFilters.map(({ key, label, clear }) => (
+                      <button
+                        className="secondary-button"
+                        key={key}
+                        type="button"
+                        aria-label={`Remove filter ${label}`}
+                        onClick={() => {
+                          resetWorkspaceResults();
+                          clear();
+                          scopeInput.current?.focus();
+                        }}
+                      >
+                        {label} <X size={14} aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="search-results" aria-live="polite">
                   {isSearching ? (
                     <p className="muted search-empty">Searching…</p>
@@ -1634,6 +1754,7 @@ function SearchDialog({
                             <SearchResultRow
                               key={`${result.kind}-${result.id}`}
                               result={result}
+                              query={term}
                               selected={
                                 selectedRow === `${result.kind}-${result.id}`
                               }
@@ -1740,6 +1861,9 @@ export function AppChrome({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { openCapture, openSearch, openWorkshop } = useCamp();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [navigationCounts, setNavigationCounts] = useState<NavigationCounts>(
+    {},
+  );
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const closeMore = useCallback(() => {
     setMoreOpen(false);
@@ -1750,7 +1874,9 @@ export function AppChrome({ children }: { children: ReactNode }) {
     pathname === "/crew" ||
     pathname.startsWith("/crew/") ||
     pathname === "/prompts";
-  const moreActive = crewActive;
+  const reviewActive = pathname === "/movement/review";
+  const runsActive = pathname === "/runs" || pathname.startsWith("/runs/");
+  const moreActive = crewActive || reviewActive || runsActive;
   const section = navItems.find(({ href }) =>
     href === "/"
       ? pathname === "/"
@@ -1785,6 +1911,24 @@ export function AppChrome({ children }: { children: ReactNode }) {
       window.removeEventListener("popstate", closeForHistory);
     };
   }, [closeMore, moreOpen]);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const request = new AbortController();
+    void fetch("/api/navigation-counts", {
+      signal: request.signal,
+      cache: "no-store",
+    })
+      .then(async (response) => {
+        if (response.ok) {
+          const counts: NavigationCounts = await response.json();
+          if (!request.signal.aborted) setNavigationCounts(counts);
+        }
+      })
+      .catch(() => {
+        // The menu remains usable if optional workspace counts are unavailable.
+      });
+    return () => request.abort();
+  }, [moreOpen]);
   if (galleryRoute) return <>{children}</>;
   return (
     <div className="app-shell">
@@ -1830,6 +1974,9 @@ export function AppChrome({ children }: { children: ReactNode }) {
               id="more-desktop-destinations"
               mobile={false}
               crewActive={crewActive}
+              reviewActive={reviewActive}
+              runsActive={runsActive}
+              counts={navigationCounts}
               open={moreOpen}
               onClose={closeMore}
               onSearch={openSearch}
@@ -1909,6 +2056,9 @@ export function AppChrome({ children }: { children: ReactNode }) {
             id="more-mobile-destinations"
             mobile
             crewActive={crewActive}
+            reviewActive={reviewActive}
+            runsActive={runsActive}
+            counts={navigationCounts}
             open={moreOpen}
             onClose={closeMore}
             onSearch={openSearch}
@@ -1920,10 +2070,29 @@ export function AppChrome({ children }: { children: ReactNode }) {
   );
 }
 
+type NavigationCounts = { pendingReview?: number; runsAwaitingReview?: number };
+
+function NavigationCount({ count, label }: { count?: number; label: string }) {
+  if (!count) return null;
+  return (
+    <>
+      <span className="more-count" aria-hidden="true">
+        {count}
+      </span>
+      <span className="sr-only">
+        {count} {label}
+      </span>
+    </>
+  );
+}
+
 function MoreMenu({
   id,
   mobile,
   crewActive,
+  reviewActive,
+  runsActive,
+  counts,
   open,
   onClose,
   onSearch,
@@ -1932,6 +2101,9 @@ function MoreMenu({
   id: string;
   mobile?: boolean;
   crewActive: boolean;
+  reviewActive: boolean;
+  runsActive: boolean;
+  counts: NavigationCounts;
   open: boolean;
   onClose: () => void;
   onSearch: () => void;
@@ -1945,8 +2117,13 @@ function MoreMenu({
       role="group"
       aria-label="More destinations"
     >
-      <Link href="/movement/review" onClick={onClose}>
-        Review
+      <Link
+        href="/movement/review"
+        aria-current={reviewActive ? "page" : undefined}
+        onClick={onClose}
+      >
+        Review queue
+        <NavigationCount count={counts.pendingReview} label="pending" />
       </Link>
       <button
         type="button"
@@ -1963,6 +2140,17 @@ function MoreMenu({
         onClick={onClose}
       >
         Crew
+      </Link>
+      <Link
+        href="/runs"
+        aria-current={runsActive ? "page" : undefined}
+        onClick={onClose}
+      >
+        Runs
+        <NavigationCount
+          count={counts.runsAwaitingReview}
+          label="awaiting review"
+        />
       </Link>
       {!mobile && (
         <button

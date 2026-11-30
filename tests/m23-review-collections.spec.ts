@@ -250,6 +250,104 @@ test.describe("M23-03 manual review collections", () => {
       await sql.end();
     }
   });
+
+  test("adds several saved items with the response version from each add", async ({
+    page,
+    request,
+  }) => {
+    const sql = postgres(process.env.TEST_DATABASE_URL!, { max: 1 });
+    const itemIds: string[] = [];
+    let collectionId: string | undefined;
+    try {
+      const items: Item[] = [];
+      const fixtureSuffix = crypto.randomUUID().slice(0, 8);
+      for (const title of [
+        `M23 batch one ${fixtureSuffix}`,
+        `M23 batch two ${fixtureSuffix}`,
+      ]) {
+        const created = await request.post("/api/library", {
+          data: {
+            text: `${title} ${crypto.randomUUID()}`,
+            requestId: crypto.randomUUID(),
+          },
+        });
+        expect(created.status()).toBe(201);
+        const item = (await created.json()).item as Item;
+        itemIds.push(item.id);
+        const renamed = await request.patch(`/api/library/${item.id}`, {
+          data: {
+            version: item.version,
+            title,
+            context: "M23 multi-add fixture",
+          },
+        });
+        expect(renamed.status()).toBe(200);
+        items.push((await renamed.json()).item as Item);
+      }
+      const createdCollection = await request.post("/api/collections", {
+        data: { name: "M23 multi-add", requestId: crypto.randomUUID() },
+      });
+      expect(createdCollection.status()).toBe(200);
+      const initial = (await createdCollection.json()).collection as {
+        id: string;
+        version: number;
+      };
+      collectionId = initial.id;
+
+      const actionRequests: Record<string, unknown>[] = [];
+      page.on("request", (requestEvent) => {
+        if (
+          requestEvent.method() === "POST" &&
+          requestEvent.url().endsWith(`/api/collections/${initial.id}/actions`)
+        ) {
+          actionRequests.push(
+            requestEvent.postDataJSON() as Record<string, unknown>,
+          );
+        }
+      });
+      await page.goto("/collections");
+      const collectionRow = page.locator(".collection-index-list li").filter({
+        has: page.locator(`a[href="/collections/${initial.id}"]`),
+      });
+      await expect(
+        collectionRow.getByRole("link", { name: "Add first item" }),
+      ).toBeVisible();
+      await collectionRow.getByRole("link", { name: "Add first item" }).click();
+      await expect(
+        page.getByRole("heading", { name: "M23 multi-add" }),
+      ).toBeVisible();
+      await page.getByPlaceholder("Search saved items").fill(items[0].title);
+      await expect(
+        page.getByText(items[0].title, { exact: true }),
+      ).toBeVisible();
+      await page.getByPlaceholder("Search saved items").fill("");
+      const candidateInput = (title: string) =>
+        page
+          .locator("label.collection-candidate-option")
+          .filter({ hasText: title })
+          .locator("input");
+      await candidateInput(items[0].title).check();
+      await candidateInput(items[1].title).check();
+      await page.getByRole("button", { name: "Add selected (2)" }).click();
+      await expect(page.getByText("2 items", { exact: true })).toBeVisible();
+      await expect.poll(() => actionRequests.length).toBe(2);
+      expect(actionRequests[0]?.collectionVersion).toBe(initial.version);
+      expect(actionRequests[1]?.collectionVersion).toBe(initial.version + 1);
+      expect(actionRequests.map((payload) => payload.itemId)).toEqual(
+        expect.arrayContaining(items.map((item) => item.id)),
+      );
+    } finally {
+      if (collectionId) {
+        await sql`DELETE FROM review_collection_action_receipts WHERE collection_id=${collectionId}`;
+        await sql`DELETE FROM review_collection_members WHERE collection_id=${collectionId}`;
+        await sql`DELETE FROM review_collections WHERE id=${collectionId}`;
+      }
+      if (itemIds.length) {
+        await sql`UPDATE content_items SET status='archived' WHERE id = ANY(${sql.array(itemIds, 2950)}::uuid[])`;
+      }
+      await sql.end();
+    }
+  });
 });
 
 test("shows a retryable unavailable state on both collection routes without a database", async ({

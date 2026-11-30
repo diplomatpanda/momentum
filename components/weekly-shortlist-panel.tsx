@@ -40,6 +40,20 @@ function itemLabel(item: WeeklyWorkItem) {
   return "Review";
 }
 
+const weekDate = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+function formatWeekLabel(weekStart: string | undefined) {
+  if (!weekStart) return "…";
+  const start = new Date(`${weekStart}T00:00:00Z`);
+  const end = new Date(start);
+  end.setUTCDate(end.getUTCDate() + 6);
+  return `${weekDate.format(start)}–${weekDate.format(end)}`;
+}
+
 export function WeeklyShortlistPanel({
   tasks,
   onSaved,
@@ -58,6 +72,7 @@ export function WeeklyShortlistPanel({
   const draftRef = useRef<WorkRef[]>([]);
   const pristineRef = useRef<WorkRef[]>([]);
   const [selected, setSelected] = useState("");
+  const [search, setSearch] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [success, showSuccess] = useSuccessToast();
   const [loading, setLoading] = useState(true);
@@ -65,6 +80,8 @@ export function WeeklyShortlistPanel({
   const operation = useRef<"loading" | "saving" | null>(null);
   const loadedWeekStart = useRef<string | null>(null);
   const [reviewDraft, setReviewDraft] = useState(false);
+  const [draggedKey, setDraggedKey] = useState<string | null>(null);
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
 
   const applySaved = useCallback(
     (
@@ -267,6 +284,23 @@ export function WeeklyShortlistPanel({
     });
   }
 
+  function moveTo(item: WorkRef, target: WorkRef) {
+    updateDraft((current) => {
+      const fromIndex = current.findIndex(
+        (entry) => refKey(entry) === refKey(item),
+      );
+      const targetIndex = current.findIndex(
+        (entry) => refKey(entry) === refKey(target),
+      );
+      if (fromIndex < 0 || targetIndex < 0 || fromIndex === targetIndex)
+        return current;
+      const next = [...current];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(targetIndex, 0, moved);
+      return next;
+    });
+  }
+
   async function save() {
     if (!week || operation.current || reviewDraft) return;
     operation.current = "saving";
@@ -341,6 +375,13 @@ export function WeeklyShortlistPanel({
   const visibleSuggestions = suggestions.filter(
     (suggestion) => !draft.some((item) => refKey(item) === refKey(suggestion)),
   );
+  const searchTerm = search.trim().toLocaleLowerCase();
+  const filteredTasks = addable.filter((task) =>
+    task.title.toLocaleLowerCase().includes(searchTerm),
+  );
+  const filteredGroups = addableGroups.filter((group) =>
+    group.title.toLocaleLowerCase().includes(searchTerm),
+  );
 
   return (
     <section
@@ -352,7 +393,8 @@ export function WeeklyShortlistPanel({
           <p className="eyebrow">This week</p>
           <h2 id="weekly-shortlist-heading">Weekly list</h2>
           <p className="workspace-subtitle">
-            Your chosen order for the week of {week?.weekStart ?? "…"}.
+            Your chosen order for the week of {formatWeekLabel(week?.weekStart)}
+            .
           </p>
         </div>
       </div>
@@ -374,6 +416,7 @@ export function WeeklyShortlistPanel({
         >
           {saving ? "Saving…" : "Save list"}
         </button>
+        {dirty && <span className="workspace-form-note">Unsaved changes</span>}
       </div>
       {notice && (
         <p className="workspace-notice" role="alert">
@@ -496,6 +539,13 @@ export function WeeklyShortlistPanel({
           )}
           <div className="weekly-shortlist-add">
             <label htmlFor="weekly-work-add">Add work</label>
+            <input
+              aria-label="Search tasks and quests"
+              placeholder="Search tasks and quests"
+              value={search}
+              disabled={loading || saving}
+              onChange={(event) => setSearch(event.target.value)}
+            />
             <select
               id="weekly-work-add"
               value={selected}
@@ -503,12 +553,12 @@ export function WeeklyShortlistPanel({
               onChange={(event) => setSelected(event.target.value)}
             >
               <option value="">Choose a task or quest</option>
-              {addable.map((task) => (
+              {filteredTasks.map((task) => (
                 <option key={"task:" + task.id} value={"task:" + task.id}>
                   {task.title}
                 </option>
               ))}
-              {addableGroups.map((group) => (
+              {filteredGroups.map((group) => (
                 <option key={"quest:" + group.id} value={"quest:" + group.id}>
                   {group.title}
                 </option>
@@ -526,6 +576,11 @@ export function WeeklyShortlistPanel({
             >
               Add
             </button>
+            {searchTerm && (
+              <span className="workspace-form-note" role="status">
+                {filteredTasks.length + filteredGroups.length} matches
+              </span>
+            )}
           </div>
           {!draft.length ? (
             <p>No work selected yet.</p>
@@ -534,7 +589,39 @@ export function WeeklyShortlistPanel({
               {draft.map((ref, index) => {
                 const item = itemFor(ref);
                 return (
-                  <li key={refKey(ref)} className="weekly-shortlist-item">
+                  <li
+                    key={refKey(ref)}
+                    className={`weekly-shortlist-item${dragOverKey === refKey(ref) ? " weekly-shortlist-drag-over" : ""}`}
+                    draggable={!saving}
+                    onDragStart={(event) => {
+                      setDraggedKey(refKey(ref));
+                      event.dataTransfer.effectAllowed = "move";
+                      event.dataTransfer.setData("text/plain", refKey(ref));
+                    }}
+                    onDragOver={(event) => {
+                      if (!draggedKey || draggedKey === refKey(ref)) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = "move";
+                      setDragOverKey(refKey(ref));
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      const source =
+                        draggedKey ?? event.dataTransfer.getData("text/plain");
+                      if (source) {
+                        const sourceRef = draft.find(
+                          (entry) => refKey(entry) === source,
+                        );
+                        if (sourceRef) moveTo(sourceRef, ref);
+                      }
+                      setDraggedKey(null);
+                      setDragOverKey(null);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedKey(null);
+                      setDragOverKey(null);
+                    }}
+                  >
                     <div className="weekly-shortlist-copy">
                       <Link href={itemHref(item)}>
                         <strong>{item.title}</strong>

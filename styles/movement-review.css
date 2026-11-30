@@ -179,6 +179,11 @@
   white-space: nowrap;
 }
 
+.movement-review-retention-note {
+  display: block;
+  margin: 0;
+}
+
 .movement-review-pagination-rail {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

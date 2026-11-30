@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { libraryUnavailable } from "../../../../lib/db/http";
 import {
+  countLibraryCards,
   listLibraryCardRows,
   type ContentItemStatusFilter,
   type LibraryCardPosition,
@@ -11,6 +12,7 @@ import type {
 } from "../../../../lib/library-cards";
 import type { LibraryContentKind } from "../../../../lib/library-kinds";
 import { readableLibraryExcerpt } from "../../../../lib/library-text";
+import { searchExcerpt } from "../../../../lib/search-excerpt";
 import { normalizeTags, TagValidationError } from "../../../../lib/tags";
 import {
   isLibraryNoteSubtype,
@@ -47,6 +49,7 @@ function cursorPosition(
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const query = (params.get("q") ?? "").trim();
+  const requestedSort = params.get("sort") ?? "relevance";
   const requestedStatus = params.get("status") ?? "active";
   const requestedKind = params.get("kind");
   const requestedSubtypes = params
@@ -65,6 +68,11 @@ export async function GET(request: Request) {
       { status: 400 },
     );
   const statusFilter = requestedStatus as ContentItemStatusFilter;
+  if (requestedSort !== "relevance" && requestedSort !== "recent")
+    return Response.json(
+      { error: "Choose relevance or recently edited sorting." },
+      { status: 400 },
+    );
   const kind = requestedKind === null ? undefined : kinds.get(requestedKind);
   if (requestedKind !== null && !kind)
     return Response.json(
@@ -91,7 +99,16 @@ export async function GET(request: Request) {
         { status: 400 },
       );
     const key = createHash("sha256")
-      .update(JSON.stringify([query, statusFilter, kind, tag, subtype]))
+      .update(
+        JSON.stringify([
+          query,
+          statusFilter,
+          kind,
+          tag,
+          subtype,
+          requestedSort,
+        ]),
+      )
       .digest("base64url");
     const cursor = params.get("cursor");
     const after = cursor === null ? undefined : cursorPosition(cursor, key);
@@ -101,10 +118,18 @@ export async function GET(request: Request) {
         { status: 400 },
       );
 
-    const rows = await listLibraryCardRows(
-      { query, kind, statusFilter, tag, subtype: subtype ?? undefined },
-      after,
-    );
+    const filters = {
+      query,
+      kind,
+      statusFilter,
+      tag,
+      sort: requestedSort,
+      subtype: subtype ?? undefined,
+    } as const;
+    const [rows, total] = await Promise.all([
+      listLibraryCardRows(filters, after),
+      after ? undefined : countLibraryCards(filters),
+    ]);
     const page = rows.slice(0, 25);
     const last = rows.length > page.length ? page.at(-1) : undefined;
     const response: LibraryCardPage = {
@@ -115,7 +140,10 @@ export async function GET(request: Request) {
           kind,
           status,
           updatedAt,
+          archivedAt,
+          version,
           body,
+          searchBody,
           tags,
           source,
           noteSubtype,
@@ -125,7 +153,16 @@ export async function GET(request: Request) {
           kind: kind as LibraryContentKind,
           status: status as "active" | "archived",
           updatedAt: updatedAt.toISOString(),
+          archivedAt: archivedAt ? archivedAt.toISOString() : null,
+          version,
           excerpt: readableLibraryExcerpt(body, 360),
+          ...(query
+            ? {
+                searchSnippet:
+                  searchExcerpt(searchBody, query) ??
+                  searchExcerpt(body, query),
+              }
+            : {}),
           tags,
           noteSubtype: noteSubtype as LibraryCard["noteSubtype"],
           noteSubtypes: libraryNoteSubtypes(kind, tags),
@@ -142,6 +179,7 @@ export async function GET(request: Request) {
             }),
           ).toString("base64url")
         : null,
+      total,
     };
     return Response.json(response, {
       headers: { "Cache-Control": "no-store" },

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Dialog, requestId } from "./camp";
@@ -70,6 +71,23 @@ export function useWorkspaceWrite() {
   return { save, error, pending };
 }
 
+export type WorkspaceFormReceipt = {
+  message: string;
+  href?: string;
+  linkLabel?: string;
+};
+
+const repeatSelections = [
+  "type",
+  "parent",
+  "projectId",
+  "areaId",
+  "parentProjectId",
+  "questGroupId",
+];
+const firstWritingField =
+  ".workspace-form :is(input:not([type]), input[type='text'], textarea):not([data-repeat-skip-focus])";
+
 export function WorkspaceForm({
   title,
   opener,
@@ -78,6 +96,9 @@ export function WorkspaceForm({
   children,
   submitLabel,
   submitDisabled = false,
+  repeatable = false,
+  initialFocus,
+  onSingleCreated,
   onSubmit,
 }: {
   title: string;
@@ -87,9 +108,17 @@ export function WorkspaceForm({
   children: ReactNode;
   submitLabel: string;
   submitDisabled?: boolean;
-  onSubmit: (fields: FormData, operationId: string) => Promise<void>;
+  repeatable?: boolean;
+  initialFocus?: string;
+  onSingleCreated?: (receipt: WorkspaceFormReceipt) => void;
+  onSubmit: (
+    fields: FormData,
+    operationId: string,
+  ) => Promise<void | WorkspaceFormReceipt>;
 }) {
   const { save, pending, error } = useWorkspaceWrite();
+  const [multiple, setMultiple] = useState(false);
+  const [receipt, setReceipt] = useState<WorkspaceFormReceipt | null>(null);
   const operation = useRef<{ input: string; id: string } | null>(null);
   const saving = useRef(false);
   const close = useCallback(() => {
@@ -100,14 +129,20 @@ export function WorkspaceForm({
       title={title}
       opener={opener}
       onClose={close}
-      initialFocus=".workspace-form :is(input, select, textarea)"
+      initialFocus={
+        initialFocus ??
+        (repeatable
+          ? firstWritingField
+          : ".workspace-form :is(input, select, textarea)")
+      }
     >
       <form
         className="workspace-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (submitDisabled) return;
-          const fields = new FormData(event.currentTarget);
+          if (submitDisabled || saving.current) return;
+          const form = event.currentTarget;
+          const fields = new FormData(form);
           const input = JSON.stringify([...fields]);
           if (!operation.current || operation.current.input !== input) {
             operation.current = { input, id: requestId() };
@@ -116,8 +151,21 @@ export function WorkspaceForm({
           void save(async () => {
             saving.current = true;
             try {
-              await onSubmit(fields, id);
-              onClose();
+              const next = await onSubmit(fields, id);
+              operation.current = null;
+              if (repeatable && multiple) {
+                form.reset();
+                for (const name of repeatSelections) {
+                  const control = form.elements.namedItem(name);
+                  if (control instanceof HTMLSelectElement)
+                    control.value = String(fields.get(name) ?? "");
+                }
+                setReceipt(next ?? { message: "Created. Ready for another." });
+                form.querySelector<HTMLElement>(firstWritingField)?.focus();
+              } else {
+                onClose();
+                if (next) onSingleCreated?.(next);
+              }
             } finally {
               saving.current = false;
             }
@@ -125,10 +173,31 @@ export function WorkspaceForm({
         }}
       >
         {children}
+        {receipt && (
+          <div className="workspace-notice" role="status">
+            <span>{receipt.message}</span>{" "}
+            {receipt.href && (
+              <Link href={receipt.href} onClick={close}>
+                {receipt.linkLabel ?? "Open created item"}
+              </Link>
+            )}
+          </div>
+        )}
         {error && (
           <p className="workspace-notice" role="alert">
             {error}
           </p>
+        )}
+        {repeatable && (
+          <label className="repeat-create-toggle">
+            <input
+              type="checkbox"
+              checked={multiple}
+              disabled={pending}
+              onChange={(event) => setMultiple(event.target.checked)}
+            />
+            Create multiple
+          </label>
         )}
         <div className="dialog-actions">
           <button

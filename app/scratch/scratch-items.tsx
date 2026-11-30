@@ -19,7 +19,11 @@ const actions = {
   delete: "Delete",
 } as const;
 type Action = keyof typeof actions;
-type Receipt = { action: Action; id: string };
+type Receipt = {
+  action: Action;
+  id: string;
+  archivedVersion?: number;
+};
 
 function destination({ action, id }: Receipt) {
   const key = encodeURIComponent(id);
@@ -33,11 +37,24 @@ export function ScratchItems({ items }: { items: ScratchItem[] }) {
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [removed, setRemoved] = useState<Record<string, number>>({});
+  const [versions, setVersions] = useState<Record<string, number>>({});
   const [latest, setLatest] = useState<Receipt | null>(null);
+  const [query, setQuery] = useState("");
   const link = useRef<HTMLAnchorElement>(null);
   const removedFocus = useRef<HTMLElement | null>(null);
 
-  const visible = items.filter((item) => removed[item.id] !== item.version);
+  const currentItems = items.map((item) => ({
+    ...item,
+    version: versions[item.id] ?? item.version,
+  }));
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const visible = currentItems.filter((item) => {
+    if (removed[item.id] === item.version) return false;
+    if (!normalizedQuery) return true;
+    return `${item.title}\n${item.context ?? ""}`
+      .toLocaleLowerCase()
+      .includes(normalizedQuery);
+  });
 
   useLayoutEffect(() => {
     if (removedFocus.current && document.activeElement === document.body)
@@ -77,8 +94,14 @@ export function ScratchItems({ items }: { items: ScratchItem[] }) {
 
       if (control.closest("li")?.contains(document.activeElement))
         removedFocus.current = control;
-      setRemoved((current) => ({ ...current, [item.id]: item.version }));
-      setLatest({ action, id });
+      const archivedVersion = deleting ? result?.item?.version : undefined;
+      if (typeof archivedVersion === "number")
+        setVersions((current) => ({ ...current, [item.id]: archivedVersion }));
+      setRemoved((current) => ({
+        ...current,
+        [item.id]: archivedVersion ?? item.version,
+      }));
+      setLatest({ action, id, archivedVersion });
       notifyLibraryCardsChanged();
     } catch (failure) {
       setErrors((current) => ({
@@ -98,8 +121,65 @@ export function ScratchItems({ items }: { items: ScratchItem[] }) {
     }
   }
 
+  async function undoDelete() {
+    if (
+      !latest ||
+      latest.action !== "delete" ||
+      latest.archivedVersion === undefined
+    )
+      return;
+    try {
+      const response = await fetch(`/api/library/${latest.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          version: latest.archivedVersion,
+          status: "active",
+        }),
+      });
+      const result = await response.json().catch(() => null);
+      const restored = result?.item;
+      if (!response.ok || typeof restored?.id !== "string")
+        throw new Error(
+          result?.error || "Could not restore this Scratch item.",
+        );
+      setVersions((current) => ({
+        ...current,
+        [restored.id]: restored.version,
+      }));
+      setRemoved((current) => {
+        const next = { ...current };
+        delete next[restored.id];
+        return next;
+      });
+      setLatest(null);
+      notifyLibraryCardsChanged();
+    } catch (failure) {
+      setErrors((current) => ({
+        ...current,
+        [latest.id]:
+          failure instanceof Error
+            ? failure.message
+            : "Could not restore this Scratch item. Try again.",
+      }));
+    }
+  }
+
   return (
     <section className={styles.scratch} aria-label="Scratch items">
+      <label className={styles.search}>
+        <span>Search Scratch</span>
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          placeholder="Search titles and context"
+        />
+      </label>
+      <p className={styles.count} aria-live="polite">
+        {visible.length} {visible.length === 1 ? "item" : "items"}
+        {normalizedQuery ? ` matching “${query.trim()}”` : ""}
+      </p>
       <div role="status" className={latest ? styles.receipt : undefined}>
         {latest && (
           <>
@@ -112,6 +192,15 @@ export function ScratchItems({ items }: { items: ScratchItem[] }) {
               Open{" "}
               {latest.action === "delete" ? "archived item" : latest.action}
             </Link>
+            {latest.action === "delete" && (
+              <button
+                type="button"
+                className="toast-undo"
+                onClick={() => void undoDelete()}
+              >
+                Undo
+              </button>
+            )}
           </>
         )}
       </div>

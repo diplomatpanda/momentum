@@ -762,6 +762,10 @@ test.describe("M3 simulation workflow", () => {
         },
         { body: submissions[0].body, status: 200 },
       ]);
+      const technicalDetails = page
+        .locator("summary")
+        .filter({ hasText: "Technical details" });
+      await technicalDetails.click();
       await page.getByText("Confirmed preflight", { exact: true }).click();
       await expect(
         page.getByText("Companion instructions", { exact: true }),

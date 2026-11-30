@@ -70,6 +70,25 @@
 .search-result-tags {
   color: #d8b7e9;
 }
+.search-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.search-filter-chips button {
+  display: inline-flex;
+  gap: 6px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.search-result mark {
+  color: #f7e7ff;
+  background: #554266;
+  border-radius: 3px;
+}
+.search-result-excerpt {
+  white-space: pre-line;
+}
 
 .search-error {
   display: flex;

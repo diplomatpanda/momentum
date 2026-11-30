@@ -81,7 +81,10 @@ test("finds an older link after returning to a capped search", async ({
     await field.fill(key);
     await dialog.getByLabel("Type", { exact: true }).selectOption("link");
     await dialog.getByLabel("Tag", { exact: true }).fill(key);
-    await dialog.getByLabel("Include archived").check();
+    const archivedFilter = dialog.getByRole("checkbox", {
+      name: "Include archived",
+    });
+    await archivedFilter.check();
     const group = dialog.getByRole("region", { name: "Library", exact: true });
     const all = dialog.getByRole("button", { name: "All Library matches" });
     await expect(all).toBeVisible();
@@ -96,7 +99,7 @@ test("finds an older link after returning to a capped search", async ({
       "link",
     );
     await expect(dialog.getByLabel("Tag", { exact: true })).toHaveValue(key);
-    await expect(dialog.getByLabel("Include archived")).toBeChecked();
+    await expect(archivedFilter).toBeChecked();
     await expect(
       dialog.locator("details.search-filters-disclosure"),
     ).toHaveAttribute("open", "");
@@ -170,8 +173,14 @@ test("finds an older link after returning to a capped search", async ({
       .getByLabel("Title")
       .fill(`Compare mounting options ${key}`);
     await conversion.getByRole("button", { name: "Create task" }).click();
-    await expect(page).toHaveURL(/\/tasks\/[a-f0-9-]+$/);
-    const taskPath = new URL(page.url()).pathname;
+    await expect(page).toHaveURL(new RegExp(`/library/${old}$`));
+    const taskPath = await page
+      .getByRole("status")
+      .filter({ hasText: "Task created" })
+      .getByRole("link", { name: "Open task" })
+      .getAttribute("href");
+    if (!taskPath) throw new Error("Created task link was not rendered.");
+    expect(taskPath).toMatch(/^\/tasks\/[a-f0-9-]+$/);
     await page.goto(`/library/${old}`);
     const link = page.getByRole("link", {
       name: `Compare mounting options ${key}`,

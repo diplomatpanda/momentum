@@ -92,6 +92,9 @@ export function MovementReviewWorkspace({
   const [items, setItems] = useState<MovementReviewItem[]>([]);
   const [index, setIndex] = useState(0);
   const [lane, setLane] = useState<ReviewLane>("pending");
+  const [laneCounts, setLaneCounts] = useState<
+    Partial<Record<ReviewLane, number>>
+  >({});
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
   const [conversionTarget, setConversionTarget] = useState<{
@@ -118,7 +121,13 @@ export function MovementReviewWorkspace({
   const [applying, setApplying] = useState(false);
   const actionInFlight = useRef(false);
   const reviewItemHeadingRef = useRef<HTMLHeadingElement>(null);
-  const initialSelectionRef = useRef(initialItemId);
+  const initialSelectionRef = useRef(
+    initialItemId ??
+      (typeof window !== "undefined"
+        ? (window.sessionStorage.getItem("momentum:movement-review-current") ??
+          undefined)
+        : undefined),
+  );
   const listRequestRef = useRef(0);
   const currentItemRef = useRef<string | undefined>(undefined);
   const headingFocusId = useRef<string | null>(null);
@@ -136,9 +145,11 @@ export function MovementReviewWorkspace({
         | {
             items?: MovementReviewItem[];
             item?: MovementReviewItem | null;
+            counts?: Partial<Record<ReviewLane, number>>;
           }
         | MovementReviewItem[]
       >(`/api/movement/review?${query.toString()}`);
+      if (requestNumber !== listRequestRef.current) return;
       const loaded = Array.isArray(body)
         ? body
         : [...(body.items ?? []), ...(body.item ? [body.item] : [])].filter(
@@ -146,11 +157,16 @@ export function MovementReviewWorkspace({
               all.findIndex((candidate) => candidate.id === entry.id) ===
               entryIndex,
           );
+      if (!Array.isArray(body) && body.counts) {
+        setLaneCounts((current) => ({ ...current, ...body.counts }));
+      }
+      if (Array.isArray(body)) {
+        setLaneCounts((current) => ({ ...current, [lane]: loaded.length }));
+      }
       const requested = requestedId
         ? (loaded.find((entry) => entry.id === requestedId) ??
           loaded.find((entry) => entry.contentItemId === requestedId))
         : undefined;
-      if (requestNumber !== listRequestRef.current) return;
       // Keep the server's collection order. A deep link chooses the selected
       // row in that order instead of moving it to the front, which keeps
       // position and neighboring cards stable across reloads and Back.
@@ -172,6 +188,11 @@ export function MovementReviewWorkspace({
       setIndex(selectedIndex >= 0 ? selectedIndex : 0);
     } catch (cause) {
       if (requestNumber !== listRequestRef.current) return;
+      if (requestedId) {
+        initialSelectionRef.current = undefined;
+        setLane("pending");
+        return;
+      }
       setItems([]);
       setUnavailable(true);
       setError(
@@ -195,6 +216,14 @@ export function MovementReviewWorkspace({
 
   useEffect(() => {
     if (!currentId) return;
+    try {
+      window.sessionStorage.setItem(
+        "momentum:movement-review-current",
+        currentId,
+      );
+    } catch {
+      // Review remains addressable through the URL when storage is unavailable.
+    }
     const url = new URL(window.location.href);
     if (url.searchParams.get("item") === currentId) return;
     // Keep direct links addressable when moving through the queue. Replacing
@@ -426,6 +455,11 @@ export function MovementReviewWorkspace({
             type="button"
             className={value === lane ? "is-active" : undefined}
             aria-current={value === lane ? "page" : undefined}
+            aria-describedby={
+              laneCounts[value] === undefined
+                ? undefined
+                : `review-lane-count-${value}`
+            }
             disabled={applying}
             onClick={() => {
               setLane(value);
@@ -435,6 +469,12 @@ export function MovementReviewWorkspace({
             }}
           >
             {laneLabels[value]}
+            {laneCounts[value] !== undefined && (
+              <span id={`review-lane-count-${value}`} aria-hidden="true">
+                {" "}
+                ({laneCounts[value]})
+              </span>
+            )}
           </button>
         ))}
       </nav>
@@ -643,14 +683,16 @@ export function MovementReviewWorkspace({
                     </>
                   )}
                   {lane !== "deleted" && (
-                    <button
-                      type="button"
-                      className="quiet-button"
-                      disabled={applying}
-                      onClick={() => void apply("archive")}
-                    >
-                      Delete
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="quiet-button"
+                        disabled={applying}
+                        onClick={() => void apply("archive")}
+                      >
+                        Archive
+                      </button>
+                    </>
                   )}
                   {lane === "deleted" && (
                     <button
@@ -676,6 +718,11 @@ export function MovementReviewWorkspace({
                 </>
               )}
             </div>
+            {lane !== "deleted" && (
+              <span className="form-note movement-review-retention-note">
+                Archived items can be restored for 30 days.
+              </span>
+            )}
             <div className="movement-review-pagination-rail">
               <div className="movement-review-progress" aria-live="polite">
                 <span id="review-item-position">{positionLabel}</span>

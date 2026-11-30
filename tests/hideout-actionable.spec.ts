@@ -530,6 +530,9 @@ test("confirms a Crew assignment without leaving Hideout", async ({
 
     await refreshHeartbeat();
     await dialog.getByRole("button", { name: "Start", exact: true }).click();
+    await expect(page.locator(".simulation-success-note")).toHaveText(
+      "Started with Release verifier.",
+    );
     const progress = page.getByRole("button", {
       name: new RegExp(`Queued.*${title}`),
     });
@@ -552,4 +555,45 @@ test("confirms a Crew assignment without leaving Hideout", async ({
     await sql`DELETE FROM agents WHERE id=${agentId}`;
     await sql.end();
   }
+});
+
+test("supports version-checked undo from the Hideout completion notice", async ({
+  page,
+  request,
+}) => {
+  const title = `Undoable Hideout task ${crypto.randomUUID().slice(0, 8)}`;
+  const created = await request.post("/api/tasks", {
+    data: {
+      requestId: crypto.randomUUID(),
+      title,
+      addToThisWeek: true,
+    },
+  });
+  expect(created.status()).toBe(201);
+  const task = (await created.json()).task as { id: string; version: number };
+
+  await page.goto("/");
+  const card = page.locator(".hideout-card-task").filter({ hasText: title });
+  await expect(card).toBeVisible();
+  await card.getByRole("button", { name: `Mark ${title} done` }).click();
+  const thisWeek = page.getByRole("region", { name: "This week", exact: true });
+  await expect(thisWeek.getByRole("status")).toContainText(
+    `Marked “${title}” complete.`,
+  );
+
+  const staleUndo = await request.patch(`/api/tasks/${task.id}`, {
+    data: { version: task.version, status: "ready" },
+  });
+  expect(staleUndo.status()).toBe(409);
+
+  await thisWeek
+    .getByRole("status")
+    .getByRole("button", { name: "Undo" })
+    .click();
+  await expect(
+    page.getByText(`Restored “${title}”.`, { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: `Mark ${title} done` }),
+  ).toBeVisible();
 });

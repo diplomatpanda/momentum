@@ -526,12 +526,22 @@ export function CrewScreen({
 type LibraryTab =
   "Discover" | "Browse" | "Notes" | "Review" | "Archived" | "People";
 
+function librarySourceDomain(source?: string) {
+  if (!source) return "";
+  try {
+    return new URL(source).hostname;
+  } catch {
+    return "";
+  }
+}
+
 export function LibraryScreen({
   onOpenItem,
   onOpenLibraryCard,
   onCapture,
   captures = [],
   cards = [],
+  cardsTotal,
   capturesLoading = false,
   capturesError = null,
   onRetry,
@@ -549,12 +559,17 @@ export function LibraryScreen({
   discoverContent,
   peopleContent,
   libraryFilterControls,
+  reviewPendingCount,
+  reviewResumeId,
+  onRestoreLibraryCard,
+  restoreLibraryCardPending = false,
 }: {
   onOpenItem?: (item: LibraryItem) => void;
   onOpenLibraryCard?: (item: LibraryCard) => void;
   onCapture?: () => void;
   captures?: Capture[];
   cards?: LibraryCard[];
+  cardsTotal?: number;
   archived?: Capture[];
   savedTab?: LibraryTab;
   onTabChange?: (value: LibraryTab) => void;
@@ -562,6 +577,10 @@ export function LibraryScreen({
   discoverContent?: ReactNode;
   peopleContent?: ReactNode;
   libraryFilterControls?: ReactNode;
+  reviewPendingCount?: number | null;
+  reviewResumeId?: string | null;
+  onRestoreLibraryCard?: (card: LibraryCard) => void;
+  restoreLibraryCardPending?: boolean;
   capturesLoading?: boolean;
   capturesError?: string | null;
   onRetry?: () => void;
@@ -660,6 +679,15 @@ export function LibraryScreen({
       />
       {tabList}
       {libraryFilterControls}
+      {showingCards && !cardsLoading && !cardsError && (
+        <p className="library-result-count" role="status">
+          {cardsTotal !== undefined
+            ? `${cardsTotal} saved item${cardsTotal === 1 ? "" : "s"}`
+            : cards.length === 0
+              ? "No matching saved items"
+              : `${cards.length}${cardsHasMore ? "+" : ""} saved item${cards.length === 1 ? "" : "s"} shown`}
+        </p>
+      )}
       {realOnly && (
         <details className="library-more">
           <summary>More in Library</summary>
@@ -745,12 +773,30 @@ export function LibraryScreen({
           {tab === "Review" && (
             <div className="library-review-queue">
               <div>
-                <strong>Review items</strong>
+                <strong>
+                  Review items
+                  {reviewPendingCount !== null &&
+                    reviewPendingCount !== undefined &&
+                    ` (${reviewPendingCount} pending)`}
+                </strong>
                 <span>Work through one saved item at a time.</span>
               </div>
-              <Link className="secondary-button" href="/movement/review">
-                Start reviewing
-              </Link>
+              {reviewPendingCount === 0 ? (
+                <Link className="secondary-button" href="/scratch">
+                  Open Scratch
+                </Link>
+              ) : (
+                <Link
+                  className="secondary-button"
+                  href={
+                    reviewResumeId
+                      ? `/movement/review?item=${encodeURIComponent(reviewResumeId)}`
+                      : "/movement/review"
+                  }
+                >
+                  {reviewResumeId ? "Resume review" : "Start reviewing"}
+                </Link>
+              )}
             </div>
           )}
           {fixtureItems.map((item) => (
@@ -846,36 +892,65 @@ export function LibraryScreen({
             );
           })}
           {showingCards &&
-            cards.map((card) => (
-              <Link
-                className="library-card"
-                href={`/library/${encodeURIComponent(card.id)}`}
-                key={card.id}
-                data-library-card-id={card.id}
-                onClick={() => onOpenLibraryCard?.(card)}
-              >
-                <div
-                  className={`library-art library-art-${card.kind.toLowerCase()}`}
-                >
-                  <CampIcon name={card.kind === "Note" ? "library" : "spark"} />
-                </div>
-                <div className="library-card-body">
-                  <span className="item-kind">
-                    {card.kind === "Review"
-                      ? "Review item"
-                      : `Saved ${card.kind.toLowerCase()}`}
-                    {card.source ? ` Â· ${card.source}` : ""}
-                  </span>
-                  <h2>{card.title}</h2>
-                  <p>{readableLibraryExcerpt(card.excerpt, 360)}</p>
-                  {card.tags.length ? (
-                    <span className="item-project">
-                      {card.tags.map((tag) => `#${tag}`).join(" ")}
-                    </span>
-                  ) : null}
-                </div>
-              </Link>
-            ))}
+            cards.map((card) => {
+              const domain = librarySourceDomain(card.source);
+              const excerpt =
+                card.searchSnippet ?? readableLibraryExcerpt(card.excerpt, 360);
+              return (
+                <article className="library-card-row" key={card.id}>
+                  <Link
+                    className="library-card library-card-compact"
+                    href={`/library/${encodeURIComponent(card.id)}`}
+                    data-library-card-id={card.id}
+                    onClick={() => onOpenLibraryCard?.(card)}
+                  >
+                    <div className="library-card-body">
+                      <span className="item-kind">
+                        {card.kind === "Review"
+                          ? "Review item"
+                          : `Saved ${card.kind.toLowerCase()}`}
+                        {domain && !card.title.includes(domain)
+                          ? ` · ${domain}`
+                          : ""}
+                      </span>
+                      <h2>{card.title}</h2>
+                      {excerpt &&
+                        excerpt !== card.title &&
+                        excerpt !== card.source && <p>{excerpt}</p>}
+                      {card.status === "archived" && (
+                        <time
+                          className="item-kind"
+                          dateTime={card.archivedAt ?? card.updatedAt}
+                        >
+                          Archived{" "}
+                          {new Date(
+                            card.archivedAt ?? card.updatedAt,
+                          ).toLocaleDateString()}
+                        </time>
+                      )}
+                      {card.tags.length > 0 && (
+                        <span className="item-project">
+                          {card.tags.map((tag) => `#${tag}`).join(" ")}
+                        </span>
+                      )}
+                    </div>
+                  </Link>
+                  {card.status === "archived" &&
+                    card.version !== undefined &&
+                    onRestoreLibraryCard && (
+                      <button
+                        className="secondary-button library-restore-row"
+                        type="button"
+                        aria-label={`Restore ${card.title}`}
+                        disabled={restoreLibraryCardPending}
+                        onClick={() => onRestoreLibraryCard(card)}
+                      >
+                        Restore
+                      </button>
+                    )}
+                </article>
+              );
+            })}
         </div>
       )}
       {showingCards && cardsLoadMoreError && (
@@ -903,6 +978,8 @@ export function LibraryScreen({
         !cardsLoading &&
         !cardsError &&
         tab !== "People" &&
+        tab !== "Review" &&
+        tab !== "Discover" &&
         (!realOnly || (!sessionCaptures.length && !cards.length)) && (
           <div className="empty-note">
             <strong>

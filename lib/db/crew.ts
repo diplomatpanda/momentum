@@ -135,7 +135,9 @@ export async function getCompanionHarnessChoices() {
 export async function updateAgentSettings(
   id: string,
   input: { version: number } & (
-    { enabled: boolean } | { defaultHarnessId: string }
+    | { enabled: boolean }
+    | { defaultHarnessId: string }
+    | { instructions: string }
   ),
 ) {
   const { sql } = getDb();
@@ -152,9 +154,12 @@ export async function updateAgentSettings(
       "defaultHarnessId" in input
         ? input.defaultHarnessId
         : currentAgent.defaultHarnessId;
+    const instructions =
+      "instructions" in input ? input.instructions : currentAgent.instructions;
     if (
       currentAgent.enabled === enabled &&
-      currentAgent.defaultHarnessId === defaultHarnessId
+      currentAgent.defaultHarnessId === defaultHarnessId &&
+      currentAgent.instructions === instructions
     )
       return { conflict: false as const, agent: currentAgent };
     if (currentAgent.enabled && !enabled && currentAgent.currentRun)
@@ -165,6 +170,7 @@ export async function updateAgentSettings(
     const rows = await tx`
       UPDATE agents
       SET enabled = ${enabled}, default_harness_id = ${defaultHarnessId},
+          instructions = ${instructions},
           updated_at = ${new Date().toISOString()}, version = version + 1
       WHERE id = ${id} AND version = ${input.version}
       RETURNING *

@@ -10,7 +10,11 @@ export type LibraryCard = {
   noteSubtypes?: LibraryNoteSubtype[];
   status: "active" | "archived";
   updatedAt: string;
+  archivedAt?: string | null;
+  version?: number;
   excerpt: string;
+  /** A bounded match-centered excerpt when a text query is active. */
+  searchSnippet?: string;
   tags: string[];
   source?: string;
 };
@@ -18,6 +22,7 @@ export type LibraryCard = {
 export type LibraryCardsResponse = {
   items: LibraryCard[];
   nextCursor: string | null;
+  total?: number;
 };
 
 export type LibraryCardPage = LibraryCardsResponse;
@@ -28,6 +33,7 @@ export type LibraryCardsFilter = {
   subtype?: LibraryNoteSubtype | LibraryNoteSubtype[];
   status?: "active" | "archived" | "all";
   tag?: string;
+  sort?: "relevance" | "recent";
   cursor?: string;
 };
 
@@ -43,6 +49,7 @@ export function libraryCardsQuery(filter: LibraryCardsFilter) {
   }
   if (filter.status) params.set("status", filter.status);
   if (filter.tag) params.set("tag", filter.tag);
+  if (filter.sort) params.set("sort", filter.sort);
   if (filter.cursor) params.set("cursor", filter.cursor);
   return params.toString();
 }
@@ -77,6 +84,7 @@ export async function readLibraryCards(
   return {
     items: payload.items as LibraryCard[],
     nextCursor: payload.nextCursor ?? null,
+    ...(typeof payload.total === "number" ? { total: payload.total } : {}),
   };
 }
 

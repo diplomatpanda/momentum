@@ -72,10 +72,10 @@ test("prompt edits persist, handle stale drafts and restore the default", async 
     const alert = editor.getByRole("alert");
     const status = editor.getByRole("status");
     await input.fill("Missing all variables.");
-    await save.click();
+    await expect(save).toBeDisabled();
     await expect(alert).toContainText("{{context}}");
     await input.fill("{{context}} and {{invalid");
-    await save.click();
+    await expect(save).toBeDisabled();
     await expect(alert).toContainText("malformed variable");
     await input.fill(edited);
     await save.click();
@@ -98,6 +98,10 @@ test("prompt edits persist, handle stale drafts and restore the default", async 
     expect((await readPrompt()).body).toBe(draft);
 
     await page.getByRole("button", { name: "Restore default" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Restore the default prompt?" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Confirm restore" }).click();
     await expect(status).toHaveText("Default prompt restored.");
     await expect(input).toHaveValue(DEFAULT_QUEST_ASSIGNMENT_PROMPT);
     expect((await readPrompt()).body).toBe(DEFAULT_QUEST_ASSIGNMENT_PROMPT);

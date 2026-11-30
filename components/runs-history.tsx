@@ -28,6 +28,15 @@ function pageHref(data: RunHistoryResult, page: number) {
   return `/runs?${params}`;
 }
 
+function removeFilterHref(
+  data: RunHistoryResult,
+  key: "agentId" | "harnessId" | "status",
+) {
+  const params = new URLSearchParams(laneHref(data, data.lane).split("?")[1]);
+  params.delete(key);
+  return `/runs?${params}`;
+}
+
 export function RunsHistory({ data }: { data: RunHistoryResult }) {
   return (
     <div className="runs-history">
@@ -36,60 +45,125 @@ export function RunsHistory({ data }: { data: RunHistoryResult }) {
           className={`runs-lane ${data.lane === "review" ? "active" : ""}`}
           href={laneHref(data, "review")}
           aria-current={data.lane === "review" ? "page" : undefined}
+          aria-describedby="runs-review-count"
         >
-          Needs review
+          Needs review{" "}
+          <span id="runs-review-count" aria-hidden="true">
+            ({data.laneCounts.review})
+          </span>
         </Link>
         <Link
           className={`runs-lane ${data.lane === "history" ? "active" : ""}`}
           href={laneHref(data, "history")}
           aria-current={data.lane === "history" ? "page" : undefined}
+          aria-describedby="runs-history-count"
         >
-          History
+          History{" "}
+          <span id="runs-history-count" aria-hidden="true">
+            ({data.laneCounts.history})
+          </span>
         </Link>
       </nav>
-      <form className="runs-filters" method="get">
-        <input type="hidden" name="lane" value={data.lane} />
-        <label>
-          Companion
-          <select name="agentId" defaultValue={data.filters.agentId ?? ""}>
-            <option value="">All companions</option>
-            {data.agents.map((agent) => (
-              <option key={agent.id} value={agent.id}>
-                {agent.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Harness
-          <select name="harnessId" defaultValue={data.filters.harnessId ?? ""}>
-            <option value="">All harnesses</option>
-            {data.harnesses.map((harness) => (
-              <option key={harness.id} value={harness.id}>
-                {harness.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {data.lane === "history" && (
+      <details className="runs-filter-panel">
+        <summary>
+          Filters
+          {(data.filters.agentId ||
+            data.filters.harnessId ||
+            data.filters.status) && (
+            <span className="runs-filter-summary-count"> · Active</span>
+          )}
+        </summary>
+        <form className="runs-filters" method="get">
+          <input type="hidden" name="lane" value={data.lane} />
           <label>
-            Status
-            <select name="status" defaultValue={data.filters.status ?? ""}>
-              <option value="">All statuses</option>
-              <option value="queued">Queued</option>
-              <option value="running">Running</option>
-              <option value="awaiting_approval">Awaiting approval</option>
-              <option value="completed">Completed awaiting review</option>
-              <option value="blocked">Blocked</option>
-              <option value="failed">Failed</option>
-              <option value="cancelled">Cancelled</option>
+            Companion
+            <select name="agentId" defaultValue={data.filters.agentId ?? ""}>
+              <option value="">All companions</option>
+              {data.agents.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name}
+                </option>
+              ))}
             </select>
           </label>
-        )}
-        <button type="submit" className="secondary-button">
-          Apply filters
-        </button>
-      </form>
+          <label>
+            Harness
+            <select
+              name="harnessId"
+              defaultValue={data.filters.harnessId ?? ""}
+            >
+              <option value="">All harnesses</option>
+              {data.harnesses.map((harness) => (
+                <option key={harness.id} value={harness.id}>
+                  {harness.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {data.lane === "history" && (
+            <label>
+              Status
+              <select name="status" defaultValue={data.filters.status ?? ""}>
+                <option value="">All statuses</option>
+                <option value="queued">Queued</option>
+                <option value="running">Running</option>
+                <option value="awaiting_approval">Awaiting approval</option>
+                <option value="completed">Completed awaiting review</option>
+                <option value="blocked">Blocked</option>
+                <option value="failed">Failed</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </label>
+          )}
+          <button type="submit" className="secondary-button">
+            Apply filters
+          </button>
+        </form>
+      </details>
+      {(data.filters.agentId ||
+        data.filters.harnessId ||
+        data.filters.status) && (
+        <div className="runs-filter-chips" aria-label="Active filters">
+          {data.filters.agentId && (
+            <Link
+              href={removeFilterHref(data, "agentId")}
+              className="runs-filter-chip"
+              aria-label="Remove companion filter"
+            >
+              Companion:{" "}
+              {data.agents.find((agent) => agent.id === data.filters.agentId)
+                ?.name ?? data.filters.agentId}{" "}
+              ×
+            </Link>
+          )}
+          {data.filters.harnessId && (
+            <Link
+              href={removeFilterHref(data, "harnessId")}
+              className="runs-filter-chip"
+              aria-label="Remove harness filter"
+            >
+              Harness:{" "}
+              {data.harnesses.find(
+                (harness) => harness.id === data.filters.harnessId,
+              )?.name ?? data.filters.harnessId}{" "}
+              ×
+            </Link>
+          )}
+          {data.filters.status && (
+            <Link
+              href={removeFilterHref(data, "status")}
+              className="runs-filter-chip"
+              aria-label="Remove status filter"
+            >
+              Status:{" "}
+              {runStatusLabel(
+                data.filters.status as Parameters<typeof runStatusLabel>[0],
+              )}{" "}
+              ×
+            </Link>
+          )}
+        </div>
+      )}
       <p className="runs-count" role="status">
         {data.total} {data.total === 1 ? "run" : "runs"}{" "}
         {data.page > 1 ? ` · Page ${data.page}` : ""}
@@ -108,7 +182,7 @@ export function RunsHistory({ data }: { data: RunHistoryResult }) {
           </span>
         </div>
       ) : (
-        <RunRecords records={data.records} />
+        <RunRecords records={data.records} lane={data.lane} />
       )}
       {data.page * data.pageSize < data.total && (
         <Link
@@ -122,7 +196,13 @@ export function RunsHistory({ data }: { data: RunHistoryResult }) {
   );
 }
 
-function RunRecords({ records }: { records: RunHistoryRecord[] }) {
+function RunRecords({
+  records,
+  lane,
+}: {
+  records: RunHistoryRecord[];
+  lane: RunHistoryResult["lane"];
+}) {
   if (!records.length) {
     return (
       <div className="empty-note" role="status">
@@ -163,7 +243,11 @@ function RunRecords({ records }: { records: RunHistoryRecord[] }) {
               {runStatusLabel(run.status, run.reviewState)}
             </span>
             <Link className="secondary-button" href={`/runs/${run.id}`}>
-              Open run
+              {lane === "review"
+                ? "Review result"
+                : run.status === "failed" || run.status === "blocked"
+                  ? "View failure"
+                  : "Open run"}
             </Link>
             {run.previousRunId && (
               <Link

@@ -55,6 +55,8 @@ function collection(row: Row) {
     status: text(row.status) as ReviewCollectionStatus,
     version: Number(row.version),
     updatedAt: date(row.updated_at),
+    itemCount: Number(row.item_count ?? 0),
+    archivedItemCount: Number(row.archived_item_count ?? 0),
   };
 }
 
@@ -103,9 +105,16 @@ export async function readCollection(
           generated_source_evidence_checksum,generated_preview_fingerprint,generated_refreshed_at`
     : tx``;
   const rows = await tx`
-    SELECT id,name,request_id,status,version,updated_at${metadataSql}
-    FROM review_collections
-    WHERE owner_key=${OWNER} AND id=${id}${lockSql}
+    SELECT rc.id,rc.name,rc.request_id,rc.status,rc.version,rc.updated_at,
+           (SELECT COUNT(*)::int FROM review_collection_members m
+            WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
+              AND m.member_status='active') AS item_count,
+           (SELECT COUNT(*)::int FROM review_collection_members m
+            WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
+              AND m.member_status='active' AND m.item_status='archived') AS archived_item_count
+           ${metadataSql}
+    FROM review_collections rc
+    WHERE rc.owner_key=${OWNER} AND rc.id=${id}${lockSql}
   `;
   if (!rows[0]) return null;
   const originSql = generatedSchema ? tx`m.origin,` : tx``;
@@ -132,9 +141,15 @@ export async function readCollection(
 export async function listReviewCollections() {
   const { sql } = getDb();
   const rows = await sql`
-    SELECT id,name,request_id,status,version,updated_at
-    FROM review_collections
-    WHERE owner_key=${OWNER}
+    SELECT rc.id,rc.name,rc.request_id,rc.status,rc.version,rc.updated_at,
+           (SELECT COUNT(*)::int FROM review_collection_members m
+            WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
+              AND m.member_status='active') AS item_count,
+           (SELECT COUNT(*)::int FROM review_collection_members m
+            WHERE m.owner_key=rc.owner_key AND m.collection_id=rc.id
+              AND m.member_status='active' AND m.item_status='archived') AS archived_item_count
+    FROM review_collections rc
+    WHERE rc.owner_key=${OWNER}
     ORDER BY CASE WHEN status='active' THEN 0 ELSE 1 END, updated_at DESC,id
   `;
   return rows.map(collection);
@@ -207,14 +222,19 @@ function generatedMetadata(row: Row): GeneratedCollectionMetadataView | null {
   };
 }
 
-export async function listReviewCollectionCandidates(): Promise<
-  ReviewCollectionCandidate[]
-> {
+export async function listReviewCollectionCandidates(
+  query = "",
+): Promise<ReviewCollectionCandidate[]> {
   const { sql } = getDb();
+  const normalizedQuery = query.trim().slice(0, 200);
+  const searchSql = normalizedQuery
+    ? sql`AND (title ILIKE ${`%${normalizedQuery}%`} OR kind ILIKE ${`%${normalizedQuery}%`})`
+    : sql``;
   const rows = await sql`
     SELECT id,title,kind,status,version
     FROM content_items
     WHERE owner_key=${OWNER} AND status='active' AND kind <> 'Review'
+      ${searchSql}
     ORDER BY updated_at DESC,id
     LIMIT 100
   `;

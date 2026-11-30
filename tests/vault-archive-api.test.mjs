@@ -12,7 +12,10 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const localOrigin = "http://localhost";
 
 test("the vault API filters real originals, previews inert text, and downloads exact Unicode-named files", async () => {
-  const jiti = createJiti(fileURLToPath(import.meta.url), { fsCache: false });
+  const jiti = createJiti(fileURLToPath(import.meta.url), {
+    fsCache: false,
+    alias: { "server-only": "next/dist/compiled/server-only/empty.js" },
+  });
   const [list, detail, download] = await Promise.all([
     jiti.import("../app/api/library/vault/route.ts"),
     jiti.import("../app/api/library/vault/[id]/route.ts"),
@@ -101,7 +104,7 @@ test("the vault API filters real originals, previews inert text, and downloads e
     const results = await search.json();
     assert.deepEqual(
       results.items.map(({ id, libraryUrl }) => ({ id, libraryUrl })),
-      [{ id: sha256(notePath), libraryUrl: `/library/${libraryId}` }],
+      [{ id: sha256(notePath), libraryUrl: undefined }],
     );
 
     const detailResponse = await detail.GET(

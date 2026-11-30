@@ -712,6 +712,39 @@
 .prompt-conflict pre {
   white-space: pre-wrap;
 }
+.prompt-preview,
+.prompt-restore-comparison {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--surface-2);
+}
+.prompt-preview-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.prompt-preview pre,
+.prompt-restore-comparison pre {
+  max-height: 18rem;
+  overflow: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.prompt-restore-comparison {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+.prompt-restore-comparison > div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
 .live-agent-card {
   display: flex;
   flex-direction: column;
@@ -775,6 +808,10 @@
 }
 .crew-profile-panel p {
   color: var(--muted);
+}
+.crew-instructions-copy {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .rules-panel,
 .empty-note {
@@ -877,6 +914,84 @@
 .library-load-more {
   display: block;
   margin: 18px auto 0;
+}
+
+.library-result-count {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.library-active-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.library-card-row {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}
+
+.library-card-compact {
+  display: block;
+}
+
+.library-restore-row {
+  justify-self: end;
+}
+
+.library-list-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.library-list-search label {
+  grid-column: 1 / -1;
+}
+
+.library-list-search input {
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 10px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.memory-target-picker {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.discover-empty {
+  display: grid;
+  gap: 8px;
+}
+
+.discover-empty strong {
+  font-family: var(--serif);
+  font-size: 22px;
 }
 .library-card h2 {
   margin: 5px 0;

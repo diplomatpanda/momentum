@@ -8,6 +8,9 @@ async function visibleMoreButton(page: import("@playwright/test").Page) {
 
 test.describe("production More navigation", () => {
   test("opens Review, Search, and Workshop from More", async ({ page }) => {
+    await page.route("**/api/navigation-counts", (route) =>
+      route.fulfill({ json: { pendingReview: 4, runsAwaitingReview: 2 } }),
+    );
     await page.goto("/");
     const more = await visibleMoreButton(page);
     await expect(more).toHaveCount(1);
@@ -15,10 +18,12 @@ test.describe("production More navigation", () => {
 
     const panel = page.locator(".more-panel:visible");
     await expect(panel).toBeVisible();
-    await expect(panel.getByRole("link", { name: "Review" })).toHaveAttribute(
-      "href",
-      "/movement/review",
-    );
+    const review = panel.getByRole("link", { name: /Review queue/ });
+    await expect(review).toHaveAttribute("href", "/movement/review");
+    await expect(review).toContainText("4");
+    const runs = panel.getByRole("link", { name: /Runs/ });
+    await expect(runs).toHaveAttribute("href", "/runs");
+    await expect(runs).toContainText("2");
     await expect(panel.getByRole("button", { name: "Search" })).toBeVisible();
     const desktop = (page.viewportSize()?.width ?? 0) >= 1100;
     const workshop = panel.getByRole("button", { name: "Workshop" });
@@ -95,7 +100,9 @@ test.describe("production More navigation", () => {
     await page.goto("/");
     await page.getByRole("button", { name: "More", exact: true }).click();
     const panel = page.locator(".more-mobile .more-panel:visible");
-    await expect(panel.getByRole("link", { name: "Review" })).toBeVisible();
+    await expect(
+      panel.getByRole("link", { name: /Review queue/ }),
+    ).toBeVisible();
     await expect(panel.getByRole("button", { name: "Search" })).toBeVisible();
     await expect(panel.getByRole("link", { name: "Crew" })).toBeVisible();
     await expect(

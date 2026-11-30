@@ -39,6 +39,7 @@ test("opens the factual project overview at phone and desktop widths", async ({
   try {
     await page.setViewportSize({ width: 393, height: 844 });
     await page.goto("/tasks");
+    await page.getByRole("button", { name: "Hide empty parents" }).click();
     const branch = page.locator(
       `.task-tree-project:has(> .task-tree-row > [data-tree-toggle="${project.id}"])`,
     );
@@ -47,7 +48,7 @@ test("opens the factual project overview at phone and desktop widths", async ({
       exact: true,
     });
     const projectLink = branch.getByRole("link", {
-      name: "Open project",
+      name: `Open project ${project.name}`,
       exact: true,
     });
     await expect(projectToggle).toHaveAttribute("aria-expanded", "false");
@@ -181,6 +182,7 @@ test("collapses project areas without hiding the area link", async ({
   };
   try {
     await page.goto("/tasks");
+    await page.getByRole("button", { name: "Hide empty parents" }).click();
     const areaLink = page.getByRole("link", {
       name: `Open area ${area.name}`,
       exact: true,

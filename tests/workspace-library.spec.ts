@@ -184,23 +184,18 @@ test.describe("M2 Library links and quest conversion", () => {
       await dialog
         .getByRole("button", { name: /Create task|Make task/i })
         .click();
-      await expect(page).toHaveURL(/\/tasks\//);
-      const questId = new URL(page.url()).pathname.split("/").pop();
+      await expect(page).toHaveURL(new RegExp(`/library/${item.id}$`));
+      const taskReceipt = page
+        .getByRole("status")
+        .filter({ hasText: "Task created" });
+      await expect(taskReceipt).toBeVisible();
+      const taskHref = await taskReceipt
+        .getByRole("link", { name: "Open task" })
+        .getAttribute("href");
+      expect(taskHref).toMatch(/^\/tasks\/[a-f0-9-]+$/);
+      const questId = taskHref!.split("/").pop();
       quest = (await (await request.get(`/api/quests/${questId}`)).json())
         .quest as Quest;
-      const workspaceLibrary = page.getByRole("region", {
-        name: "Library",
-        exact: true,
-      });
-      await expect(
-        workspaceLibrary.locator(`a[href="/library/${item.id}"]`),
-      ).toBeVisible();
-      const source = workspaceLibrary.getByRole("link", {
-        name: item.title,
-        exact: true,
-      });
-      await source.click();
-      await expect(page).toHaveURL(new RegExp(`/library/${item.id}$`));
       await expect(page.locator(".capture-raw")).toHaveText(item.body);
       await expect(
         page.getByRole("link", { name: "Open original URL" }),

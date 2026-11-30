@@ -6,6 +6,9 @@ import {
   readVaultArchive,
   type VaultArchiveFile,
 } from "../../../../scripts/vault/archive-store.mjs";
+import { and, eq, inArray } from "drizzle-orm";
+import { getDb } from "../../../../lib/db/client";
+import { contentItems } from "../../../../lib/db/schema";
 
 export { openVaultArchiveSource };
 
@@ -70,7 +73,35 @@ export function previewAvailable(file: VaultArchiveFile) {
   return TEXT_EXTENSIONS.has(path.extname(file.path).toLowerCase());
 }
 
-export function publicFile(file: VaultArchiveFile): VaultListItem {
+export async function readableLibraryIds(ids: string[]) {
+  const validIds = ids.filter((id) =>
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      id,
+    ),
+  );
+  if (!validIds.length) return new Set<string>();
+  try {
+    const { db } = getDb();
+    const rows = await db
+      .select({ id: contentItems.id })
+      .from(contentItems)
+      .where(
+        and(
+          inArray(contentItems.id, validIds),
+          eq(contentItems.ownerKey, "local"),
+          eq(contentItems.status, "active"),
+        ),
+      );
+    return new Set(rows.map((row) => row.id));
+  } catch {
+    return new Set<string>();
+  }
+}
+
+export function publicFile(
+  file: VaultArchiveFile,
+  readableIds: ReadonlySet<string>,
+): VaultListItem {
   const id = encodeURIComponent(file.id);
   const libraryId =
     typeof file.libraryId === "string" &&
@@ -85,7 +116,7 @@ export function publicFile(file: VaultArchiveFile): VaultListItem {
     name: path.basename(file.path),
     size: file.size,
     family: file.family,
-    ...(libraryId
+    ...(libraryId && readableIds.has(libraryId)
       ? {
           libraryId,
           libraryUrl: `/library/${encodeURIComponent(libraryId)}`,

@@ -114,7 +114,7 @@ test("recovers an exact checkpoint and ranks actionable quests after a pause", a
     await expect(recentActivity).toHaveCount(5);
     await expect(recentActivity.first()).toContainText("Paused");
     const next = recap.getByRole("link", {
-      name: candidate.title,
+      name: `Continue ${candidate.title}`,
       exact: true,
     });
     await expect(next).toHaveAttribute("href", `/tasks/${candidate.id}`);

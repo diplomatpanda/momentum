@@ -302,6 +302,43 @@ function withTasks(nodes: TaskTreeNode[]): TaskTreeNode[] {
   });
 }
 
+function filterTree(nodes: TaskTreeNode[], query: string): TaskTreeNode[] {
+  const normalized = query.trim().toLocaleLowerCase();
+  if (!normalized) return nodes;
+  return nodes.flatMap((node): TaskTreeNode[] => {
+    if (node.kind === "task") {
+      return node.task.title.toLocaleLowerCase().includes(normalized)
+        ? [node]
+        : [];
+    }
+    if (node.title.toLocaleLowerCase().includes(normalized)) return [node];
+    const children = filterTree(node.children, normalized);
+    return children.length ? [{ ...node, children }] : [];
+  });
+}
+
+function collectBranchKeys(nodes: TaskTreeNode[], keys = new Set<string>()) {
+  nodes.forEach((node) => {
+    if (node.kind === "task") return;
+    keys.add(branchKey(node));
+    collectBranchKeys(node.children, keys);
+  });
+  return keys;
+}
+
+function searchExpansion(nodes: TaskTreeNode[], query: string) {
+  const expansion: Record<string, boolean> = {};
+  const visit = (node: TaskTreeNode): boolean => {
+    if (node.kind === "task")
+      return node.task.title.toLocaleLowerCase().includes(query);
+    const childrenMatch = node.children.map(visit).some(Boolean);
+    expansion[branchKey(node)] = childrenMatch;
+    return childrenMatch || node.title.toLocaleLowerCase().includes(query);
+  };
+  nodes.forEach(visit);
+  return expansion;
+}
+
 export function TaskTree({
   tasks,
   archivedTasks = [],
@@ -329,7 +366,10 @@ export function TaskTree({
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [details, setDetails] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState("");
-  const [hideEmpty, setHideEmpty] = useState(false);
+  const [hideEmpty, setHideEmpty] = useState(true);
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState<Record<string, boolean>>({});
   const [created, setCreated] = useState<WorkspaceCreation | null>(null);
   const [lastArchived, setLastArchived] = useState<Quest | null>(null);
   const [createForm, setCreateForm] = useState<{
@@ -342,8 +382,14 @@ export function TaskTree({
   const router = useRouter();
   const nodes = useMemo(() => {
     const tree = buildTree(activeTasks, projects, groups, areas);
-    return hideEmpty ? withTasks(tree) : tree;
-  }, [activeTasks, areas, groups, hideEmpty, projects]);
+    const visible = hideEmpty ? withTasks(tree) : tree;
+    return filterTree(visible, searchQuery);
+  }, [activeTasks, areas, groups, hideEmpty, projects, searchQuery]);
+
+  const searchTerm = searchQuery.trim().toLocaleLowerCase();
+  const expandedOpen = searchTerm
+    ? { ...searchExpansion(nodes, searchTerm), ...searchOpen }
+    : open;
 
   useEffect(() => {
     if (focusPosition.current === null) return;
@@ -359,23 +405,74 @@ export function TaskTree({
     )?.focus();
   }, [activeTasks]);
 
+  useEffect(() => {
+    let savedOpen: Record<string, boolean> = {};
+    let savedHideEmpty = true;
+    try {
+      const value: unknown = JSON.parse(
+        window.localStorage.getItem("momentum:tasks:open") ?? "{}",
+      );
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        savedOpen = Object.fromEntries(
+          Object.entries(value).filter(
+            (entry): entry is [string, boolean] =>
+              typeof entry[0] === "string" && typeof entry[1] === "boolean",
+          ),
+        );
+      }
+      savedHideEmpty =
+        window.localStorage.getItem("momentum:tasks:hide-empty") !== "0";
+    } catch {
+      // Private browsing may reject localStorage; defaults remain usable.
+    }
+    // The server must render stable defaults before browser-only preferences load.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setOpen(savedOpen);
+    setHideEmpty(savedHideEmpty);
+    setPreferencesLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    try {
+      window.localStorage.setItem("momentum:tasks:open", JSON.stringify(open));
+    } catch {
+      // Persistence is a convenience; private browsing may reject storage.
+    }
+  }, [open, preferencesLoaded]);
+
+  function changeHideEmpty(hidden: boolean) {
+    setHideEmpty(hidden);
+    try {
+      window.localStorage.setItem(
+        "momentum:tasks:hide-empty",
+        hidden ? "1" : "0",
+      );
+    } catch {
+      // Persistence is a convenience; private browsing may reject storage.
+    }
+  }
+
   const toggle = (node: Branch) =>
-    setOpen((current) => ({
+    (searchTerm ? setSearchOpen : setOpen)((current) => ({
       ...current,
-      [branchKey(node)]: !isExpanded(node, current),
+      [branchKey(node)]: !isExpanded(node, expandedOpen),
     }));
   const expandAll = () => {
-    const next: Record<string, boolean> = {};
-    const visit = (node: TaskTreeNode) => {
-      if (node.kind !== "task") {
-        next[branchKey(node)] = true;
-        node.children.forEach(visit);
-      }
-    };
-    nodes.forEach(visit);
-    setOpen(next);
+    const next = Object.fromEntries(
+      [...collectBranchKeys(nodes)].map((key) => [key, true]),
+    );
+    (searchTerm ? setSearchOpen : setOpen)(next);
   };
   const collapseAll = () => {
+    if (searchTerm) {
+      setSearchOpen(
+        Object.fromEntries(
+          [...collectBranchKeys(nodes)].map((key) => [key, false]),
+        ),
+      );
+      return;
+    }
     setOpen(
       Object.fromEntries(
         areas.map(({ id }) => [branchKey({ kind: "area", id }), false]),
@@ -383,14 +480,18 @@ export function TaskTree({
     );
     setDetails({});
   };
-  function hasOpenBranch(node: TaskTreeNode): boolean {
+  function hasOpenBranch(
+    node: TaskTreeNode,
+    state: Record<string, boolean>,
+  ): boolean {
     return (
       node.kind !== "task" &&
-      isExpanded(node, open) &&
-      (open[branchKey(node)] === true || node.children.some(hasOpenBranch))
+      isExpanded(node, state) &&
+      (state[branchKey(node)] === true ||
+        node.children.some((child) => hasOpenBranch(child, state)))
     );
   }
-  const anyExpanded = nodes.some(hasOpenBranch);
+  const anyExpanded = nodes.some((node) => hasOpenBranch(node, expandedOpen));
   const openCreateForm = (opener: HTMLElement, target?: WorkspaceParent) =>
     setCreateForm({ opener, target });
   const archive = async (task: Quest) => {
@@ -473,6 +574,19 @@ export function TaskTree({
     <>
       <div className="workspace-toolbar workspace-task-controls">
         {controls}
+        <label className="task-tree-search">
+          <span className="sr-only">Search tasks</span>
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => {
+              setSearchQuery(event.currentTarget.value);
+              setSearchOpen({});
+            }}
+            placeholder="Search tasks…"
+            aria-label="Search tasks"
+          />
+        </label>
       </div>
       <div className="task-action-rail" role="group" aria-label="Task actions">
         <button
@@ -496,7 +610,7 @@ export function TaskTree({
           type="button"
           className="secondary-button"
           aria-pressed={hideEmpty}
-          onClick={() => setHideEmpty((current) => !current)}
+          onClick={() => changeHideEmpty(!hideEmpty)}
         >
           Hide empty parents
         </button>
@@ -533,6 +647,15 @@ export function TaskTree({
           <div className="task-tree-notice" role="status">
             <span>Created “{created.title}”.</span>
             <Link href={created.href}>Open {created.kind}</Link>
+            {hideEmpty && created.kind !== "task" && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => changeHideEmpty(false)}
+              >
+                Show empty parents
+              </button>
+            )}
           </div>
         )}
         {notice && (
@@ -561,7 +684,7 @@ export function TaskTree({
               <TreeNode
                 key={`${node.kind}:${node.id}`}
                 node={node}
-                open={open}
+                open={expandedOpen}
                 details={details}
                 toggle={toggle}
                 setDetails={setDetails}
@@ -573,8 +696,12 @@ export function TaskTree({
           </div>
         ) : (
           <div className="workspace-empty">
-            <h2>No tasks yet</h2>
-            <p>Create a task when you’re ready.</p>
+            <h2>{searchQuery ? "No matching tasks" : "No tasks yet"}</h2>
+            <p>
+              {searchQuery
+                ? "Try a different title or parent."
+                : "Create a task when you’re ready."}
+            </p>
           </div>
         )}
         {archived.length > 0 && (
@@ -752,11 +879,11 @@ function TreeNode({
             {total} {total === 1 ? "task" : "tasks"}
           </span>
         </button>
-        {node.kind === "area" && node.href && (
+        {node.href && (
           <Link
             className="task-tree-icon-button"
             href={node.href}
-            aria-label={`Open area ${title}`}
+            aria-label={`Open ${node.kind === "group" ? "quest" : node.kind} ${title}`}
           >
             <ArrowUpRight size={16} aria-hidden="true" />
           </Link>
@@ -800,11 +927,6 @@ function TreeNode({
             <p className="task-tree-empty">
               {node.kind === "area" ? "No projects yet." : "No tasks yet."}
             </p>
-          )}
-          {node.kind !== "area" && node.href && (
-            <Link className="task-tree-record-link" href={node.href}>
-              {node.kind === "project" ? "Open project" : "Open quest"}
-            </Link>
           )}
         </div>
       )}

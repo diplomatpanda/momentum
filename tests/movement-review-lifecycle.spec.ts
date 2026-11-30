@@ -92,9 +92,9 @@ test("Review commands replay, fence stale decisions, and preserve canonical outp
       expect(archivedResponse.ok()).toBe(true);
       const archived = await item();
       expect(archived).toMatchObject({
-        state: "deleted",
+        state: expectedState,
         itemStatus: "archived",
-        archivedFromState: expectedState,
+        archivedFromState: null,
       });
       const staleRestore = await request.patch(libraryPath, {
         data: { version: decided.itemVersion, status: "active" },
