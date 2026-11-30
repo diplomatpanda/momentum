@@ -57,6 +57,9 @@ type TaskTreeProps = {
   controls: ReactNode;
   creationChoices: WorkspaceCreateChoices;
   onCreated: (creation: WorkspaceCreation) => void;
+  initialSearchQuery?: string;
+  onOrigin?: (searchQuery: string) => void;
+  originProjectFilter?: string;
 };
 
 type Branch = {
@@ -77,6 +80,37 @@ function taskKey(id: string) {
 }
 function branchKey(node: Pick<Branch, "kind" | "id">) {
   return `${node.kind}:${node.id}`;
+}
+
+function rememberTaskOrigin(
+  searchQuery: string,
+  onOrigin?: (searchQuery: string) => void,
+) {
+  onOrigin?.(searchQuery);
+  if (typeof window === "undefined") return;
+  window.sessionStorage.setItem(
+    "momentum:task-origin-url",
+    window.location.pathname + window.location.search,
+  );
+}
+
+function taskOriginHref(
+  taskId: string,
+  searchQuery: string,
+  projectFilter: string,
+) {
+  const params = new URLSearchParams();
+  if (searchQuery.trim()) params.set("taskQuery", searchQuery.trim());
+  if (projectFilter.trim()) params.set("project", projectFilter.trim());
+  const returnUrl = params.size ? "/tasks?" + params : "/tasks";
+  return (
+    "/tasks/" +
+    taskId +
+    "?from=" +
+    (searchQuery.trim() ? "search" : "tasks") +
+    "&return=" +
+    encodeURIComponent(returnUrl)
+  );
 }
 
 function isExpanded(node: Branch, open: Record<string, boolean>) {
@@ -380,13 +414,21 @@ function navigateTree(event: KeyboardEvent<HTMLElement>) {
 function filterTree(nodes: TaskTreeNode[], query: string): TaskTreeNode[] {
   const normalized = query.trim().toLocaleLowerCase();
   if (!normalized) return nodes;
+  const focusedIds = normalized.startsWith("__ids:")
+    ? new Set(normalized.slice("__ids:".length).split(",").filter(Boolean))
+    : null;
   return nodes.flatMap((node): TaskTreeNode[] => {
     if (node.kind === "task") {
-      return node.task.title.toLocaleLowerCase().includes(normalized)
-        ? [node]
-        : [];
+      return focusedIds
+        ? focusedIds.has(node.task.id.toLocaleLowerCase())
+          ? [node]
+          : []
+        : node.task.title.toLocaleLowerCase().includes(normalized)
+          ? [node]
+          : [];
     }
-    if (node.title.toLocaleLowerCase().includes(normalized)) return [node];
+    if (!focusedIds && node.title.toLocaleLowerCase().includes(normalized))
+      return [node];
     const children = filterTree(node.children, normalized);
     return children.length ? [{ ...node, children }] : [];
   });
@@ -403,12 +445,20 @@ function collectBranchKeys(nodes: TaskTreeNode[], keys = new Set<string>()) {
 
 function searchExpansion(nodes: TaskTreeNode[], query: string) {
   const expansion: Record<string, boolean> = {};
+  const focusedIds = query.startsWith("__ids:")
+    ? new Set(query.slice("__ids:".length).split(",").filter(Boolean))
+    : null;
   const visit = (node: TaskTreeNode): boolean => {
     if (node.kind === "task")
-      return node.task.title.toLocaleLowerCase().includes(query);
+      return focusedIds
+        ? focusedIds.has(node.task.id.toLocaleLowerCase())
+        : node.task.title.toLocaleLowerCase().includes(query);
     const childrenMatch = node.children.map(visit).some(Boolean);
     expansion[branchKey(node)] = childrenMatch;
-    return childrenMatch || node.title.toLocaleLowerCase().includes(query);
+    return (
+      childrenMatch ||
+      (!focusedIds && node.title.toLocaleLowerCase().includes(query))
+    );
   };
   nodes.forEach(visit);
   return expansion;
@@ -424,6 +474,9 @@ export function TaskTree({
   controls,
   creationChoices,
   onCreated,
+  initialSearchQuery = "",
+  onOrigin,
+  originProjectFilter = "",
 }: TaskTreeProps) {
   const [localMutations, setLocalMutations] = useState<Record<string, Quest>>(
     {},
@@ -480,7 +533,7 @@ export function TaskTree({
   const [notice, setNotice] = useState("");
   const [hideEmpty, setHideEmpty] = useState(true);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
   const [searchOpen, setSearchOpen] = useState<Record<string, boolean>>({});
   const [created, setCreated] = useState<WorkspaceCreation | null>(null);
   const [lastArchived, setLastArchived] = useState<Quest | null>(null);
@@ -863,6 +916,8 @@ export function TaskTree({
                 expandBranchToTasks={expandBranchToTasks}
                 selectableTaskIds={noProjectTaskIds}
                 selectedTaskIds={filing}
+                onOrigin={onOrigin}
+                originProjectFilter={originProjectFilter}
                 onSelectTask={(id, checked) =>
                   setFiling((current) => ({ ...current, [id]: checked }))
                 }
@@ -942,7 +997,16 @@ export function TaskTree({
                 <ul>
                   {archived.map((task) => (
                     <li key={task.id}>
-                      <Link href={`/tasks/${task.id}?from=tasks`}>
+                      <Link
+                        href={taskOriginHref(
+                          task.id,
+                          searchQuery,
+                          originProjectFilter,
+                        )}
+                        onClick={() =>
+                          rememberTaskOrigin(searchQuery, onOrigin)
+                        }
+                      >
                         {task.title}
                       </Link>
                       <button
@@ -979,6 +1043,8 @@ function TreeNode({
   expandBranchToTasks,
   selectableTaskIds,
   selectedTaskIds,
+  onOrigin,
+  originProjectFilter,
   onSelectTask,
 }: {
   node: TaskTreeNode;
@@ -993,6 +1059,8 @@ function TreeNode({
   expandBranchToTasks: (branch: Branch) => void;
   selectableTaskIds: Set<string>;
   selectedTaskIds: Record<string, boolean>;
+  onOrigin?: (searchQuery: string) => void;
+  originProjectFilter: string;
   onSelectTask: (id: string, checked: boolean) => void;
 }) {
   if (node.kind === "task") {
@@ -1105,7 +1173,8 @@ function TreeNode({
               </p>
             )}
             <Link
-              href={`/tasks/${task.id}?from=${searchQuery.trim() ? "search" : "tasks"}`}
+              href={taskOriginHref(task.id, searchQuery, originProjectFilter)}
+              onClick={() => rememberTaskOrigin(searchQuery, onOrigin)}
             >
               Open task
             </Link>
@@ -1212,6 +1281,8 @@ function TreeNode({
                 expandBranchToTasks={expandBranchToTasks}
                 selectableTaskIds={selectableTaskIds}
                 selectedTaskIds={selectedTaskIds}
+                onOrigin={onOrigin}
+                originProjectFilter={originProjectFilter}
                 onSelectTask={onSelectTask}
               />
             ))

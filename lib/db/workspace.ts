@@ -295,6 +295,29 @@ export async function getWorkspace(options?: {
   });
 }
 
+/** Return only quests created by the latest immutable coordinator apply. */
+export async function latestCoordinatorTaskIds() {
+  const { sql } = getDb();
+  const [row] = await sql`
+    SELECT result
+    FROM coordinator_apply_results
+    WHERE owner_key='local'
+    ORDER BY created_at DESC, id DESC
+    LIMIT 1
+  `;
+  const result = row?.result as { items?: unknown } | undefined;
+  if (!result || !Array.isArray(result.items)) return [];
+  return result.items.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const value = item as Record<string, unknown>;
+    return value.kind === "quest" &&
+      value.expectedVersion === null &&
+      typeof value.targetId === "string"
+      ? [value.targetId]
+      : [];
+  });
+}
+
 type ActivityCursor = { at: string; id: string };
 
 async function readProjectActivity(
@@ -330,6 +353,37 @@ async function readProjectActivity(
 
 export async function getProjectActivity(id: string, after: ActivityCursor) {
   return readProjectActivity(getDb().sql, id, after);
+}
+
+export async function getProjectCheckpointHistory(
+  id: string,
+  after?: ActivityCursor,
+) {
+  const { sql } = getDb();
+  const params = [id] as string[];
+  let cursorClause = "";
+  if (after) {
+    params.push(after.at, after.id);
+    cursorClause = " AND (e.created_at,e.id) < ($2::timestamptz,$3::uuid)";
+  }
+  const rows = await sql.unsafe(
+    "SELECT e.*, to_char(e.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_at " +
+      "FROM project_events e JOIN projects p ON p.id=e.project_id AND p.owner_key='local' " +
+      "WHERE e.project_id=$1 AND e.owner_key='local' AND e.event_type='checkpoint_saved'" +
+      cursorClause +
+      " ORDER BY e.created_at DESC,e.id DESC LIMIT 21",
+    // postgres's generic unsafe overload infers `never` for a dynamically
+    // assembled parameter list; the values are all validated UUID/timestamp
+    // strings before reaching this read-only query.
+    params as never[],
+  );
+  return {
+    items: rows.slice(0, 20).map(event),
+    nextCursor:
+      rows.length > 20
+        ? { at: String(rows[19].cursor_at), id: String(rows[19].id) }
+        : null,
+  };
 }
 
 export async function getProjectOverview(

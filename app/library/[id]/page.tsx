@@ -29,10 +29,13 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Momentum · Library item" };
 export default async function LibraryItemPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ passage?: string }>;
 }) {
   const { id } = await params;
+  const passage = (await searchParams)?.passage;
   if (!isItemId(id)) notFound();
   let item;
   try {
@@ -102,6 +105,12 @@ export default async function LibraryItemPage({
   }
   return (
     <>
+      {passage && (
+        <section className="workspace-panel" id="checkpoint-passage">
+          <h2>Linked checkpoint passage</h2>
+          <blockquote>{passage}</blockquote>
+        </section>
+      )}
       <LibraryReviewEntry
         itemId={id}
         review={item.kind === "Review"}

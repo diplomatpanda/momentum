@@ -34,6 +34,14 @@ function itemHref(item: WeeklyWorkItem | WorkRef) {
   return `/movement/review?item=${encodeURIComponent(item.id)}`;
 }
 
+function rememberWeeklyOrigin() {
+  if (typeof window === "undefined") return;
+  window.sessionStorage.setItem(
+    "momentum:task-origin-url",
+    window.location.pathname + window.location.search,
+  );
+}
+
 function itemLabel(item: WeeklyWorkItem) {
   if (item.kind === "task") return "Task";
   if (item.kind === "quest") return "Quest";
@@ -641,7 +649,10 @@ export function WeeklyShortlistPanel({
                 {visibleSuggestions.map((suggestion) => (
                   <li key={refKey(suggestion)}>
                     <div>
-                      <Link href={itemHref(suggestion)}>
+                      <Link
+                        href={itemHref(suggestion)}
+                        onClick={rememberWeeklyOrigin}
+                      >
                         <strong>{suggestion.title}</strong>
                       </Link>
                       <span>
@@ -761,7 +772,10 @@ export function WeeklyShortlistPanel({
                     }}
                   >
                     <div className="weekly-shortlist-copy">
-                      <Link href={itemHref(item)}>
+                      <Link
+                        href={itemHref(item)}
+                        onClick={rememberWeeklyOrigin}
+                      >
                         <strong>{item.title}</strong>
                       </Link>
                       <span>

@@ -1,5 +1,6 @@
 import {
   getProjectActivity,
+  getProjectCheckpointHistory,
   getProjectOverview,
   updateProject,
 } from "../../../../lib/db/workspace";
@@ -38,6 +39,29 @@ export async function GET(
           { status: 400 },
         );
       return Response.json(await getProjectActivity(id, { at, id: cursorId }), {
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+    if (params.has("checkpointAt") || params.has("checkpointId")) {
+      const at = params.get("checkpointAt");
+      const cursorId = params.get("checkpointId");
+      if (
+        !at ||
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/.test(at) ||
+        !Number.isFinite(Date.parse(at)) ||
+        !isItemId(cursorId)
+      )
+        return Response.json(
+          { error: "Provide a valid checkpoint cursor." },
+          { status: 400 },
+        );
+      return Response.json(
+        await getProjectCheckpointHistory(id, { at, id: cursorId }),
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (params.has("checkpointHistory")) {
+      return Response.json(await getProjectCheckpointHistory(id), {
         headers: { "Cache-Control": "no-store" },
       });
     }
