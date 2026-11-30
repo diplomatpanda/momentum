@@ -1,3 +1,4 @@
+import { parseCivilDate } from "../../lib/weekly-shortlist";
 import Link from "next/link";
 import { ScreenHeading } from "../../components/screens";
 import { RunsHistory } from "../../components/runs-history";
@@ -39,6 +40,9 @@ export default async function RunsPage({
   try {
     data = await getRunHistory({
       lane,
+      query: value("q")?.trim(),
+      from: parseCivilDate(value("from")) ?? undefined,
+      to: parseCivilDate(value("to")) ?? undefined,
       agentId: value("agentId"),
       harnessId: value("harnessId"),
       status:

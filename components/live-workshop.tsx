@@ -40,6 +40,8 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
   const [selectedAgentId, setSelectedAgentId] = useState("");
   const [agentsLoading, setAgentsLoading] = useState(!agentId);
   const [agentsError, setAgentsError] = useState<string | null>(null);
+  const [rosterRetry, setRosterRetry] = useState(0);
+  const [grantFilter, setGrantFilter] = useState("all");
   const activeAgentId = agentId ?? selectedAgentId;
   const activeAgentName =
     agentName ?? agents.find((agent) => agent.id === activeAgentId)?.name;
@@ -80,7 +82,7 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
       active = false;
       controller.abort();
     };
-  }, [agentId]);
+  }, [agentId, rosterRetry]);
 
   const [data, setData] = useState<AgentGrantsResponse | null>(null);
   const [loading, setLoading] = useState(Boolean(activeAgentId));
@@ -162,7 +164,10 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
     } catch (cause) {
       setError(
         conflict
-          ? "This companion changed elsewhere. Grants were refreshed; retry your request."
+          ? "This companion changed while updating " +
+              (CAPABILITIES.find((gear) => gear.id === capabilityId)?.label ??
+                capabilityId) +
+              ". Grants refreshed. Review the current value and retry."
           : cause instanceof Error
             ? cause.message
             : "Gear could not be updated.",
@@ -207,7 +212,10 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
               <button
                 className="button button-secondary"
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={() => {
+                  setAgentsLoading(true);
+                  setRosterRetry((attempt) => attempt + 1);
+                }}
               >
                 Try again
               </button>
@@ -273,10 +281,28 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
               {error}
             </p>
           ) : null}
+          <label>
+            Filter capabilities
+            <select
+              value={grantFilter}
+              onChange={(event) => setGrantFilter(event.target.value)}
+            >
+              <option value="all">All capabilities</option>
+              <option value="requested">Requested</option>
+              <option value="effective">Effective</option>
+              <option value="unavailable">Unavailable</option>
+            </select>
+          </label>
           <div className="live-workshop-list">
             {CAPABILITIES.map((capability) => {
               const grant = selectedGrantMap.get(capability.id);
-              if (!grant) return null;
+              if (
+                !grant ||
+                (grantFilter === "requested" && !grant.requested) ||
+                (grantFilter === "effective" && !grant.effective) ||
+                (grantFilter === "unavailable" && grant.effective)
+              )
+                return null;
               return (
                 <article className="live-workshop-row" key={capability.id}>
                   <div className="live-workshop-copy">

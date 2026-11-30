@@ -14,6 +14,9 @@ function formatDate(value: string) {
 function laneHref(data: RunHistoryResult, lane: "review" | "history") {
   const params = new URLSearchParams();
   params.set("lane", lane);
+  if (data.filters.query) params.set("q", data.filters.query);
+  if (data.filters.from) params.set("from", data.filters.from);
+  if (data.filters.to) params.set("to", data.filters.to);
   if (data.filters.agentId) params.set("agentId", data.filters.agentId);
   if (data.filters.harnessId) params.set("harnessId", data.filters.harnessId);
   if (data.filters.status && lane === "history")
@@ -75,6 +78,18 @@ export function RunsHistory({ data }: { data: RunHistoryResult }) {
         </summary>
         <form className="runs-filters" method="get">
           <input type="hidden" name="lane" value={data.lane} />
+          <label>
+            Title or goal
+            <input type="search" name="q" defaultValue={data.filters.query} />
+          </label>
+          <label>
+            From (UTC)
+            <input type="date" name="from" defaultValue={data.filters.from} />
+          </label>
+          <label>
+            Through (UTC)
+            <input type="date" name="to" defaultValue={data.filters.to} />
+          </label>
           <label>
             Companion
             <select name="agentId" defaultValue={data.filters.agentId ?? ""}>
@@ -182,7 +197,12 @@ export function RunsHistory({ data }: { data: RunHistoryResult }) {
           </span>
         </div>
       ) : (
-        <RunRecords records={data.records} lane={data.lane} />
+        <RunRecords
+          observedAt={data.observedAt}
+          records={data.records}
+          lane={data.lane}
+          returnQuery={pageHref(data, data.page).split("?")[1]}
+        />
       )}
       {data.page * data.pageSize < data.total && (
         <Link
@@ -199,7 +219,11 @@ export function RunsHistory({ data }: { data: RunHistoryResult }) {
 function RunRecords({
   records,
   lane,
+  returnQuery,
+  observedAt,
 }: {
+  observedAt: number;
+  returnQuery: string;
   records: RunHistoryRecord[];
   lane: RunHistoryResult["lane"];
 }) {
@@ -233,6 +257,31 @@ function RunRecords({
                 {run.harnessName}
                 {run.model ? ` · ${run.model}` : ""}
               </span>
+              {run.finishedAt && run.startedAt && (
+                <span>
+                  Execution{" "}
+                  {Math.max(
+                    0,
+                    Math.round(
+                      (Date.parse(run.finishedAt) - Date.parse(run.startedAt)) /
+                        1000,
+                    ),
+                  )}
+                  s
+                </span>
+              )}
+              {run.finishedAt && run.reviewState === "pending" && (
+                <span>
+                  Waiting for review{" "}
+                  {Math.max(
+                    0,
+                    Math.floor(
+                      (observedAt - Date.parse(run.finishedAt)) / 60000,
+                    ),
+                  )}{" "}
+                  min
+                </span>
+              )}
               <time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>
             </div>
           </div>
@@ -242,7 +291,10 @@ function RunRecords({
             >
               {runStatusLabel(run.status, run.reviewState)}
             </span>
-            <Link className="secondary-button" href={`/runs/${run.id}`}>
+            <Link
+              className="secondary-button"
+              href={`/runs/${run.id}?list=${encodeURIComponent(returnQuery)}`}
+            >
               {lane === "review"
                 ? "Review result"
                 : run.status === "failed" || run.status === "blocked"
@@ -252,7 +304,7 @@ function RunRecords({
             {run.previousRunId && (
               <Link
                 className="runs-revision"
-                href={`/runs/${run.previousRunId}`}
+                href={`/runs/${run.previousRunId}?list=${encodeURIComponent(returnQuery)}`}
               >
                 Previous attempt
               </Link>

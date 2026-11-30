@@ -744,11 +744,12 @@ export async function getRunPreflight(
   return (await prepareRunPreflight(questId, request)).preflight;
 }
 
-async function resolveAutoAssignment(
+async function readAutoFit(
   tx: Tx,
   locked: Awaited<ReturnType<typeof readQuest>>,
-  request: AutoPreflightRequest,
-): Promise<Assignment> {
+  goal: string,
+  expectedMode?: AutoPreflightRequest["executionMode"],
+) {
   const { quest, projectId, projectName } = locked;
   const [agents, { harnesses, workerAvailable }, [group], items] =
     await Promise.all([
@@ -762,7 +763,7 @@ async function resolveAutoAssignment(
     ]);
   const mode = workerAvailable ? autoAssignmentMode(agents, harnesses) : null;
   if (!mode) conflict("No available companion can write a draft.");
-  if (mode !== request.executionMode)
+  if (expectedMode && mode !== expectedMode)
     conflict(
       "Available runners changed. Check the assignment and start again.",
     );
@@ -770,8 +771,8 @@ async function resolveAutoAssignment(
     const harness = draftHarness(agent, harnesses);
     return harness && harness.simulated === (mode === "simulated");
   });
-  const companion = bestCompanion(candidates, {
-    task: [request.goal, quest.title].join(" "),
+  const context = {
+    task: [goal, quest.title].join(" "),
     notes: String(quest.notes ?? ""),
     related: [
       projectName,
@@ -779,8 +780,41 @@ async function resolveAutoAssignment(
       group?.project_name,
       ...items.flatMap(({ title, tags }) => [title, ...(tags as string[])]),
     ].join(" "),
-  });
+  };
+  const companion = bestCompanion(candidates, context);
+  const preferred = bestCompanion(agents, context);
   if (!companion) return conflict("No available companion can write a draft.");
+  return { companion, preferred };
+}
+
+export async function previewAutoFit(questId: string, goal: string) {
+  const { sql } = getDb();
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    const { companion, preferred } = await readAutoFit(
+      tx,
+      await readQuest(tx, questId),
+      goal,
+    );
+    return {
+      name: companion.name,
+      specialties: companion.specialties,
+      unavailable:
+        preferred && preferred.id !== companion.id ? preferred.name : null,
+    };
+  });
+}
+
+async function resolveAutoAssignment(
+  tx: Tx,
+  locked: Awaited<ReturnType<typeof readQuest>>,
+  request: AutoPreflightRequest,
+): Promise<Assignment> {
+  const { companion } = await readAutoFit(
+    tx,
+    locked,
+    request.goal,
+    request.executionMode,
+  );
   return {
     requestId: request.requestId,
     questVersion: request.questVersion,

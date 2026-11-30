@@ -48,10 +48,13 @@ async function readCrew(
         WHERE g.agent_id=a.id AND g.capability_id='write_draft' AND g.enabled) AS can_draft,
       EXISTS(SELECT 1 FROM worker_heartbeat h
         WHERE h.id=1 AND h.checked_at > now() - interval '12 seconds') AS worker_available,
-      current_run.id AS current_run_id, current_run.status AS current_run_status
+      (SELECT count(*)::int FROM agent_runs r WHERE r.owner_key=a.owner_key AND r.agent_id=a.id AND r.status='queued') AS queued_assignments,
+      current_run.title AS current_run_title, current_run.id AS current_run_id, current_run.status AS current_run_status
     FROM agents a
     LEFT JOIN LATERAL (
-      SELECT r.id,r.status FROM agent_runs r
+      SELECT r.id,r.status,COALESCE(q.title,c.title,r.scope->>'questTitle') AS title FROM agent_runs r
+      LEFT JOIN quests q ON q.id=r.quest_id AND q.owner_key=r.owner_key
+      LEFT JOIN content_items c ON c.id=r.content_item_id AND c.owner_key=r.owner_key
       WHERE r.agent_id=a.id AND r.owner_key='local' AND (
         r.status IN ('queued','running','awaiting_approval')
         OR (r.status='completed' AND r.review_state='pending')
@@ -88,6 +91,7 @@ async function readCrew(
           : "Available for local simulations.";
     return {
       ...agent,
+      queuedAssignments: Number(row.queued_assignments),
       defaultHarnessAvailable,
       defaultHarnessReason,
       ...(defaultHarnessAvailable && !harness?.simulated
@@ -102,6 +106,9 @@ async function readCrew(
         ? {
             currentRun: {
               id: String(row.current_run_id),
+              title: row.current_run_title
+                ? String(row.current_run_title)
+                : undefined,
               status: row.current_run_status as NonNullable<
                 AgentProfile["currentRun"]
               >["status"],

@@ -50,7 +50,7 @@ export type QuestSimulationAssignmentProps = {
 
 export type CrewSimulationAssignmentProps = {
   agentId: string;
-  quests: { id: string; title: string; version: number }[];
+  quests: { id: string; title: string; version: number; fit?: string[] }[];
 };
 
 const capabilityNames: Record<string, string> = {
@@ -202,6 +202,7 @@ function AssignmentDialog({
   initialAgentId,
   quests,
   initialAssignment,
+  initialFeedback,
   requiredFeedback = false,
   commandRunId,
   commandVersion,
@@ -213,8 +214,9 @@ function AssignmentDialog({
   onClose: () => void;
   initialQuestId?: string;
   initialAgentId?: string;
-  quests?: { id: string; title: string; version: number }[];
+  quests?: { id: string; title: string; version: number; fit?: string[] }[];
   initialAssignment?: Partial<AssignmentValues>;
+  initialFeedback?: string;
   requiredFeedback?: boolean;
   commandRunId?: string;
   commandVersion?: number;
@@ -248,7 +250,7 @@ function AssignmentDialog({
   const [harnessId, setHarnessId] = useState(
     initialAssignment?.harnessId ?? "mock",
   );
-  const [feedback, setFeedback] = useState("");
+  const [feedback, setFeedback] = useState(initialFeedback ?? "");
   const [priorArtifactMode, setPriorArtifactMode] = useState<
     "full" | "excerpt" | "omit"
   >(
@@ -345,6 +347,12 @@ function AssignmentDialog({
     (harness) => harness.id === CURSOR_HARNESS.id && !harness.available,
   );
   const selectedAgent = options?.agents.find((agent) => agent.id === agentId);
+  const [routingFit, setRoutingFit] = useState<{
+    key: string;
+    name: string;
+    specialties: string[];
+    unavailable: string | null;
+  } | null>(null);
   const autoSelected = freshAssignment && agentId === "auto";
   const autoMode =
     autoSelected && options
@@ -356,6 +364,32 @@ function AssignmentDialog({
   const selectedHarness = options?.harnesses.find(
     (harness) => harness.id === effectiveHarnessId,
   );
+  const fitKey =
+    autoSelected && autoMode && options ? options.quest.id + "|" + goal : "";
+  const fitId = options?.quest.id;
+  useEffect(() => {
+    if (!fitKey || !fitId) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch("/api/quests/" + fitId + "/agent-fit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ goal }),
+          signal: controller.signal,
+        });
+        if (response.ok) {
+          const fit = await response.json();
+          if (!controller.signal.aborted)
+            setRoutingFit({ ...fit, key: fitKey });
+        }
+      } catch {}
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [fitKey, fitId, goal]);
   const selectedItems =
     options?.items.filter((item) => itemIds.includes(item.id)) ?? [];
   const capabilityIds =
@@ -590,6 +624,7 @@ function AssignmentDialog({
               {quests.map((quest) => (
                 <option key={quest.id} value={quest.id}>
                   {quest.title}
+                  {quest.fit?.length ? " · " + quest.fit.join(", ") : ""}
                 </option>
               ))}
             </select>
@@ -613,7 +648,10 @@ function AssignmentDialog({
             )}
             {freshAssignment && options.disabledReason && (
               <p className="simulation-notice" role="status">
-                {options.disabledReason}
+                {options.disabledReason}{" "}
+                <Link href={"/tasks/" + options.quest.id}>
+                  Open task and prerequisites
+                </Link>
               </p>
             )}
             {!freshAssignment && (
@@ -795,17 +833,17 @@ function AssignmentDialog({
                   </p>
                 )}
                 {selectedItems.length > 0 && (
-                  <div className="simulation-context-preview">
-                    <strong>
+                  <details className="simulation-context-preview">
+                    <summary>
                       Selected library context Â· {selectedItems.length}/5
-                    </strong>
+                    </summary>
                     {selectedItems.map((item) => (
                       <div key={item.id}>
                         <span>{item.title}</span>
                         <pre>{item.body}</pre>
                       </div>
                     ))}
-                  </div>
+                  </details>
                 )}
               </fieldset>
             )}
@@ -834,6 +872,21 @@ function AssignmentDialog({
                 Auto matches the task goal and selected context to the best
                 eligible companion. The server confirms the final choice when
                 you start.
+              </p>
+            )}
+            {fitKey && routingFit?.key === fitKey && (
+              <p className="form-note" role="status">
+                Auto recommends {routingFit.name}
+                {routingFit.specialties?.length
+                  ? " · " + routingFit.specialties.join(", ")
+                  : " · available for this task"}
+                .{" "}
+                {routingFit.unavailable && (
+                  <>
+                    {routingFit.unavailable} is unavailable for this execution
+                    mode.
+                  </>
+                )}
               </p>
             )}
             {autoSelected && options.workerAvailable && !autoMode && (
@@ -1036,6 +1089,39 @@ function eventText(event: RunDetailPayload["events"][number]) {
   return null;
 }
 
+function PassageDifference({
+  before,
+  after,
+}: {
+  before: string;
+  after: string;
+}) {
+  const prior = before.split(/(\s+)/u),
+    next = after.split(/(\s+)/u);
+  let start = 0,
+    end = 0;
+  while (
+    start < prior.length &&
+    start < next.length &&
+    prior[start] === next[start]
+  )
+    start++;
+  while (
+    end < prior.length - start &&
+    end < next.length - start &&
+    prior[prior.length - end - 1] === next[next.length - end - 1]
+  )
+    end++;
+  return (
+    <pre className="simulation-artifact">
+      {next.slice(0, start).join("")}
+      <del>{prior.slice(start, prior.length - end).join("")}</del>{" "}
+      <ins>{next.slice(start, next.length - end).join("")}</ins>
+      {end > 0 ? next.slice(-end).join("") : ""}
+    </pre>
+  );
+}
+
 function ActionButton({
   label,
   onClick,
@@ -1076,6 +1162,7 @@ export function SimulationRun({
   const [commandNotice, setCommandNotice] = useState("");
   const [statusCheckRequired, setStatusCheckRequired] = useState(false);
   const [pending, setPending] = useState(false);
+  const [selectedPassage, setSelectedPassage] = useState("");
   const [revisionOpener, setRevisionOpener] = useState<HTMLElement | null>(
     null,
   );
@@ -1166,14 +1253,19 @@ export function SimulationRun({
       nextAction !== "wait_for_worker"
     )
       return;
+    const refreshVisible = () => {
+      if (!document.hidden && !commandPending.current && !detailRequest.current)
+        void load();
+    };
     const timer = window.setInterval(
-      () => {
-        if (!commandPending.current && (!inline || !document.hidden))
-          void load();
-      },
-      inline ? 15_000 : 1800,
+      refreshVisible,
+      inline || status === "awaiting_approval" ? 15_000 : 1800,
     );
-    return () => window.clearInterval(timer);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
   }, [inline, load, nextAction, status]);
 
   const refreshAfterConflict = useCallback(
@@ -1377,6 +1469,24 @@ export function SimulationRun({
   const artifactCard =
     artifact || comparison ? (
       <div
+        onMouseUp={(event) => {
+          const selection = window.getSelection();
+          setSelectedPassage(
+            selection?.anchorNode &&
+              event.currentTarget.contains(selection.anchorNode) &&
+              event.currentTarget.contains(selection.focusNode)
+              ? selection.toString()
+              : "",
+          );
+        }}
+        onKeyUp={(event) => {
+          const selection = window.getSelection();
+          if (
+            selection?.anchorNode &&
+            event.currentTarget.contains(selection.anchorNode)
+          )
+            setSelectedPassage(selection.toString());
+        }}
         className={`simulation-run-card simulation-artifact-first${isReview ? " simulation-review-preview" : ""}`}
       >
         <div className="simulation-card-heading">
@@ -1389,6 +1499,15 @@ export function SimulationRun({
           </h2>
           <span className="simulation-readonly">Read-only</span>
         </div>
+        {comparison && artifact && (
+          <details>
+            <summary>Changed passages</summary>
+            <PassageDifference
+              before={comparison.previous.artifact.body}
+              after={artifact.body}
+            />
+          </details>
+        )}
         {comparison ? (
           isReview ? (
             <>
@@ -1467,12 +1586,16 @@ export function SimulationRun({
         />
       )}
       <ActionButton
-        label="Accept result"
+        label={"Accept result · mark " + run.questTitle + " done"}
         onClick={() => void command("accept")}
         disabled={pending || statusCheckRequired}
       />
       <ActionButton
-        label="Request changes"
+        label={
+          selectedPassage
+            ? "Request changes to selected passage"
+            : "Request changes"
+        }
         onClick={() => setRevisionOpener(document.activeElement as HTMLElement)}
         disabled={pending || statusCheckRequired}
       />
@@ -1491,6 +1614,11 @@ export function SimulationRun({
       initialAgentId={assignment.agentId}
       initialAssignment={assignment}
       requiredFeedback
+      initialFeedback={
+        selectedPassage
+          ? "Regarding this passage:\n“" + selectedPassage + "”\n\n"
+          : undefined
+      }
       commandRunId={run.id}
       commandVersion={run.version}
       commandAction="revise"
@@ -1545,6 +1673,35 @@ export function SimulationRun({
           </p>
         )}
         {reviewActions}
+        {run.startedAt && (
+          <p className="simulation-muted">
+            Queued for{" "}
+            {Math.max(
+              0,
+              Math.round(
+                (Date.parse(run.startedAt) - Date.parse(run.createdAt)) / 1000,
+              ),
+            )}
+            s
+            {run.finishedAt && (
+              <>
+                {" "}
+                · Executed for{" "}
+                {Math.max(
+                  0,
+                  Math.round(
+                    (Date.parse(run.finishedAt) - Date.parse(run.startedAt)) /
+                      1000,
+                  ),
+                )}
+                s
+              </>
+            )}
+          </p>
+        )}
+        {run.reviewState === "accepted" && (
+          <Link href="/runs?lane=review">Continue to waiting drafts</Link>
+        )}
         {!isReview && statusCheckRequired && (
           <ActionButton
             label="Check status"
