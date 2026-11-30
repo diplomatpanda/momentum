@@ -37,7 +37,8 @@ import { requireRunQueueSlot } from "./run-admission";
 import { recordProjectEvent } from "./project-events";
 import { readRunOutput } from "./run-output";
 import { readRunComparison } from "./run-comparison";
-import { getQuestAssignmentPrompt } from "./prompts";
+import { getWorkflowPrompt } from "./prompts";
+import { workflowPromptKeyForRun } from "../prompt-template";
 import { hasIncompletePrerequisites } from "./quest-prerequisites";
 import { openRunPredicate } from "./run-state";
 import { questAssignmentDisabledReason } from "./quest-eligibility";
@@ -531,7 +532,11 @@ async function validateScope(
   }
   const assignmentPrompt = harness.simulated
     ? null
-    : await getQuestAssignmentPrompt(tx);
+    : await getWorkflowPrompt(
+        workflowPromptKeyForRun({ kind: "quest" }),
+        String(agent.id),
+        tx,
+      );
   const scope: RunScope = {
     goal: assignment.goal,
     questTitle: String(quest.title),
@@ -550,6 +555,7 @@ async function validateScope(
             body: assignmentPrompt.body,
             version: assignmentPrompt.version,
           },
+          workflowPrompt: assignmentPrompt,
         }
       : {}),
     ...(revisionNote ? { revisionNote } : {}),

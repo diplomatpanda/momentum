@@ -28,6 +28,7 @@ export const COMPANION_HARNESS_MIGRATION = "0056_companion_default_harness";
 export const AGENT_PROMPTS_MIGRATION = "0057_agent_prompts";
 export const NOTE_RELATION_RESOLUTIONS_MIGRATION =
   "0058_note_relation_resolutions";
+export const WORKFLOW_PROMPT_CATALOG_MIGRATION = "0059_workflow_prompt_catalog";
 export const MOVEMENT_REVIEW_TABLES = Object.freeze([
   "movement_review_action_receipts",
   "movement_review_assistant_turns",
@@ -53,11 +54,16 @@ export function splitReviewedImportMigrations(migrations) {
   const taskSuffix = hasProjectResumeIntent
     ? migrations.slice(projectResumeIndex + 1)
     : [];
-  const hasRelationResolutions =
-    taskSuffix.at(-1) === NOTE_RELATION_RESOLUTIONS_MIGRATION;
-  const suffixBeforeResolutions = hasRelationResolutions
+  const hasWorkflowPromptCatalog =
+    taskSuffix.at(-1) === WORKFLOW_PROMPT_CATALOG_MIGRATION;
+  const suffixBeforeCatalog = hasWorkflowPromptCatalog
     ? taskSuffix.slice(0, -1)
     : taskSuffix;
+  const hasRelationResolutions =
+    suffixBeforeCatalog.at(-1) === NOTE_RELATION_RESOLUTIONS_MIGRATION;
+  const suffixBeforeResolutions = hasRelationResolutions
+    ? suffixBeforeCatalog.slice(0, -1)
+    : suffixBeforeCatalog;
   const hasAgentPrompts =
     suffixBeforeResolutions.at(-1) === AGENT_PROMPTS_MIGRATION;
   const suffixBeforePrompts = hasAgentPrompts
@@ -78,7 +84,8 @@ export function splitReviewedImportMigrations(migrations) {
     (hasWeeklyRollover ? 1 : 0) +
     (hasCompanionHarness ? 1 : 0) +
     (hasAgentPrompts ? 1 : 0) +
-    (hasRelationResolutions ? 1 : 0);
+    (hasRelationResolutions ? 1 : 0) +
+    (hasWorkflowPromptCatalog ? 1 : 0);
   const hqSuffix = taskSuffix.slice(
     TASK_MIGRATIONS.length,
     trailingMigrationCount ? -trailingMigrationCount : undefined,
@@ -132,5 +139,6 @@ export function splitReviewedImportMigrations(migrations) {
     ...(hasCompanionHarness && { companionHarness: true }),
     ...(hasAgentPrompts && { agentPrompts: true }),
     ...(hasRelationResolutions && { noteRelationResolutions: true }),
+    ...(hasWorkflowPromptCatalog && { workflowPromptCatalog: true }),
   };
 }

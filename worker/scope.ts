@@ -3,7 +3,12 @@ import { createHash } from "node:crypto";
 import { allowsHarnessCapability } from "../lib/agent-policy";
 import type { CompanionInstructions } from "../lib/harness";
 import type { RunScope } from "./types";
-import { questAssignmentPromptError } from "../lib/prompt-template";
+import {
+  questAssignmentPromptError,
+  workflowPromptError,
+  workflowPromptKeyForRun,
+  isWorkflowPromptKey,
+} from "../lib/prompt-template";
 import { isMovementLiveRunKind } from "../lib/movement-execution";
 import { readMovementSources } from "../lib/db/movement-sources";
 import { readMovementTarget } from "../lib/db/movement-sources";
@@ -304,6 +309,39 @@ export function parseScope(value: unknown): RunScope | null {
       questAssignmentPromptError(assignmentPrompt.body) !== null)
   )
     return null;
+  const workflowPrompt =
+    record.workflowPrompt && typeof record.workflowPrompt === "object"
+      ? (record.workflowPrompt as Record<string, unknown>)
+      : null;
+  if (record.workflowPrompt !== undefined && !workflowPrompt) return null;
+  if (workflowPrompt) {
+    const expectedKey = workflowPromptKeyForRun({
+      kind,
+      followUp:
+        typeof record.questNotes === "string" &&
+        record.questNotes.startsWith("Review follow-up context."),
+      review:
+        kind === "assistant_guide_live" &&
+        typeof record.questNotes === "string" &&
+        record.questNotes.includes("Review"),
+    });
+    const liveReviewKey =
+      kind === "assistant_guide_live" &&
+      (workflowPrompt.key === "review-answer" ||
+        workflowPrompt.key === "review-follow-up");
+    if (
+      !isWorkflowPromptKey(workflowPrompt.key) ||
+      (workflowPrompt.key !== expectedKey && !liveReviewKey) ||
+      typeof workflowPrompt.body !== "string" ||
+      typeof workflowPrompt.version !== "number" ||
+      !Number.isSafeInteger(workflowPrompt.version) ||
+      workflowPrompt.version < 1 ||
+      workflowPromptError(workflowPrompt.key, workflowPrompt.body) !== null ||
+      (workflowPrompt.source !== "owner" &&
+        workflowPrompt.source !== "companion")
+    )
+      return null;
+  }
   if (
     isMovementLiveRunKind(kind) &&
     (typeof movement?.agentVersion !== "number" ||
@@ -370,6 +408,19 @@ export function parseScope(value: unknown): RunScope | null {
           assignmentPrompt: {
             body: String(assignmentPrompt.body),
             version: Number(assignmentPrompt.version),
+          },
+        }
+      : {}),
+    ...(workflowPrompt
+      ? {
+          workflowPrompt: {
+            key: String(workflowPrompt.key),
+            body: String(workflowPrompt.body),
+            version: Number(workflowPrompt.version),
+            source: workflowPrompt.source as "owner" | "companion",
+            ...(typeof workflowPrompt.companionId === "string"
+              ? { companionId: workflowPrompt.companionId }
+              : {}),
           },
         }
       : {}),
