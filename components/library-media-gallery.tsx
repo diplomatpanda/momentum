@@ -646,7 +646,9 @@ export function LibraryMediaGallery({
           )}
           <figcaption>
             <span>{active.caption || "No caption"}</span>
-            <Link href={`/library/${encodeURIComponent(itemId)}#source-note`}>
+            <Link
+              href={`/library/${encodeURIComponent(itemId)}#${active.sourcePosition !== undefined ? `source-line-${active.sourcePosition}` : "source-note"}`}
+            >
               Source note · {active.originalReference}
             </Link>
           </figcaption>

@@ -84,9 +84,10 @@ export async function getLibraryDestinations(
   const { sql } = getDb();
   const item = await sql`SELECT id FROM content_items WHERE id=${itemId}`;
   if (!item[0]) return null;
-  const [projects, quests] = await Promise.all([
+  const [projects, quests, collections] = await Promise.all([
     sql`SELECT p.id,p.name AS title,p.state FROM project_library_items l JOIN projects p ON p.id=l.project_id WHERE l.item_id=${itemId} ORDER BY p.updated_at DESC,p.id`,
     sql`SELECT q.id,q.title,q.source_item_id,q.archived_at,p.state AS project_state FROM quests q LEFT JOIN projects p ON p.id=q.project_id WHERE q.source_item_id=${itemId} OR EXISTS (SELECT 1 FROM quest_library_items l WHERE l.quest_id=q.id AND l.item_id=${itemId}) ORDER BY q.updated_at DESC,q.id`,
+    sql`SELECT c.id,c.name AS title,c.status FROM review_collection_members m JOIN review_collections c ON c.id=m.collection_id AND c.owner_key=m.owner_key WHERE m.owner_key='local' AND m.item_id=${itemId} AND m.member_status='active' ORDER BY c.updated_at DESC,c.id`,
   ]);
   return {
     projects: projects.map((row) => ({
@@ -99,6 +100,11 @@ export async function getLibraryDestinations(
       title: String(row.title),
       archived: row.archived_at != null || row.project_state === "archived",
       source: String(row.source_item_id ?? "") === itemId,
+    })),
+    collections: collections.map((row) => ({
+      id: String(row.id),
+      title: String(row.title),
+      archived: row.status === "archived",
     })),
   };
 }

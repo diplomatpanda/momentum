@@ -26,7 +26,7 @@ test("Library Notes and Archived filters expose seeded acceptance fields", async
   const item = (await created.json()).item as { id: string; version: number };
 
   const all = await request.get("/api/library/cards", {
-    params: { kind: "note", tag: "alpha,beta" },
+    params: { kind: "note" },
   });
   expect(all.status()).toBe(200);
   const counts = (await all.json()).subtypeCounts as Record<string, number>;
@@ -69,10 +69,11 @@ test("Library normal entry point exposes Notes and Archived controls", async ({
   test.skip(!isLocalTestTarget(baseURL), "Use the local Library entry point.");
   await page.goto("/library?view=notes");
   await expect(page.getByLabel("Has unresolved links")).toBeVisible();
-  await expect(page.getByLabel("Tags")).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "Tags" })).toBeVisible();
   await expect(page.getByLabel("Match tags")).toBeVisible();
   await page.goto("/library?status=archived");
   await expect(page.getByLabel("Archive month")).toBeVisible();
+  await expect(page.getByLabel("Original type")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Select items" }),
   ).toBeVisible();

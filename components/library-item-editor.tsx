@@ -900,7 +900,13 @@ export default function LibraryItemEditor({
               return (
                 <span
                   key={`${index}-${line}`}
-                  id={headingMatch ? `note-heading-${index + 1}` : undefined}
+                  id={
+                    headingMatch
+                      ? `note-heading-${index + 1}`
+                      : line.trim()
+                        ? `source-line-${index + 1}`
+                        : undefined
+                  }
                 >
                   {line}
                   {"\n"}

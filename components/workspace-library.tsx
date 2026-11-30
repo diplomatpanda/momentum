@@ -324,7 +324,9 @@ export function LibraryItemLinks({
   const close = useCallback(() => setOpener(null), []);
   const converted = destinations?.quests.find((quest) => quest.source);
   const hasUses = Boolean(
-    destinations?.projects.length || destinations?.quests.length,
+    destinations?.projects.length ||
+    destinations?.quests.length ||
+    destinations?.collections.length,
   );
   return (
     <section
@@ -358,7 +360,7 @@ export function LibraryItemLinks({
         </p>
       )}
       {destinations && !hasUses && (
-        <p>No projects or quests use this item yet.</p>
+        <p>No projects, quests, or collections use this item yet.</p>
       )}
       {hasUses && (
         <ul className="workspace-library-list">
@@ -378,6 +380,16 @@ export function LibraryItemLinks({
               <span className="workspace-archived-label">
                 {quest.source ? "Converted quest" : "Quest"}
                 {quest.archived ? " · Archived project" : ""}
+              </span>
+            </li>
+          ))}
+          {destinations?.collections.map((collection) => (
+            <li key={collection.id}>
+              <Link href={`/collections/${collection.id}`}>
+                {collection.title}
+              </Link>
+              <span className="workspace-archived-label">
+                {collection.archived ? "Archived collection" : "Collection"}
               </span>
             </li>
           ))}
