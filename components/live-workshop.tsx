@@ -10,6 +10,7 @@ type AgentGrantsResponse = {
     capabilityId: CapabilityId;
     requested: boolean;
     effective: boolean;
+    available: boolean;
     reason: string;
     approvalRequired: boolean;
   }>;
@@ -113,7 +114,9 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
           );
         }
         if (signal?.aborted) return;
-        setData(body as AgentGrantsResponse);
+        const refreshed = body as AgentGrantsResponse;
+        setData(refreshed);
+        return refreshed;
       } catch (cause) {
         if (signal?.aborted) return;
         setError(
@@ -163,16 +166,32 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
       setData(body as AgentGrantsResponse);
     } catch (cause) {
       setError(
-        conflict
-          ? "This companion changed while updating " +
-              (CAPABILITIES.find((gear) => gear.id === capabilityId)?.label ??
-                capabilityId) +
-              ". Grants refreshed. Review the current value and retry."
-          : cause instanceof Error
-            ? cause.message
-            : "Gear could not be updated.",
+        cause instanceof Error ? cause.message : "Gear could not be updated.",
       );
-      await load(undefined, true);
+      const refreshed = await load(undefined, true);
+      if (conflict && refreshed) {
+        const current = new Map(
+          refreshed.grants.map((row) => [row.capabilityId, row]),
+        );
+        const changed = data.grants.flatMap((previous) => {
+          const row = current.get(previous.capabilityId);
+          if (
+            !row ||
+            (row.requested === previous.requested &&
+              row.effective === previous.effective)
+          )
+            return [];
+          return [
+            CAPABILITIES.find((gear) => gear.id === row.capabilityId)?.label ??
+              row.capabilityId,
+          ];
+        });
+        setError(
+          changed.length
+            ? `Grants changed elsewhere (${changed.join(", ")}). Review the current settings and retry.`
+            : "This companion changed elsewhere. The current grant settings match your previous view. Retry your change.",
+        );
+      }
     } finally {
       setSaving(null);
     }
@@ -300,7 +319,7 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
                 !grant ||
                 (grantFilter === "requested" && !grant.requested) ||
                 (grantFilter === "effective" && !grant.effective) ||
-                (grantFilter === "unavailable" && grant.effective)
+                (grantFilter === "unavailable" && grant.available)
               )
                 return null;
               return (
@@ -338,6 +357,8 @@ export function LiveWorkshopContent({ agentId, agentName }: LiveWorkshopProps) {
                       <span className="status-chip status-green">
                         Available for simulation
                       </span>
+                    ) : grant.available ? (
+                      <span className="status-chip">Available to request</span>
                     ) : (
                       <span className="status-chip status-purple">
                         Unavailable
