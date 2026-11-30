@@ -115,6 +115,7 @@ export type OfflineWorkspaceState = {
   online: boolean;
   enrolled: boolean;
   bootstrapped: boolean;
+  files?: { total: number; verified: number; bytes: number };
   syncing: boolean;
   paused?: boolean;
   pending: number;
@@ -154,6 +155,7 @@ const DEFAULTS = {
   enrollmentPath: "",
   attachmentPath: "/api/offline-workspace/attachments",
   pollIntervalMs: 60_000,
+  autoDownloadAttachments: true,
 };
 
 const OPEN_DATABASES = new Map<string, Promise<IDBDatabase>>();
@@ -446,40 +448,91 @@ async function readLegacyState() {
   if (!browserAvailable()) return { records: 0, attachmentBytes: 0 };
   let records = 0;
   let attachmentBytes = 0;
-  for (const [name, stores] of [
+  const legacyStores = [
     ["momentum-capture-outbox", ["captures", "tasks"]],
     ["momentum-workspace-capture-outbox", ["captures"]],
     ["momentum-linked-capture-outbox", ["captures"]],
     ["momentum-offline-snapshots", ["snapshots"]],
     ["momentum-attachment-outbox", ["uploads"]],
     ["momentum-share-drafts", ["drafts"]],
-  ] as const) {
+  ] as const;
+
+  // Do not call indexedDB.open(name) for an unknown database.  An open with
+  // no version creates an empty version-1 database, which can make the real
+  // legacy writer's later version-1 upgrade appear to be already applied and
+  // leave it without its object stores.  `databases()` is supported by the
+  // browsers that expose the offline workspace; the guarded fallback aborts
+  // a version-0 open before it can commit an empty database.
+  let existingNames: Set<string> | null = null;
+  try {
+    if (typeof window.indexedDB.databases === "function") {
+      existingNames = new Set(
+        (await window.indexedDB.databases())
+          .map((database) => database.name)
+          .filter((name): name is string => typeof name === "string"),
+      );
+    }
+  } catch {
+    // Fall back to a guarded open below when the browser denies enumeration.
+  }
+
+  for (const [name, stores] of legacyStores) {
+    if (existingNames && !existingNames.has(name)) continue;
     try {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         const request = window.indexedDB.open(name);
+        request.onupgradeneeded = (event) => {
+          // An absent database must not be materialized merely for a count.
+          if (event.oldVersion === 0) {
+            request.transaction?.abort();
+            reject(new Error("Legacy database does not exist."));
+          }
+        };
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
       for (const store of stores) {
         if (!db.objectStoreNames.contains(store)) continue;
-        const rows = await new Promise<unknown[]>((resolve, reject) => {
+        // Only attachment uploads need row contents for byte accounting.  A
+        // count avoids retaining every capture/snapshot body in memory during
+        // device cleanup, which is important for large legacy workspaces.
+        if (name !== "momentum-attachment-outbox") {
+          await new Promise<void>((resolve, reject) => {
+            const request = db
+              .transaction(store, "readonly")
+              .objectStore(store)
+              .count();
+            request.onsuccess = () => {
+              records += request.result;
+              resolve();
+            };
+            request.onerror = () => reject(request.error);
+          });
+          continue;
+        }
+        await new Promise<void>((resolve, reject) => {
           const request = db
             .transaction(store, "readonly")
             .objectStore(store)
-            .getAll();
-          request.onsuccess = () => resolve(request.result as unknown[]);
+            .openCursor();
+          request.onsuccess = () => {
+            const cursor = request.result;
+            if (!cursor) {
+              resolve();
+              return;
+            }
+            records++;
+            const row = objectRecord(cursor.value);
+            for (const key of ["packedByteSize", "byteSize", "size"]) {
+              if (typeof row?.[key] === "number") {
+                attachmentBytes += row[key] as number;
+                break;
+              }
+            }
+            cursor.continue();
+          };
           request.onerror = () => reject(request.error);
         });
-        records += rows.length;
-        for (const value of rows) {
-          const row = objectRecord(value);
-          for (const key of ["packedByteSize", "byteSize", "size"]) {
-            if (typeof row?.[key] === "number") {
-              attachmentBytes += row[key] as number;
-              break;
-            }
-          }
-        }
       }
       db.close();
     } catch {
@@ -588,7 +641,17 @@ export class OfflineWorkspaceClient {
     if (this.started || !browserAvailable()) return;
     this.started = true;
     const paused = await this.isPaused();
-    this.patchState({ paused });
+    const saved = await transaction<{
+      key: string;
+      value: OfflineWorkspaceState["files"];
+    }>(["meta"], "readonly", (tx) =>
+      tx.objectStore("meta").get("verifiedFiles"),
+    );
+    this.patchState({
+      paused,
+      bootstrapped: await this.hasBootstrapped(),
+      files: saved?.value,
+    });
     await transaction(["meta"], "readwrite", (tx) =>
       tx.objectStore("meta").put({ key: "deviceId", value: this.deviceId() }),
     );
@@ -778,7 +841,12 @@ export class OfflineWorkspaceClient {
         ).push(name);
       }
     }
-    this.patchState({ pending: 0, bootstrapped: false, lastSyncedAt: null });
+    this.patchState({
+      pending: 0,
+      bootstrapped: false,
+      files: undefined,
+      lastSyncedAt: null,
+    });
     return result;
   }
 
@@ -921,6 +989,7 @@ export class OfflineWorkspaceClient {
           outboxRows = outboxRead.result as OfflineOutboxEntry[];
           commit();
         };
+        tx.objectStore("meta").delete("verifiedFiles");
         tx.objectStore("meta").put({ key: "bootstrapped", value: true });
         tx.objectStore("meta").delete("bootstrapInProgress");
         tx.objectStore("meta").delete("bootstrapSession");
@@ -931,7 +1000,7 @@ export class OfflineWorkspaceClient {
           });
       },
     );
-    this.patchState({ bootstrapped: true });
+    this.patchState({ bootstrapped: true, files: undefined });
     return true;
   }
 
@@ -1107,6 +1176,11 @@ export class OfflineWorkspaceClient {
     if (!response.ok || !response.body)
       throw new Error(`Attachment download failed (${response.status}).`);
     const blob = await response.blob();
+    if (
+      !metadata.checksum ||
+      (metadata.size !== undefined && blob.size !== metadata.size)
+    )
+      throw new Error("The downloaded file did not match its manifest.");
     await this.putAttachment({
       ...metadata,
       blob,
@@ -1146,6 +1220,11 @@ export class OfflineWorkspaceClient {
       "readwrite",
       (tx) => {
         const recordStore = tx.objectStore(bootstrap ? "bootstrap" : "records");
+        if (
+          !bootstrap &&
+          records.some((record) => record.kind === "attachment_manifest")
+        )
+          tx.objectStore("meta").delete("verifiedFiles");
         const pendingStore = tx.objectStore("pending");
         const archiveStore = tx.objectStore("archives");
         for (const incoming of records) {
@@ -1200,31 +1279,81 @@ export class OfflineWorkspaceClient {
           });
       },
     );
-    let downloadedAttachments = 0;
-    if (this.options.autoDownloadAttachments) {
-      const manifestAttachments = records
-        .filter((record) => record.kind === "attachment_manifest")
-        .map((record) => {
-          const data = objectRecord(record.payload) ?? {};
-          return normalizeAttachment({
-            ...data,
-            id: record.id,
-            version: record.version,
-          });
-        })
-        .filter((value): value is Omit<OfflineWorkspaceAttachment, "blob"> =>
-          Boolean(value),
-        );
-      for (const attachment of [...attachments, ...manifestAttachments]) {
-        if (!(await this.getAttachment(attachment.id))) {
-          const downloaded = await this.downloadAttachment(attachment).catch(
-            () => false,
-          );
-          if (downloaded) downloadedAttachments += 1;
+    if (records.some((record) => record.kind === "attachment_manifest"))
+      this.patchState({ files: undefined });
+    return { records: records.length, downloadedAttachments: 0 };
+  }
+
+  private async verifyDeviceFiles() {
+    if (!this.options.autoDownloadAttachments) return 0;
+    const saved = await transaction<{
+      key: string;
+      value: NonNullable<OfflineWorkspaceState["files"]>;
+    }>(["meta"], "readonly", (tx) =>
+      tx.objectStore("meta").get("verifiedFiles"),
+    );
+    if (saved && saved.value.total === saved.value.verified) {
+      this.patchState({ files: saved.value });
+      return 0;
+    }
+    const manifests =
+      (await transaction<OfflineWorkspaceRecord[]>(
+        ["records"],
+        "readonly",
+        (tx) =>
+          tx
+            .objectStore("records")
+            .getAll(
+              IDBKeyRange.bound(
+                "attachment_manifest:",
+                "attachment_manifest:\uffff",
+              ),
+            ),
+      )) ?? [];
+    const active = manifests.filter((r) => r.status !== "deleted" && r.payload);
+    const ids = new Set(active.map((r) => r.id));
+    const keys =
+      (await transaction<IDBValidKey[]>(["attachments"], "readonly", (tx) =>
+        tx.objectStore("attachments").getAllKeys(),
+      )) ?? [];
+    const obsolete = keys.filter((key) => !ids.has(String(key)));
+    if (obsolete.length)
+      await transaction(["attachments"], "readwrite", (tx) => {
+        for (const key of obsolete) tx.objectStore("attachments").delete(key);
+      });
+    const files = { total: active.length, verified: 0, bytes: 0 };
+    let downloaded = 0;
+    this.patchState({ files: { ...files } });
+    for (const record of active) {
+      if (this.state.paused || !this.state.online) break;
+      const metadata = normalizeAttachment({
+        ...objectRecord(record.payload),
+        id: record.id,
+        version: record.version,
+      });
+      if (!metadata?.checksum || metadata.size === undefined) continue;
+      const local = await this.getAttachment(record.id);
+      if (
+        local?.checksum !== metadata.checksum ||
+        local.blob.size !== metadata.size
+      ) {
+        try {
+          if (!(await this.downloadAttachment(metadata))) continue;
+          downloaded++;
+        } catch (error) {
+          this.report(error);
+          continue;
         }
       }
+      files.verified++;
+      files.bytes += metadata.size;
+      if (files.verified % 10 === 0) this.patchState({ files: { ...files } });
     }
-    return { records: records.length, downloadedAttachments };
+    await transaction(["meta"], "readwrite", (tx) =>
+      tx.objectStore("meta").put({ key: "verifiedFiles", value: files }),
+    );
+    this.patchState({ files });
+    return downloaded;
   }
 
   async sync(): Promise<OfflineSyncResult> {
@@ -1383,6 +1512,7 @@ export class OfflineWorkspaceClient {
           if (!page.hasMore) break;
         } while (nextCursor);
       }
+      empty.downloadedAttachments += await this.verifyDeviceFiles();
       this.patchState({ lastSyncedAt: Date.now() });
       await this.refreshPendingCount();
       this.emit({ type: "sync", result: empty });
