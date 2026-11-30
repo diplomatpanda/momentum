@@ -1,6 +1,22 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { isLocalTestTarget } from "./local-test-target";
+
+async function allBootstrapRecords(request: APIRequestContext) {
+  const records: unknown[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const suffix = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
+    const response = await request.get(
+      `/api/sync/bootstrap?limit=250${suffix}`,
+    );
+    expect(response.status()).toBe(200);
+    const body = await response.json();
+    records.push(...(body.records ?? []));
+    if (!body.hasMore || !body.nextCursor) return records;
+    cursor = body.nextCursor;
+  }
+}
 
 test.describe("M28 offline workspace against the real sync routes", () => {
   test("applies a dependency batch once and remains idempotent", async ({
@@ -66,10 +82,8 @@ test.describe("M28 offline workspace against the real sync routes", () => {
       ]),
     );
 
-    const bootstrapPage = await request.get("/api/sync/bootstrap?limit=250");
-    expect(bootstrapPage.status()).toBe(200);
-    const body = await bootstrapPage.json();
-    expect(body.records).toEqual(
+    const records = await allBootstrapRecords(request);
+    expect(records).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: projectId, kind: "project" }),
         expect.objectContaining({ id: questId, kind: "quest" }),
