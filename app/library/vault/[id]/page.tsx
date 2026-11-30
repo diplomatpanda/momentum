@@ -1,13 +1,13 @@
-import { VaultFileDetail } from "../../../../components/vault-library";
+import { permanentRedirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Momentum · Obsidian original" };
+export const metadata = { title: "Momentum · Library" };
 
 export default async function VaultFilePage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
-  return <VaultFileDetail id={id} />;
+  await params;
+  permanentRedirect("/library");
 }

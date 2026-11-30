@@ -30,14 +30,14 @@ Use **Fetch preview** on approved Library links to save a bounded text excerpt a
 
 Use **Suggest tags and projects** to review the information sent to DeepSeek through OpenCode Go. Choose which suggestions to apply once the draft is ready.
 
-## Open preserved Obsidian files
+## Native source records
 
-Open **Library → More in Library → Obsidian originals** to find a preserved file by its
-name, path, or family. Global Search can send its current query to the originals browser.
-Read a text preview or download the exact original.
-When a file already has a canonical record, open that record from the
-original's detail page. The copy is read-only. Keep the Obsidian vault for
-editing any workflows you still use there.
+Reviewed source evidence and attachments are migrated into native Library and
+Review records with their original path, occurrence and SHA-256 provenance.
+Unresolved references remain readable plain text, while approved public URLs
+remain ordinary saved links. The former Obsidian browser and source-import
+endpoints are retired; historical source-copy ledgers and recovery scripts stay
+available for audit and restore.
 
 Use **Library → More in Library → Unresolved note links** to inspect an authored
 reference and its known candidates before deciding how it should be mapped.

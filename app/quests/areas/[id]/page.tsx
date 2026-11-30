@@ -1,4 +1,3 @@
-import { VaultOrigins } from "../../../../components/vault-origins";
 import { notFound } from "next/navigation";
 import { ProjectAreaPage } from "../../../../components/project-area-page";
 import { getProjectArea } from "../../../../lib/db/workspace";
@@ -23,7 +22,6 @@ export default async function AreaRoute({
         subtreeQuests={view.subtreeQuests}
         subtreeGroups={view.subtreeGroups}
       />
-      <VaultOrigins id={id} kind="project-area" />
     </>
   );
 }

@@ -1,4 +1,3 @@
-import { VaultOrigins } from "../../../components/vault-origins";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import {
@@ -93,7 +92,6 @@ export default async function TaskRoute({
       group={group}
       prerequisiteChoices={prerequisiteChoices}
     >
-      <VaultOrigins id={id} kind="quest" />
       {view.quest.archivedAt ? (
         <RestoreTaskButton id={id} version={view.quest.version} />
       ) : (

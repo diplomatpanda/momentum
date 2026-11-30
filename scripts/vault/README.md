@@ -260,6 +260,35 @@ A valid catalog can still identify a file whose payload was damaged after
 publication. Downloads and text previews check the selected payload before
 returning it. Use `verify` for a full integrity check.
 
+## Native source migration and retirement
+
+The Obsidian source-copy browser is a recovery feature only; native records are
+the runtime source of truth. Build a deterministic plan from a verified
+snapshot and an index. Pass only owner-reviewed referenced paths in the
+references file. Unreferenced files are copied to recovery and never become
+native context.
+
+```sh
+node scripts/vault/native-source-migration.mjs dry-run \
+  --snapshot "$SNAPSHOT" --index "$INDEX" --acquisition "$ACQUISITION" \
+  --references "$REFERENCES" \
+  --output "$NATIVE_DESTINATION"
+node scripts/vault/native-source-migration.mjs apply \
+  --snapshot "$SNAPSHOT" --index "$INDEX" --acquisition "$ACQUISITION" \
+  --references "$REFERENCES" \
+  --output "$NATIVE_DESTINATION" --database "$DATABASE_URL"
+node scripts/vault/native-source-migration.mjs check \
+  --output "$NATIVE_DESTINATION"
+```
+
+The plan records exact SHA-256 evidence and a plan checksum. Applying the same
+plan again is a no-op; a changed source or destination fails closed. When
+`--references` is omitted with `--database`, the command derives reviewed
+paths from the applied native import and review ledgers. The database option
+records native source provenance in migration 0060 and `check --database`
+validates the current provenance and attachment rows. Legacy browser pages
+redirect to Library and source-copy APIs return `410 Gone`.
+
 If the owner process is killed during publication, an unpublished
 `.vault-source-copy-*.partial` or `.vault-restore-*.partial` directory may
 remain beside the requested output. Confirm the owner process has stopped

@@ -1,19 +1,10 @@
-import { readExactReviewSource } from "./_source";
 import {
   getMovementReviewByContentId,
   getMovementReviewCounts,
   getMovementReviewItem,
-  importMovementReview,
   listMovementReview,
 } from "../../../../lib/db/movement-review";
-import {
-  isItemId,
-  readBoundedJson,
-  rejectCrossOriginWrite,
-  workspaceMutationError,
-  workspaceUnavailable,
-} from "../../../../lib/db/http";
-import { MAX_MOVEMENT_REVIEW_ENTRIES } from "../../../../lib/movement-review-import";
+import { isItemId, workspaceUnavailable } from "../../../../lib/db/http";
 
 export const dynamic = "force-dynamic";
 
@@ -58,66 +49,12 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const denied = rejectCrossOriginWrite(request);
-  if (denied) return denied;
-  const { payload, tooLarge } = await readBoundedJson(request, 8192);
-  const body = payload as {
-    requestId?: unknown;
-    sourceId?: unknown;
-    sourceChecksum?: unknown;
-    sourceVersion?: unknown;
-  } | null;
-  if (
-    tooLarge ||
-    !body ||
-    !isItemId(body.requestId) ||
-    typeof body.sourceId !== "string" ||
-    typeof body.sourceChecksum !== "string" ||
-    !/^[a-f0-9]{64}$/.test(body.sourceChecksum) ||
-    body.sourceVersion !== 1
-  )
-    return Response.json(
-      {
-        error:
-          "Provide the request ID and the previewed source ID, version, and checksum.",
-      },
-      { status: 400 },
-    );
-
-  try {
-    const source = await readExactReviewSource(body.sourceId);
-    if (!source)
-      return Response.json(
-        { error: "Review source not found." },
-        { status: 404 },
-      );
-    if (
-      body.sourceChecksum !== source.file.sha256 ||
-      source.parsed.sourceChecksum !== body.sourceChecksum
-    )
-      return Response.json(
-        { error: "Review source changed. Preview it again." },
-        { status: 409 },
-      );
-    if (source.parsed.entries.length > MAX_MOVEMENT_REVIEW_ENTRIES)
-      return Response.json(
-        {
-          error: `Review sources are limited to ${MAX_MOVEMENT_REVIEW_ENTRIES} entries.`,
-        },
-        { status: 413 },
-      );
-    const result = await importMovementReview({
-      requestId: body.requestId,
-      sourceId: source.file.id,
-      sourcePath: source.file.path,
-      sourceName: source.file.path.split(/[\\/]/).pop() ?? source.file.path,
-      sourceText: source.text,
-      sourceChecksum: body.sourceChecksum,
-      sourceVersion: 1,
-      entries: source.parsed.entries,
-    });
-    return Response.json(result, { headers: { "Cache-Control": "no-store" } });
-  } catch (error) {
-    return workspaceMutationError(error);
-  }
+  void request;
+  return Response.json(
+    {
+      error:
+        "Legacy source imports have been retired; use native Review records.",
+    },
+    { status: 410, headers: { "Cache-Control": "no-store" } },
+  );
 }

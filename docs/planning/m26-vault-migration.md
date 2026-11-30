@@ -80,14 +80,15 @@ workflow check, and reconciliation and acceptance before switching over.
 
 ## Complete source copy
 
-The Library source copy makes every verified file available to open or
-download from Momentum, including source formats without a native workflow.
-It retains the acquired relative paths and exact bytes. Existing imported
-files open their canonical Library records from the source detail. The
-original vault stays intact.
+The complete source-copy publication was the M26 recovery boundary. Native
+source migration now carries reviewed evidence and attachments into the
+canonical Library/Review records, preserving relative paths, occurrences and
+exact checksums. Unreferenced acquired files remain recovery-only.
 
 Verify the manifest and every file on publication. Restore the complete copy
 to an isolated destination and compare file counts, checksums and canonical
 links. Confirm search, family filtering, an inert text preview and an exact
 download from the private browser. Track native conversions independently
-against the M8 matrix. [Decision record](../adr/m26-vault-source-copy.md)
+against the M8 matrix. The runtime retirement decision is recorded in
+[ADR 0042](../adr/0042-native-source-retirement.md); the historical archive
+contract remains in [ADR m26](../adr/m26-vault-source-copy.md).

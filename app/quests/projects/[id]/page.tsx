@@ -1,4 +1,3 @@
-import { VaultOrigins } from "../../../../components/vault-origins";
 import { listQuestGroups } from "../../../../lib/db/quest-groups";
 import { notFound } from "next/navigation";
 import {
@@ -55,7 +54,6 @@ export default async function ProjectRoute({
       areas={areas}
       projects={workspace.projects}
     >
-      <VaultOrigins id={id} kind="project" />
       <WorkspaceLibraryLinks
         kind="project"
         destinationId={id}
