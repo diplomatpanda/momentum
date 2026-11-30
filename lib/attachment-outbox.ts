@@ -323,6 +323,39 @@ export type AttachmentUploadTransport = {
   ) => Promise<AttachmentUploadReceipt>;
 };
 
+let attachmentSyncInFlight: Promise<AttachmentUploadResult[]> | null = null;
+const ATTACHMENT_SYNC_EVENT = "momentum:attachment-upload-enqueued";
+
+export function notifyAttachmentUploadEnqueued() {
+  if (typeof window !== "undefined")
+    window.dispatchEvent(new Event(ATTACHMENT_SYNC_EVENT));
+}
+
+export function setAttachmentUploadsPaused(paused: boolean) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      "momentum:attachment-uploads-paused",
+      String(paused),
+    );
+  } catch {
+    /* optional device preference */
+  }
+}
+
+function attachmentUploadsPaused() {
+  if (typeof window === "undefined") return false;
+  try {
+    return (
+      window.localStorage.getItem("momentum:attachment-uploads-paused") ===
+        "true" ||
+      window.localStorage.getItem("momentum:offline-sync-paused") === "true"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function defaultTransport(): AttachmentUploadTransport {
   return {
     async initialize(record) {
@@ -405,7 +438,7 @@ function defaultTransport(): AttachmentUploadTransport {
   };
 }
 
-export async function syncAttachmentUploads(
+async function drainAttachmentUploads(
   transport = defaultTransport(),
 ): Promise<AttachmentUploadResult[]> {
   const results: AttachmentUploadResult[] = [];
@@ -462,3 +495,22 @@ export async function syncAttachmentUploads(
   }
   return results;
 }
+
+/** Serialize every foreground/background caller into one durable pump. */
+export function syncAttachmentUploads(
+  transport = defaultTransport(),
+): Promise<AttachmentUploadResult[]> {
+  if (
+    attachmentUploadsPaused() ||
+    (typeof navigator !== "undefined" && navigator.onLine === false)
+  )
+    return Promise.resolve([]);
+  if (!attachmentSyncInFlight) {
+    attachmentSyncInFlight = drainAttachmentUploads(transport).finally(() => {
+      attachmentSyncInFlight = null;
+    });
+  }
+  return attachmentSyncInFlight;
+}
+
+export { ATTACHMENT_SYNC_EVENT };

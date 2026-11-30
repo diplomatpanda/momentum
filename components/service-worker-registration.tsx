@@ -3,6 +3,10 @@
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { startOfflineWorkspaceClient } from "../lib/offline-workspace-client";
+import {
+  ATTACHMENT_SYNC_EVENT,
+  syncAttachmentUploads,
+} from "../lib/attachment-outbox";
 
 export async function requestOfflineWorkspaceSync() {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator))
@@ -21,6 +25,17 @@ export async function requestOfflineWorkspaceSync() {
 
 export function ServiceWorkerRegistration() {
   const ownerWorkspace = usePathname() !== "/presentation";
+  useEffect(() => {
+    const drain = () => void syncAttachmentUploads();
+    drain();
+    window.addEventListener("online", drain);
+    window.addEventListener(ATTACHMENT_SYNC_EVENT, drain);
+    return () => {
+      window.removeEventListener("online", drain);
+      window.removeEventListener(ATTACHMENT_SYNC_EVENT, drain);
+    };
+  }, []);
+
   useEffect(() => {
     // Service workers and installable share targets require a secure context.
     // localhost/127.0.0.1 are treated as secure by browsers for development;

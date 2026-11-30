@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   createAttachmentUploadRecord,
   enqueueAttachmentUpload,
   listAttachmentUploads,
   syncAttachmentUploads,
+  notifyAttachmentUploadEnqueued,
   type AttachmentUploadRecord,
 } from "../lib/attachment-outbox";
 
@@ -22,6 +24,7 @@ export function LibraryAttachmentPicker({
   compact?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const router = useRouter();
   const [queued, setQueued] = useState<AttachmentUploadRecord[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,12 +72,13 @@ export function LibraryAttachmentPicker({
         setMessage(
           `${saved} attachment${saved === 1 ? "" : "s"} saved to Library.`,
         );
-        window.setTimeout(() => window.location.reload(), 350);
+        router.refresh();
       } else if (deferred) {
         setMessage(
           "Attachment queued on this device. It will retry when connected.",
         );
       }
+      notifyAttachmentUploadEnqueued();
       await refresh();
     } finally {
       setBusy(false);
@@ -96,6 +100,7 @@ export function LibraryAttachmentPicker({
         await enqueueAttachmentUpload(record);
         position += 1;
       }
+      notifyAttachmentUploadEnqueued();
       await refresh();
       setMessage(
         navigator.onLine
