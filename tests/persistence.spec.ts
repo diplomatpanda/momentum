@@ -66,7 +66,7 @@ test("a capture keeps its exact source across browsers, reload and Undo", async 
     );
     await expect(desktop.locator(".demo-note")).toHaveCount(0);
     const renderedBody = await desktop.locator(".capture-raw").textContent();
-    expect(renderedBody?.replace(/\r?\n$/, "")).toBe(text);
+    expect(renderedBody).toBe(text);
     for (const width of [320, 393, 768, 1024, 1440]) {
       await desktop.setViewportSize({ width, height: 900 });
       expect(

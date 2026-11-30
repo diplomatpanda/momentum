@@ -124,7 +124,11 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   ).toBeEnabled();
   await card.getByRole("button", { name: "Save interaction" }).click();
   await page.unroute("**/api/people/*/interactions");
-  await expect(card.getByText("First synthetic interaction")).toBeVisible();
+  await expect(
+    card
+      .getByRole("paragraph")
+      .filter({ hasText: /^First synthetic interaction$/ }),
+  ).toBeVisible();
   await expect(
     card.getByRole("link", { name: /Source note: M25 UI source/ }),
   ).toBeVisible();
@@ -207,7 +211,12 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   ).toBeFocused();
 
   await card.getByLabel("Link type").selectOption("project");
-  await card.getByLabel("Canonical target").selectOption(project.id);
+  await card
+    .getByRole("searchbox", { name: "Search canonical targets" })
+    .fill(`M25 UI project ${suffix}`);
+  await card
+    .getByRole("combobox", { name: "Canonical target", exact: true })
+    .selectOption(project.id);
   let lostLinkResponse = true;
   const linkRequestIds: string[] = [];
   await page.route("**/api/people/*/relationships", async (route) => {
@@ -239,7 +248,9 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   expect(linkRequestIds).toHaveLength(2);
   expect(linkRequestIds[1]).toBe(linkRequestIds[0]);
   await expect(
-    card.getByRole("link", { name: `M25 UI project ${suffix}` }),
+    card
+      .locator(".relationship-group")
+      .getByRole("link", { name: `M25 UI project ${suffix}`, exact: true }),
   ).toBeVisible();
   let lostRemoveResponse = true;
   const removeRequestIds: string[] = [];
@@ -279,7 +290,9 @@ test("discloses interactions, preserves stale drafts, and manages canonical link
   );
   await expect(card.getByRole("status")).toBeFocused();
   await expect(
-    card.getByRole("link", { name: `M25 UI project ${suffix}` }),
+    card
+      .locator(".relationship-group")
+      .getByRole("link", { name: `M25 UI project ${suffix}`, exact: true }),
   ).toHaveCount(0);
 
   await expect(
