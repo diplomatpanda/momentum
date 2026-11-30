@@ -37,6 +37,12 @@ function source(
     title,
     body,
     href,
+    updatedAt:
+      row.updated_at instanceof Date
+        ? row.updated_at.toISOString()
+        : row.updated_at == null
+          ? null
+          : String(row.updated_at),
   };
 }
 
@@ -46,7 +52,7 @@ async function readSource(
   options: { allowReview?: boolean } = {},
 ) {
   if (ref.kind === "library") {
-    const [row] = await tx`SELECT id,version,title,body FROM content_items
+    const [row] = await tx`SELECT id,version,title,body,updated_at FROM content_items
       WHERE id=${ref.id} AND owner_key='local' AND status='active'
         AND (${options.allowReview === true} OR kind <> 'Review')
         AND octet_length(body)<=${MOVEMENT_MAX_BYTES}`;
@@ -62,7 +68,7 @@ async function readSource(
   }
   if (ref.kind === "project" || ref.kind === "project_checkpoint") {
     const [row] =
-      await tx`SELECT id,version,name,description,state,checkpoint_at,last_decision,next_action
+      await tx`SELECT id,version,name,description,state,checkpoint_at,last_decision,next_action,updated_at
       FROM projects WHERE id=${ref.id} AND owner_key='local' AND state<>'archived'`;
     if (!row) return;
     const title = String(row.name);
@@ -97,7 +103,7 @@ async function readSource(
   if (ref.kind === "quest") {
     const [row] =
       await tx`SELECT q.id,q.version,q.project_id,q.title,q.notes,q.estimate_minutes,
-      q.status,q.blocked_reason,q.parent_quest_id,q.milestone_id FROM quests q
+      q.status,q.blocked_reason,q.parent_quest_id,q.milestone_id,q.updated_at FROM quests q
       LEFT JOIN projects p ON p.id=q.project_id AND p.owner_key=q.owner_key
       WHERE q.id=${ref.id} AND q.owner_key='local'
         AND (q.project_id IS NULL OR p.state<>'archived')`;
@@ -125,7 +131,7 @@ async function readSource(
     return source(ref, row, String(row.title), body, `/tasks/${row.id}`);
   }
   if (ref.kind === "run") {
-    const [row] = await tx`SELECT r.id,r.version,r.status,r.review_state,
+    const [row] = await tx`SELECT r.id,r.version,r.status,r.review_state,r.updated_at,
       COALESCE(q.title,c.title,'Movement run') AS title
       FROM agent_runs r
       LEFT JOIN quests q ON q.id=r.quest_id AND q.owner_key=r.owner_key

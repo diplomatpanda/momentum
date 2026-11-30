@@ -76,6 +76,8 @@ type LiveScope = {
     companionId?: string | null;
   };
   revisionNote?: string;
+  outputDetail?: "brief" | "detailed";
+  dateRange?: { from: string | null; to: string | null };
 };
 
 type ReviewItemBinding = {
@@ -476,13 +478,16 @@ async function preflightTx(
       [
         previousReviewContext
           ? [
-              "Review follow-up context. Treat this as the prior Momentum answer, not as new source evidence.",
+        "Review follow-up context. Treat this as the prior Momentum answer, not as new source evidence.",
               `Prior question: ${previousReviewContext.question}`,
               "Prior answer:",
               previousReviewContext.answer,
             ].join("\n")
           : null,
         readerPreview ? reviewReaderPreviewNotes(readerPreview) : null,
+        input.dateRange
+          ? `Requested date range: ${input.dateRange.from ?? "start"} through ${input.dateRange.to ?? "today"}.`
+          : null,
       ]
         .filter((value): value is string => Boolean(value))
         .join("\n\n") || null,
@@ -498,12 +503,15 @@ async function preflightTx(
       target,
     },
     ...(input.revisionNote ? { revisionNote: input.revisionNote } : {}),
+    ...(input.outputDetail ? { outputDetail: input.outputDetail } : {}),
+    ...(input.dateRange ? { dateRange: input.dateRange } : {}),
     ...(workflowPrompt ? { workflowPrompt } : {}),
   };
   const preflight = {
     fingerprint,
     requestId: input.requestId,
     question: input.question,
+    ...(input.dateRange ? { dateRange: input.dateRange } : {}),
     destination: {
       id: "opencode" as const,
       name: external ? "OpenCode Go" : "OpenCode",

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { createJiti } from "jiti";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
@@ -42,4 +43,31 @@ test("Enrichment run leads with proposed metadata and actionable recovery", asyn
   assert.match(source, /Retry from Library item/);
   assert.match(dal, /suggestion_json/);
   assert.match(dal, /project_candidates/);
+});
+
+test("Briefing scope accepts bounded date range and detail choices", async () => {
+  const { readLiveMovementInput } = await createJiti(import.meta.url).import("../lib/movement-live-input.ts", { default: false });
+  const valid = readLiveMovementInput("briefing", {
+    destination: "opencode",
+    requestId: "00000000-0000-4000-8000-000000000001",
+    question: "What changed?",
+    sources: [{ kind: "library", id: "00000000-0000-4000-8000-000000000002" }],
+    target: null,
+    previousRunId: null,
+    revisionNote: null,
+    outputDetail: "detailed",
+    dateRange: { from: "2026-11-01", to: "2026-11-30" },
+  });
+  assert.equal(valid.outputDetail, "detailed");
+  assert.deepEqual(valid.dateRange, { from: "2026-11-01", to: "2026-11-30" });
+  assert.throws(() => readLiveMovementInput("briefing", {
+    destination: "opencode",
+    requestId: "00000000-0000-4000-8000-000000000001",
+    question: "What changed?",
+    sources: [{ kind: "library", id: "00000000-0000-4000-8000-000000000002" }],
+    target: null,
+    previousRunId: null,
+    revisionNote: null,
+    dateRange: { from: "2026-12-01", to: "2026-11-01" },
+  }), /valid briefing date range/);
 });

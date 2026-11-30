@@ -105,12 +105,14 @@ export function MovementReviewWorkspace({
   const [notice, setNotice] = useSuccessToast();
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{
-    action: ReviewAction;
+    action: ReviewAction | "defer";
     title: string;
     description: string;
     target: MovementReviewItem;
     token?: string;
+    bulkIds?: string[];
   } | null>(null);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<Set<string>>(new Set());
   const [archivedItem, setArchivedItem] = useState<MovementReviewItem | null>(
     null,
   );
@@ -352,6 +354,50 @@ export function MovementReviewWorkspace({
       description: `Confirm to create a ${action} from this review item. The original source remains preserved.`,
       target: item,
     });
+  }
+
+  function prepareBulkDefer() {
+    if (!item || actionInFlight.current) return;
+    const ids = [...bulkSelectedIds];
+    if (!ids.includes(item.id)) ids.push(item.id);
+    setPreview({
+      action: "defer",
+      title: `Defer ${ids.length} review item${ids.length === 1 ? "" : "s"}`,
+      description: "Review the selected records once. Each item is sent with its current version; a stale item stops the batch without hiding the remaining queue.",
+      target: item,
+      bulkIds: ids,
+    });
+  }
+
+  async function applyBulkDefer(ids: string[]) {
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
+    setApplying(true);
+    setError(null);
+    try {
+      for (const id of ids) {
+        const selected = items.find((entry) => entry.id === id);
+        if (!selected) continue;
+        await api(`/api/movement/review/${encodeURIComponent(id)}/actions`, {
+          method: "POST",
+          body: JSON.stringify({
+            requestId: requestIdFor(id, selected.version ?? 1, "defer"),
+            itemVersion: selected.version ?? 1,
+            contentVersion: selected.itemVersion,
+            action: "defer",
+          }),
+        });
+      }
+      setNotice(`Deferred ${ids.length} selected item${ids.length === 1 ? "" : "s"}.`);
+      setBulkSelectedIds(new Set());
+      setPreview(null);
+      await loadItems();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Bulk defer stopped on a stale item.");
+    } finally {
+      actionInFlight.current = false;
+      setApplying(false);
+    }
   }
 
   async function apply(
@@ -642,6 +688,21 @@ export function MovementReviewWorkspace({
                   ? reader.preview.excerpt
                   : item.body}
             </p>
+            {showConversions && (
+              <label className="movement-review-bulk-select">
+                <input
+                  type="checkbox"
+                  checked={bulkSelectedIds.has(item.id)}
+                  onChange={() => setBulkSelectedIds((current) => {
+                    const next = new Set(current);
+                    if (next.has(item.id)) next.delete(item.id);
+                    else next.add(item.id);
+                    return next;
+                  })}
+                />
+                Select for bulk defer
+              </label>
+            )}
           </article>
 
           {preview && (
@@ -669,7 +730,7 @@ export function MovementReviewWorkspace({
                     type="button"
                     className="primary-button"
                     disabled={applying}
-                    onClick={() => void apply(preview.action, preview.target)}
+                    onClick={() => preview.bulkIds ? void applyBulkDefer(preview.bulkIds) : void apply(preview.action, preview.target)}
                   >
                     Confirm {preview.action}
                   </button>
@@ -694,6 +755,11 @@ export function MovementReviewWorkspace({
                           onClick={() => void apply("defer")}
                         >
                           Defer
+                        </button>
+                      )}
+                      {bulkSelectedIds.size > 0 && lane === "pending" && (
+                        <button type="button" className="secondary-button" disabled={applying} onClick={prepareBulkDefer}>
+                          Preview defer ({bulkSelectedIds.size})
                         </button>
                       )}
                       <button
