@@ -64,7 +64,7 @@ async function removeTaskPlanningSchema(sql) {
 async function removeHqSchema(sql) {
   await sql`DROP TABLE IF EXISTS product_activity_events,product_workflows,verified_backup_receipts,scratch_conversions,native_source_provenance,agent_prompt_history`;
   await sql`ALTER TABLE movement_review_sources DROP COLUMN IF EXISTS native_source_item_id`;
-  await sql`DELETE FROM schema_migrations WHERE id IN ('0059_workflow_prompt_catalog','0060_native_source_provenance','0061_scratch_conversion_undo','0062_product_workflows','0063_workflow_prompt_extensions')`;
+  await sql`DELETE FROM schema_migrations WHERE id IN ('0059_workflow_prompt_catalog','0060_native_source_provenance','0061_scratch_conversion_undo','0062_product_workflows','0063_workflow_prompt_extensions','0064_m17_live_scope_compatibility')`;
   await sql`DROP TABLE IF EXISTS note_relation_resolutions`;
   await sql`DELETE FROM schema_migrations WHERE id = '0058_note_relation_resolutions'`;
   await sql`DROP TABLE IF EXISTS agent_prompts`;

@@ -271,6 +271,7 @@ export async function supportsBundleMigrations(source) {
     "0061_scratch_conversion_undo",
     "0062_product_workflows",
     "0063_workflow_prompt_extensions",
+    "0064_m17_live_scope_compatibility",
   ]) {
     const index = expected.indexOf(migration);
     if (

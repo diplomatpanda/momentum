@@ -67,6 +67,7 @@ export function splitReviewedImportMigrations(migrations) {
     [["0061_scratch_conversion_undo"], "scratchUndo"],
     [["0062_product_workflows"], "productWorkflows"],
     [["0063_workflow_prompt_extensions"], "workflowPromptExtensions"],
+    [["0064_m17_live_scope_compatibility"], "movementScopeCompatibility"],
   ];
   const applied = {};
   let offset = 0;

@@ -94,7 +94,8 @@ test("current HQ migration suffix is accepted while incomplete suffixes fail clo
       "0061_scratch_conversion_undo",
       "0062_product_workflows",
       "0063_workflow_prompt_extensions",
-    ]).workflowPromptExtensions,
+      "0064_m17_live_scope_compatibility",
+    ]).movementScopeCompatibility,
     true,
   );
   assert.throws(
