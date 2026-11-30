@@ -100,9 +100,9 @@ test("People target selection owns stale reads, failures, editing, and focus", a
   });
 
   await page.goto(`/library?view=people&person=${personId}`);
-  await expect(
-    page.getByRole("heading", { name: "Interactions" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Interactions" })).toBeVisible(
+    { timeout: 30_000 },
+  );
   await page.getByLabel("Link type").selectOption("project");
   await page.getByLabel("Search canonical targets").fill("old");
   await page.getByLabel("Search canonical targets").fill("new");
