@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const state = params.get("state") ?? undefined;
+  const sort = params.get("sort") === "oldest" ? "oldest" : "queue";
   const itemId = params.get("item");
   if (
     (state && !["pending", "kept", "deferred", "deleted"].includes(state)) ||
@@ -33,6 +34,7 @@ export async function GET(request: Request) {
     const items = await listMovementReview({
       state: selected?.state ?? state,
       limit: 500,
+      sort,
     });
     // Keep the lane totals available for deep links and lane switches too, so
     // the archive never looks empty merely because the current lane is scoped.

@@ -600,6 +600,7 @@ export function LibraryScreen({
 }) {
   const data = useFixtureData();
   const { libraryItems } = data;
+  const [now] = useState(() => Date.now());
   const [selectedTab, setTab] = useState<LibraryTab | null>(null);
   const tab =
     savedTab ?? selectedTab ?? (captures.length ? "Browse" : "Discover");
@@ -789,16 +790,24 @@ export function LibraryScreen({
                   Open Scratch
                 </Link>
               ) : (
-                <Link
-                  className="secondary-button"
-                  href={
-                    reviewResumeId
-                      ? `/movement/review?item=${encodeURIComponent(reviewResumeId)}`
-                      : "/movement/review"
-                  }
-                >
-                  {reviewResumeId ? "Resume review" : "Start reviewing"}
-                </Link>
+                <span className="library-review-actions">
+                  <Link
+                    className="secondary-button"
+                    href={
+                      reviewResumeId
+                        ? `/movement/review?item=${encodeURIComponent(reviewResumeId)}`
+                        : "/movement/review"
+                    }
+                  >
+                    {reviewResumeId ? "Resume review" : "Start reviewing"}
+                  </Link>
+                  <Link
+                    className="link-button"
+                    href="/movement/review?state=pending&sort=oldest"
+                  >
+                    Start with oldest
+                  </Link>
+                </span>
               )}
             </div>
           )}
@@ -941,6 +950,23 @@ export function LibraryScreen({
                             card.archivedAt ?? card.updatedAt,
                           ).toLocaleDateString()}
                         </time>
+                      )}
+                      {card.kind === "Review" && (
+                        <>
+                          <span className="item-kind">
+                            Age{" "}
+                            {Math.max(
+                              0,
+                              Math.floor(
+                                (now - Date.parse(card.updatedAt)) / 86400000,
+                              ),
+                            )}{" "}
+                            days
+                          </span>
+                          <span className="item-kind">
+                            Decision: {card.reviewDecision ?? "not recorded"}
+                          </span>
+                        </>
                       )}
                       {card.tags.length > 0 && (
                         <span className="item-project">

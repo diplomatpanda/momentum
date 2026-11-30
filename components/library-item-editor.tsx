@@ -76,6 +76,18 @@ function sameTags(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && a.every((tag, index) => tag === b[index]);
 }
 
+function changedFieldLabels(fields: Fields, base: Fields) {
+  const changed: string[] = [];
+  if (fields.title !== base.title) changed.push("title");
+  if (fields.body !== base.body) changed.push("body");
+  if (fields.context !== base.context) changed.push("original context");
+  if (!sameTags(fields.tags, base.tags)) changed.push("tags");
+  if (fields.reviewStage !== base.reviewStage) changed.push("review stage");
+  if (fields.reviewPriority !== base.reviewPriority)
+    changed.push("review priority");
+  return changed;
+}
+
 function noteOutline(body: string) {
   return body
     .split(/\r?\n/)
@@ -254,6 +266,13 @@ export default function LibraryItemEditor({
   const blocked = feedback.state === "conflict" || feedback.state === "saving";
   const conflict = feedback.state === "conflict" ? feedback.current : null;
   const outline = noteOutline(item.body);
+  const pendingFields = draft
+    ? changedFieldLabels(draft.fields, draft.base)
+    : [];
+  const conflictFields =
+    conflict && draft
+      ? changedFieldLabels(draft.fields, fieldsOf(conflict))
+      : [];
 
   const updateDraft = useCallback(
     (next: Draft | null) => {
@@ -659,11 +678,25 @@ export default function LibraryItemEditor({
               </button>
             )}
           </div>
+          {draft && (
+            <p className="form-note">
+              Field comparison:{" "}
+              {conflictFields.length
+                ? conflictFields.join(", ")
+                : "no local field changes"}
+              .
+            </p>
+          )}
         </div>
       )}
 
       {editing ? (
         <div className="editor-fields">
+          {pendingFields.length > 0 && (
+            <p className="editor-callout" role="status">
+              Pending edits before leaving: {pendingFields.join(", ")}.
+            </p>
+          )}
           {recovered && (
             <p className="form-note">Draft recovered from this tab.</p>
           )}
@@ -854,7 +887,7 @@ export default function LibraryItemEditor({
                 <ol>
                   {outline.map((heading) => (
                     <li key={heading.id}>
-                      <a href="#note-body">{heading.label}</a>
+                      <a href={`#${heading.id}`}>{heading.label}</a>
                     </li>
                   ))}
                 </ol>
@@ -862,7 +895,18 @@ export default function LibraryItemEditor({
             </details>
           )}
           <pre id="note-body" className="capture-raw">
-            <span>{item.body}</span>
+            {item.body.split(/\r?\n/).map((line, index) => {
+              const headingMatch = line.match(/^#{1,3}\s+(.+?)\s*#*$/);
+              return (
+                <span
+                  key={`${index}-${line}`}
+                  id={headingMatch ? `note-heading-${index + 1}` : undefined}
+                >
+                  {line}
+                  {"\n"}
+                </span>
+              );
+            })}
           </pre>
           {!readingMode && item.originalUrl && (
             <p>

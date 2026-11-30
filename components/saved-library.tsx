@@ -27,6 +27,7 @@ type PageState = {
   error: string | null;
   loadMoreError: string | null;
   total?: number;
+  subtypeCounts?: Record<string, number>;
 };
 
 const libraryPositionKey = "momentum:library-position";
@@ -72,11 +73,20 @@ function pageFilter(
   tag: string,
   subtype: string,
   sort: "recent" | "relevance",
+  tags: string[],
+  tagMode: "all" | "any",
+  unresolved: boolean,
+  archiveMonth: string,
+  outstanding: boolean,
 ) {
   return {
     ...(query ? { q: query } : {}),
     ...(tab === "Notes" ? { sort } : {}),
     ...(tag ? { tag } : {}),
+    ...(tags.length ? { tags, tagMode } : {}),
+    ...(unresolved ? { unresolved: true } : {}),
+    ...(archiveMonth ? { archiveMonth } : {}),
+    ...(outstanding ? { outstanding: true } : {}),
     ...(subtype ? { subtype: subtype as LibraryNoteSubtype } : {}),
     ...(tab === "Notes" ? { kind: "note" as const } : {}),
     ...(tab === "Review" ? { kind: "review" as const } : {}),
@@ -113,12 +123,43 @@ export function SavedLibrary() {
   const person = tab === "People" ? searchParams.get("person") : null;
   const query = searchParams.get("q")?.trim() ?? "";
   const tag = searchParams.get("tag")?.trim() ?? "";
+  const tags = searchParams
+    .getAll("tag")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+  const tagMode = searchParams.get("tagMode") === "any" ? "any" : "all";
+  const unresolved = searchParams.get("unresolved") === "true";
+  const archiveMonth = searchParams.get("archiveMonth")?.trim() ?? "";
+  const outstanding = searchParams.get("outstanding") === "true";
   const subtype = searchParams.get("subtype")?.trim().toLowerCase() ?? "";
   const sort =
     searchParams.get("sort") === "relevance" ? "relevance" : "recent";
   const filter = useMemo(
-    () => pageFilter(tab, query, tag, subtype, sort),
-    [tab, query, tag, subtype, sort],
+    () =>
+      pageFilter(
+        tab,
+        query,
+        tag,
+        subtype,
+        sort,
+        tags,
+        tagMode,
+        unresolved,
+        archiveMonth,
+        outstanding,
+      ),
+    [
+      tab,
+      query,
+      tag,
+      subtype,
+      sort,
+      tags,
+      tagMode,
+      unresolved,
+      archiveMonth,
+      outstanding,
+    ],
   );
   const filterKey = JSON.stringify(filter);
   const [page, setPage] = useState<PageState>(EMPTY_PAGE);
@@ -251,6 +292,7 @@ export function SavedLibrary() {
         setPage({
           items: result.items,
           total: result.total,
+          subtypeCounts: result.subtypeCounts,
           nextCursor: result.nextCursor,
           loading: false,
           loadingMore: false,
@@ -518,12 +560,33 @@ export function SavedLibrary() {
     router.push(`/library?${params.toString()}`);
   };
 
-  function applyListFilter(name: "q" | "sort", value: string) {
+  function applyListFilter(name: "q" | "sort" | "archiveMonth", value: string) {
     const params = new URLSearchParams(searchParams.toString());
     if (value) params.set(name, value);
     else params.delete(name);
     const suffix = params.toString();
     router.push(suffix ? `/library?${suffix}` : "/library");
+  }
+
+  function applyTags(value: string) {
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete("tag");
+    for (const next of value
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean))
+      params.append("tag", next);
+    router.push(`/library?${params.toString()}`);
+  }
+
+  function applyBooleanFilter(
+    name: "unresolved" | "outstanding",
+    value: boolean,
+  ) {
+    const params = new URLSearchParams(searchParams.toString());
+    if (value) params.set(name, "true");
+    else params.delete(name);
+    router.push(`/library?${params.toString()}`);
   }
 
   async function restoreCard(card: LibraryCard) {
@@ -555,6 +618,39 @@ export function SavedLibrary() {
     } finally {
       setRestoreBusy(null);
     }
+  }
+
+  async function restoreSelected() {
+    const selected = page.items.filter(
+      (card) => selectedCardIds.includes(card.id) && card.version !== undefined,
+    );
+    if (!selected.length || restoreBusy) return;
+    setRestoreBusy("bulk");
+    setRestoreError("");
+    const results = await Promise.all(
+      selected.map(async (card) => {
+        const response = await fetch(
+          `/api/library/${encodeURIComponent(card.id)}`,
+          {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ version: card.version, status: "active" }),
+          },
+        );
+        return { card, ok: response.ok };
+      }),
+    );
+    const restoredCount = results.filter((result) => result.ok).length;
+    setRestored(restoredCount ? selected[0] : null);
+    setSelectedCardIds([]);
+    setSelectionMode(false);
+    setRestoreBusy(null);
+    if (restoredCount !== selected.length)
+      setRestoreError(
+        `${restoredCount} of ${selected.length} items restored; reload to retry the rest.`,
+      );
+    notifyLibraryCardsChanged();
+    void loadFirstPage();
   }
 
   const retryFirstPage = () => void loadFirstPage();
@@ -673,7 +769,12 @@ export function SavedLibrary() {
               {restoreError || (
                 <>
                   Restored “{restored?.title}” to Library.{" "}
-                  <Link href="/library">Browse Library</Link>
+                  <Link href={`/library/${encodeURIComponent(restored!.id)}`}>
+                    Open restored record
+                  </Link>{" "}
+                  <Link href={`/library?${searchParams.toString()}`}>
+                    Back to archived search
+                  </Link>
                 </>
               )}
             </p>
@@ -690,16 +791,82 @@ export function SavedLibrary() {
               onChange={(event) => onSubtypeChange(event.target.value)}
             >
               <option value="">All subtypes</option>
-              <option value="resource">Resource</option>
-              <option value="gallery">Gallery</option>
-              <option value="link">Link</option>
-              <option value="tool">Tool</option>
-              <option value="journal">Journal</option>
-              <option value="memory">Memory</option>
-              <option value="person">Person</option>
-              <option value="runbook">Runbook</option>
-              <option value="reference">Reference</option>
+              {[
+                ["resource", "Resource"],
+                ["gallery", "Gallery"],
+                ["link", "Link"],
+                ["tool", "Tool"],
+                ["journal", "Journal"],
+                ["memory", "Memory"],
+                ["person", "Person"],
+                ["runbook", "Runbook"],
+                ["reference", "Reference"],
+              ].map(([value, label]) => (
+                <option value={value} key={value}>
+                  {label} ({page.subtypeCounts?.[value] ?? 0})
+                </option>
+              ))}
             </select>
+            {tab === "Notes" && (
+              <>
+                <label htmlFor="library-note-tags">Tags</label>
+                <input
+                  id="library-note-tags"
+                  type="search"
+                  placeholder="tag-one, tag-two"
+                  defaultValue={tags.join(", ")}
+                  onBlur={(event) => applyTags(event.target.value)}
+                />
+                <label htmlFor="library-note-tag-mode">Match tags</label>
+                <select
+                  id="library-note-tag-mode"
+                  value={tagMode}
+                  onChange={(event) => {
+                    const params = new URLSearchParams(searchParams.toString());
+                    params.set("tagMode", event.target.value);
+                    router.push(`/library?${params.toString()}`);
+                  }}
+                >
+                  <option value="all">All selected tags</option>
+                  <option value="any">Any selected tag</option>
+                </select>
+                <label className="library-filter-check">
+                  <input
+                    type="checkbox"
+                    checked={unresolved}
+                    onChange={(event) =>
+                      applyBooleanFilter("unresolved", event.target.checked)
+                    }
+                  />
+                  Has unresolved links
+                </label>
+              </>
+            )}
+            {tab === "Review" && (
+              <label className="library-filter-check">
+                <input
+                  type="checkbox"
+                  checked={outstanding}
+                  onChange={(event) =>
+                    applyBooleanFilter("outstanding", event.target.checked)
+                  }
+                />
+                Outstanding decision only
+              </label>
+            )}
+            {tab === "Archived" && (
+              <>
+                <label htmlFor="library-archive-month">Archive month</label>
+                <input
+                  id="library-archive-month"
+                  type="month"
+                  value={archiveMonth}
+                  onChange={(event) =>
+                    applyListFilter("archiveMonth", event.target.value)
+                  }
+                />
+              </>
+            )}
             {tab === "Notes" && (
               <>
                 <label htmlFor="library-notes-sort">Sort by</label>
@@ -715,7 +882,7 @@ export function SavedLibrary() {
                 </select>
               </>
             )}
-            {tab === "Browse" && (
+            {(tab === "Browse" || tab === "Archived") && (
               <>
                 <label htmlFor="library-cards-mode">Layout</label>
                 <select
@@ -749,49 +916,86 @@ export function SavedLibrary() {
               </>
             )}
           </div>
-          {selectionMode && tab === "Browse" && (
+          {selectionMode && (tab === "Browse" || tab === "Archived") && (
             <div
               className="library-selection-tools"
               role="group"
-              aria-label="Add selected Library items to a collection"
+              aria-label={
+                tab === "Archived"
+                  ? "Restore selected Library items"
+                  : "Add selected Library items to a collection"
+              }
             >
-              <label htmlFor="library-selection-collection">Collection</label>
-              <select
-                id="library-selection-collection"
-                value={collectionId}
-                onChange={(event) => setCollectionId(event.target.value)}
-                disabled={collectionBusy}
-              >
-                <option value="">Choose a collection</option>
-                {collections.map((collection) => (
-                  <option value={collection.id} key={collection.id}>
-                    {collection.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={
-                  !collectionId || !selectedCardIds.length || collectionBusy
-                }
-                onClick={() => void addSelectionToCollection()}
-              >
-                {collectionBusy
-                  ? "Adding…"
-                  : `Add selected (${selectedCardIds.length})`}
-              </button>
+              {tab === "Archived" ? (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={!selectedCardIds.length || Boolean(restoreBusy)}
+                  onClick={() => void restoreSelected()}
+                >
+                  {restoreBusy === "bulk"
+                    ? "Restoring…"
+                    : `Restore selected (${selectedCardIds.length})`}
+                </button>
+              ) : (
+                <>
+                  <label htmlFor="library-selection-collection">
+                    Collection
+                  </label>
+                  <select
+                    id="library-selection-collection"
+                    value={collectionId}
+                    onChange={(event) => setCollectionId(event.target.value)}
+                    disabled={collectionBusy}
+                  >
+                    <option value="">Choose a collection</option>
+                    {collections.map((collection) => (
+                      <option value={collection.id} key={collection.id}>
+                        {collection.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={
+                      !collectionId || !selectedCardIds.length || collectionBusy
+                    }
+                    onClick={() => void addSelectionToCollection()}
+                  >
+                    {collectionBusy
+                      ? "Adding…"
+                      : `Add selected (${selectedCardIds.length})`}
+                  </button>
+                </>
+              )}
               {collectionMessage && (
                 <span role="status">{collectionMessage}</span>
               )}
             </div>
           )}
-          {(query || tag || subtype) && (
+          {(query ||
+            tag ||
+            tags.length ||
+            subtype ||
+            unresolved ||
+            archiveMonth) && (
             <div className="library-active-filters" aria-label="Active filters">
               <span>Filters</span>
               {query && <span className="filter-chip">Text: {query}</span>}
               {tag && <span className="filter-chip">Tag: #{tag}</span>}
+              {tags.length > 1 && (
+                <span className="filter-chip">
+                  Tags ({tagMode}): {tags.join(", ")}
+                </span>
+              )}
               {subtype && <span className="filter-chip">{subtype}</span>}
+              {unresolved && (
+                <span className="filter-chip">Unresolved links</span>
+              )}
+              {archiveMonth && (
+                <span className="filter-chip">Archived {archiveMonth}</span>
+              )}
               <button
                 className="link-button"
                 type="button"
@@ -816,7 +1020,7 @@ export function SavedLibrary() {
       cardsMode={cardsMode}
       selectedCardIds={selectedCardIds}
       onToggleCard={
-        selectionMode && tab === "Browse"
+        selectionMode && (tab === "Browse" || tab === "Archived")
           ? (id) =>
               setSelectedCardIds((current) =>
                 current.includes(id)
