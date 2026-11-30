@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  copyFile,
   mkdir,
   readFile,
+  lstat,
+  realpath,
   rename,
   rm,
   writeFile,
@@ -22,6 +23,110 @@ const planIdentity = (plan) => {
   delete identity.planChecksum;
   return checksum(identity);
 };
+
+const publishLocks = new Map();
+
+function missing(error) {
+  return error?.code === "ENOENT";
+}
+
+function isLink(stats) {
+  // Windows junctions are reported as symbolic links by Node's lstat on
+  // supported Node versions.  The real-path check below is retained as a
+  // second fence for reparse points and junctions that report differently.
+  return stats.isSymbolicLink();
+}
+
+function pathInside(root, candidate) {
+  const rootValue = path.resolve(root);
+  const candidateValue = path.resolve(candidate);
+  return (
+    candidateValue === rootValue ||
+    candidateValue.startsWith(rootValue + path.sep)
+  );
+}
+
+async function safeDirectory(value, label) {
+  const resolved = path.resolve(String(value));
+  const root = path.parse(resolved).root;
+  let current = root;
+  const parts = path.relative(root, resolved).split(path.sep).filter(Boolean);
+  for (const part of parts) {
+    current = path.join(current, part);
+    const stats = await lstat(current);
+    if (isLink(stats)) throw new Error(`${label} contains a link: ${current}`);
+    if (!stats.isDirectory())
+      throw new Error(`${label} is not a directory: ${current}`);
+  }
+  const stats = await lstat(resolved);
+  if (isLink(stats)) throw new Error(`${label} is a link: ${resolved}`);
+  if (!stats.isDirectory()) throw new Error(`${label} is not a directory.`);
+  return resolved;
+}
+
+async function safeOutputTarget(value, allowMissing = false) {
+  const resolved = path.resolve(String(value));
+  await safeDirectory(path.dirname(resolved), "Output parent");
+  try {
+    const stats = await lstat(resolved);
+    if (isLink(stats)) throw new Error(`Output is a link: ${resolved}`);
+    if (!stats.isDirectory()) throw new Error(`Output is not a directory.`);
+    return { path: resolved, exists: true };
+  } catch (error) {
+    if (!allowMissing || !missing(error)) throw error;
+    return { path: resolved, exists: false };
+  }
+}
+
+async function safeSourceFile(root, value) {
+  const sourceRoot = await safeDirectory(root, "Source root");
+  const rel = relativePath(value);
+  const filename = path.resolve(sourceRoot, ...rel.split("/"));
+  if (!pathInside(sourceRoot, filename))
+    throw new Error(`Source escapes root: ${rel}`);
+  let current = sourceRoot;
+  for (const part of rel.split("/")) {
+    current = path.join(current, part);
+    const stats = await lstat(current);
+    if (isLink(stats)) throw new Error(`Source path contains a link: ${rel}`);
+    if (current === filename && !stats.isFile())
+      throw new Error(`Source is not a regular file: ${rel}`);
+    if (current !== filename && !stats.isDirectory())
+      throw new Error(`Source path is not a directory: ${rel}`);
+    if (current === filename && stats.nlink > 1)
+      throw new Error(`Source is hardlinked and cannot be verified: ${rel}`);
+  }
+  const resolved = await realpath(filename);
+  if (!pathInside(await realpath(sourceRoot), resolved))
+    throw new Error(`Source escapes root through a reparse point: ${rel}`);
+  return { filename, rel };
+}
+
+function sameFile(before, after) {
+  return (
+    before.dev === after.dev &&
+    before.ino === after.ino &&
+    before.size === after.size &&
+    before.mtimeMs === after.mtimeMs &&
+    before.nlink === after.nlink
+  );
+}
+
+async function readVerifiedSource(root, entry) {
+  const { filename, rel } = await safeSourceFile(root, entry.path);
+  const before = await lstat(filename);
+  const bytes = await readFile(filename);
+  const after = await lstat(filename);
+  if (isLink(after) || !sameFile(before, after))
+    throw new Error(`Source changed while it was being read: ${rel}`);
+  const expected = validateChecksum(
+    entry.sha256 ?? entry.checksum,
+    `Checksum for ${rel}`,
+  );
+  const actual = sha256(bytes);
+  if (actual !== expected) throw new Error(`Checksum mismatch for ${rel}.`);
+  return { bytes, path: rel, sha256: actual, size: bytes.byteLength };
+}
 
 function relativePath(value) {
   const raw = String(value ?? "");
@@ -48,19 +153,12 @@ function validateChecksum(value, label) {
 }
 
 async function fileEvidence(root, entry) {
-  const rel = relativePath(entry.path);
-  const filename = path.resolve(root, ...rel.split("/"));
-  const rootPath = path.resolve(root) + path.sep;
-  if (!filename.startsWith(rootPath))
-    throw new Error(`Source escapes root: ${rel}`);
-  const bytes = await readFile(filename);
-  const actual = sha256(bytes);
-  const expected = validateChecksum(
-    entry.sha256 ?? entry.checksum,
-    `Checksum for ${rel}`,
-  );
-  if (actual !== expected) throw new Error(`Checksum mismatch for ${rel}.`);
-  return { path: rel, sha256: actual, size: bytes.byteLength };
+  const evidence = await readVerifiedSource(root, entry);
+  return {
+    path: evidence.path,
+    sha256: evidence.sha256,
+    size: evidence.size,
+  };
 }
 
 function normalizeEntry(entry, referenced) {
@@ -99,31 +197,53 @@ export async function buildNativeSourceMigrationPlan({
     throw new Error("Provide a source snapshot and its indexed files.");
   const references = new Map();
   for (const reference of referencedPaths) {
+    const value = typeof reference === "string" ? {} : (reference ?? {});
     const pathValue = relativePath(
-      typeof reference === "string" ? reference : reference?.path,
+      typeof reference === "string" ? reference : value.path,
     );
-    if (references.has(pathValue))
-      throw new Error(`Duplicate referenced path: ${pathValue}`);
-    references.set(pathValue, typeof reference === "string" ? {} : reference);
+    const prior = references.get(pathValue) ?? [];
+    const identity = JSON.stringify([
+      value.sha256 ?? value.checksum ?? null,
+      value.contentItemId ?? value.libraryId ?? null,
+      value.occurrenceLocator ?? null,
+      value.sourceKey ?? null,
+    ]);
+    if (prior.some((entry) => entry.identity === identity))
+      throw new Error(`Duplicate referenced occurrence: ${pathValue}`);
+    prior.push({ identity, value: { ...value, path: pathValue } });
+    references.set(pathValue, prior);
   }
   const entries = [];
   const seen = new Set();
   for (const item of files) {
     const itemPath = relativePath(item.path);
-    const reference = references.get(itemPath);
+    const referenceEntries = references.get(itemPath) ?? [];
+    const reference = referenceEntries[0]?.value;
     const entry = normalizeEntry(
       { ...item, ...(reference ?? {}) },
-      Boolean(reference),
+      referenceEntries.length > 0,
     );
     if (seen.has(entry.path))
       throw new Error(`Duplicate source path: ${entry.path}`);
     seen.add(entry.path);
-    if (entry.referenced && !UUID.test(String(entry.contentItemId ?? "")))
-      throw new Error(
-        `Referenced source ${entry.path} must name a valid native content item ID.`,
-      );
+    const occurrences = referenceEntries.length
+      ? referenceEntries.map(({ value }) =>
+          normalizeEntry({ ...item, ...value }, true),
+        )
+      : [];
+    for (const occurrence of occurrences)
+      if (!UUID.test(String(occurrence.contentItemId ?? "")))
+        throw new Error(
+          `Referenced source ${entry.path} must name a valid native content item ID.`,
+        );
     entries.push(await fileEvidence(snapshot, entry));
-    Object.assign(entries.at(-1), entry);
+    const evidence = entries.at(-1);
+    for (const occurrence of occurrences)
+      if (occurrence.sha256 !== evidence.sha256)
+        throw new Error(`Checksum mismatch for reviewed source ${entry.path}.`);
+    Object.assign(evidence, entry, {
+      ...(occurrences.length ? { references: occurrences } : {}),
+    });
   }
   for (const pathValue of references.keys())
     if (!seen.has(pathValue))
@@ -153,13 +273,16 @@ export async function buildNativeSourceMigrationPlan({
 
 /** Derive the reviewed source paths already in native ledgers. */
 export async function deriveReviewedReferencedPaths(sql) {
-  if (!sql) throw new Error("A database client is required to derive reviewed references.");
+  if (!sql)
+    throw new Error(
+      "A database client is required to derive reviewed references.",
+    );
   const rows = await sql`
     SELECT e.source_path AS path, e.source_checksum AS sha256,
            e.destination_id::text AS content_item_id,
            NULL::text AS occurrence_locator, e.entry_kind,
            CASE WHEN e.entry_kind IN ('attachment') THEN 'attachment' ELSE 'source' END AS evidence_kind,
-           NULL::text AS original_reference
+           NULL::text AS original_reference, NULL::text AS source_key
     FROM hq_migration_entries e
     JOIN hq_migration_batches b ON b.id=e.batch_id AND b.owner_key='local'
     WHERE b.state='applied' AND e.status IN ('committed','unchanged')
@@ -172,7 +295,7 @@ export async function deriveReviewedReferencedPaths(sql) {
            l.occurrence_locator, l.entry_kind,
            CASE WHEN l.entry_kind='attachment' OR l.destination_kind='content-item-attachment'
              THEN 'attachment' ELSE 'source' END AS evidence_kind,
-           a.original_reference
+           a.original_reference, NULL::text AS source_key
     FROM import_ledger_entries l
     JOIN import_batches b ON b.id=l.batch_id AND b.owner_key='local'
     JOIN import_scope_acceptances accepted ON accepted.batch_id=b.id
@@ -182,9 +305,24 @@ export async function deriveReviewedReferencedPaths(sql) {
       AND (l.destination_id IS NOT NULL OR l.destination_kind='content-item-attachment')
     UNION ALL
     SELECT s.source_path AS path, s.source_checksum AS sha256,
+           r.canonical_source_item_id::text AS content_item_id,
+           r.occurrence_key AS occurrence_locator, 'source' AS entry_kind,
+           'source' AS evidence_kind, NULL::text AS original_reference,
+           s.source_id AS source_key
+    FROM movement_review_sources s
+    JOIN movement_review_items r
+      ON r.owner_key=s.owner_key AND r.source_id=s.source_id
+      AND r.source_checksum=s.source_checksum AND r.source_version=s.source_version
+    JOIN content_items c
+      ON c.owner_key=r.owner_key AND c.id=r.canonical_source_item_id
+      AND c.kind <> 'Review'
+    WHERE s.owner_key='local' AND r.canonical_source_item_id IS NOT NULL
+    UNION ALL
+    SELECT s.source_path AS path, s.source_checksum AS sha256,
            s.native_source_item_id::text AS content_item_id,
            NULL::text AS occurrence_locator, 'source' AS entry_kind,
-           'source' AS evidence_kind, NULL::text AS original_reference
+           'source' AS evidence_kind, NULL::text AS original_reference,
+           s.source_id AS source_key
     FROM movement_review_sources s
     WHERE s.owner_key='local' AND s.native_source_item_id IS NOT NULL
     ORDER BY path, content_item_id`;
@@ -194,39 +332,105 @@ export async function deriveReviewedReferencedPaths(sql) {
       path: String(row.path),
       sha256: String(row.sha256).toLowerCase(),
       contentItemId: row.content_item_id ? String(row.content_item_id) : null,
-      occurrenceLocator: row.occurrence_locator ? String(row.occurrence_locator) : null,
+      occurrenceLocator: row.occurrence_locator
+        ? String(row.occurrence_locator)
+        : null,
       evidenceKind: String(row.evidence_kind),
-      ...(row.original_reference ? { originalReference: String(row.original_reference) } : {}),
+      ...(row.original_reference
+        ? { originalReference: String(row.original_reference) }
+        : {}),
+      ...(row.source_key ? { sourceKey: String(row.source_key) } : {}),
     };
-    const prior = references.get(reference.path);
-    if (prior && (prior.sha256 !== reference.sha256 || prior.contentItemId !== reference.contentItemId))
-      throw new Error(`Reviewed source path maps to conflicting native records: ${reference.path}`);
-    if (!prior) references.set(reference.path, reference);
+    const identity = JSON.stringify([
+      reference.sha256,
+      reference.contentItemId,
+      reference.occurrenceLocator,
+      reference.sourceKey ?? null,
+    ]);
+    const prior = references.get(reference.path) ?? [];
+    if (!prior.some((entry) => entry.identity === identity))
+      prior.push({ identity, reference });
+    references.set(reference.path, prior);
   }
-  return [...references.values()];
+  const unlinked = await sql`
+    SELECT s.source_path AS path
+    FROM movement_review_sources s
+    JOIN movement_review_items r
+      ON r.owner_key=s.owner_key AND r.source_id=s.source_id
+      AND r.source_checksum=s.source_checksum AND r.source_version=s.source_version
+    WHERE s.owner_key='local' AND r.canonical_source_item_id IS NULL
+    ORDER BY s.source_path
+  `;
+  if (unlinked.length)
+    throw new Error(
+      `Reviewed source ${String(unlinked[0].path)} has no native canonical content item; refusing recovery-only classification.`,
+    );
+  return [...references.values()].flatMap((entries) =>
+    entries.map(({ reference }) => reference),
+  );
 }
 
 async function copyEntries(root, entries, destination) {
   for (const entry of entries) {
-    const source = path.resolve(root, ...entry.path.split("/"));
-    const target = path.join(destination, ...entry.path.split("/"));
-    await mkdir(path.dirname(target), { recursive: true });
+    const verified = await readVerifiedSource(root, entry);
+    const target = path.join(destination, ...verified.path.split("/"));
+    await ensureDestinationParent(destination, verified.path);
     try {
+      const stats = await lstat(target);
+      if (isLink(stats) || !stats.isFile() || stats.nlink > 1)
+        throw new Error(
+          `Destination is not a safe regular file: ${entry.path}`,
+        );
       const existing = await readFile(target);
       if (sha256(existing) === entry.sha256) continue;
-    } catch {
-      // New destination.
+      throw new Error(`Destination already differs for ${entry.path}.`);
+    } catch (error) {
+      if (!missing(error)) throw error;
     }
-    await copyFile(source, target);
+    await writeFile(target, verified.bytes, { flag: "wx", mode: 0o600 });
     const copied = await readFile(target);
+    const targetStats = await lstat(target);
+    if (isLink(targetStats) || !targetStats.isFile() || targetStats.nlink > 1)
+      throw new Error(`Destination changed while writing ${entry.path}.`);
     if (sha256(copied) !== entry.sha256)
       throw new Error(`Copied checksum mismatch for ${entry.path}.`);
   }
 }
 
+async function ensureDestinationParent(destination, rel, create = true) {
+  const rootPath = path.resolve(destination);
+  if (create) {
+    try {
+      await mkdir(rootPath, { mode: 0o700 });
+    } catch (error) {
+      if (!error || error.code !== "EEXIST") throw error;
+    }
+  }
+  const root = await safeDirectory(rootPath, "Staging directory");
+  let current = root;
+  const parts = path.dirname(rel).split("/").filter(Boolean);
+  for (const part of parts) {
+    current = path.join(current, part);
+    if (create) {
+      try {
+        await mkdir(current, { mode: 0o700 });
+      } catch (error) {
+        if (!error || error.code !== "EEXIST") throw error;
+      }
+    }
+    const stats = await lstat(current);
+    if (isLink(stats) || !stats.isDirectory())
+      throw new Error(`Destination path contains a link or file: ${rel}`);
+  }
+}
+
 async function verifyEntries(entries, destination) {
   for (const entry of entries) {
+    await ensureDestinationParent(destination, entry.path, false);
     const target = path.join(destination, ...entry.path.split("/"));
+    const stats = await lstat(target);
+    if (isLink(stats) || !stats.isFile() || stats.nlink > 1)
+      throw new Error(`Destination is not a safe regular file: ${entry.path}`);
     const bytes = await readFile(target);
     if (sha256(bytes) !== entry.sha256)
       throw new Error(`Destination checksum mismatch for ${entry.path}.`);
@@ -234,52 +438,152 @@ async function verifyEntries(entries, destination) {
 }
 
 export async function checkNativeSourceMigration(plan, output) {
+  validatePlan(plan);
+  const target = await safeOutputTarget(output);
+  const manifest = JSON.parse(
+    await readFile(path.join(target.path, "manifest.json"), "utf8"),
+  );
+  validatePlan(manifest);
+  if (manifest.planChecksum !== plan.planChecksum)
+    throw new Error("Destination manifest does not match the reviewed plan.");
+  await verifyEntries(plan.referenced, path.join(target.path, "native"));
+  await verifyEntries(plan.recovery, path.join(target.path, "recovery"));
+  return { ok: true, planChecksum: plan.planChecksum, counts: plan.counts };
+}
+
+function validatePlan(plan) {
   if (!plan || plan.format !== NATIVE_SOURCE_MIGRATION_FORMAT)
     throw new Error("Unsupported native source migration plan.");
   if (plan.planChecksum !== planIdentity(plan))
     throw new Error(
       "Native source migration plan checksum does not match its contents.",
     );
-  await verifyEntries(plan.referenced, path.join(output, "native"));
-  await verifyEntries(plan.recovery, path.join(output, "recovery"));
-  return { ok: true, planChecksum: plan.planChecksum, counts: plan.counts };
+  if (!Array.isArray(plan.referenced) || !Array.isArray(plan.recovery))
+    throw new Error("Native source migration plan entries are invalid.");
+  const seen = new Set();
+  for (const entry of [...plan.referenced, ...plan.recovery]) {
+    const rel = relativePath(entry?.path);
+    if (seen.has(rel)) throw new Error(`Duplicate source path: ${rel}`);
+    seen.add(rel);
+    validateChecksum(entry.sha256, `Checksum for ${rel}`);
+    if (!Number.isSafeInteger(entry.size) || entry.size < 0)
+      throw new Error(`Source size for ${rel} is invalid.`);
+    const occurrences = entry.referenced
+      ? Array.isArray(entry.references)
+        ? entry.references
+        : [entry]
+      : [];
+    if (entry.referenced && occurrences.length === 0)
+      throw new Error(`Referenced source ${rel} has no native occurrence.`);
+    for (const occurrence of occurrences) {
+      if (relativePath(occurrence?.path) !== rel)
+        throw new Error(`Referenced occurrence path differs for ${rel}.`);
+      if (
+        validateChecksum(occurrence.sha256, `Checksum for ${rel}`) !==
+        entry.sha256
+      )
+        throw new Error(`Referenced occurrence checksum differs for ${rel}.`);
+      if (!UUID.test(String(occurrence.contentItemId ?? "")))
+        throw new Error(
+          `Referenced source ${rel} must name a valid native content item ID.`,
+        );
+    }
+  }
+}
+
+async function verifyPlanSources(snapshot, plan) {
+  await safeDirectory(snapshot, "Source root");
+  for (const entry of [...plan.referenced, ...plan.recovery])
+    await readVerifiedSource(snapshot, entry);
+}
+
+async function acquirePublishLock(output) {
+  const lockPath = `${path.resolve(output)}.native-source.publish.lock`;
+  await safeDirectory(path.dirname(lockPath), "Output parent");
+  await writeFile(
+    lockPath,
+    `${JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() })}\n`,
+    { flag: "wx", mode: 0o600 },
+  );
+  return async () => {
+    try {
+      await rm(lockPath);
+    } catch (error) {
+      if (!missing(error)) throw error;
+    }
+  };
+}
+
+async function withPublishLock(output, operation) {
+  const key = path.resolve(output);
+  const prior = publishLocks.get(key) ?? Promise.resolve();
+  let release;
+  const current = prior
+    .catch(() => undefined)
+    .then(async () => {
+      release = await acquirePublishLock(key);
+      try {
+        return await operation();
+      } finally {
+        await release();
+      }
+    });
+  publishLocks.set(key, current);
+  try {
+    return await current;
+  } finally {
+    if (publishLocks.get(key) === current) publishLocks.delete(key);
+  }
 }
 
 export async function applyNativeSourceMigration(plan, { snapshot, output }) {
   if (!snapshot || !output)
     throw new Error("Provide snapshot and output directories.");
-  try {
-    const existing = await checkNativeSourceMigration(plan, output);
-    return { ...existing, applied: false };
-  } catch {
-    try {
-      await readFile(path.join(output, "manifest.json"), "utf8");
-      throw new Error(
-        `Destination exists but does not match the reviewed plan: ${output}`,
-      );
-    } catch (readError) {
-      if (readError.message.startsWith("Destination exists")) throw readError;
-      // A missing destination can be published atomically below.
+  validatePlan(plan);
+  await verifyPlanSources(snapshot, plan);
+  return withPublishLock(output, async () => {
+    const destination = await safeOutputTarget(output, true);
+    if (destination.exists) {
+      const existing = await checkNativeSourceMigration(plan, destination.path);
+      return { ...existing, applied: false };
     }
-  }
-  const staging = `${output}.native-source-${process.pid}.partial`;
-  await rm(staging, { recursive: true, force: true });
-  await mkdir(staging, { recursive: true });
-  try {
-    await copyEntries(snapshot, plan.referenced, path.join(staging, "native"));
-    await copyEntries(snapshot, plan.recovery, path.join(staging, "recovery"));
-    await writeManifest(staging, plan);
-    await rename(staging, output);
-  } catch (error) {
-    await rm(staging, { recursive: true, force: true });
-    throw error;
-  }
-  return {
-    ok: true,
-    applied: true,
-    planChecksum: plan.planChecksum,
-    counts: plan.counts,
-  };
+    const staging = `${destination.path}.native-source-${process.pid}-${randomUUID()}.partial`;
+    await mkdir(staging, { mode: 0o700 });
+    try {
+      await safeDirectory(staging, "Staging directory");
+      await copyEntries(
+        snapshot,
+        plan.referenced,
+        path.join(staging, "native"),
+      );
+      await copyEntries(
+        snapshot,
+        plan.recovery,
+        path.join(staging, "recovery"),
+      );
+      // Verify the snapshot again after staging. A source changed between the
+      // initial preflight and its copy must never produce a published bundle.
+      await verifyPlanSources(snapshot, plan);
+      await writeManifest(staging, plan);
+      // Re-read the staged bytes immediately before publication so a partial
+      // or tampered staging tree cannot be renamed into the destination.
+      await checkNativeSourceMigration(plan, staging);
+      await rename(staging, destination.path);
+    } catch (error) {
+      try {
+        await rm(staging, { recursive: true, force: true });
+      } catch (cleanupError) {
+        if (!missing(cleanupError)) throw cleanupError;
+      }
+      throw error;
+    }
+    return {
+      ok: true,
+      applied: true,
+      planChecksum: plan.planChecksum,
+      counts: plan.counts,
+    };
+  });
 }
 
 const UUID =
@@ -293,13 +597,15 @@ export async function persistNativeSourceProvenance(sql, plan) {
     );
   return sql.begin(async (tx) => {
     let inserted = 0;
-    for (const entry of plan.referenced) {
-      if (!UUID.test(String(entry.contentItemId ?? "")))
-        throw new Error(
-          `Referenced source ${entry.path} must name a valid native content item ID.`,
-        );
-      const occurrenceLocator = entry.occurrenceLocator ?? "";
-      const rows = await tx`
+    for (const file of plan.referenced) {
+      const entries = Array.isArray(file.references) ? file.references : [file];
+      for (const entry of entries) {
+        if (!UUID.test(String(entry.contentItemId ?? "")))
+          throw new Error(
+            `Referenced source ${entry.path} must name a valid native content item ID.`,
+          );
+        const occurrenceLocator = entry.occurrenceLocator ?? "";
+        const rows = await tx`
         INSERT INTO native_source_provenance
           (id, owner_key, content_item_id, source_path, source_checksum,
            occurrence_locator, evidence_kind, original_reference, metadata)
@@ -310,27 +616,36 @@ export async function persistNativeSourceProvenance(sql, plan) {
         ON CONFLICT (owner_key, content_item_id, source_path, source_checksum, occurrence_locator)
         DO NOTHING
         RETURNING id`;
-      inserted += rows.length;
-      if (!rows.length) {
-        const [existing] = await tx`
+        inserted += rows.length;
+        if (!rows.length) {
+          const [existing] = await tx`
           SELECT occurrence_locator, evidence_kind, original_reference
           FROM native_source_provenance
           WHERE owner_key='local' AND content_item_id=${entry.contentItemId}
             AND source_path=${entry.path} AND source_checksum=${entry.sha256}
             AND occurrence_locator=${occurrenceLocator}`;
-        if (
-          !existing ||
-          existing.evidence_kind !== entry.evidenceKind ||
-          existing.original_reference !== entry.originalReference
-        )
-          throw new Error(`Native provenance conflict for ${entry.path}.`);
+          if (
+            !existing ||
+            existing.evidence_kind !== entry.evidenceKind ||
+            existing.original_reference !== entry.originalReference
+          )
+            throw new Error(`Native provenance conflict for ${entry.path}.`);
+        }
+        if (entry.sourceKey)
+          await tx`
+          UPDATE movement_review_sources
+          SET native_source_item_id=${entry.contentItemId}
+          WHERE owner_key='local' AND source_id=${entry.sourceKey}
+            AND source_path=${entry.path} AND source_checksum=${entry.sha256}
+            AND native_source_item_id IS NULL`;
+        else
+          await tx`
+          UPDATE movement_review_sources
+          SET native_source_item_id=${entry.contentItemId}
+          WHERE owner_key='local' AND source_path=${entry.path}
+            AND source_checksum=${entry.sha256}
+            AND native_source_item_id IS NULL`;
       }
-      await tx`
-        UPDATE movement_review_sources
-        SET native_source_item_id=${entry.contentItemId}
-        WHERE owner_key='local' AND source_path=${entry.path}
-          AND source_checksum=${entry.sha256}
-          AND native_source_item_id IS NULL`;
     }
     return { inserted };
   });
@@ -359,49 +674,53 @@ export async function persistNativeAttachments(
     );
   return sql.begin(async (tx) => {
     let inserted = 0;
-    for (const [index, entry] of plan.referenced.entries()) {
-      if (entry.evidenceKind !== "attachment") continue;
-      if (!UUID.test(String(entry.contentItemId ?? "")))
-        throw new Error(
-          `Attachment ${entry.path} must name a valid native content item ID.`,
+    for (const [index, file] of plan.referenced.entries()) {
+      const entries = Array.isArray(file.references) ? file.references : [file];
+      for (const entry of entries) {
+        if (entry.evidenceKind !== "attachment") continue;
+        if (!UUID.test(String(entry.contentItemId ?? "")))
+          throw new Error(
+            `Attachment ${entry.path} must name a valid native content item ID.`,
+          );
+        if (!entry.originalReference)
+          throw new Error(
+            `Attachment ${entry.path} must preserve its original reference.`,
+          );
+        const bytes = await readFile(
+          path.resolve(snapshot, ...entry.path.split("/")),
         );
-      if (!entry.originalReference)
-        throw new Error(
-          `Attachment ${entry.path} must preserve its original reference.`,
-        );
-      const bytes = await readFile(
-        path.resolve(snapshot, ...entry.path.split("/")),
-      );
-      const digest = sha256(bytes);
-      if (digest !== entry.sha256)
-        throw new Error(`Attachment checksum mismatch for ${entry.path}.`);
-      const blobDirectory = path.join(assetRoot, digest.slice(0, 2));
-      const blobPath = path.join(blobDirectory, digest);
-      await mkdir(blobDirectory, { recursive: true, mode: 0o700 });
-      try {
-        const existing = await readFile(blobPath);
-        if (sha256(existing) !== digest)
-          throw new Error(`Managed attachment bytes differ for ${entry.path}.`);
-      } catch (error) {
-        if (error?.code !== "ENOENT") throw error;
-        const temporary = path.join(
-          blobDirectory,
-          `.native-${digest}-${process.pid}-${index}.partial`,
-        );
-        await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
-        await rename(temporary, blobPath);
-      }
-      const detected = entry.detectedMediaType ?? mediaType(bytes);
-      await tx`
+        const digest = sha256(bytes);
+        if (digest !== entry.sha256)
+          throw new Error(`Attachment checksum mismatch for ${entry.path}.`);
+        const blobDirectory = path.join(assetRoot, digest.slice(0, 2));
+        const blobPath = path.join(blobDirectory, digest);
+        await mkdir(blobDirectory, { recursive: true, mode: 0o700 });
+        try {
+          const existing = await readFile(blobPath);
+          if (sha256(existing) !== digest)
+            throw new Error(
+              `Managed attachment bytes differ for ${entry.path}.`,
+            );
+        } catch (error) {
+          if (error?.code !== "ENOENT") throw error;
+          const temporary = path.join(
+            blobDirectory,
+            `.native-${digest}-${process.pid}-${index}.partial`,
+          );
+          await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+          await rename(temporary, blobPath);
+        }
+        const detected = entry.detectedMediaType ?? mediaType(bytes);
+        await tx`
         INSERT INTO content_asset_blobs (owner_key, checksum_sha256, byte_size, state, staging_name, published_at)
         VALUES ('local', ${digest}, ${bytes.byteLength}, 'published', NULL, now())
         ON CONFLICT (owner_key, checksum_sha256) DO UPDATE
           SET byte_size=EXCLUDED.byte_size, state='published', staging_name=NULL,
               published_at=COALESCE(content_asset_blobs.published_at, now()), updated_at=now()`;
-      const sourceKey =
-        entry.sourceKey ??
-        `native:${sha256(`${entry.path}\0${entry.originalReference}`).slice(0, 48)}`;
-      const rows = await tx`
+        const sourceKey =
+          entry.sourceKey ??
+          `native:${sha256(`${entry.path}\0${entry.originalReference}`).slice(0, 48)}`;
+        const rows = await tx`
         INSERT INTO content_item_attachments
           (id, owner_key, content_item_id, source_key, original_reference,
            source_media_type, detected_media_type, checksum_sha256, byte_size,
@@ -411,21 +730,22 @@ export async function persistNativeAttachments(
           ${digest}, ${bytes.byteLength}, ${entry.position ?? index}, ${entry.caption})
         ON CONFLICT (owner_key, content_item_id, source_key) DO NOTHING
         RETURNING id`;
-      inserted += rows.length;
-      if (!rows.length) {
-        const [existing] = await tx`
+        inserted += rows.length;
+        if (!rows.length) {
+          const [existing] = await tx`
           SELECT original_reference, detected_media_type, checksum_sha256, byte_size, position
           FROM content_item_attachments
           WHERE owner_key='local' AND content_item_id=${entry.contentItemId} AND source_key=${sourceKey}`;
-        if (
-          !existing ||
-          existing.original_reference !== entry.originalReference ||
-          existing.detected_media_type !== detected ||
-          existing.checksum_sha256 !== digest ||
-          Number(existing.byte_size) !== bytes.byteLength ||
-          Number(existing.position) !== (entry.position ?? index)
-        )
-          throw new Error(`Native attachment conflict for ${entry.path}.`);
+          if (
+            !existing ||
+            existing.original_reference !== entry.originalReference ||
+            existing.detected_media_type !== detected ||
+            existing.checksum_sha256 !== digest ||
+            Number(existing.byte_size) !== bytes.byteLength ||
+            Number(existing.position) !== (entry.position ?? index)
+          )
+            throw new Error(`Native attachment conflict for ${entry.path}.`);
+        }
       }
     }
     return { inserted };
@@ -435,40 +755,51 @@ export async function persistNativeAttachments(
 /** Validate that current native rows still contain every reviewed source proof. */
 export async function validateNativeSourceDatabase(sql, plan) {
   if (!sql || !plan || plan.format !== NATIVE_SOURCE_MIGRATION_FORMAT)
-    throw new Error("Provide a native source migration plan and database client.");
+    throw new Error(
+      "Provide a native source migration plan and database client.",
+    );
   let provenance = 0;
   let attachments = 0;
-  for (const entry of plan.referenced) {
-    const contentItemId = String(entry.contentItemId ?? "");
-    if (!UUID.test(contentItemId)) throw new Error(`Referenced source ${entry.path} has no valid native content item ID.`);
-    const occurrenceLocator = entry.occurrenceLocator ?? "";
-    const [proof] = await sql`
+  for (const file of plan.referenced) {
+    const entries = Array.isArray(file.references) ? file.references : [file];
+    for (const entry of entries) {
+      const contentItemId = String(entry.contentItemId ?? "");
+      if (!UUID.test(contentItemId))
+        throw new Error(
+          `Referenced source ${entry.path} has no valid native content item ID.`,
+        );
+      const occurrenceLocator = entry.occurrenceLocator ?? "";
+      const [proof] = await sql`
       SELECT 1 FROM native_source_provenance
       WHERE owner_key='local' AND content_item_id=${contentItemId}
         AND source_path=${entry.path} AND source_checksum=${entry.sha256}
         AND occurrence_locator=${occurrenceLocator}
     `;
-    if (!proof) throw new Error(`Missing native provenance for ${entry.path}.`);
-    provenance += 1;
-    if (entry.evidenceKind === "attachment") {
-      const [attachment] = await sql`
+      if (!proof)
+        throw new Error(`Missing native provenance for ${entry.path}.`);
+      provenance += 1;
+      if (entry.evidenceKind === "attachment") {
+        const [attachment] = await sql`
         SELECT 1 FROM content_item_attachments
         WHERE owner_key='local' AND content_item_id=${contentItemId}
           AND checksum_sha256=${entry.sha256}
           AND original_reference=${entry.originalReference}`;
-      if (!attachment) throw new Error(`Missing native attachment for ${entry.path}.`);
-      attachments += 1;
+        if (!attachment)
+          throw new Error(`Missing native attachment for ${entry.path}.`);
+        attachments += 1;
+      }
     }
   }
   return { ok: true, provenance, attachments };
 }
 
 export async function writeManifest(output, plan) {
-  await mkdir(output, { recursive: true });
+  validatePlan(plan);
+  await safeDirectory(output, "Manifest directory");
   await writeFile(
     path.join(output, "manifest.json"),
     JSON.stringify(plan, null, 2) + "\n",
-    { flag: "w", mode: 0o600 },
+    { flag: "wx", mode: 0o600 },
   );
 }
 
