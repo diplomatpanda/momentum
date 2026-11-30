@@ -141,9 +141,9 @@
   gap: 8px;
   align-items: center;
 }
-.primary-button,
-.secondary-button,
-.choice {
+.product-workflow-shell .primary-button,
+.product-workflow-shell .secondary-button,
+.product-workflow-shell .choice {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -154,13 +154,13 @@
   font-weight: 750;
   cursor: pointer;
 }
-.primary-button {
+.product-workflow-shell .primary-button {
   color: #fff;
   background: var(--plum);
   border: 1px solid var(--plum);
 }
-.secondary-button,
-.choice {
+.product-workflow-shell .secondary-button,
+.product-workflow-shell .choice {
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--line);
