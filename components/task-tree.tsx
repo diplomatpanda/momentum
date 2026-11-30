@@ -402,7 +402,7 @@ function searchExpansion(nodes: TaskTreeNode[], query: string) {
 
 export function TaskTree({
   tasks,
-  archivedTasks = [],
+  archivedTasks,
   projects,
   groups,
   areas,
@@ -414,8 +414,13 @@ export function TaskTree({
   const [localMutations, setLocalMutations] = useState<Record<string, Quest>>(
     {},
   );
+  const [remoteArchivedTasks, setRemoteArchivedTasks] = useState<
+    Quest[] | null
+  >(archivedTasks ?? null);
+  const [archivedLoading, setArchivedLoading] = useState(false);
+  const [archivedError, setArchivedError] = useState("");
   const { activeTasks, archived } = useMemo(() => {
-    const items = [...tasks, ...archivedTasks].map((task) => {
+    const items = [...tasks, ...(remoteArchivedTasks ?? [])].map((task) => {
       const mutation = localMutations[task.id];
       return mutation && mutation.version > task.version ? mutation : task;
     });
@@ -423,7 +428,39 @@ export function TaskTree({
       activeTasks: items.filter((task) => !task.archivedAt),
       archived: items.filter((task) => task.archivedAt),
     };
-  }, [tasks, archivedTasks, localMutations]);
+  }, [tasks, remoteArchivedTasks, localMutations]);
+
+  useEffect(() => {
+    // Server refreshes can provide an archive snapshot after the initial shell.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (archivedTasks) setRemoteArchivedTasks(archivedTasks);
+  }, [archivedTasks]);
+
+  async function loadArchivedTasks() {
+    if (remoteArchivedTasks !== null || archivedLoading) return;
+    setArchivedLoading(true);
+    setArchivedError("");
+    try {
+      const response = await fetch("/api/tasks?archived=1", {
+        cache: "no-store",
+      });
+      const body = (await response.json().catch(() => null)) as {
+        tasks?: Quest[];
+        error?: string;
+      } | null;
+      if (!response.ok || !Array.isArray(body?.tasks))
+        throw new Error(body?.error ?? "Archived tasks unavailable.");
+      setRemoteArchivedTasks(body.tasks);
+    } catch (failure) {
+      setArchivedError(
+        failure instanceof Error
+          ? failure.message
+          : "Archived tasks unavailable.",
+      );
+    } finally {
+      setArchivedLoading(false);
+    }
+  }
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [details, setDetails] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState("");
@@ -776,27 +813,45 @@ export function TaskTree({
             </p>
           </div>
         )}
-        {archived.length > 0 && (
-          <details className="task-tree-archived">
+        {(remoteArchivedTasks !== null || archivedTasks === undefined) && (
+          <details
+            className="task-tree-archived"
+            onToggle={(event) => {
+              if (event.currentTarget.open) void loadArchivedTasks();
+            }}
+          >
             <summary>
               <Archive size={16} aria-hidden="true" /> Archived tasks (
-              {archived.length})
+              {remoteArchivedTasks === null ? "…" : archived.length})
             </summary>
-            <ul>
-              {archived.map((task) => (
-                <li key={task.id}>
-                  <Link href={`/tasks/${task.id}`}>{task.title}</Link>
-                  <button
-                    type="button"
-                    className="secondary-button task-tree-restore"
-                    aria-label={`Restore ${task.title}`}
-                    onClick={() => restore(task)}
-                  >
-                    <RotateCcw size={15} aria-hidden="true" /> Restore
-                  </button>
-                </li>
+            {archivedLoading && <p role="status">Loading archived tasks…</p>}
+            {archivedError && (
+              <p className="workspace-notice" role="alert">
+                {archivedError}
+              </p>
+            )}
+            {!archivedLoading &&
+              !archivedError &&
+              remoteArchivedTasks !== null &&
+              (remoteArchivedTasks.length ? (
+                <ul>
+                  {archived.map((task) => (
+                    <li key={task.id}>
+                      <Link href={`/tasks/${task.id}`}>{task.title}</Link>
+                      <button
+                        type="button"
+                        className="secondary-button task-tree-restore"
+                        aria-label={`Restore ${task.title}`}
+                        onClick={() => restore(task)}
+                      >
+                        <RotateCcw size={15} aria-hidden="true" /> Restore
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p role="status">No archived tasks.</p>
               ))}
-            </ul>
           </details>
         )}
       </section>

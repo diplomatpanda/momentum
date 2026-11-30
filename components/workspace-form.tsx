@@ -103,7 +103,7 @@ const repeatFieldLabels: Record<string, string> = {
 };
 const firstWritingField =
   ".workspace-form :is(input:not([type]), input[type='text'], textarea):not([data-repeat-skip-focus])";
-const pendingIntentStorageKey = "momentum:workspace-create-intent:v1";
+const pendingIntentStoragePrefix = "momentum:workspace-create-intent:";
 
 type PendingWorkspaceIntent = {
   id: string;
@@ -111,11 +111,13 @@ type PendingWorkspaceIntent = {
   fields: Array<[string, FormDataEntryValue]>;
 };
 
-function readPendingWorkspaceIntent(): PendingWorkspaceIntent | null {
+function readPendingWorkspaceIntent(
+  storageKey: string,
+): PendingWorkspaceIntent | null {
   if (typeof window === "undefined") return null;
   try {
     const parsed = JSON.parse(
-      window.localStorage.getItem(pendingIntentStorageKey) ?? "null",
+      window.localStorage.getItem(storageKey) ?? "null",
     ) as Partial<PendingWorkspaceIntent> | null;
     if (
       !parsed ||
@@ -138,20 +140,20 @@ function readPendingWorkspaceIntent(): PendingWorkspaceIntent | null {
   }
 }
 
-function persistPendingWorkspaceIntent(intent: PendingWorkspaceIntent) {
+function persistPendingWorkspaceIntent(
+  storageKey: string,
+  intent: PendingWorkspaceIntent,
+) {
   try {
-    window.localStorage.setItem(
-      pendingIntentStorageKey,
-      JSON.stringify(intent),
-    );
+    window.localStorage.setItem(storageKey, JSON.stringify(intent));
   } catch {
     // Browser storage is a recovery convenience, not a write dependency.
   }
 }
 
-function clearPendingWorkspaceIntent() {
+function clearPendingWorkspaceIntent(storageKey: string) {
   try {
-    window.localStorage.removeItem(pendingIntentStorageKey);
+    window.localStorage.removeItem(storageKey);
   } catch {
     // Ignore private browsing/storage quota failures.
   }
@@ -166,6 +168,8 @@ export function WorkspaceForm({
   submitLabel,
   submitDisabled = false,
   repeatable = false,
+  pendingIntentKey,
+  onRecovered,
   initialFocus,
   onSingleCreated,
   onSubmit,
@@ -178,6 +182,8 @@ export function WorkspaceForm({
   submitLabel: string;
   submitDisabled?: boolean;
   repeatable?: boolean;
+  pendingIntentKey?: string;
+  onRecovered?: (fields: FormData) => void;
   initialFocus?: string;
   onSingleCreated?: (receipt: WorkspaceFormReceipt) => void;
   onSubmit: (
@@ -201,8 +207,19 @@ export function WorkspaceForm({
   const restoredIntent = useRef<PendingWorkspaceIntent | null>(null);
   const [recovered, setRecovered] = useState(false);
   const saving = useRef(false);
+  const storageKey = pendingIntentKey
+    ? `${pendingIntentStoragePrefix}${pendingIntentKey}:v1`
+    : null;
   useEffect(() => {
-    const pendingIntent = readPendingWorkspaceIntent();
+    // A form can switch kind while it remains mounted. Never carry an
+    // operation ID or recovery notice across those distinct intent keys.
+    restoredIntent.current = null;
+    operation.current = null;
+    // The reset is intentional when the modal changes its replay namespace.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setRecovered(false);
+    if (!storageKey) return;
+    const pendingIntent = readPendingWorkspaceIntent(storageKey);
     if (!pendingIntent || !formRef.current) return;
     restoredIntent.current = pendingIntent;
     operation.current = { input: pendingIntent.input, id: pendingIntent.id };
@@ -216,8 +233,9 @@ export function WorkspaceForm({
       else if (control instanceof HTMLSelectElement)
         control.value = String(value);
     }
+    onRecovered?.(new FormData(formRef.current));
     setRecovered(true);
-  }, []);
+  }, [onRecovered, storageKey]);
   const close = useCallback(() => {
     if (!saving.current) (onDismiss ?? onClose)();
   }, [onClose, onDismiss]);
@@ -246,18 +264,19 @@ export function WorkspaceForm({
             operation.current = { input, id: requestId() };
           }
           const id = operation.current.id;
-          persistPendingWorkspaceIntent({
-            id,
-            input,
-            fields: [...fields.entries()],
-          });
+          if (storageKey)
+            persistPendingWorkspaceIntent(storageKey, {
+              id,
+              input,
+              fields: [...fields.entries()],
+            });
           void save(async () => {
             saving.current = true;
             try {
               const next = await onSubmit(fields, id);
               operation.current = null;
               restoredIntent.current = null;
-              clearPendingWorkspaceIntent();
+              if (storageKey) clearPendingWorkspaceIntent(storageKey);
               if (repeatable && multiple) {
                 form.reset();
                 for (const name of repeatFields) {

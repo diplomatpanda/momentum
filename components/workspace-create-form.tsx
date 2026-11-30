@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Project, ProjectArea, QuestGroup } from "../lib/workspace";
 import { field, WorkspaceForm, workspaceWrite } from "./workspace-form";
 
@@ -67,6 +67,14 @@ export function WorkspaceCreateForm({
 }) {
   const fixedParent = scope?.parent ?? taskParent;
   const [kind, setKind] = useState<Kind>(scope?.kind ?? "task");
+  const [drafts, setDrafts] = useState<
+    Record<Kind, { title: string; notes: string }>
+  >({
+    area: { title: "", notes: "" },
+    project: { title: "", notes: "" },
+    quest: { title: "", notes: "" },
+    task: { title: "", notes: "" },
+  });
   // Keep the visible value and the selected record together. A single
   // combobox is easier to operate than the old search + select pair, and its
   // path makes duplicate project/quest names distinguishable.
@@ -131,6 +139,22 @@ export function WorkspaceCreateForm({
   const normalizedInput = parentInput.trim().toLocaleLowerCase();
   const type = types[kind];
   const isNamed = kind === "area" || kind === "project";
+  const draft = drafts[kind];
+  const updateDraft = (fieldName: "title" | "notes", value: string) =>
+    setDrafts((current) => ({
+      ...current,
+      [kind]: { ...current[kind], [fieldName]: value },
+    }));
+  const recoverDraft = useCallback(
+    (values: FormData) => {
+      const title = String(values.get("title") ?? "");
+      const notes = String(values.get("notes") ?? "");
+      const parentValue = String(values.get("parent") ?? "");
+      setDrafts((current) => ({ ...current, [kind]: { title, notes } }));
+      if (parentValue) setParentInput(parentValue);
+    },
+    [kind],
+  );
 
   return (
     <WorkspaceForm
@@ -138,6 +162,8 @@ export function WorkspaceCreateForm({
       opener={opener}
       onClose={onClose}
       repeatable
+      pendingIntentKey={`workspace-${kind}`}
+      onRecovered={recoverDraft}
       initialFocus={fixedParent ? 'input[name="title"]' : 'select[name="type"]'}
       submitLabel={`Create ${type.toLowerCase()}`}
       submitDisabled={parentUnavailable}
@@ -194,6 +220,10 @@ export function WorkspaceCreateForm({
           }
         }
         setParentInput("");
+        setDrafts((current) => ({
+          ...current,
+          [kind]: { title: "", notes: "" },
+        }));
         onCreated({ kind, title, parent, href });
         return {
           message: `Created “${title}”.`,
@@ -236,6 +266,8 @@ export function WorkspaceCreateForm({
           name="title"
           required
           maxLength={kind === "task" ? undefined : 200}
+          value={draft.title}
+          onChange={(event) => updateDraft("title", event.currentTarget.value)}
         />
       </label>
       {!fixedParent && kind !== "area" && (
@@ -286,14 +318,21 @@ export function WorkspaceCreateForm({
               )}
             </datalist>
             {normalizedInput && !parent && (
-              <span className="form-note">Choose a matching parent or leave this blank.</span>
+              <span className="form-note">
+                Choose a matching parent or leave this blank.
+              </span>
             )}
           </label>
         </>
       )}
       <label>
         {isNamed ? "Description (optional)" : "Notes (optional)"}
-        <textarea name="notes" rows={3} />
+        <textarea
+          name="notes"
+          rows={3}
+          value={draft.notes}
+          onChange={(event) => updateDraft("notes", event.currentTarget.value)}
+        />
       </label>
     </WorkspaceForm>
   );

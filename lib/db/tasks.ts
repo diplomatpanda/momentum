@@ -97,7 +97,7 @@ export async function createTask(input: CreateTaskInput) {
     // Serialize identical request IDs before validating project state or inserting.
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${input.requestId}, 614))`;
     const [existing] = await tx`
-      SELECT task_request_digest FROM quests
+      SELECT id, task_request_digest FROM quests
       WHERE owner_key = 'local' AND request_id = ${input.requestId}
     `;
     if (existing && existing.task_request_digest !== digest)
@@ -106,6 +106,8 @@ export async function createTask(input: CreateTaskInput) {
       );
 
     if (existing) {
+      // insertQuestTx resolves the existing request row; do not insert a
+      // second task when a committed response is retried.
       const insert = await insertQuestTx(tx, questInput);
       return { task: insert.entity, created: false };
     }

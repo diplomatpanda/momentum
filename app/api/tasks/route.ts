@@ -10,8 +10,26 @@ import {
   captureSizeError,
 } from "../../../lib/capture-contract";
 import { parseCivilDate } from "../../../lib/weekly-shortlist";
+import { getWorkspace } from "../../../lib/db/workspace";
 
 export const dynamic = "force-dynamic";
+
+export async function GET(request: Request) {
+  if (new URL(request.url).searchParams.get("archived") !== "1")
+    return Response.json({ tasks: [] });
+  try {
+    const workspace = await getWorkspace({ includeArchivedTasks: true });
+    return Response.json(
+      { tasks: workspace.archivedTasks ?? [] },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch {
+    return Response.json(
+      { error: "Archived tasks unavailable." },
+      { status: 503 },
+    );
+  }
+}
 
 export async function POST(request: Request) {
   const denied = rejectCrossOriginWrite(request);

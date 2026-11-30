@@ -58,6 +58,7 @@ export function QuestGroupForm({
       onClose={onClose}
       submitLabel={group ? "Save quest" : "Create quest"}
       repeatable={!group}
+      pendingIntentKey={!group ? "workspace-quest" : undefined}
       onSingleCreated={({ href }) => href && router.push(href)}
       onSubmit={async (values, requestId) => {
         const fields = {

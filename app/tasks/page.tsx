@@ -19,7 +19,7 @@ export default async function TasksPage({ searchParams }: PageProps) {
   const params = await searchParams;
   if (params.view === "weekly") redirect("/#weekly-shortlist");
   const [workspace, groups] = await Promise.all([
-    getWorkspace({ includeArchivedTasks: true }).catch(() => null),
+    getWorkspace().catch(() => null),
     listQuestGroups().catch(() => null),
   ]);
   if (!workspace) return <WorkspaceUnavailable />;
