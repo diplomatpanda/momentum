@@ -33,8 +33,8 @@ test.describe("production More navigation", () => {
     });
     await expect(workshop).toBeVisible();
     await expect(
-      panel.getByRole("link", { name: "Offline copies" }),
-    ).toHaveAttribute("href", "/offline");
+      panel.getByRole("link", { name: "Sync & storage" }),
+    ).toHaveAttribute("href", "/offline?view=device");
     await panel.getByRole("button", { name: "Search", exact: true }).click();
     await expect(
       page.getByRole("dialog", { name: "Search", exact: true }),
@@ -116,8 +116,8 @@ test.describe("production More navigation", () => {
       panel.getByRole("button", { name: "Workshop", exact: true }),
     ).toBeVisible();
     await expect(
-      panel.getByRole("link", { name: "Offline copies", exact: true }),
-    ).toHaveAttribute("href", "/offline");
+      panel.getByRole("link", { name: "Sync & storage", exact: true }),
+    ).toHaveAttribute("href", "/offline?view=device");
     const tasks = page
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link", { name: "Tasks", exact: true });

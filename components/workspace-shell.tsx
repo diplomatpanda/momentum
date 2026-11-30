@@ -2,6 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import { ConnectivityShell } from "./connectivity-shell";
 import { DueReviewDigest } from "./due-review-digest";
 import { AppChrome, CampProvider } from "./camp";
 
@@ -13,7 +14,13 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       {pathname !== "/offline" && (
         <DueReviewDigest onDigestPage={pathname === "/review-digest"} />
       )}
-      {pathname === "/offline" ? children : <AppChrome>{children}</AppChrome>}
+      {pathname === "/offline" ? (
+        children
+      ) : (
+        <ConnectivityShell>
+          <AppChrome>{children}</AppChrome>
+        </ConnectivityShell>
+      )}
     </CampProvider>
   );
 }

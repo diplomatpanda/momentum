@@ -2187,3 +2187,25 @@ html:has(.sticky-decision-bar:not([hidden] *)) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.workspace-connectivity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 0.25rem 0.75rem;
+  background: #211c32;
+  color: #f1e9fc;
+}
+.workspace-connectivity :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}

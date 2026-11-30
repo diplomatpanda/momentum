@@ -20,7 +20,7 @@ test("find a destination by alias and retain one pinned destination", async ({
   await expect(menu.getByRole("heading").first()).toHaveText("Pinned");
   await menu.getByRole("searchbox").fill("offline");
   await expect(
-    menu.getByRole("link", { name: "Offline copies" }),
+    menu.getByRole("link", { name: "Sync & storage" }),
   ).toBeVisible();
 });
 test("change the fixture surface state and reset its starting focus", async ({

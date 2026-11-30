@@ -2210,7 +2210,12 @@ function MoreMenu({
 const destinations = [
   ["Find and capture", "Search", "search", "find"],
   ["Find and capture", "Scratch", "/scratch", "inbox captures"],
-  ["Find and capture", "Offline copies", "/offline", "pins downloads"],
+  [
+    "Find and capture",
+    "Sync & storage",
+    "/offline",
+    "offline copies pins downloads device conflicts",
+  ],
   ["Crew and review", "Crew", "/crew", "agents companions"],
   ["Crew and review", "Workshop", "workshop", "permissions capabilities"],
   ["Crew and review", "Runs", "/runs", "agent drafts history"],
@@ -2310,7 +2315,7 @@ function Destinations({
                       {label}
                     </button>
                   ) : href === "/offline" ? (
-                    <a href={href} onClick={onClose}>
+                    <a href="/offline?view=device" onClick={onClose}>
                       {label}
                     </a>
                   ) : (
