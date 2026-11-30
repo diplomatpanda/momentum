@@ -782,6 +782,22 @@
   min-height: 12rem;
   resize: vertical;
 }
+.prompt-token-highlight,
+.prompt-diff pre {
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.prompt-token-highlight mark { color: var(--ink); background: color-mix(in srgb, var(--danger, #c66), transparent 70%); border-radius: 3px; }
+.prompt-diff-add { display: block; color: var(--success, #85c88d); }
+.prompt-diff-remove { display: block; color: var(--danger, #e58a8a); }
 
 @media (max-width: 540px) {
   .prompt-catalog .form-grid {

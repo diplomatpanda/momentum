@@ -174,6 +174,40 @@ export function workflowPromptError(
   return null;
 }
 
+export function workflowPromptTokenIssues(
+  key: unknown,
+  body: string,
+): Array<{ token: string; index: number; message: string }> {
+  if (!isWorkflowPromptKey(key)) return [];
+  const issues: Array<{ token: string; index: number; message: string }> = [];
+  for (const match of body.matchAll(/{{[^}]*}}|{{[^}]*$/g)) {
+    const token = match[0];
+    const name = token.match(/^{{\s*([a-z_]+)\s*}}$/)?.[1];
+    if (!name) {
+      issues.push({
+        token,
+        index: match.index ?? 0,
+        message: "Malformed variable",
+      });
+    } else if (
+      !(WORKFLOW_PROMPT_VARIABLES[key] as readonly string[]).includes(name)
+    ) {
+      issues.push({
+        token,
+        index: match.index ?? 0,
+        message: `Unknown variable: ${name}`,
+      });
+    }
+  }
+  if (!body.match(/{{\s*context\s*}}/))
+    issues.push({
+      token: "{{context}}",
+      index: body.length,
+      message: "Required context variable is missing",
+    });
+  return issues;
+}
+
 export function workflowPromptKeyForRun(input: {
   kind: string;
   followUp?: boolean;

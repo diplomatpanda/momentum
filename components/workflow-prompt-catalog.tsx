@@ -1,11 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import type { WorkflowPrompt, WorkflowPromptKey } from "../lib/prompt-template";
 import {
   DEFAULT_WORKFLOW_PROMPTS,
   renderWorkflowPromptParts,
   workflowPromptError,
+  workflowPromptTokenIssues,
 } from "../lib/prompt-template";
 
 type Companion = { id: string; name: string };
@@ -46,6 +48,18 @@ export function WorkflowPromptCatalog({
   const [history, setHistory] = useState<
     Array<{ version: number; body: string; action: string; createdAt: string }>
   >([]);
+  const [tasks, setTasks] = useState<
+    Array<{ id: string; title: string; version: number; status: string }>
+  >([]);
+  const [taskId, setTaskId] = useState("");
+  const [taskPreview, setTaskPreview] = useState("");
+  const [realAssignment, setRealAssignment] = useState<{
+    taskId: string;
+    assignment: Record<string, unknown>;
+    fingerprint: string;
+  } | null>(null);
+  const [suggestionRunId, setSuggestionRunId] = useState("");
+  const promptInput = useRef<HTMLTextAreaElement>(null);
 
   async function loadScope(nextCompanionId: string) {
     setCompanionId(nextCompanionId);
@@ -68,10 +82,116 @@ export function WorkflowPromptCatalog({
     setError("");
   }
 
+  useEffect(() => {
+    if (selectedKey !== "task-preview") return;
+    void fetch("/api/quests", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((body) => {
+        const next = Array.isArray(body.quests)
+          ? body.quests.filter(
+              (entry: Record<string, unknown>) =>
+                typeof entry.id === "string" &&
+                typeof entry.title === "string" &&
+                Number.isSafeInteger(entry.version),
+            )
+          : [];
+        setTasks(
+          next as Array<{
+            id: string;
+            title: string;
+            version: number;
+            status: string;
+          }>,
+        );
+        if (!taskId && next[0]) setTaskId(String(next[0].id));
+      })
+      .catch(() => setTasks([]));
+  }, [selectedKey]);
+
+  async function previewRealTask() {
+    const task = tasks.find((entry) => entry.id === taskId);
+    if (!task) return setError("Select a real task first.");
+    const response = await fetch(`/api/quests/${task.id}/runs/preflight`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        selection: "auto",
+        requestId: crypto.randomUUID(),
+        questVersion: task.version,
+        goal: `Preview a bounded draft for ${task.title}.`,
+        executionMode: "simulated",
+      }),
+    });
+    const body = (await response.json()) as {
+      assignment?: Record<string, unknown>;
+      preflight?: {
+        fingerprint?: string;
+        scope?: {
+          workflowPrompt?: { key: string; version: number; body: string };
+        };
+        destination?: { reason?: string };
+      };
+      error?: string;
+    };
+    if (!response.ok || !body.preflight)
+      return setError(
+        body.error ??
+          body.preflight?.destination?.reason ??
+          "The real task preview is unavailable.",
+      );
+    const snapshot = body.preflight.scope?.workflowPrompt;
+    setTaskPreview(
+      snapshot
+        ? `Task ${task.title} · ${snapshot.key} v${snapshot.version}\n${snapshot.body}`
+        : `Task ${task.title} is eligible for preview.`,
+    );
+    if (body.assignment && body.preflight.fingerprint)
+      setRealAssignment({
+        taskId: task.id,
+        assignment: body.assignment,
+        fingerprint: body.preflight.fingerprint,
+      });
+    setError("");
+  }
+
+  async function requestSuggestion() {
+    if (!realAssignment) return;
+    const response = await fetch(`/api/quests/${realAssignment.taskId}/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...realAssignment.assignment,
+        preflightFingerprint: realAssignment.fingerprint,
+      }),
+    });
+    const body = (await response.json()) as {
+      run?: { id: string };
+      error?: string;
+    };
+    if (!response.ok || !body.run)
+      return setError(
+        body.error ?? "The optional suggestion could not be queued.",
+      );
+    setSuggestionRunId(body.run.id);
+    setNotice(`Suggestion queued. Review it in Runs.`);
+    setError("");
+  }
+
   async function save() {
     if (!prompt) return;
     const validation = workflowPromptError(selectedKey, draft);
-    if (validation) return setError(validation);
+    if (validation) {
+      const issue = workflowPromptTokenIssues(selectedKey, draft)[0];
+      setError(validation);
+      if (issue && promptInput.current) {
+        promptInput.current.focus();
+        promptInput.current.setSelectionRange(
+          issue.index,
+          Math.min(draft.length, issue.index + issue.token.length),
+        );
+      }
+      return;
+    }
     setError("");
     const response = await fetch("/api/prompts", {
       method: "PATCH",
@@ -185,6 +305,32 @@ export function WorkflowPromptCatalog({
       return draft;
     }
   })();
+  const diff =
+    draft === prompt?.body
+      ? []
+      : Array.from(
+          {
+            length: Math.max(
+              draft.split("\n").length,
+              prompt?.body.split("\n").length ?? 0,
+            ),
+          },
+          (_, index) => {
+            const before = prompt?.body.split("\n")[index] ?? "";
+            const after = draft.split("\n")[index] ?? "";
+            return before === after
+              ? { type: "same", text: before }
+              : { type: "remove", text: before };
+          },
+        ).flatMap((entry, index) => {
+          const after = draft.split("\n")[index] ?? "";
+          return entry.type === "same"
+            ? [entry]
+            : [
+                { type: "remove", text: entry.text },
+                { type: "add", text: after },
+              ];
+        });
 
   if (!prompt) return null;
   return (
@@ -210,6 +356,22 @@ export function WorkflowPromptCatalog({
               ))}
           </select>
         </label>
+        {selectedKey === "task-preview" && (
+          <label>
+            Real task
+            <select
+              value={taskId}
+              onChange={(event) => setTaskId(event.target.value)}
+            >
+              <option value="">Select a task…</option>
+              {tasks.map((task) => (
+                <option key={task.id} value={task.id}>
+                  {task.title} · v{task.version}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Companion override
           <select
@@ -234,14 +396,53 @@ export function WorkflowPromptCatalog({
       <label htmlFor="workflow-prompt-body">Prompt template</label>
       <textarea
         id="workflow-prompt-body"
+        ref={promptInput}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         rows={10}
       />
+      <div
+        className="prompt-token-highlight"
+        aria-label="Template token highlighting"
+      >
+        {draft.split(/({{[^}]*}}|{{[^}]*$)/g).map((part, index) => {
+          const issue = workflowPromptTokenIssues(selectedKey, draft).find(
+            (entry) => entry.token === part,
+          );
+          return issue ? (
+            <mark key={`${part}-${index}`} title={issue.message}>
+              {part}
+            </mark>
+          ) : (
+            <span key={`${part}-${index}`}>{part}</span>
+          );
+        })}
+      </div>
       <details className="prompt-preview">
         <summary>Preview with safe sample values</summary>
         <pre>{preview}</pre>
       </details>
+      {diff.length > 0 && (
+        <details className="prompt-diff" open>
+          <summary>Changes before publish</summary>
+          <pre>
+            {diff.map((entry, index) => (
+              <span
+                className={`prompt-diff-${entry.type}`}
+                key={`${entry.type}-${index}`}
+              >
+                {entry.type === "add"
+                  ? "+ "
+                  : entry.type === "remove"
+                    ? "- "
+                    : "  "}
+                {entry.text}
+                {"\n"}
+              </span>
+            ))}
+          </pre>
+        </details>
+      )}
       {error && (
         <p className="inline-error" role="alert">
           {error}
@@ -284,7 +485,40 @@ export function WorkflowPromptCatalog({
         >
           Show history
         </button>
+        {selectedKey === "task-preview" && (
+          <button
+            className="secondary-button"
+            type="button"
+            onClick={() => void previewRealTask()}
+          >
+            Preview selected real task
+          </button>
+        )}
+        {selectedKey === "task-preview" && realAssignment && (
+          <button
+            className="primary-button"
+            type="button"
+            onClick={() => void requestSuggestion()}
+          >
+            Request optional suggestion
+          </button>
+        )}
       </div>
+      {taskPreview && (
+        <pre
+          className="workflow-prompt-preview"
+          aria-label="Selected task preview"
+        >
+          {taskPreview}
+        </pre>
+      )}
+      {suggestionRunId && (
+        <p className="form-note">
+          <Link href={`/runs/${suggestionRunId}`}>
+            Open this suggestion in Runs
+          </Link>
+        </p>
+      )}
       {history.length > 0 && (
         <div className="prompt-history" aria-label="Prompt history">
           <h3>Saved versions</h3>
