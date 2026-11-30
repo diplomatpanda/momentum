@@ -530,13 +530,15 @@ async function validateScope(
       end: mode === "excerpt" ? body.length : null,
     };
   }
-  const assignmentPrompt = harness.simulated
-    ? null
-    : await getWorkflowPrompt(
-        workflowPromptKeyForRun({ kind: "quest" }),
-        String(agent.id),
-        tx,
-      );
+  const promptKey =
+    assignment.workflowPromptKey ?? workflowPromptKeyForRun({ kind: "quest" });
+  // Simulated quest assignments retain the historical lightweight scope, but
+  // product-workflow suggestions still need the exact prompt snapshot for
+  // provenance even when the mock adapter is used.
+  const workflowPrompt =
+    harness.simulated && promptKey === "quest-assignment"
+      ? null
+      : await getWorkflowPrompt(promptKey, String(agent.id), tx);
   const scope: RunScope = {
     goal: assignment.goal,
     questTitle: String(quest.title),
@@ -549,15 +551,15 @@ async function validateScope(
       instructions: String(agent.instructions),
       specialties: agent.specialties as string[],
     },
-    ...(assignmentPrompt
+    ...(workflowPrompt?.key === "quest-assignment"
       ? {
           assignmentPrompt: {
-            body: assignmentPrompt.body,
-            version: assignmentPrompt.version,
+            body: workflowPrompt.body,
+            version: workflowPrompt.version,
           },
-          workflowPrompt: assignmentPrompt,
         }
       : {}),
+    ...(workflowPrompt ? { workflowPrompt } : {}),
     ...(revisionNote ? { revisionNote } : {}),
     ...(priorArtifact ? { priorArtifact } : {}),
   };
@@ -822,10 +824,13 @@ async function resolveAutoAssignment(
     agentId: companion.id,
     agentVersion: companion.version,
     harnessId: companion.defaultHarnessId,
-    includeQuestNotes: false,
+    includeQuestNotes: request.includeQuestNotes ?? false,
     items: [],
     capabilityIds: ["write_draft"],
     scenario: "draft",
+    ...(request.workflowPromptKey
+      ? { workflowPromptKey: request.workflowPromptKey }
+      : {}),
   };
 }
 

@@ -7,6 +7,7 @@ import {
   questAssignmentPromptError,
   workflowPromptError,
   workflowPromptKeyForRun,
+  workflowPromptKeyForProductWorkflow,
   isWorkflowPromptKey,
 } from "../lib/prompt-template";
 import { isMovementLiveRunKind } from "../lib/movement-execution";
@@ -342,9 +343,15 @@ export function parseScope(value: unknown): RunScope | null {
         : workflowPrompt.key === "review-answer"
           ? reviewSource
           : false);
+    const productWorkflowKey =
+      kind === "quest" &&
+      workflowPromptKeyForProductWorkflow(String(workflowPrompt.key)) ===
+        workflowPrompt.key;
     if (
       !isWorkflowPromptKey(workflowPrompt.key) ||
-      (workflowPrompt.key !== expectedKey && !liveReviewKey) ||
+      (workflowPrompt.key !== expectedKey &&
+        !liveReviewKey &&
+        !productWorkflowKey) ||
       typeof workflowPrompt.body !== "string" ||
       typeof workflowPrompt.version !== "number" ||
       !Number.isSafeInteger(workflowPrompt.version) ||
