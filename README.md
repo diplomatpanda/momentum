@@ -73,7 +73,7 @@ Use the private HTTPS address from the Unraid runbook and trust the verified pub
 
 ## Work offline and sync
 
-Open Momentum on its private HTTPS address while connected to prepare this browser. **More → Settings → Sync** shows download progress, pending edits, restore-paused captures and conflicts. Wait for the workspace and attachments to finish downloading before disconnecting. The installed app opens at Hideout and retains its existing share-target identity. Momentum retries when it is open and the server becomes reachable, including on the next launch. Resolve competing edits on the device that made them. Confirm permission changes, artifact approvals and recovery operations while connected.
+Open Momentum on its private HTTPS address while connected to prepare this browser. **More → Settings → Sync** shows download progress, pending edits, restore-paused captures and conflicts. Wait for the workspace and attachments to finish downloading before disconnecting. The installed app opens at Hideout and retains its existing share-target identity. If the private server does not respond within three seconds, the app opens its cached offline workspace even when the device still has internet access. Momentum retries when it is open and the server becomes reachable, including on the next launch. Resolve competing edits on the device that made them. Confirm permission changes, artifact approvals and recovery operations while connected.
 
 The [offline workspace decision](docs/adr/0046-offline-workspace-and-images.md) describes storage, queued assignment checks and original-image recovery.
 

@@ -461,12 +461,14 @@ export function OfflineWorkspace({
       if (mounted && event.type === "state") setState(event.state);
       if (mounted && event.type === "sync") void refresh();
     });
+    const initialRefresh = window.setTimeout(() => void refresh(), 0);
     void client
       .start()
       .then(refresh)
       .catch(() => refresh());
     return () => {
       mounted = false;
+      window.clearTimeout(initialRefresh);
       unsubscribe();
       client.stop();
     };

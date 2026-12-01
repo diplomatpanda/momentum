@@ -690,8 +690,10 @@ export class OfflineWorkspaceClient {
     await this.recoverInterruptedBootstrap();
     await this.refreshPendingCount();
     if (this.state.online && !paused) {
-      await this.enroll().catch((error) => this.report(error));
-      await this.sync().catch((error) => this.report(error));
+      void this.enroll()
+        .catch((error) => this.report(error))
+        .then(() => this.sync())
+        .catch((error) => this.report(error));
     }
     this.timer = window.setInterval(() => {
       if (this.state.online)
