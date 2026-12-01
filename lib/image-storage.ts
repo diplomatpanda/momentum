@@ -3,6 +3,7 @@ import { execFile as execFileCallback } from "node:child_process";
 import { gzipSync, gunzipSync } from "node:zlib";
 import {
   mkdir,
+  mkdtemp,
   open,
   readFile,
   rm,
@@ -12,6 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import {
   assetMaxBytes,
@@ -25,7 +27,6 @@ import {
 const execFile = promisify(execFileCallback);
 const SHA256 = /^[a-f0-9]{64}$/;
 const FORMAT_EXTENSIONS = { raw: "", jxl: ".jxl", gzip: ".gz" } as const;
-const DEFAULT_DECODE_LIMIT = 50 * 1024 * 1024;
 const MAX_DECODE_LIMIT = 512 * 1024 * 1024;
 
 export type ImageStorageFormat = keyof typeof FORMAT_EXTENSIONS;
@@ -70,7 +71,7 @@ function requireImageRoot() {
 
 function decodeLimit() {
   const configured = process.env.MOMENTUM_IMAGE_DECODE_MAX_BYTES?.trim();
-  if (!configured) return Math.min(assetMaxBytes(), DEFAULT_DECODE_LIMIT);
+  if (!configured) return Math.min(assetMaxBytes(), MAX_DECODE_LIMIT);
   const value = Number(configured);
   if (!Number.isSafeInteger(value) || value < 1 || value > MAX_DECODE_LIMIT)
     throw new ImageStorageError(
@@ -401,9 +402,9 @@ async function readRepresentationFile(filePath: string, expectedSize?: number) {
 }
 
 async function decodeJxl(filePath: string) {
-  const root = requireImageRoot();
-  const staging = path.join(root, ".staging", `decode-${randomUUID()}`);
-  await mkdir(staging, { recursive: true, mode: 0o700 });
+  // Readers have a read-only managed volume. Codec scratch files belong in a
+  // private OS temporary directory and never mutate the representation store.
+  const staging = await mkdtemp(path.join(tmpdir(), "momentum-image-decode-"));
   const output = path.join(staging, "decoded.jpg");
   try {
     await runJxl(process.env.MOMENTUM_DJXL_PATH?.trim() || "djxl", [

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -47,7 +47,13 @@ test(
     });
     assert.equal(published.storageFormat, "jxl");
     assert.ok(published.storedByteSize < jpeg.byteLength);
-    const restored = await readManagedImage(published);
+    await chmod(root, 0o500);
+    let restored;
+    try {
+      restored = await readManagedImage(published);
+    } finally {
+      await chmod(root, 0o700);
+    }
     assert.deepEqual(restored, jpeg);
     assert.equal(createHash("sha256").update(restored).digest("hex"), checksum);
   },
