@@ -2,6 +2,7 @@
  * Android's POST share target stores an opaque draft in IndexedDB. */
 const CACHE_PREFIX = "momentum-capture-shell-";
 const CACHE_NAME = `${CACHE_PREFIX}v10`;
+const NAVIGATION_TIMEOUT_MS = 3000;
 const OFFLINE_SYNC_TAG = "momentum-offline-workspace";
 const WORKSPACE_DATABASE = "momentum-offline-workspace";
 const WORKSPACE_DATABASE_VERSION = 2;
@@ -475,7 +476,16 @@ self.addEventListener("fetch", (event) => {
     url.origin === self.location.origin &&
     hasOfflineDocument(url.pathname)
   ) {
-    const network = fetch(request);
+    const redirectedToOfflineShell =
+      url.pathname === "/offline" && url.searchParams.has("returnTo");
+    const network = redirectedToOfflineShell
+      ? caches
+          .match("/offline", {
+            cacheName: CACHE_NAME,
+            ignoreSearch: true,
+          })
+          .then((cached) => cached ?? fetchNavigation(request))
+      : fetchNavigation(request);
     if (SHELL_DOCUMENTS.includes(url.pathname) && !url.search) {
       // Keep the last usable document if an app build changes static assets
       // without changing worker code. Use this cache handle through activation.
@@ -546,3 +556,11 @@ self.addEventListener("fetch", (event) => {
     );
   }
 });
+
+function fetchNavigation(request) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), NAVIGATION_TIMEOUT_MS);
+  return fetch(request, { signal: controller.signal }).finally(() =>
+    clearTimeout(timeout),
+  );
+}

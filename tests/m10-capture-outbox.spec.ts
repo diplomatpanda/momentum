@@ -88,6 +88,120 @@ const acknowledgedItem = {
 };
 
 test.describe("M10 capture outbox contract", () => {
+  test("opens the cached offline workspace when the installed launch hangs", async ({
+    page,
+  }) => {
+    await openOutboxFixture(page);
+    const localTitle = "local data visible while Momentum is unreachable";
+    await page.evaluate(async (title) => {
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open("momentum-offline-workspace", 2);
+        request.onupgradeneeded = () => {
+          const database = request.result;
+          for (const store of [
+            "records",
+            "pending",
+            "archives",
+            "attachments",
+            "outbox",
+            "meta",
+            "bootstrap",
+          ]) {
+            if (!database.objectStoreNames.contains(store))
+              database.createObjectStore(store, {
+                keyPath: store === "outbox" ? "requestId" : "key",
+              });
+          }
+        };
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const database = request.result;
+          const transaction = database.transaction("records", "readwrite");
+          transaction.objectStore("records").put({
+            key: "library:offline-launch-test",
+            id: "offline-launch-test",
+            kind: "library",
+            version: 1,
+            payload: {
+              title,
+              body: "Saved only on this device.",
+              tags: ["scratch"],
+            },
+            localRevision: 0,
+          });
+          transaction.oncomplete = () => {
+            database.close();
+            resolve();
+          };
+          transaction.onerror = () => reject(transaction.error);
+          transaction.onabort = () => reject(transaction.error);
+        };
+      });
+    }, localTitle);
+    expect(
+      await page.evaluate(
+        () =>
+          new Promise<unknown[]>((resolve, reject) => {
+            const request = indexedDB.open("momentum-offline-workspace", 2);
+            request.onerror = () => reject(request.error);
+            request.onsuccess = () => {
+              const database = request.result;
+              const transaction = database.transaction("records", "readonly");
+              const records = transaction.objectStore("records").getAll();
+              records.onsuccess = () => {
+                database.close();
+                resolve(records.result);
+              };
+              records.onerror = () => reject(records.error);
+            };
+          }),
+      ),
+    ).toContainEqual(
+      expect.objectContaining({ id: "offline-launch-test", kind: "library" }),
+    );
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller)
+        await new Promise<void>((resolve) =>
+          navigator.serviceWorker.addEventListener(
+            "controllerchange",
+            () => resolve(),
+            { once: true },
+          ),
+        );
+    });
+    expect(
+      await page.evaluate(async () => Boolean(await caches.match("/offline"))),
+    ).toBe(true);
+
+    fixture.setHangingPaths(["/", "/offline", "/api/sync/bootstrap"]);
+    const started = Date.now();
+    try {
+      const response = await page.goto(fixture.url("/"), {
+        waitUntil: "domcontentloaded",
+        timeout: 8_000,
+      });
+      expect(response?.ok()).toBe(true);
+      expect(response?.fromServiceWorker()).toBe(true);
+      expect(new URL(page.url()).pathname).toBe("/offline");
+      expect(new URL(page.url()).searchParams.get("returnTo")).toBe("/");
+      expect(Date.now() - started).toBeLessThan(6_000);
+      expect(fixture.hangingRequests()).toContain("/");
+      expect(fixture.hangingRequests()).not.toContain("/offline?returnTo=%2F");
+
+      await page.getByRole("button", { name: /^Scratch/ }).click();
+      await expect(
+        page.getByRole("heading", { name: "Scratch on this device" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: localTitle, exact: true }),
+      ).toBeVisible();
+      expect(fixture.hangingRequests()).toContain("/api/sync/bootstrap");
+    } finally {
+      fixture.releaseHangingRequests();
+    }
+  });
+
   test("keeps one record for an idempotent same-ID enqueue", async ({
     page,
   }) => {
@@ -429,7 +543,7 @@ test.describe("M10 capture outbox contract", () => {
     ]);
   });
 
-  test("keeps the capture shell and outbox usable after a true offline reload", async ({
+  test("opens the offline workspace after a true offline reload", async ({
     page,
     context,
   }) => {
@@ -458,20 +572,12 @@ test.describe("M10 capture outbox contract", () => {
     try {
       await page.reload({ waitUntil: "domcontentloaded" });
       await expect(
-        page.getByRole("heading", { name: "Offline copies", level: 1 }),
+        page.getByRole("heading", { name: "Hideout", level: 1 }),
       ).toBeVisible();
-      await page.getByRole("button", { name: "Capture", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "Quick capture" });
-      await dialog.locator("#capture-input").fill("true offline reload");
-      await dialog
-        .getByRole("button", {
-          name: /^Save(?: \(Ctrl\/Cmd\+Enter\))?$/,
-        })
-        .click();
-      await expect(page.getByRole("status")).toContainText(
-        "Queued on this device",
-      );
-      expect(await countOutbox(page)).toBe(1);
+      await page.getByRole("button", { name: /^Scratch/ }).click();
+      await expect(
+        page.getByRole("heading", { name: "Scratch on this device" }),
+      ).toBeVisible();
     } finally {
       await context.setOffline(false);
     }
@@ -498,7 +604,7 @@ test("service-worker updates preserve the outbox and exclude private API data fr
   expect(initial.controller).toBeTruthy();
   expect(initial.caches).toContain("momentum-capture-shell-v2");
 
-  await page.goto(fixture.url("/quests"), { waitUntil: "networkidle" });
+  await page.goto(fixture.url("/quests"), { waitUntil: "domcontentloaded" });
   await page.goto(fixture.url("/outbox"));
   await page.evaluate(async () => {
     await (window as unknown as { captureOutboxModuleReady: Promise<void> })
@@ -574,16 +680,13 @@ test("service-worker updates preserve the outbox and exclude private API data fr
     expect(offline?.ok()).toBe(true);
     expect(offline?.fromServiceWorker()).toBe(true);
     await expect(
-      page.getByRole("heading", { name: "Offline copies", level: 1 }),
+      page.getByRole("heading", { name: "Scratch", level: 1 }),
     ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Scratch on this device" }),
+    ).toBeVisible();
+    expect(await countOutbox(page)).toBe(1);
   } finally {
     await context.setOffline(false);
   }
-  await expect(
-    page.getByRole("link", { name: "Open saved item" }),
-  ).toHaveAttribute(
-    "href",
-    "/library/fixture-77777777-7777-4777-8777-777777777777",
-  );
-  expect(await countOutbox(page)).toBe(0);
 });

@@ -76,6 +76,9 @@ export class M10LoopbackFixture {
   private serviceWorkerPreparationFailure = false;
   private serviceWorkerPreparationPaths = new Set(["/share", "/offline"]);
   private serviceWorkerScriptSuffix = "";
+  private hangingPaths = new Set<string>();
+  private hangingResponses = new Set<ServerResponse>();
+  private hangingRequestPaths: string[] = [];
   private restoreGeneration: string | null = null;
   private readonly defaultLibraryHandler: LibraryFixtureHandler = ({
     method,
@@ -178,13 +181,32 @@ export class M10LoopbackFixture {
   }
 
   reset() {
+    this.releaseHangingRequests();
     this.libraryHandler = this.defaultLibraryHandler;
     this.serviceWorkerRevision = 2;
     this.serviceWorkerPreparationFailure = false;
     this.serviceWorkerPreparationPaths = new Set(["/share", "/offline"]);
     this.serviceWorkerScriptSuffix = "";
+    this.hangingPaths.clear();
+    this.hangingRequestPaths = [];
     this.restoreGeneration = null;
     this.requests.length = 0;
+  }
+
+  setHangingPaths(paths: string[]) {
+    this.hangingPaths = new Set(paths);
+  }
+
+  hangingRequests() {
+    return [...this.hangingRequestPaths];
+  }
+
+  releaseHangingRequests() {
+    for (const response of this.hangingResponses) {
+      if (!response.destroyed && !response.writableEnded)
+        writeResponse(response, 503, "fixture released hanging request");
+    }
+    this.hangingResponses.clear();
   }
 
   libraryRequests() {
@@ -307,6 +329,12 @@ export class M10LoopbackFixture {
             "cache-control": "no-store",
           },
         );
+        return;
+      }
+      if (this.hangingPaths.has(requestUrl.pathname)) {
+        this.hangingRequestPaths.push(requestUrl.pathname + requestUrl.search);
+        this.hangingResponses.add(response);
+        response.once("close", () => this.hangingResponses.delete(response));
         return;
       }
       await this.proxy(request, response, requestUrl);
