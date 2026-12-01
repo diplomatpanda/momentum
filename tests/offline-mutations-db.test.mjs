@@ -132,6 +132,48 @@ test(
         const [{ count }] =
           await sql`SELECT count(*)::int AS count FROM quests WHERE source_item_id=${scratch.id}`;
         assert.equal(count, 1);
+        const collection = operation("review_collection", {
+          name: "Device collection",
+        });
+        const [createdCollection] = await send(collection);
+        assert.equal(
+          createdCollection.status,
+          "applied",
+          JSON.stringify(createdCollection),
+        );
+        const [added] = await send({
+          ...collection,
+          requestId: randomUUID(),
+          action: "add",
+          baseVersion: createdCollection.record.version,
+          base: createdCollection.record.data,
+          changes: { itemId: scratch.id, itemVersion: 2 },
+        });
+        assert.equal(added.status, "applied", JSON.stringify(added));
+        const workflow = operation("product_workflow", {
+          workflowKind: "work-session",
+          status: "draft",
+          payload: { minutes: 25, taskIds: [task.id] },
+        });
+        const [savedWorkflow] = await send(workflow);
+        assert.equal(
+          savedWorkflow.status,
+          "applied",
+          JSON.stringify(savedWorkflow),
+        );
+        const [revisedWorkflow] = await send({
+          ...workflow,
+          requestId: randomUUID(),
+          action: "update",
+          baseVersion: savedWorkflow.record.version,
+          base: savedWorkflow.record.data,
+          changes: { payload: { minutes: 50, taskIds: [task.id] } },
+        });
+        assert.equal(
+          revisedWorkflow.status,
+          "applied",
+          JSON.stringify(revisedWorkflow),
+        );
         const [agent] =
           await sql`UPDATE agents SET enabled=true,default_harness_id='mock' WHERE template_id='scout' RETURNING id,version`;
         await sql`INSERT INTO worker_heartbeat(id,checked_at,harnesses) VALUES (1,now()+interval '30 seconds','[]'::jsonb) ON CONFLICT(id) DO UPDATE SET checked_at=EXCLUDED.checked_at,harnesses=EXCLUDED.harnesses`;

@@ -178,7 +178,7 @@ function targetFor(
       action === "reorder"
         ? "orderedItemIds"
         : action === "add" || action === "remove"
-          ? "itemId itemVersion membershipVersion"
+          ? "itemId itemVersion memberVersion"
           : "";
     requireFields(changes, allowed);
     return {

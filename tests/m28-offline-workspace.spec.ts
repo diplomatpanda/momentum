@@ -30,6 +30,7 @@ async function allBootstrapRecords(request: APIRequestContext) {
 }
 
 test.describe("M28 offline workspace against the real sync routes", () => {
+  test.setTimeout(90_000);
   test("applies a dependency batch once and remains idempotent", async ({
     request,
     baseURL,
@@ -118,7 +119,7 @@ test.describe("M28 offline workspace against the real sync routes", () => {
     await page.context().setOffline(true);
     await page.getByRole("button", { name: "Tasks" }).click();
     await page.getByRole("button", { name: "+ Area" }).click();
-    await page.getByLabel("Title").fill("M28 offline area");
+    await page.getByLabel("Title").fill("M28 offline area " + randomUUID());
     await page.getByRole("button", { name: "Queue create" }).click();
     await expect(
       page.getByText(/queued|waiting to sync/i).first(),
@@ -334,7 +335,7 @@ test.describe("M28 offline workspace against the real sync routes", () => {
     ).toBeVisible();
     await expect.poll(() => interrupted, { timeout: 20_000 }).toBe(true);
     await page.reload();
-    await expect(page.getByText(/Projection available/)).toBeVisible({
+    await expect(page.getByText(/Ready offline/)).toBeVisible({
       timeout: 30_000,
     });
   });

@@ -52,7 +52,9 @@ export type OfflineMutationAction =
   | "delete"
   | "convert"
   | "reorder"
-  | "start";
+  | "start"
+  | "add"
+  | "remove";
 
 export type OfflineMutationOperation = {
   requestId: string;
@@ -1085,10 +1087,35 @@ export class OfflineWorkspaceClient {
   }
 
   async cancelMutation(requestId: string) {
-    await transaction(["outbox", "pending"], "readwrite", (tx) => {
-      tx.objectStore("outbox").delete(requestId);
-      tx.objectStore("pending").delete(requestId);
-    });
+    await transaction(
+      ["outbox", "pending", "archives", "records"],
+      "readwrite",
+      (tx) => {
+        const read = tx.objectStore("outbox").get(requestId);
+        read.onsuccess = () => {
+          const entry = read.result as OfflineOutboxEntry | undefined;
+          if (!entry) return;
+          const key = recordKey(entry.kind, entry.id);
+          const server = tx.objectStore("archives").get(key);
+          server.onsuccess = () => {
+            if (server.result) tx.objectStore("records").put(server.result);
+            else if (entry.action === "create")
+              tx.objectStore("records").delete(key);
+            else
+              tx.objectStore("records").put({
+                key,
+                kind: entry.kind,
+                id: entry.id,
+                version: entry.baseVersion,
+                payload: entry.base,
+                localRevision: Date.now(),
+              });
+          };
+        };
+        tx.objectStore("outbox").delete(requestId);
+        tx.objectStore("pending").delete(requestId);
+      },
+    );
     await this.refreshPendingCount();
   }
 
@@ -1124,6 +1151,16 @@ export class OfflineWorkspaceClient {
 
   async listPending() {
     return this.listOutbox();
+  }
+
+  async getConflictRecord(kind: string, id: string) {
+    return (
+      (await transaction<OfflineWorkspaceRecord>(
+        ["archives"],
+        "readonly",
+        (tx) => tx.objectStore("archives").get(recordKey(kind, id)),
+      )) ?? null
+    );
   }
 
   async listArchives() {
