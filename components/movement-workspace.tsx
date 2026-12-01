@@ -1419,9 +1419,6 @@ export function MovementWorkspace({
           >
             <div className="section-title">
               <h2 id="movement-history-title">Request history</h2>
-              <Link href="/runs">
-                All runs <span aria-hidden="true">›</span>
-              </Link>
             </div>
             {historyLoadState === "unavailable" && (
               <div className="empty-note" role="alert">
@@ -1932,7 +1929,7 @@ function CoordinatorRunProgress({
       <div className="dialog-actions">
         <Link
           className="secondary-button"
-          href={run ? `/runs/${run.run.id}` : "/runs"}
+          href={run ? `/runs/${run.run.id}` : "/movement"}
         >
           Open run details
         </Link>

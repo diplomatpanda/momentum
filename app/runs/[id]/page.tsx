@@ -22,10 +22,7 @@ export default async function RunPage({
 }) {
   const { id } = await params;
   const { list } = await searchParams;
-  const back =
-    typeof list === "string"
-      ? "/runs?" + new URLSearchParams(list).toString()
-      : "/runs";
+  const back = "/crew";
   if (!isItemId(id)) notFound();
   let kind: Awaited<ReturnType<typeof getRunKind>> = null;
   let metadata: Awaited<ReturnType<typeof getRetainedRunMetadata>> = null;
@@ -40,7 +37,7 @@ export default async function RunPage({
         <a className="secondary-button" href={"/runs/" + id}>
           Try again
         </a>
-        <Link href={back}>All runs</Link>
+        <Link href={back}>Back to Crew</Link>
       </main>
     );
   }
@@ -49,7 +46,7 @@ export default async function RunPage({
     <>
       <nav className="run-detail-navigation" aria-label="Run navigation">
         <Link className="simulation-previous-link" href={back}>
-          All runs
+          Back to Crew
         </Link>
       </nav>
       {kind === "assistant_guide" ||

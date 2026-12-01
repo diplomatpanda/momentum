@@ -4,7 +4,7 @@ Use `assets/prototype.html` and screenshots as **visual and interaction referenc
 
 ## Global chrome
 
-Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Tasks, Scratch, Library, Capture, and More. The desktop sidebar also links to Tasks. More opens Review, Crew, and Settings, with Workshop and Sync available inside Settings on phones and desktop. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
+Momentum opens on Hideout. The phone and tablet bottom bar offers Hideout, Tasks, Scratch, Library, Capture, and More. The desktop sidebar also links to Tasks. More opens Review, Crew, and Settings. Workshop controls are available from companion profiles, and Sync is available in Settings on phones and desktop. The compact header shows the current screen. Keep interactive targets at least 44 × 44 CSS pixels where feasible, with visible focus and non-color status cues.
 
 `Esc` closes dialogs. Capture is accessible from every screen and requires text or a URL. Context is optional. Successful capture saves immediately and provides unobtrusive feedback with an undo path.
 
@@ -30,6 +30,8 @@ field. Closing the dialog ends the batch.
 9. Design for the narrowest viewport. Allow wrapping where needed and keep content and focus clear of sticky controls and app navigation.
 
 ## Hideout
+
+Workshop permissions are managed from companion profiles, without a global Hideout shortcut.
 
 1. Show the week in saved order. The **+** opens a form for a task title and optional notes. Saving adds the new task to This Week immediately. Unfinished work carries into the next week automatically.
 2. A Task card offers a completion checkmark and an action to delegate to Crew. Expanded Weekly entries can be removed from the week. A quest expands into its member tasks and shows their completion count.

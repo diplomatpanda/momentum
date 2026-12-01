@@ -37,7 +37,7 @@ function grants(requested: boolean, version: number) {
   };
 }
 
-test("global Workshop selects an enabled companion and retries stale grants", async ({
+test("companion Workshop selects an enabled companion and retries stale grants", async ({
   page,
 }) => {
   let requested = false;

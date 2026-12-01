@@ -21,9 +21,8 @@ test.describe("harness names", () => {
     });
   }
 
-  test("all actual run readers preserve descriptor names and raw IDs", async ({
+  test("run API readers preserve descriptor names and raw IDs", async ({
     baseURL,
-    page,
     request,
   }, testInfo) => {
     test.skip(
@@ -73,18 +72,6 @@ test.describe("harness names", () => {
           harnessId,
           harnessName,
         });
-      }
-
-      await page.goto("/runs?lane=history");
-      for (const [, harnessName] of harnessCases) {
-        await expect(
-          page
-            .getByRole("listitem")
-            .filter({ hasText: fixtureLabel })
-            .filter({
-              has: page.getByText(harnessName, { exact: true }),
-            }),
-        ).toHaveCount(2);
       }
     } finally {
       await sql`DELETE FROM quests WHERE id=${questId}`;

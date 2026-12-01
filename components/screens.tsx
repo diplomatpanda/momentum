@@ -48,14 +48,12 @@ export function ScreenHeading({
 
 export function HideoutScreen({
   onRecord,
-  onOpenWorkshop,
   onNavigate,
   onCapture,
   onEmptyProject,
   onAttention,
 }: {
   onRecord: (kind: "quest" | "item", id: string) => void;
-  onOpenWorkshop?: () => void;
   onNavigate?: (screen: "quests" | "crew" | "library") => void;
   onCapture?: () => void;
   onEmptyProject?: () => void;
@@ -77,7 +75,7 @@ export function HideoutScreen({
         title="Hideout"
         description="Pick up where you left off."
       />
-      <CampNavigation onNavigate={onNavigate} onOpenWorkshop={onOpenWorkshop} />
+      <CampNavigation onNavigate={onNavigate} />
       <div className="home-grid">
         <div className="home-main">
           <section className="section-block" aria-labelledby="next-quest-title">

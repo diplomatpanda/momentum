@@ -883,17 +883,9 @@ async function runReview(
         performance.now() - shortcutStarted,
       );
     }
-    await page.goto("/runs?lane=review&harnessId=mock");
-    const openRun = page
-      .getByRole("listitem")
-      .filter({ hasText: quest.title })
-      .getByRole("link", { name: "Open run" });
-    await expect(openRun).toBeVisible();
     await beginMeasurement(page);
     const controlsStarted = performance.now();
-    if (page.viewportSize()?.width && page.viewportSize()!.width < 700)
-      await openRun.tap();
-    else await openRun.click();
+    await page.goto(`/runs/${runId}`);
     await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
     await expect(page.getByText("Completed awaiting review")).toBeVisible();
     await expect(
@@ -1029,7 +1021,7 @@ test.describe("M16-01 friction baseline", () => {
       resume: "/quests/projects/<synthetic-id>",
       questBlocker: "/quests",
       libraryProvenance: "/library/<synthetic-id>",
-      runReview: "/runs?lane=review&harnessId=mock",
+      runReview: "/runs/<synthetic-id>",
     };
     const metrics = (Object.keys(samples) as M16Journey[]).map((journey) =>
       aggregate(journey, viewport, starts[journey], samples[journey]),

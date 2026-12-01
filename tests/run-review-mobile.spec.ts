@@ -50,9 +50,7 @@ test.describe("mobile run review recovery", () => {
       await sql`INSERT INTO run_artifacts(id,run_id,body,checksum)
         VALUES(${crypto.randomUUID()},${runId},${body},'mobile-checksum')`;
 
-      await page.goto("/runs");
-      const row = page.getByRole("listitem").filter({ hasText: questTitle });
-      await row.getByRole("link", { name: "Review result" }).click();
+      await page.goto(`/runs/${runId}`);
       const draft = page.getByRole("heading", { name: "Draft to review" });
       const accept = page.getByRole("button", { name: "Accept result" });
       await expect(draft).toBeInViewport();
@@ -102,9 +100,11 @@ test.describe("mobile run review recovery", () => {
       expect(postCount).toBe(1);
       await accept.click();
       await expect(accept).toHaveCount(0);
-      await page.goBack();
-      await expect(page).toHaveURL(/\/runs$/);
-      await expect(row).toHaveCount(0);
+      await page
+        .getByRole("navigation", { name: "Run navigation" })
+        .getByRole("link", { name: "Back to Crew" })
+        .click();
+      await expect(page).toHaveURL(/\/crew$/);
       expect(postCount).toBe(2);
       const [quest] = await sql`SELECT status FROM quests WHERE id=${questId}`;
       expect(quest.status).toBe("done");

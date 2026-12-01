@@ -12,7 +12,7 @@ Use Node 22.14 or newer and an empty PostgreSQL 17 database for development. Set
 
 Momentum opens on **Hideout**, including when launched as an installed app. Open **Capture**, enter text or a URL with optional context, and select **Save** to add it to Scratch. Offline captures queue on this device and sync when Momentum reconnects. The confirmation links to the Scratch entry. Undo archives a new capture.
 
-**Scratch** lists active items tagged `scratch`, newest first. Use **Load more** to reach older items. Its action row offers **Task** to create a linked task and archive its original capture, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Archive** to move it to Archived with an Undo action. Open **More** to reach Crew and Runs.
+**Scratch** lists active items tagged `scratch`, newest first. Use **Load more** to reach older items. Its action row offers **Task** to create a linked task and archive its original capture, **Note** to keep the capture as a Library note, **Review** to send it to the Review inbox, and **Archive** to move it to Archived with an Undo action. Open **More** to reach Crew, the Review queue, and Settings.
 
 After converting a Scratch item to a Task, add it to This Week from Tasks or from its detail page. Hideout shows how many directly listed tasks are complete.
 

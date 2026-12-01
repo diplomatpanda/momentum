@@ -866,13 +866,7 @@ test.describe("M15-01 journey evidence", () => {
         evidence,
         "Open the completed run review",
         async () => {
-          await page.goto("/runs?lane=review&harnessId=mock");
-          const openRun = page
-            .getByRole("listitem")
-            .filter({ hasText: quest.title })
-            .getByRole("link", { name: "Open run" });
-          if (testInfo.project.name === "phone") await openRun.tap();
-          else await openRun.click();
+          await page.goto(`/runs/${runId}`);
           await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
           await expect(
             page.getByText("Completed awaiting review"),

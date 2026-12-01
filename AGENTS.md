@@ -5,7 +5,7 @@ Read `README.md`, `PRODUCT.md`, `UX.md`, `ARCHITECTURE.md`, `DATA_MODEL.md`, `AG
 ## Non-negotiables
 
 - One small milestone/task per branch or change set. Produce tested, reviewable commits.
-- Preserve the approved v6 UX direction: **dark cozy RPG, characters, and standard sidebar and bottom navigation**, no map UI, no marketing copy.
+- Preserve the approved v6 UX direction: **dark cozy RPG, characters, standard sidebar and bottom navigation, and no global Workshop shortcut**, no map UI, no marketing copy.
 - The reference HTML is a **demo**, not a production system. Do not reuse its in-memory fake execution as real logic.
 - Mobile first for capture and agent review; desktop depth for project editing.
 - Prefer the simplest maintainable implementation; do not add new infrastructure or abstractions without a clear reason.
