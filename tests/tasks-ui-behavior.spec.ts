@@ -280,12 +280,26 @@ test("task hierarchy keeps one-line rows and a capped sticky ancestor stack", as
   await expect(
     page.getByRole("button", { name: "Collapse all", exact: true }),
   ).toBeVisible();
+  const childRow = tree.locator(`[data-tree-branch-key="project:${child.id}"]`);
+  await childRow.evaluate((row) => {
+    row.style.minHeight = "72px";
+  });
   const grandchildRow = tree.locator(
     `[data-tree-branch-key="project:${grandchild.id}"]`,
   );
   const grandchildTop = await grandchildRow.evaluate(
     (row) => row.getBoundingClientRect().top + window.scrollY,
   );
+  const headerHeight = await page
+    .locator(".topbar")
+    .evaluate((header) => header.getBoundingClientRect().height);
+  const earlyScroll = Math.max(0, grandchildTop - headerHeight - 24);
+  await page.evaluate((top) => window.scrollTo(0, top), earlyScroll);
+  await expect(grandchildRow).toHaveAttribute("data-sticky-rank", /[12]/);
+  expect(
+    grandchildTop - (await page.evaluate(() => window.scrollY)),
+  ).toBeGreaterThan(headerHeight + 1);
+
   await page.evaluate(
     (top) => window.scrollTo(0, Math.max(0, top - 20)),
     grandchildTop,
@@ -335,6 +349,38 @@ test("task hierarchy keeps one-line rows and a capped sticky ancestor stack", as
   await expect(
     tree.locator(`[data-tree-branch-key="project:${grandchild.id}"]`),
   ).toHaveAttribute("data-sticky-rank", shortStack ? "1" : "2");
+  await expect(
+    tree.locator(
+      `[data-tree-branch-key="project:${root.id}"] .task-tree-branch-toggle svg`,
+    ),
+  ).toHaveCount(1);
+  await expect(
+    tree.locator(
+      `[data-tree-branch-key="project:${child.id}"] .task-tree-branch-toggle svg`,
+    ),
+  ).toHaveCount(1);
+  await expect(
+    tree.locator(
+      `[data-tree-branch-key="project:${grandchild.id}"] .task-tree-branch-toggle svg`,
+    ),
+  ).toHaveCount(1);
+  const stickyRects = await activeRows.evaluateAll((rows) =>
+    rows
+      .map((row) => {
+        const rect = row.getBoundingClientRect();
+        return {
+          rank: Number(row.getAttribute("data-sticky-rank")),
+          top: rect.top,
+          bottom: rect.bottom,
+        };
+      })
+      .sort((left, right) => left.rank - right.rank),
+  );
+  for (let index = 1; index < stickyRects.length; index += 1) {
+    expect(stickyRects[index].top).toBeGreaterThanOrEqual(
+      stickyRects[index - 1].bottom - 1,
+    );
+  }
   expect(
     await activeRows.evaluateAll((rows) =>
       rows
@@ -356,6 +402,17 @@ test("task hierarchy keeps one-line rows and a capped sticky ancestor stack", as
           { rank: 2, key: `project:${grandchild.id}` },
         ],
   );
+  const grandchildToggle = grandchildRow.getByRole("button", {
+    name: `Collapse ${grandchild.name}`,
+  });
+  await grandchildToggle.press("ArrowLeft");
+  await expect(grandchildRow).not.toHaveAttribute("data-sticky-rank", /./);
+  const expandGrandchild = grandchildRow.getByRole("button", {
+    name: `Expand ${grandchild.name}`,
+  });
+  await expect(expandGrandchild).toBeFocused();
+  await expandGrandchild.press("ArrowRight");
+  await expect(grandchildToggle).toHaveAttribute("aria-expanded", "true");
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(activeRows).toHaveCount(0);
   expect(

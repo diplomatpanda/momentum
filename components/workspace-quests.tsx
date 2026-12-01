@@ -454,8 +454,15 @@ export function TasksWorkspace({
               linkLabel: "Open project",
             };
           }}
+          afterActions={
+            <ProjectFields
+              areas={areas}
+              projects={active}
+              includeName={false}
+            />
+          }
         >
-          <ProjectFields areas={areas} projects={active} />
+          <ProjectNameField />
         </WorkspaceForm>
       )}
       {form?.kind === "task" && form.sourceItem && (
@@ -470,6 +477,7 @@ export function TasksWorkspace({
           onClose={close}
           onDismiss={closeSourceDraft}
           dialogTitle="New task"
+          fieldsAfterActions
         />
       )}
     </div>
@@ -649,22 +657,16 @@ function ProjectFields({
   project,
   areas = [],
   projects = [],
+  includeName = true,
 }: {
   project?: Project;
   areas?: ProjectArea[];
   projects?: Project[];
+  includeName?: boolean;
 }) {
   return (
     <>
-      <label>
-        Name
-        <input
-          name="name"
-          defaultValue={project?.name}
-          required
-          maxLength={200}
-        />
-      </label>
+      {includeName && <ProjectNameField project={project} />}
       <label>
         Description
         <textarea
@@ -720,6 +722,20 @@ function ProjectFields({
         </label>
       )}
     </>
+  );
+}
+
+function ProjectNameField({ project }: { project?: Project }) {
+  return (
+    <label>
+      Name
+      <input
+        name="name"
+        defaultValue={project?.name}
+        required
+        maxLength={200}
+      />
+    </label>
   );
 }
 

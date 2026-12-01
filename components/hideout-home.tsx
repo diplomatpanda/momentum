@@ -433,7 +433,7 @@ export function HideoutHome() {
       </section>
       {taskOpener && (
         <WorkspaceForm
-          title="New task for this week"
+          title="New This Week"
           opener={taskOpener}
           onClose={closeTaskForm}
           submitLabel="Create task"
@@ -485,46 +485,54 @@ export function HideoutHome() {
             void refreshCurrentWeeklySelection().catch(refresh);
             return { message: "Task added to this week." };
           }}
+          afterActions={
+            <>
+              {rolled && work && (
+                <label>
+                  The week changed. Choose the task’s destination
+                  <select
+                    name="destinationWeek"
+                    required
+                    value={targetWeek}
+                    onChange={(event) => setTargetWeek(event.target.value)}
+                  >
+                    <option value="">Choose week</option>
+                    <option value={work.weekStart}>
+                      {formatWeek(work.weekStart)} (current)
+                    </option>
+                    <option value={openedWeek}>
+                      {formatWeek(openedWeek)} (original)
+                    </option>
+                  </select>
+                </label>
+              )}
+              {parents.size > 0 && (
+                <label>
+                  Parent
+                  <select
+                    name="parent"
+                    value={parentChoice}
+                    onChange={(event) => setParentChoice(event.target.value)}
+                  >
+                    <option value="">No parent</option>
+                    {[...parents].map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label}
+                        {recentParents.some((p) => p.value === id)
+                          ? " (recent)"
+                          : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                Notes (optional)
+                <textarea name="notes" rows={3} />
+              </label>
+            </>
+          }
         >
-          {rolled && work && (
-            <label>
-              The week changed. Choose the task’s destination
-              <select
-                name="destinationWeek"
-                required
-                value={targetWeek}
-                onChange={(event) => setTargetWeek(event.target.value)}
-              >
-                <option value="">Choose week</option>
-                <option value={work.weekStart}>
-                  {formatWeek(work.weekStart)} (current)
-                </option>
-                <option value={openedWeek}>
-                  {formatWeek(openedWeek)} (original)
-                </option>
-              </select>
-            </label>
-          )}
-          {parents.size > 0 && (
-            <label>
-              Parent
-              <select
-                name="parent"
-                value={parentChoice}
-                onChange={(event) => setParentChoice(event.target.value)}
-              >
-                <option value="">No parent</option>
-                {[...parents].map(([id, label]) => (
-                  <option key={id} value={id}>
-                    {label}
-                    {recentParents.some((p) => p.value === id)
-                      ? " (recent)"
-                      : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
           {work && !rolled && (
             <p className="modal-lede">Adds to {formatWeek(work.weekStart)}.</p>
           )}
@@ -553,10 +561,6 @@ export function HideoutHome() {
               </ul>
             </details>
           )}
-          <label>
-            Notes (optional)
-            <textarea name="notes" rows={3} />
-          </label>
         </WorkspaceForm>
       )}
       <SuccessToast message={taskNotice} />

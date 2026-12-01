@@ -367,41 +367,45 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
             );
             return { message: `Created “${template.name}”.` };
           }}
+          afterActions={
+            <>
+              <label>
+                Copy from completed project (optional)
+                <select name="copyProjectId" defaultValue="">
+                  <option value="">Start from blank fields</option>
+                  {projects
+                    .filter((project) => project.state === "done")
+                    .map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Description
+                <textarea name="description" rows={3} />
+              </label>
+              <label>
+                Ordered quest titles
+                <textarea
+                  name="questTitles"
+                  rows={5}
+                  placeholder="One quest per line"
+                  aria-describedby="template-order-help"
+                />
+              </label>
+              <p className="workspace-form-note" id="template-order-help">
+                Each line becomes the next quest in the preview order. You can
+                also save an empty project template.
+              </p>
+            </>
+          }
         >
           <label>
             Template name
             <input name="name" required maxLength={200} />
           </label>
-          <label>
-            Copy from completed project (optional)
-            <select name="copyProjectId" defaultValue="">
-              <option value="">Start from blank fields</option>
-              {projects
-                .filter((project) => project.state === "done")
-                .map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label>
-            Description
-            <textarea name="description" rows={3} />
-          </label>
-          <label>
-            Ordered quest titles
-            <textarea
-              name="questTitles"
-              rows={5}
-              placeholder="One quest per line"
-              aria-describedby="template-order-help"
-            />
-          </label>
-          <p className="workspace-form-note" id="template-order-help">
-            Each line becomes the next quest in the preview order. You can also
-            save an empty project template.
-          </p>
         </WorkspaceForm>
       )}
       {form?.kind === "quest" && (
@@ -430,19 +434,23 @@ export function WorkspaceTemplates({ projects }: TemplatePanelProps) {
             );
             return { message: `Created “${template.title}”.` };
           }}
+          afterActions={
+            <>
+              <label>
+                Notes
+                <textarea name="notes" rows={4} />
+              </label>
+              <p className="workspace-form-note">
+                Apply this template standalone or choose an active project
+                during preview.
+              </p>
+            </>
+          }
         >
           <label>
             Quest title
             <input name="title" required maxLength={200} />
           </label>
-          <label>
-            Notes
-            <textarea name="notes" rows={4} />
-          </label>
-          <p className="workspace-form-note">
-            Apply this template standalone or choose an active project during
-            preview.
-          </p>
         </WorkspaceForm>
       )}
       {preview && (
@@ -928,27 +936,6 @@ function TemplatePreview({
       wide
       initialFocus="select, button"
     >
-      {mode === "quest" && (
-        <label>
-          Add to project (optional)
-          <select
-            value={targetProjectId}
-            onChange={(event) => setTargetProjectId(event.currentTarget.value)}
-            disabled={
-              loading || applying || applyFailure !== null || hasSavedIntent
-            }
-          >
-            <option value="">Standalone quest</option>
-            {projects
-              .filter((project) => project.state !== "archived")
-              .map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-          </select>
-        </label>
-      )}
       {loading && <p role="status">Loading the latest preview…</p>}
       {error && (
         <div className="workspace-notice" role="alert">
@@ -1075,6 +1062,27 @@ function TemplatePreview({
           {applying ? "Applying…" : "Apply reviewed template"}
         </button>
       </div>
+      {mode === "quest" && (
+        <label>
+          Add to project (optional)
+          <select
+            value={targetProjectId}
+            onChange={(event) => setTargetProjectId(event.currentTarget.value)}
+            disabled={
+              loading || applying || applyFailure !== null || hasSavedIntent
+            }
+          >
+            <option value="">Standalone quest</option>
+            {projects
+              .filter((project) => project.state !== "archived")
+              .map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
     </Dialog>
   );
 }

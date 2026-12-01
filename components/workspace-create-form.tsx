@@ -54,6 +54,7 @@ export function WorkspaceCreateForm({
   defaultProject,
   taskParent,
   scope,
+  fieldsAfterActions = false,
   onClose,
   onCreated,
 }: {
@@ -62,6 +63,7 @@ export function WorkspaceCreateForm({
   defaultProject?: Project;
   taskParent?: WorkspaceParent;
   scope?: { kind: Exclude<Kind, "area">; parent: WorkspaceParent };
+  fieldsAfterActions?: boolean;
   onClose: () => void;
   onCreated: (creation: WorkspaceCreation) => void;
 }) {
@@ -156,6 +158,96 @@ export function WorkspaceCreateForm({
     [kind],
   );
 
+  const optionalFields = (
+    <>
+      {!fixedParent && (
+        <label>
+          Type
+          <select
+            name="type"
+            value={kind}
+            onChange={(event) => {
+              const next = event.target.value as Kind;
+              setKind(next);
+              setParentInput("");
+              setSelection(
+                next === "task" || next === "quest" ? defaultParent : "",
+              );
+            }}
+          >
+            {Object.entries(types).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!fixedParent && kind !== "area" && (
+        <label>
+          {kind === "task"
+            ? "Find or select a parent project or quest"
+            : kind === "project"
+              ? "Find or select a parent area or project"
+              : "Find or select a parent project"}
+          <input
+            name="parent"
+            type="search"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls="workspace-parent-options"
+            aria-expanded="false"
+            value={parentInput || (parent ? parent.title : "")}
+            placeholder="No parent"
+            list="workspace-parent-options"
+            onChange={(event) => {
+              const value = event.target.value;
+              setParentInput(value);
+              const match = parentGroups
+                .flatMap(({ entries }) => entries)
+                .find(
+                  (entry) =>
+                    entry.title.toLocaleLowerCase() ===
+                    value.trim().toLocaleLowerCase(),
+                );
+              setSelection(match ? parentKey(match) : "");
+            }}
+            onFocus={() => {
+              if (!parentInput && parent) setParentInput(parent.title);
+            }}
+          />
+          <datalist id="workspace-parent-options">
+            {parentGroups.flatMap(({ entries }) =>
+              entries
+                .filter(
+                  (entry) =>
+                    !normalizedInput ||
+                    entry.title.toLocaleLowerCase().includes(normalizedInput),
+                )
+                .map((entry) => (
+                  <option key={parentKey(entry)} value={entry.title} />
+                )),
+            )}
+          </datalist>
+          {normalizedInput && !parent && (
+            <span className="form-note">
+              Choose a matching parent or leave this blank.
+            </span>
+          )}
+        </label>
+      )}
+      <label>
+        {isNamed ? "Description (optional)" : "Notes (optional)"}
+        <textarea
+          name="notes"
+          rows={3}
+          value={draft.notes}
+          onChange={(event) => updateDraft("notes", event.currentTarget.value)}
+        />
+      </label>
+    </>
+  );
+
   return (
     <WorkspaceForm
       title={fixedParent ? `New ${type.toLowerCase()}` : "Create item"}
@@ -231,35 +323,14 @@ export function WorkspaceCreateForm({
           linkLabel: `Open ${type.toLowerCase()}`,
         };
       }}
+      afterActions={fieldsAfterActions ? optionalFields : undefined}
     >
       {fixedParent ? (
         <p className="modal-lede">
           Add to {fixedParent.title}
           {parentUnavailable && " · Parent unavailable"}
         </p>
-      ) : (
-        <label>
-          Type
-          <select
-            name="type"
-            value={kind}
-            onChange={(event) => {
-              const next = event.target.value as Kind;
-              setKind(next);
-              setParentInput("");
-              setSelection(
-                next === "task" || next === "quest" ? defaultParent : "",
-              );
-            }}
-          >
-            {Object.entries(types).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      ) : null}
       <label>
         {isNamed ? "Name" : `${type} title`}
         <input
@@ -270,70 +341,7 @@ export function WorkspaceCreateForm({
           onChange={(event) => updateDraft("title", event.currentTarget.value)}
         />
       </label>
-      {!fixedParent && kind !== "area" && (
-        <>
-          <label>
-            {kind === "task"
-              ? "Find or select a parent project or quest"
-              : kind === "project"
-                ? "Find or select a parent area or project"
-                : "Find or select a parent project"}
-            <input
-              name="parent"
-              type="search"
-              role="combobox"
-              aria-autocomplete="list"
-              aria-controls="workspace-parent-options"
-              aria-expanded="false"
-              value={parentInput || (parent ? parent.title : "")}
-              placeholder="No parent"
-              list="workspace-parent-options"
-              onChange={(event) => {
-                const value = event.target.value;
-                setParentInput(value);
-                const match = parentGroups
-                  .flatMap(({ entries }) => entries)
-                  .find(
-                    (entry) =>
-                      entry.title.toLocaleLowerCase() ===
-                      value.trim().toLocaleLowerCase(),
-                  );
-                setSelection(match ? parentKey(match) : "");
-              }}
-              onFocus={() => {
-                if (!parentInput && parent) setParentInput(parent.title);
-              }}
-            />
-            <datalist id="workspace-parent-options">
-              {parentGroups.flatMap(({ entries }) =>
-                entries
-                  .filter(
-                    (entry) =>
-                      !normalizedInput ||
-                      entry.title.toLocaleLowerCase().includes(normalizedInput),
-                  )
-                  .map((entry) => (
-                    <option key={parentKey(entry)} value={entry.title} />
-                  )),
-              )}
-            </datalist>
-            {normalizedInput && !parent && (
-              <span className="form-note">
-                Choose a matching parent or leave this blank.
-              </span>
-            )}
-          </label>
-        </>
-      )}
-      <label>
-        {isNamed ? "Description (optional)" : "Notes (optional)"}
-        <textarea
-          name="notes"
-          rows={3}
-          value={draft.notes}
-          onChange={(event) => updateDraft("notes", event.currentTarget.value)}
-        />
-      </label>
+      {!fieldsAfterActions && optionalFields}
     </WorkspaceForm>
   );
 }

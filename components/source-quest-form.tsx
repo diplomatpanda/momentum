@@ -23,6 +23,7 @@ export function SourceQuestForm({
   onDismiss,
   onCreated,
   dialogTitle = "Make task",
+  fieldsAfterActions = false,
 }: {
   sourceItem: SourceQuestItem;
   projects: SourceQuestProject[];
@@ -33,43 +34,12 @@ export function SourceQuestForm({
   onDismiss?: () => void;
   onCreated?: (href: string) => void;
   dialogTitle?: string;
+  fieldsAfterActions?: boolean;
 }) {
   const router = useRouter();
   const [passage, setPassage] = useState("");
-  return (
-    <WorkspaceForm
-      title={dialogTitle}
-      opener={opener}
-      onClose={onClose}
-      onDismiss={onDismiss}
-      submitLabel="Create task"
-      onSubmit={async (values) => {
-        const { quest } = await workspaceWrite(
-          `/api/library/${encodeURIComponent(sourceItem.id)}/quest`,
-          "POST",
-          {
-            title: field(values, "title"),
-            passage: field(values, "passage") || undefined,
-            projectId: field(values, "projectId") || null,
-            ...(discoverVersion === undefined
-              ? {}
-              : { fromDiscover: true, version: discoverVersion }),
-          },
-        );
-        const href = `/tasks/${quest.id}`;
-        if (onCreated) onCreated(href);
-        else router.push(href);
-      }}
-    >
-      <label>
-        Title
-        <input
-          name="title"
-          defaultValue={sourceItem.title}
-          required
-          maxLength={200}
-        />
-      </label>
+  const optionalFields = (
+    <>
       <label>
         Project
         <select name="projectId" defaultValue={defaultProjectId ?? ""}>
@@ -115,6 +85,44 @@ export function SourceQuestForm({
           {sourceItem.title}
         </Link>
       </p>
+    </>
+  );
+  return (
+    <WorkspaceForm
+      title={dialogTitle}
+      opener={opener}
+      onClose={onClose}
+      onDismiss={onDismiss}
+      submitLabel="Create task"
+      onSubmit={async (values) => {
+        const { quest } = await workspaceWrite(
+          `/api/library/${encodeURIComponent(sourceItem.id)}/quest`,
+          "POST",
+          {
+            title: field(values, "title"),
+            passage: field(values, "passage") || undefined,
+            projectId: field(values, "projectId") || null,
+            ...(discoverVersion === undefined
+              ? {}
+              : { fromDiscover: true, version: discoverVersion }),
+          },
+        );
+        const href = `/tasks/${quest.id}`;
+        if (onCreated) onCreated(href);
+        else router.push(href);
+      }}
+      afterActions={fieldsAfterActions ? optionalFields : undefined}
+    >
+      <label>
+        Title
+        <input
+          name="title"
+          defaultValue={sourceItem.title}
+          required
+          maxLength={200}
+        />
+      </label>
+      {!fieldsAfterActions && optionalFields}
     </WorkspaceForm>
   );
 }

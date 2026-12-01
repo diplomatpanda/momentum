@@ -187,9 +187,32 @@ test("creates a task in this week with an idempotent retry", async ({
   expect(addBounds.height).toBeGreaterThanOrEqual(44);
 
   await add.click();
-  const dialog = page.getByRole("dialog", { name: "New task for this week" });
+  const dialog = page.getByRole("dialog", { name: "New This Week" });
   const titleField = dialog.getByRole("textbox", { name: "Task title" });
   await expect(titleField).toBeFocused();
+  expect(
+    await dialog.locator("form").evaluate((form) => {
+      const formElement = form as HTMLFormElement;
+      const title = formElement.elements.namedItem("title");
+      const notes = formElement.elements.namedItem("notes");
+      const actions = form.querySelector(".dialog-actions");
+      if (
+        !(title instanceof HTMLElement) ||
+        !(notes instanceof HTMLElement) ||
+        !actions
+      )
+        return null;
+      const follows = (before: Node, after: Node) =>
+        Boolean(
+          before.compareDocumentPosition(after) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+      return {
+        titleBeforeActions: follows(title, actions),
+        actionsBeforeNotes: follows(actions, notes),
+      };
+    }),
+  ).toEqual({ titleBeforeActions: true, actionsBeforeNotes: true });
   expect(
     (await new AxeBuilder({ page }).include("dialog[open]").analyze())
       .violations,
@@ -254,6 +277,66 @@ test("creates a task in this week with an idempotent retry", async ({
   ).toHaveCount(1);
 });
 
+test("a weekly rollover keeps the required destination below the actions", async ({
+  page,
+  request,
+}) => {
+  const response = await request.get("/api/hideout/work?week=current");
+  expect(response.ok()).toBe(true);
+  const work = await response.json();
+  let rolled = false;
+  await page.route("**/api/hideout/work?week=current", (route) =>
+    route.fulfill({
+      json: {
+        ...work,
+        weekStart: rolled
+          ? work.weekStart
+          : previousMondayForWeekStart(work.weekStart),
+      },
+    }),
+  );
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/");
+  await expect(page.getByText(/of \d+ tasks? complete/)).toBeVisible();
+  await page.getByRole("button", { name: "Add task to this week" }).click();
+  const dialog = page.getByRole("dialog", { name: "New This Week" });
+  const title = dialog.getByRole("textbox", { name: "Task title" });
+  await title.fill("Keep the draft during rollover");
+
+  rolled = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const destination = dialog.getByRole("combobox", { name: /destination/ });
+  await expect(destination).toBeVisible();
+  await expect(title).toHaveValue("Keep the draft during rollover");
+  const create = dialog.getByRole("button", { name: "Create task" });
+  expect((await destination.boundingBox())!.y).toBeGreaterThan(
+    (await create.boundingBox())!.y,
+  );
+
+  const writes: unknown[] = [];
+  await page.route("**/api/tasks", (route) => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({
+      status: 503,
+      json: { error: "Test write captured" },
+    });
+  });
+  await create.click();
+  await expect(destination).toBeFocused();
+  expect(writes).toHaveLength(0);
+  await destination.selectOption(work.weekStart);
+  await create.click();
+  await expect(dialog.getByRole("alert")).toHaveText("Test write captured");
+  expect(writes).toEqual([
+    expect.objectContaining({
+      title: "Keep the draft during rollover",
+      expectedWeekStart: work.weekStart,
+      previousWeekConfirmed: false,
+    }),
+  ]);
+});
+
 test("rejects a weekly task create when the expected week is stale", async ({
   request,
 }) => {
@@ -283,7 +366,7 @@ test("keeps the weekly task form open for same-week repeating creates", async ({
   await page.goto("/");
   const add = page.getByRole("button", { name: "Add task to this week" });
   await add.click();
-  const dialog = page.getByRole("dialog", { name: "New task for this week" });
+  const dialog = page.getByRole("dialog", { name: "New This Week" });
   const title = dialog.getByRole("textbox", { name: "Task title" });
   await dialog.getByRole("checkbox", { name: "Create multiple" }).check();
   await title.fill(`Repeat one ${crypto.randomUUID().slice(0, 8)}`);

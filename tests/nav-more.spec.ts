@@ -31,6 +31,13 @@ test.describe("production More navigation", () => {
 
     const panel = page.locator(".more-panel:visible");
     await expect(panel).toBeVisible();
+    for (const path of [
+      "/scratch",
+      "/review-digest",
+      "/outcomes",
+      "/source-impact",
+    ])
+      await expect(panel.locator(`a[href="${path}"]`)).toHaveCount(0);
     const review = panel.getByRole("link", { name: /Review queue/ });
     await expect(review).toHaveAttribute("href", "/movement/review");
     await expect(review).toContainText("4");

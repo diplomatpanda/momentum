@@ -857,7 +857,6 @@ function MoreMenu({
 }
 
 const destinations = [
-  ["Find and capture", "Scratch", "/scratch", "inbox captures"],
   ["Crew and review", "Crew", "/crew", "agents companions"],
   ["Crew and review", "Workshop", "workshop", "permissions capabilities"],
   ["Crew and review", "Runs", "/runs", "agent drafts history"],
@@ -866,9 +865,6 @@ const destinations = [
   ["Plan and focus", "Work session", "/work-session", "focus timer"],
   ["Review and share", "Activity", "/activity", "ledger history"],
   ["Review and share", "Project handoff", "/handoff", "packet"],
-  ["Review and share", "Source impact", "/source-impact", "evidence"],
-  ["Review and share", "Assignment outcomes", "/outcomes", "scorecard"],
-  ["Review and share", "Review digest", "/review-digest", "waiting"],
   ["Workspace", "Settings", "/settings", "backups sync preferences"],
 ] as const;
 function Destinations({

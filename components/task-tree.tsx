@@ -8,11 +8,10 @@ import {
   Boxes,
   CalendarCheck,
   CalendarDays,
-  ChevronDown,
-  ChevronRight,
   Folder,
   FolderPlus,
   Flag,
+  ListTodo,
   Plus,
   RotateCcw,
   X,
@@ -412,16 +411,6 @@ function navigateTree(event: KeyboardEvent<HTMLElement>) {
   }
 }
 
-function documentOffsetTop(element: HTMLElement) {
-  let top = 0;
-  let current: HTMLElement | null = element;
-  while (current) {
-    top += current.offsetTop;
-    current = current.offsetParent as HTMLElement | null;
-  }
-  return top;
-}
-
 function filterTree(nodes: TaskTreeNode[], query: string): TaskTreeNode[] {
   const normalized = query.trim().toLocaleLowerCase();
   if (!normalized) return nodes;
@@ -632,40 +621,53 @@ export function TaskTree({
       if (!root) return;
       const header = root.ownerDocument.querySelector<HTMLElement>(".topbar");
       const headerHeight = header?.getBoundingClientRect().height ?? 35;
-      const branchRow = root.querySelector<HTMLElement>(
-        ".task-tree-branch-row",
-      );
       root.style.setProperty("--task-tree-sticky-top", `${headerHeight}px`);
-      if (branchRow) {
-        root.style.setProperty(
-          "--task-tree-sticky-row-height",
-          `${branchRow.getBoundingClientRect().height}px`,
-        );
-      }
       const shortStack =
         window.innerHeight <= 620 ||
         window.matchMedia("(max-width: 390px)").matches;
       const limit = shortStack ? 2 : 3;
-      const threshold = window.scrollY + headerHeight;
-      const candidates = [
-        ...root.querySelectorAll<HTMLElement>(".task-tree-branch-row"),
-      ]
-        .flatMap((row) => {
-          const node = row.parentElement;
-          const toggle = row.querySelector<HTMLElement>("[aria-expanded]");
-          const key = row.dataset.treeBranchKey;
-          if (!node || !key || toggle?.getAttribute("aria-expanded") !== "true")
-            return [];
-          const top = documentOffsetTop(row);
-          const bottom = node.getBoundingClientRect().bottom + window.scrollY;
-          return top <= threshold + 1 && bottom > threshold + 1
-            ? [{ key, top }]
-            : [];
-        })
-        .sort((left, right) => left.top - right.top)
-        .slice(-limit);
+      type StickyBranch = { node: HTMLElement; key: string; height: number };
+      let activePath: StickyBranch[] = [];
+      const stackHeight = (branches: StickyBranch[], count: number) =>
+        branches
+          .slice(-count)
+          .reduce((total, branch) => total + branch.height, 0);
+
+      // Use normal-flow branch bounds and only this row's own sticky ancestors.
+      for (const row of root.querySelectorAll<HTMLElement>(
+        ".task-tree-branch-row",
+      )) {
+        const node = row.parentElement;
+        const key = row.dataset.treeBranchKey;
+        if (!node || !key || !row.querySelector('[aria-expanded="true"]'))
+          continue;
+        const parent = node.parentElement?.closest(".task-tree-node");
+        const parentIndex = activePath.findIndex(
+          (branch) => branch.node === parent,
+        );
+        if (parent && parentIndex < 0) continue;
+
+        const ancestors = parent ? activePath.slice(0, parentIndex + 1) : [];
+        const { top, bottom } = node.getBoundingClientRect();
+        const entrance = headerHeight + stackHeight(ancestors, limit);
+        const slot = headerHeight + stackHeight(ancestors, limit - 1);
+        if (top > entrance + 1 || bottom <= slot + 1) continue;
+        activePath = [
+          ...ancestors,
+          { node, key, height: row.getBoundingClientRect().height },
+        ];
+      }
+
+      let offset = 0;
       const next = Object.fromEntries(
-        candidates.map(({ key }, index) => [key, index]),
+        activePath.slice(-limit).map(({ key, height }, rank) => {
+          root.style.setProperty(
+            `--task-tree-sticky-offset-${rank}`,
+            `${offset}px`,
+          );
+          offset += height;
+          return [key, rank];
+        }),
       );
       setStickyRanks((current) => {
         const currentKeys = Object.keys(current);
@@ -967,6 +969,7 @@ export function TaskTree({
           opener={createForm.opener}
           defaultProject={defaultProject}
           scope={createForm.scope}
+          fieldsAfterActions
           onClose={closeCreateForm}
           onCreated={(creation) => {
             const { areas, projects, groups } = creationChoices;
@@ -1232,11 +1235,7 @@ function TreeNode({
             }
             onKeyDown={navigateTree}
           >
-            {expanded ? (
-              <ChevronDown size={17} aria-hidden="true" />
-            ) : (
-              <ChevronRight size={17} aria-hidden="true" />
-            )}
+            <ListTodo size={17} aria-hidden="true" />
             <span className="task-tree-task-title">
               {highlighted(task.title, searchQuery)}
             </span>
@@ -1357,16 +1356,8 @@ function TreeNode({
               }
             }}
           >
-            {expanded ? (
-              <ChevronDown size={18} aria-hidden="true" />
-            ) : (
-              <ChevronRight size={18} aria-hidden="true" />
-            )}
-            <Icon size={17} aria-hidden="true" />
+            <Icon size={18} aria-hidden="true" />
             <span title={title}>{title}</span>
-            <span className="task-tree-count">
-              {total} {total === 1 ? "task" : "tasks"}
-            </span>
           </button>
         ) : (
           <>
@@ -1390,13 +1381,8 @@ function TreeNode({
                 }
               }}
             >
-              {expanded ? (
-                <ChevronDown size={18} aria-hidden="true" />
-              ) : (
-                <ChevronRight size={18} aria-hidden="true" />
-              )}
+              <Icon size={18} aria-hidden="true" />
             </button>
-            <Icon size={17} aria-hidden="true" />
             <Link
               className="task-tree-title-link"
               href={node.href!}
@@ -1404,11 +1390,11 @@ function TreeNode({
             >
               {title}
             </Link>
-            <span className="task-tree-count">
-              {total} {total === 1 ? "task" : "tasks"}
-            </span>
           </>
         )}
+        <span className="task-tree-count">
+          {total} {total === 1 ? "task" : "tasks"}
+        </span>
         <div className="task-tree-actions">
           {node.kind === "group" && node.href && (
             <Link
